@@ -29,6 +29,158 @@
     }
   ],
   "paths": {
+    "/api/integrations/pos/v1/document-number-ranges": {
+      "post": {
+        "tags": [
+          "POS context and catalog"
+        ],
+        "summary": "Reserve a branch document range for this register",
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RangeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "range"
+                  ],
+                  "properties": {
+                    "range": {
+                      "$ref": "#/components/schemas/DocumentRange"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/admin/branches/{id}/settings": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Read branch document numbering and preview date",
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/BranchNumbering"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "localDate"
+                      ],
+                      "properties": {
+                        "localDate": {
+                          "type": "string",
+                          "format": "date"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "summary": "Enable or update branch document numbering",
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "revision",
+                  "series"
+                ],
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "series": {
+                    "$ref": "#/components/schemas/BranchDocumentSeries"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "revision"
+                  ],
+                  "properties": {
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/integrations/pos/v1/auth/login": {
       "post": {
         "tags": ["POS sign-in"],
@@ -596,7 +748,7 @@
       "get": {
         "tags": ["POS context and catalog"],
         "summary": "Read priced products and the configured catalog hierarchy",
-        "description": "The page applies to products. The eligible hierarchy is included on each page.",
+        "description": "The page applies to products. The eligible hierarchy and selectable price lists are included on each page. Product and portion prices use the profile default, or the business pricing rules when the profile inherits them.",
         "security": [
           {
             "PosBearer": []
@@ -737,7 +889,7 @@
       "post": {
         "tags": ["Working days and shifts"],
         "summary": "Open a working day for the branch",
-        "description": "Requires an owner or manager and a profile that uses working days.",
+        "description": "Requires the operator's allow_start_working_day permission and a profile that uses working days.",
         "security": [
           {
             "PosBearer": []
@@ -753,7 +905,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Empty"
+                "$ref": "#/components/schemas/OpenWorkingDay"
               }
             }
           }
@@ -887,6 +1039,7 @@
       "post": {
         "tags": ["Working days and shifts"],
         "summary": "Open a cashier shift for the profile",
+        "description": "Requires the operator's allow_start_cashier_shift permission and a profile that uses cashier shifts. If working days are enabled, the working day must be open.",
         "security": [
           {
             "PosBearer": []
@@ -1489,7 +1642,7 @@
           "POS sales"
         ],
         "summary": "Unlock a requested bill and return it to Submitted",
-        "description": "Cancel Print Bill requires allow_cancel_print_bill. A requested bill can be paid but cannot be edited until unlocked.",
+        "description": "Cancel Print Bill requires allow_cancel_print_bill. The POS sends a reason, which is recorded with the sale. A requested bill can be paid but cannot be edited until unlocked.",
         "security": [
           {
             "PosBearer": []
@@ -1516,6 +1669,11 @@
                   "revision": {
                     "type": "integer",
                     "minimum": 1
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
                   }
                 }
               }
@@ -1603,7 +1761,8 @@
     "/api/integrations/pos/v1/sales/{id}/cancel": {
       "post": {
         "tags": ["POS sales"],
-        "summary": "Cancel an open bill",
+        "summary": "Void an unpaid bill",
+        "description": "Requires allow_void_bill. Retains the bill and its items, sets the sale status to cancelled, and records the supplied reason.",
         "security": [
           {
             "PosBearer": []
@@ -2290,6 +2449,165 @@
       }
     },
     "schemas": {
+      "DocumentSeries": {
+        "type": "object",
+        "required": [
+          "pattern",
+          "digits"
+        ],
+        "properties": {
+          "pattern": {
+            "type": "string",
+            "maxLength": 48,
+            "description": "Literal prefix with optional {YYYY} or {YYYYMM} from the working date."
+          },
+          "digits": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12
+          }
+        }
+      },
+      "BranchDocumentSeries": {
+        "type": "object",
+        "required": [
+          "working_day",
+          "cashier_shift",
+          "sale"
+        ],
+        "properties": {
+          "working_day": {
+            "$ref": "#/components/schemas/DocumentSeries"
+          },
+          "cashier_shift": {
+            "$ref": "#/components/schemas/DocumentSeries"
+          },
+          "sale": {
+            "$ref": "#/components/schemas/DocumentSeries"
+          }
+        }
+      },
+      "BranchNumbering": {
+        "type": "object",
+        "required": [
+          "series",
+          "revision"
+        ],
+        "properties": {
+          "series": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BranchDocumentSeries"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "DocumentClaim": {
+        "type": "object",
+        "required": [
+          "range_id",
+          "ordinal"
+        ],
+        "properties": {
+          "range_id": {
+            "type": "string"
+          },
+          "ordinal": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "RangeRequest": {
+        "type": "object",
+        "required": [
+          "request_id",
+          "kind",
+          "business_date",
+          "revision"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "working_day",
+              "cashier_shift",
+              "sale"
+            ]
+          },
+          "business_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "DocumentRange": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "period",
+          "prefix",
+          "digits",
+          "first_value",
+          "last_value"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "working_day",
+              "cashier_shift",
+              "sale"
+            ]
+          },
+          "period": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "digits": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "first_value": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "last_value": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "OpenWorkingDay": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "document_claim": {
+            "$ref": "#/components/schemas/DocumentClaim"
+          }
+        }
+      },
       "Id": {
         "type": "string",
         "pattern": "^[A-Za-z0-9_-]{1,80}$"
@@ -2641,11 +2959,15 @@
           "receipt"
         ],
         "properties": {
+          "document_claim": {
+            "$ref": "#/components/schemas/DocumentClaim"
+          },
           "expected_context": {
             "$ref": "#/components/schemas/ExpectedSaleContext"
           },
           "currency": { "$ref": "#/components/schemas/Currency" },
           "exchange_rate": { "type": "string" },
+          "tip_minor": { "$ref": "#/components/schemas/CheckoutTip" },
           "tax_mode": { "enum": ["disabled", "inclusive", "exclusive"] },
           "tax_rate_bps": { "type": "integer", "minimum": 0, "maximum": 10000 },
           "tax_rule": { "anyOf": [{ "$ref": "#/components/schemas/PosTaxRule" }, { "type": "null" }] },
@@ -2656,6 +2978,7 @@
           "customer_id": { "$ref": "#/components/schemas/Id" },
           "customer_name": { "type": "string" },
           "note": { "type": ["string", "null"], "maxLength": 500 },
+          "bill_discount": { "$ref": "#/components/schemas/BillDiscount" },
           "lines": {
             "type": "array",
             "minItems": 1,
@@ -3393,6 +3716,10 @@
           "default_tax_rule"
         ],
         "properties": {
+          "default_price_list_id": {
+            "type": ["string", "null"],
+            "description": "Active price list from the profile's business. Null follows business pricing and schedules. An explicit list overrides business scheduling; missing product prices fall back to Normal Rate. Changes to busy profiles remain pending until existing activity is resolved."
+          },
           "legacy_tax": {
             "type": "object",
             "description": "Legacy single tax rate for a register profile without a selected rule.",
@@ -3679,6 +4006,12 @@
           "closed_by"
         ],
         "properties": {
+          "document_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "$ref": "#/components/schemas/Id"
           },
@@ -3736,6 +4069,12 @@
           "activity_revision"
         ],
         "properties": {
+          "document_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "$ref": "#/components/schemas/Id"
           },
@@ -3808,6 +4147,12 @@
           "closing_counts"
         ],
         "properties": {
+          "document_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "$ref": "#/components/schemas/Id"
           },
@@ -3889,6 +4234,9 @@
       "ShiftOpen": {
         "type": "object",
         "properties": {
+          "document_claim": {
+            "$ref": "#/components/schemas/DocumentClaim"
+          },
           "note": {
             "type": ["string", "null"],
             "maxLength": 500
@@ -3994,6 +4342,10 @@
           "payment_kind"
         ],
         "properties": {
+          "opening_minor": { "type": "integer" },
+          "sales_minor": { "type": "integer" },
+          "cash_in_minor": { "type": "integer" },
+          "cash_out_minor": { "type": "integer" },
           "payment_type_id": {
             "$ref": "#/components/schemas/Id"
           },
@@ -4023,6 +4375,11 @@
           "variance_minor"
         ],
         "properties": {
+          "opening_minor": { "type": "integer" },
+          "sales_minor": { "type": "integer" },
+          "cash_in_minor": { "type": "integer" },
+          "cash_out_minor": { "type": "integer" },
+          "payment_kind": { "$ref": "#/components/schemas/PaymentKind" },
           "payment_type_id": {
             "$ref": "#/components/schemas/Id"
           },
@@ -4048,6 +4405,7 @@
         "type": "object",
         "required": ["shift_id", "activity_revision", "counts"],
         "properties": {
+          "pending_bill_ids": { "type": "array", "items": { "$ref": "#/components/schemas/Id" }, "uniqueItems": true },
           "shift_id": {
             "$ref": "#/components/schemas/Id"
           },
@@ -4074,6 +4432,7 @@
         "type": "object",
         "required": ["activity_revision", "counts"],
         "properties": {
+          "acknowledged_pending_bill_ids": { "type": "array", "items": { "$ref": "#/components/schemas/Id" }, "uniqueItems": true },
           "activity_revision": {
             "type": "integer",
             "minimum": 1
@@ -4103,7 +4462,7 @@
       },
       "UserPermissions": {
         "type": "object",
-        "description": "Effective user grants. Owners always have all grants. Each action is checked again on the server and in the local register authority.",
+        "description": "Effective user grants. Owners always have all grants. Bill correction flags are managed in Admin Control and default to false for other existing users; using those actions requires client support.",
         "additionalProperties": false,
         "required": [
           "allow_start_working_day",
@@ -4115,7 +4474,10 @@
           "allow_discount_on_item",
           "allow_discount_on_bill",
           "allow_process_payment",
-          "allow_cancel_print_bill"
+          "allow_cancel_print_bill",
+          "allow_void_bill",
+          "allow_edit_closed_bill",
+          "allow_accept_payment"
         ],
         "properties": {
           "allow_start_working_day": {
@@ -4147,7 +4509,10 @@
           },
           "allow_cancel_print_bill": {
             "type": "boolean"
-          }
+          },
+          "allow_void_bill": { "type": "boolean" },
+          "allow_edit_closed_bill": { "type": "boolean" },
+          "allow_accept_payment": { "type": "boolean" }
         }
       },
       "Context": {
@@ -4164,12 +4529,15 @@
           "cashier_shift"
         ],
         "properties": {
+          "document_numbering": {
+            "$ref": "#/components/schemas/BranchNumbering"
+          },
           "profile": {
             "$ref": "#/components/schemas/ContextProfile"
           },
           "operator": {
             "type": "object",
-            "required": ["id", "name", "role"],
+            "required": ["id", "name", "role", "permissions"],
             "properties": {
               "permissions": {
                 "$ref": "#/components/schemas/UserPermissions"
@@ -4264,10 +4632,14 @@
                 "type": "boolean"
               },
               "order_line_history": { "type": "boolean" },
+              "additional_table_bills": { "type": "boolean" },
+              "table_bill_changes": { "type": "boolean" },
               "order_line_void_reasons": { "type": "boolean" },
               "price_change_reasons": { "type": "boolean" },
               "free_item_reasons": { "type": "boolean" },
               "item_discount_details": { "type": "boolean" },
+              "bill_discount": { "type": "boolean" },
+              "sale_tips": { "type": "boolean" },
               "sale_notes": { "type": "boolean" },
               "shift_management": {
                 "type": "boolean"
@@ -4308,6 +4680,23 @@
           "status"
         ],
         "properties": {
+          "pending_sales": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "status", "customer_name", "currency", "guest_cover", "total_minor", "created_at", "updated_at"],
+              "properties": {
+                "id": { "$ref": "#/components/schemas/Id" },
+                "status": { "enum": ["open", "submitted", "bill_requested"] },
+                "customer_name": { "type": "string" },
+                "currency": { "$ref": "#/components/schemas/Currency" },
+                "guest_cover": { "type": ["integer", "null"] },
+                "total_minor": { "type": "integer" },
+                "created_at": { "type": "string", "format": "date-time" },
+                "updated_at": { "type": "string", "format": "date-time" }
+              }
+            }
+          },
           "submitted_sales": {
             "type": "array",
             "items": {
@@ -4531,6 +4920,11 @@
             "type": "string",
             "description": "The source price list, or an empty string for the base price"
           },
+          "normal_price_minor": { "$ref": "#/components/schemas/Amount" },
+          "prices_by_list": {
+            "type": "object",
+            "additionalProperties": { "$ref": "#/components/schemas/Amount" }
+          },
           "label": {
             "type": "string"
           },
@@ -4673,6 +5067,11 @@
             "type": "string",
             "description": "The source price list, or an empty string for the base price"
           },
+          "normal_price_minor": { "$ref": "#/components/schemas/Amount" },
+          "prices_by_list": {
+            "type": "object",
+            "additionalProperties": { "$ref": "#/components/schemas/Amount" }
+          },
           "modifier_groups": {
             "type": "array",
             "items": {
@@ -4704,6 +5103,19 @@
           },
           "price_list_id": {
             "type": "string"
+          },
+          "normal_price_list_id": { "type": "string" },
+          "price_lists": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "name", "is_normal"],
+              "properties": {
+                "id": { "$ref": "#/components/schemas/Id" },
+                "name": { "type": "string" },
+                "is_normal": { "type": "boolean" }
+              }
+            }
           },
           "mode": {
             "type": "string",
@@ -4751,6 +5163,10 @@
           "is_free": { "type": "boolean", "description": "Zeroes the line including its modifiers. Requires a zero discount." },
           "product_id": {
             "$ref": "#/components/schemas/Id"
+          },
+          "price_list_id": {
+            "type": "string",
+            "description": "Price list recorded on the register quote. An empty value selects Normal Rate or the product base price. Omit to use the profile or business default."
           },
           "quantity": {
             "type": "number",
@@ -4816,13 +5232,40 @@
           }
         }
       },
+      "BillDiscount": {
+        "description": "Discount on the pretax subtotal after item discounts. Set null to clear it.",
+        "type": ["object", "null"],
+        "properties": {
+          "amount_minor": { "type": "integer", "minimum": 1, "maximum": 100000000000 },
+          "percent_bps": { "type": "integer", "minimum": 1, "maximum": 10000 },
+          "note": { "type": "string", "minLength": 1, "maxLength": 500 }
+        },
+        "if": { "type": "object" },
+        "then": {
+          "required": ["note"],
+          "oneOf": [{ "required": ["amount_minor"] }, { "required": ["percent_bps"] }]
+        }
+      },
       "BillCreate": {
         "type": "object",
         "required": ["lines"],
         "properties": {
+          "document_claim": {
+            "$ref": "#/components/schemas/DocumentClaim"
+          },
+          "additional_table_bill": { "type": "boolean", "default": false, "description": "Allow a new or moved bill to share a table with another open bill." },
+          "move_table": { "type": "boolean", "description": "Apply the selected table during order submission." },
+          "merge_bill": { "type": "boolean", "description": "Submit an updated bill containing items merged from another order." },
+          "merge_source_id": { "$ref": "#/components/schemas/Id", "description": "Existing submitted bill to void alongside the merged destination bill." },
+          "merge_line_keys": {
+            "type": "object",
+            "additionalProperties": { "$ref": "#/components/schemas/Id" },
+            "description": "Replacement line keys mapped to original keys when both bills used the same line key."
+          },
           "request_bill": { "type": "boolean", "description": "Set true when submitting to save the sale as Bill Requested and lock editing." },
           "expected_total_minor": { "$ref": "#/components/schemas/Amount" },
           "voided_lines": { "$ref": "#/components/schemas/ItemDeletions" },
+          "bill_discount": { "$ref": "#/components/schemas/BillDiscount" },
           "guest_cover": { "type": ["integer", "null"], "minimum": 1, "maximum": 1000 },
           "expected_context": {
             "$ref": "#/components/schemas/ExpectedSaleContext"
@@ -4871,8 +5314,12 @@
         "type": "object",
         "required": ["revision"],
         "properties": {
+          "document_claim": {
+            "$ref": "#/components/schemas/DocumentClaim"
+          },
           "expected_total_minor": { "$ref": "#/components/schemas/Amount" },
           "voided_lines": { "$ref": "#/components/schemas/ItemDeletions" },
+          "bill_discount": { "$ref": "#/components/schemas/BillDiscount" },
           "guest_cover": { "type": ["integer", "null"], "minimum": 1, "maximum": 1000 },
           "expected_context": {
             "$ref": "#/components/schemas/ExpectedSaleContext"
@@ -4953,10 +5400,20 @@
           }
         }
       },
+      "CheckoutTip": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100000000000,
+        "default": 0,
+        "description": "Voluntary tip in the sale currency's minor units. Net payments cover the bill total plus the tip."
+      },
       "Checkout": {
         "type": "object",
         "required": ["revision", "expected_total_minor", "payments"],
         "properties": {
+          "document_claim": {
+            "$ref": "#/components/schemas/DocumentClaim"
+          },
           "expected_context": {
             "$ref": "#/components/schemas/ExpectedSaleContext"
           },
@@ -4967,6 +5424,7 @@
           "expected_total_minor": {
             "$ref": "#/components/schemas/Amount"
           },
+          "tip_minor": { "$ref": "#/components/schemas/CheckoutTip" },
           "payments": {
             "type": "array",
             "items": {
@@ -4994,12 +5452,16 @@
         "type": "object",
         "required": ["reason"],
         "properties": {
+          "document_claim": {
+            "$ref": "#/components/schemas/DocumentClaim"
+          },
           "expected_context": {
             "$ref": "#/components/schemas/ExpectedSaleContext"
           },
           "expected_total_minor": {
             "$ref": "#/components/schemas/Amount"
           },
+          "expected_tip_minor": { "$ref": "#/components/schemas/CheckoutTip" },
           "reason": {
             "type": "string",
             "maxLength": 500
@@ -5235,6 +5697,12 @@
           "settled_by"
         ],
         "properties": {
+          "document_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "item_quantity": {"type": "number", "description": "Signed item quantity in active history mode."},
           "discount_minor": { "type": "integer" },
           "tax_1_amount": { "type": "integer" },
@@ -5465,8 +5933,20 @@
           "payments"
         ],
         "properties": {
+          "document_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "guest_cover": { "type": ["integer", "null"], "minimum": 1, "maximum": 1000 },
           "discount_minor": { "type": "integer" },
+          "bill_discount": { "$ref": "#/components/schemas/BillDiscount" },
+          "bill_discount_amount_minor": { "type": ["integer", "null"] },
+          "tip_minor": {
+            "type": "integer",
+            "description": "Tip in the sale currency's minor units. A reversal records the original tip as a negative amount."
+          },
           "tax_1_amount": { "type": "integer" },
           "tax_2_amount": { "type": "integer" },
           "tax_3_amount": { "type": "integer" },

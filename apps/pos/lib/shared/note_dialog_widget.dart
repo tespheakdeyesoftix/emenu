@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -9,11 +11,15 @@ class NoteDialogWidget extends StatefulWidget {
     required this.title,
     required this.initial,
     required this.saved,
+    required this.forgetNote,
+    required this.requireReason,
   });
 
   final String title;
   final String? initial;
   final List<String> saved;
+  final Future<void> Function(String) forgetNote;
+  final bool requireReason;
 
   static Future<void> edit(
     BuildContext context, {
@@ -21,7 +27,8 @@ class NoteDialogWidget extends StatefulWidget {
     required String noteKey,
     required String title,
     required String? initial,
-    required bool Function(String) apply,
+    required FutureOr<bool> Function(String) apply,
+    bool requireReason = false,
   }) async {
     final saved = await database.savedNotes(noteKey);
     if (!context.mounted) return;
@@ -31,9 +38,11 @@ class NoteDialogWidget extends StatefulWidget {
         title: title,
         initial: initial,
         saved: saved,
+        forgetNote: (note) => database.forgetNote(noteKey, note),
+        requireReason: requireReason,
       ),
     );
-    if (result == null || !context.mounted || !apply(result.text)) return;
+    if (result == null || !context.mounted || !await apply(result.text)) return;
     if (result.remember && result.text.isNotEmpty) {
       await database.rememberNote(noteKey, result.text);
     }
@@ -45,6 +54,7 @@ class NoteDialogWidget extends StatefulWidget {
 
 class _NoteDialogWidgetState extends State<NoteDialogWidget> {
   late CartReason _note = (text: widget.initial?.trim() ?? '', remember: false);
+  late final _saved = [...widget.saved];
 
   @override
   Widget build(BuildContext context) => AlertDialog(
@@ -57,15 +67,26 @@ class _NoteDialogWidgetState extends State<NoteDialogWidget> {
         spacing: 6,
         children: [
           ReusableReasonField(
-            reasons: widget.saved,
+            reasons: _saved,
             initialReason: _note,
-            label: 'cart_note'.tr,
-            rememberLabel: 'cart_remember_note'.tr,
+            label: (widget.requireReason ? 'reason' : 'cart_note').tr,
+            rememberLabel: (widget.requireReason
+                    ? 'cart_remember_reason'
+                    : 'cart_remember_note')
+                .tr,
+            forgetLabel: (widget.requireReason
+                    ? 'cart_forget_reason'
+                    : 'cart_forget_note')
+                .tr,
             showSavedState: true,
             maxLength: 500,
             maxLines: 3,
             autofocus: true,
             onChanged: (note) => setState(() => _note = note),
+            onForget: (note) async {
+              await widget.forgetNote(note);
+              if (mounted) setState(() => _saved.remove(note));
+            },
           ),
           if (_note.text.length > 500)
             Text(
@@ -81,10 +102,11 @@ class _NoteDialogWidgetState extends State<NoteDialogWidget> {
         child: Text('back'.tr),
       ),
       FilledButton(
-        onPressed: _note.text.length > 500
+        onPressed: (_note.text.length > 500 ||
+                widget.requireReason && _note.text.isEmpty)
             ? null
             : () => Navigator.pop<CartReason>(context, _note),
-        child: Text('save'.tr),
+        child: Text((widget.requireReason ? 'confirm' : 'save').tr),
       ),
     ],
   );

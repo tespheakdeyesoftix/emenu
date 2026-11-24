@@ -127,6 +127,149 @@ Matcher errorCode(String code) =>
 void main() {
   timezones.initializeTimeZones();
 
+  test('splits a submitted table bill into 45, splits it again and restores it atomically', () async {
+    final database = RegisterDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    await prepare(database);
+    final data = snapshot('morning');
+    (data['context']['capabilities'] as Map)['split_bill'] = true;
+    (data['context']['capabilities'] as Map)['repeat_bill_split'] = true;
+    await database.saveSnapshot(profileId, data);
+    final authority = RegisterAuthority(database, now: () => overnight);
+    final original = order(quantity: 45);
+    Future<Json> send(String commandId, Json body) => authority.execute(
+      commandId: commandId, operatorId: 'owner', action: RegisterAction.hold, body: body,
+    );
+    final plan = List.generate(45, (_) => [1000]);
+    await send('create_original_split_bill', original);
+    final proposal = {
+      'bill_id': 'create_original_split_bill',
+      'bill_revision': 1,
+      'expected_context': original['expected_context'],
+      'split_parts': plan,
+    };
+    await expectLater(send('invalid_unsubmitted_split', proposal),
+      throwsA(isA<FormatException>().having((e) => e.message, 'message', 'SPLIT_SUBMIT_REQUIRED')));
+    await send('submit_original_split_bill', {
+      ...original, 'bill_id': 'create_original_split_bill', 'bill_revision': 1,
+      'table_status': 'occupied', 'submit_order': true,
+    });
+    proposal['bill_revision'] = 2;
+    final receipt = await send('save_split_bill_parts', proposal);
+    expect(await send('save_split_bill_parts', proposal), receipt);
+    final bills = await database.watchHeldBills(profileId: profileId).first;
+    expect(bills, hasLength(45));
+    expect(bills.fold<int>(0, (sum, bill) => sum +
+      (jsonObjectFromString(bill.payload)['total_minor'] as int)), original['total_minor']);
+    final sibling = bills.firstWhere((bill) => bill.id != 'create_original_split_bill');
+    expect(sibling.tableId, 'table');
+    final originalBill = bills.firstWhere((bill) => bill.id == 'create_original_split_bill');
+    for (final source in [originalBill, sibling]) {
+      final operation = {
+        'bill_id': source.id, 'bill_revision': source.revision,
+        'split_parts': [[500], [500]],
+        'expected_context': original['expected_context'],
+      };
+      final result = await send('split_again_${source.id}', operation);
+      expect(result['bill_id'], source.id);
+      expect(await send('split_again_${source.id}', operation), result);
+    }
+    final repeated = await database.watchHeldBills(profileId: profileId).first;
+    expect(repeated, hasLength(47));
+    final payloads = repeated.map((bill) => jsonObjectFromString(bill.payload));
+    expect(payloads.map((payload) => payload['split_index']).toSet(), hasLength(47));
+    expect(payloads.every((payload) => payload['split_root_id'] == originalBill.id), isTrue);
+    expect(payloads.fold<int>(0, (sum, payload) => sum + (payload['total_minor'] as int)),
+      original['total_minor']);
+    await send('restore_split_bill_parts', {
+      'bill_id': sibling.id, 'bill_revision': sibling.revision + 1,
+      'restore_split': true, 'expected_context': original['expected_context'],
+    });
+    final restored = (await database.watchHeldBills(profileId: profileId).first).single;
+    expect(restored.id, 'create_original_split_bill');
+    expect(CartLine.billLines(jsonObjectFromString(restored.payload)).single.quantity, 45);
+    expect(await database.select(database.discardedBills).get(), hasLength(46));
+
+    await send('split_after_restoring', {
+      'bill_id': restored.id,
+      'bill_revision': restored.revision,
+      'split_parts': [[25000], [20000]],
+      'expected_context': original['expected_context'],
+    });
+    final next = await database.watchHeldBills(profileId: profileId).first;
+    final nextRoot = next.singleWhere((bill) => bill.id == restored.id);
+    final nextChild = next.singleWhere((bill) => bill.id != restored.id);
+    await database.discardHeldBill(nextRoot.id, profileId, nextRoot.revision);
+    await send('split_without_held_root', {
+      'bill_id': nextChild.id,
+      'bill_revision': nextChild.revision,
+      'split_parts': [[15000], [5000]],
+      'expected_context': original['expected_context'],
+    });
+    final openParts = (await database.watchHeldBills(profileId: profileId).first)
+        .map((bill) => jsonObjectFromString(bill.payload));
+    expect(openParts.map((part) => part['split_index']), unorderedEquals([1, 2]));
+    expect(openParts.map((part) => part['split_root_id']), everyElement(restored.id));
+  });
+
+  test('moves and merges submitted items across table bills atomically', () async {
+    final database = RegisterDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    await prepare(database);
+    final data = snapshot('morning');
+    (data['context']['capabilities'] as Map<String, bool>).addAll({
+      'split_bill': true, 'table_bill_split': true, 'additional_table_bills': true,
+    });
+    await database.saveSnapshot(profileId, data);
+    final authority = RegisterAuthority(database, now: () => overnight);
+    Future<Json> send(String commandId, Json body) => authority.execute(
+      commandId: commandId, operatorId: 'owner', action: RegisterAction.hold, body: body,
+    );
+    final source = order(quantity: 4);
+    final other = order(quantity: 2);
+    await send('table_source_bill', {...source, 'submit_order': true, 'table_status': 'occupied'});
+    await send('table_other_bill', {
+      ...other, 'submit_order': true, 'table_status': 'occupied', 'additional_table_bill': true,
+    });
+    final queued = {
+      'bill_id': 'table_source_bill', 'bill_revision': 1,
+      'expected_context': source['expected_context'],
+      'table_split': {
+        'bills': [
+          {'id': 'table_source_bill', 'revision': 1},
+          {'id': 'table_other_bill', 'revision': 1},
+        ],
+        'parts': [[3000, 2000], [0, 0], [1000, 0]],
+      },
+    };
+    final accepted = await send('rearrange_table_parts', queued);
+    expect(await send('rearrange_table_parts', queued), accepted);
+    final active = await database.watchHeldBills(profileId: profileId).first;
+    expect(active, hasLength(2));
+    final kept = active.singleWhere((bill) => bill.id == 'table_source_bill');
+    final keptData = jsonObjectFromString(kept.payload);
+    expect(CartLine.billLines(keptData).map((line) => line.quantity), [3, 2]);
+    expect(active.fold<int>(0, (sum, bill) =>
+      sum + (jsonObjectFromString(bill.payload)['total_minor'] as int)),
+      (source['total_minor'] as int) + (other['total_minor'] as int));
+    expect((await database.select(database.discardedBills).get()).single.billId, 'table_other_bill');
+    final added = active.singleWhere((bill) => bill.id != kept.id);
+    final merged = await send('merge_current_bill_into_added_bill', {
+      'bill_id': kept.id,
+      'bill_revision': kept.revision,
+      'expected_context': source['expected_context'],
+      'table_split': {
+        'bills': [
+          {'id': kept.id, 'revision': kept.revision},
+          {'id': added.id, 'revision': added.revision},
+        ],
+        'parts': [[0, 0, 0], [3000, 2000, 1000]],
+      },
+    });
+    expect(merged['bill_id'], added.id);
+    expect((await database.watchHeldBills(profileId: profileId).first).single.id, added.id);
+  });
+
   test(
     'an approved recovery survives restart and retries a lost acknowledgment',
     () async {
@@ -1222,6 +1365,10 @@ void main() {
               'id': token,
               'name': token,
               'role': token == 'owner' ? 'owner' : 'cashier',
+              'permissions': {
+                'allow_process_payment': true,
+                'allow_void_bill': true,
+              },
             },
           };
         },
@@ -1374,7 +1521,11 @@ void main() {
         staffCredential: secondGrant,
         id: 'lan_void_command',
         action: RegisterAction.discard,
-        body: {'bill_id': 'lan_void_bill', 'bill_revision': 1},
+        body: {
+          'bill_id': 'lan_void_bill',
+          'bill_revision': 1,
+          'reason': 'Guest cancelled',
+        },
       );
       expect(await discard(), {'bill_id': 'lan_void_bill'});
       expect(await discard(), {'bill_id': 'lan_void_bill'});
@@ -1524,6 +1675,73 @@ void main() {
     final unlocked = (await database.heldBill(profileId, next.id))!;
     expect(jsonObject(jsonDecode(unlocked.payload))['status'], 'submitted');
     expect(unlocked.revision, next.revision + 1);
+  });
+
+  test('resubmitting a local table bill uses the replacement day on the same date', () async {
+    final database = RegisterDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    final authority = RegisterAuthority(database, now: () => overnight);
+    await prepare(database);
+    await authority.execute(
+      commandId: 'original_bill',
+      operatorId: 'owner',
+      action: RegisterAction.hold,
+      body: {
+        ...order(),
+        'submit_order': true,
+        'table_status': 'occupied',
+      },
+    );
+    await database.acknowledgeSubmittedOrder(
+      (await database.nextSubmittedOrder())!,
+    );
+    final held = (await database.heldBill(profileId, 'original_bill'))!;
+    final previous = CartLine.billLines(jsonObjectFromString(held.payload)).single;
+    final added = CartLine(coffee, quantity: 2);
+    final edit = {
+      ...order(billId: held.id, revision: held.revision, shift: 'night'),
+      'submit_order': true,
+      'table_status': 'occupied',
+      'total_minor': previous.totals(config).total + added.totals(config).total,
+      'quote': [previous.quote(config), added.quote(config)],
+    };
+
+    Future<Json> replaceDay(String date) async {
+      final state = snapshot('night');
+      final context = jsonObject(state['context'])
+        ..['working_day'] = {'id': 'replacement_day', 'business_date': date};
+      await database.saveSnapshot(profileId, {...state, 'context': context});
+      return registerOperatingContext(context, overnight);
+    }
+
+    final differentDate = await replaceDay('2026-11-12');
+    await expectLater(
+      authority.execute(
+        commandId: 'different_day',
+        operatorId: 'cashier',
+        action: RegisterAction.hold,
+        body: {...edit, 'expected_context': differentDate},
+      ),
+      throwsA(errorCode('BILL_WORKING_DAY_CHANGED')),
+    );
+    expect(await database.nextSubmittedOrder(), isNull);
+    expect((await database.heldBill(profileId, held.id))?.revision, held.revision);
+
+    final replacement = await replaceDay('2026-11-11');
+    await authority.execute(
+      commandId: 'submit_edit',
+      operatorId: 'cashier',
+      action: RegisterAction.hold,
+      body: {...edit, 'expected_context': replacement},
+    );
+    final updated = (await database.heldBill(profileId, held.id))!;
+    expect(updated.workingDayId, 'replacement_day');
+    expect(updated.revision, held.revision + 1);
+    final submitted = (await database.nextSubmittedOrder())!;
+    expect(submitted.saleId, held.id);
+    final payload = jsonObjectFromString(submitted.payload);
+    expect(payload['expected_context'], replacement);
+    expect(jsonRows(payload['lines']).map((line) => line['quantity']), [1, 2]);
   });
 
   test('checkout after shift handoff keeps business date and replays after restart', () async {

@@ -144,7 +144,11 @@ class CartItemRow extends StatelessWidget {
                                 children: [
                                   TextSpan(text: "${'cart_discount'.tr} · "),
                                   TextSpan(
-                                    text: displayAmount(-discountAmount, currency),
+                                    text: displayDiscount(
+                                      -discountAmount,
+                                      currency,
+                                      rateBps: line.discountBps,
+                                    ),
                                     style: TextStyle(color: colors.error),
                                   ),
                                   if (line.discountNote case final note?)

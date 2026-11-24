@@ -19,7 +19,7 @@
       </div>
       <div class="overflow-x-auto">
       <ListView :columns="columns" :rows="users" row-key="id"
-        :options="{ selectable: false, rowHeight: 76 }" class="!w-full !min-w-[650px] p-2">
+        :options="{ selectable: false, rowHeight: 76, getRowRoute: () => null }" class="!w-full !min-w-[880px] p-2">
         <template #cell="{ column, row }">
           <div v-if="column.key === 'name'" class="min-w-0">
             <p class="truncate font-semibold">{{ row.name }}</p>
@@ -30,11 +30,11 @@
           <span v-else-if="column.key === 'permissions'" class="text-sm text-ink-gray-6">
             {{ t('staff.allowedCount', { count: permissionCount(row), total: userPermissionKeys.length }) }}
           </span>
-          <div v-else class="flex justify-end gap-2">
+          <div v-else class="flex w-full items-center justify-end gap-2 whitespace-nowrap p-1" data-user-actions>
             <span v-if="row.role === 'owner'" class="text-sm text-ink-gray-5">{{ t("staff.accountOwner") }}</span>
             <template v-else>
-              <Button variant="subtle" :disabled="store.isReadOnly || row.memberships > 1" @click="edit(row)">{{ t("common.edit") }}</Button>
-              <Button variant="ghost" theme="red" :disabled="store.isReadOnly" @click="removeTarget = row">{{ t("staff.remove") }}</Button>
+              <Button variant="outline" size="md" icon-left="lucide-pencil" class="shrink-0" :disabled="store.isReadOnly || row.memberships > 1" @click.stop="edit(row)">{{ t("common.edit") }}</Button>
+              <Button variant="ghost" theme="red" size="md" icon-left="lucide-user-minus" class="shrink-0" :disabled="store.isReadOnly" @click.stop="removeTarget = row">{{ t("staff.remove") }}</Button>
             </template>
           </div>
         </template>
@@ -45,28 +45,58 @@
 
   <ModalPanel :open="Boolean(draft)" :title="t(draft?.id ? 'staff.edit' : 'staff.add')"
     size="large" :close-on-backdrop="!saving" @close="close">
-    <form v-if="draft" id="staff-user-form" class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]" @submit.prevent="save">
-      <div class="space-y-4">
-        <TextInput v-model="draft.name" :label="t('staff.name')" size="lg" variant="outline" maxlength="120" required :disabled="saving" />
-        <TextInput v-model="draft.email" :label="t('staff.email')" type="email" size="lg" variant="outline" maxlength="254" required :disabled="saving || Boolean(draft.id)" />
-        <TextInput v-model="password" :label="t(draft.id ? 'staff.newPassword' : 'staff.password')" type="password"
-          size="lg" variant="outline" minlength="8" maxlength="128" :required="!draft.id"
-          :description="draft.id ? t('staff.passwordHelp') : undefined" :disabled="saving" autocomplete="new-password" />
-        <TextInput v-model="draft.username" :label="t('staff.username')" size="lg" variant="outline" maxlength="40"
-          :description="t('staff.usernameHelp')" :disabled="saving" />
-        <Select v-model="draft.role" :label="t('staff.role')" :options="roleOptions" size="lg" variant="outline" :disabled="saving" />
-        <fieldset v-if="draft.role === 'editor'" class="space-y-2" :disabled="saving">
-          <legend class="mb-2 text-base-semibold">{{ t("staff.profiles") }}</legend>
-          <p v-if="!profiles.length" class="text-sm text-ink-gray-5">{{ t("staff.noProfiles") }}</p>
-          <Checkbox class="!flex w-full" v-for="profile in profiles" :key="profile.id" :label="profile.name" :description="profile.branch"
-            :model-value="draft.profile_ids.includes(profile.id)" @update:model-value="toggleProfile(profile.id, $event === true)" />
-        </fieldset>
-        <p v-else class="text-sm text-ink-gray-5">{{ t("staff.managerProfiles") }}</p>
+    <form v-if="draft" id="staff-user-form" class="grid items-start gap-6 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.4fr)]" @submit.prevent="save">
+      <div class="min-w-0 space-y-5">
+        <section class="space-y-4" aria-labelledby="staff-account-heading">
+          <h3 id="staff-account-heading" class="m-0 flex items-center gap-2 text-base-semibold text-ink-gray-9">
+            <Icon name="lucide-user-round" class="size-4 text-ink-gray-5" />
+            {{ t("staff.accountDetails") }}
+          </h3>
+          <TextInput v-model="draft.name" :label="t('staff.name')" size="lg" variant="outline" maxlength="120" required :disabled="saving" />
+          <TextInput v-model="draft.email" :label="t('staff.email')" type="email" size="lg" variant="outline" maxlength="254" required :disabled="saving || Boolean(draft.id)" />
+          <TextInput v-model="password" :label="t(draft.id ? 'staff.newPassword' : 'staff.password')" type="password"
+            size="lg" variant="outline" minlength="8" maxlength="128" :required="!draft.id"
+            :description="draft.id ? t('staff.passwordHelp') : undefined" :disabled="saving" autocomplete="new-password" />
+          <TextInput v-model="draft.username" :label="t('staff.username')" size="lg" variant="outline" maxlength="40"
+            :description="t('staff.usernameHelp')" :disabled="saving" />
+          <Select v-model="draft.role" :label="t('staff.role')" :options="roleOptions" size="lg" variant="outline" :disabled="saving" />
+        </section>
+        <section class="rounded-xl border border-outline-gray-1 bg-surface-gray-1 p-4" aria-labelledby="staff-profiles-heading">
+          <h3 id="staff-profiles-heading" class="mb-3 mt-0 flex items-center gap-2 text-base-semibold">
+            <Icon name="lucide-monitor" class="size-4 text-ink-gray-5" />
+            {{ t("staff.profiles") }}
+          </h3>
+          <fieldset v-if="draft.role === 'editor'" class="max-h-48 space-y-3 overflow-y-auto" :disabled="saving" :aria-label="t('staff.profiles')">
+            <p v-if="!profiles.length" class="m-0 text-sm text-ink-gray-5">{{ t("staff.noProfiles") }}</p>
+            <Checkbox class="!flex w-full" v-for="profile in profiles" :key="profile.id" :label="profile.name" :description="profile.branch"
+              :model-value="draft.profile_ids.includes(profile.id)" @update:model-value="toggleProfile(profile.id, $event === true)" />
+          </fieldset>
+          <p v-else class="m-0 text-sm text-ink-gray-5">{{ t("staff.managerProfiles") }}</p>
+        </section>
       </div>
-      <fieldset class="space-y-3 rounded-xl border border-outline-gray-1 p-4" :disabled="saving">
-        <legend class="px-1 text-base-semibold">{{ t("staff.permissions") }}</legend>
-        <Checkbox class="!flex w-full" v-for="key in userPermissionKeys" :key="key" v-model="draft.permissions[key]" :label="t('staff.actions.' + key)" />
-      </fieldset>
+      <section class="min-w-0 space-y-4" aria-labelledby="staff-permissions-heading" data-permission-panel>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 id="staff-permissions-heading" class="m-0 flex items-center gap-2 text-base-semibold text-ink-gray-9">
+            <Icon name="lucide-shield-check" class="size-4 text-ink-gray-5" />
+            {{ t("staff.permissions") }}
+          </h3>
+          <Badge :label="t('staff.allowedCount', { count: permissionCount(draft), total: userPermissionKeys.length })" theme="gray" />
+        </div>
+        <div class="grid gap-4 sm:grid-cols-2">
+          <fieldset v-for="group in permissionGroups" :key="group.id" :disabled="saving"
+            class="min-w-0 rounded-xl border border-outline-gray-1 p-4" :aria-labelledby="'staff-permission-' + group.id">
+            <div :id="'staff-permission-' + group.id" class="mb-4 flex items-center gap-2 text-base-semibold text-ink-gray-9">
+              <Icon :name="group.icon" class="size-4 shrink-0 text-ink-gray-5" />
+              {{ t("staff.groups." + group.id) }}
+            </div>
+            <div class="space-y-3">
+              <Checkbox v-for="key in group.keys" :key="key" v-model="draft.permissions[key]"
+                class="!flex w-full" :label="t('staff.actions.' + key)" :data-permission="key"
+                :description="group.id === 'corrections' ? t('staff.descriptions.' + key) : undefined" />
+            </div>
+          </fieldset>
+        </div>
+      </section>
       <Alert v-if="saveError" theme="red" :title="saveError" class="lg:col-span-2" />
     </form>
     <template #footer>
@@ -82,11 +112,11 @@
 </template>
 
 <script setup lang="ts">
-import { Alert, Badge, Button, Checkbox, LoadingText, Select, TextInput } from "frappe-ui";
+import { Alert, Badge, Button, Checkbox, Icon, LoadingText, Select, TextInput } from "frappe-ui";
 import { ListView } from "frappe-ui/experimental";
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { userPermissionKeys, type UserPermissions } from "../../../../shared/userPermissions";
+import { userPermissionKeys, type UserPermission, type UserPermissions } from "../../../../shared/userPermissions";
 import { AUTH_VERSION, createPasswordProof } from "../utils/passwordProof";
 import { ControlRequestError, useAdminStore } from "../stores/admin";
 import PageHeader from "../components/PageHeader.vue";
@@ -114,11 +144,23 @@ const removeTarget = ref<Staff | null>(null);
 const removing = ref(false);
 const removeError = ref("");
 const roleOptions = computed(() => ["editor","manager"].map(value => ({ value, label: t("staff.roles." + value) })));
+const permissionGroups: { id: string; icon: string; keys: UserPermission[] }[] = [
+  { id: "operations", icon: "lucide-calendar-clock", keys: [
+    "allow_start_working_day", "allow_close_working_day", "allow_start_cashier_shift", "allow_close_cashier_shift",
+  ] },
+  { id: "items", icon: "lucide-package", keys: [
+    "allow_change_product_price", "allow_free_item", "allow_discount_on_item",
+  ] },
+  { id: "payments", icon: "lucide-receipt", keys: [
+    "allow_discount_on_bill", "allow_process_payment", "allow_accept_payment", "allow_cancel_print_bill",
+  ] },
+  { id: "corrections", icon: "lucide-file-pen-line", keys: ["allow_void_bill", "allow_edit_closed_bill"] },
+];
 const columns = computed(() => [
   { key: "name", label: t("staff.name"), width: "minmax(240px,2fr)" },
   { key: "role", label: t("staff.role"), width: "120px" },
   { key: "permissions", label: t("staff.permissions"), width: "minmax(130px,1fr)" },
-  { key: "actions", label: "", width: "160px" },
+  { key: "actions", label: "", width: "280px", align: "end" },
 ]);
 function message(cause: unknown) {
   if (cause instanceof ControlRequestError && cause.serverCode === "PLAN_USER_LIMIT") return t("staff.limitReached");
@@ -136,7 +178,7 @@ async function load() {
   } catch (cause) { error.value = message(cause); }
   finally { loading.value = false; }
 }
-function permissionCount(user: Staff) { return userPermissionKeys.filter(key => user.permissions[key]).length; }
+function permissionCount(user: Pick<Staff, "permissions">) { return userPermissionKeys.filter(key => user.permissions[key]).length; }
 function edit(user?: Staff) {
   if (store.isReadOnly || (!user && atCapacity.value)) return;
   draft.value = user ? {

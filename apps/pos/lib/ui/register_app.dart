@@ -5,9 +5,10 @@ import 'package:get/get.dart';
 
 import '../auths/login_binding.dart';
 import '../auths/login_screen.dart';
+import '../auths/login_service.dart';
+import '../auths/widgets/switch_user_dialog_widget.dart';
 import '../core/api_endpoint.dart';
 import '../core/pos_api.dart';
-import '../core/register_shift_reports.dart';
 import '../features/customers/customer_binding.dart';
 import '../features/customers/customer_controller.dart';
 import '../features/customers/customer_screen.dart';
@@ -97,23 +98,40 @@ class _RegisterShellState extends State<RegisterShell> {
   bool _choosingExit = false;
   bool _drawerOpen = false;
 
+  Future<void> _switchUser() async {
+    if (!mounted || controller.busy.value) return;
+    controller.message.value = null;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => SwitchUserDialogWidget(service: Get.find<LoginService>()),
+    );
+  }
+
   Future<void> _openOperatingSetup() async {
-    if (controller.needsWorkingDay) {
-      if (!shiftManager(controller.operator.value?.role ?? '')) {
-        controller.message.value = 'shift_wait_for_manager';
-        return;
-      }
-      if (!await app.onConfirm('shift_confirm_open_day'.tr) ||
-          !mounted ||
-          !controller.canOpenOperatingSession) {
-        return;
-      }
-      if (controller.needsWorkingDay &&
-          !await controller.operation(ApiEndpoint.workingDays, {})) {
-        return;
-      }
+    if (controller.needsCashierShift) {
+      await OpenShiftDialogWidget.open(context, controller);
+      return;
     }
-    if (mounted) await OpenShiftDialogWidget.open(context, controller);
+    if (!controller.needsWorkingDay) return;
+    if (!controller.allowsStartingWorkingDay) {
+      controller.message.value = 'shift_wait_for_day_operator';
+      return;
+    }
+    final operatorId = controller.operator.value?.id;
+    final profileId = controller.installation.value?.profileId;
+    if (await app.onConfirm('shift_confirm_open_day'.tr) &&
+        mounted &&
+        operatorId == controller.operator.value?.id &&
+        profileId == controller.installation.value?.profileId &&
+        controller.canOpenOperatingSession &&
+        controller.needsWorkingDay) {
+      if (!controller.allowsStartingWorkingDay) {
+        controller.message.value = 'shift_wait_for_day_operator';
+        return;
+      }
+      await controller.operation(ApiEndpoint.workingDays, {});
+    }
   }
 
   Future<void> _leaveSale(bool selling, VoidCallback navigate) async {
@@ -214,17 +232,15 @@ class _RegisterShellState extends State<RegisterShell> {
         (RegisterController.historyTab, Icons.receipt_long_outlined, 'history'),
         (RegisterController.shiftTab, Icons.schedule, 'shift'),
       ];
-      final table = tableSale
-          ? controller.tables
-                .where((row) => row['id'] == controller.tableId.value)
-                .firstOrNull
-          : null;
+      final table = selling ? controller.sales.selectedTable : null;
+      final billCount = table == null
+          ? 0
+          : controller.sales.pendingTableBills([table])[table['id']]?.length ??
+                0;
       final title = switch (selected) {
         RegisterController.profileTab => 'user_profile'.tr,
         RegisterController.customersTab => 'customers'.tr,
         RegisterController.tablesTab => 'table_plan'.tr,
-        RegisterController.sellTab =>
-          table == null ? 'sell'.tr : '${'sell'.tr} · ${tableLabel(table)}',
         _ => destinations.firstWhere((row) => row.$1 == selected).$3.tr,
       };
       final colors = Theme.of(context).colorScheme;
@@ -286,20 +302,15 @@ class _RegisterShellState extends State<RegisterShell> {
                     style: Theme.of(context).textTheme.labelMedium
                         ?.copyWith(color: colors.onSurfaceVariant),
                   ),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 2,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.headlineSmall,
-                      ),
-                      if (selling) _SaleStatusBadge(controller.sales),
-                    ],
-                  ),
+                  if (selling)
+                    _SaleHeading(controller.sales)
+                  else
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.headlineSmall,
+                    ),
                 ],
               ),
               actions: [
@@ -311,6 +322,19 @@ class _RegisterShellState extends State<RegisterShell> {
                         selectDestination(RegisterController.tablesTab),
                   ),
                 ConnectionStatusWidget(connected: online, label: status.tr),
+                if (table != null && billCount > 1)
+                  IconButton(
+                    tooltip: '${'table_pending_bills'.tr} · $billCount',
+                    onPressed: () => Get.find<SaleController>().openTable(
+                      context,
+                      table,
+                      fromSale: true,
+                    ),
+                    icon: Badge(
+                      label: Text('$billCount'),
+                      child: const Icon(Icons.receipt_long_outlined),
+                    ),
+                  ),
                 if (wide && owner)
                   IconButton(
                     onPressed: () => _storeDevices(context),
@@ -366,9 +390,9 @@ class _RegisterShellState extends State<RegisterShell> {
                               const Icon(Icons.schedule, size: 18),
                               Flexible(
                                 child: Text(
-                                  (controller.needsWorkingDay
-                                          ? 'open_day'
-                                          : 'open_shift')
+                                  (controller.needsCashierShift
+                                          ? 'open_shift'
+                                          : 'open_day')
                                       .tr,
                                 ),
                               ),
@@ -446,8 +470,16 @@ class _RegisterShellState extends State<RegisterShell> {
                           },
                         ),
                       ListTile(
+                        leading: const Icon(Icons.switch_account_outlined),
+                        title: Text('switch_user'.tr),
+                        onTap: () {
+                          Navigator.pop(context);
+                          _switchUser();
+                        },
+                      ),
+                      ListTile(
                         leading: const Icon(Icons.lock_outline),
-                        title: Text('lock'.tr),
+                        title: Text('lock_out'.tr),
                         onTap: () {
                           Navigator.pop(context);
                           _leaveSale(selling, controller.lock);
@@ -537,11 +569,28 @@ class _RegisterShellState extends State<RegisterShell> {
                             child: LanguageButton(iconOnly: true),
                           ),
                         ),
-                        _RailItem(
-                          icon: const Icon(Icons.lock_outline),
-                          label: 'lock'.tr,
-                          selected: false,
-                          onTap: () => _leaveSale(selling, controller.lock),
+                        MenuAnchor(
+                          menuChildren: [
+                            MenuItemButton(
+                              leadingIcon: const Icon(
+                                Icons.switch_account_outlined,
+                              ),
+                              onPressed: _switchUser,
+                              child: Text('switch_user'.tr),
+                            ),
+                            MenuItemButton(
+                              leadingIcon: const Icon(Icons.lock_outline),
+                              onPressed: () =>
+                                  _leaveSale(selling, controller.lock),
+                              child: Text('lock_out'.tr),
+                            ),
+                          ],
+                          builder: (context, menu, child) => _RailItem(
+                            icon: const Icon(Icons.lock_outline),
+                            label: 'lock'.tr,
+                            selected: false,
+                            onTap: () => menu.isOpen ? menu.close() : menu.open(),
+                          ),
                         ),
                         _RailItem(
                           icon: const Icon(Icons.person_outline),
@@ -596,13 +645,14 @@ class _RegisterShellState extends State<RegisterShell> {
       : Icon(icon);
 }
 
-class _SaleStatusBadge extends StatelessWidget {
-  const _SaleStatusBadge(this.sales);
+class _SaleHeading extends StatelessWidget {
+  const _SaleHeading(this.sales);
 
   final SaleService sales;
 
   @override
   Widget build(BuildContext context) => Obx(() {
+    final table = sales.selectedTable;
     final status = sales.activeSaleStatus;
     final (label, colorKey) = switch (status) {
       'occupied' => ('sales_submitted', 'occupied'),
@@ -615,23 +665,37 @@ class _SaleStatusBadge extends StatelessWidget {
       colorKey,
       configured is Map ? jsonObject(configured) : {},
     );
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: background,
-        shape: const StadiumBorder(),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-        child: Text(
-          label.tr,
-          style: Theme.of(context).textTheme.labelMedium?.copyWith(
-            color: background.computeLuminance() > 0.179
-                ? Colors.black
-                : Colors.white,
-            fontWeight: FontWeight.w700,
+    final theme = Theme.of(context);
+    return Wrap(
+      spacing: 8,
+      runSpacing: 2,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          table == null ? 'sell'.tr : '${'sell'.tr} · ${tableLabel(table)}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.headlineSmall,
+        ),
+        DecoratedBox(
+          decoration: ShapeDecoration(
+            color: background,
+            shape: const StadiumBorder(),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+            child: Text(
+              label.tr,
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: background.computeLuminance() > 0.179
+                    ? Colors.black
+                    : Colors.white,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
           ),
         ),
-      ),
+      ],
     );
   });
 }

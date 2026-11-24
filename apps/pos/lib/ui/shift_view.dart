@@ -9,12 +9,16 @@ import '../core/pricing.dart';
 import '../core/register_database.dart';
 import '../core/register_shift_reports.dart';
 import '../features/register/register_controller.dart';
+import '../features/shifts/widgets/close_shift_dialog_widget.dart';
 import '../features/shifts/widgets/open_shift_dialog_widget.dart';
 import '../shared/forms/app_selection_field.dart';
 import '../shared/forms/app_text_field.dart';
 import '../shared/surface_card.dart';
 import 'shared_widgets.dart';
 import 'shift_reports_view.dart';
+import 'shift_pending_bills.dart';
+
+enum _ShiftTab { current, pending, reports }
 
 class ShiftView extends StatefulWidget {
   const ShiftView(this.controller, {super.key});
@@ -30,8 +34,16 @@ class _ShiftViewState extends State<ShiftView> {
   late final Worker watcher;
   Timer? refreshDelay;
   Json? report, sync;
+  String? reportOperator, reportProfile;
   DateTime? updatedAt;
   bool loading = false, unavailable = false;
+  _ShiftTab tab = _ShiftTab.current;
+  StreamSubscription<List<Json>>? queueSubscription;
+  (String, String, bool)? queueScope;
+  List<Json>? queue;
+  bool queueError = false, allShifts = false;
+  int remoteRequest = 0;
+  bool readingRemoteQueue = false;
   int request = 0;
 
   Json get business => jsonObject(controller.context['business']);
@@ -45,9 +57,13 @@ class _ShiftViewState extends State<ShiftView> {
     super.initState();
     watcher = everAll([
       controller.snapshot,
+      controller.installation,
+      controller.paired,
       controller.shiftRefreshRevision,
       controller.pending,
       controller.storeSyncHead,
+      controller.operator,
+      controller.online,
     ], (_) => _schedule());
     _schedule();
   }
@@ -56,52 +72,197 @@ class _ShiftViewState extends State<ShiftView> {
   void dispose() {
     watcher.dispose();
     refreshDelay?.cancel();
+    queueSubscription?.cancel();
     super.dispose();
   }
 
+  void _bindQueue() {
+    final profile = controller.installation.value?.profileId;
+    final operator = controller.operator.value?.id;
+    final scope = profile == null || operator == null
+        ? null
+        : (profile, operator, controller.paired.value);
+    if (scope == queueScope) return;
+    queueSubscription?.cancel();
+    queueScope = scope;
+    remoteRequest++;
+    readingRemoteQueue = false;
+    setState(() {
+      queue = null;
+      queueError = false;
+      allShifts = false;
+    });
+    if (scope == null || scope.$3) return;
+    queueSubscription = controller.database
+        .pendingBillJobs(scope.$1)
+        .watch()
+        .listen(
+          (rows) {
+            if (mounted && queueScope == scope) {
+              setState(() {
+                queue = rows;
+                queueError = false;
+              });
+            }
+          },
+          onError: (Object error) {
+            if (mounted && queueScope == scope) {
+              setState(() => queueError = true);
+            }
+          },
+        );
+  }
+
+  Future<void> _readRemoteQueue() async {
+    final scope = queueScope;
+    if (scope == null || !scope.$3 || readingRemoteQueue) return;
+    readingRemoteQueue = true;
+    final ticket = ++remoteRequest;
+    try {
+      if (controller.context['store_bill_sync_queue'] != true) {
+        throw const FormatException('SERVER_UPGRADE_REQUIRED');
+      }
+      final result = await controller.network
+          .shiftManagement(scope.$2, {'kind': 'pending_bills'})
+          .timeout(const Duration(seconds: 6));
+      final rows = jsonRows(result['jobs']);
+      if (mounted && ticket == remoteRequest) {
+        setState(() {
+          queue = rows;
+          queueError = false;
+        });
+      }
+    } catch (_) {
+      if (mounted && ticket == remoteRequest) setState(() => queueError = true);
+    } finally {
+      if (ticket == remoteRequest) readingRemoteQueue = false;
+    }
+  }
+
+  void _openQueue({required bool all}) {
+    setState(() {
+      allShifts = all;
+      tab = _ShiftTab.pending;
+    });
+    unawaited(_readRemoteQueue());
+  }
+
   void _schedule() {
+    _bindQueue();
     refreshDelay?.cancel();
     refreshDelay = Timer(const Duration(milliseconds: 120), _load);
   }
 
   Future<void> _load() async {
     final operator = controller.operator.value?.id;
-    if (!mounted || operator == null || controller.snapshot.value == null) {
+    final profile = controller.installation.value?.profileId;
+    if (!mounted ||
+        operator == null ||
+        profile == null ||
+        controller.snapshot.value == null) {
       return;
     }
     final ticket = ++request;
-    final id = (controller.context['cashier_shift'] as Map?)?['id'];
+    unawaited(_readRemoteQueue());
+    final shift = controller.context['cashier_shift'] as Map?;
+    final id = shift?['id'];
     setState(() => loading = true);
     try {
       final responses = await Future.wait<Json?>([
-        if (detailsEnabled && id != null)
-          controller.readShiftManagement({'kind': 'summary', 'id': id})
-        else
-          Future.value(null),
-        if (controller.supportsStoreShiftManagement)
-          controller.readShiftManagement({'kind': 'sync'})
-        else
-          Future.value(null),
+        _readSummary(profile, shift == null ? null : jsonObject(shift)),
+        _readSync(),
       ]);
       if (!mounted ||
           ticket != request ||
-          operator != controller.operator.value?.id) {
+          operator != controller.operator.value?.id ||
+          profile != controller.installation.value?.profileId ||
+          id != (controller.context['cashier_shift'] as Map?)?['id']) {
         return;
       }
       setState(() {
-        report = responses[0];
-        sync = responses[1];
-        if (responses[0] != null ||
-            responses[1] != null ||
-            controller.online.value) {
-          updatedAt = DateTime.now();
+        final summary = responses[0];
+        final keepPrevious =
+            summary == null &&
+            id != null &&
+            report?['id'] == id &&
+            reportOperator == operator &&
+            reportProfile == profile;
+        if (!keepPrevious) {
+          report = summary;
+          updatedAt = summary == null ? null : DateTime.now();
         }
-        unavailable = false;
+        sync = responses[1];
+        reportOperator = operator;
+        reportProfile = profile;
+        unavailable = id != null && summary == null;
       });
     } catch (_) {
       if (mounted && ticket == request) setState(() => unavailable = true);
     } finally {
       if (mounted && ticket == request) setState(() => loading = false);
+    }
+  }
+
+  Future<Json?> _readSummary(String profileId, Json? shift) async {
+    final shiftId = shift?['id'];
+    if (shiftId is! String || shift == null) return null;
+    final store = controller.storeOperations;
+    final standalone = !controller.paired.value && !store;
+    if (detailsEnabled && (store || controller.online.value)) {
+      try {
+        return await controller
+            .readShiftManagement({'kind': 'summary', 'id': shiftId})
+            .timeout(const Duration(seconds: 6));
+      } catch (_) {
+        if (!standalone) return null;
+      }
+    }
+    if (!standalone) return null;
+    final cash = _readCashFallback(shiftId);
+    final local = await RegisterShiftReports(controller.database)
+        .readLocalSummary(profileId, shift, controller.paymentTypes);
+    return {...local, ...await cash};
+  }
+
+  Future<Json> _readCashFallback(String shiftId) async {
+    if (!controller.online.value) return {};
+    final canViewOpening = manager;
+    try {
+      final rows = await controller
+          .readShiftCashMovements(shiftId)
+          .timeout(const Duration(seconds: 6));
+      return {
+        'cash': [
+          for (final row in rows)
+            if (canViewOpening || row['kind'] != 'opening') row,
+        ],
+        'movements': rows.reversed
+            .where((row) => row['kind'] != 'opening')
+            .take(10)
+            .toList(),
+        'tenders': [
+          for (final (id: id, name: name, currency: currency, cash: _)
+              in floatTypes)
+            {
+              'payment_type_id': id,
+              'payment_type_name': name,
+              'currency': currency,
+            },
+        ],
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<Json?> _readSync() async {
+    if (!controller.supportsStoreShiftManagement) return null;
+    try {
+      return await controller
+          .readShiftManagement({'kind': 'sync'})
+          .timeout(const Duration(seconds: 6));
+    } catch (_) {
+      return null;
     }
   }
 
@@ -160,35 +321,55 @@ class _ShiftViewState extends State<ShiftView> {
       builder: (_) => _CashMovementDialog(kind, floatTypes),
     );
     if (input != null) {
-      await controller.operation(
+      final saved = await controller.operation(
         ApiEndpoint.cashierShiftCashFloatsFor(id),
         input,
       );
+      if (saved && mounted) {
+        refreshDelay?.cancel();
+        await _load();
+      }
     }
   }
 
+  bool _closingShift = false;
+
   Future<void> _closeShift(String id) async {
+    if (_closingShift) return;
+    _closingShift = true;
+    try {
+      await _reconcileShift(id);
+    } finally {
+      _closingShift = false;
+    }
+  }
+
+  Set<String> _pendingBills(Json snapshot) {
+    final profile = controller.installation.value?.profileId;
+    return {
+      ...? (snapshot['pending_bill_ids'] as List?)?.whereType<String>(),
+      for (final bill in controller.heldBills)
+        if (bill.profileId == profile) bill.id,
+    };
+  }
+
+  Future<void> _reconcileShift(String id) async {
     var entered = <String, int>{};
     var changed = false;
     while (mounted) {
       final preview = await controller.shiftPreview(id);
       if (preview == null || !mounted) return;
-      final rows = [
-        for (final row in jsonRows(preview['counts']))
-          (
-            id: row['payment_type_id'] as String,
-            name: row['payment_type_name'] as String,
-            currency: row['currency'] as String,
-            cash: row['payment_kind'] == 'cash',
-          ),
-      ];
+      final shift = controller.context['cashier_shift'] as Map?;
+      final subtitle = [
+        (controller.context['profile'] as Map?)?['name'],
+        shift?['document_number'],
+        (controller.context['working_day'] as Map?)?['business_date'] ?? shift?['business_date'] ?? controller.context['local_date'],
+      ].whereType<String>().join(' · ');
+      final rows = jsonRows(preview['counts']);
       final counts = await showDialog<List<Json>>(
         context: context,
-        builder: (_) => _ClosingCountDialog(
-          rows,
-          initial: entered,
-          changed: changed,
-        ),
+        builder: (_) => CloseShiftDialogWidget(rows: rows, subtitle: subtitle,
+          pendingBills: _pendingBills(preview).length, initial: entered, changed: changed),
       );
       if (counts == null || !mounted) return;
       entered = {
@@ -222,22 +403,26 @@ class _ShiftViewState extends State<ShiftView> {
         return;
       }
       if (!mounted) return;
+      final pending = _pendingBills({...preview, ...review});
       final confirmed = await showDialog<bool>(
         context: context,
-        builder: (_) => ShiftCountReview(
-          review,
-          (controller.context['profile'] as Map?)?['name']?.toString() ?? '',
-          id,
-        ),
+        barrierDismissible: false,
+        builder: (_) => CloseShiftDialogWidget(rows: jsonRows(review['counts']), subtitle: subtitle,
+          pendingBills: pending.length, review: true),
       );
       if (!mounted || confirmed == null) return;
       if (!confirmed) {
         changed = false;
         continue;
       }
+      if (controller.heldBills.any((bill) =>
+          bill.profileId == controller.installation.value?.profileId && !pending.contains(bill.id))) {
+        changed = true;
+        continue;
+      }
       final saved = await controller.operation(
         ApiEndpoint.closeCashierShiftFor(id),
-        input,
+        {...input, 'acknowledged_pending_bill_ids': pending.toList()},
       );
       if (!mounted) return;
       if (saved) {
@@ -249,7 +434,7 @@ class _ShiftViewState extends State<ShiftView> {
         }
         return;
       }
-      if (controller.message.value != 'RECONCILIATION_CHANGED') return;
+      if (!const {'RECONCILIATION_CHANGED', 'SHIFT_PENDING_BILLS_CHANGED'}.contains(controller.message.value)) return;
       await controller.refreshRegister();
       changed = true;
     }
@@ -261,8 +446,14 @@ class _ShiftViewState extends State<ShiftView> {
       builder: (context) => AlertDialog(
         title: Text('close_day'.tr),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: Text('cancel'.tr)),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text('confirm'.tr)),
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text('cancel'.tr),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text('confirm'.tr),
+          ),
         ],
       ),
     );
@@ -274,15 +465,15 @@ class _ShiftViewState extends State<ShiftView> {
   Future<void> _reviewDay(String id, bool connected) async {
     final data = controller.context;
     Json details = jsonObject(data['working_day']);
+    var incomplete = false;
     if (detailsEnabled) {
       try {
         details = await controller.readShiftManagement({
           'kind': 'day',
           'id': id,
         });
-      } catch (error) {
-        controller.showError(error);
-        return;
+      } catch (_) {
+        incomplete = true;
       }
     }
     if (!mounted) return;
@@ -308,24 +499,42 @@ class _ShiftViewState extends State<ShiftView> {
         () => {
           'id': bill.id,
           'profile_name': register,
-          'table_code': jsonObjectFromString(bill.payload)['table_code'],
+          ...shiftDayBillFields(bill),
         },
       );
     }
+    final unsent =
+        !controller.storeOperations &&
+        (queue?.any((job) => job['working_day_id'] == id) ??
+            controller.hasUnsentSales('working_day_id', id));
+    final report = {
+      ...details,
+      'shifts': shifts.values.toList(),
+      'open_bills': bills.values.toList(),
+      if (unsent) 'pending_sync': true,
+    };
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (_) => ShiftDayReview(
-        {
-          ...details,
-          'shifts': shifts.values.toList(),
-          'open_bills': bills.values.toList(),
-        },
+        report,
         business,
         connected: connected,
+        allowClose:
+            controller.allowsAction('allow_close_working_day') && !incomplete,
+        incomplete: incomplete,
         register: register?.toString(),
-        unsent:
-            !controller.storeOperations &&
-            controller.hasUnsentSales('working_day_id', id),
+        unsent: unsent,
+        onReports: manager
+            ? () => showDialog<void>(
+                context: context,
+                builder: (_) => ShiftReportDialog(
+                  controller,
+                  id,
+                  day: true,
+                  initialReport: report,
+                ),
+              )
+            : null,
       ),
     );
     if (confirmed == true && mounted) {
@@ -333,7 +542,12 @@ class _ShiftViewState extends State<ShiftView> {
         ApiEndpoint.closeWorkingDayFor(id),
         {},
       );
-      if (!ok &&
+      if (ok && mounted && manager && detailsEnabled) {
+        await showDialog<void>(
+          context: context,
+          builder: (_) => ShiftReportDialog(controller, id, day: true),
+        );
+      } else if (!ok &&
           mounted &&
           controller.message.value == 'WORKING_DAY_HAS_ACTIVITY') {
         await _reviewDay(id, connected);
@@ -341,90 +555,83 @@ class _ShiftViewState extends State<ShiftView> {
     }
   }
 
-  Widget _status(
-    String label,
-    IconData icon, {
-    bool warning = false,
-    bool positive = false,
-  }) => Chip(
-    avatar: Icon(icon, size: 16),
-    label: Text(label),
-    backgroundColor: warning
-        ? Theme.of(context).colorScheme.errorContainer
-        : positive
-        ? Theme.of(context).colorScheme.secondaryContainer
-        : null,
-  );
-
-  Widget _card(
-    String title,
-    IconData icon,
-    Json? data,
-    List<Widget> rows, {
-    Widget? action,
-  }) => SurfaceCard(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
+  Widget _sessionOverview(List<Widget> sessions) => SurfaceCard(
+    padding: EdgeInsets.zero,
+    child: LayoutBuilder(
+      builder: (context, constraints) {
+        if (sessions.length == 1) return sessions.single;
+        if (constraints.maxWidth < 820) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [sessions.first, const Divider(height: 1), sessions.last],
+          );
+        }
+        return Row(
           children: [
-            Icon(icon, color: Theme.of(context).colorScheme.primary),
-            const SizedBox(width: 10),
+            Expanded(flex: 5, child: sessions.first),
             Expanded(
-              child: Text(
-                title.tr,
-                style: Theme.of(context).textTheme.titleMedium,
+              flex: 4,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  border: BorderDirectional(
+                    start: BorderSide(color: Theme.of(context).dividerColor),
+                  ),
+                ),
+                child: sessions.last,
               ),
             ),
-            _status(
-              (data == null ? 'closed' : 'open').tr,
-              data == null ? Icons.lock_outline : Icons.check_circle_outline,
-              positive: data != null,
+          ],
+        );
+      },
+    ),
+  );
+
+  Widget _syncAttention(StoreOperatingEvent? head, String? error) =>
+      SurfaceCard(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 10,
+          children: [
+            Icon(
+              Icons.sync_problem,
+              color: Theme.of(context).colorScheme.error,
+            ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 4,
+                children: [
+                  Text(
+                    'shift_sync_attention'.tr,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  if (error != null) Text(error.tr),
+                  if (head != null && head.status == 'attention')
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        TextButton(
+                          onPressed: controller.busy.value
+                              ? null
+                              : controller.retryStoreSync,
+                          child: Text('retry'.tr),
+                        ),
+                        if (controller.canApproveStoreSync(head))
+                          OutlinedButton(
+                            onPressed: controller.busy.value
+                                ? null
+                                : () => _recover(head),
+                            child: Text('approve_store_sync'.tr),
+                          ),
+                      ],
+                    ),
+                ],
+              ),
             ),
           ],
         ),
-        if (rows.isNotEmpty) ...[const SizedBox(height: 8), ...rows],
-        if (action != null) ...[const SizedBox(height: 12), action],
-      ],
-    ),
-  );
-
-  Widget _detail(String label, String value) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 2),
-    child: Text.rich(
-      TextSpan(
-        children: [
-          TextSpan(
-            text: '${label.tr}  ',
-            style: TextStyle(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-          TextSpan(
-            text: value,
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
-        ],
-      ),
-    ),
-  );
-
-  Widget _adaptive(List<Widget> panels, double minWidth) => LayoutBuilder(
-    builder: (context, constraints) {
-      if (panels.isEmpty) return const SizedBox.shrink();
-      final columns = ((constraints.maxWidth + 12) / (minWidth + 12))
-          .floor()
-          .clamp(1, panels.length);
-      final width = (constraints.maxWidth - (columns - 1) * 12) / columns;
-      return Wrap(
-        spacing: 12,
-        runSpacing: 12,
-        children: [
-          for (final panel in panels) SizedBox(width: width, child: panel),
-        ],
       );
-    },
-  );
 
   @override
   Widget build(BuildContext context) => Obx(() {
@@ -433,259 +640,564 @@ class _ShiftViewState extends State<ShiftView> {
     final shift = settings['cashier_shift'] as Json?;
     final dayId = day?['id'] as String?;
     final shiftId = shift?['id'] as String?;
-    final config = controller.config;
-    final hasDay = config['working_day_enabled'] == true;
-    final hasShift = config['cashier_shift_enabled'] == true;
-    final needsDay = hasDay && day == null;
+    final hasDay = controller.config['working_day_enabled'] == true;
+    final hasShift = controller.config['cashier_shift_enabled'] == true;
     final date =
         day?['business_date'] as String? ??
         shift?['business_date'] as String? ??
         settings['local_date'] as String?;
     final zone = business['timezone'] as String? ?? 'UTC';
-    final store = controller.storeOperations,
-        paired = controller.paired.value,
-        online = controller.online.value;
+    final store = controller.storeOperations;
+    final paired = controller.paired.value;
+    final online = controller.online.value;
     final commandPending = controller.commandPending.value;
     final connected = controller.operatingCommandsAvailable;
     final canOpen = controller.canOpenOperatingSession;
+    final canStartDay = controller.allowsStartingWorkingDay;
+    final shiftOpeningWarning = hasShift && shift == null
+        ? controller.shiftOpeningPermissionMessage
+        : null;
+    final canCloseDay = controller.allowsAction('allow_close_working_day');
+    final shiftJobs = queue?.where(
+      (job) => shiftId != null && job['shift_id'] == shiftId,
+    );
     final unsent =
         !store &&
         shiftId != null &&
-        controller.hasUnsentSales('shift_id', shiftId);
+        (shiftJobs?.isNotEmpty ??
+            controller.hasUnsentSales('shift_id', shiftId));
+    final billCount = queue?.map((job) => job['bill_id']).toSet().length;
+    final shiftCount = shiftJobs?.map((job) => job['bill_id']).toSet().length;
     final head = controller.storeSyncHead.value;
-    final pending = store
-        ? (sync?['pending'] as int? ?? (head == null ? 0 : 1))
-        : controller.pending
-              .where((entry) => entry.$2.status != 'synced')
-              .length;
-    final storeError =
-        (head?.status == 'attention' ? head?.lastError : null) ??
-        (sync?['error'] as String?);
+    final pending = store ? (sync?['pending'] as int?) : billCount;
     final syncError = store
-        ? storeError
-        : controller.pending
-              .map((entry) => entry.$2)
-              .where((job) => job.status == 'attention')
-              .firstOrNull
-              ?.lastError;
-    final summary = shiftId != null && report?['id'] == shiftId ? report : null;
+        ? (head?.status == 'attention' ? head?.lastError : null) ??
+              (sync?['error'] as String?)
+        : queue
+                  ?.where((job) => job['status'] == 'attention')
+                  .firstOrNull?['last_error']
+              as String?;
+    final operator = controller.operator.value;
+    final profile = controller.installation.value?.profileId;
+    final summary =
+        shiftId != null &&
+            report?['id'] == shiftId &&
+            reportOperator == operator?.id &&
+            reportProfile == profile
+        ? report
+        : null;
     final totals = summary == null ? null : ShiftTotals(summary, business);
+    final activeReport = summary == null
+        ? null
+        : {
+            ...summary,
+            if (unavailable) 'stale': true,
+            if (unsent) 'pending_sync': true,
+          };
+    final reportNotes = activeReport == null
+        ? const <String>[]
+        : shiftSummaryNotes(activeReport);
     final register =
         (settings['profile'] as Map?)?['name']?.toString() ??
         'shift_register'.tr;
-    final operator = controller.operator.value;
+    final activeTab = tab == _ShiftTab.reports && !detailsEnabled ? _ShiftTab.current : tab;
+    final reportTab = activeTab == _ShiftTab.reports;
     String stamp(Object? value) =>
         shiftTimestamp(context, value, zone, businessDate: date);
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),
-      children: [
-        Wrap(
-          spacing: 10,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            _status(
-              (online
-                      ? (paired ? 'shift_store_connected' : 'online')
-                      : (paired
-                            ? 'shift_store_disconnected'
-                            : 'shift_cloud_offline'))
-                  .tr,
-              online ? Icons.wifi : Icons.wifi_off,
-              warning: !online,
-            ),
-            if (store || pending > 0)
-              _status(
-                syncError != null
-                    ? 'shift_sync_attention'.tr
-                    : (pending > 0
-                          ? '$pending ${'shift_sync_pending'.tr}'
-                          : 'shift_synced'.tr),
-                syncError != null ? Icons.sync_problem : Icons.sync,
-                warning: syncError != null,
-              ),
-            if (commandPending)
-              _status('SHIFT_COMMAND_PENDING'.tr, Icons.hourglass_top),
-            if (updatedAt != null)
-              Text(
-                '${'shift_updated'.tr} ${stamp(updatedAt)}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            OutlinedButton.icon(
-              onPressed: loading ? null : _refresh,
-              icon: const Icon(Icons.refresh),
-              label: Text('refresh'.tr),
-            ),
-            if (detailsEnabled)
-              OutlinedButton.icon(
-                onPressed: () => showDialog<void>(
-                  context: context,
-                  builder: (_) => ShiftHistoryDialog(controller),
-                ),
-                icon: const Icon(Icons.history),
-                label: Text('shift_history'.tr),
-              ),
+    final sessions = [
+      if (hasShift)
+        _SessionPane(
+          label: 'cashier_shift',
+          value: register,
+          icon: Icons.point_of_sale_outlined,
+          open: shift != null,
+          details: [
+            if (shift != null) ...[
+              if (shift['document_number'] case final String number) number,
+              "${'shift_opened_by'.tr} ${shiftPerson({...shift, ...?summary}, 'opened_by')}",
+              "${'shift_opened_at'.tr} ${stamp(shift['opened_at'])}",
+              if (operator != null && operator.id != shift['opened_by'])
+                "${'shift_signed_in'.tr} ${operator.displayName}",
+              if (shift['note'] case final String note
+                  when note.trim().isNotEmpty)
+                "${'cart_note'.tr} · $note",
+            ] else if (shiftOpeningWarning == null)
+              'shift_start_hint'.tr,
           ],
+          warning: unsent ? 'UNSYNCED_SHIFT_SALES'.tr : shiftOpeningWarning?.tr,
+          onWarning: unsent ? () => _openQueue(all: false) : null,
+          action: shiftId == null
+              ? RegisterButton(
+                  'open_shift',
+                  icon: Icons.play_arrow_rounded,
+                  onPressed: canOpen && shiftOpeningWarning == null
+                      ? () => OpenShiftDialogWidget.open(context, controller)
+                      : null,
+                )
+              : controller.allowsAction('allow_close_cashier_shift')
+              ? OutlinedButton(
+                  onPressed: connected && !unsent
+                      ? () => _closeShift(shiftId)
+                      : null,
+                  child: Text('close_shift'.tr),
+                )
+              : null,
         ),
-        if (loading) const LinearProgressIndicator(minHeight: 2),
-        if (paired && !store) const RegisterNotice('USE_STORE_REGISTER'),
-        if (unavailable) const RegisterNotice('SHIFT_DETAILS_UNAVAILABLE'),
-        if (paired && syncError != null)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.sync_problem),
-            title: Text('shift_resolve_store_sync'.tr),
-            subtitle: Text(syncError.tr),
-          ),
-        if (!store && syncError != null) RegisterNotice(syncError),
-        if (head != null && head.status == 'attention')
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(head.lastError?.tr ?? 'shift_sync_attention'.tr),
-            trailing: Wrap(
-              children: [
-                TextButton(
-                  onPressed: controller.busy.value
-                      ? null
-                      : controller.retryStoreSync,
-                  child: Text('retry'.tr),
-                ),
-                if (controller.canApproveStoreSync(head))
-                  OutlinedButton(
-                    onPressed: controller.busy.value
-                        ? null
-                        : () => _recover(head),
-                    child: Text('approve_store_sync'.tr),
+      if (hasDay)
+        _SessionPane(
+          label: 'working_day',
+          value: shiftBusinessDate(context, date),
+          icon: Icons.calendar_today_outlined,
+          open: day != null,
+          details: [
+            if (day != null) ...[
+              if (day['document_number'] case final String number) number,
+              "${'shift_opened_by'.tr} ${shiftPerson(day, 'opened_by')}",
+              "${'shift_opened_at'.tr} ${stamp(day['opened_at'])}",
+            ] else if (!canStartDay)
+              'shift_wait_for_day_operator'.tr,
+          ],
+          action: dayId == null && canStartDay
+              ? RegisterButton(
+                  'open_day',
+                  icon: Icons.play_arrow_rounded,
+                  onPressed: canOpen
+                      ? () => controller.operation(ApiEndpoint.workingDays, {})
+                      : null,
+                )
+              : dayId != null && (manager || canCloseDay)
+              ? TextButton(
+                  onPressed: manager
+                      ? () => _reviewDay(dayId, connected)
+                      : connected
+                      ? () => _closeDay(dayId)
+                      : null,
+                  child: Text(
+                    (manager ? 'shift_day_report' : 'shift_review_day').tr,
                   ),
-              ],
-            ),
+                )
+              : null,
+        ),
+    ];
+    final cashActions = [
+      if (shiftId != null && floatTypes.isNotEmpty)
+        for (final (kind, icon) in [
+          ('cash_in', Icons.add_rounded),
+          ('cash_out', Icons.remove_rounded),
+        ])
+          OutlinedButton.icon(
+            onPressed: canOpen ? () => _cashMovement(shiftId, kind) : null,
+            icon: Icon(icon, size: 18),
+            label: Text(kind.tr),
           ),
-        const SizedBox(height: 14),
-        if (!hasDay && !hasShift) SurfaceCard(child: Text('shift_disabled'.tr)),
-        _adaptive([
-          if (hasDay)
-            _card(
-              'working_day',
-              Icons.calendar_today_outlined,
-              day,
-              [
-                if (day != null) ...[
-                  _detail('shift_business_date', date ?? ''),
-                  _detail('shift_opened_at', stamp(day['opened_at'])),
-                  _detail('shift_opened_by', shiftPerson(day, 'opened_by')),
-                ] else if (!manager)
-                  Text('shift_wait_for_manager'.tr),
-              ],
-              action: (day == null ? controller.allowsAction("allow_start_working_day") : controller.allowsAction("allow_close_working_day"))
-                  ? (day == null
-                        ? RegisterButton(
-                            'open_day',
-                            onPressed: canOpen
-                                ? () => controller.operation(
-                                    ApiEndpoint.workingDays,
-                                    {},
-                                  )
-                                : null,
-                          )
-                        : OutlinedButton.icon(
-                            onPressed: connected ? () => manager ? _reviewDay(dayId!, connected) : _closeDay(dayId!) : null,
-                            icon: const Icon(Icons.checklist),
-                            label: Text('shift_review_day'.tr),
-                          ))
-                  : null,
-            ),
-          if (hasShift)
-            _card(
-              'cashier_shift',
-              Icons.point_of_sale_outlined,
-              shift,
-              [
-                _detail('shift_register', register),
-                if (shift != null) ...[
-                  _detail('shift_opened_at', stamp(shift['opened_at'])),
-                  _detail(
-                    'shift_opened_by',
-                    shiftPerson({...shift, ...?summary}, 'opened_by'),
+    ];
+
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1480),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 16,
+                runSpacing: 10,
+                children: [
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: SegmentedButton<_ShiftTab>(
+                      showSelectedIcon: false,
+                      segments: [
+                        ButtonSegment(
+                          value: _ShiftTab.current,
+                          label: Text('shift_current'.tr),
+                          icon: const Icon(Icons.schedule),
+                        ),
+                        ButtonSegment(
+                          value: _ShiftTab.pending,
+                          label: Text('shift_pending_bills'.tr),
+                          icon: Badge.count(
+                            count: billCount ?? 0,
+                            isLabelVisible: (billCount ?? 0) > 0,
+                            child: const Icon(Icons.outbox_outlined),
+                          ),
+                        ),
+                        if (detailsEnabled)
+                          ButtonSegment(
+                            value: _ShiftTab.reports,
+                            label: Text('shift_reports'.tr),
+                            icon: const Icon(Icons.bar_chart_rounded),
+                          ),
+                      ],
+                      selected: {activeTab},
+                      onSelectionChanged: (value) {
+                        if (value.single == _ShiftTab.pending) {
+                          _openQueue(all: (shiftCount ?? 0) == 0);
+                        } else {
+                          setState(() => tab = value.single);
+                        }
+                      },
+                    ),
                   ),
-                  if (shift['note'] case final String note when note.isNotEmpty)
-                    _detail('cart_note', note),
-                  if (operator != null && operator.id != shift['opened_by'])
-                    _detail('shift_signed_in', operator.displayName),
-                  if (unsent) Text('UNSYNCED_SHIFT_SALES'.tr),
-                ] else if (needsDay)
-                  Text('WORKING_DAY_REQUIRED'.tr),
-              ],
-              action: shift == null
-                  ? RegisterButton(
-                      'open_shift',
-                      onPressed: canOpen && !needsDay && controller.allowsAction("allow_start_cashier_shift")
-                          ? () => OpenShiftDialogWidget.open(context, controller)
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      ShiftStatusPill(
+                        (online
+                                ? (paired ? 'shift_store_connected' : 'online')
+                                : (paired
+                                      ? 'shift_store_disconnected'
+                                      : 'shift_cloud_offline'))
+                            .tr,
+                        online ? Icons.wifi : Icons.wifi_off,
+                        tone: online
+                            ? ShiftStatusTone.positive
+                            : ShiftStatusTone.warning,
+                      ),
+                      if (syncError != null ||
+                          head?.status == 'attention' ||
+                          (pending ?? 0) > 0 ||
+                          head != null)
+                        InkWell(
+                          borderRadius: BorderRadius.circular(9),
+                          onTap: (billCount ?? 0) > 0
+                              ? () => _openQueue(all: true)
+                              : null,
+                          child: ShiftStatusPill(
+                            syncError != null || head?.status == 'attention'
+                                ? 'shift_sync_attention'.tr
+                                : pending == null
+                                ? 'shift_sync_waiting'.tr
+                                : '$pending ${'shift_sync_pending'.tr}',
+                            Icons.sync_rounded,
+                            tone: ShiftStatusTone.warning,
+                          ),
+                        ),
+                      if (commandPending)
+                        ShiftStatusPill(
+                          'SHIFT_COMMAND_PENDING'.tr,
+                          Icons.hourglass_top,
+                          tone: ShiftStatusTone.warning,
+                        ),
+                      if (!reportTab)
+                        IconButton.outlined(
+                          onPressed: loading || controller.busy.value
+                              ? null
+                              : _refresh,
+                          tooltip: 'refresh'.tr,
+                          icon: const Icon(Icons.refresh),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            if (!reportTab && loading)
+              const LinearProgressIndicator(minHeight: 2),
+            Expanded(
+              child: activeTab == _ShiftTab.pending
+                  ? ShiftPendingBills(
+                      jobs: queue,
+                      failed: queueError,
+                      online: online,
+                      shiftId: shiftId,
+                      allShifts: allShifts || shiftId == null,
+                      currency: business['currency'] as String?,
+                      timestamp: stamp,
+                      onScopeChanged: (all) => setState(() => allShifts = all),
+                      onRefresh: () {
+                        if (!paired && queueError) {
+                          queueScope = null;
+                          _bindQueue();
+                        }
+                        return _refresh();
+                      },
+                      onSend: (scope, bill) async {
+                        try {
+                          await controller.sendPendingBills(
+                            shiftId: scope,
+                            billId: bill,
+                          );
+                          await _readRemoteQueue();
+                        } catch (error) {
+                          controller.showError(error);
+                        }
+                      },
+                      storeAttention:
+                          head?.status == 'attention' ||
+                              (store && syncError != null)
+                          ? _syncAttention(head, syncError)
                           : null,
                     )
-                  : RegisterButton(
-                      'close_shift',
-                      onPressed: connected && !unsent && controller.allowsAction("allow_close_cashier_shift")
-                          ? () => _closeShift(shiftId!)
-                          : null,
+                  : reportTab
+                  ? ShiftHistoryView(
+                      controller,
+                      key: ValueKey((profile, operator?.id)),
+                    )
+                  : ListView(
+                      padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+                      children: [
+                        if (paired && !store)
+                          const RegisterNotice('USE_STORE_REGISTER'),
+                        if (store &&
+                            (syncError != null ||
+                                head?.status == 'attention')) ...[
+                          _syncAttention(head, syncError),
+                          const SizedBox(height: 12),
+                        ],
+                        if (sessions.isEmpty)
+                          SurfaceCard(child: Text('shift_disabled'.tr))
+                        else
+                          _sessionOverview(sessions),
+                        if (summary != null && totals != null) ...[
+                          const SizedBox(height: 16),
+                          _PerformanceSummary(
+                            totals: totals,
+                            updated: updatedAt == null
+                                ? null
+                                : stamp(updatedAt),
+                            notes: reportNotes,
+                            onReport: () => showDialog<void>(
+                              context: context,
+                              builder: (_) => ShiftReportDialog(
+                                controller,
+                                shiftId!,
+                                initialReport: activeReport,
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (shiftId != null) ...[
+                          const SizedBox(height: 16),
+                          if (unavailable && summary == null)
+                            const RegisterNotice('SHIFT_DETAILS_UNAVAILABLE'),
+                          shiftPanels([
+                            ShiftCashActivity(
+                              summary ?? const {},
+                              currency:
+                                  totals?.currency ??
+                                  business['currency'] as String,
+                              timezone: zone,
+                              manager: manager,
+                              loading: summary == null && !unavailable,
+                              actions: cashActions,
+                            ),
+                            if (summary != null)
+                              ShiftActivity(summary, business: business),
+                          ], minWidth: 440),
+                        ],
+                      ],
                     ),
             ),
-        ], 280),
-        if (shiftId != null && floatTypes.isNotEmpty) ...[
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            children: [
-              for (final (kind, icon) in [
-                ('cash_in', Icons.add),
-                ('cash_out', Icons.remove),
-              ])
-                OutlinedButton.icon(
-                  onPressed: canOpen
-                      ? () => _cashMovement(shiftId, kind)
-                      : null,
-                  icon: Icon(icon),
-                  label: Text(kind.tr),
-                ),
-            ],
-          ),
-        ],
-        if (totals != null && summary != null) ...[
-          const SizedBox(height: 14),
-          _adaptive([
-            ShiftMetric(
-              'shift_net_sales',
-              totals.amount(totals.netSales),
-              icon: Icons.trending_up,
-            ),
-            ShiftMetric(
-              'shift_paid_bills',
-              totals.paidBills.toString(),
-              icon: Icons.receipt_outlined,
-            ),
-            ShiftMetric(
-              'cash_in',
-              totals.amount(totals.cashIn),
-              icon: Icons.south_west,
-            ),
-            ShiftMetric(
-              'cash_out',
-              totals.amount(totals.cashOut),
-              icon: Icons.north_east,
-            ),
-          ], 158),
-          if (totals.estimated)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text('shift_estimated_currency'.tr),
-            ),
-          const SizedBox(height: 14),
-          ShiftActivity(summary, timezone: zone, manager: manager),
-        ],
-      ],
+          ],
+        ),
+      ),
     );
   });
+}
+
+class _SessionPane extends StatelessWidget {
+  const _SessionPane({
+    required this.label,
+    required this.value,
+    required this.icon,
+    required this.open,
+    required this.details,
+    this.warning,
+    this.onWarning,
+    this.action,
+  });
+
+  final String label, value;
+  final IconData icon;
+  final bool open;
+  final List<String> details;
+  final String? warning;
+  final VoidCallback? onWarning;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final info = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 4,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Icon(icon, size: 17, color: theme.colorScheme.onSurfaceVariant),
+            Text(label.tr, style: theme.textTheme.labelLarge),
+            ShiftStatusPill(
+              (open ? 'open' : 'closed').tr,
+              open ? Icons.check_circle_outline : Icons.lock_outline,
+              tone: open ? ShiftStatusTone.positive : ShiftStatusTone.neutral,
+            ),
+          ],
+        ),
+        Text(value, style: theme.textTheme.titleLarge),
+        if (details.isNotEmpty)
+          Text(
+            details.join('  ·  '),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        if (warning != null && onWarning != null)
+          TextButton.icon(
+            style: TextButton.styleFrom(
+              foregroundColor: theme.colorScheme.error,
+            ),
+            onPressed: onWarning,
+            icon: const Icon(Icons.outbox_outlined, size: 18),
+            label: Text('${warning!}  ›'),
+          )
+        else if (warning != null)
+          Text(
+            warning!,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.error,
+            ),
+          ),
+      ],
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+      child: LayoutBuilder(
+        builder: (_, constraints) {
+          if (action == null) return info;
+          if (constraints.maxWidth < 390) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 8,
+              children: [info, action!],
+            );
+          }
+          return Row(
+            spacing: 12,
+            children: [
+              Expanded(child: info),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: constraints.maxWidth * .38,
+                ),
+                child: action!,
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _PerformanceSummary extends StatelessWidget {
+  const _PerformanceSummary({
+    required this.totals,
+    required this.updated,
+    required this.notes,
+    required this.onReport,
+  });
+
+  final ShiftTotals totals;
+  final String? updated;
+  final List<String> notes;
+  final VoidCallback onReport;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final metrics = [
+      (
+        'shift_net_sales',
+        totals.amount(totals.netSales),
+        Icons.trending_up_rounded,
+      ),
+      (
+        'shift_paid_bills',
+        totals.paidBills.toString(),
+        Icons.receipt_long_outlined,
+      ),
+      (
+        'shift_average_bill',
+        totals.amount(totals.averageBill),
+        Icons.calculate_outlined,
+      ),
+      if (totals.refunds != null)
+        ('shift_refunds', totals.amount(totals.refunds), Icons.undo_rounded),
+    ];
+    return SurfaceCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 10,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 10,
+            runSpacing: 4,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'shift_performance'.tr,
+                    style: theme.textTheme.titleMedium,
+                  ),
+                  if (updated != null)
+                    Text(
+                      "${'shift_updated'.tr} $updated · ${totals.currency}",
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                ],
+              ),
+              TextButton.icon(
+                onPressed: onReport,
+                icon: const Icon(Icons.receipt_long_outlined, size: 17),
+                label: Text('shift_view_report'.tr),
+              ),
+            ],
+          ),
+          if (notes.isNotEmpty)
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final note in notes)
+                  ShiftStatusPill(
+                    note.tr,
+                    Icons.info_outline_rounded,
+                    tone: ShiftStatusTone.warning,
+                  ),
+              ],
+            ),
+          shiftPanels([
+            for (final (label, amount, icon) in metrics)
+              ShiftMetric(
+                label,
+                amount,
+                icon: icon,
+                emphasized: label == 'shift_net_sales',
+                embedded: true,
+              ),
+          ], minWidth: 160),
+        ],
+      ),
+    );
+  }
 }
 
 class _CashMovementDialog extends StatefulWidget {
@@ -811,100 +1323,3 @@ class _CashMovementDialogState extends State<_CashMovementDialog> {
 }
 
 typedef _CountRow = ({String id, String name, String currency, bool cash});
-
-class _ClosingCountDialog extends StatefulWidget {
-  const _ClosingCountDialog(
-    this.rows, {
-    this.initial = const {},
-    this.changed = false,
-  });
-
-  final List<_CountRow> rows;
-  final Map<String, int> initial;
-  final bool changed;
-
-  @override
-  State<_ClosingCountDialog> createState() => _ClosingCountDialogState();
-}
-
-class _ClosingCountDialogState extends State<_ClosingCountDialog> {
-  late final inputs = widget.rows
-      .map((row) => TextEditingController(text: _editableAmount(row)))
-      .toList();
-  bool invalid = false;
-
-  String _editableAmount(_CountRow row) {
-    final amount = widget.initial['${row.id}:${row.currency}'];
-    if (amount == null) return '';
-    if (row.currency != 'USD') return amount.toString();
-    final absolute = amount.abs();
-    return '${amount < 0 ? '-' : ''}${absolute ~/ 100}.${(absolute % 100).toString().padLeft(2, '0')}';
-  }
-
-  @override
-  void dispose() {
-    for (final input in inputs) {
-      input.dispose();
-    }
-    super.dispose();
-  }
-
-  void submit() {
-    final counts = <Json>[];
-    for (final (index, row) in widget.rows.indexed) {
-      final amount = parseAmount(
-        inputs[index].text,
-        row.currency,
-        signed: !row.cash,
-      );
-      if (amount == null) {
-        setState(() => invalid = true);
-        return;
-      }
-      counts.add({
-        'payment_type_id': row.id,
-        'currency': row.currency,
-        'declared_minor': amount,
-      });
-    }
-    Navigator.pop(context, counts);
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text('shift_enter_count'.tr),
-    content: SizedBox(
-      width: 420,
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 12,
-          children: [
-            if (invalid) const RegisterNotice('INVALID_AMOUNT'),
-            if (widget.changed) const RegisterNotice('RECONCILIATION_CHANGED'),
-            Text('shift_count_instructions'.tr),
-            for (final (index, row) in widget.rows.indexed)
-              AppTextField(
-                controller: inputs[index],
-                keyboardType: TextInputType.numberWithOptions(
-                  decimal: row.currency == 'USD',
-                  signed: !row.cash,
-                ),
-                decoration: InputDecoration(
-                  labelText: '${row.name} · ${row.currency}',
-                ),
-              ),
-          ],
-        ),
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: Text('back'.tr),
-      ),
-      RegisterButton('shift_review_count', onPressed: submit),
-    ],
-  );
-}

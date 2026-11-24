@@ -1,4 +1,5 @@
 import 'user_permissions.dart';
+import 'document_numbers.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import 'pos_api.dart';
@@ -18,6 +19,19 @@ enum RegisterAction {
   cashMovement;
 
   bool get consumesCart => this == hold || this == checkout || this == discard;
+
+  ({String id, int revision})? reopenedBill(Json input) =>
+      this == hold && input['cancel_print_bill'] == true
+      ? (
+          id: input['bill_id'] as String,
+          revision: (input['bill_revision'] as int) + 1,
+        )
+      : null;
+
+  String? nextTableId(Json input) =>
+      this == hold && input['start_new_at_table'] == true
+      ? input['table_id'] as String?
+      : null;
 }
 
 typedef RegisterActor = ({String id, String displayName, String role});
@@ -312,6 +326,10 @@ class RegisterOperating {
         };
       case RegisterAction.closeShift:
         final shift = _currentShift(input['shift_id']);
+        final acknowledged = (input['acknowledged_pending_bill_ids'] as List? ?? []).toSet();
+        if ((await database.pendingShiftBillIds(_profileId)).any((id) => !acknowledged.contains(id))) {
+          throw const PosApiError(409, 'SHIFT_PENDING_BILLS_CHANGED', 'Review the pending bills before closing.');
+        }
         final revision = shift['activity_revision'];
         if (input['activity_revision'] != revision) {
           throw const PosApiError(
@@ -362,6 +380,12 @@ class RegisterOperating {
       default:
         throw const FormatException('INVALID_COMMAND');
     }
+    if (action == RegisterAction.openDay || action == RegisterAction.openShift) {
+      final document = await issueDocumentNumber(database, context,
+        action == RegisterAction.openDay ? 'working_day' : 'cashier_shift', result['business_date'] as String);
+      result.addAll(document);
+      payload.addAll(document);
+    }
     await _append(kind, commandId, resource, payload);
     return result;
   }
@@ -378,6 +402,9 @@ class RegisterOperating {
 
   Future<void> submitSale(String commandId, String saleId, Json payload) =>
       _append('submit_sale', commandId, saleId, payload);
+
+  Future<void> splitBill(String commandId, String saleId, Json payload) =>
+      _append('split_bill', commandId, saleId, payload);
 
   Future<void> cancelPrintBill(String commandId, String saleId, Json payload) =>
       _append("cancel_print_bill", commandId, saleId, payload);
@@ -407,18 +434,13 @@ class RegisterOperating {
       final counts = jsonRows(shift['counts']).toList();
       for (final payment in payments) {
         final currency = payment['currency'] as String;
-        final drawer = payment['payment_kind'] == 'cash'
-            ? counts
-                  .where(
-                    (row) =>
-                        row['payment_kind'] == 'cash' &&
-                        row['currency'] == currency,
-                  )
-                  .firstOrNull
-            : null;
-        final matched =
-            drawer ??
-            counts.where((row) => _key(row) == _key(payment)).firstOrNull;
+        var matched = counts.where((row) => _key(row) == _key(payment)).firstOrNull;
+        if (matched == null && payment['payment_kind'] == 'cash') {
+          final drawers = counts.where((row) =>
+              row['payment_kind'] == 'cash' && row['currency'] == currency).toList()
+            ..sort((a, b) => (a['payment_type_id'] as String).compareTo(b['payment_type_id'] as String));
+          matched = drawers.firstOrNull;
+        }
         final count =
             matched ??
             {

@@ -27,6 +27,7 @@ import {
   type ProfileConfig,
 } from "./posApiCore";
 import { importStoreSale, saleAction } from "./posApiSales";
+import { splitSale } from "./posApiSplit";
 import { findProfile } from "./posApiSetup";
 import { writeDay, writeShift } from "./posApiShifts";
 
@@ -347,6 +348,7 @@ async function importOperation(
     "cash_movement",
     "checkout",
     "submit_sale",
+    "split_bill",
     "cancel_print_bill",
     "cancel_sale",
     "reversal",
@@ -477,6 +479,8 @@ async function importOperation(
         return await saleAction(imported, command, resourceId, "cancel-print-bill");
       case "submit_sale":
         return await importStoreSale(imported, command, [], "submitted");
+      case "split_bill":
+        return await splitSale(imported, command, resourceId);
       case "cancel_sale":
         return await saleAction(imported, command, resourceId, "cancel");
       case "reversal":

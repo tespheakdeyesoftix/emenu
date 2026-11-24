@@ -1,6 +1,119 @@
 part of 'sale_service.dart';
 
 extension HeldBillMethods on SaleService {
+  String? get activeBillId => _activeBill.value?.id;
+
+  String? get activeDocumentNumber {
+    final bill = activeHeldBill;
+    return bill == null ? null : jsonObjectFromString(bill.payload)['document_number'] as String?;
+  }
+
+  bool get supportsBillSplit =>
+      (context['capabilities'] as Map?)?['split_bill'] == true &&
+      (!paired.value || context['store_split_bill'] == true);
+
+  bool get supportsRepeatBillSplit =>
+      (context['capabilities'] as Map?)?['repeat_bill_split'] == true &&
+      (!paired.value || context['store_repeat_bill_split'] == true);
+
+  bool get supportsTableBillSplit =>
+      (context['capabilities'] as Map?)?['table_bill_split'] == true &&
+      (!paired.value || context['store_table_bill_split'] == true);
+
+  bool get canOpenBillSplit =>
+      !busy.value && !commandPending.value && activeBillId != null &&
+      !storeAuthorityPending && (!paired.value || online.value);
+
+  List<HeldBill> splitGroup(String rootId) => heldBills.where((bill) =>
+    jsonObjectFromString(bill.payload)['split_root_id'] == rootId,
+  ).toList()
+    ..sort((a, b) => a.id == rootId ? -1 : b.id == rootId ? 1 :
+        (jsonObjectFromString(a.payload)['split_index'] as int? ?? 0)
+            .compareTo(jsonObjectFromString(b.payload)['split_index'] as int? ?? 0));
+
+  Future<bool> applyBillSplit(
+    HeldBill source, {
+    List<List<int>>? quantities,
+    List<HeldBill> tableBills = const [],
+  }) async {
+    if (!canOpenBillSplit || !supportsBillSplit || activeHeldBill != source) return false;
+    if (hasUnsavedBillChanges || !CartLine.billItemsSubmitted(jsonObjectFromString(source.payload))) {
+      message.value = 'SPLIT_SUBMIT_REQUIRED';
+      return false;
+    }
+    var completed = false;
+    await register.run(() async {
+      final actor = operator.value!;
+      await flushCart();
+      final result = await register.sendCommand(RegisterAction.hold, {
+        'bill_id': source.id,
+        'bill_revision': source.revision,
+        'expected_context': operatingContext,
+        if (quantities == null)
+          'restore_split': true
+        else if (tableBills.isEmpty)
+          'split_parts': quantities
+        else
+          'table_split': {
+            'bills': [
+              for (final bill in tableBills) {'id': bill.id, 'revision': bill.revision},
+            ],
+            'parts': quantities,
+          },
+      });
+      register.wakeSaleSync();
+      await loadCart(actor);
+      completed = activeBillId == result['bill_id'];
+      if (paired.value) {
+        await register.refreshAfterStoreOperation();
+      } else {
+        heldBills.assignAll(await database.watchHeldBills(profileId: source.profileId).first);
+      }
+      message.value = completed
+          ? (quantities == null ? 'BILLS_MERGED' : tableBills.isEmpty ? 'BILL_SPLIT' : 'TABLE_BILLS_UPDATED')
+          : 'BILL_CHANGED';
+    });
+    return completed;
+  }
+
+  HeldBill? get activeHeldBill {
+    final active = _activeBill.value;
+    if (active == null) return null;
+    return heldBills
+        .where((bill) => bill.id == active.id && bill.revision == active.revision)
+        .firstOrNull;
+  }
+
+  bool get canVoidBills =>
+      !busy.value &&
+      !commandPending.value &&
+      operator.value != null &&
+      allowsAction('allow_void_bill') &&
+      !storeAuthorityPending &&
+      (!paired.value || (online.value && context['store_void_bill'] == true));
+
+  bool get hasUnsavedBillChanges {
+    if (hasTableMove) return true;
+    final active = _activeBill.value;
+    if (active == null) return cart.isNotEmpty;
+    final bill = heldBills.where((bill) => bill.id == active.id).firstOrNull;
+    if (bill == null || bill.revision != active.revision) return true;
+
+    final saved = jsonObjectFromString(bill.payload);
+    String requests(Iterable<CartLine> lines) =>
+        jsonEncode(lines.map((line) => line.request).toList());
+    return effectiveCustomerId != (saved['customer_id'] ?? defaultCustomerId) ||
+        guestCover.value != saved['guest_cover'] ||
+        saleNote.value != saved['note'] ||
+        billDiscount != readBillDiscount(saved['bill_discount']) ||
+        selectedPostingDate.value != saved['posting_date'] ||
+        requests(cart) != requests(CartLine.billLines(saved)) ||
+        requests(voidedLines) !=
+            requests(
+              jsonRows(saved['voided_lines']).map(CartLine.fromHeldSnapshot),
+            );
+  }
+
   DateTime? get activeBillSavedAt {
     final active = _activeBill.value;
     if (active == null) return null;
@@ -10,7 +123,11 @@ extension HeldBillMethods on SaleService {
   String get activeSaleStatus {
     final active = _activeBill.value;
     if (active == null) return 'new';
-    final bill = heldBills.where((entry) => entry.id == active.id).firstOrNull;
+    final bill = heldBills
+        .where(
+          (entry) => entry.id == active.id && entry.revision >= active.revision,
+        )
+        .firstOrNull;
     if (bill != null) {
       final saved = jsonObject(jsonDecode(bill.payload));
       return saved['table_status'] as String? ??
@@ -26,6 +143,10 @@ extension HeldBillMethods on SaleService {
   );
 
   Future<bool> printBill() async {
+    if (hasTableMove) {
+      message.value = 'SUBMIT_TABLE_CHANGE_FIRST';
+      return false;
+    }
     if (!canSubmit) return false;
     if ((context['capabilities'] as Map?)?['bill_request_lock'] != true) {
       message.value = 'SERVER_UPGRADE_REQUIRED';
@@ -34,46 +155,163 @@ extension HeldBillMethods on SaleService {
     return _saveOpenOrder('bill_requested', returnToTables: tableMode == 'required', submit: true);
   }
 
-  Future<void> cancelPrintBill() async {
-    final bill = _activeBill.value;
-    if (bill == null || !billRequested || !allowsAction('allow_cancel_print_bill')) return;
-    await register.run(() async {
-      await register.sendCommand(RegisterAction.hold, {
-        'bill_id': bill.id, 'bill_revision': bill.revision, 'cancel_print_bill': true,
-      });
-      clearCart();
-      register.wakeSaleSync();
-    });
+  String? get _cancelPrintBillBlocker {
+    if (commandPending.value) return 'STORE_COMMAND_PENDING';
+    if (!billRequested) return 'BILL_CHANGED';
+    if (!allowsAction('allow_cancel_print_bill')) {
+      return 'CANCEL_PRINT_BILL_PERMISSION_REQUIRED';
+    }
+    if (storeAuthorityPending) return 'STORE_AUTHORITY_PENDING';
+    if (paired.value && !online.value) return 'STORE_UNREACHABLE';
+    return null;
   }
 
-  Future<bool> submitOrder() async {
-    if (!canSubmit) return false;
+  bool checkCancelPrintBill() {
+    if (busy.value) return false;
+    final blocker = _cancelPrintBillBlocker;
+    if (blocker == null) return true;
+    message.value = blocker;
+    return false;
+  }
+
+  Future<bool> cancelPrintBill(String reason) async {
+    final bill = _activeBill.value;
+    final text = reason.trim();
+    if (!checkCancelPrintBill() ||
+        bill == null ||
+        text.isEmpty ||
+        text.length > 500) {
+      return false;
+    }
+    var cancelled = false;
+    await register.run(() async {
+      await flushCart();
+      final command = {
+        'bill_id': bill.id,
+        'bill_revision': bill.revision,
+        'cancel_print_bill': true,
+        'reason': text,
+      };
+      await register.sendCommand(RegisterAction.hold, command);
+      applyReopenedBill(RegisterAction.hold.reopenedBill(command)!, reason: text);
+      cancelled = true;
+      message.value = 'PRINT_BILL_CANCELLED';
+      register.wakeSaleSync();
+    });
+    return cancelled;
+  }
+
+  void applyReopenedBill(
+    ({String id, int revision}) bill, {
+    String? reason,
+  }) {
+    final previousRevision = bill.revision - 1;
+    final index = heldBills.indexWhere(
+      (held) => held.id == bill.id && held.revision == previousRevision,
+    );
+    if (index >= 0) {
+      final previous = heldBills[index];
+      heldBills[index] = previous.copyWith(
+        revision: bill.revision,
+        updatedAt: DateTime.now().toUtc(),
+        payload: jsonEncode({
+          ...jsonObjectFromString(previous.payload),
+          'status': 'submitted',
+          'table_status': 'occupied',
+          'cancel_print_reason': ?reason,
+        }),
+      );
+    }
+    if (_activeBill.value == (id: bill.id, revision: previousRevision)) {
+      _activeBill.value = bill;
+    }
+  }
+
+  Future<bool> startNewAfterRequestedBill() async {
+    if (commandPending.value) {
+      message.value = 'STORE_COMMAND_PENDING';
+      return false;
+    }
+    if (hasTableMove) {
+      message.value = 'SUBMIT_TABLE_CHANGE_FIRST';
+      return false;
+    }
+    final nextTableId = tableMode == 'disabled' ? null : tableId.value;
+    if (tableMode == 'required' && nextTableId == null) {
+      message.value = 'TABLE_REQUIRED';
+      return false;
+    }
+    if (nextTableId != null && selectedTable == null) {
+      message.value = 'SELECTION_CHANGED';
+      return false;
+    }
+    if (nextTableId != null && !supportsAdditionalTableBills) {
+      message.value = 'SERVER_UPGRADE_REQUIRED';
+      return false;
+    }
+    var started = false;
+    await register.run(() async {
+      final actor = operator.value;
+      final setup = installation.value;
+      if (actor == null || setup == null) {
+        throw const FormatException('SIGN_IN_REQUIRED');
+      }
+      await _cartWrites;
+      if (!identical(operator.value, actor) ||
+          installation.value?.profileId != setup.profileId ||
+          !billRequested ||
+          hasUnsavedBillChanges) {
+        throw const FormatException('BILL_CHANGED');
+      }
+      // The requested bill is already saved. Replace only the register draft.
+      await database.finishCartCommand(
+        actor.id,
+        setup.profileId,
+        nextTableId: nextTableId,
+      );
+      clearCart(keepTable: nextTableId != null);
+      _cartSaveFailed = false;
+      started = true;
+    });
+    return started;
+  }
+
+  Future<bool> submitOrder({bool startNew = false}) async {
+    if (startNew ? !canSubmitAndNew : !canSubmit) return false;
     return _saveOpenOrder(
-      'occupied',
-      returnToTables: tableMode == 'required',
+      billRequested ? 'bill_requested' : 'occupied',
+      returnToTables: !startNew && tableMode == 'required',
       submit: true,
+      keepTable: startNew,
     );
   }
 
-  Future<bool> holdCart({String tableStatus = 'hold'}) => _saveOpenOrder(
-    tableStatus,
-    returnToTables: tableMode == 'required' || tableStatus != 'hold',
-  );
+  Future<bool> holdCart({String tableStatus = 'hold'}) async {
+    if (!cancelTableMove()) return false;
+    return _saveOpenOrder(
+      tableStatus,
+      returnToTables: tableMode == 'required' || tableStatus != 'hold',
+    );
+  }
 
   Future<bool> _saveOpenOrder(
     String tableStatus, {
     required bool returnToTables,
     bool submit = false,
+    bool keepTable = false,
   }) async {
     var saved = false;
     await register.run(() async {
       await flushCart();
+      final continueAtTable =
+          keepTable && tableMode != 'disabled' && tableId.value != null;
       await register.sendCommand(RegisterAction.hold, {
         ..._cartCommand(),
         'table_status': tableStatus,
         if (submit) 'submit_order': true,
+        if (continueAtTable) 'start_new_at_table': true,
       });
-      clearCart();
+      clearCart(keepTable: continueAtTable);
       if (returnToTables) tab.value = SaleService.tablesTab;
       message.value = switch (tableStatus) {
         'bill_requested' => 'BILL_REQUESTED',
@@ -108,12 +346,15 @@ extension HeldBillMethods on SaleService {
     }
     final saved = jsonObject(jsonDecode(bill.payload));
     _quoteContext.value = jsonObject(saved['quote_context']);
+    _selectedPriceListRule.value = saved['price_list_rule_id'] as String?;
     tableId.value = bill.tableId;
+    _additionalTableBill.value = saved['additional_table_bill'] == true;
     guestCover.value = saved['guest_cover'] as int?;
     selectedPostingDate.value = saved['posting_date'] as String?;
     billGeneration++;
     customerId.value = saved['customer_id'] as String?;
     saleNote.value = saved['note'] as String?;
+    _billDiscount.value = readBillDiscount(saved['bill_discount']);
     _activeBill.value = (id: bill.id, revision: bill.revision);
     cart.assignAll(CartLine.billLines(saved));
     voidedLines.assignAll(
@@ -124,13 +365,30 @@ extension HeldBillMethods on SaleService {
     _saveCart();
   }
 
-  Future<void> discardBill(HeldBill bill) => register.run(() async {
-    await flushCart();
-    await register.sendCommand(RegisterAction.discard, {
-      'bill_id': bill.id,
-      'bill_revision': bill.revision,
+  Future<bool> discardBill(HeldBill bill, {required String reason}) async {
+    if (!canVoidBills || installation.value?.profileId != bill.profileId) {
+      return false;
+    }
+    var voided = false;
+    await register.run(() async {
+      await flushCart();
+      await register.sendCommand(RegisterAction.discard, {
+        'bill_id': bill.id,
+        'bill_revision': bill.revision,
+        'reason': reason,
+      });
+      if (_activeBill.value?.id == bill.id) {
+        clearCart();
+        if (tableMode == 'required' ||
+            (tableMode == 'optional' && bill.tableId != null)) {
+          tab.value = SaleService.tablesTab;
+        }
+      }
+      voided = true;
+      message.value = 'BILL_VOIDED';
+      register.wakeSaleSync();
+      if (paired.value) await register.refreshAfterStoreOperation();
     });
-    if (_activeBill.value?.id == bill.id) clearCart();
-    register.wakeSaleSync();
-  });
+    return voided;
+  }
 }

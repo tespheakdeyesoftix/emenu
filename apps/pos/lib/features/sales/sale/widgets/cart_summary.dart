@@ -11,23 +11,23 @@ class CartSummary extends StatelessWidget {
     required this.taxRule,
     required this.currency,
     required this.needsDiscountReview,
+    required this.billDiscount,
+    required this.billDiscountAmount,
+    this.subtotalLabel,
   });
 
-  final List<BillTotals> amounts;
+  final BillTotals amounts;
+  final BillDiscount? billDiscount;
+  final int billDiscountAmount;
   final Map? taxRule;
   final String currency;
   final bool needsDiscountReview;
+  final String? subtotalLabel;
 
   @override
   Widget build(BuildContext context) {
-    int sum(int Function(BillTotals) amount) =>
-        amounts.fold(0, (total, row) => total + amount(row));
-    final taxes = [
-      sum((row) => row.tax1),
-      sum((row) => row.tax2),
-      sum((row) => row.tax3),
-    ];
-    final discount = sum((row) => row.discount);
+    final taxes = [amounts.tax1, amounts.tax2, amounts.tax3];
+    final discount = amounts.discount - billDiscountAmount;
     num taxRate(int index) => taxRule?['tax_${index + 1}_rate'] as num? ?? 0;
     String taxLabel(int index) {
       final name = (taxRule?['tax_${index + 1}_name'] as String?)?.trim();
@@ -48,23 +48,36 @@ class CartSummary extends StatelessWidget {
           spacing: 2,
           children: [
             CartAmount(
-              label: 'cart_subtotal'.tr,
-              amount: displayAmount(sum((row) => row.subtotal), currency),
+              label: subtotalLabel ?? 'cart_subtotal'.tr,
+              amount: displayAmount(amounts.subtotal, currency),
             ),
             if (discount != 0)
               CartAmount(
                 label: 'cart_discount'.tr,
                 amount: displayAmount(-discount, currency),
               ),
+            if (billDiscount case final applied?)
+              CartAmount(
+                label: '${'cart_bill_discount'.tr} · ${applied.note}',
+                amount: displayDiscount(
+                  -billDiscountAmount,
+                  currency,
+                  rateBps: applied.bps,
+                ),
+                amountColor: Theme.of(context).colorScheme.error,
+              ),
             for (final (index, tax) in taxes.indexed)
               if (tax != 0 ||
-                  (amounts.isNotEmpty &&
-                      taxRule?['tax_mode'] != 'disabled' &&
-                      taxRate(index) > 0))
+                  (taxRule?['tax_mode'] != 'disabled' && taxRate(index) > 0))
                 CartAmount(
                   label: taxLabel(index),
                   amount: displayAmount(tax, currency),
                 ),
+            if (amounts.rounding != 0)
+              CartAmount(
+                label: 'split_rounding'.tr,
+                amount: displayAmount(amounts.rounding, currency),
+              ),
             if (needsDiscountReview)
               Text(
                 'cart_tax_discount_review'.tr,
@@ -85,11 +98,13 @@ class CartAmount extends StatelessWidget {
     required this.label,
     required this.amount,
     this.prominent = false,
+    this.amountColor,
   });
 
   final String label;
   final String amount;
   final bool prominent;
+  final Color? amountColor;
 
   @override
   Widget build(BuildContext context) {
@@ -109,7 +124,10 @@ class CartAmount extends StatelessWidget {
             child: Text(
               amount,
               textAlign: TextAlign.end,
-              style: style?.copyWith(fontWeight: FontWeight.w700),
+              style: style?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: amountColor,
+              ),
             ),
           ),
       ],

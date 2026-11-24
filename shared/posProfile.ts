@@ -1,5 +1,7 @@
 import type { PosReceiptSettings } from "./posReceipts";
 
+export type PosProfileQuota = { active: number; limit: number | null };
+
 export type PosCurrency = "USD" | "KHR";
 export type PaymentKind = "cash" | "card" | "qr" | "other";
 
@@ -62,6 +64,7 @@ export type ProfileConfig = PosReceiptSettings & {
   catalog_mode: "menu" | "category";
   selected_ids: string[] | null;
   default_menu_id: string | null;
+  default_price_list_id?: string | null;
   payment_types: {
     id: string;
     currency: PosCurrency;

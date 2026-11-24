@@ -1,46 +1,225 @@
 part of '../sale/sale_service.dart';
 
-typedef TableSaleTotals = ({int guests, int amount});
+typedef TableSaleTotals = ({
+  int guests,
+  int amount,
+  int pendingBills,
+  DateTime? openedAt,
+});
+typedef TablePendingBill = ({
+  String id,
+  String status,
+  Json data,
+  DateTime? openedAt,
+  DateTime? updatedAt,
+  bool canResume,
+});
 
 extension TableMethods on SaleService {
-  Map<String, TableSaleTotals> tableSaleTotals(List<Json> tables) {
+  Map<String, List<TablePendingBill>> pendingTableBills(List<Json> tables) {
+    final tableIds = tables.map((table) => table['id']).toSet();
     final localIds = heldBills.map((bill) => bill.id).toSet();
-    final totals = <String, TableSaleTotals>{};
-    void include(String id, Json sale) {
-      final current = totals[id] ?? (guests: 0, amount: 0);
-      totals[id] = (
-        guests: current.guests + (sale['guest_cover'] as int? ?? 0),
-        amount: current.amount + (sale['total_minor'] as int? ?? 0),
-      );
-    }
-
+    final bills = <String, List<TablePendingBill>>{};
     for (final table in tables) {
-      for (final sale in jsonRows(table['submitted_sales'])) {
-        if (!localIds.contains(sale['id']))
-          include(table['id'] as String, sale);
+      final tableId = table['id'] as String;
+      final pending = table['pending_sales'];
+      final serverBills = pending == null
+          ? jsonRows(table['submitted_sales'])
+          : jsonRows(pending);
+      final seen = <String>{};
+      for (final sale in serverBills) {
+        final id = sale['id'] as String;
+        if (!seen.add(id) || localIds.contains(id)) continue;
+        final updatedAt = DateTime.tryParse(
+          sale['updated_at']?.toString() ?? '',
+        );
+        (bills[tableId] ??= []).add((
+          id: id,
+          status: sale['status'] as String? ?? 'submitted',
+          data: sale,
+          openedAt:
+              DateTime.tryParse(sale['created_at']?.toString() ?? '') ??
+              updatedAt,
+          updatedAt: updatedAt,
+          canResume: false,
+        ));
+      }
+      if (table['open_sale_id'] case final String id
+          when pending == null &&
+              !seen.contains(id) &&
+              !localIds.contains(id)) {
+        (bills[tableId] ??= []).add((
+          id: id,
+          status: 'open',
+          data: {'guest_cover': table['guest_cover']},
+          openedAt: null,
+          updatedAt: null,
+          canResume: false,
+        ));
       }
     }
     for (final bill in heldBills) {
       final tableId = bill.tableId;
-      if (tableId == null) continue;
+      if (tableId == null || !tableIds.contains(tableId)) continue;
       final sale = jsonObjectFromString(bill.payload);
-      final status = sale['table_status'] ?? sale['status'];
-      if (status == 'occupied' ||
-          status == 'submitted' ||
-          status == 'bill_requested') {
-        include(tableId, sale);
-      }
+      (bills[tableId] ??= []).add((
+        id: bill.id,
+        status: switch (sale['table_status'] ?? sale['status']) {
+          'occupied' || 'submitted' => 'submitted',
+          'bill_requested' => 'bill_requested',
+          _ => 'hold',
+        },
+        data: sale,
+        openedAt: heldBillOpenedAt(sale, bill.updatedAt),
+        updatedAt: bill.updatedAt,
+        canResume: true,
+      ));
     }
-    return totals;
+    for (final entries in bills.values) {
+      entries.sort(
+        (a, b) => (b.updatedAt?.millisecondsSinceEpoch ?? 0).compareTo(
+          a.updatedAt?.millisecondsSinceEpoch ?? 0,
+        ),
+      );
+    }
+    return bills;
+  }
+
+  Map<String, TableSaleTotals> tableSaleTotals(List<Json> tables) {
+    return pendingTableBills(tables).map((table, bills) {
+      var guests = 0;
+      var amount = 0;
+      DateTime? openedAt;
+      for (final bill in bills) {
+        final start = bill.openedAt;
+        if (start != null && (openedAt == null || start.isBefore(openedAt))) {
+          openedAt = start;
+        }
+        if (bill.status != 'submitted' && bill.status != 'bill_requested') {
+          continue;
+        }
+        guests += bill.data['guest_cover'] as int? ?? 0;
+        amount += bill.data['total_minor'] as int? ?? 0;
+      }
+      return MapEntry(table, (
+        guests: guests,
+        amount: amount,
+        pendingBills: bills.length,
+        openedAt: openedAt,
+      ));
+    });
   }
 
   bool get promptGuestCover => config['prompt_guest_cover'] == true;
+
+  Json? get selectedTable {
+    final id = tableId.value;
+    return id == null
+        ? null
+        : tables.where((table) => table['id'] == id).firstOrNull;
+  }
+
+  bool get hasTableMove => _tableMove.value != null;
+  String? get originalTableBeforeMove => _tableMove.value?.from;
+
+  bool cancelTableMove() {
+    final move = _tableMove.value;
+    if (move == null) return true;
+    if (busy.value || commandPending.value) return false;
+    _tableMove.value = null;
+    tableId.value = move.from;
+    if (message.value == 'TABLE_CHANGE_PENDING') message.value = null;
+    return true;
+  }
+
+  bool get supportsTableChanges =>
+      (context['capabilities'] as Map?)?['table_bill_changes'] == true &&
+      (!paired.value || context['store_table_bill_changes'] == true);
+
+  void stageTableMove(String id, {bool additional = false}) {
+    if (!canOpenTable || !supportsTableChanges || tableId.value == id) return;
+    final from = _tableMove.value == null ? tableId.value : _tableMove.value!.from;
+    if (id != from &&
+        !(additional ? canStartTableBill(id) : canAssignTable(id))) {
+      message.value = 'TABLE_OCCUPIED';
+      return;
+    }
+    _tableMove.value = id == from ? null : (from: from, additional: additional);
+    tableId.value = id;
+    message.value = hasTableMove ? 'TABLE_CHANGE_PENDING' : null;
+  }
+
+  bool canMergeTableBill(TablePendingBill bill) =>
+      bill.canResume &&
+      bill.id != activeBillId &&
+      cart.isNotEmpty &&
+      (!billRequested && bill.status != 'bill_requested' ||
+          allowsAction('allow_cancel_print_bill'));
+
+  bool checkTableBillMerge(Json table, String billId) {
+    if (billId == activeBillId) {
+      message.value = 'MERGE_SAME_BILL';
+      return false;
+    }
+    final source = heldBills.where((bill) => bill.id == activeBillId).firstOrNull;
+    final target = heldBills
+        .where((bill) => bill.id == billId && bill.tableId == table['id'])
+        .firstOrNull;
+    if (target == null) {
+      message.value = 'BILL_CHANGED';
+      return false;
+    }
+    if (source == null ||
+        cart.any((line) => !line.submitted) ||
+        !CartLine.billItemsSubmitted(jsonObjectFromString(source.payload)) ||
+        !CartLine.billItemsSubmitted(jsonObjectFromString(target.payload))) {
+      message.value = 'MERGE_SUBMIT_REQUIRED';
+      return false;
+    }
+    return true;
+  }
+
+  Future<bool> mergeTableBill(Json table, String billId) async {
+    if (!canOpenTable ||
+        !supportsTableChanges ||
+        !checkTableBillMerge(table, billId)) {
+      return false;
+    }
+    final id = table['id'] as String;
+    final target = heldBills.firstWhere((bill) => bill.id == billId);
+    var loaded = false;
+    await register.run(() async {
+      final actor = operator.value;
+      if (actor == null) throw const FormatException('SIGN_IN_REQUIRED');
+      await flushCart();
+      await register.sendCommand(RegisterAction.hold, {
+        ..._cartCommand(),
+        'merge_target_id': target.id,
+        'merge_target_revision': target.revision,
+        'merge_table_id': id,
+        'table_status': 'occupied',
+        'submit_order': true,
+      });
+      register.wakeSaleSync();
+      if (!identical(operator.value, actor)) return;
+      await loadCart(actor);
+      if (activeBillId != billId) {
+        message.value = 'BILL_CHANGED';
+        return;
+      }
+      tableGroupId.value = table['group_id'] as String?;
+      message.value = 'BILLS_MERGED';
+      loaded = true;
+    });
+    return loaded;
+  }
 
   void selectTable(String? id, {int? cover}) {
     if (!cartEditable || tableMode == 'disabled') return;
     if (id == null && tableMode == 'required') return;
     if (id != null && !tables.any((row) => row['id'] == id)) return;
     if (id != null && !canAssignTable(id) && id != tableId.value) return;
+    if (id != tableId.value) _additionalTableBill.value = false;
     if (id != tableId.value || cover != null) {
       guestCover.value =
           cover ?? (id == null && promptGuestCover ? guestCover.value : null);
@@ -49,31 +228,68 @@ extension TableMethods on SaleService {
     _saveCart();
   }
 
-  Future<void> openTable(String id, {int? cover}) async {
-    if (!cartEditable || tableMode == 'disabled') return;
+  Future<void> openTable(
+    String id, {
+    int? cover,
+    String? billId,
+    bool preferDraft = false,
+    bool startNew = false,
+  }) async {
+    if (!canOpenTable) return;
+    if (startNew && !canStartTableBill(id)) return;
     final previousTable = tableId.value;
-    if (previousTable == id) {
+    if (!startNew &&
+        previousTable == id &&
+        (billId == null
+            ? !preferDraft || isStartingAdditionalTableBill
+            : billId == _activeBill.value?.id)) {
       message.value = null;
       tab.value = SaleService.sellTab;
       return;
     }
+    if (hasTableMove) {
+      message.value = 'SUBMIT_TABLE_CHANGE_FIRST';
+      tab.value = SaleService.sellTab;
+      return;
+    }
 
-    var held = heldBills.where((bill) => bill.tableId == id).firstOrNull;
+    HeldBill? findHeld() => startNew || preferDraft
+        ? null
+        : heldBills
+              .where(
+                (bill) =>
+                    bill.tableId == id && (billId == null || bill.id == billId),
+              )
+              .firstOrNull;
+    var held = findHeld();
+    if (billId != null && held == null) {
+      message.value = 'BILL_CHANGED';
+      return;
+    }
     final parked = hasParkedTable(id);
-    if (held == null && !parked && !canAssignTable(id)) {
+    if (!startNew && held == null && !parked && !canAssignTable(id)) {
       message.value = 'TABLE_OCCUPIED';
       return;
     }
 
     final activeBill = _activeBill.value;
-    if (activeBill != null && cart.isEmpty) {
+    var keptLocally = false;
+    if (activeBill != null && billRequested) {
+      if (!heldBills.any(
+        (bill) =>
+            bill.id == activeBill.id && bill.revision == activeBill.revision,
+      )) {
+        message.value = 'BILL_CHANGED';
+        return;
+      }
+      // Close the local cart for the saved bill before switching tables.
+      if (!await discardCart()) return;
+    } else if (activeBill != null && cart.isEmpty) {
       message.value = 'EMPTY_CART';
       tab.value = SaleService.sellTab;
       return;
-    }
-    var keptLocally = false;
-    if ((cart.isNotEmpty || saleNote.value != null) &&
-        (previousTable != null || held != null || parked)) {
+    } else if ((cart.isNotEmpty || saleNote.value != null) &&
+        (previousTable != null || held != null || parked || startNew)) {
       if (previousTable == null && tableMode == 'required') {
         message.value = 'TABLE_REQUIRED';
         return;
@@ -99,10 +315,25 @@ extension TableMethods on SaleService {
                   'hold';
         if (!await holdCart(tableStatus: status)) return;
       }
-      if (!cartEditable) return;
-      held = heldBills.where((bill) => bill.tableId == id).firstOrNull;
+    }
+    if (!canOpenTable || !cartEditable) return;
+    held = findHeld();
+    if (billId != null && held == null) {
+      message.value = 'BILL_CHANGED';
+      return;
     }
 
+    if (startNew) {
+      if (!canStartTableBill(id)) return;
+      clearCart();
+      _additionalTableBill.value = true;
+      tableId.value = id;
+      guestCover.value = cover;
+      _saveCart();
+      message.value = keptLocally ? 'TABLE_DRAFT_KEPT' : null;
+      tab.value = SaleService.sellTab;
+      return;
+    }
     if (held != null) {
       if (cart.isEmpty && _activeBill.value == null) clearCart();
       resumeBill(held);
@@ -132,6 +363,10 @@ extension TableMethods on SaleService {
   }
 
   Future<bool> _parkTableDraft(String id) async {
+    if (hasParkedTable(id)) {
+      message.value = 'FINISH_CURRENT_ORDER';
+      return false;
+    }
     var saved = false;
     await register.run(() async {
       await flushCart();
@@ -148,6 +383,14 @@ extension TableMethods on SaleService {
   }
 
   bool hasParkedTable(String id) => _parkedTableIds.contains(id);
+
+  bool get canOpenTable =>
+      tableMode != 'disabled' && !commandPending.value && !busy.value;
+
+  bool canStartTableBill(String id) =>
+      canOpenTable &&
+      supportsAdditionalTableBills &&
+      tables.any((row) => row['id'] == id);
 
   bool canAssignTable(String id) =>
       tables.any(

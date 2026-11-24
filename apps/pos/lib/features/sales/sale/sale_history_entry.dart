@@ -58,14 +58,21 @@ class SaleHistoryEntry {
   final bool serverOnly;
   final int? netAmount;
 
-  String get reference => saleHistoryReference(id);
+  Object? get documentNumber => data['document_number'] ??
+      decodeHistoryObject(sale?.settlement)['document_number'];
+  String get reference => saleHistoryReference(id, documentNumber);
+  String get displayReference => displaySaleReference(id, documentNumber);
 }
 
-String saleHistoryReference(String id) {
+String saleHistoryReference(String id, [Object? documentNumber]) {
+  if (documentNumber is String && documentNumber.isNotEmpty) return documentNumber;
   final significant = id.startsWith('possale_') ? id.substring(8) : id;
   return (significant.length > 8 ? significant.substring(0, 8) : significant)
       .toUpperCase();
 }
+
+String displaySaleReference(String id, Object? number) =>
+    number is String && number.isNotEmpty ? number : '#${saleHistoryReference(id)}';
 
 Json historyObject(Object? data) => data is Map ? jsonObject(data) : {};
 Json decodeHistoryObject(String? data) =>
@@ -199,9 +206,14 @@ List<SaleHistoryEntry> buildSalesHistory(
         customer: saved['customer_name'] as String?,
         operatorName: bill.operatorName,
         data: saved,
-        orderSyncStatus: const ['submitted', 'bill_requested'].contains(saved['status'])
-            ? local.orderSyncStatuses[bill.billId] ?? 'synced'
-            : null,
+        orderSyncStatus: switch (saved['merged_into_bill_id']) {
+          final String target => local.orderSyncStatuses[target] ?? 'synced',
+          _ when const ['submitted', 'bill_requested'].contains(
+            saved['voided_from_status'] ?? saved['status'],
+          ) =>
+            local.orderSyncStatuses[bill.billId] ?? 'synced',
+          _ => null,
+        },
       ),
     );
   }

@@ -8,10 +8,14 @@ import 'app_theme.dart';
 bool isSuccessfulRegisterMessage(String? message) => const {
   'SAVED',
   'BILL_HELD',
+  'BILL_VOIDED',
+  'BILLS_MERGED',
+  'BILL_SPLIT',
   'BILL_REQUESTED',
   'ORDER_SAVED',
   'TABLE_DRAFT_KEPT',
   'PRINT_SENT',
+  'PRINT_BILL_CANCELLED',
   'POS_USERNAME_SAVED',
   'REVERSAL_SAVED',
   'REVERSAL_QUEUED',
@@ -129,9 +133,19 @@ class _ToastMessage extends StatelessWidget {
       'UNSYNCED_SHIFT_SALES' ||
       'UNSYNCED_DAY_SALES' ||
       'WORKING_DAY_REQUIRED' ||
-      'shift_wait_for_manager' ||
+      'shift_wait_for_day_operator' ||
+      'shift_wait_for_shift_operator' ||
       'CASHIER_SHIFT_REQUIRED' ||
       'TABLE_REQUIRED' ||
+      'TABLE_CHANGE_PENDING' ||
+      'SUBMIT_TABLE_CHANGE_FIRST' ||
+      'MERGE_SUBMIT_REQUIRED' ||
+      'SPLIT_SUBMIT_REQUIRED' ||
+      'SPLIT_RESTORE_CHANGED' ||
+      'MERGE_SAME_BILL' ||
+      'INVALID_BILL_DISCOUNT' ||
+      'PAYMENT_TYPE_REQUIRED' ||
+      'cart_tax_discount_review' ||
       'EMPTY_CART' ||
       'HOLD_CURRENT_BILL' ||
       'PRODUCT_PRICE_CHANGE_NOT_ALLOWED' ||

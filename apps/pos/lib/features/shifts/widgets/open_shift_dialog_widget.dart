@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
-import '../../../core/api_endpoint.dart';
+import '../../../core/bill_information.dart';
 import '../../../core/pos_api.dart';
 import '../../../core/pricing.dart';
+import '../../../global.dart';
+import '../../../helpers/helper.dart';
 import '../../../shared/forms/app_text_field.dart';
 import '../../../ui/shared_widgets.dart';
 import '../../register/register_controller.dart';
@@ -12,11 +14,13 @@ typedef _FloatTender = ({String id, String name, String currency});
 
 class OpenShiftDialogWidget extends StatefulWidget {
   const OpenShiftDialogWidget._({
+    required this.controller,
     required this.paymentTypes,
     required this.currency,
     required this.exchangeRate,
   });
 
+  final RegisterController controller;
   final List<Json> paymentTypes;
   final String currency;
   final String exchangeRate;
@@ -25,41 +29,27 @@ class OpenShiftDialogWidget extends StatefulWidget {
     BuildContext context,
     RegisterController controller,
   ) async {
-    if (!controller.canOpenOperatingSession ||
-        controller.needsWorkingDay ||
-        !controller.needsCashierShift) {
+    if (!controller.canOpenOperatingSession || !controller.needsCashierShift) {
       return;
     }
-    final dayId = (controller.context['working_day'] as Map?)?['id'];
+    final warning = controller.shiftOpeningPermissionMessage;
+    if (warning != null) {
+      controller.message.value = warning;
+      return;
+    }
     final business = jsonObject(controller.context['business']);
-    final operator = controller.operator.value?.id;
-    final profile = controller.installation.value?.profileId;
-    final paymentTypes = controller.paymentTypes.where(allowsCashFloat).toList();
-    final input = await showDialog<Json>(
+    final paymentTypes = controller.paymentTypes
+        .where(allowsCashFloat)
+        .toList();
+    await showDialog<void>(
       context: context,
       builder: (_) => OpenShiftDialogWidget._(
+        controller: controller,
         paymentTypes: paymentTypes,
         currency: business['currency'] as String,
         exchangeRate: business['secondary_exchange_rate'].toString(),
       ),
     );
-    if (input == null ||
-        !context.mounted ||
-        operator != controller.operator.value?.id ||
-        profile != controller.installation.value?.profileId) {
-      return;
-    }
-    if (!controller.canOpenOperatingSession ||
-        !controller.needsCashierShift ||
-        controller.needsWorkingDay ||
-        dayId != (controller.context['working_day'] as Map?)?['id']) {
-      controller.message.value = 'SALE_CONTEXT_CHANGED';
-      return;
-    }
-    await controller.operation(ApiEndpoint.cashierShifts, {
-      ...input,
-      'day_id': dayId,
-    });
   }
 
   @override
@@ -67,6 +57,11 @@ class OpenShiftDialogWidget extends StatefulWidget {
 }
 
 class _OpenShiftDialogWidgetState extends State<OpenShiftDialogWidget> {
+  RegisterController get _controller => widget.controller;
+  late final String? _operatorId;
+  late final String? _profileId;
+  bool _saving = false;
+  String? _error;
   late final List<_FloatTender> _tenders = [
     for (final type in widget.paymentTypes)
       for (final currency in paymentCurrencies(type))
@@ -79,6 +74,19 @@ class _OpenShiftDialogWidgetState extends State<OpenShiftDialogWidget> {
   late final _amounts = [for (final _ in _tenders) TextEditingController()];
   final _note = TextEditingController();
 
+  bool get _sameRegister =>
+      _operatorId != null &&
+      _operatorId == _controller.operator.value?.id &&
+      _profileId == _controller.installation.value?.profileId &&
+      _controller.snapshot.value != null;
+
+  @override
+  void initState() {
+    super.initState();
+    _operatorId = _controller.operator.value?.id;
+    _profileId = _controller.installation.value?.profileId;
+  }
+
   @override
   void dispose() {
     for (final controller in _amounts) {
@@ -86,6 +94,56 @@ class _OpenShiftDialogWidgetState extends State<OpenShiftDialogWidget> {
     }
     _note.dispose();
     super.dispose();
+  }
+
+  Future<void> _openKeypad(int index, _FloatTender tender) async {
+    final input = _amounts[index];
+    final decimal = tender.currency == 'USD';
+    final units = decimal ? 100 : 1;
+    final current = parseAmount(input.text, tender.currency);
+    final value = await app.input_number(
+      title: tender.name,
+      label: tender.currency,
+      value: current == null ? null : (decimal ? current / units : current),
+      isFloat: decimal,
+      decimalPlaces: decimal ? 2 : 0,
+      min: 0,
+      max: decimal ? maxPosAmount / units : maxPosAmount,
+    );
+    if (!mounted || value == null) return;
+    setState(() {
+      input.text = amountInputValue((value * units).round(), tender.currency);
+    });
+  }
+
+  Future<void> _save(
+    String businessDate,
+    List<Json> entries,
+    String note,
+  ) async {
+    if (_saving || !_sameRegister) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    var saved = false;
+    try {
+      saved = await _controller.openCashierShift({
+        'opening_cash': entries,
+        if (note.isNotEmpty) 'note': note,
+      }, businessDate: businessDate);
+    } catch (error) {
+      _controller.showError(error);
+    }
+    if (!mounted) return;
+    if (saved) {
+      Navigator.pop(context);
+    } else {
+      setState(() {
+        _saving = false;
+        _error = _controller.message.value ?? 'LOCAL_ERROR';
+      });
+    }
   }
 
   @override
@@ -121,76 +179,103 @@ class _OpenShiftDialogWidgetState extends State<OpenShiftDialogWidget> {
     final theme = Theme.of(context);
     final note = _note.text.trim();
     final noteTooLong = note.length > 500;
-    return AlertDialog(
-      scrollable: true,
-      title: Text('open_shift'.tr),
-      content: SizedBox(
-        width: 420,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          spacing: 12,
-          children: [
-            if (_tenders.isNotEmpty) ...[
-              Text('shift_opening_instructions'.tr),
-              for (final (index, tender) in _tenders.indexed)
-                AppTextField(
-                  controller: _amounts[index],
-                  keyboardType: TextInputType.numberWithOptions(
-                    decimal: tender.currency == 'USD',
-                  ),
-                  decoration: InputDecoration(
-                    labelText: '${tender.name} · ${tender.currency}',
-                    hintText: tender.currency == 'USD' ? '0.00' : '0',
-                    errorText: invalid.contains(index)
-                        ? 'INVALID_AMOUNT'.tr
-                        : null,
-                  ),
-                  onChanged: (_) => setState(() {}),
+    final businessDate = _sameRegister
+        ? _controller.operatingContext['business_date'] as String
+        : null;
+    final date = parseBillDate(businessDate);
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
+        scrollable: true,
+        title: Text('open_shift'.tr),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            spacing: 12,
+            children: [
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.calendar_today_outlined),
+                title: Text('shift_business_date'.tr),
+                subtitle: Text(
+                  date == null
+                      ? 'shift_unavailable'.tr
+                      : MaterialLocalizations.of(context).formatFullDate(date),
                 ),
+              ),
+              if (_sameRegister && _controller.needsWorkingDay)
+                Text('shift_opening_includes_day'.tr),
+              if (_error != null) RegisterNotice(_error),
+              if (_tenders.isNotEmpty) ...[
+                Text('shift_opening_instructions'.tr),
+                for (final (index, tender) in _tenders.indexed)
+                  AppTextField(
+                    controller: _amounts[index],
+                    enabled: !_saving,
+                    keyboardType: TextInputType.numberWithOptions(
+                      decimal: tender.currency == 'USD',
+                    ),
+                    decoration: InputDecoration(
+                      labelText: '${tender.name} · ${tender.currency}',
+                      hintText: tender.currency == 'USD' ? '0.00' : '0',
+                      suffixIcon: IconButton(
+                        tooltip: 'open_number_keypad'.tr,
+                        icon: const Icon(Icons.dialpad_rounded),
+                        onPressed: _saving
+                            ? null
+                            : () => _openKeypad(index, tender),
+                      ),
+                      errorText: invalid.contains(index)
+                          ? 'INVALID_AMOUNT'.tr
+                          : null,
+                    ),
+                    onChanged: (_) => setState(() {}),
+                  ),
+              ],
+              ListTile(
+                dense: true,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                tileColor: theme.colorScheme.surfaceContainerHighest,
+                title: Text('${'shift_opening_total'.tr} · ${widget.currency}'),
+                trailing: Text(
+                  total == null ? '—' : displayAmount(total, widget.currency),
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              AppTextField(
+                controller: _note,
+                enabled: !_saving,
+                decoration: InputDecoration(
+                  labelText: 'shift_optional_note'.tr,
+                  errorText: noteTooLong ? 'cart_note_too_long'.tr : null,
+                ),
+                maxLength: 500,
+                maxLines: 2,
+                onChanged: (_) => setState(() {}),
+              ),
             ],
-            ListTile(
-              dense: true,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              tileColor: theme.colorScheme.surfaceContainerHighest,
-              title: Text('${'shift_opening_total'.tr} · ${widget.currency}'),
-              trailing: Text(
-                total == null ? '—' : displayAmount(total, widget.currency),
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-            AppTextField(
-              controller: _note,
-              decoration: InputDecoration(
-                labelText: 'shift_optional_note'.tr,
-                errorText: noteTooLong ? 'cart_note_too_long'.tr : null,
-              ),
-              maxLength: 500,
-              maxLines: 2,
-              onChanged: (_) => setState(() {}),
-            ),
-          ],
+          ),
         ),
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : () => Navigator.pop(context),
+            child: Text('back'.tr),
+          ),
+          RegisterButton(
+            'save',
+            onPressed:
+                _saving || businessDate == null || total == null || noteTooLong
+                ? null
+                : () => _save(businessDate, entries, note),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text('back'.tr),
-        ),
-        RegisterButton(
-          'open_shift',
-          onPressed: total == null || noteTooLong
-              ? null
-              : () => Navigator.pop(context, {
-                  'opening_cash': entries,
-                  if (note.isNotEmpty) 'note': note,
-                }),
-        ),
-      ],
     );
   }
 }

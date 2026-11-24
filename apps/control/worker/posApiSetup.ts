@@ -1,4 +1,4 @@
-import { defaultPaymentGroup, paymentKindByGroup, paymentTypeGroups, posTableStatusColors, posTableStatuses, posTaxModes, type PaymentTypeGroup, type PosTableStatusColors } from "../../../shared/posProfile";
+import { defaultPaymentGroup, paymentKindByGroup, paymentTypeGroups, posTableStatusColors, posTableStatuses, posTaxModes, type PaymentTypeGroup, type PosProfileQuota, type PosTableStatusColors } from "../../../shared/posProfile";
 import {
   boolean,
   bodyOf,
@@ -133,6 +133,13 @@ async function readConfig(
     invalid("Choose a selected top-level menu as the default");
   }
 
+  const defaultPriceList = input.default_price_list_id === undefined
+    ? saved?.default_price_list_id ?? null
+    : input.default_price_list_id === null ? null : recordId(input.default_price_list_id, "default_price_list_id");
+  if (defaultPriceList && !(await sql(db,
+    "SELECT 1 FROM price_lists WHERE id=? AND business_id=? AND is_archived=0", defaultPriceList, businessId).first()))
+    invalid("Choose an active price list from this business");
+
   const types = list(input.payment_types, "payment_types", 20).map((value) => {
     const type = object(value);
     if ("currencies" in type) invalid("Use a single currency for each payment type");
@@ -221,6 +228,7 @@ async function readConfig(
     catalog_mode: catalogMode,
     selected_ids: selected,
     default_menu_id: defaultMenu,
+    default_price_list_id: defaultPriceList,
     payment_types: types,
     default_payment_type_id: defaultType,
     default_customer_id: customerId,
@@ -343,6 +351,20 @@ function missingDefaultCustomer(config: string, businessId: string) {
   )`;
 }
 
+function missingDefaultPriceList(config: string, businessId: string) {
+  return "json_extract(" + config + ",'$.default_price_list_id') IS NOT NULL AND NOT EXISTS (" +
+    "SELECT 1 FROM price_lists p WHERE p.business_id=" + businessId +
+    " AND p.id=json_extract(" + config + ",'$.default_price_list_id') AND p.is_archived=0)";
+}
+
+async function readProfileQuota(db: D1Database, businessId: string): Promise<PosProfileQuota> {
+  return (await sql(db, `SELECT
+    (SELECT count(*) FROM pos_profiles WHERE business_id=?1 AND is_active=1) AS active,
+    (SELECT plan.max_pos_profiles FROM business_subscriptions subscription
+      JOIN subscription_plans plan ON plan.id=subscription.plan_id
+      WHERE subscription.business_id=?1) AS "limit"`, businessId).first<PosProfileQuota>())!;
+}
+
 async function profileSetup(
   request: Request,
   url: URL,
@@ -351,16 +373,16 @@ async function profileSetup(
   id?: string,
 ) {
   if (request.method === "GET" && !id) {
-    const page = await pageOf(
-      db,
-      url,
-      "profiles",
-      `SELECT ${profileColumns} FROM pos_profiles p
-      JOIN branches b ON b.id=p.branch_id WHERE p.business_id=? ORDER BY p.id`,
-      [businessId],
-    );
+    const [page, quota] = await Promise.all([
+      pageOf(db, url, "profiles",
+        `SELECT ${profileColumns} FROM pos_profiles p
+        JOIN branches b ON b.id=p.branch_id WHERE p.business_id=? ORDER BY p.id`,
+        [businessId]),
+      readProfileQuota(db, businessId),
+    ]);
     return respond({
       ...page,
+      profile_quota: quota,
       profiles: (page.profiles as PosProfile[]).map((profile) =>
         profileView(profile, true),
       ),
@@ -432,7 +454,8 @@ async function profileSetup(
         `INSERT INTO pos_profiles
       (id,business_id,branch_id,name,is_active,config_json)
       SELECT ?1,?2,?3,?4,?5,?6 WHERE NOT (${incompatiblePaymentConfig("?6", "?2")})
-        AND NOT (${missingDefaultCustomer("?6", "?2")})`,
+        AND NOT (${missingDefaultCustomer("?6", "?2")})
+        AND NOT (${missingDefaultPriceList("?6", "?2")})`,
         profileId,
         businessId,
         branchId,
@@ -441,7 +464,7 @@ async function profileSetup(
         config,
       ),
     ]);
-    if (!result.meta.changes) conflict("A payment type or default customer changed. Refresh and retry.");
+    if (!result.meta.changes) conflict("A payment type, default customer or price list changed. Refresh and retry.");
   } else {
     const canDeactivate = `${idleProfile} AND NOT EXISTS (
       SELECT 1 FROM pos_store_authorities a
@@ -464,7 +487,8 @@ async function profileSetup(
       version=version+CASE WHEN (?3 IS NOT NULL AND ${idleProfile}) OR is_active<>?2 THEN 1 ELSE 0 END
       WHERE business_id=?4 AND id=?5 AND (?2=1 OR (${canDeactivate}))
         AND NOT (${incompatiblePaymentConfig("?3", "?4")})
-        AND NOT (${missingDefaultCustomer("?3", "?4")})`,
+        AND NOT (${missingDefaultCustomer("?3", "?4")})
+        AND NOT (${missingDefaultPriceList("?3", "?4")})`,
         name,
         active,
         config,
@@ -476,6 +500,9 @@ async function profileSetup(
       if (config && await sql(db, `SELECT ${missingDefaultCustomer("?1", "?2")} AS missing`,
         config, businessId).first<number>("missing"))
         conflict("The default customer changed. Refresh and retry.");
+      if (config && await sql(db, "SELECT " + missingDefaultPriceList("?1", "?2") + " AS missing",
+        config, businessId).first<number>("missing"))
+        conflict("The default price list changed. Refresh and retry.");
       if (active) conflict("The payment type changed. Refresh and retry.");
       conflict("Resolve open POS activity before deactivating this profile");
     }
@@ -605,7 +632,7 @@ async function paymentDirectory(
 }
 
 async function profileOptions(db: D1Database, businessId: string) {
-  const [branches, tableGroups, categories, menus, payments, customers] = await Promise.all([
+  const [branches, tableGroups, categories, menus, payments, customers, priceLists] = await Promise.all([
     sql(db, `SELECT id,name FROM branches WHERE business_id=? AND is_active=1 ORDER BY is_default DESC,name,id`, businessId).all(),
     sql(db, `SELECT id,name,branch_id FROM table_groups WHERE business_id=? AND is_active=1 ORDER BY sort_order,name,id`, businessId).all(),
     sql(db, `${activeCatalogNodes("category")}
@@ -617,6 +644,7 @@ async function profileOptions(db: D1Database, businessId: string) {
       FROM active_nodes node JOIN menus m ON m.id=node.id AND m.business_id=?1 ORDER BY m.sort_order,name,m.id`, businessId).all(),
     sql(db, `SELECT id,name,kind,currency,payment_type_group FROM pos_payment_types WHERE business_id=? ORDER BY name,id`, businessId).all(),
     sql(db, `SELECT id,name FROM pos_customers WHERE business_id=? AND is_walk_in=0 ORDER BY name,id`, businessId).all(),
+    sql(db, "SELECT id,name FROM price_lists WHERE business_id=? AND is_archived=0 ORDER BY is_normal DESC,name,id", businessId).all(),
   ]);
   return respond({
     branches: branches.results,
@@ -625,6 +653,7 @@ async function profileOptions(db: D1Database, businessId: string) {
     menus: menus.results,
     payment_types: payments.results,
     customers: customers.results,
+    price_lists: priceLists.results,
   });
 }
 
@@ -652,6 +681,7 @@ export async function handlePosSetup(
       if (path === "/sales") return await readBusinessSales(db, url, auth.businessId);
       if (path === "/shift-audit") return await readShiftAudit(db, url, auth.businessId);
       if (path === "/profile-options") return await profileOptions(db, auth.businessId);
+      if (path === "/profile-quota") return respond(await readProfileQuota(db, auth.businessId));
       const photo = path.match(/^\/customers\/([a-zA-Z0-9_-]{1,80})\/photo$/);
       if (photo) return await readCustomerPhoto(db, auth.businessId, photo[1]);
     }

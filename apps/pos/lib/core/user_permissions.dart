@@ -5,6 +5,9 @@ bool allowsUserAction(Json context, String role, String permission) {
   final settings = jsonObject(jsonObject(context['operator'] ?? const {})['permissions'] ?? const {});
   final value = settings[permission];
   if (value is bool) return value;
+  if (const ['allow_process_payment', 'allow_void_bill'].contains(permission)) {
+    return false;
+  }
   return role == 'manager' ||
       !const ['allow_start_working_day', 'allow_close_working_day'].contains(permission);
 }

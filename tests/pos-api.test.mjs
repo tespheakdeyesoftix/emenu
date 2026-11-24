@@ -14,7 +14,7 @@ const require = createRequire(
 );
 const { build } = require("esbuild");
 const { Miniflare, convertV4MiniflareOptions } = require("miniflare");
-const directory = resolve(root, ".wrangler/pos-api-tests");
+const directory = resolve(process.env.POS_API_TEST_DIR ?? resolve(root, ".wrangler/pos-api-tests"));
 process.env.WRANGLER_SEND_METRICS = "false";
 process.env.WRANGLER_LOG_PATH = resolve(directory, "wrangler.log");
 const { unstable_splitSqlQuery: splitSql } = require("wrangler");
@@ -448,6 +448,82 @@ test("POS subscription limits apply across branches and use the paid sale date",
       prepare("DELETE FROM pos_profiles WHERE business_id='cafe'"),
       prepare("DELETE FROM business_subscriptions WHERE id='pos-test'"),
       prepare("DELETE FROM subscription_plans WHERE id='pos-test'"),
+    ]);
+  }
+});
+
+test("Control POS profile allowance stays live across branches, plan edits and concurrent creation", async () => {
+  await db.batch([
+    prepare(`INSERT INTO subscription_plans(id,code,name,pos_enabled,max_pos_profiles)
+      VALUES ('profile-quota-test','profile-quota-test','Profile quota',1,1)`),
+    prepare("INSERT INTO business_subscriptions(id,business_id,plan_id) VALUES ('profile-quota-test','cafe','profile-quota-test')"),
+  ]);
+  let otherProfile;
+  let otherPayment;
+  const otherEmail = emailFor("stranger");
+  const otherAdmin = (await status(await request("/api/auth/login", null, "POST", {
+    email: otherEmail,passwordProof: proofFor(otherEmail),authVersion: version,
+  }),200)).token;
+  const quota = () => adminWrite("/profile-quota","GET",undefined,200);
+  try {
+    assert.deepEqual(await quota(),{ active: 0,limit: 1 });
+    const active = await newProfile("Quota first",{});
+    const inactive = await adminWrite("/profiles","POST",{
+      name: "Quota inactive",branch_id: "other-branch",is_active: false,config: profileConfig(),
+    });
+    const page = await adminWrite("/profiles?page_size=1","GET",undefined,200);
+    assert.equal(page.profiles.length,1);
+    assert.equal(page.has_more,true);
+    assert.deepEqual(page.profile_quota,{ active: 1,limit: 1 });
+    await adminWrite("/profiles/" + active.id,"PATCH",{ name: "Rename at capacity" },200);
+    assert.deepEqual(await quota(),{ active: 1,limit: 1 });
+
+    otherPayment = await adminWrite("/payment-types","POST",{ name: "Quota other cash",kind: "cash" },201,otherAdmin);
+    const otherBranch = await prepare("SELECT id FROM branches WHERE business_id='other' AND is_default=1").first("id");
+    otherProfile = await adminWrite("/profiles","POST",{
+      name: "Other business quota",branch_id: otherBranch,
+      config: { payment_types: [{ id: otherPayment.id,currency: "USD" }],default_payment_type_id: otherPayment.id },
+    },201,otherAdmin);
+    assert.deepEqual(await adminWrite("/profile-quota","GET",undefined,200,otherAdmin),{ active: 1,limit: null });
+    assert.deepEqual(await quota(),{ active: 1,limit: 1 });
+    await adminWrite("/profiles/" + active.id,"PATCH",{ is_active: false },200);
+    assert.deepEqual(await quota(),{ active: 0,limit: 1 });
+    const attempts = await Promise.all([main,"other-branch"].map(async (branch,index) => {
+      const response = await request(setup + "/profiles",admin,"POST",{
+        name: "Racing profile " + index,branch_id: branch,config: profileConfig(),
+      });
+      return { status: response.status,data: await response.json() };
+    }));
+    assert.deepEqual(attempts.map(attempt => attempt.status).sort(),[201,409]);
+    assert.equal(attempts.find(attempt => attempt.status === 409).data.code,"PLAN_POS_PROFILE_LIMIT");
+    assert.deepEqual(await quota(),{ active: 1,limit: 1 });
+    assert.equal((await adminWrite("/profiles/" + inactive.id,"PATCH",{ is_active: true },409)).code,"PLAN_POS_PROFILE_LIMIT");
+
+    await prepare("UPDATE subscription_plans SET max_pos_profiles=2 WHERE id='profile-quota-test'").run();
+    assert.deepEqual(await quota(),{ active: 1,limit: 2 });
+    await adminWrite("/profiles/" + inactive.id,"PATCH",{ is_active: true },200);
+    assert.deepEqual(await quota(),{ active: 2,limit: 2 });
+    await prepare("UPDATE subscription_plans SET max_pos_profiles=NULL WHERE id='profile-quota-test'").run();
+    assert.deepEqual(await quota(),{ active: 2,limit: null });
+    await newProfile("Unlimited profile",{});
+    const all = await adminWrite("/profiles","GET",undefined,200);
+    assert.deepEqual(all.profile_quota,{ active: 3,limit: null });
+    for (const profile of all.profiles.filter(profile => profile.is_active))
+      await adminWrite("/profiles/" + profile.id,"PATCH",{ is_active: false },200);
+    await prepare("UPDATE subscription_plans SET max_pos_profiles=0 WHERE id='profile-quota-test'").run();
+    assert.deepEqual(await quota(),{ active: 0,limit: 0 });
+    assert.equal((await adminWrite("/profiles","POST",{ name: "Zero allowance",branch_id: main,config: profileConfig() },409)).code,"PLAN_POS_PROFILE_LIMIT");
+    await adminWrite("/profiles","POST",{ name: "Inactive draft",branch_id: main,is_active: false,config: profileConfig() });
+    assert.deepEqual(await quota(),{ active: 0,limit: 0 });
+    assert.deepEqual(await adminWrite("/profile-quota","GET",undefined,200,otherAdmin),{ active: 1,limit: null });
+    await status(await request(setup + "/profile-quota",null),401);
+  } finally {
+    await db.batch([
+      prepare("DELETE FROM pos_profiles WHERE business_id='cafe'"),
+      ...(otherProfile ? [prepare("DELETE FROM pos_profiles WHERE id=? AND business_id='other'",otherProfile.id)] : []),
+      ...(otherPayment ? [prepare("DELETE FROM pos_payment_types WHERE id=? AND business_id='other'",otherPayment.id)] : []),
+      prepare("DELETE FROM business_subscriptions WHERE id='profile-quota-test'"),
+      prepare("DELETE FROM subscription_plans WHERE id='profile-quota-test'"),
     ]);
   }
 });
@@ -2840,11 +2916,245 @@ test("POS profile staff can manage customers and safely retry directory writes",
   assert.equal((await read(token, `/sales/${sale.id}`)).customer_name, fields.name);
 });
 
+test("splits 45 quantity bills atomically, preserves the payable total, and restores them before settlement", async () => {
+  const profile = await newProfile("Split checkout", {
+    table_mode: "disabled", working_day_enabled: false, cashier_shift_enabled: false,
+    tax_mode: "exclusive", tax_rate_bps: 700,
+  });
+  const token = await start(profile);
+  const id = randomUUID();
+  const path = `/sales/${id}`;
+  const sale = await write(token, path + "/submit", {
+    lines: [coffee(45)],
+    bill_discount: { amount_minor: 45, note: "Guest discount" },
+    note: "Shared order",
+  });
+  const parts = Array.from({ length: 45 }, (_, index) => {
+    const cumulative = count => Math.floor((2 * sale.total_minor * count + 45) / 90);
+    return {
+      id: index === 0 ? id : randomUUID(),
+      quantities: [1000],
+      total_minor: cumulative(index + 1) - cumulative(index),
+    };
+  });
+  const body = {
+    expected_total_minor: sale.total_minor,
+    line_keys: sale.lines.map(line => line.line_key),
+    parts,
+  };
+  await write(token, path + "/split", {
+    ...body, parts: [{ ...parts[0], quantities: [2000] }, ...parts.slice(1)],
+  }, 409);
+  assert.equal((await read(token, path)).lines[0].quantity, 45);
+  const key = randomUUID();
+  const result = await write(token, path + "/split", body, 200, key);
+  assert.deepEqual(result.bill_ids, parts.map(part => part.id));
+  assert.deepEqual(await write(token, path + "/split", body, 200, key), result);
+  const children = await Promise.all(parts.map(part => read(token, `/sales/${part.id}`)));
+  assert.equal(children.reduce((sum, bill) => sum + bill.total_minor, 0), sale.total_minor);
+  assert.equal(children.reduce((sum, bill) => sum + bill.bill_discount_amount_minor, 0), 45);
+  assert.ok(children.every(bill => bill.status === "submitted" &&
+    bill.split_root_id === id && bill.customer_id === sale.customer_id &&
+    bill.tax_rate_bps === sale.tax_rate_bps && bill.note === sale.note &&
+    bill.lines[0].quantity === 1 && bill.lines[0].ordered_by === sale.lines[0].ordered_by));
+  assert.ok(children.some(bill => bill.split_rounding_minor !== 0));
+  await write(token, path + "/split", { restore: true }, 200);
+  const restored = await read(token, path);
+  assert.equal(restored.split_root_id, null);
+  assert.equal(restored.total_minor, sale.total_minor);
+  assert.equal(restored.lines[0].quantity, 45);
+  assert.equal((await read(token, `/sales/${parts[1].id}`)).status, "cancelled");
+
+  const nextParts = parts.map((part, index) => index === 0 ? part : { ...part, id: randomUUID() });
+  await write(token, path + "/split", { ...body, parts: nextParts }, 200);
+  const childPath = `/sales/${nextParts[1].id}`;
+  const child = await read(token, childPath);
+  const submitted = await write(token, childPath + "/submit", {
+    split_root_id: id,
+    expected_total_minor: child.total_minor,
+    lines: child.lines.map(line => coffee(line.quantity, { line_key: line.line_key })),
+  }, 200);
+  await write(token, childPath + "/checkout", {
+    revision: submitted.revision, split_root_id: id,
+    expected_total_minor: child.total_minor, payments: [cashPayment(child.total_minor)],
+  }, 200);
+  await write(token, path + "/split", { restore: true }, 409);
+  assert.equal((await read(token, childPath)).status, "paid");
+});
+
+test("repeat split bills stay in the same group and merge back to the original order", async () => {
+  const profile = await newProfile("Repeat split", {
+    table_mode: "disabled", working_day_enabled: false, cashier_shift_enabled: false,
+    tax_mode: "disabled",
+  });
+  const token = await start(profile);
+  const id = randomUUID();
+  const path = bill => `/sales/${bill}`;
+  const original = await write(token, path(id) + "/submit", {
+    lines: [coffee(8)], bill_discount: { amount_minor: 8, note: "Guest discount" },
+  });
+  const half = async (bill, source, groupId, newBill = randomUUID()) => {
+    const quantity = source.lines[0].quantity / 2;
+    const total = source.total_minor / 2;
+    const body = {
+      split_root_id: groupId,
+      expected_total_minor: source.total_minor,
+      line_keys: source.lines.map(line => line.line_key),
+      parts: [bill, newBill].map(part => ({
+        id: part, quantities: [quantity * 1000], total_minor: total,
+      })),
+    };
+    const key = randomUUID();
+    const result = await write(token, path(bill) + "/split", body, 200, key);
+    assert.deepEqual(result.bill_ids, [bill, newBill]);
+    assert.deepEqual(await write(token, path(bill) + "/split", body, 200, key), result);
+    return newBill;
+  };
+  const sibling = await half(id, original, null);
+  const savedRoot = await read(token, path(id));
+  const savedSibling = await read(token, path(sibling));
+  const nextRootPart = await half(id, savedRoot, id);
+  const nextSiblingPart = await half(sibling, savedSibling, id);
+  const ids = [id, sibling, nextRootPart, nextSiblingPart];
+  const parts = await Promise.all(ids.map(bill => read(token, path(bill))));
+  assert.ok(parts.every(part => part.split_root_id === id && part.lines[0].quantity === 2));
+  assert.equal(parts.reduce((sum, part) => sum + part.total_minor, 0), original.total_minor);
+  assert.equal(parts.reduce((sum, part) => sum + part.bill_discount_amount_minor, 0), 8);
+
+  await write(token, path(id) + "/split", { restore: true }, 200);
+  const restored = await read(token, path(id));
+  assert.deepEqual(restored.lines.map(line => line.quantity), [8]);
+  assert.equal(restored.split_root_id, null);
+  assert.equal(restored.total_minor, original.total_minor);
+  for (const bill of ids.slice(1)) assert.equal((await read(token, path(bill))).status, "cancelled");
+});
+
+test("moves items between submitted table bills and closes an empty bill on save", async () => {
+  const profile = await newProfile("Table split editor", {
+    table_mode: "optional", working_day_enabled: false, cashier_shift_enabled: false,
+    tax_mode: "disabled",
+  });
+  const token = await start(profile);
+  const sourceId = randomUUID(), otherId = randomUUID(), newId = randomUUID();
+  const path = id => `/sales/${id}`;
+  const source = await write(token, path(sourceId) + "/submit", {
+    table_id: "table-a", lines: [coffee(4)],
+    bill_discount: { amount_minor: 4, note: "First discount" },
+  });
+  const other = await write(token, path(otherId) + "/submit", {
+    table_id: "table-a", additional_table_bill: true, lines: [coffee(2)],
+    bill_discount: { amount_minor: 2, note: "Second discount" },
+  });
+  const layout = {
+    seed: randomUUID(),
+    sources: [source, other].map(bill => ({
+      id: bill.id, total_minor: bill.total_minor, line_keys: bill.lines.map(line => line.line_key),
+    })),
+    parts: [
+      { id: source.id, items: [[0, 3000], [1, 2000]], total_minor: source.total_minor * .75 + other.total_minor },
+      { id: other.id, items: [], total_minor: 0 },
+      { id: newId, items: [[0, 1000]], total_minor: source.total_minor / 4 },
+    ],
+  };
+  await write(token, path(sourceId) + "/split", {
+    table_split: { ...layout, sources: [{ ...layout.sources[0], total_minor: 0 }, layout.sources[1]] },
+  }, 409);
+  assert.equal((await read(token, path(otherId))).status, "submitted");
+  const key = randomUUID();
+  const response = await write(token, path(sourceId) + "/split", { table_split: layout }, 200, key);
+  assert.deepEqual(response.bill_ids, [sourceId, newId]);
+  assert.deepEqual(await write(token, path(sourceId) + "/split", { table_split: layout }, 200, key), response);
+  const current = await read(token, path(sourceId));
+  const added = await read(token, path(newId));
+  assert.deepEqual(current.lines.map(line => line.quantity), [3, 2]);
+  assert.equal(new Set(current.lines.map(line => line.line_key)).size, 2);
+  assert.equal(current.total_minor + added.total_minor, source.total_minor + other.total_minor);
+  assert.equal(current.bill_discount_amount_minor + added.bill_discount_amount_minor, 6);
+  assert.equal(added.table_id, "table-a");
+  const closed = await read(token, path(otherId));
+  assert.equal(closed.status, "cancelled");
+  assert.equal(closed.lines[0].quantity, 2);
+
+  const merged = await write(token, path(sourceId) + "/split", {
+    table_split: {
+      seed: randomUUID(),
+      sources: [current, added].map(bill => ({
+        id: bill.id, total_minor: bill.total_minor, line_keys: bill.lines.map(line => line.line_key),
+      })),
+      parts: [
+        { id: sourceId, items: [], total_minor: 0 },
+        { id: newId, items: [[0, 3000], [1, 2000], [2, 1000]], total_minor: source.total_minor + other.total_minor },
+      ],
+    },
+  }, 200);
+  assert.deepEqual(merged.bill_ids, [newId]);
+  assert.equal((await read(token, path(sourceId))).status, "cancelled");
+  assert.deepEqual((await read(token, path(newId))).lines.map(line => line.quantity), [3, 2, 1]);
+});
+
+test("store split events preserve sequence on failure and sync a repeat split after the root is paid", async () => {
+  const branch = "split-store";
+  await prepare("INSERT INTO branches(id,business_id,slug,name) VALUES (?,'cafe',?,'Split store')", branch, branch).run();
+  const profile = await newProfile("Split store", {
+    table_mode: "disabled", working_day_enabled: false, cashier_shift_enabled: false,
+  }, branch);
+  const token = await start(profile);
+  const publicKey = generateKeyPairSync("ed25519").publicKey.export({ format: "jwk" }).x;
+  await write(token, "/devices", {
+    device_id: randomUUID(), device_name: "Split store", public_key: Buffer.from(publicKey, "base64url").toString("hex"),
+  });
+  const { epoch } = await write(token, "/store-authority", {});
+  const context = await read(token, "/context");
+  const id = randomUUID();
+  const child = randomUUID();
+  const later = randomUUID();
+  const expected_context = { business_date: context.local_date, working_day_id: null, shift_id: null };
+  const line = {
+    line_key: "split-test-line", product_id: "coffee", product_name: "Coffee", price_list_id: "",
+    quantity: 4, unit_price_minor: 200, base_price_override_minor: 200,
+    subtotal_minor: 800, discount_minor: 0, tax_minor: 0, total_minor: 800,
+  };
+  const body = {
+    currency: "USD", exchange_rate: "4000", tax_mode: "disabled", tax_rate_bps: 0,
+    table_mode: "disabled", customer_id: "walkin_cafe", customer_name: "Walk-in",
+    expected_context, lines: [line], total_minor: 800, payment_types: context.payment_types,
+    receipt: { business_name: "Cafe", template: { show_tax: false }, copies: 1 },
+  };
+  const event = (sequence, kind, payload, resource_id = id) => ({
+    epoch, sequence, kind, resource_id, occurred_at: new Date().toISOString(),
+    settings: { working_day_enabled: false, cashier_shift_enabled: false }, payload,
+  });
+  await write(token, "/store-operations", event(1, "submit_sale", body));
+  const split = {
+    expected_context, expected_total_minor: 800, line_keys: [line.line_key],
+    parts: [id, child].map(id => ({ id, quantities: [2000], total_minor: 400 })),
+  };
+  await write(token, "/store-operations", event(2, "split_bill", { ...split, expected_total_minor: 799 }), 409);
+  assert.equal((await read(token, "/store-authority")).authority.last_sequence, 1);
+  const result = await write(token, "/store-operations", event(2, "split_bill", split), 200);
+  assert.deepEqual(result.bill_ids, [id, child]);
+  const paid = await write(token, "/store-operations", event(3, "checkout", {
+    ...body, split_root_id: id, total_minor: 400, payments: [cashPayment(400)],
+    lines: [{ ...line, quantity: 2, subtotal_minor: 400, total_minor: 400 }],
+  }));
+  assert.equal(paid.status, "paid");
+  assert.equal(paid.split_root_id, id);
+  const repeated = await write(token, "/store-operations", event(4, "split_bill", {
+    ...split,
+    split_root_id: id,
+    expected_total_minor: 400,
+    parts: [child, later].map(id => ({ id, quantities: [1000], total_minor: 200 })),
+  }, child), 200);
+  assert.deepEqual(repeated.bill_ids, [child, later]);
+  assert.equal((await read(token, `/sales/${id}`)).total_minor, 400);
+  assert.equal((await read(token, `/sales/${later}`)).split_root_id, id);
+});
+
 test("owners manage additional users and POS permissions take effect on existing sessions", async () => {
   const keys = [
     "allow_start_working_day","allow_close_working_day","allow_start_cashier_shift","allow_close_cashier_shift",
     "allow_change_product_price","allow_free_item","allow_discount_on_item","allow_discount_on_bill",
-    "allow_process_payment","allow_cancel_print_bill",
+    "allow_process_payment","allow_cancel_print_bill","allow_void_bill","allow_edit_closed_bill","allow_accept_payment",
   ];
   const permissions = Object.fromEntries(keys.map(key => [key,false]));
   const profile = await newProfile("Permission test register", {
@@ -2878,6 +3188,26 @@ test("owners manage additional users and POS permissions take effect on existing
     name:user.name,role:"editor",username:user.username,profile_ids:[profile.id],permissions:{...permissions,...changes},
   });
   assert.deepEqual((await read(session,"/context")).operator.permissions,permissions);
+  await update({allow_void_bill:true,allow_edit_closed_bill:true,allow_accept_payment:true});
+  const corrected=(await manage()).users.find(row=>row.id===created.id).permissions;
+  assert.equal(corrected.allow_void_bill,true);
+  assert.equal(corrected.allow_edit_closed_bill,true);
+  assert.equal(corrected.allow_accept_payment,true);
+  const stored=JSON.parse(await prepare("SELECT permissions FROM users WHERE id=?",created.id).first("permissions"));
+  assert.equal(stored.allow_void_bill,true);
+  assert.equal(stored.allow_edit_closed_bill,true);
+  assert.equal(stored.allow_accept_payment,true);
+  const {allow_void_bill,allow_edit_closed_bill,allow_accept_payment,...legacyPermissions}=permissions;
+  await manage("/"+created.id,"PATCH",{
+    name:user.name,role:"editor",username:user.username,profile_ids:[profile.id],permissions:legacyPermissions,
+  });
+  const preserved=(await manage()).users.find(row=>row.id===created.id).permissions;
+  assert.equal(preserved.allow_void_bill,true);
+  assert.equal(preserved.allow_edit_closed_bill,true);
+  assert.equal(preserved.allow_accept_payment,true);
+  await manage("/"+created.id,"PATCH",{...user,permissions:{...permissions,allow_void_bill:"yes"}},400);
+  await update({});
+
   for(const line of [
     coffee(1,{base_price_override_minor:150}),
     coffee(1,{is_free:true}),
@@ -2978,4 +3308,68 @@ test("store imports lock requested bills, preserve their quote, and support Canc
   const paid=await write(token,"/store-operations",event(4,"checkout",{...payload,payments:[cashPayment(200)]}));
   assert.equal(paid.status,"paid");
   assert.equal(paid.lines[0].base_price_override_minor,200);
+});
+
+test("POS profiles use an existing default price list and preserve saved bill prices", async () => {
+  const previous = await prepare("SELECT pricing_mode,default_price_list_id FROM businesses WHERE id='cafe'").first();
+  const existingNormal = await prepare("SELECT id FROM price_lists WHERE business_id='cafe' AND is_normal=1").first("id");
+  const normal = existingNormal ?? "profile-rule-normal";
+  if (!existingNormal) await prepare("INSERT INTO price_lists(id,business_id,name,is_normal) VALUES (?,'cafe','Normal Rate',1)",normal).run();
+  const picked="profile-rule-happy", scheduled="profile-rule-scheduled", foreign="profile-rule-other";
+  await db.batch([
+    prepare("INSERT INTO price_lists(id,business_id,name) VALUES (?,'cafe','Profile Happy Hour'),(?,'other','Other business price rule')",picked,foreign),
+    prepare("INSERT INTO price_lists(id,business_id,name,schedule_enabled,schedule_start_local,schedule_end_local) VALUES (?,'cafe','Business scheduled rate',1,'2000-01-01T00:00','2999-01-01T00:00')",scheduled),
+    prepare("INSERT OR REPLACE INTO product_prices(business_id,price_list_id,product_id,target_key,price_amount) VALUES ('cafe',?,'coffee','base',1.75),('cafe',?,'coffee','base',2.25)",picked,scheduled),
+    prepare("UPDATE businesses SET pricing_mode='automatic',default_price_list_id=? WHERE id='cafe'",normal),
+  ]);
+  try {
+    const options=await adminWrite("/profile-options","GET",undefined,200);
+    assert.ok(options.price_lists.some(list=>list.id===picked));
+    assert.equal(options.price_lists.some(list=>list.id===foreign),false);
+    const profile=await newProfile("Profile price rule",{table_mode:"disabled",default_price_list_id:picked});
+    const inherited=await newProfile("Business price rule",{table_mode:"disabled"});
+    const token=await start(profile), otherToken=await start(inherited);
+    assert.equal(profile.config.default_price_list_id,picked);
+    assert.equal(inherited.config.default_price_list_id,null);
+    const catalog=await read(token,"/catalog");
+    assert.equal(catalog.price_list_id,picked);
+    assert.equal(catalog.products.find(p=>p.id==="coffee").price_minor,175);
+    assert.equal(catalog.products.find(p=>p.id==="food-product").price_minor,100);
+    assert.equal((await read(otherToken,"/catalog")).price_list_id,scheduled);
+    assert.equal((await read(otherToken,"/catalog")).products.find(p=>p.id==="coffee").price_minor,225);
+    const bill=await write(token,"/sales",{lines:[coffee()]});
+    assert.equal(bill.lines[0].unit_price_minor,175);
+    assert.equal(bill.lines[0].price_list_id,picked);
+    const pending=await adminWrite("/profiles/"+profile.id,"PATCH",{
+      config:profileConfig({table_mode:"disabled",default_price_list_id:normal}),
+    },200);
+    assert.equal(pending.config.default_price_list_id,picked);
+    assert.equal(pending.pending_config.default_price_list_id,normal);
+    assert.equal((await read(token,"/catalog")).price_list_id,picked);
+    const paid=await write(token,"/sales/"+bill.id+"/checkout",{
+      revision:bill.revision,expected_total_minor:bill.total_minor,payments:[cashPayment(bill.total_minor)],
+    },200);
+    assert.equal(paid.lines[0].unit_price_minor,175);
+    const active=await adminWrite("/profiles/"+profile.id,"GET",undefined,200);
+    assert.equal(active.config.default_price_list_id,normal);
+    assert.equal(active.pending_config,null);
+    assert.equal((await read(token,"/catalog")).price_list_id,normal);
+    const preserved=await adminWrite("/profiles/"+profile.id,"PATCH",{config:profileConfig({table_mode:"disabled"})},200);
+    assert.equal(preserved.config.default_price_list_id,normal);
+    await adminWrite("/profiles/"+profile.id,"PATCH",{config:profileConfig({default_price_list_id:foreign})},400);
+    await adminWrite("/profiles/"+profile.id,"PATCH",{config:profileConfig({default_price_list_id:"missing-price-rule"})},400);
+    await prepare("UPDATE price_lists SET is_archived=1 WHERE id=?",picked).run();
+    await adminWrite("/profiles/"+profile.id,"PATCH",{config:profileConfig({default_price_list_id:picked})},400);
+    assert.equal((await adminWrite("/profile-options","GET",undefined,200)).price_lists.some(list=>list.id===picked),false);
+    const cleared=await adminWrite("/profiles/"+profile.id,"PATCH",{config:profileConfig({table_mode:"disabled",default_price_list_id:null})},200);
+    assert.equal(cleared.config.default_price_list_id,null);
+    assert.equal((await read(token,"/catalog")).price_list_id,scheduled);
+    assert.equal((await read(otherToken,"/catalog")).price_list_id,scheduled);
+    assert.deepEqual(await prepare("SELECT pricing_mode,default_price_list_id FROM businesses WHERE id='cafe'").first(),
+      {pricing_mode:"automatic",default_price_list_id:normal});
+  } finally {
+    await prepare("UPDATE businesses SET pricing_mode=?,default_price_list_id=? WHERE id='cafe'",previous.pricing_mode,previous.default_price_list_id).run();
+    await prepare("DELETE FROM price_lists WHERE id IN (?,?,?)",picked,scheduled,foreign).run();
+    if (!existingNormal) await prepare("DELETE FROM price_lists WHERE id=?",normal).run();
+  }
 });

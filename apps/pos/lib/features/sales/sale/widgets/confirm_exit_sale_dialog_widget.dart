@@ -4,14 +4,21 @@ import 'package:get/get.dart';
 enum SaleExitChoice { hold, submit, continueWithoutSaving }
 
 class ConfirmExitSaleDialogWidget extends StatelessWidget {
-  const ConfirmExitSaleDialogWidget({super.key, required this.canSubmit});
+  const ConfirmExitSaleDialogWidget({
+    super.key,
+    required this.canSubmit,
+    this.switchingBill = false,
+  });
 
   final bool canSubmit;
+  final bool switchingBill;
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: Text('exit_sale_title'.tr),
-    content: Text('exit_sale_message'.tr),
+    title: Text((switchingBill ? 'switch_bill_title' : 'exit_sale_title').tr),
+    content: Text(
+      (switchingBill ? 'switch_bill_message' : 'exit_sale_message').tr,
+    ),
     actions: [
       OutlinedButton(
         onPressed: () => Navigator.pop(context, SaleExitChoice.hold),
@@ -24,9 +31,11 @@ class ConfirmExitSaleDialogWidget extends StatelessWidget {
         child: Text('exit_submit_order'.tr),
       ),
       TextButton(
-        onPressed: () =>
-            Navigator.pop(context, SaleExitChoice.continueWithoutSaving),
-        child: Text('exit_continue'.tr),
+        onPressed: () => Navigator.pop(
+          context,
+          switchingBill ? null : SaleExitChoice.continueWithoutSaving,
+        ),
+        child: Text((switchingBill ? 'cancel' : 'exit_continue').tr),
       ),
     ],
   );

@@ -443,7 +443,7 @@ class RegisterNetwork {
     }
   }
 
-  Future<void> submit(
+  Future<Json> submit(
     String operatorId,
     RegisterAction action,
     Json body,
@@ -465,7 +465,7 @@ class RegisterNetwork {
       await _db.into(_db.tillCommands).insert(command);
       return command;
     });
-    await _send(command);
+    return _send(command);
   }
 
   Future<Json> shiftManagement(String operatorId, Json body) async =>
@@ -473,17 +473,23 @@ class RegisterNetwork {
 
   Future<RegisterAction?> retry(String operatorId) async {
     final command = await _db.tillCommand(operatorId);
-    return command == null || command.action == 'cloud_shift'
-        ? null
-        : _send(command, verify: true);
+    if (command == null || command.action == 'cloud_shift') return null;
+    await _send(command, verify: true);
+    return RegisterAction.values.byName(command.action);
   }
 
-  Future<RegisterAction> _send(
+  Future<Json> _send(
     TillCommand command, {
     bool verify = false,
   }) async {
     final action = RegisterAction.values.byName(command.action);
     final body = jsonObject(jsonDecode(command.payload));
+    final mergeTarget = action == RegisterAction.hold
+        ? body['merge_target_id'] as String?
+        : null;
+    HeldBill? mergedBill;
+    var acknowledged = false;
+    Json result = {};
     try {
       var found = false;
       if (verify &&
@@ -501,16 +507,43 @@ class RegisterNetwork {
         }
       }
       if (!found) {
-        await _till!.command(
-          staffCredential: await _staff(command.operatorId),
+        final staff = await _staff(command.operatorId);
+        result = await _till!.command(
+          staffCredential: staff,
           id: command.commandId,
           action: action,
           body: body,
         );
+        acknowledged = true;
+        if (body['split_parts'] != null || body['restore_split'] == true ||
+            body['table_split'] != null) {
+          mergedBill = HeldBill.fromJson(jsonObject(result['merged_bill']));
+        } else if (mergeTarget != null) {
+          if (result['merged_bill'] case final Map bill) {
+            mergedBill = HeldBill.fromJson(jsonObject(bill));
+          } else {
+            // Earlier store registers acknowledge the merge with the ID only.
+            final state = await _till!.state(staff);
+            final bill = jsonRows(state['bills'])
+                .where((row) => row['id'] == mergeTarget)
+                .firstOrNull;
+            if (bill != null) mergedBill = HeldBill.fromJson(bill);
+          }
+          if (mergedBill != null &&
+              (mergedBill.id != mergeTarget ||
+                  mergedBill.revision <= (body['merge_target_revision'] as int))) {
+            throw const PosApiError(
+              409,
+              'BILL_CHANGED',
+              'The store did not return the merged bill.',
+            );
+          }
+        }
       }
     } on PosApiError catch (error) {
       // A definitive rejection can be corrected. Keep ambiguous writes until acknowledged.
-      if (!error.transient &&
+      if (!acknowledged &&
+          !error.transient &&
           error.status != 401 &&
           error.status != 403 &&
           error.status != 408) {
@@ -524,8 +557,11 @@ class RegisterNetwork {
       billId: action == RegisterAction.discard
           ? body['bill_id'] as String
           : null,
+      nextTableId: action.nextTableId(body),
+      reopenedBill: action.reopenedBill(body),
+      mergedBill: mergedBill,
     );
-    return action;
+    return result;
   }
 
   Future<String> _staff(String id) async {

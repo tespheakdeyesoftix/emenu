@@ -53,6 +53,7 @@ abstract final class ApiEndpoint {
   /// GET: Read business, operator, profile, permissions, and operating context.
   /// Payload: none (no query parameters or request body).
   static const context = '/context';
+  static const documentNumberRanges = '/document-number-ranges';
 
   /// GET: Read products and the eligible menu/category hierarchy. No body.
   /// Query example: `{"menu_id":"menu-id","page":"1","page_size":"100"}`.
@@ -162,6 +163,7 @@ abstract final class ApiEndpoint {
   static String submitSaleFor(String id) => '${saleById(id)}/submit';
 
   static String cancelSaleFor(String id) => '${saleById(id)}/cancel';
+  static String splitSaleFor(String id) => '${saleById(id)}/split';
 
   /// POST: Fully reverse a sale. Uses idempotency.
   /// Path example: `/sales/sale-id/reverse`.

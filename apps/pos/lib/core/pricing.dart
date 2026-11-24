@@ -45,6 +45,7 @@ class BillTotals {
     required this.tax2,
     required this.tax3,
     required this.total,
+    this.rounding = 0,
   });
 
   final int gross;
@@ -54,7 +55,19 @@ class BillTotals {
   final int tax2;
   final int tax3;
   final int total;
+  final int rounding;
   int get tax => tax1 + tax2 + tax3;
+
+  Json get amounts => {
+    'subtotal_minor': subtotal,
+    'discount_minor': discount,
+    'tax_1_amount': tax1,
+    'tax_2_amount': tax2,
+    'tax_3_amount': tax3,
+    'tax_minor': tax,
+    'total_minor': total,
+    if (rounding != 0) 'split_rounding_minor': rounding,
+  };
 }
 
 class DiscountExceedsSubtotal extends FormatException {
@@ -62,10 +75,96 @@ class DiscountExceedsSubtotal extends FormatException {
     : super('The discount exceeds the line subtotal.');
 }
 
+typedef BillDiscount = ({int? amount, int? bps, String note});
+
+BillDiscount? readBillDiscount(Object? value) {
+  if (value == null) return null;
+  if (value is Map) {
+    final amount = value['amount_minor'];
+    final bps = value['percent_bps'];
+    final note = value['note'];
+    if ((amount == null && bps is int && bps > 0 && bps <= 10000 ||
+            bps == null && amount is int && amount > 0 && amount <= maxPosAmount) &&
+        note is String && note.trim().isNotEmpty && note.trim().length <= 500) {
+      return (amount: amount as int?, bps: bps as int?, note: note.trim());
+    }
+  }
+  throw const FormatException('INVALID_BILL_DISCOUNT');
+}
+
+Json? billDiscountJson(BillDiscount? discount) => discount == null
+    ? null
+    : {
+        'amount_minor': ?discount.amount,
+        'percent_bps': ?discount.bps,
+        'note': discount.note,
+      };
+
+int billDiscountAmount(BillDiscount? discount, int subtotal) {
+  if (discount == null || subtotal == 0) return 0;
+  if (discount.amount case final amount?) return amount.clamp(0, subtotal);
+  return _roundRatio(
+    BigInt.from(subtotal) * BigInt.from(discount.bps!),
+    BigInt.from(10000),
+  ).toInt();
+}
+
+({BillTotals totals, int billDiscount}) calculateBillTotals(
+  List<BillTotals> items,
+  BillDiscount? discount,
+  BillTotals Function(int index, int discount) reprice, {
+  int rounding = 0,
+}) {
+  final base = items.fold(0, (sum, line) => sum + line.subtotal - line.discount);
+  final applied = billDiscountAmount(discount, base);
+  final divisor = BigInt.from(base);
+  final discountUnits = BigInt.from(applied);
+  var netThroughLine = 0;
+  var allocated = 0;
+  var gross = 0, subtotal = 0, itemDiscount = 0, tax1 = 0, tax2 = 0, tax3 = 0;
+  for (final (index, item) in items.indexed) {
+    var priced = item;
+    if (applied != 0) {
+      // Round cumulatively so the line shares add up to the exact discount.
+      netThroughLine += item.subtotal - item.discount;
+      final cumulative = _roundRatio(
+        discountUnits * BigInt.from(netThroughLine),
+        divisor,
+      ).toInt();
+      if (cumulative != allocated) {
+        priced = reprice(index, item.discount + cumulative - allocated);
+      }
+      allocated = cumulative;
+    }
+    gross += item.gross;
+    subtotal += item.subtotal;
+    itemDiscount += item.discount;
+    tax1 += priced.tax1;
+    tax2 += priced.tax2;
+    tax3 += priced.tax3;
+  }
+  final unrounded = subtotal - itemDiscount - applied + tax1 + tax2 + tax3;
+  final adjustment = rounding < -unrounded ? -unrounded : rounding;
+  return (
+    totals: BillTotals(
+      gross: gross,
+      subtotal: subtotal,
+      discount: itemDiscount + applied,
+      tax1: tax1,
+      tax2: tax2,
+      tax3: tax3,
+      total: unrounded + adjustment,
+      rounding: adjustment,
+    ),
+    billDiscount: applied,
+  );
+}
+
+BigInt _roundRatio(BigInt numerator, BigInt denominator) =>
+    (BigInt.two * numerator + denominator) ~/ (BigInt.two * denominator);
+
 int _round(BigInt numerator, BigInt denominator) {
-  final rounded =
-      (BigInt.two * numerator.abs() + denominator) ~/
-      (BigInt.two * denominator);
+  final rounded = _roundRatio(numerator.abs(), denominator);
   if (rounded > BigInt.from(maxPosAmount)) {
     throw const FormatException('The amount exceeds the register limit.');
   }
@@ -274,6 +373,15 @@ String displayAmount(int minor, String currency) {
   return '$sign\$${amount ~/ 100}.${(amount % 100).toString().padLeft(2, '0')}';
 }
 
+String displayDiscount(int minor, String currency, {int? rateBps}) {
+  final amount = displayAmount(minor, currency);
+  if (rateBps == null) return amount;
+  final rate = (rateBps / 100)
+      .toStringAsFixed(2)
+      .replaceFirst(RegExp(r'\.?0+$'), '');
+  return '$rate% ($amount)';
+}
+
 int? parseAmount(String input, String currency, {bool signed = false}) {
   final value = input.trim();
   final negative = value.startsWith('-');
@@ -302,15 +410,126 @@ List<String> paymentCurrencies(Json type) {
   return (type['currencies'] as List?)?.whereType<String>().toList() ?? [];
 }
 
+bool paymentTypeAcceptsTip(Json type) =>
+    const ['cash', 'card', 'qr'].contains(type['kind']);
+
+void validateCheckoutPayments({
+  required List<Json> entries,
+  required List<Json> paymentTypes,
+  required String primary,
+  required String rate,
+  required int billTotal,
+  required int tip,
+}) {
+  if (tip < 0 || tip > maxPosAmount - billTotal) {
+    throw const FormatException('INVALID_TIP');
+  }
+  int total(List<Json> payments) => paymentTotal(
+    entries: payments,
+    paymentTypes: paymentTypes,
+    primary: primary,
+    rate: rate,
+  );
+  if (entries.length > 60 || total(entries) != billTotal + tip) {
+    throw const FormatException('PAYMENT_TOTAL_MISMATCH');
+  }
+  if (tip == 0) return;
+  final billOnlyTypes = {
+    for (final type in paymentTypes)
+      if (!paymentTypeAcceptsTip(type)) type['id'],
+  };
+  final billOnly = entries
+      .where((entry) => billOnlyTypes.contains(entry['payment_type_id']))
+      .toList();
+  if (total(billOnly) > billTotal) {
+    throw const FormatException('TIP_PAYMENT_REQUIRED');
+  }
+}
+
 int paymentTotal({
   required List<Json> entries,
   required List<Json> paymentTypes,
   required String primary,
   required String rate,
 }) {
+  final (net, _, _) = _paymentBalances(entries, paymentTypes);
+  final secondary = primary == 'USD' ? 'KHR' : 'USD';
+  return net[primary]! + _secondaryPaymentValue(net[secondary]!, primary, rate);
+}
+
+List<Json>? cashChangeEntries({
+  required List<Json> entries,
+  required List<Json> paymentTypes,
+  required String primary,
+  required String rate,
+  required int total,
+}) {
+  final (net, cash, cashMethods) = _paymentBalances(entries, paymentTypes);
+  final secondary = primary == 'USD' ? 'KHR' : 'USD';
+  final secondaryNet = net[secondary]!;
+  final secondaryPaid = _secondaryPaymentValue(secondaryNet, primary, rate);
+  final excess = net[primary]! + secondaryPaid - total;
+  if (excess <= 0) return const [];
+
+  final primaryCash = cash[primary]!.clamp(0, maxPosAmount);
+  var primaryChange = excess;
+  var secondaryChange = 0;
+  if (excess > primaryCash && cash[secondary]! > 0) {
+    int reduction(int change) => secondaryPaid -
+        _secondaryPaymentValue(secondaryNet - change, primary, rate);
+
+    // Convert the remaining tender together, matching checkout rounding.
+    var low = 0;
+    var high = cash[secondary]!.clamp(0, maxPosAmount);
+    while (low < high) {
+      final middle = (low + high + 1) ~/ 2;
+      if (reduction(middle) <= excess) {
+        low = middle;
+      } else {
+        high = middle - 1;
+      }
+    }
+    final covered = reduction(low);
+    if (covered > 0) {
+      secondaryChange = low;
+      // Prefer the nominal exchange amount when both values settle exactly.
+      try {
+        final nominal = primaryToSecondary(excess, primary, rate).clamp(0, low);
+        if (reduction(nominal) == covered) secondaryChange = nominal;
+      } on FormatException {
+        // The nominal conversion can exceed the per-payment limit.
+      }
+      primaryChange -= covered;
+    }
+  }
+  if (primaryChange > primaryCash) return null;
+
+  return [
+    for (final (currency, amount) in [
+      (primary, primaryChange),
+      (secondary, secondaryChange),
+    ])
+      if (amount > 0)
+        {
+          'payment_type_id': cashMethods[currency],
+          'currency': currency,
+          'amount_minor': amount,
+          'entry_type': 'change',
+        },
+  ];
+}
+
+int _secondaryPaymentValue(int amount, String primary, String rate) =>
+    amount == 0 ? 0 : secondaryToPrimary(amount, primary, rate);
+
+(Map<String, int>, Map<String, int>, Map<String, Object?>) _paymentBalances(
+  List<Json> entries,
+  List<Json> paymentTypes,
+) {
   final byId = {for (final type in paymentTypes) type['id']: type};
   final net = {'USD': 0, 'KHR': 0};
   final cash = {'USD': 0, 'KHR': 0};
+  final cashMethods = <String, Object?>{};
   for (final entry in entries) {
     final type = byId[entry['payment_type_id']];
     final currency = entry['currency'];
@@ -328,16 +547,15 @@ int paymentTotal({
     }
     final signed = kind == 'change' ? -amount : amount;
     net[currency] = net[currency]! + signed;
-    if (type['kind'] == 'cash') cash[currency] = cash[currency]! + signed;
+    if (type['kind'] == 'cash') {
+      cash[currency] = cash[currency]! + signed;
+      if (kind == 'tender') cashMethods[currency] = entry['payment_type_id'];
+    }
   }
   if (cash.values.any((amount) => amount < 0)) {
     throw const FormatException(
       'Change cannot exceed cash tendered in that currency.',
     );
   }
-  final secondary = primary == 'USD' ? 'KHR' : 'USD';
-  return net[primary]! +
-      (net[secondary] == 0
-          ? 0
-          : secondaryToPrimary(net[secondary]!, primary, rate));
+  return (net, cash, cashMethods);
 }

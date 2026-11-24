@@ -1,4 +1,5 @@
 import '../../core/user_permissions.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -58,7 +59,7 @@ class RegisterController extends GetxController implements SalesRegister {
   @override
   final snapshot = Rxn<Json>();
   static const sellTab = SalesRegister.sellTab,
-      historyTab = 1,
+      historyTab = SalesRegister.historyTab,
       shiftTab = 2,
       tablesTab = SalesRegister.tablesTab,
       profileTab = 4,
@@ -109,16 +110,21 @@ class RegisterController extends GetxController implements SalesRegister {
   void openHeldBillFromHistory(HeldBill bill) =>
       sales.openHeldBillFromHistory(bill);
   void resumeBill(HeldBill bill) => sales.resumeBill(bill);
-  Future<void> discardBill(HeldBill bill) => sales.discardBill(bill);
+  Future<bool> discardBill(HeldBill bill, {required String reason}) =>
+      sales.discardBill(bill, reason: reason);
   void add(CartLine line) {
     sales.add(line);
   }
+
   void quantity(int index, int amount) => sales.quantity(index, amount);
   CartLine? replaceCartLine(CartLine original, CartLine replacement) =>
       sales.replaceCartLine(original, replacement);
   CartLine? reorderCartLine(CartLine line) => sales.reorderCartLine(line);
   Json? cartCatalogProduct(CartLine line) => sales.cartCatalogProduct(line);
-  Future<void> checkout(List<Json> payments) => sales.checkout(payments);
+  Future<void> checkout(List<Json> payments) async {
+    await sales.checkout(payments);
+  }
+
   bool canReverseSale(LocalSale sale) => sales.canReverseSale(sale);
   Future<void> reverseSale(
     LocalSale sale,
@@ -141,7 +147,10 @@ class RegisterController extends GetxController implements SalesRegister {
   final _userPermissions = <String, Json>{};
 
   Future<void> loadUserPermissions(String id) async {
-    _userPermissions[id] = await database.operatorPermissions(installation.value!.profileId, id);
+    _userPermissions[id] = await database.operatorPermissions(
+      installation.value!.profileId,
+      id,
+    );
   }
 
   @override
@@ -150,11 +159,18 @@ class RegisterController extends GetxController implements SalesRegister {
     final actor = jsonObject(data['operator'] ?? const {});
     final current = operator.value;
     if (current == null || actor['id'] == current.id) return data;
-    return {...data, 'operator': {
-      'id': current.id, 'name': current.displayName, 'role': current.role,
-      'permissions': _userPermissions[current.id] ?? const <String,dynamic>{},
-    }};
+    return {
+      ...data,
+      'operator': {
+        'id': current.id,
+        'name': current.displayName,
+        'role': current.role,
+        'permissions':
+            _userPermissions[current.id] ?? const <String, dynamic>{},
+      },
+    };
   }
+
   @override
   Json get operatingContext =>
       registerOperatingContext(context, DateTime.now());
@@ -178,7 +194,8 @@ class RegisterController extends GetxController implements SalesRegister {
   @override
   List<Json> get customers => jsonRows(snapshot.value!['customers']);
   List<Json> get paymentTypes => jsonRows(context['payment_types']);
-  bool allowsAction(String permission) => allowsUserAction(context, operator.value?.role ?? "", permission);
+  bool allowsAction(String permission) =>
+      allowsUserAction(context, operator.value?.role ?? "", permission);
 
   bool get canManageStaffUsernames =>
       (operator.value?.role == 'owner' || operator.value?.role == 'manager') &&
@@ -224,6 +241,7 @@ class RegisterController extends GetxController implements SalesRegister {
 
   Future<void> connectToApi(String origin) async {
     final api = _api ??= PosApi(origin);
+    await sales.loadProductFavorites();
     await network.restore(api);
     paired.value = network.isTill;
     hosting.value = network.host != null;
@@ -338,6 +356,7 @@ class RegisterController extends GetxController implements SalesRegister {
 
   @override
   void selectTab(int destination) {
+    if (destination != sellTab && !sales.cancelTableMove()) return;
     tab.value =
         destination == sellTab &&
             tableMode == 'required' &&
@@ -350,7 +369,8 @@ class RegisterController extends GetxController implements SalesRegister {
       config['working_day_enabled'] == true && context['working_day'] == null;
 
   bool get needsCashierShift =>
-      config['cashier_shift_enabled'] == true && context['cashier_shift'] == null;
+      config['cashier_shift_enabled'] == true &&
+      context['cashier_shift'] == null;
 
   @override
   bool get needsOperatingSetup => needsWorkingDay || needsCashierShift;
@@ -365,6 +385,66 @@ class RegisterController extends GetxController implements SalesRegister {
 
   bool get canOpenOperatingSession =>
       operatingCommandsAvailable && context['read_only'] != true;
+
+  bool get allowsStartingWorkingDay => allowsAction('allow_start_working_day');
+
+  bool get allowsStartingCashierShift =>
+      allowsAction('allow_start_cashier_shift');
+
+  String? get shiftOpeningPermissionMessage {
+    if (!allowsStartingCashierShift) return 'shift_wait_for_shift_operator';
+    if (needsWorkingDay && !allowsStartingWorkingDay) {
+      return 'shift_wait_for_day_operator';
+    }
+    return null;
+  }
+
+  Future<bool> openCashierShift(
+    Json input, {
+    required String businessDate,
+  }) async {
+    final operatorId = operator.value?.id;
+    final profileId = installation.value?.profileId;
+    bool sameRegister() =>
+        operatorId != null &&
+        operator.value?.id == operatorId &&
+        installation.value?.profileId == profileId &&
+        snapshot.value != null;
+
+    bool checkOpeningContext() {
+      if (!sameRegister() ||
+          !canOpenOperatingSession ||
+          !needsCashierShift ||
+          operatingContext['business_date'] != businessDate) {
+        message.value = 'SALE_CONTEXT_CHANGED';
+        return false;
+      }
+      final warning = shiftOpeningPermissionMessage;
+      if (warning == null) return true;
+      message.value = warning;
+      return false;
+    }
+
+    if (!checkOpeningContext()) return false;
+    if (needsWorkingDay) {
+      final opened = await operation(ApiEndpoint.workingDays, {});
+      if (!opened && message.value != 'WORKING_DAY_OPEN') return false;
+      // Another register may have opened the day, or a refresh may be in flight.
+      if (sameRegister() && needsWorkingDay) {
+        await _refreshFinished?.future;
+        if (sameRegister() && needsWorkingDay) await refreshRegister();
+      }
+      if (!checkOpeningContext()) return false;
+      if (needsWorkingDay) {
+        message.value = 'WORKING_DAY_REQUIRED';
+        return false;
+      }
+    }
+    return operation(ApiEndpoint.cashierShifts, {
+      ...input,
+      'day_id': operatingContext['working_day_id'],
+    });
+  }
 
   Future<void> refreshPinStaff() async {
     final eligible = <RegisterOperator>[];
@@ -400,6 +480,40 @@ class RegisterController extends GetxController implements SalesRegister {
     stage.value = RegisterStage.locked;
   });
 
+  Future<void> waitForRegisterRefresh() async {
+    await _refreshFinished?.future;
+  }
+
+  Future<void> applyOperatorSwitch(
+    RegisterOperator next, {
+    required int destination,
+    required bool keepCart,
+  }) async {
+    final current = operator.value;
+    final setup = installation.value;
+    if (stage.value != RegisterStage.ready ||
+        current == null ||
+        setup == null) {
+      throw const FormatException('SIGN_IN_REQUIRED');
+    }
+    final cached = await database.readSnapshot(setup.profileId);
+    if (cached == null) throw const FormatException('SYNC_REQUIRED');
+    await loadUserPermissions(next.id);
+    final hasPin = await access.hasPin(next.id);
+
+    if (keepCart && next.id != current.id) {
+      final parked = await database.parkedTableIds(next.id, setup.profileId);
+      await database.handOffCartDraft(current.id, next.id, setup.profileId);
+      sales.keepCartAfterOperatorSwitch(parked);
+    }
+    operator.value = next;
+    pinConfigured.value = hasPin;
+    offerPinSetup = false;
+    if (!keepCart) await sales.loadCart(next);
+    applyProfileSnapshot(cached);
+    tab.value = destination;
+  }
+
   Future<void> refreshRegister() async {
     final active = operator.value;
     if (_refreshing || active == null || _api == null) return;
@@ -410,19 +524,47 @@ class RegisterController extends GetxController implements SalesRegister {
         if (!busy.value && commandPending.value) {
           final pending = await database.tillCommand(active.id);
           final resumed = await network.retry(active.id);
-          if ((resumed == null || resumed.consumesCart) &&
-              identical(operator.value, active)) {
-            await sales.loadCart(active);
+          final pendingBody = pending == null
+              ? const <String, dynamic>{}
+              : jsonObjectFromString(pending.payload);
+          final nextTableId = resumed?.nextTableId(pendingBody);
+          final reopenedBill = resumed?.reopenedBill(pendingBody);
+          if (identical(operator.value, active)) {
+            if (reopenedBill != null) {
+              sales.applyReopenedBill(
+                reopenedBill,
+                reason: pendingBody['reason'] as String?,
+              );
+            } else if (resumed == null || resumed.consumesCart) {
+              await sales.loadCart(active);
+            }
           }
           if (identical(operator.value, active)) {
             commandPending.value = false;
-            if (resumed == RegisterAction.hold && tableMode == 'required') {
+            final mergeTarget = pendingBody['merge_target_id'];
+            final merged =
+                resumed == RegisterAction.hold && mergeTarget is String;
+            if (merged && sales.activeBillId == mergeTarget) {
+              sales.tableGroupId.value =
+                  sales.selectedTable?['group_id'] as String?;
+            }
+            if (resumed == RegisterAction.hold &&
+                reopenedBill == null &&
+                !merged &&
+                tableMode == 'required' &&
+                tab.value == sellTab &&
+                nextTableId == null) {
               tab.value = tablesTab;
             }
             message.value = switch (resumed) {
-              RegisterAction.hold => switch (pending == null
-                  ? null
-                  : jsonObjectFromString(pending.payload)['table_status']) {
+              RegisterAction.hold when merged =>
+                sales.activeBillId == mergeTarget
+                    ? 'BILLS_MERGED'
+                    : 'BILL_CHANGED',
+              RegisterAction.hold
+                  when pendingBody['cancel_print_bill'] == true =>
+                'PRINT_BILL_CANCELLED',
+              RegisterAction.hold => switch (pendingBody['table_status']) {
                 'occupied' => 'ORDER_SAVED',
                 'bill_requested' => 'BILL_REQUESTED',
                 _ => 'BILL_HELD',
@@ -586,7 +728,7 @@ class RegisterController extends GetxController implements SalesRegister {
     final freshSnapshot = await access.withSession(
       api,
       actor,
-      (token) => access.prepareProfile(api, token),
+      (token) => access.prepareProfile(api, token, enablingStore: true),
     );
     final fresh = jsonObject(freshSnapshot['context']);
     if ((fresh['capabilities'] as Map?)?['store_operations'] != true) {
@@ -678,6 +820,24 @@ class RegisterController extends GetxController implements SalesRegister {
     });
     await refreshRegister();
   });
+
+  Future<void> sendPendingBills({String? shiftId, String? billId}) async {
+    final profile = installation.value!.profileId;
+    if (network.isTill) {
+      await network.shiftManagement(operator.value!.id, {
+        'kind': 'retry_pending_bills',
+        'shift_id': ?shiftId,
+        'bill_id': ?billId,
+      });
+    } else {
+      await database.retryPendingBills(
+        profile,
+        shiftId: shiftId,
+        billId: billId,
+      );
+      await _sync?.wake();
+    }
+  }
 
   Future<void> retryStoreSync() => run(() async {
     await database.retryStoreEvent();
@@ -849,6 +1009,17 @@ class RegisterController extends GetxController implements SalesRegister {
     }
   }
 
+  Future<List<Json>> readShiftCashMovements(String shiftId) =>
+      access.withSession(
+        _api!,
+        operator.value!.id,
+        (token) => _api!.pages(
+          ApiEndpoint.cashierShiftCashFloatsFor(shiftId),
+          'cash_floats',
+          token,
+        ),
+      );
+
   Future<Json> readShiftManagement(Json input) async {
     final current = operator.value!;
     final profileId = installation.value!.profileId;
@@ -859,7 +1030,7 @@ class RegisterController extends GetxController implements SalesRegister {
             ? await network.shiftManagement(current.id, input)
             : await RegisterShiftReports(database)
                   .read(profileId, current.role, input);
-        if (kind != 'history' ||
+        if ((kind != 'history' && kind != 'day_history') ||
             !supportsShiftManagement ||
             (!paired.value && !online.value)) {
           return local;
@@ -871,12 +1042,15 @@ class RegisterController extends GetxController implements SalesRegister {
           ).timeout(const Duration(seconds: 2));
           final activeShifts = (local['active_shift_ids'] as List? ?? [])
               .toSet();
+          final collection = kind == 'day_history'
+              ? 'working_days'
+              : 'cashier_shifts';
           return {
-            'cashier_shifts': [
+            collection: [
               ...{
                 for (final row in [
-                  ...jsonRows(cloud['cashier_shifts']),
-                  ...jsonRows(local['cashier_shifts']),
+                  ...jsonRows(cloud[collection]),
+                  ...jsonRows(local[collection]),
                 ])
                   if (!activeShifts.contains(row['id'])) row['id']: row,
               }.values,
@@ -899,7 +1073,7 @@ class RegisterController extends GetxController implements SalesRegister {
           return local;
         }
       } on PosApiError catch (error) {
-        if (kind != 'summary' ||
+        if ((kind != 'summary' && kind != 'day') ||
             input['historical'] != true ||
             error.status != 404 ||
             !supportsShiftManagement) {
@@ -911,17 +1085,18 @@ class RegisterController extends GetxController implements SalesRegister {
     return _readCloudShift(current.id, input);
   }
 
-  Future<Json> _readCloudShift(String operatorId, Json input) {
+  Future<Json> _readCloudShift(String operatorId, Json input) async {
     final id = input['id'] as String?;
     final kind = input['kind'];
     final path = switch (kind) {
       'preview' || 'review' => ApiEndpoint.cashierShiftReconciliationFor(id!),
       'summary' => ApiEndpoint.cashierShiftSummaryFor(id!),
       'day' => ApiEndpoint.workingDaySummaryFor(id!),
+      'day_history' => ApiEndpoint.workingDays,
       'history' => ApiEndpoint.cashierShifts,
       _ => throw const FormatException('SHIFT_DETAILS_UNAVAILABLE'),
     };
-    return access.withSession(
+    final report = await access.withSession(
       _api!,
       operatorId,
       (token) => _api!.request(
@@ -930,9 +1105,11 @@ class RegisterController extends GetxController implements SalesRegister {
         token: token,
         body: kind == 'review' ? jsonObject(input['count']) : null,
         query: {
-          if (kind == 'history') 'closed': 'true',
+          if (kind == 'history' || kind == 'day_history') 'closed': 'true',
           for (final key in [
             'scope',
+            'include_bills',
+            'include_products',
             'business_date',
             'profile_id',
             'opened_by',
@@ -942,6 +1119,19 @@ class RegisterController extends GetxController implements SalesRegister {
         },
       ),
     );
+    if (id != null &&
+        report['bill_rows'] is List &&
+        !paired.value &&
+        !storeOperations) {
+      final discarded = await RegisterShiftReports(database)
+          .voidBillRows(id, day: kind == 'day');
+      // Held bills can be voided on this register before they ever reach Control.
+      report['bill_rows'] = {
+        for (final bill in [...discarded, ...jsonRows(report['bill_rows'])])
+          bill['id']: bill,
+      }.values.toList();
+    }
+    return report;
   }
 
   Future<Json?> shiftPreview(String shiftId) async {
@@ -952,10 +1142,14 @@ class RegisterController extends GetxController implements SalesRegister {
         return null;
       }
       if (!supportsStoreShiftManagement) return jsonObject(shift);
-      return cashierShiftMetadata(
-        jsonObject(shift),
-        shiftManager(operator.value?.role ?? ''),
-      );
+      if (paired.value && context['store_close_shift_breakdown'] != true) {
+        return cashierShiftMetadata(jsonObject(shift), shiftManager(operator.value?.role ?? ''));
+      }
+      Json? preview;
+      await run(() async {
+        preview = await readShiftManagement({'kind': 'preview', 'id': shiftId});
+      });
+      return preview;
     }
     Json? preview;
     await run(() async {
@@ -1049,17 +1243,16 @@ class RegisterController extends GetxController implements SalesRegister {
   }
 
   @override
-  Future<void> sendCommand(RegisterAction action, Json body) async {
+  Future<Json> sendCommand(RegisterAction action, Json body) async {
     final operatorId = operator.value!.id;
     if (network.isTill) {
       try {
-        await network.submit(operatorId, action, body);
+        return await network.submit(operatorId, action, body);
       } finally {
         commandPending.value = await database.tillCommand(operatorId) != null;
       }
-      return;
     }
-    await authority.execute(
+    return authority.execute(
       commandId: const Uuid().v4(),
       operatorId: operatorId,
       action: action,

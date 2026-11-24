@@ -63,7 +63,29 @@
     "protected": "Kept {count} with orders.",
     "unavailable": "{count} were already unavailable."
   },
+  "branchSettings": {
+    "heading": "Document numbering",
+    "branch": "Branch",
+    "document": "Document",
+    "pattern": "Prefix and date",
+    "digits": "Minimum digits",
+    "example": "Example",
+    "working_day": "Working day",
+    "cashier_shift": "Cashier shift",
+    "sale": "Sale",
+    "continuous": "Continuous",
+    "year": "Yearly",
+    "month": "Monthly",
+    "period": "Reset",
+    "hint": "The working date sets the year or month. Numbers already issued keep their format.",
+    "activate": "Enable numbering",
+    "saved": "Branch settings saved",
+    "empty": "No branches available",
+    "invalid": "Use one date token and 1–12 digits.",
+    "unsaved": "Discard unsaved branch settings?"
+  },
   "nav": {
+    "branchSettings": "Branch settings",
     "users": "Users",
     "overview": "Overview",
     "business": "Business information",
@@ -172,6 +194,9 @@
     }
   },
   "staff": {
+    "accountDetails": "Account details",
+    "groups": {"operations": "Day & shift", "items": "Items & pricing", "payments": "Bills & payments", "corrections": "Bill corrections"},
+    "descriptions": {"allow_void_bill": "Permit voiding a bill.", "allow_edit_closed_bill": "Permit changes to a completed bill."},
     "userCapacity": "{count} of {limit} users used",
     "unlimitedUsers": "{count} users · Unlimited",
     "ownerCounts": "The owner counts toward the subscription plan’s user limit.",
@@ -202,6 +227,9 @@
   "removeTitle": "Remove user access?",
   "removeMessage": "{name} will lose access to this business and its POS profiles.",
   "actions": {
+    "allow_accept_payment": "Allow accept payment",
+    "allow_void_bill": "Allow void bill",
+    "allow_edit_closed_bill": "Allow edit closed bill",
     "allow_start_working_day": "Allow start working day",
     "allow_close_working_day": "Allow close working day",
     "allow_start_cashier_shift": "Allow start cashier shift",
@@ -215,6 +243,11 @@
   }
 },
   "selling": {
+    "businessPricingHelp": "Follows the business pricing settings, including any active schedule.",
+    "defaultPriceRule": "Default price rule",
+    "useBusinessPricing": "Use business pricing",
+    "unavailablePriceRule": "Unavailable price list — choose another",
+    "defaultPriceRuleHelp": "Use this price list for this profile. Products without a price fall back to Normal Rate.",
     "tablePlanSettings": "Table plan",
     "promptGuestCover": "Ask for guest count when opening a table",
     "resetTableColors": "Reset colors",
@@ -244,6 +277,10 @@
     "loadFailed": "Could not load selling data.",
     "saveFailed": "Could not save the settings.",
     "newProfile": "New POS profile",
+    "profileQuotaUsage": "{used} of {limit} active POS profiles used across all branches.",
+    "profileQuotaUnlimited": "{used} active POS profiles across all branches. Your plan allows unlimited profiles.",
+    "profileQuotaReached": "Your active POS profile limit is full. Deactivate a profile or upgrade your plan to add or reactivate another.",
+    "refreshProfileQuota": "Refresh allowance",
     "editProfile": "Edit POS profile",
     "noProfiles": "No POS profiles yet.",
     "pendingProfile": "Settings will apply when open POS activity is resolved.",

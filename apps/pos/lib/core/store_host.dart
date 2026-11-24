@@ -369,13 +369,24 @@ class StoreHost {
     snapshot['context'] = {
       ...context,
       'store_shift_management': true,
+      'store_bill_sync_queue': true,
+      'store_close_shift_breakdown': true,
       if (shift != null)
         'cashier_shift': cashierShiftMetadata(shift, shiftManager(actor.role)),
       'store_cart_line_edits': true,
+      'store_price_list_rules': true,
       'store_free_item_reasons': true,
       'store_item_discount_details': true,
+      'store_bill_discount': true,
+      'store_sale_tips': true,
       'store_bill_information': true,
+      'store_additional_table_bills': true,
+      'store_table_bill_changes': true,
+      'store_split_bill': true,
+      'store_repeat_bill_split': true,
+      'store_table_bill_split': true,
       'store_sale_notes': true,
+      'store_void_bill': true,
       if (requestCustomerDirectory != null) 'store_customer_directory': true,
       'operator': {
         'id': actor.operatorId,
@@ -487,6 +498,23 @@ class StoreHost {
     final setup = await _db.installation();
     if (staff == null || setup == null) throw _unauthorized;
     final profileId = staff.profileId ?? setup.profileId;
+    if (body['kind'] == 'pending_bills') {
+      return {'jobs': await _db.pendingBillJobs(profileId).get()};
+    }
+    if (body['kind'] == 'retry_pending_bills') {
+      final shift = body['shift_id'];
+      final bill = body['bill_id'];
+      if ((shift != null && shift is! String) ||
+          (bill != null && bill is! String)) {
+        throw RegisterAuthority.invalidCommand;
+      }
+      await _db.retryPendingBills(
+        profileId,
+        shiftId: shift as String?,
+        billId: bill as String?,
+      );
+      return {'queued': true};
+    }
     if (body['kind'] == 'command') {
       final id = body['id'];
       final command = id is String ? await _db.savedCommand(id) : null;

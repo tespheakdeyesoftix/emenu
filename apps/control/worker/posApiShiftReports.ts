@@ -9,26 +9,64 @@ export function shiftNameColumns(alias: string) {
 
 function saleTotals(context: PosContext, column: "shift_id" | "working_day_id", id: string) {
   return sql(context.db,
-    `SELECT currency,secondary_exchange_rate AS exchange_rate,sum(total_minor) AS amount_minor,
-      sum(CASE WHEN reverses_sale_id IS NULL THEN 1 ELSE 0 END) AS paid_bills
+    `SELECT currency,secondary_exchange_rate AS exchange_rate,sum(total_minor) AS amount_minor,sum(tip_minor) AS tip_minor,
+      sum(CASE WHEN reverses_sale_id IS NULL THEN 1 ELSE 0 END) AS paid_bills,
+      sum(CASE WHEN reverses_sale_id IS NULL THEN total_minor ELSE 0 END) AS billed_minor,
+      sum(CASE WHEN reverses_sale_id IS NOT NULL THEN -total_minor ELSE 0 END) AS refunds_minor,
+      sum(CASE WHEN reverses_sale_id IS NOT NULL THEN 1 ELSE 0 END) AS refund_count,
+      sum(subtotal_minor) AS subtotal_minor,sum(discount_minor) AS discount_minor,sum(tax_minor) AS tax_minor
     FROM sales WHERE ${column}=? AND status='paid' GROUP BY currency,secondary_exchange_rate`, id);
 }
 
-export function shiftPayments(context: PosContext, id: string) {
+function reportBills(context: PosContext, column: "shift_id" | "working_day_id", id: string) {
+  const shift = column === "shift_id";
+  const fields = `s.id,s.document_number,s.currency,s.total_minor,COALESCE(s.table_label,s.table_code) AS table_label,
+    s.reverses_sale_id,s.reason`;
+  // A carried-over bill belongs to the period in which the cashier voided it.
+  return sql(context.db, `SELECT ${fields},s.status,COALESCE(s.settled_at,s.created_at) AS at
+    FROM sales s WHERE s.${column}=? AND s.status='paid'
+    UNION ALL
+    SELECT ${fields},s.status,s.updated_at AS at FROM ${shift ? "cashier_shifts" : "working_days"} p
+    JOIN sales s ON s.business_id=p.business_id AND s.branch_id=p.branch_id
+      ${shift ? "AND s.profile_id=p.profile_id" : ""}
+    WHERE p.id=? AND s.status='cancelled' AND julianday(s.updated_at)>=julianday(p.opened_at)
+      AND (p.closed_at IS NULL OR julianday(s.updated_at)<julianday(p.closed_at))
+      AND julianday(s.updated_at)<=julianday(?)`, id, id, context.now);
+}
+
+function reportProducts(context: PosContext, column: "shift_id" | "working_day_id", id: string) {
+  return sql(context.db, `SELECT s.currency,l.category_id,max(l.category_name) AS category_name,
+      l.product_id,max(l.product_name) AS product_name,l.portion_id,max(l.portion_name) AS portion_name,
+      max(l.modifiers_json) AS modifiers_json,sum(CAST(round(l.quantity*1000) AS INTEGER)) AS quantity_units,
+      sum(l.subtotal_minor) AS subtotal_minor
+    FROM sales s JOIN sale_products l ON l.sale_id=s.id
+    WHERE s.${column}=? AND s.status='paid' AND l.status<>'void'
+    GROUP BY s.currency,l.category_id,l.product_id,l.portion_id,
+      (SELECT json_group_array(json_extract(m.value,'$.id') ORDER BY json_extract(m.value,'$.id'))
+       FROM json_each(l.modifiers_json) m)`, id);
+}
+
+function productRows(result?: D1Result<Record<string, unknown>>) {
+  return result?.results.map(({ modifiers_json, ...row }) => ({
+    ...row, modifiers: JSON.parse(String(modifiers_json)),
+  }));
+}
+
+function periodPayments(context: PosContext, column: "shift_id" | "working_day_id", id: string) {
   return sql(context.db,
     `SELECT p.payment_type_id,max(p.payment_type_name) AS payment_type_name,p.payment_kind,p.currency,
       sum(p.amount_minor) AS amount_minor,
       sum(CASE WHEN s.reverses_sale_id IS NULL THEN p.amount_minor ELSE 0 END) AS payments_minor,
       sum(CASE WHEN s.reverses_sale_id IS NOT NULL THEN p.amount_minor ELSE 0 END) AS reversals_minor
     FROM sales s JOIN sale_payments p ON p.sale_id=s.id
-    WHERE s.shift_id=? AND s.status='paid'
+    WHERE s.${column}=? AND s.status='paid'
     GROUP BY p.payment_type_id,p.payment_kind,p.currency ORDER BY p.payment_type_id,p.currency`, id);
 }
 
-export async function shiftSummary(context: PosContext, id: string, drawerCounts?: D1PreparedStatement) {
-  const [sales, payments, cash, activity, drawer] = await context.db.batch<Record<string, unknown>>([
+export async function shiftSummary(context: PosContext, id: string, includeBills: boolean, includeProducts: boolean, drawerCounts?: D1PreparedStatement) {
+  const results = await context.db.batch<Record<string, unknown>>([
     saleTotals(context, "shift_id", id),
-    shiftPayments(context, id),
+    periodPayments(context, "shift_id", id),
     sql(context.db,
       `SELECT currency,kind,sum(amount_minor) AS amount_minor FROM cash_floats
       WHERE shift_id=? GROUP BY currency,kind`, id),
@@ -37,8 +75,15 @@ export async function shiftSummary(context: PosContext, id: string, drawerCounts
       LEFT JOIN users u ON u.id=f.created_by WHERE f.shift_id=? AND f.kind<>'opening'
       ORDER BY f.created_at DESC,f.id DESC LIMIT 10`, id),
     ...(drawerCounts == null ? [] : [drawerCounts]),
+    ...(includeBills ? [reportBills(context, "shift_id", id)] : []),
+    ...(includeProducts ? [reportProducts(context, "shift_id", id)] : []),
   ]);
+  const products = includeProducts ? productRows(results.pop()) : undefined;
+  const billRows = includeBills ? results.pop()!.results : undefined;
+  const [sales, payments, cash, activity, drawer] = results;
   return {
+    bill_rows: billRows,
+    product_rows: products,
     sales: sales.results,
     payments: payments.results,
     cash: cash.results.filter((row) => row.kind !== "opening" || registerManager(context.identity.role)),
@@ -47,32 +92,45 @@ export async function shiftSummary(context: PosContext, id: string, drawerCounts
   };
 }
 
-export async function daySummary(context: PosContext, id: string) {
+export async function daySummary(context: PosContext, id: string, includeBills: boolean, includeProducts: boolean) {
   requireManager(context.identity.role);
   const db = context.db;
-  const [sales, shifts, bills, discrepancies, registers] = await db.batch<Record<string, unknown>>([
+  const results = await db.batch<Record<string, unknown>>([
     saleTotals(context, "working_day_id", id),
+    periodPayments(context, "working_day_id", id),
+    sql(db, `SELECT f.currency,f.kind,sum(f.amount_minor) AS amount_minor FROM cash_floats f
+      JOIN cashier_shifts s ON s.id=f.shift_id WHERE s.working_day_id=? GROUP BY f.currency,f.kind`, id),
     sql(db,
-      `SELECT s.id,s.profile_id,p.name AS profile_name,s.opened_at,s.closed_at,
+      `SELECT s.id,s.profile_id,p.name AS profile_name,s.opened_at,s.closed_at,s.opened_by,s.closed_by,
         ${shiftNameColumns("s")}
       FROM cashier_shifts s JOIN pos_profiles p ON p.id=s.profile_id
       WHERE s.working_day_id=? ORDER BY s.opened_at,s.id`, id),
     sql(db,
-      `SELECT s.id,s.profile_id,p.name AS profile_name,s.table_code FROM sales s
+      `SELECT s.id,s.profile_id,p.name AS profile_name,s.table_code,s.table_label,
+        s.currency,s.total_minor,s.customer_name FROM sales s
       JOIN pos_profiles p ON p.id=s.profile_id WHERE s.working_day_id=? AND s.status IN ('open','submitted','bill_requested')
       ORDER BY p.name,s.id`, id),
     sql(db,
-      `SELECT c.shift_id,c.payment_type_name,c.currency,c.variance_minor FROM cashier_shift_closing_counts c
-      JOIN cashier_shifts s ON s.id=c.shift_id WHERE s.working_day_id=? AND c.variance_minor<>0
+      `SELECT c.* FROM cashier_shift_closing_counts c
+      JOIN cashier_shifts s ON s.id=c.shift_id WHERE s.working_day_id=?
       ORDER BY s.opened_at,s.id,c.payment_type_id,c.currency`, id),
     sql(db, `SELECT profile_id FROM sales WHERE working_day_id=? AND status='paid' GROUP BY profile_id`, id),
+    ...(includeBills ? [reportBills(context, "working_day_id", id)] : []),
+    ...(includeProducts ? [reportProducts(context, "working_day_id", id)] : []),
   ]);
+  const products = includeProducts ? productRows(results.pop()) : undefined;
+  const [sales, payments, cash, shifts, bills, counts, registers, detail] = results;
   return {
+    bill_rows: detail?.results,
+    product_rows: products,
     sales: sales.results,
     shifts: shifts.results,
+    payments: payments.results,
+    cash: cash.results,
+    closing_counts: counts.results,
     open_bills: bills.results,
     register_count: new Set([...shifts.results, ...bills.results, ...registers.results].map((row) => row.profile_id)).size,
-    discrepancies: discrepancies.results,
+    discrepancies: counts.results.filter((row) => row.variance_minor !== 0),
   };
 }
 

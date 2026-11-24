@@ -16,6 +16,7 @@ import { telegramOrderQuery } from "./utils/telegramOrderLink";
 const pages = {
   overview: OverviewView,
   business: BusinessView,
+  branchSettings: () => import("./views/BranchSettingsView.vue"),
   users: () => import("./views/UsersView.vue"),
   appearance: AppearanceView,
   catalog: CatalogView,

@@ -112,7 +112,8 @@
               </label>
             </div>
             <p class="m-0 text-xs leading-5 text-black/60">
-              Limits apply across all branches. Daily sales count paid transactions by POS business date.
+              Only active POS profiles count, across all branches. Deactivate a profile to free a slot.
+              Blank limits are unlimited. Daily sales count paid transactions by POS business date.
               Offline register sales are checked when they sync.
             </p>
           </template>

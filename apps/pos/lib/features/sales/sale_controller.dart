@@ -2,22 +2,32 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 import '../../core/pos_api.dart';
 import '../../core/bill_information.dart';
 import '../../shared/forms/posting_date_picker.dart';
 import '../../shared/note_dialog_widget.dart';
+import '../../shared/register_toast.dart';
 import '../../core/pricing.dart';
+import '../../core/register_database.dart' show HeldBill, LocalSale;
 import '../../global.dart';
 import '../../helpers/helper.dart';
 import '../../ui/shared_widgets.dart';
 import 'sale/cart_line.dart';
+import 'sale/split_bill.dart';
 import 'sale/sale_service.dart';
+import 'sale/sale_detail_dialog_widget.dart';
+import 'sale/sale_history_entry.dart' show SaleHistoryEntry, SaleHistoryStatus;
 import 'sale/cart_action.dart';
 import 'sale/catalog_navigation.dart';
 import 'sale/sale_screen_settings.dart';
 import 'sale/widgets/sale_screen_setting_dialog_widget.dart';
+import 'sale/widgets/confirm_exit_sale_dialog_widget.dart';
 import 'sale/widgets/payment_dialog.dart';
+import 'sale/widgets/receipt_dialog.dart';
+import 'sale/widgets/void_bill_note.dart';
+import 'sale/widgets/split_bill_dialog_widget.dart';
 import 'sale/widgets/delete_cart_item_dialog.dart';
 import 'sale/widgets/change_price_dialog.dart';
 import 'sale/widgets/free_item_dialog.dart';
@@ -25,7 +35,11 @@ import 'sale/widgets/item_discount_dialog.dart';
 import 'sale/widgets/product_options_dialog.dart';
 import 'sale/widgets/select_customer_dialog_widget.dart';
 import 'sale/widgets/scan_memeber_card_dialog_widget.dart';
+import 'sale/widgets/switch_menu_dialog_widget.dart';
+import 'sale/widgets/switch_price_list_dialog_widget.dart';
+import 'sale/widgets/select_table_number_widget.dart';
 import 'sales_register.dart';
+import 'table/widgets/table_bills_dialog.dart';
 
 part 'methods.dart';
 part 'table/methods.dart';
@@ -38,6 +52,7 @@ class SaleController extends GetxController {
   final SaleService service;
   bool? salesHistoryCards;
   final productCardLayout = ProductCardLayout.imageTop.obs;
+  final favoritesOnly = false.obs;
   final search = TextEditingController();
   final term = ''.obs;
   final section = RxnString();
@@ -77,12 +92,14 @@ class SaleController extends GetxController {
   }
 
   bool get canGoUp =>
-      section.value != null &&
-      (!service.restrictToDefaultMenu || section.value != defaultSection);
+      favoritesOnly.value ||
+      (section.value != null &&
+          (!service.restrictToDefaultMenu || section.value != defaultSection));
 
   void openSection(String? id) {
     if (service.restrictToDefaultMenu) id ??= defaultSection;
     if (id != null && !catalogNavigation.byId.containsKey(id)) return;
+    favoritesOnly.value = false;
     clearSearch();
     section.value = id;
     expandedSections.addAll(sectionPath.map((node) => node['id'] as String));
@@ -93,13 +110,41 @@ class SaleController extends GetxController {
   }
 
   void goUp() {
+    if (!canGoUp) return;
     final id = section.value;
-    if (id != null && canGoUp) openSection(catalogNavigation.parentOf(id));
+    openSection(
+      id == null || id == defaultSection ? null : catalogNavigation.parentOf(id),
+    );
   }
 
   Future<void> reloadMenu() async {
     if (service.busy.value) return;
     if (await service.reloadMenu() && !isClosed) resetCatalog();
+  }
+
+  Future<void> switchMenu(BuildContext context) async {
+    final menus = service.availableCatalogMenus;
+    if (menus.length < 2) return;
+    final profileId = service.installation.value?.profileId;
+    final menuId = await showDialog<String>(
+      context: context,
+      builder: (_) => SwitchMenuDialogWidget(
+        menus: menus,
+        currentMenuId: service.rootMenuId,
+      ),
+    );
+    if (!context.mounted ||
+        isClosed ||
+        profileId != service.installation.value?.profileId ||
+        menuId == null) {
+      return;
+    }
+    if (menuId == service.rootMenuId) {
+      favoritesOnly.value = false;
+    } else if (service.selectCatalogMenu(menuId)) {
+      favoritesOnly.value = false;
+      resetCatalog();
+    }
   }
 
   Future<void> openScreenSettings() async {
@@ -115,13 +160,36 @@ class SaleController extends GetxController {
     );
   }
 
+  Future<void> switchPriceList(BuildContext context) async {
+    if (!service.canSwitchPriceListRule) return;
+    final profileId = service.installation.value?.profileId;
+    final generation = service.billGeneration;
+    final id = await showDialog<String>(
+      context: context,
+      builder: (_) => SwitchPriceListDialogWidget(
+        rules: service.priceListRules,
+        selectedId: service.selectedPriceListRule,
+        defaultName: service.defaultPriceListRuleName,
+      ),
+    );
+    if (!context.mounted || isClosed || id == null ||
+        generation != service.billGeneration ||
+        profileId != service.installation.value?.profileId) {
+      return;
+    }
+    service.selectPriceListRule(id.isEmpty ? null : id);
+  }
+
   bool get showTablePlan =>
       service.tableMode != 'disabled' &&
       (service.tab.value == SalesRegister.tablesTab ||
           (service.tableMode == 'required' && service.tableId.value == null));
 
-  List<Json> get visibleProducts =>
-      service.filterProducts(term: term.value, section: section.value);
+  List<Json> get visibleProducts => service.filterProducts(
+    term: term.value,
+    section: section.value,
+    favoritesOnly: favoritesOnly.value,
+  );
 
   @override
   void onInit() {
@@ -155,7 +223,10 @@ class SaleController extends GetxController {
   }
 
   Json? searchSubmitted(String input) {
-    final product = service.productByCode(input);
+    final product = service.productByCode(
+      input,
+      favoritesOnly: favoritesOnly.value,
+    );
     if (product != null) clearSearch();
     return product;
   }

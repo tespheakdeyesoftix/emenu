@@ -3,12 +3,23 @@
     <Button variant="solid" size="lg"
       v-if="options"
       type="button"
-      :disabled="store.isReadOnly || !options.branches.length"
-      @click="editor = { profile: null }"
+      :disabled="store.isReadOnly || loading || checkingQuota || !options.branches.length || quotaReached"
+      @click="openNewProfile"
     >
       <template #prefix><Plus :size="16" /></template>{{ t("selling.newProfile") }}
     </Button>
   </PageHeader>
+  <section v-if="profileQuota" class="card mb-4 flex flex-wrap items-center justify-between gap-3 p-4" role="status">
+    <div>
+      <p class="text-sm font-semibold">{{ profileQuota.limit === null
+        ? t("selling.profileQuotaUnlimited", { used: profileQuota.active })
+        : t("selling.profileQuotaUsage", { used: profileQuota.active, limit: profileQuota.limit }) }}</p>
+      <p v-if="quotaReached" class="mt-1 text-sm text-amber-800">{{ t("selling.profileQuotaReached") }}</p>
+    </div>
+    <Button variant="subtle" type="button" :disabled="loading || checkingQuota" @click="load(page)">
+      {{ t("selling.refreshProfileQuota") }}
+    </Button>
+  </section>
   <section class="card overflow-hidden" :aria-busy="loading">
     <LoadingText v-if="loading" :text="t('common.loading')" role="status" class="p-6" />
     <Alert v-else-if="error" theme="red" :title="error" class="m-4">
@@ -77,6 +88,8 @@
     v-if="editor && options"
     :profile="editor.profile"
     :options="options"
+    :quota="profileQuota"
+    @quota="profileQuota = $event"
     @close="editor = null"
     @saved="profileSaved"
   />
@@ -85,13 +98,14 @@
 <script setup lang="ts">
 import { List, ListRow } from "frappe-ui/list";
 import { LoadingText, Alert, Button } from "frappe-ui";
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { Plus } from "lucide-vue-next";
 import PageHeader from "../components/PageHeader.vue";
 import PosProfileEditor from "../components/PosProfileEditor.vue";
 import { useAdminStore } from "../stores/admin";
 import type { PosProfile, PosProfileOptions } from "../types/posProfile";
+import type { PosProfileQuota } from "../../../../shared/posProfile";
 
 const { t } = useI18n();
 const store = useAdminStore();
@@ -101,6 +115,12 @@ const page = ref(1);
 const hasMore = ref(false);
 const loading = ref(true);
 const error = ref("");
+const checkingQuota = ref(false);
+const profileQuota = ref<PosProfileQuota>();
+const quotaReached = computed(() => {
+  const quota = profileQuota.value;
+  return quota !== undefined && quota.limit !== null && quota.active >= quota.limit;
+});
 const editor = ref<{ profile: PosProfile | null } | null>(null);
 
 async function load(nextPage: number) {
@@ -112,6 +132,7 @@ async function load(nextPage: number) {
       options.value ?? store.request("/api/admin/pos/profile-options"),
     ]);
     profiles.value = list.profiles;
+    profileQuota.value = list.profile_quota;
     page.value = list.page;
     hasMore.value = list.has_more;
     options.value = choices;
@@ -120,6 +141,20 @@ async function load(nextPage: number) {
       cause instanceof Error ? cause.message : t("selling.loadFailed");
   } finally {
     loading.value = false;
+  }
+}
+
+async function openNewProfile() {
+  if (store.isReadOnly || loading.value || checkingQuota.value) return;
+  checkingQuota.value = true;
+  error.value = "";
+  try {
+    profileQuota.value = await store.request("/api/admin/pos/profile-quota");
+    if (!quotaReached.value) editor.value = { profile: null };
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : t("selling.loadFailed");
+  } finally {
+    checkingQuota.value = false;
   }
 }
 

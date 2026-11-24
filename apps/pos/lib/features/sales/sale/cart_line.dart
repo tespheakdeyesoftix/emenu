@@ -46,6 +46,10 @@ class CartLine {
   }
 
   int get catalogBase => (portion ?? product)['price_minor'] as int;
+  String? get priceListId {
+    final id = (portion ?? product)['price_list_id'];
+    return id is String ? id : null;
+  }
   int get basePrice => basePriceOverride ?? catalogBase;
   int get modifierPrice =>
       modifiers.fold(0, (total, item) => total + (item['price_minor'] as int));
@@ -141,6 +145,7 @@ class CartLine {
     ...order,
     'product_id': product['id'],
     'portion_id': portion?['id'],
+    'price_list_id': ?priceListId,
     'modifier_ids': modifiers.map((item) => item['id']).toList(),
     'quantity': quantity,
     ...lineEdits,
@@ -187,14 +192,30 @@ class CartLine {
       }),
   ];
 
-  BillTotals totals(Json config) => lineTotals(
+  static bool billItemsSubmitted(Json bill) =>
+      const ['submitted', 'bill_requested'].contains(bill['status']) &&
+      billLines(bill).every((line) => line.submitted);
+
+  BillTotals totals(Json config, {int? effectiveDiscount}) => lineTotals(
     unitPrice: unit,
     quantity: quantity,
     taxMode: (legacyTaxSettings(config)['tax_mode'] as String?) ?? 'disabled',
     taxRateBps: (legacyTaxSettings(config)['tax_rate_bps'] as int?) ?? 0,
-    discount: discount,
-    discountBps: discountBps,
+    discount: effectiveDiscount ?? discount,
+    discountBps: effectiveDiscount == null ? discountBps : null,
     taxRule: defaultTaxRule(config),
+  );
+
+  static ({BillTotals totals, int billDiscount}) billTotals(
+    List<CartLine> lines,
+    Json config,
+    BillDiscount? discount, {
+    List<BillTotals>? previews,
+  }) => calculateBillTotals(
+    previews ?? [for (final line in lines) line.totals(config)],
+    discount,
+    (index, amount) => lines[index].totals(config, effectiveDiscount: amount),
+    rounding: lines.isEmpty ? 0 : (config['split_rounding_minor'] as int? ?? 0),
   );
 
   Json quote(Json config) {
@@ -221,6 +242,7 @@ class CartLine {
   bool matchesSelection(Json line, Set<String> modifierIds) =>
       product['id'] == line['product_id'] &&
       portion?['id'] == line['portion_id'] &&
+      (line['price_list_id'] == null || line['price_list_id'] == priceListId) &&
       (line['catalog_base_price_minor'] ?? catalogBase) == catalogBase &&
       catalogUnit ==
           (line['catalog_unit_price_minor'] ?? line['unit_price_minor']) &&

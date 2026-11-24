@@ -1,4 +1,5 @@
 import { adminUsers } from "./adminUsers";
+import { documentKinds, validSeries, type DocumentSeries } from "../../../shared/documentSeries";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import {
   catalogReaderPages,
@@ -1935,7 +1936,7 @@ function controlPagesForResource(
     case "products":
       return ["catalog"];
     case "branches":
-      return ["catalog", "tables", "qrDesigns", "orders", "reports"];
+      return path.endsWith("/settings") ? ["branchSettings"] : ["catalog", "tables", "qrDesigns", "orders", "reports", "branchSettings"];
     case "menus":
       return readOnly && path === "/api/admin/menus"
         ? ["menus", "catalog", "qrDesigns", "tables"]
@@ -4141,6 +4142,28 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       request, url, env.DB, auth, path.slice(posAdminPath.length),
       () => localDateKey(new Date(), auth.timezone || "UTC"),
     );
+
+  const branchSettings = path.match(/^\/api\/admin\/branches\/([a-zA-Z0-9_-]+)\/settings$/);
+  if (branchSettings) {
+    if (!accessibleControlPages.includes("branchSettings")) return json({ error: "Branch settings access required" }, 403);
+    const branch = branchSettings[1];
+    const found = await env.DB.prepare("SELECT document_series_json,document_series_revision FROM branches WHERE id=? AND business_id=?")
+      .bind(branch, auth.businessId).first<{ document_series_json: string | null; document_series_revision: number }>();
+    if (!found) return json({ error: "Branch not found" }, 404);
+    if (request.method === "GET") return json({ series: JSON.parse(found.document_series_json ?? "null"), revision: found.document_series_revision, localDate: localDateKey(new Date(), auth.timezone || "UTC") });
+    if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
+    const body = await readJson(request);
+    const series = body.series as Record<string, unknown> | undefined;
+    if (!series || !documentKinds.every(kind => validSeries(series[kind])) || !Number.isInteger(body.revision))
+      return json({ error: "Enter a valid format and 1–12 digits for each series." }, 400);
+    const normalized = Object.fromEntries(documentKinds.map(kind => {
+      const { pattern, digits } = series[kind] as DocumentSeries;
+      return [kind, { pattern, digits }];
+    }));
+    const updated = await env.DB.prepare("UPDATE branches SET document_series_json=?,document_series_revision=document_series_revision+1 WHERE id=? AND business_id=? AND document_series_revision=? RETURNING document_series_revision AS revision")
+      .bind(JSON.stringify(normalized), branch, auth.businessId, body.revision).first();
+    return updated ? json(updated) : json({ error: "Branch settings changed. Reload before saving." }, 409);
+  }
 
   if (request.method === "GET" && path === "/api/admin/branches") {
     const { results } = await listBranches(env.DB, auth.businessId);

@@ -41,7 +41,7 @@ class CartFooter extends GetView<SaleController> {
             quantity: quantity,
           ),
           _CartCheckoutActions(
-            onPay: service.canPay
+            onPay: service.canStartPayment
                 ? () => controller.pay(context, total)
                 : null,
             onSubmit: canSubmit ? () => controller.submitOrder(context) : null,

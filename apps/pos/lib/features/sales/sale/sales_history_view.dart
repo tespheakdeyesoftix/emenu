@@ -506,7 +506,7 @@ class _SalesCards extends StatelessWidget {
                       children: [
                         Expanded(
                           child: _Cell(
-                            '#${entry.reference}',
+                            entry.displayReference,
                             style: style.titleSmall,
                           ),
                         ),
@@ -631,7 +631,7 @@ class _SalesTable extends StatelessWidget {
                             constraints: const BoxConstraints(minHeight: 58),
                             child: _columns([
                               _Cell(
-                                '#${entry.reference}',
+                                entry.displayReference,
                                 style: theme.textTheme.titleSmall,
                               ),
                               _Cell(

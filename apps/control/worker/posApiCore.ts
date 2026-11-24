@@ -135,7 +135,10 @@ export function errorResponse(error: unknown): Response {
   const limit = planLimitError(error);
   if (limit) return respond(limit, 409);
   const message = String(error);
+  if (message.includes("INVALID_DOCUMENT_RANGE"))
+    return respond({ code: "INVALID_DOCUMENT_RANGE", error: "The document number does not belong to this register or working period." }, 409);
   if (
+    message.includes("POS_TABLE_OCCUPIED") ||
     message.includes(
       "UNIQUE constraint failed: sales.business_id, sales.profile_id, sales.table_id",
     )
@@ -350,6 +353,7 @@ function normalizeProfileConfig(config: ProfileConfig): ProfileConfigView {
   return {
     ...config,
     default_menu_id: config.default_menu_id ?? null,
+    default_price_list_id: config.default_price_list_id ?? null,
     prompt_guest_cover: config.prompt_guest_cover ?? false,
     table_status_colors: { ...posTableStatusColors, ...config.table_status_colors },
     receipt_templates: config.receipt_templates ?? [],

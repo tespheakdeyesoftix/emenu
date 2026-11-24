@@ -1,14 +1,16 @@
 <template>
-  <PageHeader :title="t('nav.salesList')">
-    <form class="flex flex-wrap items-end gap-2" @submit.prevent="applyFilters">
+  <PageHeader :title="t('nav.salesList')" />
+  <ShiftAuditDialog v-if="auditOpen" @close="auditOpen = false" />
+  <section class="card overflow-hidden" :aria-busy="loading">
+    <form data-sales-filters class="flex flex-wrap items-end gap-3 border-b border-outline-gray-1 p-5" @submit.prevent="applyFilters">
       <DateFilter v-model="date" :label="t('selling.businessDate')" :disabled="loading" class="w-44" />
-      <label>
+      <label class="min-w-40">
         <span class="label">{{ t("pages.orders.status") }}</span>
         <Select
           size="lg"
           variant="outline"
           v-model="status"
-          class="!w-auto"
+          class="w-full"
           :disabled="loading"
           :options="[
             { label: t('pages.reports.all'), value: '' },
@@ -19,13 +21,10 @@
       <Button variant="subtle" size="lg" type="submit" :disabled="loading">
         {{ t("pages.reports.apply") }}
       </Button>
+      <Button variant="subtle" size="lg" type="button" class="sm:ml-auto" @click="auditOpen = true">
+        {{ t("shiftAudit.title") }}
+      </Button>
     </form>
-    <Button variant="subtle" size="lg" type="button" @click="auditOpen = true">
-      {{ t("shiftAudit.title") }}
-    </Button>
-  </PageHeader>
-  <ShiftAuditDialog v-if="auditOpen" @close="auditOpen = false" />
-  <section class="card overflow-hidden" :aria-busy="loading">
     <LoadingText v-if="loading" :text="t('common.loading')" role="status" class="p-6" />
     <Alert v-else-if="error" theme="red" :title="error" class="m-4" />
     <p v-else-if="!sales.length" class="p-6 text-sm text-black/55">
@@ -40,7 +39,7 @@
       class="!w-full !min-w-[780px] p-2 [&_.cursor-pointer]:!cursor-default [&_.cursor-pointer:hover]:!bg-transparent"
     >
       <template #cell="{ column, row, item }">
-        <span v-if="column.key === 'id'" class="block truncate font-mono text-sm" :title="row.id">{{ row.id }}</span>
+        <span v-if="column.key === 'id'" class="block truncate font-mono text-sm" :title="row.document_number || row.id">{{ row.document_number || row.id }}</span>
         <div v-else-if="column.key === 'profile_name'">
           <p class="m-0 truncate text-base-medium" :title="row.profile_name">{{ row.profile_name }}</p>
           <p class="m-0 truncate text-sm text-ink-gray-5" :title="row.branch_name">{{ row.branch_name }}</p>
@@ -96,6 +95,7 @@ const statuses = ["open", "submitted", "bill_requested", "paid", "cancelled"] as
 type SaleStatus = (typeof statuses)[number];
 type Sale = {
   id: string;
+  document_number: string | null;
   business_date: string;
   profile_name: string;
   branch_name: string;

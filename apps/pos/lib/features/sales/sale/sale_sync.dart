@@ -4,6 +4,7 @@ import 'dart:math';
 
 import '../../../core/api_endpoint.dart';
 import '../../../core/pos_api.dart';
+import '../../../core/pricing.dart';
 import '../../../core/register_database.dart';
 
 class SaleSync {
@@ -21,6 +22,10 @@ class SaleSync {
   final Random _random = Random();
   Timer? _timer;
   Future<void>? _inFlight;
+
+  bool _billDiscountMatches(Json sent, Json received) =>
+      !sent.containsKey('bill_discount') ||
+      readBillDiscount(sent['bill_discount']) == readBillDiscount(received['bill_discount']);
 
   void start() {
     _timer ??= Timer.periodic(const Duration(seconds: 3), (_) => wake());
@@ -107,6 +112,11 @@ class SaleSync {
         }
         _requireOrderSubmission(context);
         final payload = jsonObject(jsonDecode(job.payload));
+        if (payload['split_operation'] case final Map split) {
+          await _syncSplit(context, token, job.saleId, job.commandId, jsonObject(split));
+          return;
+        }
+        _requireTableChanges(context, payload);
         _requireLineDetails(context, payload);
         final Json result;
         if (job.cancel) {
@@ -144,7 +154,8 @@ class SaleSync {
         if (result['id'] != job.saleId ||
             result['status'] != (job.cancel ? 'cancelled' : payload['request_bill'] == true ? 'bill_requested' : 'submitted') ||
             (!job.cancel && payload.containsKey('note') &&
-                result['note'] != payload['note'])) {
+                result['note'] != payload['note']) ||
+            (!job.cancel && !_billDiscountMatches(payload, result))) {
           throw const PosApiError(
             409,
             'BAD_SERVER_DATA',
@@ -188,6 +199,17 @@ class SaleSync {
     }
   }
 
+  void _requireTableChanges(Json context, Json payload) {
+    if ((payload['move_table'] == true || payload['merge_bill'] == true) &&
+        (context['capabilities'] as Map?)?['table_bill_changes'] != true) {
+      throw const PosApiError(
+        503,
+        'SERVER_UPGRADE_REQUIRED',
+        'Update the server to synchronize table changes.',
+      );
+    }
+  }
+
   bool _hasLineReason(Json payload, String field) =>
       jsonRows(payload['lines']).any((line) => line[field] != null);
 
@@ -197,6 +219,14 @@ class SaleSync {
       );
 
   void _requireLineDetails(Json context, Json payload) {
+    if (payload.containsKey('bill_discount') &&
+        (context['capabilities'] as Map?)?['bill_discount'] != true) {
+      throw const PosApiError(
+        503,
+        'SERVER_UPGRADE_REQUIRED',
+        'Update the server to synchronize bill discounts.',
+      );
+    }
     if (_hasLineReason(payload, 'price_change_reason') &&
         (context['capabilities'] as Map?)?['price_change_reasons'] != true) {
       throw const PosApiError(
@@ -231,6 +261,16 @@ class SaleSync {
     }
   }
 
+  void _requireSaleTips(Json context, int tip) {
+    if (tip != 0 && (context['capabilities'] as Map?)?['sale_tips'] != true) {
+      throw const PosApiError(
+        503,
+        'SERVER_UPGRADE_REQUIRED',
+        'Update the server to synchronize sale tips.',
+      );
+    }
+  }
+
   DateTime? _retryAt(PosApiError failure, int attempts) {
     if (!failure.transient) return null;
     final delay =
@@ -239,6 +279,40 @@ class SaleSync {
           seconds: min(300, 1 << min(attempts + 1, 9)) + _random.nextInt(3),
         );
     return DateTime.now().toUtc().add(delay);
+  }
+
+  void _requireSplit(Json context, Json payload) {
+    final capabilities = context['capabilities'] as Map?;
+    if (capabilities?['split_bill'] != true ||
+        (payload['table_split'] != null && capabilities?['table_bill_split'] != true)) {
+      throw const PosApiError(
+        503, 'SERVER_UPGRADE_REQUIRED', 'Update the server to synchronize split bills.',
+      );
+    }
+  }
+
+  void _checkSplitReply(String id, Json payload, Json result) {
+    final layout = payload['table_split'];
+    final ids = payload['restore'] == true
+        ? [id]
+        : layout is Map
+        ? [
+            for (final part in jsonRows(layout['parts']))
+              if ((part['items'] as List).isNotEmpty) part['id'],
+          ]
+        : jsonRows(payload['parts']).map((part) => part['id']).toList();
+    if (result['id'] != id || jsonEncode(ids) != jsonEncode(result['bill_ids'])) {
+      throw const PosApiError(409, 'BAD_SERVER_DATA', 'The split acknowledgment does not match.');
+    }
+  }
+
+  Future<void> _syncSplit(Json context, String token, String id, String commandId, Json payload) async {
+    _requireSplit(context, payload);
+    final result = await api.request(
+      ApiEndpoint.splitSaleFor(id), method: 'POST', token: token,
+      commandId: commandId, body: payload,
+    );
+    _checkSplitReply(id, payload, result);
   }
 
   Future<bool> _syncStoreEvent(StoreOperatingEvent event) async {
@@ -252,19 +326,29 @@ class SaleSync {
           final payload = jsonObject(envelope['payload'] ?? {});
           final isSale = event.kind == 'submit_sale' || event.kind == 'checkout';
           final hasNote = isSale && payload['note'] != null;
+          final tip = (payload['tip_minor'] as int?) ?? 0;
+          final reversedTip = (payload['expected_tip_minor'] as int?) ?? 0;
+          if (event.kind == 'split_bill') {
+            _requireSplit(await api.request(ApiEndpoint.context, token: token), payload);
+          }
           if (event.kind == 'submit_sale' ||
               event.kind == 'cancel_sale' ||
               jsonRows(payload['voided_lines']).isNotEmpty ||
               _hasLineReason(payload, 'price_change_reason') ||
               _hasLineReason(payload, 'free_reason') ||
               _hasItemDiscountDetails(payload) ||
+              (isSale && payload.containsKey('bill_discount')) ||
+              tip != 0 ||
+              reversedTip != 0 ||
               hasNote) {
             final context = await api.request(
               ApiEndpoint.context,
               token: token,
             );
             _requireOrderSubmission(context);
+            _requireTableChanges(context, payload);
             _requireLineDetails(context, payload);
+            _requireSaleTips(context, tip + reversedTip);
             if (hasNote &&
                 (context['capabilities'] as Map?)?['sale_notes'] != true) {
               throw const PosApiError(
@@ -313,6 +397,7 @@ class SaleSync {
           final reversal = event.kind == 'reversal'
               ? jsonObject(envelope['payload'])
               : null;
+          if (event.kind == 'split_bill') _checkSplitReply(event.resourceId, payload, result);
           if (result['id'] != event.resourceId ||
               (event.kind == 'submit_sale' &&
                   result['status'] != (payload['request_bill'] == true ? 'bill_requested' : 'submitted')) ||
@@ -320,8 +405,11 @@ class SaleSync {
                   result['status'] != 'cancelled') ||
               (isSale && payload.containsKey('note') &&
                   result['note'] != payload['note']) ||
+              (isSale && !_billDiscountMatches(payload, result)) ||
+              (event.kind == 'checkout' && (result['tip_minor'] ?? 0) != tip) ||
               (reversal != null &&
                   (result['reverses_sale_id'] != reversal['original_sale_id'] ||
+                      (result['tip_minor'] ?? 0) != -reversedTip ||
                       result['total_minor'] !=
                           -(reversal['expected_total_minor'] as int)))) {
             throw const PosApiError(
@@ -391,6 +479,8 @@ class SaleSync {
     }
 
     final request = jsonObject(jsonDecode(sale.request));
+    final tip = (request['tip_minor'] as int?) ?? 0;
+    _requireSaleTips(context, tip);
     if (sale.reversesSaleId != null) {
       final original = request['original_sale_id'] as String;
       final reversal = await api.request(
@@ -400,12 +490,15 @@ class SaleSync {
         commandId: '${sale.id}_reverse',
         body: {
           'reason': request['reason'],
+          'document_claim': ?request['document_claim'],
           'expected_context': request['expected_context'],
           'expected_total_minor': request['expected_total_minor'],
+          if (tip != 0) 'expected_tip_minor': -tip,
         },
       );
       if (reversal['reverses_sale_id'] != original ||
           reversal['total_minor'] != sale.total ||
+          (reversal['tip_minor'] ?? 0) != tip ||
           reversal['currency'] != sale.currency) {
         throw const PosApiError(
           409,
@@ -463,6 +556,7 @@ class SaleSync {
         draft['currency'] != sale.currency ||
         draft['secondary_exchange_rate'] != request['exchange_rate'] ||
         (savedDraft.containsKey('note') && draft['note'] != savedDraft['note']) ||
+        !_billDiscountMatches(savedDraft, draft) ||
         quoted.length != actual.length ||
         Iterable<int>.generate(quoted.length).any(
           (index) =>
@@ -470,6 +564,8 @@ class SaleSync {
                   (actual[index]['is_free'] == true) ||
               (quoted[index]['discount_minor'] ?? 0) !=
                   (actual[index]['discount_minor'] ?? 0) ||
+              (quoted[index]['price_list_id'] != null &&
+                  quoted[index]['price_list_id'] != actual[index]['price_list_id']) ||
               fields.any(
                 (field) => quoted[index][field] != actual[index][field],
               ),
@@ -487,13 +583,24 @@ class SaleSync {
       commandId: '${sale.id}_checkout',
       body: {
         'revision': draft['revision'],
+        'document_claim': ?request['document_claim'],
         'expected_total_minor': sale.total,
         'expected_context': jsonObject(request['draft'])['expected_context'],
+        if (savedDraft.containsKey('split_root_id'))
+          'split_root_id': savedDraft['split_root_id'],
         if (savedDraft['posting_date'] != null)
           'posting_date': savedDraft['posting_date'],
         'payments': request['payments'],
+        if (tip != 0) 'tip_minor': tip,
       },
     );
+    if ((receipt['tip_minor'] ?? 0) != tip) {
+      throw const PosApiError(
+        409,
+        'BAD_SERVER_DATA',
+        'The checkout acknowledgment does not match the saved tip.',
+      );
+    }
     await database.saveSettlement(sale.id, receipt);
   }
 }

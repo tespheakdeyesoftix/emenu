@@ -26,6 +26,7 @@ class ProductCatalog extends GetView<SaleController> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) => Obx(() {
+      final favoritesOnly = controller.favoritesOnly.value;
       final hasFolders = controller.service.catalogNodes.isNotEmpty;
       final layout = controller.screenSettings.layout;
       final left = layout == SaleScreenLayout.menuLeft;
@@ -54,10 +55,28 @@ class ProductCatalog extends GetView<SaleController> {
           Row(
             spacing: 8,
             children: [
-              if (hasFolders)
+              if (hasFolders || favoritesOnly)
                 const Expanded(child: CatalogBreadcrumbs())
               else
                 const Spacer(),
+              IconButton(
+                tooltip: 'catalog_favorites'.tr,
+                iconSize: 22,
+                isSelected: favoritesOnly,
+                icon: const Icon(Icons.favorite_border_rounded),
+                selectedIcon: Icon(
+                  Icons.favorite_rounded,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+                onPressed: () => controller.favoritesOnly.value = !favoritesOnly,
+              ),
+              if (controller.service.canSwitchCatalogMenu)
+                IconButton(
+                  tooltip: 'sale_change_menu'.tr,
+                  iconSize: 22,
+                  icon: const Icon(Icons.swap_horiz_rounded),
+                  onPressed: () => controller.switchMenu(context),
+                ),
               const _ProductCardLayoutToggle(),
             ],
           ),
@@ -89,23 +108,13 @@ class _ProductCardLayoutToggle extends GetView<SaleController> {
 
   @override
   Widget build(BuildContext context) => Obx(() {
-    final colors = Theme.of(context).colorScheme;
     final switchToLeft =
         controller.productCardLayout.value == ProductCardLayout.imageTop;
-    return IconButton.outlined(
+    return IconButton(
       tooltip: (switchToLeft ? 'catalog_image_left' : 'catalog_image_top').tr,
+      iconSize: 22,
       icon: Icon(
-        switchToLeft
-            ? Icons.vertical_split_outlined
-            : Icons.horizontal_split_outlined,
-      ),
-      style: IconButton.styleFrom(
-        minimumSize: const Size.square(32),
-        padding: EdgeInsets.zero,
-        iconSize: 17,
-        foregroundColor: colors.onSurfaceVariant,
-        side: BorderSide(color: colors.outlineVariant),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        switchToLeft ? Icons.view_list_rounded : Icons.grid_view_rounded,
       ),
       onPressed: () => controller.productCardLayout.value = switchToLeft
           ? ProductCardLayout.imageLeft

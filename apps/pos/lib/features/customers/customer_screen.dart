@@ -15,6 +15,7 @@ class CustomerScreen extends GetView<CustomerController> {
     final rows = controller.customers;
     final editable = controller.service.canWrite;
     final refreshing = controller.refreshing.value;
+    final colors = Theme.of(context).colorScheme;
     return Column(
       children: [
         Padding(
@@ -35,27 +36,25 @@ class CustomerScreen extends GetView<CustomerController> {
                 icon: const Icon(Icons.refresh),
                 onPressed: refreshing ? null : controller.reload,
               ),
-              if (editable)
-                IconButton.filled(
-                  tooltip: 'add_customer'.tr,
-                  onPressed: () => controller.edit(context),
-                  icon: const Icon(Icons.person_add_alt_1_outlined),
-                ),
             ],
           ),
         ),
         if (refreshing) const LinearProgressIndicator(),
         const Divider(height: 1),
         Expanded(
-          child: rows.isEmpty
-              ? SingleChildScrollView(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (rows.isEmpty)
+                SingleChildScrollView(
                   child: EmptyStateWidget(
                     icon: Icons.person_search_outlined,
                     title: 'customer_no_results'.tr,
                   ),
                 )
-              : ListView.separated(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
+              else
+                ListView.separated(
+                  padding: EdgeInsets.fromLTRB(16, 0, 16, editable ? 88 : 0),
                   itemCount: rows.length,
                   separatorBuilder: (_, _) => const Divider(height: 1),
                   itemBuilder: (context, index) {
@@ -90,6 +89,21 @@ class CustomerScreen extends GetView<CustomerController> {
                     );
                   },
                 ),
+              if (editable)
+                PositionedDirectional(
+                  end: 16,
+                  bottom: 16,
+                  child: FloatingActionButton(
+                    heroTag: null,
+                    tooltip: 'add_customer'.tr,
+                    backgroundColor: colors.primary,
+                    foregroundColor: colors.onPrimary,
+                    onPressed: () => controller.edit(context),
+                    child: const Icon(Icons.person_add_alt_1_outlined),
+                  ),
+                ),
+            ],
+          ),
         ),
       ],
     );

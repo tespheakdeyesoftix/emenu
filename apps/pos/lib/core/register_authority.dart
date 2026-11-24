@@ -6,6 +6,9 @@ import 'package:drift/drift.dart' show Value;
 import 'package:uuid/uuid.dart';
 
 import '../features/sales/sale/cart_line.dart';
+import '../features/sales/sale/split_bill.dart';
+import 'catalog_prices.dart';
+import 'document_numbers.dart';
 import 'pos_api.dart';
 import 'bill_information.dart';
 import 'pricing.dart';
@@ -142,6 +145,7 @@ class RegisterAuthority {
           RegisterAction.openShift => 'allow_start_cashier_shift',
           RegisterAction.closeShift => 'allow_close_cashier_shift',
           RegisterAction.checkout => 'allow_process_payment',
+          RegisterAction.discard => 'allow_void_bill',
           _ => null,
         };
         if (actionPermission != null) requireUserAction(jsonObject(snapshot['context']), actor.role, actionPermission);
@@ -218,11 +222,16 @@ class RegisterAuthority {
                 .apply(action, commandId, input),
         };
         if (consumeLocalCart && action.consumesCart) {
-          await database.removeCartDraft(
+          await database.finishCartCommand(
             actor.id,
             profileId,
             billId: action == RegisterAction.discard
                 ? input['bill_id'] as String
+                : null,
+            nextTableId: action.nextTableId(input),
+            reopenedBill: action.reopenedBill(input),
+            mergedBill: result['merged_bill'] is Map
+                ? HeldBill.fromJson(jsonObject(result['merged_bill']))
                 : null,
           );
         }
@@ -268,32 +277,88 @@ class RegisterAuthority {
       throw const PosApiError(409, 'BILL_CHANGED', 'Reload the held bill.');
     }
     final id = held?.id ?? commandId;
+    if (input['split_parts'] != null || input['restore_split'] == true ||
+        input['table_split'] != null) {
+      if (action != RegisterAction.hold || held == null) throw invalidCommand;
+      return _splitBill(commandId, actor, context, held, input, time, operating);
+    }
+    if (input['merge_target_id'] != null) {
+      if (action != RegisterAction.hold || input['submit_order'] != true) {
+        throw invalidCommand;
+      }
+      return _mergeBill(commandId, profileId, actor, snapshot, context, held,
+          input, time, operating);
+    }
+    final moving = input['move_table'] == true;
+    if (moving &&
+        (action != RegisterAction.hold ||
+            input['submit_order'] != true ||
+            input['table_id'] == null ||
+            input['table_id'] == held?.tableId)) {
+      throw invalidCommand;
+    }
+    if (moving) _requireTableChanges(context);
     if (action == RegisterAction.hold && input['cancel_print_bill'] == true) {
       if (held == null) throw invalidCommand;
       final saved = jsonObject(jsonDecode(held.payload));
       if (saved['status'] != 'bill_requested') throw invalidCommand;
       requireUserAction(context, actor.role, 'allow_cancel_print_bill');
+      final rawReason = input['reason'];
+      if (rawReason != null &&
+          (rawReason is! String ||
+              rawReason.trim().isEmpty ||
+              rawReason.trim().length > 500)) {
+        throw invalidCommand;
+      }
+      final reason = (rawReason as String?)?.trim();
       await database.holdBill(
-        id: id, profileId: profileId, tableId: held.tableId,
-        workingDayId: held.workingDayId, revision: held.revision,
-        payload: {...saved, 'status': 'submitted', 'table_status': 'occupied'},
+        id: id,
+        profileId: profileId,
+        tableId: held.tableId,
+        workingDayId: held.workingDayId,
+        revision: held.revision,
+        allowOccupiedTable: true,
+        payload: {
+          ...saved,
+          'status': 'submitted',
+          'table_status': 'occupied',
+          'cancel_print_reason': ?reason,
+        },
       );
       if (operating != null) {
-        await operating.cancelPrintBill(commandId, id, {});
+        await operating.cancelPrintBill(commandId, id, {'reason': ?reason});
       } else {
-        await database.queueSubmittedOrder(commandId: commandId, saleId: id,
-          profileId: profileId, operatorId: actor.id, payload: {
-            'cancel_print_bill': true, 'revision': held.revision,
-          });
+        await database.queueSubmittedOrder(
+          commandId: commandId,
+          saleId: id,
+          profileId: profileId,
+          operatorId: actor.id,
+          payload: {
+            'cancel_print_bill': true,
+            'revision': held.revision,
+            'reason': ?reason,
+          },
+        );
       }
       return {'bill_id': id};
     }
-    if (held != null && jsonObject(jsonDecode(held.payload))['status'] == 'bill_requested' &&
-        action != RegisterAction.checkout) {
+    final saved = held == null ? null : jsonObjectFromString(held.payload);
+    if (saved?['status'] == 'bill_requested' &&
+        action != RegisterAction.checkout &&
+        action != RegisterAction.discard &&
+        !moving) {
       throw const PosApiError(409, 'BILL_REQUESTED', 'Cancel Print Bill before editing this bill.');
     }
     if (action == RegisterAction.discard) {
-      if (held == null) throw invalidCommand;
+      if (held == null || saved == null) throw invalidCommand;
+      final reason = input['reason'];
+      if (reason is! String ||
+          reason.trim().isEmpty ||
+          reason.trim().length > 500) {
+        throw const FormatException('REASON_REQUIRED');
+      }
+      final text = reason.trim();
+      final previousStatus = saved['status'];
       final operatingContext = registerOperatingContext(context, time);
       await database.recordDiscardedBill(
         commandId: commandId,
@@ -301,10 +366,16 @@ class RegisterAuthority {
         operatorName: actor.displayName,
         time: time,
         operating: operatingContext,
+        payload: {
+          ...saved,
+          'status': 'void',
+          'reason': text,
+          'voided_from_status': ?previousStatus,
+        },
       );
-      if (jsonObject(jsonDecode(held.payload))['status'] == 'submitted') {
+      if (const ['submitted', 'bill_requested'].contains(previousStatus)) {
         final cancellation = {
-          'reason': 'Discarded at the register',
+          'reason': text,
           'expected_context': operatingContext,
         };
         if (operating != null) {
@@ -335,7 +406,536 @@ class RegisterAuthority {
         operating,
       );
     }
+    if (action == RegisterAction.checkout) {
+      final sale = await database.originalSale(profileId, id);
+      return {'bill_id': id, if (sale != null) 'sale': sale.toJson()};
+    }
     return {'bill_id': id};
+  }
+
+  void _requireTableChanges(Json context) {
+    if ((context['capabilities'] as Map?)?['table_bill_changes'] != true) {
+      throw const FormatException('SERVER_UPGRADE_REQUIRED');
+    }
+  }
+
+  Future<Json> _splitBill(
+    String commandId,
+    RegisterActor actor,
+    Json context,
+    HeldBill current,
+    Json input,
+    DateTime time,
+    RegisterOperating? operating,
+  ) async {
+    if ((context['capabilities'] as Map?)?['split_bill'] != true) {
+      throw const FormatException('SERVER_UPGRADE_REQUIRED');
+    }
+    final activity = registerOperatingContext(context, time);
+    if (_canonicalJson(activity) != _canonicalJson(input['expected_context']) ||
+        current.workingDayId != activity['working_day_id']) {
+      throw const FormatException('SALE_CONTEXT_CHANGED');
+    }
+    final config = jsonObject(jsonObject(context['profile'])['config']);
+    if (config['working_day_enabled'] == true && activity['working_day_id'] == null) {
+      throw const FormatException('WORKING_DAY_REQUIRED');
+    }
+    if (config['cashier_shift_enabled'] == true && activity['shift_id'] == null) {
+      throw const FormatException('CASHIER_SHIFT_REQUIRED');
+    }
+    final saved = jsonObjectFromString(current.payload);
+    if (saved['status'] != 'submitted') {
+      throw const FormatException('SPLIT_SUBMIT_REQUIRED');
+    }
+    var root = current;
+    String? activeBillId;
+    late Json payload;
+    if (input['table_split'] case final Map layout) {
+      if ((context['capabilities'] as Map?)?['table_bill_split'] != true) {
+        throw const FormatException('SERVER_UPGRADE_REQUIRED');
+      }
+      final savedTable = await _saveTableSplit(
+        commandId, actor, current, saved, jsonObject(layout), activity, time, context,
+      );
+      payload = savedTable.payload;
+      activeBillId = savedTable.activeBillId;
+    } else if (input['restore_split'] == true) {
+      final id = saved['split_root_id'];
+      if (id is! String) throw const FormatException('BILL_CHANGED');
+      final original = await database.heldBill(current.profileId, id);
+      if (original == null) throw const FormatException('SPLIT_RESTORE_CHANGED');
+      root = original;
+      final rootData = jsonObjectFromString(root.payload);
+      final manifest = jsonRows(rootData['split_manifest']);
+      final snapshot = jsonObject(rootData['split_original'] ?? {});
+      if (manifest.length < 2 || snapshot.isEmpty) {
+        throw const FormatException('SPLIT_RESTORE_CHANGED');
+      }
+      final siblings = <HeldBill>[];
+      for (final part in manifest) {
+        final bill = await database.heldBill(current.profileId, part['id'] as String);
+        if (bill == null || bill.revision != part['revision']) {
+          throw const FormatException('SPLIT_RESTORE_CHANGED');
+        }
+        if (bill.id != root.id) siblings.add(bill);
+      }
+      await database.holdBill(
+        id: root.id, profileId: root.profileId, tableId: root.tableId,
+        workingDayId: root.workingDayId, revision: root.revision,
+        allowOccupiedTable: true, payload: snapshot,
+      );
+      for (final (index, bill) in siblings.indexed) {
+        await database.recordDiscardedBill(
+          commandId: '${commandId}_${index + 1}',
+          bill: bill,
+          operatorName: actor.displayName,
+          time: time,
+          operating: activity,
+          payload: {
+            ...jsonObjectFromString(bill.payload),
+            'status': 'void',
+            'reason': 'Merged back into ${root.id}',
+            'merged_into_bill_id': root.id,
+          },
+        );
+      }
+      payload = {'restore': true, 'expected_context': activity};
+    } else {
+      final existingGroupId = saved['split_root_id'] as String?;
+      if (existingGroupId != null &&
+          (context['capabilities'] as Map?)?['repeat_bill_split'] != true) {
+        throw const FormatException('SERVER_UPGRADE_REQUIRED');
+      }
+      final inputParts = input['split_parts'];
+      if (inputParts is! List || inputParts.length > maxSplitBills) {
+        throw const FormatException('INVALID_SPLIT');
+      }
+      final quantities = [
+        for (final part in inputParts)
+          if (part is List && part.every((units) => units is int))
+            part.cast<int>()
+          else
+            throw const FormatException('INVALID_SPLIT'),
+      ];
+      final lines = CartLine.billLines(saved);
+      if (lines.any((line) => !line.submitted)) {
+        throw const FormatException('SPLIT_SUBMIT_REQUIRED');
+      }
+      final quote = jsonObject(saved['quote_context']);
+      final pricing = jsonObject(jsonObject(quote['profile'])['config']);
+      final parts = priceSplitBill(lines, quantities, pricing,
+        readBillDiscount(saved['bill_discount']), saved['total_minor'] as int,
+        saved['guest_cover'] as int?,
+      );
+      final groupId = existingGroupId ?? current.id;
+      final groupRoot = groupId == current.id
+          ? current
+          : await database.heldBill(current.profileId, groupId);
+      final groupData = groupRoot == null
+          ? <String, dynamic>{}
+          : jsonObjectFromString(groupRoot.payload);
+      final manifest = [...jsonRows(groupData['split_manifest'])];
+      final ids = [current.id, for (var i = 1; i < parts.length; i++) const Uuid().v4()];
+      var nextIndex = 1;
+      if (existingGroupId == null) {
+        manifest.add({'id': current.id, 'revision': current.revision + 1});
+      } else if (groupRoot != null) {
+        final entry = manifest.where((part) => part['id'] == current.id).firstOrNull;
+        if (entry == null) throw const FormatException('BILL_CHANGED');
+        // Preserve the revision mismatch for bills edited since the original split.
+        if (entry['revision'] == current.revision) {
+          entry['revision'] = current.revision + 1;
+        }
+        nextIndex = manifest.length;
+      } else {
+        nextIndex = await database.nextHeldSplitIndex(current.profileId, groupId);
+      }
+      manifest.addAll(ids.skip(1).map((id) => {'id': id, 'revision': 1}));
+      final originalSnapshot = groupData['split_original'] ?? saved;
+      final claims = <String, dynamic>{};
+      final partData = {...saved}
+        ..remove('document_claim')
+        ..remove('document_number')
+        ..remove('split_manifest')
+        ..remove('split_original');
+      if (groupRoot != null && groupRoot.id != current.id) {
+        await database.updateHeldSplitManifest(groupRoot, manifest);
+      }
+      for (final (index, part) in parts.indexed) {
+        final document = index == 0
+            ? {'document_number': ?saved['document_number'], 'document_claim': ?saved['document_claim']}
+            : await issueDocumentNumber(database, context, 'sale', activity['business_date'] as String);
+        if (index > 0 && document['document_claim'] != null) claims[ids[index]] = document['document_claim'];
+        await database.holdBill(
+          id: ids[index], profileId: root.profileId, tableId: root.tableId,
+          workingDayId: root.workingDayId, revision: index == 0 ? root.revision : null,
+          allowOccupiedTable: true,
+          payload: {
+            ...partData,
+            ...document,
+            'split_root_id': groupId,
+            'split_index': index == 0
+                ? (saved['split_index'] as int? ?? 0)
+                : nextIndex + index - 1,
+            if (index == 0 && current.id == groupId) ...{
+              'split_manifest': manifest,
+              'split_original': originalSnapshot,
+            },
+            if (index != 0 && root.tableId != null) 'additional_table_bill': true,
+            'guest_cover': part.guests,
+            'bill_discount': billDiscountJson(part.discount),
+            'bill_discount_amount_minor': part.billDiscount,
+            'bill_totals': part.totals.amounts,
+            'total_minor': part.totals.total,
+            'quote_context': splitBillQuote(quote, part.totals.rounding),
+            'lines': part.lines.map((line) => line.heldSnapshot).toList(),
+            'voided_lines': index == 0 ? saved['voided_lines'] : [],
+          },
+        );
+      }
+      payload = {
+        'expected_context': activity,
+        if (claims.isNotEmpty) 'document_claims': claims,
+        'split_root_id': ?existingGroupId,
+        'expected_total_minor': saved['total_minor'],
+        'line_keys': lines.map((line) => line.order['line_key']).toList(),
+        'parts': [
+          for (final (index, id) in ids.indexed)
+            {'id': id, 'quantities': quantities[index], 'total_minor': parts[index].totals.total},
+        ],
+      };
+    }
+    if (operating == null) {
+      await database.queueSubmittedOrder(
+        commandId: commandId, saleId: root.id, profileId: root.profileId,
+        operatorId: actor.id, payload: {'split_operation': payload},
+      );
+    } else {
+      await operating.splitBill(commandId, root.id, payload);
+    }
+    final bill = (await database.heldBill(root.profileId, activeBillId ?? root.id))!;
+    return {'bill_id': bill.id, 'merged_bill': bill.toJson()};
+  }
+
+  Future<({Json payload, String activeBillId})> _saveTableSplit(
+    String commandId,
+    RegisterActor actor,
+    HeldBill current,
+    Json saved,
+    Json layout,
+    Json activity,
+    DateTime time,
+    Json context,
+  ) async {
+    final references = jsonRows(layout['bills']);
+    if (current.tableId == null || references.length < 2 ||
+        references.length > maxSplitBills || references.first['id'] != current.id) {
+      throw const FormatException('INVALID_SPLIT');
+    }
+    final bills = <HeldBill>[];
+    final snapshots = <Json>[];
+    final seen = <String>{};
+    for (final reference in references) {
+      final id = reference['id'];
+      if (id is! String || !_validId(id) || !seen.add(id)) throw invalidCommand;
+      final bill = id == current.id ? current : await database.heldBill(current.profileId, id);
+      if (bill == null || bill.revision != reference['revision'] ||
+          bill.tableId != current.tableId || bill.workingDayId != current.workingDayId) {
+        throw const FormatException('BILL_CHANGED');
+      }
+      final data = id == current.id ? saved : jsonObjectFromString(bill.payload);
+      if (data['status'] != 'submitted' || !CartLine.billItemsSubmitted(data)) {
+        throw const FormatException('SPLIT_SUBMIT_REQUIRED');
+      }
+      if (!compatibleTableSplitBills(saved, data)) {
+        throw const FormatException('SPLIT_TAX_MISMATCH');
+      }
+      bills.add(bill);
+      snapshots.add(data);
+    }
+    final inputParts = layout['parts'];
+    if (inputParts is! List || inputParts.length < bills.length || inputParts.length > maxSplitBills) {
+      throw const FormatException('INVALID_SPLIT');
+    }
+    final quantities = [
+      for (final row in inputParts)
+        if (row is List && row.every((units) => units is int))
+          row.cast<int>()
+        else
+          throw const FormatException('INVALID_SPLIT'),
+    ];
+    final sources = snapshots.map(tableSplitSource).toList();
+    final seed = const Uuid().v4();
+    final priced = priceTableSplit(sources, quantities, seed);
+    if (priced.any((part) => (part?.lines.length ?? 0) > 60)) {
+      throw const FormatException('SPLIT_LINE_LIMIT');
+    }
+    final parts = <Json>[];
+    final claims = <String, dynamic>{};
+    String? activeBillId;
+    for (final (index, part) in priced.indexed) {
+      final bill = index < bills.length ? bills[index] : null;
+      if (part == null && bill == null) continue;
+      final id = bill?.id ?? const Uuid().v4();
+      if (part != null) activeBillId ??= id;
+      parts.add({
+        'id': id,
+        'total_minor': part?.totals.total ?? 0,
+        'items': [
+          for (final (column, units) in quantities[index].indexed)
+            if (units > 0) [column, units],
+        ],
+      });
+      if (part == null) {
+        await database.recordDiscardedBill(
+          commandId: '${commandId}_${index + 1}',
+          bill: bill!,
+          operatorName: actor.displayName,
+          time: time,
+          operating: activity,
+          payload: {
+            ...snapshots[index],
+            'status': 'void',
+            'reason': 'Merged in table split',
+          },
+        );
+        continue;
+      }
+      if (bill != null && tableSplitUnchanged(index, quantities[index], sources)) continue;
+      final metadata = bill == null
+          ? ({...saved}
+              ..remove('split_root_id')
+              ..remove('document_claim')
+              ..remove('document_number')
+              ..remove('split_index')
+              ..remove('split_manifest')
+              ..remove('split_original')
+              ..remove('voided_lines')
+              ..['additional_table_bill'] = true)
+          : snapshots[index];
+      if (bill == null) {
+        metadata.addAll(await issueDocumentNumber(database, context, 'sale', activity['business_date'] as String));
+        if (metadata['document_claim'] != null) claims[id] = metadata['document_claim'];
+      }
+      await database.holdBill(
+        id: id,
+        profileId: current.profileId,
+        tableId: current.tableId,
+        workingDayId: current.workingDayId,
+        revision: bill?.revision,
+        allowOccupiedTable: true,
+        payload: {
+          ...metadata,
+          'guest_cover': part.guests,
+          'bill_discount': billDiscountJson(part.discount),
+          'bill_discount_amount_minor': part.billDiscount,
+          'bill_totals': part.totals.amounts,
+          'total_minor': part.totals.total,
+          'quote_context': splitBillQuote(jsonObject(metadata['quote_context']), part.totals.rounding),
+          'lines': part.lines.map((line) => line.heldSnapshot).toList(),
+        },
+      );
+    }
+    final payload = {
+      'expected_context': activity,
+      if (claims.isNotEmpty) 'document_claims': claims,
+      'table_split': {
+        'seed': seed,
+        'sources': [
+          for (final (index, bill) in bills.indexed)
+            {
+              'id': bill.id,
+              'total_minor': sources[index].total,
+              'line_keys': sources[index].lines.map((line) => line.order['line_key']).toList(),
+            },
+        ],
+        'parts': parts,
+      },
+    };
+    return (payload: payload, activeBillId: activeBillId!);
+  }
+
+  Future<Json> _mergeBill(
+    String commandId,
+    String profileId,
+    RegisterActor actor,
+    Json snapshot,
+    Json context,
+    HeldBill? source,
+    Json input,
+    DateTime time,
+    RegisterOperating? operating,
+  ) async {
+    _requireTableChanges(context);
+    if (source == null) throw const FormatException('MERGE_SUBMIT_REQUIRED');
+    final targetId = input['merge_target_id'];
+    if (targetId is! String || !_validId(targetId)) {
+      throw invalidCommand;
+    }
+    if (targetId == source.id) throw const FormatException('MERGE_SAME_BILL');
+    final target = await database.heldBill(profileId, targetId);
+    if (target == null ||
+        target.revision != input['merge_target_revision'] ||
+        target.tableId == null ||
+        target.tableId != input['merge_table_id']) {
+      throw const FormatException('BILL_CHANGED');
+    }
+    final sourceData = jsonObjectFromString(source.payload);
+    final targetData = jsonObjectFromString(target.payload);
+    if (!CartLine.billItemsSubmitted(sourceData) ||
+        !CartLine.billItemsSubmitted(targetData)) {
+      throw const FormatException('MERGE_SUBMIT_REQUIRED');
+    }
+    if (sourceData['status'] == 'bill_requested' ||
+        targetData['status'] == 'bill_requested') {
+      requireUserAction(context, actor.role, 'allow_cancel_print_bill');
+    }
+    final activity = registerOperatingContext(context, time);
+    if (source.workingDayId != null &&
+        source.workingDayId != activity['working_day_id']) {
+      throw const FormatException('BILL_WORKING_DAY_CHANGED');
+    }
+    if (input['currency'] != targetData['currency']) {
+      throw const FormatException('CURRENCY_CHANGED');
+    }
+    final sourceRows = jsonRows(input['quote']);
+    if (sourceRows.isEmpty) throw const FormatException('EMPTY_CART');
+    final savedSourceLines = CartLine.billLines(sourceData);
+    final submittedKeys = savedSourceLines
+        .map((line) => line.order['line_key'])
+        .toSet();
+    if (sourceRows.any(
+      (row) =>
+          row['status'] != 'submitted' ||
+          !submittedKeys.contains(row['line_key']),
+    )) {
+      throw const FormatException('MERGE_SUBMIT_REQUIRED');
+    }
+    final targetLines = CartLine.billLines(targetData);
+    final keys = {
+      for (final line in targetLines) line.order['line_key'],
+      for (final row in jsonRows(targetData['voided_lines'])) row['line_key'],
+    };
+    final replacements = <String, String>{};
+    final incoming = [
+      for (final row in sourceRows)
+        if (row['line_key'] case final String key when keys.contains(key))
+          {
+            ...row,
+            'line_key': replacements.putIfAbsent(key, () => const Uuid().v4()),
+          }
+        else
+          row,
+    ];
+    final sourceLines = [
+      for (final line in savedSourceLines)
+        line.withQuantity(
+          line.quantity,
+          order: {
+            ...line.order,
+            if (replacements[line.order['line_key']] case final String key)
+              'line_key': key,
+          },
+        ),
+    ];
+    final sourceCover = input['guest_cover'];
+    if (sourceCover != null && (sourceCover is! int || sourceCover < 1)) {
+      throw invalidCommand;
+    }
+    final cover = (targetData['guest_cover'] as int? ?? 0) +
+        (sourceCover as int? ?? 0);
+    final notes = {
+      if (targetData['note'] case final String note when note.isNotEmpty) note,
+      if (input['note'] case final String note when note.isNotEmpty) note,
+    };
+    final quote = jsonObject(targetData['quote_context']);
+    final config = withCurrentTaxSettings(
+      jsonObject(jsonObject(quote['profile'])['config']),
+      jsonObject(jsonObject(context['profile'])['config']),
+    );
+    final savedSourceDiscount = readBillDiscount(sourceData['bill_discount']);
+    final sourceDiscount = input.containsKey('bill_discount')
+        ? readBillDiscount(input['bill_discount'])
+        : savedSourceDiscount;
+    if (sourceDiscount != savedSourceDiscount) {
+      requireUserAction(context, actor.role, 'allow_discount_on_bill');
+    }
+    var combinedDiscount = readBillDiscount(targetData['bill_discount']);
+    if (sourceDiscount != null) {
+      final sourceConfig = jsonObject(jsonObject(jsonObject(sourceData['quote_context'])['profile'])['config']);
+      final sourcePricing = sourceData['status'] == 'bill_requested'
+          ? sourceConfig
+          : withCurrentTaxSettings(sourceConfig, config);
+      final sourceAmount = CartLine.billTotals(
+        _pricedLines(snapshot, savedSourceLines, sourceRows), sourcePricing, sourceDiscount,
+      ).billDiscount;
+      if (sourceAmount > 0) {
+        // Keep each bill's applied discount when transferring the source.
+        final targetAmount = CartLine.billTotals(targetLines, config, combinedDiscount).billDiscount;
+        final combinedNote = {if (combinedDiscount != null) combinedDiscount.note, sourceDiscount.note}.join('\n');
+        if (sourceAmount + targetAmount > maxPosAmount) {
+          throw const FormatException('AMOUNT_LIMIT');
+        }
+        combinedDiscount = (
+          amount: sourceAmount + targetAmount,
+          bps: null,
+          note: combinedNote.length > 500 ? combinedNote.substring(0, 500).trimRight() : combinedNote,
+        );
+      }
+    }
+    await _saveBill(
+      RegisterAction.hold,
+      commandId,
+      target.id,
+      profileId,
+      actor,
+      snapshot,
+      context,
+      target,
+      {
+        'table_id': target.tableId,
+        'guest_cover': cover == 0 ? null : cover,
+        'customer_id': targetData['customer_id'],
+        if (targetData['posting_date'] != null)
+          'posting_date': targetData['posting_date'],
+        'note': notes.isEmpty ? null : notes.join('\n'),
+        if (input.containsKey('bill_discount') || combinedDiscount != null)
+          'bill_discount': billDiscountJson(combinedDiscount),
+        'quote': [...targetLines.map((line) => line.quote(config)), ...incoming],
+        'table_status': 'occupied',
+        'submit_order': true,
+        'expected_context': input['expected_context'],
+        'cart_line_edits_version': input['cart_line_edits_version'],
+      },
+      time,
+      operating,
+      merge: (
+        lines: sourceLines,
+        sourceId: source.id,
+        rounding: (config['split_rounding_minor'] as int? ?? 0) +
+            (jsonObject(jsonObject(jsonObject(sourceData['quote_context'])['profile'])['config'])['split_rounding_minor'] as int? ?? 0),
+        keys: {
+          for (final row in sourceRows)
+            if (row['line_key'] case final String key)
+              (replacements[key] ?? key): key,
+        },
+      ),
+    );
+    await database.recordDiscardedBill(
+      commandId: commandId,
+      bill: source,
+      operatorName: actor.displayName,
+      time: time,
+      operating: activity,
+      payload: {
+        ...sourceData,
+        'status': 'void',
+        'reason': 'Merge bill into ${target.id}',
+        'merged_into_bill_id': target.id,
+      },
+    );
+    final merged = (await database.heldBill(profileId, target.id))!;
+    return {'bill_id': target.id, 'merged_bill': merged.toJson()};
   }
 
   Future<void> _saveBill(
@@ -349,8 +949,9 @@ class RegisterAuthority {
     HeldBill? held,
     Json input,
     DateTime time,
-    RegisterOperating? store,
-  ) async {
+    RegisterOperating? store, {
+    ({List<CartLine> lines, String? sourceId, Map<String, String> keys, int rounding})? merge,
+  }) async {
     final activeConfig = jsonObject(jsonObject(context['profile'])['config']);
     final operating = registerOperatingContext(context, time);
     final workingDay = operating['working_day_id'] as String?;
@@ -369,9 +970,7 @@ class RegisterAuthority {
         'Open a cashier shift.',
       );
     }
-    if (_canonicalJson(operating) !=
-            _canonicalJson(input['expected_context']) ||
-        (held?.workingDayId != null && held!.workingDayId != workingDay)) {
+    if (_canonicalJson(operating) != _canonicalJson(input['expected_context'])) {
       throw const PosApiError(
         409,
         'SALE_CONTEXT_CHANGED',
@@ -379,6 +978,44 @@ class RegisterAuthority {
       );
     }
     final saved = held == null ? null : jsonObject(jsonDecode(held.payload));
+    final oldBillDiscount = readBillDiscount(saved?['bill_discount']);
+    final billDiscount = input.containsKey('bill_discount')
+        ? readBillDiscount(input['bill_discount'])
+        : oldBillDiscount;
+    final sendsBillDiscount = input.containsKey('bill_discount') || oldBillDiscount != null;
+    if (sendsBillDiscount && (context['capabilities'] as Map?)?['bill_discount'] != true) {
+      throw const FormatException('SERVER_UPGRADE_REQUIRED');
+    }
+    if (billDiscount != oldBillDiscount) {
+      requireUserAction(context, actor.role, 'allow_discount_on_bill');
+    }
+    final savedDay = held?.workingDayId;
+    if (savedDay != null && savedDay != workingDay) {
+      final savedOperating = saved?['operating_context'] as Map?;
+      // A new day record can replace one that was removed from the server.
+      // An explicit submit can recover a local table bill for the same date.
+      final canRecoverLocalBill =
+          action == RegisterAction.hold &&
+          input['submit_order'] == true &&
+          held?.tableId != null &&
+          workingDay != null &&
+          savedOperating?['working_day_id'] == savedDay &&
+          savedOperating?['business_date'] == operating['business_date'] &&
+          !jsonRows(snapshot['tables']).any(
+            (table) =>
+                table['open_sale_id'] == id ||
+                jsonRows(
+                  table['submitted_sales'],
+                ).any((sale) => sale['id'] == id),
+          );
+      if (!canRecoverLocalBill) {
+        throw const PosApiError(
+          409,
+          'BILL_WORKING_DAY_CHANGED',
+          'This bill belongs to a different working day.',
+        );
+      }
+    }
     final rawNote = input.containsKey('note') ? input['note'] : saved?['note'];
     if (rawNote != null && (rawNote is! String || rawNote.trim().length > 500)) {
       throw const FormatException('cart_note_too_long');
@@ -403,9 +1040,12 @@ class RegisterAuthority {
           }
         : jsonObject(saved['quote_context']);
     final quoteProfile = jsonObject(savedQuote['profile']);
-    final config = saved?['status'] == 'bill_requested'
+    final pricing = saved?['status'] == 'bill_requested' && merge == null
         ? jsonObject(quoteProfile['config'])
         : withCurrentTaxSettings(jsonObject(quoteProfile['config']), activeConfig);
+    final config = merge == null
+        ? pricing
+        : {...pricing, 'split_rounding_minor': merge.rounding};
     final quoteContext = {
       ...savedQuote,
       'profile': {...quoteProfile, 'config': config},
@@ -414,6 +1054,17 @@ class RegisterAuthority {
     final currency = business['currency'] as String;
     final rate = business['secondary_exchange_rate'].toString();
     final tableId = input['table_id'] as String?;
+    final moving = input['move_table'] == true;
+    final sameHeldTable = held != null && tableId == held.tableId;
+    final additionalTableBill = tableId != null &&
+        ((sameHeldTable && saved?['additional_table_bill'] == true) ||
+            ((held == null || moving) && input['additional_table_bill'] == true));
+    final startNewAtTable = input['start_new_at_table'] == true;
+    if ((additionalTableBill || startNewAtTable) &&
+        (context['capabilities'] as Map?)?['additional_table_bills'] != true) {
+      throw const FormatException('SERVER_UPGRADE_REQUIRED');
+    }
+    final allowOccupiedTable = sameHeldTable || additionalTableBill;
     final cover = input['guest_cover'];
     if ((postingOverride != null || (tableId == null && cover != null)) &&
         (context['capabilities'] as Map?)?['bill_information'] != true) {
@@ -436,6 +1087,7 @@ class RegisterAuthority {
       throw invalidCommand;
     }
     final submit = input['submit_order'] == true;
+    if (startNewAtTable && (!submit || tableId == null)) throw invalidCommand;
     if (submit &&
         (action != RegisterAction.hold || !const ['occupied', 'bill_requested'].contains(tableStatus))) {
       throw invalidCommand;
@@ -458,8 +1110,12 @@ class RegisterAuthority {
         'This table is unavailable.',
       );
     }
+    final matchesServerBill = sameHeldTable &&
+        (table?['open_sale_id'] == id ||
+            jsonRows(table?['submitted_sales']).any((sale) => sale['id'] == id));
     if (table?['status'] == 'occupied' &&
-        (held == null || table?['open_sale_id'] != held.id)) {
+        !additionalTableBill &&
+        !matchesServerBill) {
       throw const PosApiError(
         409,
         'TABLE_OCCUPIED',
@@ -479,8 +1135,10 @@ class RegisterAuthority {
     }
 
     final quoted = jsonRows(input['quote']);
-    final priorQuotes = saved == null ? <Json>[] : CartLine.billLines(saved).map((line) => line.quote(config)).toList();
-    final locked = saved?['status'] == 'bill_requested';
+    final previous = saved == null ? <CartLine>[] : CartLine.billLines(saved);
+    final pricingHistory = [...previous, ...?merge?.lines];
+    final priorQuotes = pricingHistory.map((line) => line.quote(config)).toList();
+    final locked = saved?['status'] == 'bill_requested' && merge == null;
     const lockedFields = [
       'line_key','product_id','portion_id','modifier_ids','quantity',
       'unit_price_minor','subtotal_minor','total_minor','tax_minor',
@@ -489,8 +1147,9 @@ class RegisterAuthority {
     ];
     Json project(Json line, List<String> fields) => {for (final field in fields) field: line[field]};
     if (locked && (
-        tableId != held?.tableId || cover != saved?['guest_cover'] ||
+        (!moving && tableId != held?.tableId) || cover != saved?['guest_cover'] ||
         customerId != saved?['customer_id'] || note != saved?['note'] ||
+        billDiscount != oldBillDiscount ||
         postingDate != (saved?['posting_date'] ?? operating['business_date']) ||
         _canonicalJson(quoted.map((line) => project(line, lockedFields)).toList()) !=
           _canonicalJson(priorQuotes.map((line) => project(line, lockedFields)).toList()))) {
@@ -531,15 +1190,15 @@ class RegisterAuthority {
         'Update the register and server to use these order line edits.',
       );
     }
-    final previous = saved == null ? <CartLine>[] : CartLine.billLines(saved);
     if (quoted.isEmpty &&
-        !(saved?['status'] == 'submitted' &&
+        !((saved?['status'] == 'submitted' ||
+                (moving && locked)) &&
             (previous.any((line) => line.submitted) ||
                 jsonRows(saved?['voided_lines']).isNotEmpty))) {
       throw const FormatException('EMPTY_CART');
     }
     final lines = [
-      for (final line in _pricedLines(snapshot, previous, quoted))
+      for (final line in _pricedLines(snapshot, pricingHistory, quoted))
         line.withQuantity(
           line.quantity,
           order: {
@@ -628,17 +1287,15 @@ class RegisterAuthority {
           },
     ];
     final prices = lines.map((line) => line.quote(config)).toList();
-    final total = prices.fold<int>(
-      0,
-      (sum, row) => sum + (row['total_minor'] as int),
-    );
+    final summary = CartLine.billTotals(lines, config, billDiscount);
+    final total = summary.totals.total;
     const amountFields = [
       'unit_price_minor',
       'subtotal_minor',
       'tax_minor',
       'total_minor',
     ];
-    if (input['currency'] != currency ||
+    if (merge == null && (input['currency'] != currency ||
         input['exchange_rate'] != rate ||
         input['total_minor'] != total ||
         prices.indexed.any(
@@ -646,7 +1303,7 @@ class RegisterAuthority {
               amountFields.any((key) => pair.$2[key] != quoted[pair.$1][key]) ||
               (pair.$2['discount_minor'] ?? 0) !=
                   (quoted[pair.$1]['discount_minor'] ?? 0),
-        )) {
+        ))) {
       throw const PosApiError(
         409,
         'PRICE_CHANGED',
@@ -662,12 +1319,33 @@ class RegisterAuthority {
         ? (saved?['table_code'] ?? table?['code'])
         : table?['code'];
     final customerName = customer?['name'] ?? saved?['customer_name'];
+    final tableChanges = {
+      if (additionalTableBill) 'additional_table_bill': true,
+      if (moving) 'move_table': true,
+      if (merge != null) 'merge_bill': true,
+      if ((context['capabilities'] as Map?)?['split_bill'] == true)
+        'split_root_id': saved?['split_root_id'],
+      if (merge?.sourceId case final String source) ...{
+        'merge_source_id': source,
+        if (merge!.keys.isNotEmpty) 'merge_line_keys': merge.keys,
+      },
+    };
+    final needsNumber = (submit || action == RegisterAction.checkout) &&
+        !const ['submitted', 'bill_requested'].contains(saved?['status']);
+    final document = saved?['document_number'] != null
+        ? <String, dynamic>{'document_number': saved!['document_number'], 'document_claim': ?saved['document_claim']}
+        : needsNumber
+            ? await issueDocumentNumber(database, context, 'sale', operating['business_date'] as String)
+            : <String, dynamic>{};
     final draft = {
+      ...document,
       if (postingOverride != null) 'posting_date': postingDate,
       'table_id': tableId,
+      ...tableChanges,
       'guest_cover': cover,
       'customer_id': customerId,
       if (input.containsKey('note') || note != null) 'note': note,
+      if (sendsBillDiscount) 'bill_discount': billDiscountJson(billDiscount),
       'lines': lines.map((line) => line.request).toList(),
       'expected_total_minor': total,
       if (deletions.isNotEmpty) 'voided_lines': deletions,
@@ -676,13 +1354,18 @@ class RegisterAuthority {
     };
     final types = jsonRows(quoteContext['payment_types']);
     final quotedProfile = jsonObject(quoteContext['profile']);
+    final cancelPrintReason = saved?['cancel_print_reason'] as String?;
     final receipt = {
+      'document_number': ?document['document_number'],
       'business_name': business['name'],
       'profile_name': quotedProfile['name'],
       'branch_name': quotedProfile['branch_name'],
       'business_date': postingDate,
       'operator_name': actor.displayName,
       'customer_name': customerName,
+      if (summary.totals.rounding != 0)
+        'split_rounding_minor': summary.totals.rounding,
+      'cancel_print_reason': ?cancelPrintReason,
       'table_label': tableLabel,
       'guest_cover': cover,
       'template': config['receipt_template'],
@@ -691,12 +1374,21 @@ class RegisterAuthority {
         for (final type in types) type['id'] as String: type['name'],
       },
     };
+    Json productDetails(CartLine line) => {
+      'product_name': line.product['name'],
+      'portion_name': [
+        for (final key in ['label', 'label_km', 'label_en', 'label_zh'])
+          line.portion?[key],
+      ].whereType<String>().where((label) => label.trim().isNotEmpty).firstOrNull,
+      'modifiers': line.modifiers,
+    };
     Json storeSale() {
       final catalog = jsonObject(snapshot['catalog']);
       final legacyTax = legacyTaxSettings(config);
       final taxRule = defaultTaxRule(config);
       return {
         if (postingOverride != null) 'posting_date': postingDate,
+        ...document,
         'expected_context': operating,
         'currency': currency,
         'exchange_rate': rate,
@@ -705,27 +1397,24 @@ class RegisterAuthority {
         'tax_rule': ?taxRule,
         'table_mode': tableMode,
         'table_id': tableId,
+        ...tableChanges,
         'guest_cover': cover,
         'table_label': tableLabel,
         'table_code': tableCode,
         'customer_id': customerId,
         'customer_name': customerName,
         if (input.containsKey('note') || note != null) 'note': note,
+        if (sendsBillDiscount) 'bill_discount': billDiscountJson(billDiscount),
         'total_minor': total,
         'lines': [
           for (final (index, line) in lines.indexed)
             {
               ...prices[index],
               'product_code': line.product['code'],
-              'product_name': line.product['name'],
-              'portion_name':
-                  line.portion?['label'] ??
-                  line.portion?['label_km'] ??
-                  line.portion?['label_en'],
+              ...productDetails(line),
               'price_list_id':
                   (line.portion ?? line.product)['price_list_id'] ??
                   catalog['price_list_id'],
-              'modifiers': line.modifiers,
             },
         ],
         'payment_types': types,
@@ -736,27 +1425,52 @@ class RegisterAuthority {
     }
 
     if (action == RegisterAction.hold) {
+      final rule = input.containsKey('price_list_rule_id')
+          ? input['price_list_rule_id']
+          : saved?['price_list_rule_id'];
+      if (rule != null && (rule is! String || !_validId(rule))) {
+        throw invalidCommand;
+      }
       await database.holdBill(
         id: id,
         profileId: profileId,
         tableId: tableId,
         workingDayId: workingDay,
         revision: held?.revision,
+        allowOccupiedTable: allowOccupiedTable,
         payload: {
+          ...document,
           'operating_context': operating,
+          if (additionalTableBill) 'additional_table_bill': true,
           'operator_name': actor.displayName,
           'customer_id': customerId,
           'customer_name': customerName,
           'note': ?note,
+          if (billDiscount != null) ...{
+            'bill_discount': billDiscountJson(billDiscount),
+            'bill_discount_amount_minor': summary.billDiscount,
+            'bill_totals': summary.totals.amounts,
+          },
+          'cancel_print_reason': ?cancelPrintReason,
           'table_code': tableCode,
           'table_label': tableLabel,
           'guest_cover': cover,
           if (postingOverride != null) 'posting_date': postingDate,
           'table_status': tableStatus,
           if (submitted) 'status': requested ? 'bill_requested' : 'submitted',
+          'created_at': heldBillOpenedAt(saved ?? {}, held?.updatedAt ?? time)
+              .toUtc()
+              .toIso8601String(),
           'total_minor': total,
           'currency': currency,
           'quote_context': quoteContext,
+          'price_list_rule_id': ?rule,
+          if (saved?['split_root_id'] != null) ...{
+            'split_root_id': saved!['split_root_id'],
+            'split_index': ?saved['split_index'],
+            'split_manifest': ?saved['split_manifest'],
+            'split_original': ?saved['split_original'],
+          },
           'lines': lines.map((line) => line.heldSnapshot).toList(),
           'voided_lines': voidedLines,
         },
@@ -778,16 +1492,19 @@ class RegisterAuthority {
     }
 
     final payments = jsonRows(input['payments']).map(_payment).toList();
-    if (payments.length > 60 ||
-        paymentTotal(
-              entries: payments,
-              paymentTypes: types,
-              primary: currency,
-              rate: rate,
-            ) !=
-            total) {
-      throw const FormatException('PAYMENT_TOTAL_MISMATCH');
+    final tip = input['tip_minor'] ?? 0;
+    if (tip is! int) throw const FormatException('INVALID_TIP');
+    if (tip != 0 && (context['capabilities'] as Map?)?['sale_tips'] != true) {
+      throw const FormatException('SERVER_UPGRADE_REQUIRED');
     }
+    validateCheckoutPayments(
+      entries: payments,
+      paymentTypes: types,
+      primary: currency,
+      rate: rate,
+      billTotal: total,
+      tip: tip,
+    );
     await database.queueSale(
       id: id,
       profileId: profileId,
@@ -795,17 +1512,33 @@ class RegisterAuthority {
       total: total,
       currency: currency,
       heldRevision: held?.revision,
+      allowOccupiedTable: allowOccupiedTable,
       createdAt: time,
       request: {
+        ...document,
         'draft': draft,
         'note': ?note,
         'register_command_id': commandId,
         if (submitted) 'submitted_order': true,
         if (locked) 'bill_requested': true,
-        'quote': prices,
+        'quote': [
+          for (final (index, line) in lines.indexed)
+            {
+              ...prices[index],
+              ...productDetails(line),
+              'category_id': line.product['category_id'],
+              'category_name': line.product['category_name'],
+            },
+        ],
+        if (billDiscount != null) ...{
+          'bill_discount': billDiscountJson(billDiscount),
+          'bill_discount_amount_minor': summary.billDiscount,
+          'bill_totals': summary.totals.amounts,
+        },
         'voided_lines': voidedLines,
         'exchange_rate': rate,
         'payments': payments,
+        if (tip != 0) 'tip_minor': tip,
         'receipt': receipt,
       },
     );
@@ -813,6 +1546,7 @@ class RegisterAuthority {
       await store.checkout(commandId, id, {
         ...storeSale(),
         'payments': payments,
+        if (tip != 0) 'tip_minor': tip,
       });
     }
   }
@@ -823,8 +1557,9 @@ class RegisterAuthority {
     List<Json> quoted,
   ) {
     if (quoted.length > 60) throw const FormatException('CART_LIMIT');
-    final catalog = {
-      for (final row in jsonRows(jsonObject(snapshot['catalog'])['products']))
+    final catalog = jsonObject(snapshot['catalog']);
+    final products = {
+      for (final row in jsonRows(catalog['products']))
         row['id']: row,
     };
     final usedKeys = <String>{};
@@ -850,8 +1585,29 @@ class RegisterAuthority {
       if (existing != null && existing.matchesSelection(row, selected)) {
         return existing.withQuantity(row['quantity'] as num).withLineEdits(row);
       }
-      final product = catalog[row['product_id']];
-      if (product == null) throw CartLine.unavailable;
+      final raw = products[row['product_id']];
+      if (raw == null) throw CartLine.unavailable;
+      final ruleId = row['price_list_id'];
+      var product = raw;
+      if (ruleId != null) {
+        if (ruleId is! String || (ruleId.isNotEmpty && !_validId(ruleId))) {
+          throw invalidCommand;
+        }
+        if (hasCatalogPriceList(catalog, ruleId) ||
+            (ruleId.isEmpty && catalog['normal_price_list_id'] == '')) {
+          product = catalogProductAtPriceList(catalog, raw, ruleId);
+        } else {
+          final portionId = row['portion_id'];
+          final priced = portionId == null
+              ? raw
+              : jsonRows(raw['portions'])
+                    .where((portion) => portion['id'] == portionId)
+                    .firstOrNull;
+          if (priced?['price_list_id'] != ruleId) {
+            throw const FormatException('PRICE_LIST_UNAVAILABLE');
+          }
+        }
+      }
       final line = CartLine.fromCatalog(product, row, selected);
       return line.withQuantity(line.quantity, order: existing?.order);
     }).toList();

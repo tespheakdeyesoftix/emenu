@@ -10,6 +10,7 @@ import 'pricing.dart';
 import 'register_history_scope.dart';
 
 part 'register_database.g.dart';
+part 'shift_sync_queue.dart';
 
 class RegisterUiPreferences extends Table {
   IntColumn get id => integer().withDefault(const Constant(1))();
@@ -90,11 +91,6 @@ class HeldBills extends Table {
 
   @override
   Set<Column> get primaryKey => {id};
-
-  @override
-  List<Set<Column>> get uniqueKeys => [
-    {profileId, tableId},
-  ];
 }
 
 class DiscardedBills extends Table {
@@ -284,7 +280,48 @@ class RegisterDatabase extends _$RegisterDatabase {
       RegisterDatabase(NativeDatabase.createInBackground(file));
 
   @override
-  int get schemaVersion => 21;
+  int get schemaVersion => 24;
+
+  Future<void> _createDocumentRanges() => customStatement('''
+    CREATE TABLE IF NOT EXISTS document_ranges (
+      id TEXT PRIMARY KEY, branch_id TEXT NOT NULL, profile_id TEXT NOT NULL, kind TEXT NOT NULL,
+      revision INTEGER NOT NULL, period TEXT NOT NULL, prefix TEXT, digits INTEGER,
+      next_value INTEGER, last_value INTEGER
+    )
+  ''');
+
+  Future<void> _createProductFavorites() => customStatement('''
+    CREATE TABLE IF NOT EXISTS product_favorites (
+      business_id TEXT NOT NULL,
+      product_id TEXT NOT NULL,
+      PRIMARY KEY (business_id, product_id)
+    )
+  ''');
+
+  Future<Set<String>> readProductFavorites(String businessId) async {
+    final rows = await customSelect(
+      'SELECT product_id FROM product_favorites WHERE business_id = ?',
+      variables: [Variable.withString(businessId)],
+    ).get();
+    return {for (final row in rows) row.read<String>('product_id')};
+  }
+
+  Future<bool> toggleProductFavorite(String businessId, String productId) =>
+      transaction(() async {
+        final removed = await customUpdate(
+          'DELETE FROM product_favorites WHERE business_id = ? AND product_id = ?',
+          variables: [
+            Variable.withString(businessId),
+            Variable.withString(productId),
+          ],
+        );
+        if (removed != 0) return false;
+        await customStatement(
+          'INSERT INTO product_favorites(business_id, product_id) VALUES (?, ?)',
+          [businessId, productId],
+        );
+        return true;
+      });
 
   Future<void> _createSavedNotes() => customStatement('''
     CREATE TABLE IF NOT EXISTS saved_notes (
@@ -304,6 +341,11 @@ class RegisterDatabase extends _$RegisterDatabase {
     [noteKey, note],
   );
 
+  Future<void> forgetNote(String noteKey, String note) => customStatement(
+    'DELETE FROM saved_notes WHERE note_key=? AND note=?',
+    [noteKey, note],
+  );
+
   Future<void> _createDiscountReasons() => customStatement(
     'CREATE TABLE IF NOT EXISTS cart_discount_reasons (reason TEXT PRIMARY KEY COLLATE NOCASE)',
   );
@@ -314,6 +356,11 @@ class RegisterDatabase extends _$RegisterDatabase {
 
   Future<void> rememberDiscountReason(String reason) => customStatement(
     'INSERT OR IGNORE INTO cart_discount_reasons(reason) VALUES(?)',
+    [reason],
+  );
+
+  Future<void> forgetDiscountReason(String reason) => customStatement(
+    'DELETE FROM cart_discount_reasons WHERE reason=?',
     [reason],
   );
 
@@ -330,6 +377,11 @@ class RegisterDatabase extends _$RegisterDatabase {
     [reason],
   );
 
+  Future<void> forgetFreeItemReason(String reason) => customStatement(
+    'DELETE FROM cart_free_reasons WHERE reason=?',
+    [reason],
+  );
+
   Future<void> _createPriceReasons() => customStatement(
     'CREATE TABLE IF NOT EXISTS cart_price_reasons (reason TEXT PRIMARY KEY COLLATE NOCASE)',
   );
@@ -340,6 +392,11 @@ class RegisterDatabase extends _$RegisterDatabase {
 
   Future<void> rememberPriceReason(String reason) => customStatement(
     'INSERT OR IGNORE INTO cart_price_reasons(reason) VALUES(?)',
+    [reason],
+  );
+
+  Future<void> forgetPriceReason(String reason) => customStatement(
+    'DELETE FROM cart_price_reasons WHERE reason=?',
     [reason],
   );
 
@@ -390,8 +447,12 @@ class RegisterDatabase extends _$RegisterDatabase {
       await _createFreeItemReasons();
       await _createDiscountReasons();
       await _createSavedNotes();
+      await _createProductFavorites();
+      await _createDocumentRanges();
     },
     onUpgrade: (migrator, from, to) async {
+      if (from < 24) await _createDocumentRanges();
+      if (from < 23) await _createProductFavorites();
       if (from < 21) await _createSavedNotes();
       if (from < 20) await _createDiscountReasons();
       if (from < 19) await _createFreeItemReasons();
@@ -458,6 +519,9 @@ class RegisterDatabase extends _$RegisterDatabase {
           storeOperatingEvents,
           storeOperatingEvents.recoveryReason,
         );
+      }
+      if (from >= 2 && from < 22) {
+        await migrator.alterTable(TableMigration(heldBills));
       }
     },
     beforeOpen: (_) async {
@@ -566,8 +630,11 @@ class RegisterDatabase extends _$RegisterDatabase {
     }
     final tables = jsonRows(snapshot['tables']);
     final ids = [
-      for (final table in tables)
+      for (final table in tables) ...[
+        if (table['open_sale_id'] case final String id) id,
+        for (final sale in jsonRows(table['pending_sales'])) sale['id'],
         for (final sale in jsonRows(table['submitted_sales'])) sale['id'],
+      ],
     ];
     if (ids.isEmpty) return snapshot;
     // A local checkout or void can finish before the cloud table snapshot refreshes.
@@ -585,17 +652,29 @@ class RegisterDatabase extends _$RegisterDatabase {
     ).get();
     if (closed.isEmpty) return snapshot;
     final excluded = closed.map((r) => r.read<String>('id')).toSet();
+    Json withoutClosedBills(Json table) {
+      final pending = jsonRows(table['pending_sales'])
+          .where((sale) => !excluded.contains(sale['id']))
+          .toList();
+      final submitted = jsonRows(table['submitted_sales'])
+          .where((sale) => !excluded.contains(sale['id']))
+          .toList();
+      final nextBill = pending.firstOrNull ?? submitted.firstOrNull;
+      final openId = excluded.contains(table['open_sale_id'])
+          ? (nextBill?['id'])
+          : table['open_sale_id'];
+      return {
+        ...table,
+        if (table.containsKey('pending_sales')) 'pending_sales': pending,
+        'submitted_sales': submitted,
+        'open_sale_id': openId,
+        if (openId == null && table['status'] == 'occupied')
+          'status': 'available',
+      };
+    }
     return {
       ...snapshot,
-      'tables': [
-        for (final table in tables)
-          {
-            ...table,
-            'submitted_sales': jsonRows(table['submitted_sales'])
-                .where((sale) => !excluded.contains(sale['id']))
-                .toList(),
-          },
-      ],
+      'tables': tables.map(withoutClosedBills).toList(),
     };
   }
 
@@ -664,6 +743,7 @@ class RegisterDatabase extends _$RegisterDatabase {
                 ...table,
                 'status': 'available',
                 'open_sale_id': null,
+                'pending_sales': <Json>[],
                 'submitted_sales': <Json>[],
               }
             else
@@ -1029,11 +1109,14 @@ class RegisterDatabase extends _$RegisterDatabase {
     required int total,
     required String currency,
     required Json request,
+    bool allowOccupiedTable = false,
     int? heldRevision,
     DateTime? createdAt,
   }) => transaction(() async {
     final tableId = jsonObject(request['draft'])['table_id'] as String?;
-    await _assertTableAvailable(profileId, tableId, exceptBill: id);
+    if (!allowOccupiedTable) {
+      await _assertTableAvailable(profileId, tableId, exceptBill: id);
+    }
     if (heldRevision != null) {
       await _removeHeldBill(id, profileId, heldRevision);
     }
@@ -1098,6 +1181,12 @@ class RegisterDatabase extends _$RegisterDatabase {
           ))
           .getSingleOrNull();
 
+  Future<List<String>> pendingShiftBillIds(String profileId) async {
+    final rows = await customSelect('SELECT id FROM held_bills WHERE profile_id=?',
+        variables: [Variable(profileId)]).get();
+    return rows.map((row) => row.read<String>('id')).toList();
+  }
+
   Stream<List<HeldBill>> watchHeldBills({String? profileId}) {
     final query = select(heldBills)
       ..orderBy([(row) => OrderingTerm.desc(row.updatedAt)]);
@@ -1112,6 +1201,30 @@ class RegisterDatabase extends _$RegisterDatabase {
             (row) => row.profileId.equals(profileId) & row.id.equals(id),
           ))
           .getSingleOrNull();
+
+  Future<int> nextHeldSplitIndex(String profileId, String rootId) async {
+    final row = await customSelect(
+      r"SELECT COALESCE(MAX(json_extract(payload,'$.split_index')), 0) + 1 AS next_index "
+      r"FROM held_bills WHERE profile_id=? AND json_extract(payload,'$.split_root_id')=?",
+      variables: [Variable.withString(profileId), Variable.withString(rootId)],
+      readsFrom: {heldBills},
+    ).getSingle();
+    return row.read<int>('next_index');
+  }
+
+  Future<void> updateHeldSplitManifest(HeldBill root, List<Json> manifest) async {
+    // The original bill's contents and revision are unchanged by splitting a sibling.
+    final changed = await (update(heldBills)..where(
+      (row) => row.profileId.equals(root.profileId) &
+          row.id.equals(root.id) & row.revision.equals(root.revision),
+    )).write(HeldBillsCompanion(payload: Value(jsonEncode({
+      ...jsonObject(jsonDecode(root.payload)),
+      'split_manifest': manifest,
+    }))));
+    if (changed != 1) {
+      throw const PosApiError(409, 'BILL_CHANGED', 'Reload the held bill.');
+    }
+  }
 
   Future<RegisterCartDraft?> cartDraft(String operatorId, String profileId) =>
       (select(registerCartDrafts)..where(
@@ -1134,6 +1247,43 @@ class RegisterDatabase extends _$RegisterDatabase {
       payload: payload,
     ),
   );
+
+  Future<RegisterCartDraft> cartDraftForHandoff(
+    String fromOperatorId,
+    String toOperatorId,
+    String profileId,
+  ) async {
+    final current = await cartDraft(fromOperatorId, profileId);
+    if (current == null) throw const FormatException('CART_SAVE_FAILED');
+    if (await tillCommand(toOperatorId) != null) {
+      throw const FormatException('STORE_COMMAND_PENDING');
+    }
+    final other = await cartDraft(toOperatorId, profileId);
+    if (other != null &&
+        (other.billId != current.billId || other.payload != current.payload)) {
+      throw const FormatException('SWITCH_USER_DRAFT_CONFLICT');
+    }
+    return current;
+  }
+
+  Future<void> handOffCartDraft(
+    String fromOperatorId,
+    String toOperatorId,
+    String profileId,
+  ) => transaction(() async {
+    final current = await cartDraftForHandoff(
+      fromOperatorId,
+      toOperatorId,
+      profileId,
+    );
+    await saveCartDraft(
+      operatorId: toOperatorId,
+      profileId: profileId,
+      billId: current.billId,
+      payload: current.payload,
+    );
+    await removeCartDraft(fromOperatorId, profileId);
+  });
 
   Future<void> removeCartDraft(
     String operatorId,
@@ -1247,6 +1397,9 @@ class RegisterDatabase extends _$RegisterDatabase {
     TillCommand command, {
     required bool consumeCart,
     String? billId,
+    String? nextTableId,
+    ({String id, int revision})? reopenedBill,
+    HeldBill? mergedBill,
   }) => transaction(() async {
     final removed = await (delete(
       tillCommands,
@@ -1254,13 +1407,67 @@ class RegisterDatabase extends _$RegisterDatabase {
     if (removed == 0 || !consumeCart) return;
     final setup = await installation();
     if (setup != null) {
-      await removeCartDraft(
+      await finishCartCommand(
         command.operatorId,
         setup.profileId,
         billId: billId,
+        nextTableId: nextTableId,
+        reopenedBill: reopenedBill,
+        mergedBill: mergedBill,
       );
     }
   });
+
+  Future<void> finishCartCommand(
+    String operatorId,
+    String profileId, {
+    String? billId,
+    String? nextTableId,
+    ({String id, int revision})? reopenedBill,
+    HeldBill? mergedBill,
+  }) async {
+    if (reopenedBill != null) {
+      await customUpdate(
+        r'''
+        UPDATE register_cart_drafts
+        SET payload=json_set(payload, '$.bill_revision', ?)
+        WHERE operator_id=? AND profile_id=? AND bill_id=?
+          AND json_extract(payload, '$.bill_revision')=?
+        ''',
+        variables: [
+          Variable.withInt(reopenedBill.revision),
+          Variable.withString(operatorId),
+          Variable.withString(profileId),
+          Variable.withString(reopenedBill.id),
+          Variable.withInt(reopenedBill.revision - 1),
+        ],
+        updates: {registerCartDrafts},
+      );
+    } else if (mergedBill != null) {
+      await saveCartDraft(
+        operatorId: operatorId,
+        profileId: profileId,
+        billId: mergedBill.id,
+        payload: jsonEncode({
+          ...jsonObjectFromString(mergedBill.payload),
+          'bill_revision': mergedBill.revision,
+          'table_id': mergedBill.tableId,
+        }),
+      );
+    } else if (nextTableId == null) {
+      await removeCartDraft(operatorId, profileId, billId: billId);
+    } else {
+      await saveCartDraft(
+        operatorId: operatorId,
+        profileId: profileId,
+        billId: null,
+        payload: jsonEncode({
+          'table_id': nextTableId,
+          'additional_table_bill': true,
+        }),
+      );
+    }
+  }
 
   Future<void> recordReceiptPrint(
     String saleId,
@@ -1304,8 +1511,11 @@ class RegisterDatabase extends _$RegisterDatabase {
     String? tableId,
     String? workingDayId,
     int? revision,
+    bool allowOccupiedTable = false,
   }) => transaction(() async {
-    await _assertTableAvailable(profileId, tableId, exceptBill: id);
+    if (!allowOccupiedTable) {
+      await _assertTableAvailable(profileId, tableId, exceptBill: id);
+    }
     final now = DateTime.now().toUtc();
     if (revision == null) {
       await into(heldBills).insert(
@@ -1348,12 +1558,14 @@ class RegisterDatabase extends _$RegisterDatabase {
   }) async {
     if (tableId == null) return;
     final other =
-        await (select(heldBills)..where(
+        await (select(heldBills)
+              ..where(
               (row) =>
                   row.profileId.equals(profileId) &
                   row.tableId.equals(tableId) &
                   row.id.equals(exceptBill).not(),
-            ))
+              )
+              ..limit(1))
             .getSingleOrNull();
     if (other != null) {
       throw const PosApiError(
@@ -1373,6 +1585,7 @@ class RegisterDatabase extends _$RegisterDatabase {
     required String operatorName,
     required DateTime time,
     required Json operating,
+    Json? payload,
   }) => transaction(() async {
     await _removeHeldBill(bill.id, bill.profileId, bill.revision);
     await into(discardedBills).insert(
@@ -1384,7 +1597,7 @@ class RegisterDatabase extends _$RegisterDatabase {
         workingDayId: Value(operating['working_day_id'] as String?),
         businessDate: operating['business_date'] as String,
         operatorName: operatorName,
-        payload: bill.payload,
+        payload: payload == null ? bill.payload : jsonEncode(payload),
         discardedAt: time.toUtc(),
       ),
     );
@@ -1493,28 +1706,8 @@ class RegisterDatabase extends _$RegisterDatabase {
     String contextKey,
     String id,
   ) async {
-    final row = await customSelect(
-      '''SELECT EXISTS(
-        SELECT 1 FROM local_sales sale
-        JOIN sale_outbox job ON job.sale_id = sale.id
-        WHERE sale.profile_id = ? AND job.status != 'synced'
-          AND json_extract(sale.request, ?) = ?
-      ) OR EXISTS(
-        SELECT 1 FROM submitted_order_jobs
-        WHERE profile_id = ?
-          AND json_extract(payload, ?) = ?
-      ) AS has_unsynced''',
-      variables: [
-        Variable(profile),
-        Variable('\$.draft.expected_context.$contextKey'),
-        Variable(id),
-        Variable(profile),
-        Variable('\$.expected_context.$contextKey'),
-        Variable(id),
-      ],
-      readsFrom: {localSales, saleOutbox, submittedOrderJobs},
-    ).getSingle();
-    return row.read<int>('has_unsynced') == 1;
+    final jobs = await pendingBillJobs(profile).get();
+    return jobs.any((job) => job[contextKey] == id);
   }
 
   Future<bool> hasHeldBillsOnDay(String dayId, {String? profileId}) async {
@@ -1643,7 +1836,7 @@ class RegisterDatabase extends _$RegisterDatabase {
               ..where(
                 (row) =>
                     row.profileId.equals(scope.profileId) &
-                    row.kind.isIn(['submit_sale', 'cancel_sale']) &
+                    row.kind.isIn(['submit_sale', 'cancel_sale', 'split_bill']) &
                     row.status.equals('synced').not(),
               )
               ..orderBy([(row) => OrderingTerm.asc(row.sequence)]))
@@ -1774,6 +1967,22 @@ class RegisterDatabase extends _$RegisterDatabase {
           ),
         );
   });
+}
+
+DateTime heldBillOpenedAt(Json sale, DateTime savedAt) {
+  final createdAt = DateTime.tryParse(sale['created_at']?.toString() ?? '');
+  if (createdAt != null) return createdAt;
+
+  var openedAt = savedAt;
+  for (final field in ['lines', 'voided_lines']) {
+    for (final line in jsonRows(sale[field])) {
+      final orderedAt = DateTime.tryParse(line['ordered_at']?.toString() ?? '');
+      if (orderedAt != null && orderedAt.isBefore(openedAt)) {
+        openedAt = orderedAt;
+      }
+    }
+  }
+  return openedAt;
 }
 
 class RegisterHistory {

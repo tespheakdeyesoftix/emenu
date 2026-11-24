@@ -1,3 +1,4 @@
+import { issueDocuments } from "./posDocumentNumbers";
 import { requirePosPermission, requireLinePermissions } from "./posPermissions";
 import type { PosTaxRule } from "../../../shared/posProfile";
 import type { Env } from "./index";
@@ -40,7 +41,7 @@ import {
   updateShiftActivity,
 } from "./posApiShifts";
 
-const amountColumns = [
+export const amountColumns = [
   "subtotal_minor", "discount_minor", "tax_1_amount", "tax_2_amount",
   "tax_3_amount", "tax_minor", "total_minor",
 ] as const;
@@ -48,9 +49,10 @@ const amountFields = amountColumns.join(" ");
 const amountInserts = amountColumns.map(() => "?").join(",");
 const amountReversal = amountColumns.map((column) => "-" + column).join(",");
 const calculatedAmounts = "total_tax_amount total_amount";
-const salesColumns = `id branch_id profile_id working_day_id shift_id reverses_sale_id status revision business_date
-  currency secondary_exchange_rate tax_mode tax_rate_bps ${amountFields} ${calculatedAmounts} table_id table_code
-  table_label guest_cover customer_id customer_name note reason created_at created_by updated_at updated_by settled_at settled_by`;
+const salesColumns = `id document_number branch_id profile_id working_day_id shift_id reverses_sale_id status revision business_date
+  currency secondary_exchange_rate tax_mode tax_rate_bps ${amountFields} ${calculatedAmounts} tip_minor table_id table_code
+  table_label guest_cover customer_id customer_name note reason created_at created_by updated_at updated_by settled_at settled_by
+  split_root_id split_rounding_minor`;
 const lineColumns = `id line_number product_id product_code product_name portion_id portion_name
   price_list_id quantity unit_price_minor ${amountFields} note price_change_reason free_reason discount_bps discount_note`;
 const savedLineColumns = `${lineColumns} base_price_override_minor is_free`;
@@ -59,6 +61,8 @@ const paymentColumns = `id line_number payment_type_id payment_type_name payment
 const reversalId = "(SELECT r.id FROM sales r WHERE r.reverses_sale_id=s.id)";
 const orderColumns = "line_key order_session ordered_at ordered_by ordered_by_name";
 const lineJson = jsonRow("l", `${lineColumns} ${calculatedAmounts} status ${orderColumns} void_reason`, {
+  category_id: "l.category_id",
+  category_name: "l.category_name",
   modifiers: "json(l.modifiers_json)",
   base_price_override_minor: "l.base_price_override_minor",
   is_free: "json(CASE WHEN l.is_free=1 THEN 'true' ELSE 'false' END)",
@@ -66,6 +70,10 @@ const lineJson = jsonRow("l", `${lineColumns} ${calculatedAmounts} status ${orde
 const paymentJson = jsonRow("p", paymentColumns);
 const saleJson = jsonRow("s", salesColumns, {
   tax_rule: "json(s.tax_rule_json)",
+  bill_discount: "json(s.bill_discount_json)",
+  bill_discount_amount_minor: `CASE WHEN s.bill_discount_json IS NOT NULL THEN
+    s.discount_minor - COALESCE((SELECT SUM(l.discount_minor) FROM sale_products l
+      WHERE l.sale_id=s.id AND l.status<>'void'), 0) END`,
   reversed_by_sale_id: reversalId,
   receipt: "json(s.receipt_json)",
   lines: `json((SELECT json_group_array(${lineJson} ORDER BY l.line_number) FROM sale_products l WHERE l.sale_id=s.id AND l.status<>'void'))`,
@@ -78,7 +86,7 @@ const resultOf = (id: string) => ({
 });
 
 const saleStatuses = ["open", "submitted", "bill_requested", "paid", "cancelled"] as const;
-type Sale = {
+export type Sale = {
   id: string;
   status: typeof saleStatuses[number];
   revision: number;
@@ -89,16 +97,21 @@ type Sale = {
   tax_mode: string;
   tax_rate_bps: number;
   tax_rule_json: string | null;
+  bill_discount_json: string | null;
   total_minor: number;
+  tip_minor: number;
   table_id: string | null;
   table_code: string | null;
   table_label: string | null;
+  additional_table_bill: number;
   guest_cover: number | null;
   customer_id: string;
   customer_name: string;
   note: string | null;
   business_date: string;
   receipt_json: string;
+  split_root_id: string | null;
+  split_rounding_minor: number;
 };
 
 function sumAmounts(lines: ReturnType<typeof saleLineTotals>[]) {
@@ -107,7 +120,53 @@ function sumAmounts(lines: ReturnType<typeof saleLineTotals>[]) {
   ) as ReturnType<typeof saleLineTotals>;
 }
 
-function findSale(context: PosContext, id: string) {
+export type BillDiscount = ({ amount_minor: number } | { percent_bps: number }) & { note: string };
+
+function saleDiscount(context: PosContext, value: unknown, existing: Sale | null) {
+  const saved: BillDiscount | null = JSON.parse(existing?.bill_discount_json ?? "null");
+  if (value === undefined) return { discount: saved, changed: false };
+  let discount: BillDiscount | null = null;
+  if (value !== null) {
+    const input = object(value);
+    const hasAmount = input.amount_minor != null;
+    if (hasAmount === (input.percent_bps != null)) invalid("Choose a bill discount amount or percentage");
+    const note = string(input.note, "bill discount note", 500);
+    discount = hasAmount
+      ? { amount_minor: integer(input.amount_minor, "bill discount amount", 1), note }
+      : { percent_bps: integer(input.percent_bps, "bill discount percentage", 1, 10_000), note };
+  }
+  const changed = JSON.stringify(discount) !== JSON.stringify(saved);
+  if (changed) requirePosPermission(context, "allow_discount_on_bill");
+  return { discount, changed };
+}
+
+type PricedSaleLine = ReturnType<typeof saleLineTotals> & { unit_price_minor: number; quantity: number };
+
+export function discountedSaleAmounts(
+  lines: PricedSaleLine[], discount: BillDiscount | null,
+  mode: string, bps: number, rule: PosTaxRule | null,
+) {
+  const base = lines.reduce((sum, line) => sum + line.subtotal_minor - line.discount_minor, 0);
+  if (!discount || !base) return sumAmounts(lines);
+  const allocate = (numerator: bigint, denominator: bigint) =>
+    Number((2n * numerator + denominator) / (2n * denominator));
+  const amount = "amount_minor" in discount
+    ? Math.min(discount.amount_minor, base)
+    : allocate(BigInt(base) * BigInt(discount.percent_bps), 10000n);
+  let netThroughLine = 0;
+  let allocated = 0;
+  return sumAmounts(lines.map(line => {
+    netThroughLine += line.subtotal_minor - line.discount_minor;
+    const cumulative = allocate(BigInt(amount) * BigInt(netThroughLine), BigInt(base));
+    const share = cumulative - allocated;
+    allocated = cumulative;
+    return share === 0 ? line : saleLineTotals(
+      lineGross(line.unit_price_minor, line.quantity), mode, bps, rule, line.discount_minor + share,
+    );
+  }));
+}
+
+export function findSale(context: PosContext, id: string) {
   return sql(
     context.db,
     "SELECT * FROM sales WHERE id=? AND business_id=? AND profile_id=?",
@@ -115,6 +174,12 @@ function findSale(context: PosContext, id: string) {
     context.identity.business_id,
     context.profile.id,
   ).first<Sale>();
+}
+
+function checkSplitState(body: Record<string, unknown>, sale: Sale | null) {
+  if (body.split_root_id !== undefined && body.split_root_id !== (sale?.split_root_id ?? null)) {
+    conflict("The split bills changed. Sync the split before editing or paying.", "BILL_CHANGED");
+  }
 }
 
 function validateBusinessDate(value: string) {
@@ -153,8 +218,8 @@ export async function readBusinessSales(db: D1Database, url: URL, businessId: st
     values.push(date);
   }
   return respond(await pageOf(db, url, "sales", `
-    SELECT s.id,s.business_date,s.created_at,s.customer_name,s.table_label,s.status,
-      s.currency,s.total_minor,s.total_amount,s.total_tax_amount,s.reverses_sale_id,${reversalId} AS reversed_by_sale_id,
+    SELECT s.id,s.document_number,s.business_date,s.created_at,s.customer_name,s.table_label,s.status,
+      s.currency,s.total_minor,s.total_amount,s.total_tax_amount,s.tip_minor,s.reverses_sale_id,${reversalId} AS reversed_by_sale_id,
       b.name AS branch_name,p.name AS profile_name
     FROM sales s
     JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id
@@ -323,7 +388,7 @@ async function chooseCustomer(
   return customer;
 }
 
-function openSaleGuard(guard: Guard, sale: Sale, revision: number): Guard {
+export function openSaleGuard(guard: Guard, sale: Sale, revision: number): Guard {
   return {
     ...guard,
     query: `${guard.query} AND EXISTS (SELECT 1 FROM sales WHERE id=? AND status IN ('open','submitted','bill_requested') AND revision=?)`,
@@ -340,7 +405,7 @@ function assertRevision(sale: Sale, body: Record<string, unknown>, allowRequeste
   return revision;
 }
 
-function assertExpectedContext(
+export function assertExpectedContext(
   body: Record<string, unknown>,
   operating: Awaited<ReturnType<typeof operatingContext>>,
 ) {
@@ -366,6 +431,88 @@ function assertExpectedContext(
   }
 }
 
+export function useSubmittedBusinessDate(
+  body: Record<string, unknown>,
+  operating: Awaited<ReturnType<typeof operatingContext>>,
+) {
+  if (operating.day || operating.shift || body.expected_context === undefined) return;
+  const date = string(object(body.expected_context).business_date, "business_date", 10);
+  validateBusinessDate(date);
+  if (date <= operating.businessDate) operating.businessDate = date;
+}
+
+async function tableMerge(
+  context: PosContext,
+  body: Record<string, unknown>,
+  targetId: string,
+  targetTable: string | null,
+  workingDay: string | null,
+) {
+  if (body.merge_bill !== true || !targetTable || body.move_table === true)
+    invalid("Select a destination table bill to merge");
+  if (body.merge_source_id == null) return null;
+  const sourceId = recordId(body.merge_source_id, "merge_source_id");
+  if (sourceId === targetId)
+    conflict("Cannot merge a bill into itself", "MERGE_SAME_BILL");
+  const source = await findSale(context, sourceId);
+  if (!source || source.working_day_id !== workingDay ||
+      !["open", "submitted", "bill_requested"].includes(source.status)) {
+    conflict("The original bill is no longer available to merge", "BILL_CHANGED");
+  }
+  if (source.status === "bill_requested")
+    requirePosPermission(context, "allow_cancel_print_bill");
+  const keys = object(body.merge_line_keys ?? {});
+  if (Object.keys(keys).length > 60) invalid("Too many merged line keys");
+  const replacements = new Map(Object.entries(keys).map(([next, old]) => [
+    recordId(old, "original line key"), recordId(next, "merged line key"),
+  ]));
+  const { results } = await sql(context.db,
+    "SELECT *,json(modifiers_json) AS modifiers FROM sale_products WHERE sale_id=? AND status<>'void'",
+    source.id).all<Record<string, unknown>>();
+  const lines = results.filter(line => replacements.has(String(line.line_key))).map(line => ({
+    ...line,
+    line_key: replacements.get(String(line.line_key)) ?? line.line_key,
+    modifiers: JSON.parse(String(line.modifiers)),
+  }));
+  return { source, lines };
+}
+
+function voidMergedSource(context: PosContext, guard: Guard, source: Sale, targetId: string) {
+  guard.query += " AND EXISTS (SELECT 1 FROM sales WHERE id=? AND status=? AND revision=?)";
+  guard.params.push(source.id, source.status, source.revision);
+  return sql(context.db,
+    "UPDATE sales SET status='cancelled',reason=?,revision=revision+1,updated_at=?,updated_by=? WHERE id=?",
+    `Merge bill into ${targetId}`, context.now, context.identity.user_id, source.id);
+}
+
+async function moveRequestedTable(
+  context: PosContext,
+  command: Command,
+  sale: Sale,
+  additional: boolean,
+) {
+  const body = command.body;
+  if (body.request_bill !== true || body.merge_bill === true)
+    invalid("Move a requested bill without changing its status");
+  const operating = await operatingContext(context);
+  if (!context.storeImport) useSubmittedBusinessDate(body, operating);
+  assertExpectedContext(body, operating);
+  if ((operating.day?.id ?? null) !== sale.working_day_id)
+    conflict("The bill belongs to a different working day", "BILL_WORKING_DAY_CHANGED");
+  const expected = integer(body.expected_total_minor ?? body.total_minor, "expected total", 0);
+  if (expected !== sale.total_minor) conflict("Refresh the saved bill", "BILL_CHANGED");
+  const table = await chooseTable(context, body.table_id, sale);
+  if (table.id == null || table.id === sale.table_id)
+    invalid("Select another table");
+  const guard = openSaleGuard(openGuard(operating.day, operating.shift), sale, sale.revision);
+  return command.commit(200, guard, [sql(context.db,
+    `UPDATE sales SET table_id=?,table_code=?,table_label=?,additional_table_bill=?,
+       receipt_json=json_set(receipt_json,'$.table_label',?),revision=revision+1,updated_at=?,updated_by=?
+     WHERE id=?`,
+    table.id, table.code, table.label, Number(additional), table.label,
+    context.now, context.identity.user_id, sale.id)], resultOf(sale.id));
+}
+
 export async function saveSale(
   env: Env,
   deps: PosDependencies,
@@ -377,19 +524,26 @@ export async function saveSale(
   const { db, identity, profile, config, now } = context;
   const actor = identity.user_id;
   const body = command.body;
+  if (body.tip_minor != null && body.tip_minor !== 0) invalid("Enter the tip at checkout");
+  const additionalTableBill = boolean(body.additional_table_bill ?? false, "additional_table_bill");
   const existing = id ? await findSale(context, id) : null;
+  checkSplitState(body, existing);
+  const moving = body.move_table === true;
+  const merging = body.merge_bill === true;
+  if ((moving || merging) && (!id || !submit)) invalid("Submit the table change");
+  if (moving && existing?.status === "bill_requested")
+    return moveRequestedTable(context, command, existing, additionalTableBill);
   if (body.cancel_print_bill === true && existing)
     return saleAction(context, command, existing.id, "cancel-print-bill");
+  const { discount, changed: discountChanged } = saleDiscount(context, body.bill_discount, existing);
   if (id && !existing && !submit) missing("Sale");
+  if (merging && existing?.status === "bill_requested")
+    requirePosPermission(context, "allow_cancel_print_bill");
   const revision = existing
-    ? assertRevision(existing, submit ? { revision: existing.revision } : body)
+    ? assertRevision(existing, submit ? { revision: existing.revision } : body, merging)
     : 1;
   const operating = await operatingContext(context);
-  if (submit && !operating.day && !operating.shift && body.expected_context !== undefined) {
-    const submittedDate = string(object(body.expected_context).business_date, "business_date", 10);
-    validateBusinessDate(submittedDate);
-    if (submittedDate <= operating.businessDate) operating.businessDate = submittedDate;
-  }
+  if (submit || body.document_claim != null) useSubmittedBusinessDate(body, operating);
   assertExpectedContext(body, operating);
   const { day, shift, businessDate } = operating;
   const receiptData = existing ? object(JSON.parse(existing.receipt_json)) : {};
@@ -398,7 +552,7 @@ export async function saveSale(
     : body.posting_date;
   const postingDate = billPostingDate(context, requestedPostingDate, businessDate);
   if (existing && (day?.id ?? null) !== existing.working_day_id)
-    conflict("The bill belongs to a different working day");
+    conflict("The bill belongs to a different working day", "BILL_WORKING_DAY_CHANGED");
   const currency = existing?.currency ?? identity.currency;
   const taxSettings = registerTaxSettings(profile);
   const keepSavedQuote = existing != null && body.lines === undefined;
@@ -417,18 +571,25 @@ export async function saveSale(
       "CURRENCY_CHANGED",
     );
   }
+  const sale = id ?? newId("possale");
+  const table = await chooseTable(context, body.table_id, existing);
+  if (merging && existing && table.id !== existing.table_id)
+    conflict("The destination bill changed tables", "BILL_CHANGED");
+  const merged = merging
+    ? await tableMerge(context, body, sale, table.id, day?.id ?? null)
+    : null;
   const savedLines: Record<string, unknown>[] = existing ? (await sql(db,
     "SELECT *,json(modifiers_json) AS modifiers FROM sale_products WHERE sale_id=? AND status<>'void'",
     existing.id).all<Record<string, unknown>>()).results.map(line => ({
       ...line, modifiers: JSON.parse(String(line.modifiers)),
     })) : [];
-  const [table, customer, lines] = await Promise.all([
-    chooseTable(context, body.table_id, existing),
+  const [customer, lines] = await Promise.all([
     chooseCustomer(context, body.customer_id, existing),
     !existing || body.lines !== undefined
       ? existing?.status === "submitted" && Array.isArray(body.lines) && !body.lines.length
         ? []
-        : saleLines(env, deps, context, body.lines, currency, taxMode, taxRate, taxRule, savedLines)
+        : saleLines(env, deps, context, body.lines, currency, taxMode, taxRate, taxRule,
+            [...savedLines, ...(merged?.lines ?? [])])
       : null,
   ]);
   const cover = table.id == null
@@ -437,14 +598,29 @@ export async function saveSale(
     : body.guest_cover === undefined
       ? (existing?.table_id === table.id ? existing.guest_cover : null)
       : inputGuestCover(body.guest_cover, table.id);
-  const amounts = lines ? sumAmounts(lines) : null;
+  const pricingLines = lines ?? (discountChanged ? savedLines.map(line => {
+    const unit = Number(line.unit_price_minor);
+    const quantity = Number(line.quantity);
+    return {
+      ...saleLineTotals(lineGross(unit, quantity), taxMode, taxRate, taxRule, Number(line.discount_minor)),
+      unit_price_minor: unit,
+      quantity,
+    };
+  }) : null);
+  const amounts = pricingLines ? discountedSaleAmounts(pricingLines, discount, taxMode, taxRate, taxRule) : null;
+  const rounding = (existing?.split_rounding_minor ?? 0) + (merged?.source.split_rounding_minor ?? 0);
+  if (amounts && pricingLines?.length) amounts.total_minor = Math.max(0, amounts.total_minor + rounding);
   if (amounts && amounts.total_minor > MAX_AMOUNT)
     conflict("The bill exceeds the POS amount limit", "AMOUNT_LIMIT");
   if (body.expected_total_minor !== undefined &&
       integer(body.expected_total_minor, "expected_total_minor", 0) !==
         (amounts?.total_minor ?? existing?.total_minor))
     conflict("The sale total changed. Refresh the bill and review the total.", "PRICE_CHANGED");
-  const sale = id ?? newId("possale");
+  if (merging && (!lines?.length || body.request_bill === true))
+    invalid("Submit the merged bill with its items");
+  const allowAdditional = table.id != null && (table.id === existing?.table_id
+    ? existing.additional_table_bill === 1
+    : (!existing || moving) && additionalTableBill);
   const guard = existing
     ? openSaleGuard(openGuard(day, shift), existing, revision)
     : openGuard(day, shift);
@@ -474,7 +650,7 @@ export async function saveSale(
       sql(
         db,
         `UPDATE sales SET status=?,table_id=?,table_code=?,table_label=?,guest_cover=?,customer_id=?,customer_name=?,note=?,business_date=?,receipt_json=?,
-      tax_mode=?,tax_rate_bps=?,tax_rule_json=?,
+      tax_mode=?,tax_rate_bps=?,tax_rule_json=?,additional_table_bill=?,bill_discount_json=?,split_rounding_minor=?,
       ${amountColumns.map((column) => `${column}=COALESCE(?,${column})`).join(",")},
       revision=revision+1,updated_at=?,updated_by=? WHERE id=?`,
         submit ? (body.request_bill === true ? "bill_requested" : "submitted") : existing.status,
@@ -490,6 +666,9 @@ export async function saveSale(
         taxMode,
         taxRate,
         keepSavedQuote ? existing.tax_rule_json : taxRule ? JSON.stringify(taxRule) : null,
+        Number(allowAdditional),
+        discount == null ? null : JSON.stringify(discount),
+        rounding,
         ...amountColumns.map((column) => amounts?.[column] ?? null),
         now,
         actor,
@@ -510,8 +689,8 @@ export async function saveSale(
         db,
         `INSERT INTO sales (id,business_id,branch_id,profile_id,working_day_id,status,business_date,
       currency,secondary_exchange_rate,tax_mode,tax_rate_bps,tax_rule_json,${amountColumns.join(",")},table_id,table_code,
-      table_label,guest_cover,customer_id,customer_name,receipt_json,note,created_at,created_by,updated_at,updated_by)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,${amountInserts},?,?,?,?,?,?,?,?,?,?,?,?)`,
+      table_label,guest_cover,customer_id,customer_name,receipt_json,note,created_at,created_by,updated_at,updated_by,additional_table_bill,bill_discount_json)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,${amountInserts},?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         sale,
         identity.business_id,
         profile.branch_id,
@@ -537,17 +716,23 @@ export async function saveSale(
         actor,
         now,
         actor,
+        Number(allowAdditional),
+        discount == null ? null : JSON.stringify(discount),
       ),
     );
   }
   if (lines) {
-    writes.push(...await writeOrderLines(context, sale, lines, body, taxMode, taxRate, taxRule));
+    writes.push(...await writeOrderLines(context, sale, lines, body, taxMode, taxRate, taxRule, merged?.lines));
   }
+  if (submit && (!existing || existing.status === "open"))
+    writes.push(issueDocuments(context, "sale", businessDate, [{ id: sale, claim: body.document_claim }]));
+  if (merged) writes.push(voidMergedSource(context, guard, merged.source, sale));
   return command.commit(existing ? 200 : 201, guard, writes, resultOf(sale));
 }
 
 async function writeOrderLines(context: PosContext, sale: string, lines: Record<string, unknown>[],
-  body: Record<string, unknown>, taxMode: string, taxRate: number, taxRule: PosTaxRule | null) {
+  body: Record<string, unknown>, taxMode: string, taxRate: number, taxRule: PosTaxRule | null,
+  mergedLines: Record<string, unknown>[] = []) {
   const { db, identity, now } = context;
   const session = newId("order");
   const inputs = list(body.lines, "lines", 60);
@@ -556,6 +741,7 @@ async function writeOrderLines(context: PosContext, sale: string, lines: Record<
     WHERE s.id=? AND s.business_id=? AND s.profile_id=?`, sale, identity.business_id, context.profile.id)
     .all<{line_key:string; line_number:number; product_id:string; status:string; unit_price_minor:number}>();
   const priorKeys = new Map(prior.map(row => [row.line_key, row]));
+  const mergedKeys = new Map(mergedLines.map(row => [row.line_key, row]));
   const keys = new Set<string>();
   const serialized = JSON.stringify(lines.map((line, i) => {
     const input = object(inputs[i]);
@@ -567,14 +753,17 @@ async function writeOrderLines(context: PosContext, sale: string, lines: Record<
     if (priorKeys.get(key)?.status === "void") conflict("This order line was voided", "BILL_CHANGED");
     if (keys.has(key)) invalid("Duplicate order line");
     keys.add(key);
+    const merged = mergedKeys.get(key);
     const date = input.ordered_at == null ? now : string(input.ordered_at, "ordered_at", 40);
     if (!Number.isFinite(Date.parse(date))) invalid("Invalid order date");
-    return { ...line, line_key: key, order_session: recordId(input.order_session ?? session, "order_session"),
-      ordered_at: date, ordered_by: identity.user_id, ordered_by_name: identity.display_name };
+    return { ...line, category_id: merged?.category_id, category_name: merged?.category_name,
+      line_key: key, order_session: recordId(input.order_session ?? session, "order_session"),
+      ordered_at: date, ordered_by: merged?.ordered_by ?? identity.user_id,
+      ordered_by_name: merged?.ordered_by_name ?? identity.display_name };
   }));
   if (new TextEncoder().encode(serialized).length > 384_000) invalid("The bill contains too much product and modifier data");
   const columns = savedLineColumns.trim().split(/\s+/);
-  const insert = [...columns, ...orderColumns.split(" ")];
+  const insert = [...columns, ...orderColumns.split(" "), "category_id", "category_name"];
   const voidWrites: D1PreparedStatement[] = [];
   const removedKeys = new Set<string>();
   for (const raw of list(body.voided_lines ?? [], "voided_lines", 5000)) {
@@ -630,6 +819,7 @@ function salePayments(
   input: unknown,
   types: PaymentType[],
   sale: Pick<Sale, "currency" | "secondary_exchange_rate" | "total_minor">,
+  tip: number,
 ) {
   const entries = list(input, "payments", 60).map((raw, index) => {
     const entry = object(raw);
@@ -662,26 +852,31 @@ function salePayments(
   });
   const net = { USD: 0, KHR: 0 };
   const cash = { USD: 0, KHR: 0 };
+  const billOnly = { USD: 0, KHR: 0 };
   for (const entry of entries) {
     net[entry.currency] += entry.amount_minor;
     if (entry.payment_kind === "cash")
       cash[entry.currency] += entry.amount_minor;
+    if (entry.payment_kind === "other")
+      billOnly[entry.currency] += entry.amount_minor;
   }
   if (cash.USD < 0 || cash.KHR < 0)
     invalid("Change cannot exceed cash tendered in that currency");
   const secondary = sale.currency === "USD" ? "KHR" : "USD";
-  const paid =
-    net[sale.currency] +
+  const inBaseCurrency = (amounts: typeof net) =>
+    amounts[sale.currency] +
     secondaryToPrimary(
-      net[secondary],
+      amounts[secondary],
       sale.currency,
       sale.secondary_exchange_rate,
     );
-  if (paid !== sale.total_minor)
+  if (inBaseCurrency(net) !== sale.total_minor + tip)
     conflict(
-      "Net payments must match the bill total",
+      "Net payments must match the bill plus any tip",
       "PAYMENT_TOTAL_MISMATCH",
     );
+  if (tip > 0 && inBaseCurrency(billOnly) > sale.total_minor)
+    conflict("Tips must be paid with cash, card, or QR", "TIP_PAYMENT_REQUIRED");
   return entries;
 }
 
@@ -710,6 +905,7 @@ async function checkout(
   revision: number,
 ) {
   requirePosPermission(context,"allow_process_payment");
+  checkSplitState(command.body, sale);
   const { db, identity, now } = context;
   const expected = integer(
     command.body.expected_total_minor,
@@ -719,6 +915,7 @@ async function checkout(
   if (expected !== sale.total_minor)
     conflict("Refresh the bill and confirm its saved total", "BILL_CHANGED");
   const operating = await operatingContext(context);
+  if (command.body.document_claim != null) useSubmittedBusinessDate(command.body, operating);
   assertExpectedContext(command.body, operating);
   const { day, shift, businessDate } = operating;
   const savedPostingDate = object(JSON.parse(sale.receipt_json)).posting_date;
@@ -726,11 +923,13 @@ async function checkout(
     ? (context.config.cashier_shift_enabled ? null : savedPostingDate)
     : command.body.posting_date, businessDate);
   if ((day?.id ?? null) !== sale.working_day_id)
-    conflict("The bill belongs to a different working day");
+    conflict("The bill belongs to a different working day", "BILL_WORKING_DAY_CHANGED");
+  const tip = integer(command.body.tip_minor ?? 0, "tip_minor", 0, MAX_AMOUNT - sale.total_minor);
   const entries = salePayments(
     command.body.payments,
     await paymentTypes(context),
     sale,
+    tip,
   );
   const guard = openSaleGuard(openGuard(day, shift), sale, revision);
   return command.commit(
@@ -739,16 +938,18 @@ async function checkout(
     [
       sql(
         db,
-        `UPDATE sales SET status='paid',revision=revision+1,shift_id=?,business_date=?,
+        `UPDATE sales SET status='paid',revision=revision+1,shift_id=?,business_date=?,tip_minor=?,
       updated_at=?,updated_by=?,settled_at=?,settled_by=? WHERE id=?`,
         shift?.id ?? null,
         postingDate,
+        tip,
         now,
         identity.user_id,
         now,
         identity.user_id,
         sale.id,
       ),
+      ...(sale.status === "open" ? [issueDocuments(context, "sale", businessDate, [{ id: sale.id, claim: command.body.document_claim }])] : []),
       insertSalePayments(db, sale.id, entries),
       ...updateShiftActivity(context, shift),
       promoteProfile(context),
@@ -766,15 +967,29 @@ export async function importStoreSale(
   const { db, identity, profile, now } = context;
   if (status === "paid") requirePosPermission(context,"allow_process_payment");
   const body = command.body;
+  const additionalTableBill = boolean(body.additional_table_bill ?? false, "additional_table_bill");
   const id = context.storeImport!.resourceId;
   if (status === "submitted" && body.request_bill === true) status = "bill_requested";
+  if (status !== "paid" && body.tip_minor != null && body.tip_minor !== 0) {
+    invalid("Enter the tip at checkout");
+  }
   const previous = await findSale(context,id);
+  checkSplitState(body, previous);
+  const moving = body.move_table === true;
+  const merging = body.merge_bill === true;
+  if ((merging && status !== "submitted") || (moving && status === "paid"))
+    invalid("Submit the table change");
+  if (moving && previous?.status === "bill_requested")
+    return moveRequestedTable(context, command, previous, additionalTableBill);
+  if (previous?.status === "bill_requested" && merging)
+    requirePosPermission(context, "allow_cancel_print_bill");
   const savedLines: Record<string, unknown>[] = previous ? (await sql(db,
     "SELECT *,json(modifiers_json) AS modifiers FROM sale_products WHERE sale_id=? AND status<>'void' ORDER BY line_number",
     id).all<Record<string, unknown>>()).results.map(line => ({
       ...line, modifiers: JSON.parse(String(line.modifiers)),
     })) : [];
-  if (previous?.status === "bill_requested" && status !== "paid") conflict("Cancel Print Bill before editing this bill.", "BILL_REQUESTED");
+  if (previous?.status === "bill_requested" && status !== "paid" && !merging)
+    conflict("Cancel Print Bill before editing this bill.", "BILL_REQUESTED");
   const currency = currencyOf(body.currency);
   const rate = string(body.exchange_rate, "exchange_rate", 80);
   const taxMode = choice(body.tax_mode, "tax_mode", [
@@ -791,14 +1006,23 @@ export async function importStoreSale(
     invalid("The saved sale needs its operating context");
   assertExpectedContext(body, operating);
   const { day, shift, businessDate } = operating;
+  if (previous && (day?.id ?? null) !== previous.working_day_id)
+    conflict("The bill belongs to a different working day", "BILL_WORKING_DAY_CHANGED");
   const postingDate = billPostingDate(context, body.posting_date, businessDate);
+  const table = body.table_id == null ? null : recordId(body.table_id, "table_id");
+  if (merging && previous && table !== previous.table_id)
+    conflict("The destination bill changed tables", "BILL_CHANGED");
+  const merged = merging
+    ? await tableMerge(context, body, id, table, day?.id ?? null)
+    : null;
+  const pricingHistory = [...savedLines, ...(merged?.lines ?? [])];
   const lines = list(body.lines, "lines", 60).map((raw, index) => {
     const line = object(raw);
     const quantity = saleQuantity(line.quantity);
     const unit = integer(line.unit_price_minor, "unit_price_minor", 0);
     const gross = lineGross(unit, quantity);
     const edits = saleLineEdits(line);
-    requireLinePermissions(context, { ...line, ...edits }, savedLines.find(old => line.line_key != null && old.line_key === line.line_key));
+    requireLinePermissions(context, { ...line, ...edits }, pricingHistory.find(old => line.line_key != null && old.line_key === line.line_key));
     const amounts = saleLineTotals(gross, taxMode, taxRate, taxRule, edits.discount_minor, edits.discount_bps);
     if (
       amounts.subtotal_minor !== line.subtotal_minor ||
@@ -867,24 +1091,29 @@ export async function importStoreSale(
       modifiers,
     };
   });
-  if (!lines.length && !["submitted","bill_requested"].includes(previous?.status ?? ""))
+  if (!lines.length && (merging || !["submitted","bill_requested"].includes(previous?.status ?? "")))
     invalid("A bill needs at least one line");
-  const amounts = sumAmounts(lines);
+  const { discount, changed: discountChanged } = saleDiscount(context, body.bill_discount, previous);
+  const amounts = discountedSaleAmounts(lines, discount, taxMode, taxRate, taxRule);
+  const rounding = (previous?.split_rounding_minor ?? 0) + (merged?.source.split_rounding_minor ?? 0);
+  if (lines.length) amounts.total_minor = Math.max(0, amounts.total_minor + rounding);
   if (amounts.total_minor > MAX_AMOUNT || amounts.total_minor !== body.total_minor) {
     invalid("The saved total must match the lines");
   }
+  const tip = integer(body.tip_minor ?? 0, "tip_minor", 0, status === "paid" ? MAX_AMOUNT - amounts.total_minor : 0);
   const entries = status !== "paid" ? [] : salePayments(body.payments, types, {
     currency,
     secondary_exchange_rate: rate,
     total_minor: amounts.total_minor,
-  });
+  }, tip);
   const tableMode = choice(body.table_mode, "table_mode", [
     "disabled",
     "optional",
     "required",
   ] as const);
-  const table =
-    body.table_id == null ? null : recordId(body.table_id, "table_id");
+  const allowAdditional = table != null && (table === previous?.table_id
+    ? previous.additional_table_bill === 1
+    : (!previous || moving) && additionalTableBill);
   if (
     (tableMode === "required" && !table) ||
     (tableMode === "disabled" && table)
@@ -896,7 +1125,11 @@ export async function importStoreSale(
   const note = optionalText(body.note, "sale note", 500);
   const receipt = object(body.receipt);
   const template = object(receipt.template);
+  const cancelPrintReason = previous
+    ? object(JSON.parse(previous.receipt_json)).cancel_print_reason
+    : null;
   const savedReceipt = {
+    ...(typeof cancelPrintReason === "string" ? { cancel_print_reason: cancelPrintReason } : {}),
     business_name: string(receipt.business_name, "business name", 250),
     profile_name:
       optionalText(receipt.profile_name, "profile name", 250) ?? profile.name,
@@ -910,7 +1143,7 @@ export async function importStoreSale(
     },
     copies: integer(receipt.copies, "copies", 1, 10),
   };
-  if (previous?.status === "bill_requested") {
+  if (previous?.status === "bill_requested" && !merging) {
     const equal = (a: unknown, b: unknown): boolean => {
       if (a === b) return true;
       if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((value,i) => equal(value,b[i]));
@@ -938,7 +1171,7 @@ export async function importStoreSale(
       return old != null && ["quantity","discount_minor","discount_bps","discount_note","void_reason"]
         .every(key => (line[key] ?? null) === (old[key] ?? null));
     });
-    if (!unchanged || !unchangedVoids || currency !== previous.currency || rate !== previous.secondary_exchange_rate ||
+    if (!unchanged || !unchangedVoids || discountChanged || currency !== previous.currency || rate !== previous.secondary_exchange_rate ||
         taxMode !== previous.tax_mode || taxRate !== previous.tax_rate_bps ||
         !equal(taxRule, JSON.parse(previous.tax_rule_json ?? "null")) ||
         table !== previous.table_id || cover !== previous.guest_cover || customer !== previous.customer_id ||
@@ -973,6 +1206,7 @@ export async function importStoreSale(
     profile.id,
     day?.id ?? null,
   );
+  const sourceVoid = merged ? voidMergedSource(context, guard, merged.source, id) : null;
   return command.commit(
     201,
     guard,
@@ -982,8 +1216,8 @@ export async function importStoreSale(
         `INSERT INTO sales (id,business_id,branch_id,profile_id,working_day_id,shift_id,status,business_date,
         currency,secondary_exchange_rate,tax_mode,tax_rate_bps,tax_rule_json,${amountColumns.join(",")},
         table_id,table_code,table_label,guest_cover,customer_id,customer_name,receipt_json,note,
-        created_at,created_by,updated_at,updated_by,settled_at,settled_by)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,${amountInserts},?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        created_at,created_by,updated_at,updated_by,settled_at,settled_by,additional_table_bill,bill_discount_json,tip_minor,split_rounding_minor)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,${amountInserts},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET status=excluded.status,revision=sales.revision+1,
           shift_id=excluded.shift_id,business_date=excluded.business_date,
           tax_mode=excluded.tax_mode,tax_rate_bps=excluded.tax_rate_bps,tax_rule_json=excluded.tax_rule_json,
@@ -991,6 +1225,10 @@ export async function importStoreSale(
           table_id=excluded.table_id,table_code=excluded.table_code,table_label=excluded.table_label,
           guest_cover=excluded.guest_cover,customer_id=excluded.customer_id,customer_name=excluded.customer_name,
           ${body.note === undefined ? "" : "note=excluded.note,"}
+          additional_table_bill=excluded.additional_table_bill,
+          bill_discount_json=excluded.bill_discount_json,
+          tip_minor=excluded.tip_minor,
+          split_rounding_minor=excluded.split_rounding_minor,
           receipt_json=excluded.receipt_json,updated_at=excluded.updated_at,updated_by=excluded.updated_by,
           settled_at=excluded.settled_at,settled_by=excluded.settled_by`,
         id,
@@ -1021,8 +1259,14 @@ export async function importStoreSale(
         identity.user_id,
         status === "paid" ? now : null,
         status === "paid" ? identity.user_id : null,
+        Number(allowAdditional),
+        discount == null ? null : JSON.stringify(discount),
+        tip,
+        rounding,
       ),
-      ...await writeOrderLines(context, id, lines, body, taxMode, taxRate, taxRule),
+      ...await writeOrderLines(context, id, lines, body, taxMode, taxRate, taxRule, merged?.lines),
+      ...(!previous || previous.status === "open" ? [issueDocuments(context, "sale", businessDate, [{ id, claim: body.document_claim }])] : []),
+      ...(sourceVoid ? [sourceVoid] : []),
       ...(status === "paid" ? [
         insertSalePayments(db, id, entries),
         ...updateShiftActivity(context, shift),
@@ -1053,6 +1297,7 @@ async function reverse(context: PosContext, command: Command, original: Sale) {
   ) {
     invalid("The reversal needs its operating context and original total");
   }
+  if (command.body.document_claim != null) useSubmittedBusinessDate(command.body, operating);
   assertExpectedContext(command.body, operating);
   if (
     command.body.expected_total_minor !== undefined &&
@@ -1060,6 +1305,10 @@ async function reverse(context: PosContext, command: Command, original: Sale) {
       original.total_minor
   ) {
     conflict("The original paid total does not match", "BILL_CHANGED");
+  }
+  if (command.body.expected_tip_minor !== undefined &&
+      integer(command.body.expected_tip_minor, "expected_tip_minor", 0) !== original.tip_minor) {
+    conflict("The original tip does not match", "BILL_CHANGED");
   }
   if (
     await sql(
@@ -1086,10 +1335,10 @@ async function reverse(context: PosContext, command: Command, original: Sale) {
         `INSERT INTO sales(id,business_id,branch_id,profile_id,working_day_id,shift_id,reverses_sale_id,status,
       business_date,currency,secondary_exchange_rate,tax_mode,tax_rate_bps,tax_rule_json,${amountColumns.join(",")},
       table_id,table_code,table_label,guest_cover,customer_id,customer_name,receipt_json,note,reason,created_at,created_by,
-      updated_at,updated_by,settled_at,settled_by)
+      updated_at,updated_by,settled_at,settled_by,bill_discount_json,tip_minor)
       SELECT ?,business_id,branch_id,profile_id,?,?,id,'paid',?,currency,secondary_exchange_rate,tax_mode,tax_rate_bps,
         tax_rule_json,${amountReversal},table_id,table_code,table_label,guest_cover,customer_id,customer_name,receipt_json,
-        note,?,?,?,?,?,?,? FROM sales WHERE id=?`,
+        note,?,?,?,?,?,?,?,bill_discount_json,-tip_minor FROM sales WHERE id=?`,
         sale,
         day?.id ?? null,
         shift?.id ?? null,
@@ -1105,9 +1354,9 @@ async function reverse(context: PosContext, command: Command, original: Sale) {
       ),
       sql(
         db,
-        `INSERT INTO sale_products(id,sale_id,line_number,product_id,product_code,product_name,portion_id,portion_name,
+        `INSERT INTO sale_products(id,sale_id,line_number,product_id,product_code,product_name,portion_id,portion_name,category_id,category_name,
       price_list_id,modifiers_json,quantity,unit_price_minor,${amountColumns.join(",")},note,base_price_override_minor,is_free,price_change_reason,free_reason,discount_bps,discount_note)
-      SELECT 'posl_'||lower(hex(randomblob(16))),?,line_number,product_id,product_code,product_name,portion_id,portion_name,
+      SELECT 'posl_'||lower(hex(randomblob(16))),?,line_number,product_id,product_code,product_name,portion_id,portion_name,category_id,category_name,
         price_list_id,modifiers_json,-quantity,unit_price_minor,${amountReversal},note,base_price_override_minor,is_free,price_change_reason,free_reason,discount_bps,discount_note
       FROM sale_products WHERE sale_id=? AND status<>'void'`,
         sale,
@@ -1122,6 +1371,7 @@ async function reverse(context: PosContext, command: Command, original: Sale) {
         sale,
         original.id,
       ),
+      issueDocuments(context, "sale", businessDate, [{ id: sale, claim: command.body.document_claim }]),
       ...updateShiftActivity(context, shift),
     ],
     resultOf(sale),
@@ -1134,6 +1384,7 @@ export async function saleAction(
   id: string,
   action: string,
 ) {
+  if (action === "cancel") requirePosPermission(context, "allow_void_bill");
   const sale = await findSale(context, id);
   if (!sale) missing("Sale");
   if (action === "reverse") return reverse(context, command, sale);
@@ -1144,17 +1395,23 @@ export async function saleAction(
     if (!allowed.includes(sale.status) || revision !== sale.revision)
       conflict("The bill status changed. Refresh the bill.", "BILL_CHANGED");
     const next = action === "request-bill" ? "bill_requested" : "submitted";
+    const reason = action === "cancel-print-bill"
+      ? optionalText(command.body.reason, "print cancellation reason")
+      : null;
     return command.commit(200, {
       query: "EXISTS (SELECT 1 FROM sales WHERE id=? AND status=? AND revision=?)",
       params: [id,sale.status,revision],
     }, [sql(context.db,
-      "UPDATE sales SET status=?,revision=revision+1,updated_at=?,updated_by=? WHERE id=?",
-      next,context.now,context.identity.user_id,id)], resultOf(id));
+      `UPDATE sales SET status=?,revision=revision+1,updated_at=?,updated_by=?,
+         receipt_json=CASE WHEN ? IS NULL THEN receipt_json
+                           ELSE json_set(receipt_json,'$.cancel_print_reason',?) END
+       WHERE id=?`,
+      next,context.now,context.identity.user_id,reason,reason,id)], resultOf(id));
   }
 
   const revision = assertRevision(sale, context.storeImport && action === "cancel"
     ? { revision: sale.revision }
-    : command.body, action === "checkout");
+    : command.body, action === "checkout" || action === "cancel");
   if (action === "checkout") return checkout(context, command, sale, revision);
   const reason = string(command.body.reason, "reason", 500);
   const guard = openSaleGuard(

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 
 import 'pos_api.dart';
@@ -8,6 +10,20 @@ bool shiftManager(String role) => role == 'owner' || role == 'manager';
 
 String shiftCountKey(Json row) =>
     '${row['payment_type_id']}:${row['currency']}';
+
+Json shiftDayBillFields(HeldBill bill) {
+  final payload = jsonObjectFromString(bill.payload);
+  return {
+    for (final field in [
+      'table_code',
+      'table_label',
+      'currency',
+      'total_minor',
+      'customer_name',
+    ])
+      field: payload[field],
+  };
+}
 
 Json cashierShiftMetadata(Json shift, bool manager) {
   if (manager) return shift;
@@ -55,13 +71,41 @@ Json _variance(Json row, Object? amount) {
     ...row,
     'declared_minor': amount,
     'variance_minor': amount - (row['expected_minor'] as int),
-  }..remove('expected_minor');
+  };
 }
 
 class RegisterShiftReports {
   RegisterShiftReports(this.database);
 
   final RegisterDatabase database;
+
+  Future<Json> readLocalSummary(
+    String profileId,
+    Json shift,
+    List<Json> paymentTypes, {
+    bool includeBills = false,
+    bool includeProducts = false,
+  }) async {
+    final sales = await _sales(
+      'shift_id',
+      shift['id'] as String,
+      profileId: profileId,
+    );
+    return {
+      ..._historyRow(shift),
+      'local_only': true,
+      'sales': _saleTotals(sales),
+      if (includeProducts) 'product_rows': await _productRows(sales),
+      if (includeBills)
+        'bill_rows': await _reportBills(
+          sales,
+          shift['id'] as String,
+          day: false,
+          profileId: profileId,
+        ),
+      'payments': _paymentTotals(sales, paymentTypes),
+    };
+  }
 
   Future<Json> read(
     String profileId,
@@ -77,15 +121,58 @@ class RegisterShiftReports {
     final manager = shiftManager(role);
     final id = input['id'];
     final kind = input['kind'];
-    if (kind == 'review') {
+    final includeBills = input['include_bills'] == true;
+    final includeProducts = input['include_products'] == true;
+    if (kind == 'preview' || kind == 'review') {
       if (current == null || current['id'] != id) throw _unavailable;
-      return reviewRegisterShift(current, jsonObject(input['count']));
+      final pending = await database.pendingShiftBillIds(profileId);
+      final snapshot = {...current};
+      if (manager || kind == 'review') {
+        snapshot['counts'] = await _closingBreakdown(store.epoch, current);
+      }
+      return {
+        ... (kind == 'review'
+            ? reviewRegisterShift(snapshot, jsonObject(input['count']))
+            : cashierShiftMetadata(snapshot, manager)),
+        'pending_bill_ids': pending,
+      };
     }
     if (kind == 'summary' && current != null && current['id'] == id) {
-      return _shiftSummary(store.epoch, current, manager);
+      return _shiftSummary(
+        store.epoch,
+        current,
+        manager,
+        includeBills: includeBills,
+        includeProducts: includeProducts,
+      );
     }
-    if (kind == 'day' && (!manager || day == null || day['id'] != id)) {
+    if ((kind == 'day' || kind == 'day_history') && !manager) {
       throw _unavailable;
+    }
+    if (kind == 'day_history') {
+      final page = input['page'] as int? ?? 1;
+      if (page < 1) throw _unavailable;
+      final date = input['business_date'] as String?;
+      final rows = await database
+          .customSelect(
+            "SELECT c.result FROM store_operating_events e JOIN register_commands c ON c.id=e.command_id "
+            "WHERE e.epoch=? AND e.kind='close_day' "
+            "${date == null ? '' : "AND json_extract(c.result,'\$.business_date')=? "} "
+            "ORDER BY e.sequence DESC LIMIT 26 OFFSET ?",
+            variables: [
+              Variable<String>(store.epoch),
+              if (date != null) Variable<String>(date),
+              Variable<int>((page - 1) * 25),
+            ],
+          )
+          .get();
+      return {
+        'working_days': [
+          for (final row in rows.take(25))
+            jsonObjectFromString(row.read<String>('result')),
+        ],
+        'has_more': rows.length > 25,
+      };
     }
     if (kind == 'sync') {
       final pending =
@@ -106,7 +193,31 @@ class RegisterShiftReports {
     final branch = manager && (input['scope'] == 'branch' || kind == 'day');
     final closed = await _closedShifts(store, branch ? null : profileId);
     if (kind == 'day') {
-      return _daySummary(day!, profiles, closed);
+      Json? selected = day;
+      if (id is! String) throw _unavailable;
+      if (selected?['id'] != id) {
+        final event =
+            await (database.select(database.storeOperatingEvents)..where(
+                  (e) =>
+                      e.epoch.equals(store.epoch) &
+                      e.kind.equals('close_day') &
+                      e.resourceId.equals(id),
+                ))
+                .getSingleOrNull();
+        final command = event == null
+            ? null
+            : await database.savedCommand(event.commandId);
+        if (command == null) throw _unavailable;
+        selected = jsonObjectFromString(command.result);
+      }
+      return _daySummary(
+        store.epoch,
+        selected!,
+        profiles,
+        closed,
+        includeBills: includeBills,
+        includeProducts: includeProducts,
+      );
     }
     if (kind == 'history') {
       final date = input['business_date'];
@@ -150,7 +261,13 @@ class RegisterShiftReports {
       final dayEnabled = profileConfig?['working_day_enabled'] == true;
       final activeDayId = dayEnabled ? (day?['id']) : null;
       return {
-        ...await _shiftSummary(store.epoch, shift, manager),
+        ...await _shiftSummary(
+          store.epoch,
+          shift,
+          manager,
+          includeBills: includeBills,
+          includeProducts: includeProducts,
+        ),
         'can_reopen':
             manager &&
             shift['profile_id'] == profileId &&
@@ -172,8 +289,20 @@ class RegisterShiftReports {
       {'id': entry.key, 'name': entry.value},
   ];
 
-  Json _historyRow(Json shift) => {...shift}
-    ..removeWhere((key, _) => const {'counts', 'closing_counts'}.contains(key));
+  Json _historyRow(Json shift) {
+    final counts = jsonRows(shift['closing_counts']);
+    return {
+      ...shift,
+      if (shift['closed_at'] != null) ...{
+        'count_rows': counts.length,
+        'variance_rows': counts
+            .where((row) => row['variance_minor'] != 0)
+            .length,
+      },
+    }..removeWhere(
+      (key, _) => const {'counts', 'closing_counts'}.contains(key),
+    );
+  }
 
   Future<List<Json>> _closedShifts(
     StoreOperatingState store,
@@ -241,16 +370,167 @@ class RegisterShiftReports {
         : jsonObjectFromString(command.result)['business_date'];
   }
 
-  Future<List<LocalSale>> _sales(String column, String id) async {
+  Future<List<LocalSale>> _sales(
+    String column,
+    String id, {
+    String? profileId,
+  }) async {
     final rows = await database
         .customSelect(
           "SELECT * FROM local_sales WHERE COALESCE(json_extract(request,'\$.draft.expected_context.$column'),"
-          "json_extract(request,'\$.expected_context.$column'),json_extract(settlement,'\$.$column'))=?",
-          variables: [Variable<String>(id)],
+          "json_extract(request,'\$.expected_context.$column'),json_extract(settlement,'\$.$column'))=?"
+          "${profileId == null ? '' : ' AND profile_id=?'}",
+          variables: [
+            Variable<String>(id),
+            if (profileId != null) Variable<String>(profileId),
+          ],
           readsFrom: {database.localSales},
         )
         .get();
     return [for (final row in rows) database.localSales.map(row.data)];
+  }
+
+  Future<List<Json>> voidBillRows(
+    String id, {
+    required bool day,
+    String? profileId,
+  }) async {
+    final query = database.select(database.discardedBills)
+      ..where(
+        (row) => day ? row.workingDayId.equals(id) : row.shiftId.equals(id),
+      );
+    if (profileId != null) {
+      query.where((row) => row.profileId.equals(profileId));
+    }
+    return (await query.get()).map((bill) {
+      final payload = jsonObjectFromString(bill.payload);
+      return {
+        'id': bill.billId,
+        'document_number': ?payload['document_number'],
+        'status': 'cancelled',
+        'at': bill.discardedAt.toUtc().toIso8601String(),
+        'currency': payload['currency'],
+        'total_minor': payload['total_minor'],
+        'table_label': payload['table_label'] ?? payload['table_code'],
+        'reason': payload['reason'],
+      };
+    }).toList();
+  }
+
+  Future<List<Json>> _reportBills(
+    List<LocalSale> sales,
+    String id, {
+    required bool day,
+    String? profileId,
+  }) async {
+    final rows = <Json>[];
+    for (final sale in sales) {
+      final request = jsonObjectFromString(sale.request);
+      final receipt = request['receipt'] as Map?;
+      rows.add({
+        'id': sale.id,
+        'document_number': ?request['document_number'],
+        'status': 'paid',
+        'at': sale.createdAt.toUtc().toIso8601String(),
+        'currency': sale.currency,
+        'total_minor': sale.total,
+        'table_label': receipt?['table_label'] ?? request['table_label'],
+        'reverses_sale_id': sale.reversesSaleId,
+        'reason': request['reason'],
+      });
+    }
+    return [...rows, ...await voidBillRows(id, day: day, profileId: profileId)];
+  }
+
+  Future<List<Json>?> _productRows(List<LocalSale> sales) async {
+    final groups = <String, Json>{};
+    for (final profileId in sales.map((sale) => sale.profileId).toSet()) {
+      final catalog =
+          (await database.readSnapshot(profileId))?['catalog'] as Map?;
+      final products = {
+        for (final row in jsonRows(catalog?['products'])) row['id']: row,
+      };
+      final categories = {
+        if (catalog?['mode'] != 'menu')
+          for (final row in jsonRows(catalog?['nodes'])) row['id']: row['name'],
+      };
+      for (final sale in sales.where((sale) => sale.profileId == profileId)) {
+        final request = jsonObjectFromString(sale.request);
+        final settlement = sale.settlement == null
+            ? null
+            : jsonObjectFromString(sale.settlement!);
+        final lines = jsonRows(settlement?['lines'] ?? request['quote']);
+        if (lines.isEmpty) return null;
+        for (final line in lines) {
+          if (line['status'] == 'void') continue;
+          final productId = line['product_id'];
+          final quantity = line['quantity'];
+          final subtotal = line['subtotal_minor'];
+          if (productId == null || quantity is! num || subtotal is! int) {
+            return null;
+          }
+          final product = products[productId];
+          final categoryId = line['category_id'] ?? product?['category_id'];
+          final portionId = line['portion_id'];
+          final portion = jsonRows(product?['portions'])
+              .where((p) => p['id'] == portionId)
+              .firstOrNull;
+          final modifiers = jsonRows(line['modifiers']);
+          final ids =
+              (line['modifier_ids'] as List? ?? modifiers.map((m) => m['id']))
+                  .cast<String>()
+                  .toList()
+                ..sort();
+          final key = jsonEncode([
+            sale.currency,
+            categoryId,
+            productId,
+            portionId,
+            ids,
+          ]);
+          final row = groups.putIfAbsent(key, () {
+            final options = {
+              for (final group in jsonRows(product?['modifier_groups']))
+                for (final option in jsonRows(group['options']))
+                  option['id']: option,
+              for (final option in modifiers) option['id']: option,
+            };
+            return {
+              'currency': sale.currency,
+              'category_id': categoryId,
+              'category_name':
+                  line['category_name'] ??
+                  categories[categoryId] ??
+                  (product != null && product['category_id'] == categoryId
+                      ? product['category_name']
+                      : null),
+              'product_id': productId,
+              'product_name':
+                  line['product_name'] ??
+                  line['name_km'] ??
+                  line['name_en'] ??
+                  product?['name'] ??
+                  productId,
+              'portion_id': portionId,
+              'portion_name':
+                  line['portion_name'] ??
+                  portion?['label'] ??
+                  portion?['label_km'] ??
+                  portion?['label_en'],
+              'modifiers': [
+                for (final id in ids) options[id] ?? {'id': id},
+              ],
+              'quantity_units': 0,
+              'subtotal_minor': 0,
+            };
+          });
+          row['quantity_units'] =
+              (row['quantity_units'] as int) + (quantity * 1000).round();
+          row['subtotal_minor'] = (row['subtotal_minor'] as int) + subtotal;
+        }
+      }
+    }
+    return groups.values.toList();
   }
 
   List<Json> _saleTotals(List<LocalSale> sales) {
@@ -272,18 +552,85 @@ class RegisterShiftReports {
           'currency': sale.currency,
           'exchange_rate': rate,
           'amount_minor': 0,
+          'tip_minor': 0,
           'paid_bills': 0,
+          'billed_minor': 0,
+          'refunds_minor': 0,
+          'refund_count': 0,
+          'subtotal_minor': 0,
+          'discount_minor': 0,
+          'tax_minor': 0,
         },
       );
       row['amount_minor'] = (row['amount_minor'] as int) + sale.total;
+      row['tip_minor'] =
+          (row['tip_minor'] as int) +
+          ((settlement?['tip_minor'] ?? data['tip_minor'] ?? 0) as int);
       if (sale.reversesSaleId == null) {
         row['paid_bills'] = (row['paid_bills'] as int) + 1;
+        row['billed_minor'] = (row['billed_minor'] as int) + sale.total;
+      } else {
+        row['refund_count'] = (row['refund_count'] as int) + 1;
+        row['refunds_minor'] = (row['refunds_minor'] as int) - sale.total;
+      }
+      final quote = jsonRows(data['quote']);
+      for (final field in ['subtotal_minor', 'discount_minor', 'tax_minor']) {
+        final accumulated = row[field] as int?;
+        final amount =
+            settlement?[field] ??
+            (data['bill_totals'] as Map?)?[field] ??
+            (quote.isEmpty
+                ? null
+                : quote.fold<int>(
+                    0,
+                    (total, line) => total + (line[field] as int? ?? 0),
+                  ));
+        row[field] = accumulated == null || amount is! int
+            ? null
+            : accumulated + amount;
       }
     }
     return groups.values.toList();
   }
 
-  Future<Json> _shiftSummary(String epoch, Json shift, bool manager) async {
+  Future<List<Json>> _closingBreakdown(String epoch, Json shift) async {
+    final id = shift['id'] as String;
+    final movements = await database.customSelect(
+      r"""WITH cash AS (
+        SELECT json_extract(o.value,'$.payment_type_id') AS tender,
+          json_extract(o.value,'$.currency') AS currency,'opening' AS kind,
+          json_extract(o.value,'$.amount_minor') AS amount
+        FROM store_operating_events e,json_each(e.envelope,'$.payload.opening_cash') o
+        WHERE e.epoch=?1 AND e.kind='open_shift' AND e.resource_id=?2
+        UNION ALL
+        SELECT json_extract(envelope,'$.payload.payment_type_id'),json_extract(envelope,'$.payload.currency'),
+          json_extract(envelope,'$.payload.kind'),json_extract(envelope,'$.payload.amount_minor')
+        FROM store_operating_events WHERE epoch=?1 AND kind='cash_movement'
+          AND json_extract(envelope,'$.payload.shift_id')=?2
+      ) SELECT tender,currency,kind,sum(amount) AS total FROM cash GROUP BY tender,currency,kind""",
+      variables: [Variable(epoch), Variable(id)],
+    ).get();
+    final amounts = {
+      for (final row in movements)
+        (row.read<String>('tender'), row.read<String>('currency'), row.read<String>('kind')): row.read<int>('total'),
+    };
+    return jsonRows(shift['counts']).map((row) {
+      int amount(String kind) => amounts[(row['payment_type_id'], row['currency'], kind)] ?? 0;
+      final opening = amount('opening');
+      final cashIn = amount('cash_in');
+      final cashOut = amount('cash_out');
+      return {...row, 'opening_minor': opening, 'cash_in_minor': cashIn,
+        'cash_out_minor': cashOut, 'sales_minor': (row['expected_minor'] as int) - opening - cashIn + cashOut};
+    }).toList();
+  }
+
+  Future<Json> _shiftSummary(
+    String epoch,
+    Json shift,
+    bool manager, {
+    required bool includeBills,
+    required bool includeProducts,
+  }) async {
     final id = shift['id'] as String;
     final opening = await database.storeShiftOpening(epoch, id);
     final openingPayload = opening == null
@@ -309,6 +656,39 @@ class RegisterShiftReports {
           'created_by_name': event.operatorName,
         },
     ];
+    return {
+      ..._historyRow(shift),
+      'opened_by_name': shift['opened_by_name'] ?? opening?.operatorName,
+      'closing_counts': shift['closing_counts'],
+      'drawer_counts': manager && shift['closed_at'] == null
+          ? shift['counts']
+          : [],
+      'tenders': [
+        for (final row in jsonRows(shift['counts']))
+          {
+            'payment_type_id': row['payment_type_id'],
+            'payment_type_name': row['payment_type_name'],
+            'currency': row['currency'],
+          },
+      ],
+      'sales': _saleTotals(sales),
+      if (includeProducts) 'product_rows': await _productRows(sales),
+      if (includeBills) 'bill_rows': await _reportBills(sales, id, day: false),
+      'payments': _paymentTotals(
+        sales,
+        jsonRows(openingPayload['payment_types']),
+      ),
+      'cash': [
+        if (manager)
+          for (final row in jsonRows(openingPayload['opening_cash']))
+            {...row, 'kind': 'opening'},
+        ...movements,
+      ],
+      'movements': movements.take(10).toList(),
+    };
+  }
+
+  List<Json> _paymentTotals(List<LocalSale> sales, List<Json> fallbackTypes) {
     final payments = <String, Json>{};
     for (final sale in sales) {
       final request = jsonObjectFromString(sale.request);
@@ -318,9 +698,10 @@ class RegisterShiftReports {
       final names = (request['receipt'] as Map?)?['payment_type_names'] as Map?;
       final draft = request['draft'] as Map?;
       final types = {
-        for (final type in jsonRows(
-          draft?['payment_types'] ?? openingPayload['payment_types'],
-        ))
+        for (final type in [
+          ...fallbackTypes,
+          ...jsonRows(draft?['payment_types']),
+        ])
           type['id']: type,
       };
       for (final payment in jsonRows(
@@ -353,34 +734,17 @@ class RegisterShiftReports {
         row[part] = (row[part] as int) + amount;
       }
     }
-    return {
-      ..._historyRow(shift),
-      'opened_by_name': shift['opened_by_name'] ?? opening?.operatorName,
-      'closing_counts': shift['closing_counts'],
-      'drawer_counts': manager && shift['closed_at'] == null
-          ? shift['counts']
-          : [],
-      'tenders': [
-        for (final row in jsonRows(shift['counts']))
-          {
-            'payment_type_id': row['payment_type_id'],
-            'payment_type_name': row['payment_type_name'],
-            'currency': row['currency'],
-          },
-      ],
-      'sales': _saleTotals(sales),
-      'payments': payments.values.toList(),
-      'cash': [
-        if (manager)
-          for (final row in jsonRows(openingPayload['opening_cash']))
-            {...row, 'kind': 'opening'},
-        ...movements,
-      ],
-      'movements': movements.take(10).toList(),
-    };
+    return payments.values.toList();
   }
 
-  Future<Json> _daySummary(Json day, Json profiles, List<Json> closed) async {
+  Future<Json> _daySummary(
+    String epoch,
+    Json day,
+    Json profiles,
+    List<Json> closed, {
+    required bool includeBills,
+    required bool includeProducts,
+  }) async {
     final id = day['id'] as String;
     final bills = await (database.select(
       database.heldBills,
@@ -401,11 +765,43 @@ class RegisterShiftReports {
       ...bills.map((row) => row.profileId),
       ...sales.map((row) => row.profileId),
     };
+    final counts = [
+      for (final shift in closed.where((row) => row['working_day_id'] == id))
+        for (final row in jsonRows(shift['closing_counts']))
+          {...row, 'shift_id': shift['id']},
+    ];
+    final cash = await database
+        .customSelect(
+          r"""WITH shifts AS (SELECT value AS id FROM json_each(?1)), cash AS (
+        SELECT 'opening' AS kind,json_extract(f.value,'$.currency') AS currency,
+          json_extract(f.value,'$.amount_minor') AS amount
+        FROM store_operating_events e JOIN shifts s ON s.id=e.resource_id,
+          json_each(e.envelope,'$.payload.opening_cash') f
+        WHERE e.epoch=?2 AND e.kind='open_shift'
+        UNION ALL
+        SELECT json_extract(e.envelope,'$.payload.kind'),json_extract(e.envelope,'$.payload.currency'),
+          json_extract(e.envelope,'$.payload.amount_minor')
+        FROM store_operating_events e JOIN shifts s ON s.id=json_extract(e.envelope,'$.payload.shift_id')
+        WHERE e.epoch=?2 AND e.kind='cash_movement'
+      ) SELECT kind,currency,sum(amount) AS amount_minor FROM cash GROUP BY kind,currency""",
+          variables: [
+            Variable<String>(
+              jsonEncode([for (final shift in shifts) shift['id']]),
+            ),
+            Variable<String>(epoch),
+          ],
+        )
+        .get();
     return {
       ...day,
       'shifts': shifts,
       'register_count': registers.length,
       'sales': _saleTotals(sales),
+      if (includeProducts) 'product_rows': await _productRows(sales),
+      if (includeBills) 'bill_rows': await _reportBills(sales, id, day: true),
+      'payments': _paymentTotals(sales, const []),
+      'cash': [for (final row in cash) row.data],
+      'closing_counts': counts,
       'open_bills': [
         for (final bill in bills)
           {
@@ -415,14 +811,12 @@ class RegisterShiftReports {
                 ((((await database.readSnapshot(bill.profileId))?['context']
                         as Map?)?['profile'])
                     as Map?)?['name'],
-            'table_code': jsonObjectFromString(bill.payload)['table_code'],
+            ...shiftDayBillFields(bill),
           },
       ],
-      'discrepancies': [
-        for (final shift in closed.where((row) => row['working_day_id'] == id))
-          for (final row in jsonRows(shift['closing_counts']))
-            if (row['variance_minor'] != 0) {...row, 'shift_id': shift['id']},
-      ],
+      'discrepancies': counts
+          .where((row) => row['variance_minor'] != 0)
+          .toList(),
     };
   }
 

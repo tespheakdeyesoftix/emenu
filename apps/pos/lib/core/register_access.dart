@@ -8,6 +8,7 @@ import 'package:drift/drift.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'api_endpoint.dart';
+import 'document_numbers.dart';
 import 'pos_api.dart';
 import 'pos_device_key.dart';
 import 'register_database.dart';
@@ -26,14 +27,25 @@ class RegisterAccess {
   String _pairedSessionKey(String id, String? otherProfile) =>
       'emenu.pos.store.session.$id${otherProfile == null ? '' : '.$otherProfile'}';
 
-  Future<Json> prepareProfile(PosApi api, String token, {Json? context}) async {
+  Future<Json> prepareProfile(PosApi api, String token, {Json? context, bool enablingStore = false}) async {
     final profileContext =
         context ?? await api.request(ApiEndpoint.context, token: token);
+    final profile = jsonObject(profileContext['profile']);
+    final config = jsonObject(profile['config'] ?? {});
+    final selectedIds = config['selected_ids'] as List?;
+    // The unscoped request still respects the menus assigned to the profile.
+    final menuId = selectedIds != null && selectedIds.length > 1
+        ? null
+        : defaultCatalogMenuId(profileContext);
     final responses = await Future.wait<Object>([
-      api.catalog(token, menuId: defaultCatalogMenuId(profileContext)),
+      api.catalog(token, menuId: menuId),
       api.pages(ApiEndpoint.tables, 'tables', token),
       api.pages(ApiEndpoint.customers, 'customers', token),
     ]);
+    if ((profileContext['document_numbering'] as Map?)?['series'] != null) {
+      await refreshDocumentRanges(database, api, token, profileContext,
+        storeOperations: enablingStore || await database.storeOperatingState() != null);
+    }
     return {
       'context': profileContext,
       'catalog': responses[0],

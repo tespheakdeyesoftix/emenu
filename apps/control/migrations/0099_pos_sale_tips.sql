@@ -1,0 +1,4 @@
+ALTER TABLE sales ADD COLUMN tip_minor INTEGER NOT NULL DEFAULT 0 CHECK (
+  (reverses_sale_id IS NULL AND tip_minor BETWEEN 0 AND 100000000000)
+  OR (reverses_sale_id IS NOT NULL AND tip_minor BETWEEN -100000000000 AND 0)
+);

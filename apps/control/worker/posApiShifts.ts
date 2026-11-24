@@ -1,3 +1,4 @@
+import { issueDocuments } from "./posDocumentNumbers";
 import { requirePosPermission } from "./posPermissions";
 import {
   allowsCashFloat,
@@ -29,9 +30,9 @@ import {
 import { daySummary, registerManager, shiftNameColumns, shiftSummary } from "./posApiShiftReports";
 
 const dayColumns =
-  "id branch_id business_date timezone opened_at opened_by closed_at closed_by base_currency";
+  "id document_number branch_id business_date timezone opened_at opened_by closed_at closed_by base_currency";
 const shiftColumns =
-  "id branch_id profile_id working_day_id opened_at opened_by closed_at closed_by activity_revision base_currency exchange_rate note";
+  "id document_number branch_id profile_id working_day_id opened_at opened_by closed_at closed_by activity_revision base_currency exchange_rate note";
 const dayJson = jsonRow("d", dayColumns);
 const shiftJson = jsonRow("s", shiftColumns);
 type WorkingDay = {
@@ -51,7 +52,7 @@ type CashierShift = {
 function selectDay(context: PosContext, id?: string) {
   return sql(
     context.db,
-    `SELECT * FROM working_days WHERE business_id=? AND branch_id=?
+    `SELECT d.*, ${shiftNameColumns("d")} FROM working_days d WHERE business_id=? AND branch_id=?
     AND ${id ? "id=?" : "closed_at IS NULL"}`,
     context.identity.business_id,
     context.profile.branch_id,
@@ -189,9 +190,19 @@ export async function readOperations(
   const days = resource === "working-days";
   const manager = registerManager(identity.role);
   const branch = manager && url.searchParams.get("scope") === "branch";
+  const includeBills = url.searchParams.get("include_bills") === "true";
+  const includeProducts = url.searchParams.get("include_products") === "true";
   if (!id) {
     const table = days ? "working_days" : "cashier_shifts";
     const date = url.searchParams.get("business_date");
+    if (days && url.searchParams.has("closed")) {
+      requireManager(identity.role);
+      if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) invalid("Choose a valid business date");
+      return respond(await pageOf(db, url, table,
+        `SELECT d.*, ${shiftNameColumns("d")} FROM working_days d
+        WHERE d.business_id=? AND d.branch_id=? AND d.closed_at IS NOT NULL ${date ? "AND d.business_date=?" : ""}
+        ORDER BY d.opened_at DESC,d.id DESC`, [identity.business_id, profile.branch_id, ...(date ? [date] : [])]));
+    }
     const businessDate = "coalesce(d.business_date,s.business_date,(SELECT min(business_date) FROM sales WHERE shift_id=s.id),date(s.opened_at))";
     if (!days && (date || branch || url.searchParams.has("closed"))) {
       const filters = [`s.business_id=? AND s.${branch ? "branch_id" : "profile_id"}=?`];
@@ -210,8 +221,10 @@ export async function readOperations(
         }
       }
       const data = await pageOf(db, url, table,
-        `SELECT s.id,s.profile_id,s.working_day_id,s.opened_at,s.opened_by,s.closed_at,s.closed_by,s.note,
-          ${businessDate} AS business_date,p.name AS profile_name,${shiftNameColumns("s")}
+        `SELECT s.id,s.document_number,s.profile_id,s.working_day_id,s.opened_at,s.opened_by,s.closed_at,s.closed_by,s.note,
+          ${businessDate} AS business_date,p.name AS profile_name,${shiftNameColumns("s")},
+          (SELECT count(*) FROM cashier_shift_closing_counts c WHERE c.shift_id=s.id) AS count_rows,
+          (SELECT count(*) FROM cashier_shift_closing_counts c WHERE c.shift_id=s.id AND c.variance_minor<>0) AS variance_rows
         FROM cashier_shifts s JOIN pos_profiles p ON s.profile_id=p.id
         LEFT JOIN working_days d ON s.working_day_id=d.id
         WHERE ${filters.join(" AND ")} ORDER BY s.opened_at DESC,s.id DESC`, params);
@@ -240,7 +253,7 @@ export async function readOperations(
   if (days && action === "summary") {
     const day = await selectDay(context, id);
     if (!day) missing("Working day");
-    return respond({ ...day, ...await daySummary(context, id) });
+    return respond({ ...day, ...await daySummary(context, id, includeBills, includeProducts) });
   }
   if (days && !action) {
     const row = await sql(
@@ -262,7 +275,7 @@ export async function readOperations(
     const result = shiftResult(id);
     const [details, summary, eligible] = await Promise.all([
       sql(db, result.query, ...result.params).first<string>("value"),
-      shiftSummary(context, id, manager && !shift.closed_at ? expectedCounts(db, id) : undefined),
+      shiftSummary(context, id, includeBills, includeProducts, manager && !shift.closed_at ? expectedCounts(db, id) : undefined),
       manager && context.config.cashier_shift_enabled && context.config.working_day_enabled === Boolean(shift.working_day_id)
         ? sql(db, `SELECT 1 FROM cashier_shifts s WHERE s.id=? AND s.profile_id=? AND ${reopenEligible}`,
           id, profile.id).first<number>() : null,
@@ -275,8 +288,9 @@ export async function readOperations(
         db,
         url,
         "cash_floats",
-        `SELECT * FROM cash_floats
-      WHERE shift_id=? ORDER BY created_at,id`,
+        `SELECT f.*,u.display_name AS created_by_name FROM cash_floats f
+        LEFT JOIN users u ON u.id=f.created_by
+        WHERE f.shift_id=? ORDER BY f.created_at,f.id`,
         [id],
       ),
     );
@@ -294,11 +308,13 @@ export async function readOperations(
         counts: results,
       });
     }
-    const { revision, rows } = await reconciliationSnapshot(db, id);
+    const { revision, rows, pendingBillIds } = await reconciliationSnapshot(db, id);
     return respond({
       shift_id: id,
       activity_revision: revision.activity_revision,
-      counts: manager ? rows : rows.map(({ expected_minor, ...row }) => row),
+      pending_bill_ids: pendingBillIds,
+      counts: manager ? rows : rows.map(({ payment_type_id, payment_type_name, currency, payment_kind }) =>
+        ({ payment_type_id, payment_type_name, currency, payment_kind })),
     });
   }
   if (action) missing("Endpoint");
@@ -343,6 +359,7 @@ export async function writeDay(
           actor,
           context.storeImport?.baseCurrency ?? identity.currency,
         ),
+        issueDocuments(context, "working_day", context.localDate, [{ id: day, claim: command.body.document_claim }]),
       ],
       dayResult(day),
     );
@@ -401,33 +418,44 @@ function expectedCounts(db: D1Database, shiftId: string) {
         json_each(CASE WHEN json_type(t.value,'$.currency')='text'
           THEN json_array(json_extract(t.value,'$.currency'))
           ELSE json_extract(t.value,'$.currencies') END) currency WHERE s.id=?1
-    ), entries(payment_type_id,payment_type_name,payment_kind,currency,amount_minor) AS (
-      SELECT payment_type_id,payment_type_name,payment_kind,currency,0 FROM configured
+    ), payments AS (
+      SELECT coalesce(t.payment_type_id, CASE WHEN p.payment_kind='cash' THEN (
+        SELECT min(d.payment_type_id) FROM configured d WHERE d.payment_kind='cash' AND d.currency=p.currency
+      ) END, p.payment_type_id) AS tender_id, p.*
+      FROM sales s JOIN sale_payments p ON p.sale_id=s.id
+      LEFT JOIN configured t ON t.payment_type_id=p.payment_type_id AND t.currency=p.currency
+      WHERE s.shift_id=?1 AND s.status='paid'
+    ), entries(payment_type_id,payment_type_name,payment_kind,currency,kind,amount) AS (
+      SELECT payment_type_id,payment_type_name,payment_kind,currency,'configured',0 FROM configured
       UNION ALL
-      SELECT cf.payment_type_id,tender.payment_type_name,tender.payment_kind,cf.currency,
-        CASE WHEN cf.kind='cash_out' THEN -cf.amount_minor ELSE cf.amount_minor END
-      FROM cash_floats cf JOIN configured tender
-        ON tender.payment_type_id=cf.payment_type_id AND tender.currency=cf.currency
-      WHERE cf.shift_id=?1
+      SELECT f.payment_type_id,t.payment_type_name,t.payment_kind,f.currency,f.kind,f.amount_minor
+      FROM cash_floats f JOIN configured t ON t.payment_type_id=f.payment_type_id AND t.currency=f.currency
+      WHERE f.shift_id=?1
       UNION ALL
-      SELECT COALESCE(drawer.payment_type_id,p.payment_type_id),COALESCE(drawer.payment_type_name,p.payment_type_name),
-        p.payment_kind,p.currency,p.amount_minor
-      FROM sales sale JOIN sale_payments p ON p.sale_id=sale.id
-      LEFT JOIN configured drawer ON p.payment_kind='cash' AND drawer.payment_kind='cash' AND drawer.currency=p.currency
-      WHERE sale.shift_id=?1 AND sale.status='paid'
-    ) SELECT payment_type_id,max(payment_type_name) AS payment_type_name,max(payment_kind) AS payment_kind,
-      currency,sum(amount_minor) AS expected_minor
+      SELECT p.tender_id,coalesce(t.payment_type_name,p.payment_type_name),p.payment_kind,p.currency,'sale',p.amount_minor
+      FROM payments p LEFT JOIN configured t ON t.payment_type_id=p.tender_id AND t.currency=p.currency
+    ) SELECT payment_type_id,max(payment_type_name) AS payment_type_name,max(payment_kind) AS payment_kind,currency,
+      sum(CASE WHEN kind='opening' THEN amount ELSE 0 END) AS opening_minor,
+      sum(CASE WHEN kind='sale' THEN amount ELSE 0 END) AS sales_minor,
+      sum(CASE WHEN kind='cash_in' THEN amount ELSE 0 END) AS cash_in_minor,
+      sum(CASE WHEN kind='cash_out' THEN amount ELSE 0 END) AS cash_out_minor,
+      sum(CASE WHEN kind='cash_out' THEN -amount ELSE amount END) AS expected_minor
       FROM entries GROUP BY payment_type_id,currency ORDER BY payment_type_id,currency`,
     shiftId,
   );
 }
 
+const pendingShiftBills = `SELECT sale.id FROM sales sale JOIN cashier_shifts shift ON shift.profile_id=sale.profile_id
+  WHERE shift.id=? AND sale.status IN ('open','submitted','bill_requested')`;
+
 async function reconciliationSnapshot(db: D1Database, id: string) {
-  const [revision, totals] = await db.batch([
+  const [revision, totals, pending] = await db.batch<Record<string, unknown>>([
     sql(db, "SELECT activity_revision,closed_at FROM cashier_shifts WHERE id=?", id),
     expectedCounts(db, id),
+    sql(db, pendingShiftBills, id),
   ]);
   return {
+    pendingBillIds: pending.results.map(row => row.id as string),
     revision: revision.results[0] as { activity_revision: number; closed_at: string | null },
     rows: totals.results as Count[],
   };
@@ -454,7 +482,7 @@ function declaredCounts(body: Record<string, unknown>, rows: Count[]) {
 
 export async function reviewShift(context: PosContext, id: string, body: Record<string, unknown>) {
   if (!(await selectShift(context, id))) missing("Cashier shift");
-  const { revision, rows } = await reconciliationSnapshot(context.db, id);
+  const { revision, rows, pendingBillIds } = await reconciliationSnapshot(context.db, id);
   if (revision.closed_at) conflict("This cashier shift is closed", "CASHIER_SHIFT_CLOSED");
   if (integer(body.activity_revision, "activity_revision", 1) !== revision.activity_revision)
     conflict("Refresh the shift reconciliation", "RECONCILIATION_CHANGED");
@@ -462,9 +490,10 @@ export async function reviewShift(context: PosContext, id: string, body: Record<
   return respond({
     shift_id: id,
     activity_revision: revision.activity_revision,
-    counts: rows.map(({ expected_minor, ...row }) => {
+    pending_bill_ids: pendingBillIds,
+    counts: rows.map((row) => {
       const amount = declared.get(countKey(row))!.declared_minor;
-      return { ...row, declared_minor: amount, variance_minor: amount - expected_minor };
+      return { ...row, declared_minor: amount, variance_minor: amount - row.expected_minor };
     }),
   });
 }
@@ -583,7 +612,7 @@ export async function writeShift(
     return command.commit(
       201,
       openGuard(day, null),
-      writes,
+      [...writes, issueDocuments(context, "cashier_shift", day?.business_date ?? context.localDate, [{ id: shift, claim: command.body.document_claim }])],
       shiftResult(shift),
     );
   }
@@ -664,7 +693,12 @@ export async function writeShift(
   );
   if (revision !== shift.activity_revision)
     conflict("Refresh the shift reconciliation", "RECONCILIATION_CHANGED");
-  const { results } = await expectedCounts(db, id).all<Count>();
+  const { rows: results, pendingBillIds } = await reconciliationSnapshot(db, id);
+  const acknowledged = context.storeImport ? null : command.body.acknowledged_pending_bill_ids ?? [];
+  if (acknowledged != null && (!Array.isArray(acknowledged) || acknowledged.some(value => typeof value !== "string")))
+    invalid("Invalid pending bills");
+  if (Array.isArray(acknowledged) && pendingBillIds.some(bill => !acknowledged.includes(bill)))
+    conflict("Review the pending bills before closing.", "SHIFT_PENDING_BILLS_CHANGED");
   const declared = declaredCounts(command.body, results);
   if (context.storeImport) {
     if (results.some((row) => declared.get(countKey(row))!.expected_minor !== row.expected_minor)) {
@@ -677,9 +711,9 @@ export async function writeShift(
   return command.commit(
     200,
     {
-      query:
-        "EXISTS (SELECT 1 FROM cashier_shifts WHERE id=? AND closed_at IS NULL AND activity_revision=?)",
-      params: [id, revision],
+      query: "EXISTS (SELECT 1 FROM cashier_shifts WHERE id=? AND closed_at IS NULL AND activity_revision=?)" +
+        (acknowledged == null ? "" : ` AND NOT EXISTS (${pendingShiftBills} AND sale.id NOT IN (SELECT value FROM json_each(?)))`),
+      params: acknowledged == null ? [id, revision] : [id, revision, id, JSON.stringify(acknowledged)],
       allowReadOnly: true,
     },
     [

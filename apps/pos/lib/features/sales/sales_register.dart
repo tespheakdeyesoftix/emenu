@@ -7,7 +7,7 @@ import '../../core/register_database.dart';
 
 /// Register infrastructure used by sales, shared by standalone and paired tills.
 abstract interface class SalesRegister {
-  static const sellTab = 0, tablesTab = 3;
+  static const sellTab = 0, historyTab = 1, tablesTab = 3;
 
   RegisterDatabase get database;
   RegisterAccess get access;
@@ -40,7 +40,7 @@ abstract interface class SalesRegister {
   });
   Future<void> run(Future<void> Function() action);
   Future<bool> reloadMenu();
-  Future<void> sendCommand(RegisterAction action, Json body);
+  Future<Json> sendCommand(RegisterAction action, Json body);
   Future<void> refreshAfterStoreOperation();
   void wakeSaleSync();
   void showError(Object error);

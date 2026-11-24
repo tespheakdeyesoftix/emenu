@@ -4,11 +4,11 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../../core/pos_api.dart';
 import '../../../core/pricing.dart';
-import '../../../helpers/helper.dart';
 import 'cart_line.dart';
 import 'sale_history_entry.dart';
 import 'sale_service.dart';
 import 'widgets/receipt_dialog.dart';
+import 'widgets/void_bill_note.dart';
 
 String salesActivityLabel(
   BuildContext context,
@@ -57,13 +57,15 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
     _service.openHeldBillFromHistory(_entry.bill!);
   }
 
-  Future<void> _discard() async {
-    if (!widget.isCurrent() || !await confirmDiscard(context, 'discard')) {
-      return;
-    }
-    if (!mounted || !widget.isCurrent()) return;
+  Future<void> _voidBill() async {
+    final voided = await confirmVoidBill(
+      context,
+      service: _service,
+      bill: _entry.bill!,
+      isCurrent: widget.isCurrent,
+    );
+    if (!voided || !mounted || !widget.isCurrent()) return;
     Navigator.pop(context);
-    await _service.discardBill(_entry.bill!);
     widget.afterChange();
   }
 
@@ -99,7 +101,7 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
   Widget build(BuildContext context) {
     final sale = _entry.sale;
     return AlertDialog(
-      title: Text('${'sales_details'.tr} #${_entry.reference}'),
+      title: Text('${'sales_details'.tr} ${_entry.displayReference}'),
       content: SizedBox(
         width: 560,
         child: SingleChildScrollView(
@@ -137,7 +139,15 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
       ),
       actions: [
         if (_entry.bill != null) ...[
-          TextButton(onPressed: _discard, child: Text('discard'.tr)),
+          Obx(
+            () => TextButton(
+              onPressed: _service.canVoidBills ? _voidBill : null,
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
+              child: Text('sale_void_bill'.tr),
+            ),
+          ),
           FilledButton(onPressed: _resume, child: Text('sales_resume'.tr)),
         ],
         if (sale != null) ...[
@@ -210,8 +220,14 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
     final totals = <String, int>{};
     final currency = data['currency'] as String? ?? _entry.currency;
     final total = data['total_minor'] as int? ?? _entry.amount;
+    final tip = (data['tip_minor'] as int?) ?? 0;
     final reason = data['reason'] as String?;
+    final cancelPrintReason =
+        (data['cancel_print_reason'] ?? receipt['cancel_print_reason']) as String?;
     final saleNote = data['note'] as String?;
+    final billDiscount = historyObject(data['bill_discount']);
+    final billDiscountNote = billDiscount['note'] as String?;
+    final billDiscountAmount = data['bill_discount_amount_minor'] as int?;
     final original =
         data['reverses_sale_id'] as String? ?? _entry.sale?.reversesSaleId;
     final reversedBy = data['reversed_by_sale_id'] as String?;
@@ -251,7 +267,15 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
             line['portion_name'] ?? historyObject(saved['portion'])['label'];
         final note = line['note'] as String?;
         final freeReason = line['free_reason'] as String?;
-        final discountNote = line['discount_note'] as String?;
+        final discountDetails = [
+          if (line['discount_bps'] case final int rate)
+            displayDiscount(
+              -(line['discount_minor'] as int? ?? 0),
+              currency,
+              rateBps: rate,
+            ),
+          if (line['discount_note'] case final String note) note,
+        ];
         final voidReason = line['void_reason'] as String?;
         for (final field in const [
           'subtotal_minor',
@@ -267,7 +291,7 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
             '${line['quantity']} × $name${portion == null ? '' : ' · $portion'}'
             '${note == null || note.isEmpty ? '' : '\n$note'}'
             '${freeReason == null ? '' : '\n${'cart_free'.tr} · $freeReason'}'
-            '${discountNote == null ? '' : '\n${'cart_discount'.tr} · $discountNote'}'
+            '${discountDetails.isEmpty ? '' : '\n${'cart_discount'.tr} · ${discountDetails.join(' · ')}'}'
             '${voidReason == null ? '' : '\n$voidReason'}',
             voided
                 ? 'sales_void'.tr
@@ -278,6 +302,9 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
         );
       }
     }
+    final savedBillTotals = historyObject(data['bill_totals']);
+    final savedTax = savedBillTotals['tax_minor'] ?? data['tax_minor'];
+    if (savedTax is int) totals['tax_minor'] = savedTax;
     final names = historyObject(receipt['payment_type_names']);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -285,6 +312,8 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
         _header(data),
         if (saleNote != null && saleNote.isNotEmpty)
           Text('${'sale_note'.tr} · $saleNote'),
+        if (cancelPrintReason != null && cancelPrintReason.isNotEmpty)
+          Text('${'cancel_print_reason'.tr} · $cancelPrintReason'),
         if (original != null)
           Text('${'original_receipt'.tr} #${saleHistoryReference(original)}'),
         if (reversedBy != null)
@@ -300,11 +329,24 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
           _detailRow('cart_subtotal'.tr, displayAmount(subtotal, currency)),
         if (totals['discount_minor'] case final discount? when discount != 0)
           _detailRow('sales_discount'.tr, displayAmount(discount, currency)),
+        if (billDiscountAmount != null && billDiscountNote != null)
+          _detailRow(
+            '${'cart_bill_discount'.tr} · $billDiscountNote',
+            displayDiscount(
+              -billDiscountAmount,
+              currency,
+              rateBps: billDiscount['percent_bps'] as int?,
+            ),
+          ),
         if (totals['tax_minor'] case final tax? when tax != 0)
           _detailRow('receipt_tax'.tr, displayAmount(tax, currency)),
+        if (tip != 0) ...[
+          _detailRow('payment_bill_total'.tr, displayAmount(total, currency)),
+          _detailRow('payment_tip'.tr, displayAmount(tip, currency)),
+        ],
         _detailRow(
           'total'.tr,
-          displayAmount(total, currency),
+          displayAmount(total + tip, currency),
           emphasized: true,
         ),
         if (payments.isNotEmpty) const Divider(),

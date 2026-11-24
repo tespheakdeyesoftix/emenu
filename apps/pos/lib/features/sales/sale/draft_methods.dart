@@ -1,6 +1,11 @@
 part of 'sale_service.dart';
 
 extension SaleDraftMethods on SaleService {
+  void keepCartAfterOperatorSwitch(List<String> parkedTableIds) {
+    _parkedTableIds.assignAll(parkedTableIds);
+    billGeneration++;
+  }
+
   Future<void> loadCart(RegisterOperator actor) async {
     final profileId = installation.value!.profileId;
     final (draft, waiting, parked) = await database.transaction(
@@ -17,13 +22,16 @@ extension SaleDraftMethods on SaleService {
     _parkedTableIds.assignAll(parked);
     if (draft == null) return;
     final saved = jsonObject(jsonDecode(draft.payload));
+    _selectedPriceListRule.value = saved['price_list_rule_id'] as String?;
     final quote = saved['quote_context'];
     _quoteContext.value = quote == null ? null : jsonObject(quote);
     tableId.value = saved['table_id'] as String?;
+    _additionalTableBill.value = saved['additional_table_bill'] == true;
     guestCover.value = saved['guest_cover'] as int?;
     selectedPostingDate.value = saved['posting_date'] as String?;
     customerId.value = saved['customer_id'] as String?;
     saleNote.value = saved['note'] as String?;
+    _billDiscount.value = readBillDiscount(saved['bill_discount']);
     final lines = jsonRows(saved['lines']);
     if (draft.billId case final String id) {
       _activeBill.value = (id: id, revision: saved['bill_revision'] as int);
@@ -66,11 +74,16 @@ extension SaleDraftMethods on SaleService {
     }
     final available = tables.any((table) => table['id'] == selected);
     if (available &&
-        (!clearEmpty || cart.isNotEmpty || guestCover.value != null ||
+        (!clearEmpty ||
+            _additionalTableBill.value ||
+            cart.isNotEmpty ||
+            guestCover.value != null ||
             saleNote.value != null)) {
       return;
     }
     tableId.value = null;
+    _additionalTableBill.value = false;
+    _tableMove.value = null;
     guestCover.value = null;
     _saveCart();
   }
@@ -86,14 +99,20 @@ extension SaleDraftMethods on SaleService {
     final payload = (items.isNotEmpty || _hasBillDetails)
         ? jsonEncode({
             'bill_revision': bill?.revision,
+            'price_list_rule_id': ?selectedPriceListRule,
             'quote_context': items.isEmpty && bill == null
                 ? null
                 : _quoteContext.value,
-            'table_id': tableId.value,
+            'table_id': _tableMove.value == null
+                ? tableId.value
+                : _tableMove.value!.from,
+            if (_additionalTableBill.value) 'additional_table_bill': true,
             'guest_cover': guestCover.value,
             'posting_date': selectedPostingDate.value,
             'customer_id': customerId.value,
             if (saleNote.value != null) 'note': saleNote.value,
+            if (billDiscount != null && (items.isNotEmpty || bill != null))
+              'bill_discount': billDiscountJson(billDiscount),
             'lines': items.map((line) => line.heldSnapshot).toList(),
             'voided_lines': voids.map((line) => line.heldSnapshot).toList(),
           })
@@ -125,7 +144,8 @@ extension SaleDraftMethods on SaleService {
     });
   }
 
-  Future<void> flushCart() async {
+  Future<void> flushCart({bool persistCurrent = false}) async {
+    if (persistCurrent) _saveCart();
     await _cartWrites;
     if (!_cartSaveFailed) return;
     _saveCart();

@@ -27,17 +27,13 @@ extension SaleMethods on SaleController {
   }
 
   Future<void> pay(BuildContext context, int total) async {
-    if (!service.canPay || !service.allowsAction("allow_process_payment")) return;
-    if (total != service.cartTotal) {
-      service.message.value = 'PRICE_CHANGED';
-      return;
-    }
-    if (total == 0) {
-      await service.checkout(const []);
-      return;
-    }
+    if (!_validatePayment(total)) return;
+    final navigator = Navigator.of(context, rootNavigator: true);
     final generation = service.billGeneration;
-    final payments = await showDialog<List<Json>>(
+    final operator = service.operator.value;
+    final profileId = service.installation.value?.profileId;
+    if (operator == null || profileId == null) return;
+    final payment = await showDialog<PaymentSelection>(
       context: context,
       builder: (_) => PaymentDialog(
         total: total,
@@ -45,31 +41,221 @@ extension SaleMethods on SaleController {
         rate: service.exchangeRate,
         types: service.quotePaymentTypes,
         defaultType: service.quoteConfig['default_payment_type_id'] as String?,
+        tipsEnabled: service.supportsSaleTips,
       ),
     );
     if (!context.mounted ||
-        payments == null ||
+        payment == null ||
         generation != service.billGeneration ||
-        !service.canPay) {
+        operator.id != service.operator.value?.id ||
+        profileId != service.installation.value?.profileId ||
+        !_validatePayment(total)) {
       return;
+    }
+    final saved = await service.checkout(payment.entries, tip: payment.tip);
+    if (payment.printReceipt && saved != null) {
+      await _printCheckoutReceipt(navigator, saved, operator.id, profileId);
+    }
+  }
+
+  Future<void> quickPay(BuildContext context) async {
+    final total = service.cartPreviewTotal;
+    if (!_validatePayment(total)) return;
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final generation = service.billGeneration;
+    final operatorId = service.operator.value?.id;
+    final profileId = service.installation.value?.profileId;
+    if (operatorId == null || profileId == null) return;
+
+    try {
+      final tender = _quickPayTender(total);
+      final confirmation = tender == null
+          ? 'payment_settle_confirm'.trParams({
+              'amount': displayAmount(total, service.currency),
+            })
+          : 'quick_pay_confirm'.trParams({
+              'amount': displayAmount(tender.amount, tender.currency),
+              'method': tender.name,
+            });
+      final printReceipt = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text('sale_quick_pay'.tr),
+          content: Text(confirmation),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text('cancel'.tr),
+            ),
+            OutlinedButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text('payment_pay_without_print'.tr),
+            ),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              icon: const Icon(Icons.print_outlined),
+              label: Text('payment_pay_and_print'.tr),
+            ),
+          ],
+        ),
+      );
+      if (!context.mounted ||
+          isClosed ||
+          printReceipt == null ||
+          generation != service.billGeneration ||
+          operatorId != service.operator.value?.id ||
+          profileId != service.installation.value?.profileId ||
+          !_validatePayment(total)) {
+        return;
+      }
+      if (_quickPayTender(total) != tender) {
+        service.message.value = 'quick_pay_method_changed';
+        return;
+      }
+      final saved = await service.checkout(
+        [
+          if (tender != null)
+            {
+              'payment_type_id': tender.id,
+              'currency': tender.currency,
+              'amount_minor': tender.amount,
+              'entry_type': 'tender',
+            },
+        ],
+        closeSaleOnSuccess: true,
+      );
+      if (saved != null && printReceipt) {
+        await _printCheckoutReceipt(navigator, saved, operatorId, profileId);
+      }
+    } on FormatException catch (error) {
+      service.register.showError(error);
+    }
+  }
+
+  ({String id, String name, String currency, int amount})? _quickPayTender(
+    int total,
+  ) {
+    if (total == 0) return null;
+    final id = service.config['default_payment_type_id'];
+    final type = service.quotePaymentTypes.firstWhereOrNull(
+      (type) => type['id'] == id,
+    );
+    final name = type?['name'];
+    if (id is! String || id.isEmpty || type == null || name is! String) {
+      throw const FormatException('quick_pay_default_required');
+    }
+    final currencies = paymentCurrencies(type).where(
+      (currency) => currency == 'USD' || currency == 'KHR',
+    );
+    final base = service.currency;
+    final currency = currencies.contains(base) ? base : currencies.firstOrNull;
+    if (currency == null) {
+      throw const FormatException('quick_pay_default_required');
+    }
+    var amount = total;
+    var baseAmount = total;
+    if (currency != base) {
+      try {
+        amount = primaryToSecondary(total, base, service.exchangeRate);
+        baseAmount = secondaryToPrimary(amount, base, service.exchangeRate);
+      } on FormatException {
+        throw const FormatException('quick_pay_amount_unavailable');
+      }
+    }
+    if (amount <= 0 || amount > maxPosAmount || baseAmount != total) {
+      throw const FormatException('quick_pay_amount_unavailable');
+    }
+    return (id: id, name: name, currency: currency, amount: amount);
+  }
+
+  Future<void> _printCheckoutReceipt(
+    NavigatorState navigator,
+    Json saved,
+    String operatorId,
+    String profileId,
+  ) async {
+    try {
+      final saleId = saved['bill_id'] as String;
+      final cached = service.pending
+          .where((row) => row.$1.id == saleId)
+          .firstOrNull;
+      final sale = saved['sale'] is Map
+          ? LocalSale.fromJson(jsonObject(saved['sale']))
+          : cached?.$1 ?? await service.database.originalSale(profileId, saleId);
+      if (!navigator.mounted ||
+          isClosed ||
+          service.operator.value?.id != operatorId ||
+          service.installation.value?.profileId != profileId) {
+        return;
+      }
+      if (sale == null) {
+        service.message.value = 'payment_receipt_unavailable';
+        return;
+      }
+      await showDialog<void>(
+        context: navigator.context,
+        barrierDismissible: false,
+        builder: (_) => ReceiptDialog(
+          sale: sale,
+          syncStatus: cached?.$2.status ?? 'pending',
+          printOnOpen: true,
+          recordPrint: (copies) =>
+              service.recordReceiptPrint(sale, operatorId, copies),
+        ),
+      );
+    } catch (error) {
+      service.register.showError(error);
+    }
+  }
+
+  bool _validatePayment(int total) {
+    if (service.cart.isEmpty || service.busy.value) return false;
+    final blocker = service.paymentBlocker;
+    if (blocker != null) {
+      service.message.value = blocker;
+      return false;
     }
     if (total != service.cartTotal) {
       service.message.value = 'PRICE_CHANGED';
-      return;
+      return false;
     }
-    await service.checkout(payments);
+    if (total > 0 && service.quotePaymentTypes.isEmpty) {
+      service.message.value = 'PAYMENT_TYPE_REQUIRED';
+      return false;
+    }
+    return true;
   }
 
-  Future<void> submitOrder(BuildContext context) async {
-    if (_confirmingSubmit || !service.canSubmit) return;
+  Future<void> submitOrder(BuildContext context, {bool startNew = false}) async {
+    final alreadyRequested = startNew && service.billRequested;
+    final canSubmit = startNew ? service.canSubmitAndNew : service.canSubmit;
+    if (_confirmingSubmit || (!alreadyRequested && !canSubmit)) return;
     final generation = service.billGeneration;
     _confirmingSubmit = true;
     try {
-      if (await app.onConfirm('cart_submit_confirm'.tr) &&
+      if (!alreadyRequested && !await app.onConfirm('cart_submit_confirm'.tr)) {
+        return;
+      }
+      if (!context.mounted || isClosed || generation != service.billGeneration) {
+        return;
+      }
+      final started = alreadyRequested
+          ? await service.startNewAfterRequestedBill()
+          : await service.submitOrder(startNew: startNew);
+      if (!started || isClosed) return;
+      selectedLine.value = null;
+      if (!startNew || !context.mounted || !service.promptGuestCover) return;
+
+      final table = service.selectedTable;
+      if (table == null) return;
+      final newBill = service.billGeneration;
+      final cover = await inputGuestCover(table, null);
+      if (cover != null &&
           context.mounted &&
           !isClosed &&
-          generation == service.billGeneration) {
-        if (await service.submitOrder()) selectedLine.value = null;
+          newBill == service.billGeneration &&
+          service.tableId.value == table['id']) {
+        service.setGuestCover(cover);
       }
     } finally {
       _confirmingSubmit = false;
@@ -160,6 +346,208 @@ extension SaleMethods on SaleController {
     }
   }
 
+  Future<void> cancelPrintBill(BuildContext context) async {
+    if (!service.checkCancelPrintBill()) return;
+    final generation = service.billGeneration;
+    final profileId = service.installation.value?.profileId;
+    if (profileId == null) return;
+    try {
+      await NoteDialogWidget.edit(
+        context,
+        database: service.database,
+        noteKey: 'cancel_print_bill:$profileId',
+        title: 'cancel_print_bill'.tr,
+        initial: null,
+        requireReason: true,
+        apply: (reason) async {
+          if (isClosed ||
+              generation != service.billGeneration ||
+              profileId != service.installation.value?.profileId) {
+            return false;
+          }
+          return service.cancelPrintBill(reason);
+        },
+      );
+    } catch (error) {
+      service.register.showError(error);
+    }
+  }
+
+  Future<void> voidActiveBill(BuildContext context) async {
+    final bill = service.activeHeldBill;
+    if (bill == null) return;
+    final generation = service.billGeneration;
+    final voided = await confirmVoidBill(
+      context,
+      service: service,
+      bill: bill,
+      isCurrent: () => !isClosed && generation == service.billGeneration,
+    );
+    if (voided && !isClosed) selectedLine.value = null;
+  }
+
+  Future<void> splitBill(BuildContext context) async {
+    final source = service.activeHeldBill;
+    if (!service.canOpenBillSplit || source == null) return;
+    if (!service.supportsBillSplit) {
+      service.message.value = 'SERVER_UPGRADE_REQUIRED';
+      return;
+    }
+    final saved = jsonObjectFromString(source.payload);
+    if (service.hasUnsavedBillChanges || !CartLine.billItemsSubmitted(saved)) {
+      service.message.value = 'SPLIT_SUBMIT_REQUIRED';
+      return;
+    }
+    await _editBillSplit(context, source, offerGroupReview: true);
+  }
+
+  Future<bool> _editBillSplit(
+    BuildContext context,
+    HeldBill source, {
+    bool offerGroupReview = false,
+  }) async {
+    final saved = jsonObjectFromString(source.payload);
+    if (saved['status'] == 'bill_requested') {
+      service.message.value = 'BILL_REQUESTED';
+      return false;
+    }
+    if (service.hasUnsavedBillChanges || !CartLine.billItemsSubmitted(saved)) {
+      service.message.value = 'SPLIT_SUBMIT_REQUIRED';
+      return false;
+    }
+    final groupId = saved['split_root_id'] as String?;
+    final editable = <HeldBill>[];
+    final readOnly = <HeldBill>[];
+    if (source.tableId != null) {
+      for (final candidate in service.heldBills) {
+        if (candidate.id == source.id || candidate.profileId != source.profileId ||
+            candidate.tableId != source.tableId) continue;
+        final data = jsonObjectFromString(candidate.payload);
+        if (service.supportsTableBillSplit && editable.length < maxSplitBills - 1 &&
+            candidate.workingDayId == source.workingDayId &&
+            data['status'] == 'submitted' && jsonRows(data['lines']).isNotEmpty &&
+            CartLine.billItemsSubmitted(data) && compatibleTableSplitBills(saved, data)) {
+          editable.add(candidate);
+        } else {
+          readOnly.add(candidate);
+        }
+      }
+    }
+    final tableBills = editable.isEmpty ? <HeldBill>[] : [source, ...editable];
+    if (groupId != null && tableBills.isEmpty && !service.supportsRepeatBillSplit) {
+      service.message.value = 'SERVER_UPGRADE_REQUIRED';
+      return false;
+    }
+    final lines = CartLine.billLines(saved);
+    if (lines.isEmpty) return false;
+    final generation = service.billGeneration;
+    final quote = jsonObject(saved['quote_context']);
+    final config = jsonObject(jsonObject(quote['profile'])['config']);
+    var reviewGroup = false;
+    final quantities = await showDialog<List<List<int>>>(
+      context: context,
+      fullscreenDialog: true,
+      useSafeArea: false,
+      builder: (dialogContext) => SplitBillDialogWidget(
+        lines: lines,
+        config: config,
+        discount: readBillDiscount(saved['bill_discount']),
+        currency: service.currency,
+        originalTotal: saved['total_minor'] as int,
+        isRepeatSplit: groupId != null,
+        tableBills: tableBills,
+        readOnlyBills: readOnly,
+        onReviewGroup: offerGroupReview && groupId != null ? () {
+          reviewGroup = true;
+          Navigator.pop(dialogContext);
+        } : null,
+        guestCover: saved['guest_cover'] as int?,
+        table: saved['table_label'] as String?,
+        customer: saved['customer_name'] as String?,
+      ),
+    );
+    if (!context.mounted ||
+        isClosed ||
+        service.billGeneration != generation) {
+      return false;
+    }
+    if (reviewGroup && groupId != null) {
+      await _manageSplitBills(context, groupId);
+      return false;
+    }
+    if (quantities == null) return false;
+    final savedSplit = await service.applyBillSplit(
+      source, quantities: quantities, tableBills: tableBills,
+    );
+    if (savedSplit && !isClosed) selectedLine.value = null;
+    return savedSplit;
+  }
+
+  Future<void> _manageSplitBills(BuildContext context, String rootId) async {
+    while (!isClosed) {
+      if (!context.mounted) return;
+      final generation = service.billGeneration;
+      final source = service.activeHeldBill;
+      if (source == null || service.hasUnsavedBillChanges) return;
+      final bills = service.splitGroup(rootId);
+      final root = bills.where((bill) => bill.id == rootId).firstOrNull;
+      final manifest = root == null
+          ? <Json>[]
+          : jsonRows(jsonObjectFromString(root.payload)['split_manifest']);
+      final canRestore = manifest.length > 1 &&
+          manifest.length == bills.length &&
+          manifest.every((part) => bills.any(
+            (bill) => bill.id == part['id'] && bill.revision == part['revision'],
+          ));
+      final choice = await showDialog<SplitGroupChoice>(
+        context: context,
+        fullscreenDialog: true,
+        useSafeArea: false,
+        builder: (_) => SplitBillGroupDialogWidget(
+          bills: bills,
+          activeBillId: source.id,
+          canRestore: canRestore,
+          canSplitAgain: service.supportsRepeatBillSplit,
+          currency: service.currency,
+        ),
+      );
+      if (choice == null ||
+          !context.mounted ||
+          isClosed ||
+          service.billGeneration != generation ||
+          service.hasUnsavedBillChanges) {
+        return;
+      }
+      if (choice.action == SplitGroupAction.restore) {
+        if (await app.onConfirm('split_restore_confirm'.tr) &&
+            context.mounted &&
+            !isClosed &&
+            service.billGeneration == generation &&
+            await service.applyBillSplit(source) &&
+            !isClosed) {
+          selectedLine.value = null;
+        }
+        return;
+      }
+      final target = service.splitGroup(rootId)
+          .where((bill) => bill.id == choice.billId)
+          .firstOrNull;
+      if (target == null) {
+        service.message.value = 'BILL_CHANGED';
+        return;
+      }
+      if (target.id != source.id) {
+        if (!await service.discardCart() || isClosed || !context.mounted) return;
+        selectedLine.value = null;
+        service.resumeBill(target);
+      }
+      if (choice.action == SplitGroupAction.open) return;
+      if (!context.mounted || service.activeHeldBill != target) return;
+      await _editBillSplit(context, target);
+      if (service.activeBillId != target.id) return;
+    }
+  }
+
   Future<void> markItemFree(BuildContext context, CartLine line) async {
     if (!service.supportsFreeItemReasons || line.voided) return;
     if (!service.checkProductEdit(line, CartProductEdit.free)) return;
@@ -173,7 +561,11 @@ extension SaleMethods on SaleController {
       if (!service.checkProductEdit(line, CartProductEdit.free)) return;
       final choice = await showDialog<FreeItem>(
         context: context,
-        builder: (_) => FreeItemDialog(quantity: line.quantity, reasons: reasons),
+        builder: (_) => FreeItemDialog(
+          quantity: line.quantity,
+          reasons: reasons,
+          forgetReason: service.database.forgetFreeItemReason,
+        ),
       );
       if (choice == null || !context.mounted) return;
       final free = await service.markItemFree(
@@ -207,6 +599,7 @@ extension SaleMethods on SaleController {
           line: line,
           currency: currency,
           reasons: reasons,
+          forgetReason: service.database.forgetPriceReason,
           validAmount: (amount) =>
               service.validLineAmount(line, key, amountInputValue(amount, currency)),
         ),
@@ -223,6 +616,45 @@ extension SaleMethods on SaleController {
       replaceLine(line, next);
       if (change.remember && service.cart.contains(next)) {
         await service.database.rememberPriceReason(change.reason);
+      }
+    } catch (error) {
+      service.register.showError(error);
+    }
+  }
+
+  Future<void> editBillDiscount(BuildContext context) async {
+    if (!service.canEditBillDiscount) return;
+    if (!service.allowsAction('allow_discount_on_bill')) {
+      service.message.value = 'PERMISSION_DENIED';
+      return;
+    }
+    final generation = service.billGeneration;
+    bool current() => context.mounted && !isClosed &&
+        service.billGeneration == generation && service.canEditBillDiscount;
+    try {
+      final reasons = await service.database.discountReasons();
+      if (!context.mounted || !current()) return;
+      final result = await showDialog<ItemDiscount>(
+        context: context,
+        builder: (_) => ItemDiscountDialog(
+          titleKey: 'cart_bill_discount',
+          currency: service.currency,
+          subtotal: service.billDiscountBase,
+          reasons: reasons,
+          forgetReason: service.database.forgetDiscountReason,
+          initial: service.billDiscount,
+        ),
+      );
+      if (result == null || !current()) return;
+      final applied = service.setBillDiscount(result.amount == 0 && result.bps == null
+          ? null
+          : (
+              amount: result.bps == null ? result.amount : null,
+              bps: result.bps,
+              note: result.reason.text,
+            ));
+      if (applied && result.reason.remember) {
+        await service.database.rememberDiscountReason(result.reason.text);
       }
     } catch (error) {
       service.register.showError(error);
@@ -250,6 +682,7 @@ extension SaleMethods on SaleController {
           currency: service.currency,
           subtotal: subtotal,
           reasons: reasons,
+          forgetReason: service.database.forgetDiscountReason,
         ),
       );
       if (!context.mounted || discount == null || !editable() ||

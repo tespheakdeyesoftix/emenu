@@ -13,21 +13,33 @@ class ItemDiscountDialog extends StatefulWidget {
     required this.currency,
     required this.subtotal,
     required this.reasons,
+    required this.forgetReason,
+    this.titleKey = 'cart_discount',
+    this.initial,
   });
 
   final String currency;
   final int subtotal;
   final List<String> reasons;
+  final Future<void> Function(String) forgetReason;
+  final String titleKey;
+  final BillDiscount? initial;
 
   @override
   State<ItemDiscountDialog> createState() => _ItemDiscountDialogState();
 }
 
 class _ItemDiscountDialogState extends State<ItemDiscountDialog> {
-  CartReason _reason = (text: '', remember: false);
-  bool _percent = true;
+  late CartReason _reason = (text: widget.initial?.note ?? '', remember: false);
+  late final _reasons = [...widget.reasons];
+  late bool _percent = widget.initial?.amount == null;
   bool _showNote = false;
-  num? _value;
+  late num? _value = switch (widget.initial) {
+    (bps: final int bps, amount: _, note: _) => bps / 100,
+    (amount: final int amount, bps: _, note: _) =>
+      widget.currency == 'USD' ? amount / 100 : amount,
+    _ => null,
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -36,7 +48,7 @@ class _ItemDiscountDialogState extends State<ItemDiscountDialog> {
     if (!_showNote) {
       return InputNumberDialogWidget(
         key: ValueKey(_percent),
-        title: 'cart_discount'.tr,
+        title: widget.titleKey.tr,
         header: SegmentedButton<bool>(
           segments: [
             ButtonSegment(value: true, label: Text('cart_discount_percent'.tr)),
@@ -59,7 +71,20 @@ class _ItemDiscountDialogState extends State<ItemDiscountDialog> {
         isFloat: decimal,
         decimalPlaces: decimal ? 2 : 0,
         min: 1 / scale,
-        max: _percent ? 100 : widget.subtotal / scale,
+        max: _percent ? 100 : widget.subtotal.clamp(0, maxPosAmount) / scale,
+        footer: widget.initial == null
+            ? null
+            : TextButton(
+                onPressed: () => Navigator.pop<ItemDiscount>(context, (
+                  amount: 0,
+                  bps: null,
+                  reason: (text: '', remember: false),
+                )),
+                style: TextButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.error,
+                ),
+                child: Text('cart_remove_bill_discount'.tr),
+              ),
         confirmText: 'next'.tr,
         onConfirm: (value) => setState(() {
           _value = value;
@@ -71,7 +96,7 @@ class _ItemDiscountDialogState extends State<ItemDiscountDialog> {
     final units = (_value! * scale).round();
     return AlertDialog(
       scrollable: true,
-      title: Text('cart_discount'.tr),
+      title: Text(widget.titleKey.tr),
       content: SizedBox(
         width: 304,
         child: Column(
@@ -80,11 +105,15 @@ class _ItemDiscountDialogState extends State<ItemDiscountDialog> {
           children: [
             Text(_percent ? '$_value%' : displayAmount(units, widget.currency)),
             ReusableReasonField(
-              reasons: widget.reasons,
+              reasons: _reasons,
               initialReason: _reason,
               label: 'cart_discount_note'.tr,
               autofocus: true,
               onChanged: (reason) => setState(() => _reason = reason),
+              onForget: (reason) async {
+                await widget.forgetReason(reason);
+                if (mounted) setState(() => _reasons.remove(reason));
+              },
             ),
           ],
         ),

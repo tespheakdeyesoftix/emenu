@@ -224,7 +224,9 @@ function catalogScope(context: PosContext, menuId?: string) {
       AND NOT EXISTS (SELECT 1 FROM menu_product_exclusions x
         WHERE x.business_id=mp.business_id AND x.menu_id=mp.menu_id AND x.product_id=mp.product_id)`;
   const products = `${scope}
-    SELECT p.id,p.code,p.category_id AS categoryId,COALESCE(NULLIF(p.name_km,''),p.name) AS name,
+    SELECT p.id,p.code,p.category_id AS categoryId,
+      (SELECT COALESCE(NULLIF(c.name_km,''),c.name) FROM categories c WHERE c.id=p.category_id AND c.business_id=p.business_id) AS categoryName,
+      COALESCE(NULLIF(p.name_km,''),p.name) AS name,
       p.name_km AS nameKm,p.name_en AS nameEn,p.name_zh AS nameZh,p.description,p.unit,p.image_url AS imageUrl,
       p.price_cents AS priceCents,p.portions_json AS portionsJson,p.modifier_groups_json AS modifierGroupsJson,
       p.allow_discount AS allowDiscount,p.allow_change_price AS allowChangePrice,
@@ -252,40 +254,59 @@ async function priced(
   deps: PosDependencies,
   context: PosContext,
   products: Record<string, unknown>[],
+  ruleIds: string[] = [],
 ) {
   const identity = context.identity;
   const pricing = await deps.pricing(
     env,
     identity.business_id,
-    identity.pricing_mode,
-    identity.default_price_list_id,
+    context.config.default_price_list_id ? "manual" : identity.pricing_mode,
+    context.config.default_price_list_id ?? identity.default_price_list_id,
     identity.timezone,
   );
   const prices = await sql(
     context.db,
     `SELECT price_list_id AS priceListId,product_id AS productId,
       target_key AS targetKey,price_amount AS priceCents FROM product_prices
-    WHERE business_id=? AND price_list_id IN (?,?) AND product_id IN (SELECT value FROM json_each(?))`,
+    WHERE business_id=? AND price_list_id IN (SELECT value FROM json_each(?))
+      AND product_id IN (SELECT value FROM json_each(?))`,
     identity.business_id,
-    pricing.normalId,
-    pricing.activeId,
+    JSON.stringify([...new Set([pricing.normalId, pricing.activeId, ...ruleIds])]),
     JSON.stringify(products.map((product) => product.id)),
   ).all<Record<string, unknown>>();
   const normal = deps.priceMap(prices.results, pricing.normalId);
   const active = deps.priceMap(prices.results, pricing.activeId);
+  const maps = new Map([[pricing.normalId, normal], [pricing.activeId, active]]);
+  const pricesFor = (id: string) => {
+    let map = maps.get(id);
+    if (!map) {
+      map = deps.priceMap(prices.results, id);
+      maps.set(id, map);
+    }
+    return map;
+  };
+  const productAtPrice = (product: Record<string, unknown>, listId: string) =>
+    deps.pricedProduct(product, normal, pricesFor(listId), context.profile.branch_id);
   return {
     active,
+    priceRows: prices.results,
     pricing,
+    pricesFor,
+    productAtPrice,
     products: products.flatMap((product) => {
-      const entry = deps.pricedProduct(
-        product,
-        normal,
-        active,
-        context.profile.branch_id,
-      );
+      const entry = productAtPrice(product, pricing.activeId);
       return entry ? [entry] : [];
     }),
   };
+}
+
+function registerPriceLists(context: PosContext, ids?: string[]) {
+  return sql(context.db,
+    `SELECT id,name,is_normal FROM price_lists WHERE business_id=? AND is_archived=0
+      ${ids ? "AND id IN (SELECT value FROM json_each(?))" : ""}
+      ORDER BY is_normal DESC,name COLLATE NOCASE,id`,
+    context.identity.business_id, ...(ids ? [JSON.stringify(ids)] : []),
+  ).all<{ id: string; name: string; is_normal: number }>().then(result => result.results);
 }
 
 function modifierGroups(value: unknown[], currency: PosCurrency) {
@@ -347,16 +368,31 @@ export async function getCatalog(
   const { currency, catalog_version } = context.identity;
   const publicMediaBase = env.PUBLIC_MEDIA_BASE?.trim().replace(/\/$/, "");
   const publicAssetBase = env.PUBLIC_ASSET_BASE?.trim().replace(/\/$/, "");
+  const priceLists = await registerPriceLists(context);
   const result = await priced(
     env,
     deps,
     context,
     productRows.results.slice(0, limit),
+    priceLists.map(rule => rule.id),
   );
+  const normalProducts = new Map(productRows.results.slice(0, limit).map(product => [
+    product.id, result.productAtPrice(product, result.pricing.normalId),
+  ]));
+  const priceVariants = new Map<string, [string, number][]>();
+  for (const row of result.priceRows) {
+    const key = `${row.productId}:${row.targetKey}`;
+    const variants = priceVariants.get(key) ?? [];
+    variants.push([String(row.priceListId), priceMinor(Number(row.priceCents), currency)]);
+    priceVariants.set(key, variants);
+  }
+  const variantsFor = (key: string) => Object.fromEntries(priceVariants.get(key) ?? []);
   return respond({
     catalog_version,
     currency,
     price_list_id: result.pricing.activeId,
+    normal_price_list_id: result.pricing.normalId,
+    price_lists: priceLists.map(({ id, name, is_normal }) => ({ id, name, is_normal: Boolean(is_normal) })),
     mode: context.config.catalog_mode,
     nodes: nodeRows.results.map(({ image_media_id, image_object_key, ...node }) => ({
       ...node,
@@ -383,8 +419,11 @@ export async function getCatalog(
       allow_free: Boolean(product.allowFree),
       image_url: product.imageUrl,
       category_id: product.categoryId,
+      category_name: product.categoryName,
       menu_ids: JSON.parse(String(product.menuIds)),
       price_minor: priceMinor(product.priceCents, currency),
+      normal_price_minor: priceMinor(normalProducts.get(product.id)?.priceCents ?? product.priceCents, currency),
+      prices_by_list: variantsFor(`${product.id}:base`),
       price_list_id: result.active.has(`${product.id}:base`)
         ? result.pricing.activeId
         : result.pricing.normalId,
@@ -395,6 +434,10 @@ export async function getCatalog(
         label_en: portion.labelEn,
         label_zh: portion.labelZh,
         price_minor: priceMinor(Number(portion.priceCents), currency),
+        normal_price_minor: priceMinor(Number(
+          normalProducts.get(product.id)?.portions.find(entry => entry.id === portion.id)?.priceCents ?? portion.priceCents,
+        ), currency),
+        prices_by_list: variantsFor(`${product.id}:${portion.id}`),
         price_list_id: result.active.has(`${product.id}:${portion.id}`)
           ? result.pricing.activeId
           : result.pricing.normalId,
@@ -443,7 +486,8 @@ export async function saleLines(
 ) {
   const inputs = list(value, "lines", 60).map((entry) => {
     const line = object(entry);
-    requireLinePermissions(context, line, saved.find(old => line.line_key != null && old.line_key === line.line_key));
+    const previous = saved.find(old => line.line_key != null && old.line_key === line.line_key);
+    requireLinePermissions(context, line, previous);
     const modifiers = list(line.modifier_ids ?? [], "modifier_ids", 120).map(
       (id) => recordId(id, "modifier ID"),
     );
@@ -458,6 +502,10 @@ export async function saleLines(
       modifiers,
       quantity: saleQuantity(line.quantity),
       edits: saleLineEdits(line),
+      priceListId: line.price_list_id == null
+        ? undefined
+        : line.price_list_id === "" ? "" : recordId(line.price_list_id, "price_list_id"),
+      previous,
     };
   });
   if (!inputs.length) invalid("A bill needs at least one line");
@@ -469,12 +517,25 @@ export async function saleLines(
     context.profile.branch_id,
     JSON.stringify([...new Set(inputs.map((line) => line.productId))]),
   ).all<Record<string, unknown>>();
-  const result = await priced(env, deps, context, rows.results);
-  const products = new Map(
-    result.products.map((product) => [product.id, product]),
-  );
+  const ruleIds = [...new Set(inputs.flatMap(input => input.priceListId ? [input.priceListId] : []))];
+  if (ruleIds.length > 0) {
+    const available = new Set((await registerPriceLists(context, ruleIds)).map(rule => rule.id));
+    for (const input of inputs) {
+      const id = input.priceListId;
+      if (id && !available.has(id) &&
+          !(input.previous?.price_list_id === id &&
+            input.previous.product_id === input.productId &&
+            input.previous.portion_id === input.portionId)) {
+        conflict("The selected price list is no longer available", "PRICE_LIST_UNAVAILABLE");
+      }
+    }
+  }
+  const result = await priced(env, deps, context, rows.results, ruleIds);
+  const products = new Map(rows.results.map(product => [product.id, product]));
   return inputs.map((input, index) => {
-    const product = products.get(input.productId);
+    const raw = products.get(input.productId);
+    const activeId = input.priceListId ?? result.pricing.activeId;
+    const product = raw && result.productAtPrice(raw, activeId);
     if (!product)
       conflict(
         "A product is unavailable for this profile",
@@ -538,8 +599,8 @@ export async function saleLines(
               "",
           )
         : null,
-      price_list_id: result.active.has(key)
-        ? result.pricing.activeId
+      price_list_id: result.pricesFor(activeId).has(key)
+        ? activeId
         : result.pricing.normalId,
       modifiers,
       quantity: input.quantity,

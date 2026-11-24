@@ -337,6 +337,7 @@ const pageNavigation = {
   overview: { group: null, icon: LayoutDashboard },
   users: { group: "business", icon: Users },
   business: { group: "business", icon: Store },
+  branchSettings: { group: "business", icon: SlidersHorizontal },
   appearance: { group: "design", icon: Palette },
   catalog: { group: "menu", icon: Package },
   menus: { group: "menu", icon: ListTree },

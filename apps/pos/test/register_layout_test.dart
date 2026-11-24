@@ -1015,7 +1015,7 @@ void main() {
   }
 
   for (final mode in ['required', 'optional', 'disabled']) {
-    testWidgets('Submit confirms and opens the right screen in $mode mode', (
+    testWidgets('The sale action confirms before submitting in $mode mode', (
       tester,
     ) async {
       final database = RegisterDatabase(NativeDatabase.memory());
@@ -1026,7 +1026,8 @@ void main() {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1220, 820);
       final register = _SubmitRegister(database);
-      register.snapshot.value = _tableSnapshot(mode);
+      final startsNew = mode == 'required';
+      register.snapshot.value = _tableSnapshot(mode, additionalBills: startsNew);
       if (mode != 'disabled') register.selectTable('a1');
       await tester.pumpWidget(
         GetMaterialApp(
@@ -1040,8 +1041,8 @@ void main() {
       await tester.tap(find.widgetWithText(ProductCard, 'Coffee'));
       await tester.pumpAndSettle();
 
-      final submit = mode == 'required'
-          ? find.byTooltip('Submit & New')
+      final submit = startsNew
+          ? find.byTooltip('New Order')
           : find.text('Submit');
       Future<void> openConfirmation() async {
         await tester.tap(submit);
@@ -1080,16 +1081,12 @@ void main() {
       expect(action, RegisterAction.hold);
       expect(body['table_status'], 'occupied');
       expect(body['table_id'], mode == 'disabled' ? null : 'a1');
+      expect(body['start_new_at_table'] == true, startsNew);
       expect(register.cart, isEmpty);
-      expect(register.tableId.value, isNull);
+      expect(register.tableId.value, startsNew ? 'a1' : null);
       expect(register.message.value, 'ORDER_SAVED');
-      if (mode == 'required') {
-        expect(register.tab.value, RegisterController.tablesTab);
-        expect(find.byType(TablePlanView), findsOneWidget);
-      } else {
-        expect(register.tab.value, RegisterController.sellTab);
-        expect(find.byType(SellView), findsOneWidget);
-      }
+      expect(register.tab.value, RegisterController.sellTab);
+      expect(find.byType(SellView), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
   }
@@ -1270,8 +1267,13 @@ void main() {
   );
 }
 
-Json _tableSnapshot(String mode, {bool prompt = false}) => {
+Json _tableSnapshot(
+  String mode, {
+  bool prompt = false,
+  bool additionalBills = false,
+}) => {
   'context': {
+    if (additionalBills) 'capabilities': {'additional_table_bills': true},
     'profile': {
       'name': 'Main register',
       'config': {'table_mode': mode, 'prompt_guest_cover': prompt},

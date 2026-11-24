@@ -56,18 +56,27 @@
               >
             </div>
 
-            <label class="block sm:max-w-md">
-              <span class="label">{{ t("selling.defaultCustomer") }}</span>
-              <Select
-                size="lg"
-                variant="outline"
-                v-model="config.default_customer_id"
-                :options="[
-                  { label: t('selling.walkIn'), value: walkInId },
-                  ...options.customers.map(customer => ({ label: customer.name, value: customer.id })),
-                ]"
-              />
-            </label>
+            <Alert v-if="quotaReached" theme="amber" :title="t('selling.profileQuotaReached')" />
+            <div class="grid items-start gap-4 sm:grid-cols-2">
+              <label class="block">
+                <span class="label">{{ t("selling.defaultCustomer") }}</span>
+                <Select
+                  size="lg"
+                  variant="outline"
+                  v-model="config.default_customer_id"
+                  :options="[
+                    { label: t('selling.walkIn'), value: walkInId },
+                    ...options.customers.map(customer => ({ label: customer.name, value: customer.id })),
+                  ]"
+                />
+              </label>
+              <label class="block">
+                <span class="label">{{ t("selling.defaultPriceRule") }}</span>
+                <Select v-model="defaultPriceList" size="lg" variant="outline"
+                  :aria-label="t('selling.defaultPriceRule')" :options="priceListChoices" />
+                <p class="mb-0 mt-2 text-sm text-ink-gray-5">{{ t(defaultPriceList ? "selling.defaultPriceRuleHelp" : "selling.businessPricingHelp") }}</p>
+              </label>
+            </div>
 
             <fieldset v-if="config.table_mode !== 'disabled'" class="space-y-3 rounded-xl border border-outline-gray-2 p-4">
               <legend class="px-1 text-sm font-semibold">{{ t("selling.tablePlanSettings") }}</legend>
@@ -337,7 +346,7 @@
           type="submit"
           form="pos-profile-form"
           :disabled="
-            saving || store.isReadOnly || !options.payment_types.length
+            saving || store.isReadOnly || !options.payment_types.length || quotaReached
           "
         >
           {{ t(saving ? "common.saving" : "common.save") }}
@@ -354,8 +363,8 @@ import { computed, nextTick, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { ArrowDown, ArrowUp } from "lucide-vue-next";
 import { emptyPosReceiptDefaults } from "../../../../shared/posReceipts";
-import { posTableStatusColors, posTableStatuses, type ProfileConfig, type PosTableStatusColors } from "../../../../shared/posProfile";
-import { useAdminStore } from "../stores/admin";
+import { posTableStatusColors, posTableStatuses, type ProfileConfig, type PosProfileQuota, type PosTableStatusColors } from "../../../../shared/posProfile";
+import { ControlRequestError, useAdminStore } from "../stores/admin";
 import type {
   PosPaymentOption,
   PosProfile,
@@ -372,8 +381,9 @@ import SettingsTabs from "./SettingsTabs.vue";
 const props = defineProps<{
   profile: PosProfile | null;
   options: PosProfileOptions;
+  quota?: PosProfileQuota;
 }>();
-const emit = defineEmits<{ close: []; saved: [] }>();
+const emit = defineEmits<{ close: []; saved: []; quota: [quota: PosProfileQuota] }>();
 const { t } = useI18n();
 const store = useAdminStore();
 const profileTab = ref("general");
@@ -400,6 +410,7 @@ const config = ref<ProfileConfig>(
         catalog_mode: "category",
         selected_ids: null,
         default_menu_id: null,
+        default_price_list_id: null,
         payment_types: [],
         default_payment_type_id: "",
         default_customer_id: walkInId,
@@ -418,6 +429,17 @@ const branchId = ref(
   props.profile?.branch_id ?? props.options.branches[0]?.id ?? "",
 );
 const active = ref(props.profile?.is_active ?? true);
+const profileQuota = ref(props.quota);
+const quotaReached = computed(() => {
+  const quota = profileQuota.value;
+  return active.value && !props.profile?.is_active && quota !== undefined &&
+    quota.limit !== null && quota.active >= quota.limit;
+});
+async function refreshQuota() {
+  const quota: PosProfileQuota = await store.request("/api/admin/pos/profile-quota");
+  profileQuota.value = quota;
+  emit("quota", quota);
+}
 const selectedIds = ref([...(config.value.selected_ids ?? [])]);
 const tableStatusColors = ref<PosTableStatusColors>({ ...posTableStatusColors, ...config.value.table_status_colors });
 const tableGroupIds = ref([...(config.value.table_group_ids ?? [])]);
@@ -455,6 +477,19 @@ const defaultMenu = computed({
   set: (id: string) => {
     config.value.default_menu_id = id || null;
   },
+});
+const defaultPriceList = computed({
+  get: () => config.value.default_price_list_id ?? "",
+  set: (id: string) => { config.value.default_price_list_id = id || null; },
+});
+const priceListChoices = computed(() => {
+  const lists = props.options.price_lists ?? [];
+  return [
+    { label: t("selling.useBusinessPricing"), value: "" },
+    ...lists.map(list => ({ label: list.name, value: list.id })),
+    ...(defaultPriceList.value && !lists.some(list => list.id === defaultPriceList.value)
+      ? [{ label: t("selling.unavailablePriceRule"), value: defaultPriceList.value }] : []),
+  ];
 });
 const branchTableGroups = computed(() =>
   (props.options.table_groups ?? []).filter(
@@ -601,6 +636,13 @@ async function save(event: SubmitEvent) {
   }
   saving.value = true;
   try {
+    if (active.value && !props.profile?.is_active) {
+      await refreshQuota();
+      if (quotaReached.value) {
+        profileTab.value = "general";
+        return;
+      }
+    }
     const body = {
       name: name.value,
       branch_id: branchId.value,
@@ -616,8 +658,14 @@ async function save(event: SubmitEvent) {
     });
     emit("saved");
   } catch (cause) {
-    error.value =
-      cause instanceof Error ? cause.message : t("selling.saveFailed");
+    if (cause instanceof ControlRequestError && cause.serverCode === "PLAN_POS_PROFILE_LIMIT") {
+      error.value = t("selling.profileQuotaReached");
+      profileTab.value = "general";
+      await refreshQuota().catch(() => undefined);
+      if (quotaReached.value) error.value = "";
+    } else {
+      error.value = cause instanceof Error ? cause.message : t("selling.saveFailed");
+    }
   } finally {
     saving.value = false;
   }

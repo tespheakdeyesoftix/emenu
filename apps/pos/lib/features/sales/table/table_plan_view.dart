@@ -6,6 +6,7 @@ import '../../../shared/empty_state_widget.dart';
 import '../sale_controller.dart';
 import '../sale/sale_service.dart';
 import 'widgets/table_card.dart';
+import 'widgets/table_elapsed_clock.dart';
 import 'widgets/table_status_label.dart';
 
 class TablePlanView extends GetView<SaleController> {
@@ -23,7 +24,7 @@ class TablePlanView extends GetView<SaleController> {
       initialGroupId: service.tableGroupId.value,
       onGroupChanged: (id) => service.tableGroupId.value = id,
       tableStatus: service.tableStatus,
-      onTableTap: service.cartEditable ? controller.openTable : null,
+      onTableTap: service.canOpenTable ? controller.openTable : null,
     );
   });
 }
@@ -97,12 +98,14 @@ class GroupedTableCards extends StatelessWidget {
               ],
             ),
             Expanded(
-              child: TabBarView(
-                physics: const NeverScrollableScrollPhysics(),
-                children: [
-                  for (final id in groupIds)
-                    _groupGrid(context, id, configured),
-                ],
+              child: TableElapsedClock(
+                builder: (context, now) => TabBarView(
+                  physics: const NeverScrollableScrollPhysics(),
+                  children: [
+                    for (final id in groupIds)
+                      _groupGrid(context, id, configured, now),
+                  ],
+                ),
               ),
             ),
           ],
@@ -111,7 +114,12 @@ class GroupedTableCards extends StatelessWidget {
     );
   }
 
-  Widget _groupGrid(BuildContext context, String group, Json configured) {
+  Widget _groupGrid(
+    BuildContext context,
+    String group,
+    Json configured,
+    DateTime now,
+  ) {
     final visible = tables
         .where((row) => (row['group_id'] ?? '') == group)
         .toList();
@@ -131,7 +139,10 @@ class GroupedTableCards extends StatelessWidget {
         return Obx(
           () => TableCard(
             table: table,
-            totals: totals[table['id']] ?? (guests: 0, amount: 0),
+            totals:
+                totals[table['id']] ??
+                (guests: 0, amount: 0, pendingBills: 0, openedAt: null),
+            now: now,
             currency: currency,
             status: tableStatus(table),
             configuredColors: configured,

@@ -12,10 +12,12 @@ class FreeItemDialog extends StatefulWidget {
     super.key,
     required this.quantity,
     required this.reasons,
+    required this.forgetReason,
   });
 
   final num quantity;
   final List<String> reasons;
+  final Future<void> Function(String) forgetReason;
 
   @override
   State<FreeItemDialog> createState() => _FreeItemDialogState();
@@ -24,6 +26,7 @@ class FreeItemDialog extends StatefulWidget {
 class _FreeItemDialogState extends State<FreeItemDialog> {
   late num _quantity = widget.quantity < 1 ? widget.quantity : 1;
   CartReason _reason = (text: '', remember: false);
+  late final _reasons = [...widget.reasons];
   bool _showReason = false;
 
   @override
@@ -56,9 +59,13 @@ class _FreeItemDialogState extends State<FreeItemDialog> {
           children: [
             Text('${'cart_free_qty'.tr} · $_quantity'),
             ReusableReasonField(
-              reasons: widget.reasons,
+              reasons: _reasons,
               initialReason: _reason,
               onChanged: (reason) => setState(() => _reason = reason),
+              onForget: (reason) async {
+                await widget.forgetReason(reason);
+                if (mounted) setState(() => _reasons.remove(reason));
+              },
             ),
           ],
         ),

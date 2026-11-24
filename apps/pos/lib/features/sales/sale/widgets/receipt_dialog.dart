@@ -22,12 +22,14 @@ class ReceiptDialog extends StatefulWidget {
     required this.sale,
     required this.syncStatus,
     required this.recordPrint,
+    this.printOnOpen = false,
     this.reverse,
   });
 
   final LocalSale sale;
   final String syncStatus;
   final Future<void> Function(int copies) recordPrint;
+  final bool printOnOpen;
   final VoidCallback? reverse;
 
   @override
@@ -49,7 +51,19 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
   String? _status;
 
   LocalSale get _sale => widget.sale;
-  String get _number => _receiptNumber(_sale.id);
+  String get _number => _receipt['document_number'] as String? ??
+      (_sale.settlement == null ? null : jsonObjectFromString(_sale.settlement!)['document_number'] as String?) ??
+      _receiptNumber(_sale.id);
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.printOnOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _print();
+      });
+    }
+  }
 
   Future<void> _print() async {
     if (_printing) return;
@@ -104,6 +118,7 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
   @override
   Widget build(BuildContext context) {
     final language = Get.locale?.languageCode ?? 'km';
+    final tip = (_data['tip_minor'] as int?) ?? 0;
     final title = (_template['title'] as String?)?.trim() ?? '';
     final lines = jsonRows(_data['quote']);
     final names = _receipt['payment_type_names'] as Map? ?? const {};
@@ -155,7 +170,7 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
                                     textAlign: TextAlign.center,
                                   ),
                                   Text(
-                                    '${'original_receipt'.tr} ${_receiptNumber(_sale.reversesSaleId!)}',
+                                    '${'original_receipt'.tr} ${_receipt['original_document_number'] ?? _receiptNumber(_sale.reversesSaleId!)}',
                                   ),
                                   Text(_data['reason'] as String),
                                 ],
@@ -176,11 +191,16 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
                                     ),
                                   ),
                                 const Divider(color: Colors.black),
+                                if (_data['bill_discount_amount_minor'] case final int discount when discount != 0)
+                                  _ReceiptRow(
+                                    'cart_bill_discount'.tr,
+                                    displayAmount(-discount, _sale.currency),
+                                  ),
                                 if (_template['show_tax'] == true)
                                   _ReceiptRow(
                                     'receipt_tax'.tr,
                                     displayAmount(
-                                      lines.fold(
+                                      (_data['bill_totals'] as Map?)?['tax_minor'] as int? ?? lines.fold(
                                         0,
                                         (sum, row) =>
                                             sum + (row['tax_minor'] as int),
@@ -188,9 +208,19 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
                                       _sale.currency,
                                     ),
                                   ),
+                                if (tip != 0) ...[
+                                  _ReceiptRow(
+                                    'payment_bill_total'.tr,
+                                    displayAmount(_sale.total, _sale.currency),
+                                  ),
+                                  _ReceiptRow(
+                                    'payment_tip'.tr,
+                                    displayAmount(tip, _sale.currency),
+                                  ),
+                                ],
                                 _ReceiptRow(
                                   'total'.tr,
-                                  displayAmount(_sale.total, _sale.currency),
+                                  displayAmount(_sale.total + tip, _sale.currency),
                                   bold: true,
                                 ),
                                 for (final payment in jsonRows(
@@ -278,19 +308,25 @@ class ReversalDialog extends StatelessWidget {
   final bool offlineOperations;
 
   @override
-  Widget build(BuildContext context) => ReasonDialog(
-    'reverse_sale',
-    details: [
-      Text(
-        displayAmount(sale.total, sale.currency),
-        style: Theme.of(context).textTheme.titleLarge,
-      ),
-      Text((offlineOperations ? 'reversal_external' : 'reversal_wait').tr),
-      for (final entry in _netTenders(sale).entries)
-        if (entry.value > 0)
-          _ReceiptRow(entry.key.$1, displayAmount(entry.value, entry.key.$2)),
-    ],
-  );
+  Widget build(BuildContext context) {
+    final request = jsonObjectFromString(sale.request);
+    final tip = (request['tip_minor'] as int?) ?? 0;
+    return ReasonDialog(
+      'reverse_sale',
+      details: [
+        Text(
+          displayAmount(sale.total + tip, sale.currency),
+          style: Theme.of(context).textTheme.titleLarge,
+        ),
+        if (tip != 0)
+          _ReceiptRow('payment_tip'.tr, displayAmount(tip, sale.currency)),
+        Text((offlineOperations ? 'reversal_external' : 'reversal_wait').tr),
+        for (final entry in _netTenders(sale).entries)
+          if (entry.value > 0)
+            _ReceiptRow(entry.key.$1, displayAmount(entry.value, entry.key.$2)),
+      ],
+    );
+  }
 }
 
 String _receiptNumber(String id) =>

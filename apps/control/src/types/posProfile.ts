@@ -22,4 +22,5 @@ export type PosProfileOptions = {
   menus: CatalogOption[];
   payment_types: PosPaymentOption[];
   customers: NamedOption[];
+  price_lists?: NamedOption[];
 };

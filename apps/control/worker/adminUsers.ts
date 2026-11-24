@@ -44,9 +44,9 @@ export async function adminUsers(request: Request, url: URL, db: D1Database, aut
     const id = match?.[1];
     if ((suffix && !id) || (!id && request.method !== "POST") || (id && !["PATCH","DELETE"].includes(request.method)))
       return respond({ error: "Method not allowed" }, 405);
-    const existing = id ? await sql(db, `SELECT u.id,u.email,m.role,
+    const existing = id ? await sql(db, `SELECT u.id,u.email,u.permissions,m.role,
       (SELECT COUNT(*) FROM memberships other WHERE other.user_id=u.id) AS memberships
-      ${members} AND u.id=?`, auth.businessId, id).first<{ id: string; email: string; role: string; memberships: number }>() : null;
+      ${members} AND u.id=?`, auth.businessId, id).first<{ id: string; email: string; permissions: string; role: string; memberships: number }>() : null;
     if (id && !existing) missing("Business user");
     if (existing?.role === "owner" || id === auth.userId)
       return respond({ error: "Use your account settings to edit the owner account." }, 403);
@@ -78,7 +78,8 @@ export async function adminUsers(request: Request, url: URL, db: D1Database, aut
     const permissions = body.permissions;
     if (!permissions || typeof permissions !== "object" || Array.isArray(permissions) ||
         Object.keys(permissions).some(key => !userPermissionKeys.includes(key as typeof userPermissionKeys[number])) ||
-        userPermissionKeys.some(key => typeof (permissions as Record<string, unknown>)[key] !== "boolean"))
+        userPermissionKeys.some(key => typeof (permissions as Record<string, unknown>)[key] !== "boolean" &&
+          !(["allow_void_bill","allow_edit_closed_bill","allow_accept_payment"].includes(key) && (permissions as Record<string, unknown>)[key] === undefined)))
       invalid("Choose valid user permissions.");
     if (!Array.isArray(body.profile_ids) || body.profile_ids.length > 500 ||
         body.profile_ids.some(id => typeof id !== "string") || new Set(body.profile_ids).size !== body.profile_ids.length)
@@ -94,7 +95,8 @@ export async function adminUsers(request: Request, url: URL, db: D1Database, aut
       password = await credential(body.passwordProof);
     }
     const userId = id ?? newId("usr");
-    const encoded = JSON.stringify(permissions);
+    // Older Control clients may omit newly introduced flags; preserve existing choices.
+    const encoded = JSON.stringify({ ...userPermissions(existing?.permissions, role), ...permissions });
     // The owner membership and single-business ownership are checked again in
     // the same transaction that changes the account.
     const canEdit = `EXISTS (SELECT 1 FROM memberships WHERE business_id=? AND user_id=? AND role='owner')`;

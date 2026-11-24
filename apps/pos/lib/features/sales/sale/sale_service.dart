@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../../core/api_endpoint.dart';
 import '../../../core/bill_information.dart';
+import '../../../core/catalog_prices.dart';
 import '../../../core/register_operating.dart' show registerLocalDate;
 import '../../../core/pos_api.dart';
 import '../../../core/pricing.dart';
@@ -38,9 +39,15 @@ class SaleService extends GetxService {
   int billGeneration = 0;
   final customerId = RxnString();
   final saleNote = RxnString();
+  final _billDiscount = Rxn<BillDiscount>();
   final _parkedTableIds = <String>{}.obs;
   final _activeBill = Rxn<({String id, int revision})>();
+  final _additionalTableBill = false.obs;
+  final _tableMove = Rxn<({String? from, bool additional})>();
   final _quoteContext = Rxn<Json>();
+  final _selectedCatalogMenu = RxnString();
+  final _selectedPriceListRule = RxnString();
+  final _favoriteProductIds = <String>{}.obs;
   Future<void> _cartWrites = Future.value();
   bool _cartSaveFailed = false;
 
@@ -59,8 +66,9 @@ class SaleService extends GetxService {
   RxList<(LocalSale, SaleOutboxData)> get pending => register.pending;
   Json get context => register.context;
   Json get config => register.config;
-  List<Json> get products =>
-      catalogNavigation.scopedProducts(jsonRows(catalog['products']));
+  List<Json> get products => _pricedProducts(
+    catalogNavigation.scopedProducts(jsonRows(catalog['products'])),
+  );
   List<Json> get tables => register.tables;
   List<Json> get customers => register.customers;
   CustomerDirectory get customerDirectory => CustomerDirectory(customers);
@@ -91,7 +99,13 @@ class SaleService extends GetxService {
   String get tableMode => config['table_mode'] as String? ?? 'disabled';
   Json get operatingContext => register.operatingContext;
   BillTotals totalOf(CartLine line) => line.totals(quoteConfig);
-  int get cartTotal => cart.fold(0, (sum, line) => sum + totalOf(line).total);
+  BillDiscount? get billDiscount => _billDiscount.value;
+  int get billDiscountBase => cart.fold(0, (sum, line) {
+    final totals = previewTotalOf(line);
+    return sum + totals.subtotal - totals.discount;
+  });
+  int get cartTotal =>
+      CartLine.billTotals(cart, quoteConfig, billDiscount).totals.total;
 
   BillTotals previewTotalOf(CartLine line) {
     try {
@@ -102,12 +116,49 @@ class SaleService extends GetxService {
     }
   }
 
-  int get cartPreviewTotal =>
-      cart.fold(0, (sum, line) => sum + previewTotalOf(line).total);
+  ({BillTotals totals, int billDiscount}) get cartPreview => CartLine.billTotals(
+    cart,
+    quoteConfig,
+    billDiscount,
+    previews: cart.map(previewTotalOf).toList(),
+  );
+  int get cartPreviewTotal => cartPreview.totals.total;
   bool get needsDiscountReview =>
       cart.any((line) => line.discount > 0 && previewTotalOf(line).discount != line.discount);
 
   Json get catalog => jsonObject(register.snapshot.value?['catalog'] ?? {});
+  List<Json> get priceListRules => jsonRows(catalog['price_lists']);
+  bool get canSwitchPriceListRule =>
+      cartEditable &&
+      (!paired.value || context['store_price_list_rules'] == true) &&
+      priceListRules.isNotEmpty;
+
+  String? get selectedPriceListRule {
+    final id = _selectedPriceListRule.value;
+    return id != null && hasCatalogPriceList(catalog, id) ? id : null;
+  }
+
+  String? get defaultPriceListRuleName {
+    final id = catalog['price_list_id'] ?? _catalogConfig['default_price_list_id'];
+    return priceListRules.where((rule) => rule['id'] == id).firstOrNull?['name'] as String?;
+  }
+
+  void selectPriceListRule(String? id) {
+    if (!canSwitchPriceListRule) return;
+    if (id != null && !hasCatalogPriceList(catalog, id)) {
+      message.value = 'PRICE_LIST_UNAVAILABLE';
+      return;
+    }
+    _selectedPriceListRule.value = id;
+    _saveCart();
+  }
+
+  List<Json> _pricedProducts(Iterable<Json> products) {
+    final id = selectedPriceListRule;
+    if (id == null) return products.toList();
+    final snapshot = catalog;
+    return [for (final product in products) catalogProductAtPriceList(snapshot, product, id)];
+  }
   List<Json> get catalogNodes => catalogNavigation.nodes;
   Json get _catalogConfig {
     final context = jsonObject(register.snapshot.value?['context'] ?? {});
@@ -119,7 +170,36 @@ class SaleService extends GetxService {
       (catalog['mode'] == 'menu' || _catalogConfig['catalog_mode'] == 'menu') &&
       (_catalogConfig['catalog_mode'] == 'menu' ||
           jsonRows(catalog['nodes']).isNotEmpty);
-  String? get rootMenuId => _catalogConfig['default_menu_id'] as String?;
+  String? get _defaultMenuId => _catalogConfig['default_menu_id'] as String?;
+
+  List<Json> get availableCatalogMenus {
+    if (!restrictToDefaultMenu) return const [];
+    final selectedIds = _catalogConfig['selected_ids'] as List?;
+    return [
+      for (final node in jsonRows(catalog['nodes']))
+        if (node['parent_id'] == null &&
+            (selectedIds == null || selectedIds.contains(node['id'])))
+          node,
+    ];
+  }
+
+  bool get canSwitchCatalogMenu => availableCatalogMenus.length > 1;
+
+  String? get rootMenuId {
+    final selected = _selectedCatalogMenu.value;
+    if (selected != null &&
+        availableCatalogMenus.any((menu) => menu['id'] == selected)) {
+      return selected;
+    }
+    return _defaultMenuId;
+  }
+
+  bool selectCatalogMenu(String id) {
+    if (!availableCatalogMenus.any((menu) => menu['id'] == id)) return false;
+    _selectedCatalogMenu.value = id == _defaultMenuId ? null : id;
+    return true;
+  }
+
   CatalogNavigation get catalogNavigation => CatalogNavigation(
     catalog,
     rootId: rootMenuId,
@@ -134,6 +214,36 @@ class SaleService extends GetxService {
       : null;
 
   Future<bool> reloadMenu() => register.reloadMenu();
+
+  Set<String> get favoriteProductIds => _favoriteProductIds.value;
+
+  Future<void> loadProductFavorites() async {
+    final businessId = installation.value?.businessId;
+    if (businessId == null) return;
+    final ids = await database.readProductFavorites(businessId);
+    if (installation.value?.businessId == businessId) {
+      _favoriteProductIds.assignAll(ids);
+    }
+  }
+
+  Future<void> toggleProductFavorite(String productId) async {
+    final businessId = installation.value?.businessId;
+    if (businessId == null) return;
+    try {
+      final favorite = await database.toggleProductFavorite(
+        businessId,
+        productId,
+      );
+      if (installation.value?.businessId != businessId) return;
+      if (favorite) {
+        _favoriteProductIds.add(productId);
+      } else {
+        _favoriteProductIds.remove(productId);
+      }
+    } catch (error) {
+      register.showError(error);
+    }
+  }
 
   Future<void> loadScreenSettings() async {
     screenSettings.value = SaleScreenSettings.fromJson(
@@ -161,17 +271,24 @@ class SaleService extends GetxService {
     return saved;
   }
 
-  List<Json> filterProducts({required String term, String? section}) {
+  List<Json> filterProducts({
+    required String term,
+    String? section,
+    bool favoritesOnly = false,
+  }) {
     final navigation = catalogNavigation;
-    final sectionIds = term.isEmpty && section != null
+    final sectionIds = !favoritesOnly && term.isEmpty && section != null
         ? navigation.sectionIds(section)
         : null;
     final source = jsonRows(catalog['products']);
-    final candidates = sectionIds == null
+    final favorites = favoritesOnly ? favoriteProductIds : null;
+    final candidates = favorites != null
+        ? source.where((product) => favorites.contains(product['id']))
+        : sectionIds == null
         ? navigation.scopedProducts(source)
         : source;
     final seen = <String>{};
-    return candidates.where((product) {
+    return _pricedProducts(candidates.where((product) {
       final matches = term.isEmpty
           ? sectionIds == null ||
                 navigation.assignments(product).any(sectionIds.contains)
@@ -181,13 +298,16 @@ class SaleService extends GetxService {
                   false,
             );
       return matches && seen.add(product['id'] as String);
-    }).toList();
+    }));
   }
 
-  Json? productByCode(String input) {
+  Json? productByCode(String input, {bool favoritesOnly = false}) {
     final code = input.trim().toLowerCase();
     if (code.isEmpty) return null;
-    final matches = products.where(
+    final candidates = favoritesOnly
+        ? filterProducts(term: code, favoritesOnly: true)
+        : products;
+    final matches = candidates.where(
       (row) => row['code']?.toString().toLowerCase() == code,
     );
     return matches.length == 1 ? matches.single : null;
@@ -224,49 +344,85 @@ class SaleService extends GetxService {
     int copies,
   ) => database.recordReceiptPrint(sale.id, operatorId, copies);
 
-  bool get canPay =>
-      cart.isNotEmpty &&
-      !commandPending.value &&
-      !busy.value &&
-      !needsDiscountReview &&
-      !register.needsOperatingSetup &&
-      (tableMode != 'required' || tableId.value != null) &&
-      !storeAuthorityPending &&
-      (!paired.value || online.value) &&
-      allowsAction('allow_process_payment');
+  bool get canProcessPayment =>
+      operator.value != null && allowsAction('allow_process_payment');
+
+  bool get canStartPayment =>
+      cart.isNotEmpty && !busy.value && canProcessPayment;
+
+  String? get paymentBlocker {
+    if (commandPending.value) return 'STORE_COMMAND_PENDING';
+    if (!canProcessPayment) return 'PERMISSION_DENIED';
+    if (hasTableMove) return 'SUBMIT_TABLE_CHANGE_FIRST';
+    if (needsDiscountReview) return 'cart_tax_discount_review';
+    if (register.needsOperatingSetup) {
+      return config['working_day_enabled'] == true &&
+              context['working_day'] == null
+          ? 'WORKING_DAY_REQUIRED'
+          : 'CASHIER_SHIFT_REQUIRED';
+    }
+    if (tableMode == 'required' && tableId.value == null) {
+      return 'TABLE_REQUIRED';
+    }
+    if (storeAuthorityPending) return 'STORE_AUTHORITY_PENDING';
+    if (paired.value && !online.value) return 'STORE_UNREACHABLE';
+    return null;
+  }
 
   bool get canSubmit =>
       (cart.isNotEmpty ||
           (_activeBill.value != null && voidedLines.isNotEmpty)) &&
-      cartEditable &&
+      canOpenSaleCommand &&
       !needsDiscountReview &&
       !register.needsOperatingSetup &&
       (tableMode != 'required' || tableId.value != null) &&
       !storeAuthorityPending &&
       (!paired.value || online.value);
 
+  bool get canSubmitAndNew =>
+      canSubmit &&
+      !billRequested &&
+      (tableMode == 'disabled' ||
+          tableId.value == null ||
+          supportsAdditionalTableBills);
+
+  bool get supportsAdditionalTableBills =>
+      (context['capabilities'] as Map?)?['additional_table_bills'] == true &&
+      (!paired.value || context['store_additional_table_bills'] == true);
+
+  bool get isStartingAdditionalTableBill =>
+      _activeBill.value == null && _additionalTableBill.value;
+
   void clearSession() {
     clearCart();
+    _selectedCatalogMenu.value = null;
     _parkedTableIds.clear();
     tableGroupId.value = null;
   }
 
-  void clearCart() {
+  void clearCart({bool keepTable = false}) {
     cart.clear();
     voidedLines.clear();
-    tableId.value = null;
+    if (!keepTable) tableId.value = null;
+    _additionalTableBill.value = keepTable && tableId.value != null;
+    _tableMove.value = null;
     guestCover.value = null;
     selectedPostingDate.value = null;
     billGeneration++;
     customerId.value = null;
     saleNote.value = null;
+    _billDiscount.value = null;
     _activeBill.value = null;
     _quoteContext.value = null;
+    _selectedPriceListRule.value = null;
   }
 
   bool get billRequested => activeSaleStatus == "bill_requested";
   bool allowsAction(String key) => allowsUserAction(context, operator.value?.role ?? "", key);
-  bool get cartEditable => !commandPending.value && !busy.value && !billRequested;
+  bool get canOpenSaleCommand =>
+      !commandPending.value && !busy.value && (!billRequested || hasTableMove);
+  bool get cartEditable =>
+      !commandPending.value && !busy.value && !billRequested;
 
   bool get supportsCartLineEdits =>
       (context['capabilities'] as Map?)?['cart_line_edits'] == true &&
@@ -278,6 +434,32 @@ class SaleService extends GetxService {
 
   bool get supportsItemDiscountDetails =>
       !paired.value || context['store_item_discount_details'] == true;
+
+  bool get supportsBillDiscount =>
+      (context['capabilities'] as Map?)?['bill_discount'] == true &&
+      (!paired.value || context['store_bill_discount'] == true);
+
+  bool get supportsSaleTips =>
+      (context['capabilities'] as Map?)?['sale_tips'] == true &&
+      (!paired.value || context['store_sale_tips'] == true);
+
+  bool get canEditBillDiscount =>
+      cartEditable && supportsBillDiscount &&
+      (billDiscount != null || billDiscountBase > 0);
+
+  bool setBillDiscount(BillDiscount? discount) {
+    if (!canEditBillDiscount || !allowsAction('allow_discount_on_bill')) return false;
+    if (discount != null) {
+      final subtotal = billDiscountBase;
+      if (subtotal == 0 || (discount.amount ?? 0) > subtotal) {
+        message.value = 'INVALID_BILL_DISCOUNT';
+        return false;
+      }
+    }
+    _billDiscount.value = discount;
+    _saveCart();
+    return true;
+  }
 
   bool get supportsSaleNotes =>
       !paired.value || context['store_sale_notes'] == true;
@@ -379,6 +561,7 @@ class SaleService extends GetxService {
             saved.canMerge &&
             saved.product['id'] == line.product['id'] &&
             saved.portion?['id'] == line.portion?['id'] &&
+            saved.priceListId == line.priceListId &&
             saved.unit == line.unit &&
             saved.quantity + line.quantity <= 999 &&
             saved.modifiers.length == line.modifiers.length &&
@@ -564,7 +747,10 @@ class SaleService extends GetxService {
       });
       cart.assignAll(nextCart);
       voidedLines.assignAll(nextVoids);
-      if (cart.isEmpty && _activeBill.value == null) _quoteContext.value = null;
+      if (cart.isEmpty && _activeBill.value == null) {
+        _quoteContext.value = null;
+        _billDiscount.value = null;
+      }
       _cartSaveFailed = false;
       remaining = kept;
     });
@@ -575,6 +761,7 @@ class SaleService extends GetxService {
     if (!cartEditable || index < 0 || index >= cart.length) return;
     if (amount <= 0) {
       final removed = cart.removeAt(index);
+      if (cart.isEmpty && _activeBill.value == null) _billDiscount.value = null;
       if (removed.submitted) {
         voidedLines.add(
           removed.withQuantity(
@@ -640,31 +827,56 @@ class SaleService extends GetxService {
     return product;
   }
 
-  Future<void> checkout(List<Json> payments) => register.run(() async {
-    requireUserAction(context, operator.value!.role, "allow_process_payment");
-    await flushCart();
-    await register.sendCommand(RegisterAction.checkout, {
-      ..._cartCommand(),
-      'payments': payments,
+  Future<Json?> checkout(
+    List<Json> payments, {
+    int tip = 0,
+    bool closeSaleOnSuccess = false,
+  }) async {
+    Json? completed;
+    await register.run(() async {
+      requireUserAction(context, operator.value!.role, 'allow_process_payment');
+      if (tip != 0 && !supportsSaleTips) {
+        throw const FormatException('SERVER_UPGRADE_REQUIRED');
+      }
+      await flushCart();
+      final tableSale = tableMode != 'disabled' && tableId.value != null;
+      completed = await register.sendCommand(RegisterAction.checkout, {
+        ..._cartCommand(),
+        'payments': payments,
+        if (tip != 0) 'tip_minor': tip,
+      });
+      clearCart();
+      if (tableMode == 'required' || (closeSaleOnSuccess && tableSale)) {
+        tab.value = tablesTab;
+      } else if (closeSaleOnSuccess) {
+        tab.value = SalesRegister.historyTab;
+      }
+      message.value = 'SAVED';
+      if (storeOperations || paired.value) {
+        await register.refreshAfterStoreOperation();
+      }
+      register.wakeSaleSync();
     });
-    clearCart();
-    if (tableMode == 'required') tab.value = tablesTab;
-    message.value = 'SAVED';
-    if (storeOperations) await register.refreshAfterStoreOperation();
-    register.wakeSaleSync();
-  });
+    return completed;
+  }
 
   Json _cartCommand() => {
     if (supportsCartLineEdits) 'cart_line_edits_version': 1,
     'bill_id': _activeBill.value?.id,
     'bill_revision': _activeBill.value?.revision,
+    'price_list_rule_id': selectedPriceListRule,
     'table_id': tableMode == 'disabled' ? null : tableId.value,
+    if ((_tableMove.value?.additional ?? _additionalTableBill.value) &&
+        tableMode != 'disabled')
+      'additional_table_bill': true,
+    if (hasTableMove) 'move_table': true,
     if (promptGuestCover || (tableMode != 'disabled' && tableId.value != null))
       'guest_cover': guestCover.value,
     if (!requiresCashierShift && selectedPostingDate.value != null)
       'posting_date': selectedPostingDate.value,
     'customer_id': customerId.value,
     if (supportsSaleNotes) 'note': saleNote.value,
+    if (supportsBillDiscount) 'bill_discount': billDiscountJson(billDiscount),
     'currency': currency,
     'exchange_rate': exchangeRate,
     'total_minor': cartTotal,

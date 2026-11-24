@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../../../core/bill_information.dart';
+import '../../../../helpers/helper.dart';
 import '../../sale_controller.dart';
 import '../sale_service.dart';
 import 'bill_info_chip.dart';
 import 'bill_info_scroll_row.dart';
 import 'bill_table_chip.dart';
+import 'select_table_number_widget.dart';
 
 class CartBillInformation extends GetView<SaleController> {
   const CartBillInformation({super.key});
@@ -14,6 +16,8 @@ class CartBillInformation extends GetView<SaleController> {
   @override
   Widget build(BuildContext context) => Obx(() {
     final service = controller.service;
+    final tableMode = service.tableMode;
+    final table = service.selectedTable;
     final localizations = MaterialLocalizations.of(context);
     String dateLabel(Object? value, {bool compact = true}) {
       final date = parseBillDate(value);
@@ -30,19 +34,30 @@ class CartBillInformation extends GetView<SaleController> {
         ? 'bill_not_open'.tr
         : shift['opened_by_name'] as String? ?? 'bill_active'.tr;
     final postingDate = service.postingDate;
-    final note = service.saleNote.value;
     final postingDateTooltip =
         '${'posting_date'.tr} · ${dateLabel(postingDate, compact: false)}';
     final dateEditable =
         !service.requiresCashierShift && service.supportsBillInformation;
     final guestEditable =
         service.cartEditable &&
-        ((service.tableMode != 'disabled' && service.tableId.value != null) ||
+        ((tableMode != 'disabled' && service.tableId.value != null) ||
             service.supportsBillInformation);
     return BillInfoScrollRow(
       key: const ValueKey('cart-bill-information'),
       children: [
-        if (service.tableMode != 'disabled') const BillTableChip(),
+        if (tableMode != 'disabled')
+          BillTableChip(
+            key: const ValueKey('bill-table'),
+            label: table == null
+                ? (tableMode == 'optional' ? 'counter'.tr : 'table'.tr)
+                : tableLabel(table),
+            onTap: service.supportsTableChanges
+                ? () => controller.changeMergeTable(context)
+                : () => showDialog<void>(
+                    context: context,
+                    builder: (_) => const SelectTableNumberWidget(),
+                  ),
+          ),
         if (service.promptGuestCover)
           BillInfoChip(
             key: const ValueKey('bill-guests'),
@@ -51,16 +66,6 @@ class CartBillInformation extends GetView<SaleController> {
             tooltip: 'guest_cover'.tr,
             onTap: guestEditable
                 ? () => controller.editBillGuestCover(context)
-                : null,
-          ),
-        if (service.supportsSaleNotes)
-          BillInfoChip(
-            icon: Icons.edit_note_rounded,
-            label: 'sale_note'.tr,
-            trailing: note == null ? null : Icons.check_rounded,
-            tooltip: note ?? 'sale_note'.tr,
-            onTap: service.cartEditable
-                ? () => controller.editSaleNote(context)
                 : null,
           ),
         if (service.usesWorkingDay)

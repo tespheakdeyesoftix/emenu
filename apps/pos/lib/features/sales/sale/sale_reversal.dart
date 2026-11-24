@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../../core/pos_api.dart';
+import '../../../core/document_numbers.dart';
 import '../../../core/register_database.dart';
 import '../../../core/register_operating.dart';
 
@@ -96,6 +97,7 @@ Future<Json> recordRegisterReversal({
   }
 
   final request = jsonObject(jsonDecode(original.request));
+  final tip = (settlement?['tip_minor'] ?? request['tip_minor'] ?? 0) as int;
   final receipt = request['receipt'] is Map
       ? jsonObject(request['receipt'])
       : <String, dynamic>{};
@@ -107,11 +109,14 @@ Future<Json> recordRegisterReversal({
         'amount_minor': -(payment['amount_minor'] as int),
       },
   ];
+  final document = await issueDocumentNumber(database, context, 'sale', current['business_date'] as String);
   final payload = {
+    ...document,
     'original_sale_id': serverId,
     'reason': reason,
     'expected_context': current,
     'expected_total_minor': original.total,
+    if (tip != 0) 'expected_tip_minor': tip,
   };
   await database.queueReversal(
     id: id,
@@ -120,7 +125,16 @@ Future<Json> recordRegisterReversal({
     createdAt: time,
     request: {
       ...payload,
+      if (tip != 0) 'tip_minor': -tip,
       'note': ?request['note'],
+      if (request['bill_discount'] != null) ...{
+        'bill_discount': request['bill_discount'],
+        'bill_discount_amount_minor': -(request['bill_discount_amount_minor'] as int),
+        'bill_totals': {
+          for (final entry in jsonObject(request['bill_totals']).entries)
+            entry.key: -(entry.value as int),
+        },
+      },
       'draft': {'expected_context': current},
       'quote': [
         for (final line in jsonRows(request['quote']))
@@ -144,6 +158,8 @@ Future<Json> recordRegisterReversal({
       'payments': reversalPayments,
       'receipt': {
         ...receipt,
+        'original_document_number': ?receipt['document_number'],
+        'document_number': document['document_number'],
         'business_date': current['business_date'],
         'operator_name': actor.displayName,
         'payment_type_names': {

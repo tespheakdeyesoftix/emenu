@@ -6,7 +6,9 @@ import '../../table/table_plan_view.dart';
 import '../sale_service.dart';
 
 class SelectTableNumberWidget extends GetView<SaleController> {
-  const SelectTableNumberWidget({super.key});
+  const SelectTableNumberWidget({super.key, this.selectDestination = false});
+
+  final bool selectDestination;
 
   @override
   Widget build(BuildContext context) => Dialog(
@@ -20,7 +22,8 @@ class SelectTableNumberWidget extends GetView<SaleController> {
             children: [
               Expanded(
                 child: Text(
-                  'table_plan'.tr,
+                  (selectDestination ? 'sale_change_merge_table' : 'table_plan')
+                      .tr,
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
               ),
@@ -49,6 +52,9 @@ class SelectTableNumberWidget extends GetView<SaleController> {
                   table?['group_id'] as String? ?? service.tableGroupId.value,
               tableStatus: service.tableStatus,
               selectedTableId: tableId,
+              onTableTap: selectDestination
+                  ? (_, table) => Navigator.pop(context, table)
+                  : null,
             );
           }),
         ),

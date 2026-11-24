@@ -19,7 +19,12 @@ class CatalogProductGrid extends GetView<SaleController> {
 
   @override
   Widget build(BuildContext context) => Obx(() {
-    final scope = (controller.section.value, controller.term.value);
+    final favoritesOnly = controller.favoritesOnly.value;
+    final scope = (
+      controller.section.value,
+      controller.term.value,
+      favoritesOnly,
+    );
     final folders = controller.visibleFolders;
     final products = controller.visibleProducts;
     if (products.isEmpty && controller.term.value.isNotEmpty) {
@@ -31,24 +36,44 @@ class CatalogProductGrid extends GetView<SaleController> {
               icon: Icons.search_off_outlined,
               title: 'catalog_no_matches'.tr,
               action: OutlinedButton(
-                onPressed: controller.resetCatalog,
-                child: Text('catalog_show_all'.tr),
+                onPressed: favoritesOnly
+                    ? controller.clearSearch
+                    : controller.resetCatalog,
+                child: Text(
+                  (favoritesOnly ? 'clear_search' : 'catalog_show_all').tr,
+                ),
               ),
             ),
           ),
         ),
       );
     }
-    final emptyProducts = products.isEmpty
+    final emptyProducts = products.isNotEmpty
+        ? null
+        : favoritesOnly
         ? EmptyStateWidget(
+            icon: Icons.favorite_border_rounded,
+            title: 'catalog_favorites_empty'.tr,
+            description: 'catalog_favorites_empty_detail'.tr,
+            action: OutlinedButton(
+              onPressed: () => controller.favoritesOnly.value = false,
+              child: Text('catalog_show_all'.tr),
+            ),
+          )
+        : EmptyStateWidget(
             icon: Icons.inventory_2_outlined,
             title: 'catalog_empty'.tr,
             description:
                 (controller.service.catalogMenuIssue ?? 'catalog_empty_detail')
                     .tr,
-          )
-        : null;
-    if (folders.isEmpty && emptyProducts != null) return emptyProducts;
+          );
+    if (folders.isEmpty && emptyProducts != null) {
+      if (!favoritesOnly) return emptyProducts;
+      return Padding(
+        padding: EdgeInsets.only(bottom: bottomPadding),
+        child: Center(child: SingleChildScrollView(child: emptyProducts)),
+      );
+    }
     return _PagedCatalogGrid(
       key: ValueKey(scope),
       controller: controller,
@@ -216,13 +241,15 @@ class _PagedCatalogGridState extends State<_PagedCatalogGrid> {
                 quantities[id] = (quantities[id] ?? 0) + line.quantity;
               }
               final currency = controller.service.currency;
+              final favorites = controller.service.favoriteProductIds;
               return SliverGrid.builder(
                 gridDelegate: delegate,
                 itemCount: min(_limit, products.length),
                 itemBuilder: (context, index) {
                   final product = products[index];
+                  final id = product['id'] as String;
                   return ProductCard(
-                    key: ValueKey('catalog-product-${product['id']}'),
+                    key: ValueKey('catalog-product-$id'),
                     layout: widget.layout,
                     name: catalogLabel(product),
                     code: product['code']?.toString(),
@@ -230,6 +257,9 @@ class _PagedCatalogGridState extends State<_PagedCatalogGrid> {
                     price: displayAmount(product['price_minor'] as int, currency),
                     orderedQuantity: normalizedQuantity(quantities[product['id']] ?? 0),
                     onTap: () => controller.addProduct(context, product),
+                    isFavorite: favorites.contains(id),
+                    onFavoriteTap: () =>
+                        controller.service.toggleProductFavorite(id),
                   );
                 },
               );

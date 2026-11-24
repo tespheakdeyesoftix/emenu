@@ -18,10 +18,16 @@ class NetworkCachedImageWidget extends StatelessWidget {
   final String? label;
   final Widget? fallback;
 
+  static final _khmerPrefix = RegExp(r'^[\u1780-\u17ff]');
+  static final _khmerConsonant = RegExp(r'[\u1780-\u17a2]');
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final name = label?.trim() ?? '';
+    final initial = _khmerPrefix.hasMatch(name)
+        ? _khmerConsonant.stringMatch(name) ?? ''
+        : name.characters.firstOrNull ?? '';
     final placeholder =
         fallback ??
         ExcludeSemantics(
@@ -34,14 +40,14 @@ class NetworkCachedImageWidget extends StatelessWidget {
               ),
             ),
             child: Center(
-              child: name.isEmpty
+              child: initial.isEmpty
                   ? Icon(Icons.image_outlined, size: 30, color: colors.outline)
                   : FractionallySizedBox(
                       widthFactor: .48,
                       heightFactor: .6,
                       child: FittedBox(
                         child: Text(
-                          name.characters.first,
+                          initial,
                           style: Theme.of(context).textTheme.headlineMedium
                               ?.copyWith(
                                 color: colors.primary.withValues(alpha: .6),

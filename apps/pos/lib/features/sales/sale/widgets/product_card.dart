@@ -15,10 +15,13 @@ class ProductCard extends StatelessWidget {
     this.code,
     this.imageUrl,
     this.layout = ProductCardLayout.imageTop,
+    this.isFavorite = false,
+    this.onFavoriteTap,
   });
 
   static const _photoHeight = 88.0;
   static const _sidePhotoSize = 76.0;
+  static const _favoriteSize = 36.0;
 
   static double gridExtent(
     BuildContext context, [
@@ -39,6 +42,8 @@ class ProductCard extends StatelessWidget {
   final String? imageUrl;
   final VoidCallback onTap;
   final ProductCardLayout layout;
+  final bool isFavorite;
+  final VoidCallback? onFavoriteTap;
 
   @override
   Widget build(BuildContext context) {
@@ -48,6 +53,9 @@ class ProductCard extends StatelessWidget {
     final productCode = code?.trim() ?? '';
     final imageLeft = layout == ProductCardLayout.imageLeft;
     final codeStyle = type.labelSmall?.copyWith(color: colors.onSurfaceVariant);
+    final favoriteShadows = imageUrl?.trim().isNotEmpty == true
+        ? [Shadow(color: colors.surface.withValues(alpha: .75), blurRadius: 3)]
+        : null;
     final photo = ClipRRect(
       borderRadius: BorderRadius.circular(11),
       child: Stack(
@@ -62,7 +70,7 @@ class ProductCard extends StatelessWidget {
             PositionedDirectional(
               top: 8,
               start: 8,
-              end: 8,
+              end: onFavoriteTap == null ? 8 : _favoriteSize + 8,
               child: Align(
                 alignment: AlignmentDirectional.topStart,
                 child: Container(
@@ -144,55 +152,96 @@ class ProductCard extends StatelessWidget {
       ],
     );
 
-    return MergeSemantics(
-      child: Semantics(
-        button: true,
-        child: Card(
-          margin: EdgeInsets.zero,
-          color: AppColors.card,
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: const BorderSide(color: AppColors.cardOutline),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Stack(
-            fit: StackFit.expand,
+    final content = imageLeft
+        ? Padding(
+            padding: const EdgeInsets.all(8),
+            child: Row(
+              spacing: 10,
+              children: [
+                SizedBox.square(dimension: _sidePhotoSize, child: photo),
+                Expanded(child: details),
+              ],
+            ),
+          )
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (imageLeft)
-                Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Row(
-                    spacing: 10,
-                    children: [
-                      SizedBox.square(dimension: _sidePhotoSize, child: photo),
-                      Expanded(child: details),
-                    ],
-                  ),
-                )
-              else
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
-                      child: SizedBox(height: _photoHeight, child: photo),
-                    ),
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
-                        child: details,
-                      ),
-                    ),
-                  ],
+              Padding(
+                padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
+                child: SizedBox(height: _photoHeight, child: photo),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+                  child: details,
                 ),
-              Material(
-                type: MaterialType.transparency,
-                child: InkWell(onTap: onTap),
               ),
             ],
+          );
+
+    return Card(
+      margin: EdgeInsets.zero,
+      color: AppColors.card,
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: AppColors.cardOutline),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          MergeSemantics(
+            child: Semantics(
+              button: true,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  content,
+                  Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(onTap: onTap),
+                  ),
+                ],
+              ),
+            ),
           ),
-        ),
+          if (onFavoriteTap != null)
+            PositionedDirectional(
+              top: imageLeft ? 12 : 10,
+              start: imageLeft ? _sidePhotoSize + 4 - _favoriteSize : null,
+              end: imageLeft ? null : 10,
+              child: Material(
+                type: MaterialType.transparency,
+                child: IconButton(
+                  tooltip: (isFavorite
+                          ? 'catalog_remove_favorite'
+                          : 'catalog_add_favorite')
+                      .tr,
+                  isSelected: isFavorite,
+                  iconSize: 16,
+                  icon: Icon(
+                    Icons.favorite_border_rounded,
+                    color: colors.onSurfaceVariant.withValues(alpha: .72),
+                    shadows: favoriteShadows,
+                  ),
+                  selectedIcon: Icon(
+                    Icons.favorite_rounded,
+                    color: colors.error,
+                    shadows: favoriteShadows,
+                  ),
+                  style: IconButton.styleFrom(
+                    fixedSize: const Size.square(_favoriteSize),
+                    minimumSize: const Size.square(_favoriteSize),
+                    padding: EdgeInsets.zero,
+                    shape: const CircleBorder(),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: onFavoriteTap,
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

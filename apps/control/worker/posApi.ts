@@ -1,4 +1,5 @@
 import { userPermissions } from "../../../shared/userPermissions";
+import { branchNumbering, reserveDocumentNumbers } from "./posDocumentNumbers";
 import type { Env } from "./index";
 import { getCatalog } from "./posApiCatalog";
 import { readRegisterCustomerPhoto, registerCustomerDirectory } from "./posApiCustomers";
@@ -40,6 +41,7 @@ import {
   revokeDevice,
 } from "./posApiDevices";
 import { readSales, saleAction, saveSale } from "./posApiSales";
+import { splitSale } from "./posApiSplit";
 import {
   listStaffUsernames,
   resolveStaffUsername,
@@ -271,14 +273,17 @@ async function tables(context: PosContext, url: URL) {
     "tables",
     `WITH table_sales AS (
       SELECT table_id,MIN(id) AS open_sale_id,
-        json_group_array(json_object('id',id,'guest_cover',guest_cover,'total_minor',total_minor))
-          FILTER (WHERE status IN ('submitted','bill_requested')) AS submitted_sales
+        json_group_array(json_object(
+          'id',id,'document_number',document_number,'status',status,'customer_name',customer_name,'currency',currency,
+          'guest_cover',guest_cover,'total_minor',total_minor,
+          'created_at',created_at,'updated_at',updated_at
+        ) ORDER BY updated_at DESC,id) AS pending_sales
       FROM sales WHERE business_id=?2 AND profile_id=?1 AND table_id IS NOT NULL AND status IN ('open','submitted','bill_requested')
       GROUP BY table_id
     )
     SELECT t.id,t.code,t.label,t.group_id,g.name AS group_name,
     s.id AS open_sale_id,s.guest_cover,bk.arrival_at AS booking_arrival_at,bk.pax AS booking_pax,
-    COALESCE(ts.submitted_sales,'[]') AS submitted_sales,
+    COALESCE(ts.pending_sales,'[]') AS pending_sales,
     CASE WHEN s.id IS NOT NULL THEN 'occupied' WHEN bk.id IS NOT NULL THEN 'booked' ELSE 'available' END AS status
     FROM restaurant_tables t JOIN table_groups g ON g.id=t.group_id AND g.business_id=t.business_id AND g.branch_id=t.branch_id
     LEFT JOIN table_sales ts ON ts.table_id=t.id
@@ -305,9 +310,18 @@ async function tables(context: PosContext, url: URL) {
   );
   return respond({
     ...result,
-    tables: (result.tables as { submitted_sales: string }[]).map(row => ({
-      ...row, submitted_sales: JSON.parse(row.submitted_sales),
-    })),
+    tables: (result.tables as { pending_sales: string }[]).map(row => {
+      const pending = JSON.parse(row.pending_sales) as {
+        id: string; status: string; guest_cover: number | null; total_minor: number;
+      }[];
+      return {
+        ...row,
+        pending_sales: pending,
+        submitted_sales: pending
+          .filter(sale => sale.status === "submitted" || sale.status === "bill_requested")
+          .map(({ id, guest_cover, total_minor }) => ({ id, guest_cover, total_minor })),
+      };
+    }),
   });
 }
 
@@ -478,14 +492,19 @@ export async function handlePosApi(
       return request.method === "GET"
         ? await listStoreRecoveries(context, url)
         : methodNotAllowed();
+    if (path === "/document-number-ranges") {
+      if (readOnly) throw new PosError(402, "READ_ONLY", "The profile is read only.");
+      return request.method === "POST" ? await reserveDocumentNumbers(context, request) : methodNotAllowed();
+    }
     if (path === "/context") {
       if (request.method !== "GET") return methodNotAllowed();
       const settings = posProfileView(profile);
-      const [current, accepted, authority, defaultMenu] = await Promise.all([
+      const [current, accepted, authority, defaultMenu, numbering] = await Promise.all([
         currentOperations(context),
         paymentTypes(context),
         storeAuthority(context),
         registerDefaultMenu(context),
+        branchNumbering(db, profile.branch_id),
       ]);
       return respond({
         profile: {
@@ -518,9 +537,15 @@ export async function handlePosApi(
         },
         payment_types: accepted,
         local_date: context.localDate,
+        document_numbering: numbering,
         read_only: readOnly,
         store_authority_required: authority !== null,
         capabilities: {
+          additional_table_bills: true,
+          table_bill_changes: true,
+          split_bill: true,
+          repeat_bill_split: true,
+          table_bill_split: true,
           user_permissions: true,
           bill_request_lock: true,
           sale_context_guard: true,
@@ -530,6 +555,7 @@ export async function handlePosApi(
           reversal_context_guard: true,
           staff_usernames: true,
           cart_line_edits: true,
+          price_list_rules: true,
           bill_information: true,
           submit_orders: true,
           order_line_history: true,
@@ -537,6 +563,8 @@ export async function handlePosApi(
           price_change_reasons: true,
           free_item_reasons: true,
           item_discount_details: true,
+          bill_discount: true,
+          sale_tips: true,
           sale_notes: true,
           shift_management: true,
           customer_directory: true,
@@ -581,7 +609,7 @@ export async function handlePosApi(
     if (!match) missing("Endpoint");
     const [, resource, id, action] = match;
     if (resource === "sales") {
-      if (action && !["checkout", "cancel", "reverse", "submit", "request-bill", "cancel-print-bill"].includes(action))
+      if (action && !["checkout", "cancel", "reverse", "submit", "request-bill", "cancel-print-bill", "split"].includes(action))
         missing("Endpoint");
       if (request.method === "GET" && !action) {
         if (!id && url.searchParams.get("history") === "active" &&
@@ -633,6 +661,7 @@ export async function handlePosApi(
       if (resource === "cashier-shifts")
         return await writeShift(context, command, id, action);
       if (action === "submit") return await saveSale(env, deps, context, command, id, true);
+      if (action === "split") return await splitSale(context, command, id);
       if (action) return await saleAction(context, command, id, action);
       return await saveSale(env, deps, context, command, id);
     } catch (error) {

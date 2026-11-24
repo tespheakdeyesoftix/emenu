@@ -23,7 +23,7 @@ class SaleCart extends GetView<SaleController> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, layout) => Obx(() {
       final service = controller.service;
-      final totals = service.cart.map(service.previewTotalOf).toList();
+      final summary = service.cartPreview;
       final groups = <String, List<CartLine>>{};
       for (final line in [...service.cart, ...service.voidedLines]) {
         (groups[line.session] ??= []).add(line);
@@ -80,9 +80,11 @@ class SaleCart extends GetView<SaleController> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       items,
-                      if (totals.isNotEmpty)
+                      if (service.cart.isNotEmpty)
                         CartSummary(
-                          amounts: totals,
+                          amounts: summary.totals,
+                          billDiscount: service.billDiscount,
+                          billDiscountAmount: summary.billDiscount,
                           taxRule: defaultTaxRule(service.quoteConfig),
                           currency: service.currency,
                           needsDiscountReview: service.needsDiscountReview,
@@ -147,10 +149,7 @@ class _CartGroupState extends State<_CartGroup> {
     final label = [
       if (orderedAt == null)
         (submitted ? 'sales_submitted' : 'cart_current_order').tr,
-      if (at != null) ...[
-        format.formatShortDate(at),
-        format.formatTimeOfDay(TimeOfDay.fromDateTime(at)),
-      ],
+      if (at != null) format.formatTimeOfDay(TimeOfDay.fromDateTime(at)),
       if ((first.order['ordered_by_name'] ??
               service.operator.value?.displayName)
           case final String name)
