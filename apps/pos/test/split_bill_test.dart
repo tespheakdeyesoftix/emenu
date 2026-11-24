@@ -13,6 +13,208 @@ const product = {'id': 'coffee', 'name': 'Coffee', 'price_minor': 251};
 const config = {'tax_mode': 'exclusive', 'tax_rate_bps': 700};
 
 void main() {
+  testWidgets('save and request bill validates the original and returns the split', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1300, 780));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    var requestBill = false;
+    List<List<int>>? saved;
+    await _openDialog(tester, (context) async {
+      saved = await showDialog<List<List<int>>>(
+        context: context,
+        builder: (_) => _splitter(
+          const [CartLine(product, quantity: 2)],
+          onRequestBill: () => requestBill = true,
+        ),
+      );
+    });
+    final request = find.widgetWithText(OutlinedButton, 'Save & Request Bill');
+    await tester.tap(find.text('Coffee'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<OutlinedButton>(request).onPressed, isNull);
+    await tester.tap(find.text('Coffee'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Receive selected items').last);
+    await tester.pumpAndSettle();
+    expect(tester.widget<OutlinedButton>(request).onPressed, isNull);
+    expect(requestBill, isFalse);
+    await tester.tap(find.text('Coffee'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Receive selected items').first);
+    await tester.pumpAndSettle();
+    await tester.tap(request);
+    await tester.pumpAndSettle();
+    expect(requestBill, isTrue);
+    expect(saved, [[1000], [1000]]);
+  });
+
+  testWidgets('can request already saved table bills without moving items', (tester) async {
+    var requestBill = false;
+    List<List<int>>? saved;
+    await _openDialog(tester, (context) async {
+      saved = await showDialog<List<List<int>>>(
+        context: context,
+        builder: (_) => SplitBillDialogWidget(
+          lines: const [CartLine(product, quantity: 2)],
+          config: config, discount: null, currency: 'USD', originalTotal: 537,
+          tableBills: [
+            _heldBill(0, const CartLine(product, quantity: 2)),
+            _heldBill(1, const CartLine(tea)),
+          ],
+          onRequestBill: () => requestBill = true,
+        ),
+      );
+    });
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Save changes')).onPressed, isNull);
+    await tester.tap(find.text('Save & Request Bill'));
+    await tester.pumpAndSettle();
+    expect(requestBill, isTrue);
+    expect(saved, [[2000, 0], [0, 1000]]);
+  });
+
+  for (final tableSplit in [false, true]) {
+    testWidgets('confirms deleting an unsaved bill and returns its items (table: $tableSplit)', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(1300, 780));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      List<List<int>>? saved;
+      await _openDialog(tester, (context) async {
+        saved = await showDialog<List<List<int>>>(
+          context: context,
+          builder: (_) => tableSplit
+              ? SplitBillDialogWidget(
+                  lines: const [CartLine(product, quantity: 2.375)],
+                  config: config,
+                  discount: null,
+                  originalTotal: 638,
+                  currency: 'USD',
+                  tableBills: [
+                    _heldBill(0, const CartLine(product, quantity: 2.375)),
+                    _heldBill(1, const CartLine(tea)),
+                  ],
+                )
+              : _splitter(const [CartLine(product, quantity: 2.375)]),
+        );
+      });
+      expect(find.byTooltip('Delete bill'), tableSplit ? findsNothing : findsOneWidget);
+      for (var i = 0; i < 3; i++) {
+        await tester.tap(find.text('Coffee'));
+        await tester.pumpAndSettle();
+      }
+      if (tableSplit) {
+        await tester.tap(find.text('Add bill'));
+      } else {
+        await tester.tap(find.byTooltip('Receive selected items').last);
+      }
+      await tester.pumpAndSettle();
+      final billName = tableSplit ? 'Bill 3' : 'Bill 2';
+      final confirmation = 'Delete $billName? All items will return to the original bill.';
+      await tester.tap(find.byTooltip('Delete bill'));
+      await tester.pumpAndSettle();
+      expect(find.text(confirmation), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text(billName), findsOneWidget);
+      expect(find.text('Keep an item on the original bill'), findsNWidgets(2));
+
+      // Selecting items before deletion must not leave a pending selection.
+      await tester.tap(find.text('Coffee'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Delete bill'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+      expect(find.text(billName), findsNothing);
+      expect(find.byTooltip('Delete bill'), findsNothing);
+      expect(find.text('Keep an item on the original bill'), findsNothing);
+      expect(find.text('1 selected'), findsNothing);
+      expect(find.text('Coffee'), findsOneWidget);
+      if (tableSplit) expect(find.text('Tea'), findsOneWidget);
+
+      // The full fractional quantity is available to split again.
+      if (!tableSplit) {
+        await tester.tap(find.text('Add bill'));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.text('Coffee'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Receive selected items').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(
+        FilledButton, tableSplit ? 'Save changes' : 'Save 2 bills',
+      ));
+      await tester.pumpAndSettle();
+      expect(saved, tableSplit ? [[1375, 0], [1000, 1000]] : [[1375], [1000]]);
+    });
+  }
+
+  testWidgets('shows the bill total on the summary row before the expand icon', (tester) async {
+    await _openDialog(tester, (context) => showDialog<void>(
+      context: context,
+      builder: (_) => _splitter(const [CartLine(product, quantity: 2)]),
+    ));
+    final total = find.text(r'$5.37');
+    expect(total, findsOneWidget);
+    expect(tester.getTopLeft(total).dy, greaterThan(tester.getBottomLeft(find.text('Coffee')).dy));
+    expect(tester.getCenter(total).dy, closeTo(tester.getCenter(find.text('Summary')).dy, 1));
+    expect(tester.getTopRight(total).dx, lessThan(tester.getTopLeft(find.byIcon(Icons.expand_more)).dx));
+    await tester.tap(find.text('Summary'));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(total).dy, closeTo(tester.getCenter(find.text('Summary')).dy, 1));
+    expect(tester.getBottomLeft(total).dy, lessThan(tester.getTopLeft(find.text('Subtotal')).dy));
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final tableSplit in [false, true]) {
+    testWidgets('requires items on the original bill (table split: $tableSplit)', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(1300, 780));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      List<List<int>>? saved;
+      await _openDialog(tester, (context) async {
+        saved = await showDialog<List<List<int>>>(
+          context: context,
+          builder: (_) => tableSplit
+              ? SplitBillDialogWidget(
+                  lines: const [CartLine(product, quantity: 2)],
+                  config: config,
+                  discount: null,
+                  originalTotal: 502,
+                  currency: 'USD',
+                  tableBills: [
+                    _heldBill(0, const CartLine(product, quantity: 2)),
+                    _heldBill(1, const CartLine(tea)),
+                  ],
+                )
+              : _splitter(const [CartLine(product, quantity: 2)]),
+        );
+      });
+      for (var i = 0; i < 2; i++) {
+        await tester.tap(find.text('Coffee'));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.byTooltip('Receive selected items').last);
+      await tester.pumpAndSettle();
+      final save = find.widgetWithText(
+        FilledButton, tableSplit ? 'Save changes' : 'Split bill',
+      );
+      expect(tester.widget<FilledButton>(save).onPressed, isNull);
+      expect(find.text('Keep an item on the original bill'), findsNWidgets(2));
+      expect(saved, isNull);
+
+      await tester.tap(find.text('Coffee'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Receive selected items').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(
+        FilledButton, tableSplit ? 'Save changes' : 'Save 2 bills',
+      ));
+      await tester.pumpAndSettle();
+      expect(saved, tableSplit ? [[1000, 0], [1000, 1000]] : [[1000], [1000]]);
+    });
+  }
+
   test(
     'conserves milli-quantities, allocated discounts, guests and payable total',
     () {
@@ -305,12 +507,13 @@ void main() {
 
 const tea = {'id': 'tea', 'name': 'Tea', 'price_minor': 175};
 
-SplitBillDialogWidget _splitter(List<CartLine> lines) => SplitBillDialogWidget(
+SplitBillDialogWidget _splitter(List<CartLine> lines, {VoidCallback? onRequestBill}) => SplitBillDialogWidget(
   lines: lines,
   config: config,
   discount: null,
   originalTotal: CartLine.billTotals(lines, config, null).totals.total,
   currency: 'USD',
+  onRequestBill: onRequestBill,
 );
 
 HeldBill _heldBill(int index, CartLine line) => HeldBill(

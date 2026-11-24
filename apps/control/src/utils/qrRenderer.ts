@@ -661,16 +661,7 @@ export function exportFileName(input: QrRenderInput, format: ExportFormat) {
   return `${safeFileName(input.business.name)}-${safeFileName(input.design.name)}${table}-${size}.${format}`;
 }
 
-export function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+export { downloadBlob } from "./downloadBlob";
 
 export async function createBulkQrZip(
   inputs: QrRenderInput[],

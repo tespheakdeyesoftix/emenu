@@ -444,6 +444,7 @@ extension SaleMethods on SaleController {
     final quote = jsonObject(saved['quote_context']);
     final config = jsonObject(jsonObject(quote['profile'])['config']);
     var reviewGroup = false;
+    var requestBill = false;
     final quantities = await showDialog<List<List<int>>>(
       context: context,
       fullscreenDialog: true,
@@ -457,6 +458,9 @@ extension SaleMethods on SaleController {
         isRepeatSplit: groupId != null,
         tableBills: tableBills,
         readOnlyBills: readOnly,
+        onRequestBill: service.canRequestSplitBills
+            ? () => requestBill = true
+            : null,
         onReviewGroup: offerGroupReview && groupId != null ? () {
           reviewGroup = true;
           Navigator.pop(dialogContext);
@@ -476,8 +480,11 @@ extension SaleMethods on SaleController {
       return false;
     }
     if (quantities == null) return false;
+    if (requestBill && tableBills.isEmpty && quantities.length == 1) {
+      return service.printBill();
+    }
     final savedSplit = await service.applyBillSplit(
-      source, quantities: quantities, tableBills: tableBills,
+      source, quantities: quantities, tableBills: tableBills, requestBill: requestBill,
     );
     if (savedSplit && !isClosed) selectedLine.value = null;
     return savedSplit;

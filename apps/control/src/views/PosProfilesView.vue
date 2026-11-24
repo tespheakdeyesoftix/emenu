@@ -1,7 +1,7 @@
 <template>
   <PageHeader :title="t('nav.posProfiles')">
     <Button variant="solid" size="lg"
-      v-if="options"
+      v-if="options && !store.supportSession"
       type="button"
       :disabled="store.isReadOnly || loading || checkingQuota || !options.branches.length || quotaReached"
       @click="openNewProfile"
@@ -53,10 +53,10 @@
         </div>
         <Button variant="subtle" size="lg"
           type="button"
-          :disabled="store.isReadOnly || !options"
+          :disabled="store.isReadOnly || (!store.supportSession && !options)"
           @click="editor = { profile }"
         >
-          {{ t("common.edit") }}
+          {{ t(store.supportSession ? "receiptDesign.title" : "common.edit") }}
         </Button>
       </ListRow>
     </List>
@@ -84,8 +84,12 @@
     </div>
   </section>
 
+  <ModalPanel v-if="editor?.profile && store.supportSession" :open="true" size="large"
+    :title="editor.profile.name" @close="editor = null">
+    <PosReceiptTemplatesEditor :profile-id="editor.profile.id" />
+  </ModalPanel>
   <PosProfileEditor
-    v-if="editor && options"
+    v-if="editor && options && !store.supportSession"
     :profile="editor.profile"
     :options="options"
     :quota="profileQuota"
@@ -97,11 +101,13 @@
 
 <script setup lang="ts">
 import { List, ListRow } from "frappe-ui/list";
-import { LoadingText, Alert, Button } from "frappe-ui";
+import { LoadingText, Alert, Button, toast } from "frappe-ui";
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { Plus } from "lucide-vue-next";
 import PageHeader from "../components/PageHeader.vue";
+import ModalPanel from "../components/ModalPanel.vue";
+import PosReceiptTemplatesEditor from "../components/PosReceiptTemplatesEditor.vue";
 import PosProfileEditor from "../components/PosProfileEditor.vue";
 import { useAdminStore } from "../stores/admin";
 import type { PosProfile, PosProfileOptions } from "../types/posProfile";
@@ -129,7 +135,7 @@ async function load(nextPage: number) {
   try {
     const [list, choices] = await Promise.all([
       store.request(`/api/admin/pos/profiles?page=${nextPage}`),
-      options.value ?? store.request("/api/admin/pos/profile-options"),
+      options.value ?? (store.supportSession ? undefined : store.request("/api/admin/pos/profile-options")),
     ]);
     profiles.value = list.profiles;
     profileQuota.value = list.profile_quota;
@@ -158,9 +164,9 @@ async function openNewProfile() {
   }
 }
 
-function profileSaved() {
-  editor.value = null;
-  store.notify(t("selling.profileSaved"));
+function profileSaved(profile: PosProfile) {
+  editor.value = { profile };
+  toast.success(t("selling.profileSaved"));
   void load(page.value);
 }
 

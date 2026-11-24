@@ -61,14 +61,17 @@ const paymentColumns = `id line_number payment_type_id payment_type_name payment
 const reversalId = "(SELECT r.id FROM sales r WHERE r.reverses_sale_id=s.id)";
 const orderColumns = "line_key order_session ordered_at ordered_by ordered_by_name";
 const lineJson = jsonRow("l", `${lineColumns} ${calculatedAmounts} status ${orderColumns} void_reason`, {
+  sale_id: "l.sale_id",
   category_id: "l.category_id",
   category_name: "l.category_name",
   modifiers: "json(l.modifiers_json)",
   base_price_override_minor: "l.base_price_override_minor",
   is_free: "json(CASE WHEN l.is_free=1 THEN 'true' ELSE 'false' END)",
 });
-const paymentJson = jsonRow("p", paymentColumns);
+const paymentJson = jsonRow("p", paymentColumns, { sale_id: "p.sale_id" });
 const saleJson = jsonRow("s", salesColumns, {
+  business_id: "s.business_id",
+  additional_table_bill: "json(CASE WHEN s.additional_table_bill=1 THEN 'true' ELSE 'false' END)",
   tax_rule: "json(s.tax_rule_json)",
   bill_discount: "json(s.bill_discount_json)",
   bill_discount_amount_minor: `CASE WHEN s.bill_discount_json IS NOT NULL THEN
@@ -556,9 +559,23 @@ export async function saveSale(
   const currency = existing?.currency ?? identity.currency;
   const taxSettings = registerTaxSettings(profile);
   const keepSavedQuote = existing != null && body.lines === undefined;
+  const selectedTaxRuleId = body.tax_rule_id === undefined
+    ? receiptData.tax_rule_id
+    : recordId(body.tax_rule_id, "tax_rule_id");
+  const previousTaxRule: PosTaxRule | null = existing
+    ? JSON.parse(existing.tax_rule_json ?? "null") : taxSettings.default_tax_rule;
+  if (body.tax_rule_id !== undefined && selectedTaxRuleId !== previousTaxRule?.id) {
+    requirePosPermission(context, "allow_change_tax_rule");
+    if (keepSavedQuote) invalid("Include sale lines when changing the tax rule");
+  }
+  const selectedTaxRule = selectedTaxRuleId == null ? null
+    : taxSettings.tax_rules.find((rule) => rule.id === selectedTaxRuleId);
+  if (!keepSavedQuote && selectedTaxRuleId != null && !selectedTaxRule)
+    invalid("The selected tax rule is no longer available");
   const taxRule: PosTaxRule | null = keepSavedQuote
     ? JSON.parse(existing.tax_rule_json ?? "null")
-    : taxSettings.default_tax_rule;
+    : selectedTaxRule ?? taxSettings.default_tax_rule;
+  if (selectedTaxRuleId != null) receiptData.tax_rule_id = selectedTaxRuleId;
   const taxMode = keepSavedQuote ? existing.tax_mode : taxRule?.tax_mode ?? taxSettings.tax_mode;
   const taxRate = keepSavedQuote ? existing.tax_rate_bps : taxSettings.tax_rate_bps;
   const note =
@@ -677,6 +694,7 @@ export async function saveSale(
     );
   } else {
     const receipt = JSON.stringify({
+      ...(selectedTaxRuleId == null ? {} : { tax_rule_id: selectedTaxRuleId }),
       ...(requestedPostingDate == null ? {} : { posting_date: postingDate }),
       business_name: identity.business_name,
       profile_name: profile.name,

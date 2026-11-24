@@ -2,6 +2,16 @@ import 'package:get/get.dart';
 
 class PosTranslations extends Translations {
   static const _labels = <String, (String, String)>{
+    'table_request_submitted_bills': ('ស្នើបោះពុម្ពវិក្កយបត្រដែលបានបញ្ជូន', 'Request Submitted Bills'),
+    'split_save_print_bill': ('រក្សាទុក និងស្នើបោះពុម្ពវិក្កយបត្រ', 'Save & Request Bill'),
+    'split_delete_bill': ('លុបវិក្កយបត្រ', 'Delete bill'),
+    'split_delete_bill_confirm': (
+      'លុប @bill? ទំនិញទាំងអស់នឹងត្រឡប់ទៅវិក្កយបត្រដើម។',
+      'Delete @bill? All items will return to the original bill.',
+    ),
+    'SPLIT_ORIGINAL_EMPTY': ('ទុកទំនិញមួយក្នុងវិក្កយបត្រដើម', 'Keep an item on the original bill'),
+    'sale_change_tax_rule': ('ប្តូរច្បាប់ពន្ធ', 'Change Tax Rule'),
+    'sale_remove_tax': ('ដកពន្ធចេញ', 'Remove Tax'),
     'exit_sale_title': ('ចាកចេញពីការលក់?', 'Leave this sale?'),
     'exit_sale_message': (
       'បើជ្រើសបន្ត ទំនិញដែលទើបបន្ថែមនឹងត្រូវបានសម្អាត។',
@@ -463,6 +473,7 @@ class PosTranslations extends Translations {
     'payment_tip': ('ប្រាក់ធីប', 'Tip'),
     'payment_add_tip': ('បន្ថែមប្រាក់ធីប', 'Add Tip'),
     'payment_edit_tip': ('កែប្រាក់ធីប', 'Edit Tip'),
+    'payment_remove_tip': ('លុបប្រាក់ធីប', 'Remove Tip'),
     'payment_tip_from_change': ('ប្រើប្រាក់អាប់ជាប្រាក់ធីប', 'Use Change as Tip'),
     'payment_total_to_collect': ('ទឹកប្រាក់ត្រូវប្រមូលសរុប', 'Total to collect'),
     'payment_settle_tip_confirm': (

@@ -16,6 +16,51 @@ typedef TablePendingBill = ({
 });
 
 extension TableMethods on SaleService {
+  bool canRequestSubmittedTableBills(Json table) {
+    if (!canOpenTable || operator.value == null || storeAuthorityPending ||
+        (paired.value && (!online.value || context['store_table_bill_request'] != true)) ||
+        (context['capabilities'] as Map?)?['bill_request_lock'] != true) {
+      return false;
+    }
+    final submitted = (pendingTableBills([table])[table['id']] ?? const <TablePendingBill>[])
+        .where((bill) => bill.status == 'submitted').toList();
+    return submitted.isNotEmpty && submitted.every((bill) => bill.canResume) &&
+        (!submitted.any((bill) => bill.id == activeBillId) || !hasUnsavedBillChanges);
+  }
+
+  Future<bool> requestSubmittedTableBills(Json table) async {
+    if (!canRequestSubmittedTableBills(table)) return false;
+    final submitted = (pendingTableBills([table])[table['id']] ?? const <TablePendingBill>[])
+        .where((bill) => bill.status == 'submitted').toList();
+    final references = [
+      for (final entry in submitted)
+        for (final bill in heldBills.where((bill) => bill.id == entry.id))
+          {'id': bill.id, 'revision': bill.revision},
+    ];
+    var completed = false;
+    await register.run(() async {
+      final actor = operator.value!;
+      await flushCart();
+      await register.sendCommand(RegisterAction.requestTableBills, {
+        'table_id': table['id'],
+        'bills': references,
+        'expected_context': operatingContext,
+      });
+      if (references.any((bill) => bill['id'] == activeBillId)) {
+        await loadCart(actor);
+      }
+      if (paired.value) {
+        await register.refreshAfterStoreOperation();
+      } else {
+        heldBills.assignAll(await database.watchHeldBills(profileId: installation.value!.profileId).first);
+      }
+      register.wakeSaleSync();
+      message.value = 'BILL_REQUESTED';
+      completed = true;
+    });
+    return completed;
+  }
+
   Map<String, List<TablePendingBill>> pendingTableBills(List<Json> tables) {
     final tableIds = tables.map((table) => table['id']).toSet();
     final localIds = heldBills.map((bill) => bill.id).toSet();

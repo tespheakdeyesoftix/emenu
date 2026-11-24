@@ -254,7 +254,7 @@ void main() {
       (source['total_minor'] as int) + (other['total_minor'] as int));
     expect((await database.select(database.discardedBills).get()).single.billId, 'table_other_bill');
     final added = active.singleWhere((bill) => bill.id != kept.id);
-    final merged = await send('merge_current_bill_into_added_bill', {
+    await expectLater(send('merge_current_bill_into_added_bill', {
       'bill_id': kept.id,
       'bill_revision': kept.revision,
       'expected_context': source['expected_context'],
@@ -265,9 +265,14 @@ void main() {
         ],
         'parts': [[0, 0, 0], [3000, 2000, 1000]],
       },
-    });
-    expect(merged['bill_id'], added.id);
-    expect((await database.watchHeldBills(profileId: profileId).first).single.id, added.id);
+    }), throwsA(isA<FormatException>().having(
+      (error) => error.message, 'message', 'SPLIT_ORIGINAL_EMPTY',
+    )));
+    final unchanged = await database.watchHeldBills(profileId: profileId).first;
+    expect(unchanged, hasLength(2));
+    expect(unchanged.singleWhere((bill) => bill.id == kept.id).payload, kept.payload);
+    expect(unchanged.singleWhere((bill) => bill.id == added.id).payload, added.payload);
+    expect((await database.select(database.discardedBills).get()), hasLength(1));
   });
 
   test(

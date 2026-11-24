@@ -1,4 +1,5 @@
 import 'pos_api.dart';
+import 'currency_format.dart';
 
 const maxPosAmount = 100000000000;
 
@@ -26,9 +27,15 @@ Json withCurrentTaxSettings(Json saved, Json current) => {
     'tax_rate_bps',
   ])
     key: current[key],
+  if (saved['sale_tax_rule'] is Map)
+    'sale_tax_rule': jsonRows(current['tax_rules'])
+        .where((rule) => rule['id'] == (saved['sale_tax_rule'] as Map)['id'])
+        .firstOrNull ?? saved['sale_tax_rule'],
 };
 
 Json? defaultTaxRule(Json config) {
+  final saleRule = config['sale_tax_rule'];
+  if (saleRule is Map) return jsonObject(saleRule);
   final selected = config['default_tax_rule'];
   if (selected is Map) return jsonObject(selected);
   final id = config['default_tax_rule_id'];
@@ -366,12 +373,8 @@ int primaryToSecondary(int amount, String primary, String exchangeRate) {
   );
 }
 
-String displayAmount(int minor, String currency) {
-  if (currency == 'KHR') return '$minor ៛';
-  final amount = minor.abs();
-  final sign = minor < 0 ? '-' : '';
-  return '$sign\$${amount ~/ 100}.${(amount % 100).toString().padLeft(2, '0')}';
-}
+String displayAmount(int minor, String currency) =>
+    minor.toMinorCurrency(currency);
 
 String displayDiscount(int minor, String currency, {int? rateBps}) {
   final amount = displayAmount(minor, currency);

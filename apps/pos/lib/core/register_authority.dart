@@ -189,6 +189,9 @@ class RegisterAuthority {
                 await database.readStoreActivity(store),
               );
         final result = switch (action) {
+          RegisterAction.requestTableBills => await _requestTableBills(
+            commandId, profileId, actor, snapshot, actorContext, input, time, operating,
+          ),
           RegisterAction.reverseSale => await recordRegisterReversal(
             database: database,
             id: commandId,
@@ -233,6 +236,12 @@ class RegisterAuthority {
             mergedBill: result['merged_bill'] is Map
                 ? HeldBill.fromJson(jsonObject(result['merged_bill']))
                 : null,
+          );
+        }
+        if (consumeLocalCart && action == RegisterAction.requestTableBills) {
+          await database.refreshRequestedCartDraft(
+            actor.id, profileId,
+            jsonRows(result['requested_bills']).map(HeldBill.fromJson).toList(),
           );
         }
         await database
@@ -280,7 +289,7 @@ class RegisterAuthority {
     if (input['split_parts'] != null || input['restore_split'] == true ||
         input['table_split'] != null) {
       if (action != RegisterAction.hold || held == null) throw invalidCommand;
-      return _splitBill(commandId, actor, context, held, input, time, operating);
+      return _splitBill(commandId, actor, snapshot, context, held, input, time, operating);
     }
     if (input['merge_target_id'] != null) {
       if (action != RegisterAction.hold || input['submit_order'] != true) {
@@ -422,6 +431,7 @@ class RegisterAuthority {
   Future<Json> _splitBill(
     String commandId,
     RegisterActor actor,
+    Json snapshot,
     Json context,
     HeldBill current,
     Json input,
@@ -431,6 +441,12 @@ class RegisterAuthority {
     if ((context['capabilities'] as Map?)?['split_bill'] != true) {
       throw const FormatException('SERVER_UPGRADE_REQUIRED');
     }
+    final requestBill = input['request_bill'] == true;
+    if (requestBill &&
+        (context['capabilities'] as Map?)?['bill_request_lock'] != true) {
+      throw const FormatException('SERVER_UPGRADE_REQUIRED');
+    }
+    if (requestBill && input['restore_split'] == true) throw invalidCommand;
     final activity = registerOperatingContext(context, time);
     if (_canonicalJson(activity) != _canonicalJson(input['expected_context']) ||
         current.workingDayId != activity['working_day_id']) {
@@ -613,8 +629,92 @@ class RegisterAuthority {
     } else {
       await operating.splitBill(commandId, root.id, payload);
     }
+    if (requestBill) {
+      final tableParts = payload['table_split'];
+      final parts = tableParts is Map
+          ? jsonRows(tableParts['parts']).where((part) => (part['items'] as List).isNotEmpty)
+          : jsonRows(payload['parts']);
+      final bills = <HeldBill>[];
+      for (final part in parts) {
+        final held = await database.heldBill(root.profileId, part['id'] as String);
+        if (held == null) throw const FormatException('BILL_CHANGED');
+        bills.add(held);
+      }
+      await _requestHeldBills(commandId, actor, snapshot, context, bills, time, operating);
+    }
     final bill = (await database.heldBill(root.profileId, activeBillId ?? root.id))!;
     return {'bill_id': bill.id, 'merged_bill': bill.toJson()};
+  }
+
+  Future<Json> _requestTableBills(
+    String commandId, String profileId, RegisterActor actor, Json snapshot,
+    Json context, Json input, DateTime time, RegisterOperating? operating,
+  ) async {
+    if ((context['capabilities'] as Map?)?['bill_request_lock'] != true) {
+      throw const FormatException('SERVER_UPGRADE_REQUIRED');
+    }
+    if (_canonicalJson(input['expected_context']) !=
+        _canonicalJson(registerOperatingContext(context, time))) {
+      throw const FormatException('SALE_CONTEXT_CHANGED');
+    }
+    final tableId = input['table_id'];
+    final references = jsonRows(input['bills']);
+    if (tableId is! String || !_validId(tableId) || references.isEmpty) {
+      throw invalidCommand;
+    }
+    final ids = <String>{};
+    final bills = <HeldBill>[];
+    for (final reference in references) {
+      final id = reference['id'];
+      if (id is! String || !ids.add(id)) throw invalidCommand;
+      final bill = await database.heldBill(profileId, id);
+      if (bill == null || bill.tableId != tableId) {
+        throw const FormatException('BILL_CHANGED');
+      }
+      final data = jsonObjectFromString(bill.payload);
+      if (data['status'] != 'submitted') continue;
+      if (bill.revision != reference['revision'] || !CartLine.billItemsSubmitted(data)) {
+        throw const FormatException('BILL_CHANGED');
+      }
+      bills.add(bill);
+    }
+    final requested = await _requestHeldBills(
+      commandId, actor, snapshot, context, bills, time, operating,
+    );
+    return {'requested_bills': requested.map((bill) => bill.toJson()).toList()};
+  }
+
+  Future<List<HeldBill>> _requestHeldBills(
+    String commandId, RegisterActor actor, Json snapshot, Json context,
+    List<HeldBill> bills, DateTime time, RegisterOperating? operating,
+  ) async {
+    final requested = <HeldBill>[];
+    for (final (index, held) in bills.indexed) {
+      final data = jsonObjectFromString(held.payload);
+      final quote = jsonObject(data['quote_context']);
+      final pricing = jsonObject(jsonObject(quote['profile'])['config']);
+      final business = jsonObject(quote['business']);
+      await _saveBill(
+        RegisterAction.hold, '${commandId}_print_${index + 1}', held.id,
+        held.profileId, actor, snapshot, context, held, {
+          'table_status': 'bill_requested',
+          'submit_order': true,
+          'table_id': held.tableId,
+          'guest_cover': data['guest_cover'],
+          'customer_id': data['customer_id'],
+          if (data['posting_date'] != null) 'posting_date': data['posting_date'],
+          'currency': data['currency'],
+          'exchange_rate': business['secondary_exchange_rate'].toString(),
+          'total_minor': data['total_minor'],
+          'quote': CartLine.billLines(data).map((line) => line.quote(pricing)).toList(),
+          if ((context['capabilities'] as Map?)?['cart_line_edits'] == true)
+            'cart_line_edits_version': 1,
+          'expected_context': registerOperatingContext(context, time),
+        }, time, operating, queueParentCommandId: commandId,
+      );
+      requested.add((await database.heldBill(held.profileId, held.id))!);
+    }
+    return requested;
   }
 
   Future<({Json payload, String activeBillId})> _saveTableSplit(
@@ -665,6 +765,9 @@ class RegisterAuthority {
           throw const FormatException('INVALID_SPLIT'),
     ];
     final sources = snapshots.map(tableSplitSource).toList();
+    if (!quantities.first.any((units) => units > 0)) {
+      throw const FormatException('SPLIT_ORIGINAL_EMPTY');
+    }
     final seed = const Uuid().v4();
     final priced = priceTableSplit(sources, quantities, seed);
     if (priced.any((part) => (part?.lines.length ?? 0) > 60)) {
@@ -950,6 +1053,7 @@ class RegisterAuthority {
     Json input,
     DateTime time,
     RegisterOperating? store, {
+    String? queueParentCommandId,
     ({List<CartLine> lines, String? sourceId, Map<String, String> keys, int rounding})? merge,
   }) async {
     final activeConfig = jsonObject(jsonObject(context['profile'])['config']);
@@ -1046,6 +1150,21 @@ class RegisterAuthority {
     final config = merge == null
         ? pricing
         : {...pricing, 'split_rounding_minor': merge.rounding};
+    if (input['tax_rule_id'] case final Object ruleId) {
+      if (ruleId != defaultTaxRule(config)?['id']) {
+        requireUserAction(context, actor.role, 'allow_change_tax_rule');
+      }
+      if (saved?['status'] == 'bill_requested' &&
+          ruleId != defaultTaxRule(config)?['id']) {
+        throw invalidCommand;
+      }
+      if (saved?['status'] != 'bill_requested') {
+        final rule = jsonRows(activeConfig['tax_rules'])
+            .where((rule) => rule['id'] == ruleId).firstOrNull;
+        if (rule == null) throw invalidCommand;
+        config['sale_tax_rule'] = rule;
+      }
+    }
     final quoteContext = {
       ...savedQuote,
       'profile': {...quoteProfile, 'config': config},
@@ -1338,6 +1457,9 @@ class RegisterAuthority {
             ? await issueDocumentNumber(database, context, 'sale', operating['business_date'] as String)
             : <String, dynamic>{};
     final draft = {
+      'register_command_id': ?queueParentCommandId,
+      if (config['sale_tax_rule'] is Map)
+        'tax_rule_id': defaultTaxRule(config)?['id'],
       ...document,
       if (postingOverride != null) 'posting_date': postingDate,
       'table_id': tableId,

@@ -149,7 +149,7 @@ const permissionGroups: { id: string; icon: string; keys: UserPermission[] }[] =
     "allow_start_working_day", "allow_close_working_day", "allow_start_cashier_shift", "allow_close_cashier_shift",
   ] },
   { id: "items", icon: "lucide-package", keys: [
-    "allow_change_product_price", "allow_free_item", "allow_discount_on_item",
+    "allow_change_product_price", "allow_change_tax_rule", "allow_free_item", "allow_discount_on_item",
   ] },
   { id: "payments", icon: "lucide-receipt", keys: [
     "allow_discount_on_bill", "allow_process_payment", "allow_accept_payment", "allow_cancel_print_bill",

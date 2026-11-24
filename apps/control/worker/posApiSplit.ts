@@ -220,6 +220,8 @@ async function saveTableSplit(
   });
   if (parts.length < sources.length || ids.some((id, index) => parts[index].id !== id) ||
       new Set(parts.map(part => part.id)).size !== parts.length) invalid("Choose distinct destination bills");
+  if (!parts[0].quantities.some(units => units > 0))
+    conflict("Keep an item on the original bill", "SPLIT_ORIGINAL_EMPTY");
   const allocations: PricedPart[][] = parts.map(() => []);
   const unchanged = sources.map(() => true);
   let offset = 0;

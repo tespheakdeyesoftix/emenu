@@ -32,6 +32,7 @@ class SplitBillDialogWidget extends StatefulWidget {
     this.tableBills = const [],
     this.readOnlyBills = const [],
     this.onReviewGroup,
+    this.onRequestBill,
   });
 
   final List<CartLine> lines;
@@ -44,6 +45,7 @@ class SplitBillDialogWidget extends StatefulWidget {
   final String? table, customer;
   final List<HeldBill> tableBills, readOnlyBills;
   final VoidCallback? onReviewGroup;
+  final VoidCallback? onRequestBill;
 
   @override
   State<SplitBillDialogWidget> createState() => _SplitBillDialogWidgetState();
@@ -91,6 +93,28 @@ class _SplitBillDialogWidgetState extends State<SplitBillDialogWidget> {
   }
 
   _DraftBill _emptyBill() => _DraftBill(List.filled(_lines.length, 0));
+
+  bool _canDeleteBill(_DraftBill bill) {
+    final index = _bills.indexOf(bill);
+    return index > 0 && index >= widget.tableBills.length;
+  }
+
+  Future<void> _deleteBill(_DraftBill bill) async {
+    if (!_canDeleteBill(bill)) return;
+    final confirmed = await app.onConfirm(
+      'split_delete_bill_confirm'.trParams({
+        'bill': _draftTitle(_bills.indexOf(bill)),
+      }),
+    );
+    if (!mounted || !confirmed || !_canDeleteBill(bill)) return;
+    setState(() {
+      for (var line = 0; line < bill.quantities.length; line++) {
+        _original.quantities[line] += bill.quantities[line];
+      }
+      _original.selection.clear();
+      _bills.remove(bill);
+    });
+  }
 
   String _draftTitle(int index) => index == 0 && (widget.isRepeatSplit || _isTableSplit)
       ? 'split_current_bill'.tr
@@ -215,7 +239,7 @@ class _SplitBillDialogWidgetState extends State<SplitBillDialogWidget> {
       amount: preview == null
           ? null
           : displayAmount(preview.totals.total, widget.currency),
-      emptyMessage: isOriginal && !_isTableSplit
+      emptyMessage: isOriginal
           ? 'split_keep_original'.tr
           : existing == null ? 'split_empty_bill'.tr : 'split_bill_closes'.tr,
       summary: preview == null
@@ -231,11 +255,11 @@ class _SplitBillDialogWidgetState extends State<SplitBillDialogWidget> {
       action: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (!isOriginal && existing == null && !bill.hasItems && _bills.length > 2)
+          if (_canDeleteBill(bill))
             IconButton(
-              tooltip: 'split_remove_empty_bill'.tr,
-              onPressed: () => setState(() => _bills.remove(bill)),
-              icon: const Icon(Icons.close_rounded, size: 18),
+              tooltip: 'split_delete_bill'.tr,
+              onPressed: () => _deleteBill(bill),
+              icon: const Icon(Icons.delete_outline_rounded, size: 18),
               visualDensity: VisualDensity.compact,
             ),
           Padding(
@@ -308,11 +332,14 @@ class _SplitBillDialogWidgetState extends State<SplitBillDialogWidget> {
     );
   }
 
-  Future<void> _save(List<List<int>> quantities) async {
+  Future<void> _save(List<List<int>> quantities, {bool requestBill = false}) async {
+    if (!_original.hasItems) return;
+    if (requestBill && widget.onRequestBill == null) return;
     final closesBills = _isTableSplit &&
         quantities.take(_tableSources.length).any((row) => row.every((units) => units == 0));
     if (closesBills && !await app.onConfirm('split_close_bills_confirm'.tr)) return;
     if (!mounted) return;
+    if (requestBill) widget.onRequestBill!();
     Navigator.pop(context, quantities);
   }
 
@@ -396,9 +423,9 @@ class _SplitBillDialogWidgetState extends State<SplitBillDialogWidget> {
     final quantities = [for (final bill in destinations) bill.quantities];
     final hasTooManyLines = _isTableSplit &&
         quantities.any((row) => row.where((units) => units > 0).length > 60);
-    final canSave = _isTableSplit
+    final canSave = hasRemainder && (_isTableSplit
         ? hasTableChanges && !hasTooManyLines
-        : hasRemainder && activeBills.length > 1;
+        : activeBills.length > 1);
     final previews = <_DraftBill, SplitBillPart>{};
     if (_isTableSplit) {
       final parts = priceTableSplit(_tableSources, quantities, 'preview');
@@ -438,8 +465,12 @@ class _SplitBillDialogWidgetState extends State<SplitBillDialogWidget> {
     final originalCard = _draftCard(0, _original, previews[_original]);
     final cards = [
       for (var index = 1; index < _bills.length; index++)
-        _draftCard(index, _bills[index], previews[_bills[index]]),
+        if (index < widget.tableBills.length)
+          _draftCard(index, _bills[index], previews[_bills[index]]),
       for (final bill in widget.readOnlyBills) _readOnlyCard(bill),
+      for (var index = 1; index < _bills.length; index++)
+        if (index >= widget.tableBills.length)
+          _draftCard(index, _bills[index], previews[_bills[index]]),
     ];
     final total = _isTableSplit
         ? _tableSources.fold<int>(0, (amount, bill) => amount + bill.total)
@@ -515,7 +546,7 @@ class _SplitBillDialogWidgetState extends State<SplitBillDialogWidget> {
                         Text(
                           hasTooManyLines
                               ? 'SPLIT_LINE_LIMIT'.tr
-                              : hasRemainder || _isTableSplit
+                              : hasRemainder
                               ? '${'total'.tr} · ${displayAmount(total, widget.currency)}'
                               : 'split_keep_original'.tr,
                           style: theme.textTheme.titleSmall?.copyWith(
@@ -524,19 +555,34 @@ class _SplitBillDialogWidgetState extends State<SplitBillDialogWidget> {
                                 : theme.colorScheme.error,
                           ),
                         ),
-                        FilledButton(
-                          onPressed: canSave && selectedUnits == 0
-                              ? () => _save(quantities)
-                              : null,
-                          child: Text(
-                            _isTableSplit
-                                ? 'split_save_changes'.tr
-                                : canSave
-                                ? 'split_save'.trParams({
-                                    'count': '${quantities.length}',
-                                  })
-                                : 'split_bill'.tr,
-                          ),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          alignment: WrapAlignment.end,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: widget.onRequestBill != null &&
+                                      hasRemainder && !hasTooManyLines && selectedUnits == 0
+                                  ? () => _save(quantities, requestBill: true)
+                                  : null,
+                              icon: const Icon(Icons.print_outlined),
+                              label: Text('split_save_print_bill'.tr),
+                            ),
+                            FilledButton(
+                              onPressed: canSave && selectedUnits == 0
+                                  ? () => _save(quantities)
+                                  : null,
+                              child: Text(
+                                _isTableSplit
+                                    ? 'split_save_changes'.tr
+                                    : canSave
+                                    ? 'split_save'.trParams({
+                                        'count': '${quantities.length}',
+                                      })
+                                    : 'split_bill'.tr,
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -678,8 +724,6 @@ class _BillCard extends StatelessWidget {
                               ],
                             ),
                           ),
-                          if (amount != null)
-                            Text(amount!, style: theme.textTheme.titleSmall),
                         ],
                       ),
                     ),
@@ -716,12 +760,34 @@ class _BillCard extends StatelessWidget {
             ExpansionTile(
               dense: true,
               tilePadding: const EdgeInsets.symmetric(horizontal: 12),
-              title: Text(
-                'bill_preview_summary'.tr,
-                style: theme.textTheme.bodySmall,
+              title: Row(
+                spacing: 12,
+                children: [
+                  Expanded(
+                    child: Text(
+                      'bill_preview_summary'.tr,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ),
+                  if (amount != null)
+                    Text(amount!, style: theme.textTheme.titleSmall),
+                ],
               ),
               shape: const Border(),
               children: [summary!],
+            ),
+          ],
+          if (amount != null && summary == null) ...[
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                spacing: 12,
+                children: [
+                  Expanded(child: Text('total'.tr, style: theme.textTheme.titleSmall)),
+                  Text(amount!, style: theme.textTheme.titleSmall),
+                ],
+              ),
             ),
           ],
         ],

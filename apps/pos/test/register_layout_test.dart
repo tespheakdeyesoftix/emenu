@@ -63,9 +63,10 @@ class _SubmitRegister extends RegisterController {
   };
 
   @override
-  Future<void> sendCommand(RegisterAction action, Json body) async {
+  Future<Json> sendCommand(RegisterAction action, Json body) async {
     submissions.add((action, body));
     if (rejectSubmission) throw const FormatException('TABLE_OCCUPIED');
+    return {};
   }
 }
 
@@ -736,6 +737,7 @@ void main() {
     await tester.pumpAndSettle();
 
     Future<void> tap(Finder finder) async {
+      await tester.pump();
       await tester.ensureVisible(finder);
       await tester.tap(finder);
       await tester.pumpAndSettle();
@@ -759,6 +761,7 @@ void main() {
     await tap(name);
     await tap(find.widgetWithText(OutlinedButton, 'Price'));
     await tester.enterText(find.widgetWithText(TextField, 'USD'), '3.00');
+    await tap(find.widgetWithText(FilledButton, 'Next'));
     expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Save')).onPressed, isNull);
     await tester.enterText(find.widgetWithText(TextField, 'Reason'), 'Member price');
     await tap(find.text('Save reason for next time'));
@@ -786,7 +789,7 @@ void main() {
     );
     await tap(find.widgetWithText(FilledButton, 'Save'));
     expect(controller.cartTotal, 600);
-    expect(find.text('24000 ៛'), findsOneWidget);
+    expect(find.text('24,000 ៛'), findsOneWidget);
 
     await more('Edit');
     expect(

@@ -1,7 +1,7 @@
 <template>
   <ModalPanel
     :open="true"
-    :title="t(profile ? 'selling.editProfile' : 'selling.newProfile')"
+    :title="t(currentProfile ? 'selling.editProfile' : 'selling.newProfile')"
     size="large"
     :close-on-backdrop="!saving"
     @close="close"
@@ -27,8 +27,8 @@
               </label>
               <label>
                 <span class="label">{{ t("menus.branch") }}</span>
-                <TextInput size="lg" variant="outline" v-if="profile"
-                  :model-value="profile.branch_name"
+                <TextInput size="lg" variant="outline" v-if="currentProfile"
+                  :model-value="currentProfile.branch_name"
 
                   readonly
                 />
@@ -160,14 +160,14 @@
               />
             </label>
             <p
-              v-if="profile?.pending_config && profile.pending_config.table_mode !== profile.config.table_mode"
+              v-if="currentProfile?.pending_config && currentProfile.pending_config.table_mode !== currentProfile.config.table_mode"
               class="text-sm font-semibold text-amber-800"
               role="status"
             >
               {{
                 t("selling.pendingTableMode", {
-                  active: t(`selling.modes.${profile.config.table_mode}`),
-                  pending: t(`selling.modes.${profile.pending_config.table_mode}`),
+                  active: t(`selling.modes.${currentProfile.config.table_mode}`),
+                  pending: t(`selling.modes.${currentProfile.pending_config.table_mode}`),
                 })
               }}
             </p>
@@ -282,52 +282,7 @@
             data-profile-tab="receipt"
             class="space-y-4 data-[state=inactive]:hidden"
           >
-            <PosReceiptTemplatesEditor
-              ref="receiptEditor"
-              v-model="config.receipt_templates"
-              v-model:defaults="config.default_receipt_templates"
-            >
-              <template #current-register>
-                <details class="rounded-xl border border-black/10 p-3">
-                  <summary class="cursor-pointer text-sm font-semibold">
-                    {{ t("selling.receipts.currentReceipt") }}
-                  </summary>
-                  <div class="mt-3 grid gap-4 sm:grid-cols-2">
-                    <label>
-                      <span class="label">{{ t("selling.receiptTitle") }}</span>
-                      <TextInput size="lg" variant="outline"
-                        v-model="config.receipt_template.title"
-                        maxlength="120"
-                      />
-                    </label>
-                    <label>
-                      <span class="label">{{ t("selling.printCopies") }}</span>
-                      <TextInput size="lg" variant="outline"
-                        v-model.number="config.print_copies"
-                        type="number"
-                        required
-                        min="1"
-                        max="10"
-                      />
-                    </label>
-                    <label class="sm:col-span-2">
-                      <span class="label">{{ t("selling.receiptFooter") }}</span>
-                      <Textarea size="lg" variant="outline"
-                        v-model="config.receipt_template.footer"
-                        maxlength="500"
-                        :rows="2"
-                      ></Textarea>
-                    </label>
-                    <label class="flex items-center gap-2 text-sm font-semibold">
-                      <Checkbox
-                        v-model="config.receipt_template.show_tax"
-                        type="checkbox"
-                      />{{ t("selling.showReceiptTax") }}
-                    </label>
-                  </div>
-                </details>
-              </template>
-            </PosReceiptTemplatesEditor>
+            <PosReceiptTemplatesEditor :profile-id="currentProfile?.id" />
           </TabPanel>
         </SettingsTabs>
       </fieldset>
@@ -358,7 +313,7 @@
 
 <script setup lang="ts">
 import { List, ListRow } from "frappe-ui/list";
-import { Alert, Button, Checkbox, Select, TabPanel, TextInput, Textarea } from "frappe-ui";
+import { Alert, Button, Checkbox, Select, TabPanel, TextInput } from "frappe-ui";
 import { computed, nextTick, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { ArrowDown, ArrowUp } from "lucide-vue-next";
@@ -383,11 +338,11 @@ const props = defineProps<{
   options: PosProfileOptions;
   quota?: PosProfileQuota;
 }>();
-const emit = defineEmits<{ close: []; saved: []; quota: [quota: PosProfileQuota] }>();
+const emit = defineEmits<{ close: []; saved: [profile: PosProfile]; quota: [quota: PosProfileQuota] }>();
 const { t } = useI18n();
 const store = useAdminStore();
+const currentProfile = ref(props.profile);
 const profileTab = ref("general");
-const receiptEditor = ref<InstanceType<typeof PosReceiptTemplatesEditor>>();
 const profileTabs = computed(() => [
   { id: "general", label: t("selling.profileTabs.general") },
   { id: "catalog", label: t("selling.profileTabs.catalog") },
@@ -399,7 +354,7 @@ const profileTabs = computed(() => [
 const tableModes = ["disabled", "optional", "required"] as const;
 const walkInId = `walkin_${store.business.id}`;
 const savedConfig = props.profile?.pending_config ?? props.profile?.config;
-const originalConfig = savedConfig && editableConfig(savedConfig);
+let originalConfig = savedConfig && editableConfig(savedConfig);
 const config = ref<ProfileConfig>(
   originalConfig
     ? JSON.parse(JSON.stringify(originalConfig))
@@ -432,7 +387,7 @@ const active = ref(props.profile?.is_active ?? true);
 const profileQuota = ref(props.quota);
 const quotaReached = computed(() => {
   const quota = profileQuota.value;
-  return active.value && !props.profile?.is_active && quota !== undefined &&
+  return active.value && !currentProfile.value?.is_active && quota !== undefined &&
     quota.limit !== null && quota.active >= quota.limit;
 });
 async function refreshQuota() {
@@ -585,8 +540,6 @@ async function save(event: SubmitEvent) {
     );
     const tab = control?.closest<HTMLElement>("[data-profile-tab]")?.dataset.profileTab;
     if (tab) profileTab.value = tab;
-    const invalidTemplate = control?.closest<HTMLElement>("[data-receipt-template-id]")?.dataset.receiptTemplateId;
-    if (invalidTemplate) receiptEditor.value?.selectTemplate(invalidTemplate);
     const disclosure = control?.closest("details");
     if (disclosure) disclosure.open = true;
     await nextTick();
@@ -636,7 +589,7 @@ async function save(event: SubmitEvent) {
   }
   saving.value = true;
   try {
-    if (active.value && !props.profile?.is_active) {
+    if (active.value && !currentProfile.value?.is_active) {
       await refreshQuota();
       if (quotaReached.value) {
         profileTab.value = "general";
@@ -649,14 +602,23 @@ async function save(event: SubmitEvent) {
       is_active: active.value,
       ...(changed ? { config: updated } : {}),
     };
-    const path = props.profile
-      ? `/api/admin/pos/profiles/${encodeURIComponent(props.profile.id)}`
+    const path = currentProfile.value
+      ? `/api/admin/pos/profiles/${encodeURIComponent(currentProfile.value.id)}`
       : "/api/admin/pos/profiles";
-    await store.request(path, {
-      method: props.profile ? "PATCH" : "POST",
+    const saved: PosProfile = await store.request(path, {
+      method: currentProfile.value ? "PATCH" : "POST",
       body: JSON.stringify(body),
     });
-    emit("saved");
+    currentProfile.value = saved;
+    originalConfig = editableConfig(saved.pending_config ?? saved.config);
+    config.value = JSON.parse(JSON.stringify(originalConfig));
+    name.value = saved.name;
+    branchId.value = saved.branch_id;
+    active.value = saved.is_active;
+    selectedIds.value = [...(config.value.selected_ids ?? [])];
+    tableGroupIds.value = [...(config.value.table_group_ids ?? [])];
+    tableStatusColors.value = { ...posTableStatusColors, ...config.value.table_status_colors };
+    emit("saved", saved);
   } catch (cause) {
     if (cause instanceof ControlRequestError && cause.serverCode === "PLAN_POS_PROFILE_LIMIT") {
       error.value = t("selling.profileQuotaReached");

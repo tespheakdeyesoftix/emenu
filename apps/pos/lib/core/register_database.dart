@@ -759,6 +759,8 @@ class RegisterDatabase extends _$RegisterDatabase {
           ...profile,
           'config': {
             ...withCurrentTaxSettings(config, latestConfig),
+            // A held bill's tax choice must not become the profile default.
+            'sale_tax_rule': null,
             for (final key in [
               'catalog_mode',
               'selected_ids',
@@ -1400,13 +1402,18 @@ class RegisterDatabase extends _$RegisterDatabase {
     String? nextTableId,
     ({String id, int revision})? reopenedBill,
     HeldBill? mergedBill,
+    List<HeldBill> requestedBills = const [],
   }) => transaction(() async {
     final removed = await (delete(
       tillCommands,
     )..where((row) => row.commandId.equals(command.commandId))).go();
-    if (removed == 0 || !consumeCart) return;
+    if (removed == 0) return;
     final setup = await installation();
     if (setup != null) {
+      if (requestedBills.isNotEmpty) {
+        await refreshRequestedCartDraft(command.operatorId, setup.profileId, requestedBills);
+      }
+      if (!consumeCart) return;
       await finishCartCommand(
         command.operatorId,
         setup.profileId,
@@ -1467,6 +1474,25 @@ class RegisterDatabase extends _$RegisterDatabase {
         }),
       );
     }
+  }
+
+  Future<void> refreshRequestedCartDraft(
+    String operatorId, String profileId, List<HeldBill> bills,
+  ) async {
+    final draft = await cartDraft(operatorId, profileId);
+    if (draft == null || draft.billId == null) return;
+    final bill = bills.where((bill) => bill.id == draft.billId).firstOrNull;
+    if (bill == null) return;
+    final payload = jsonObjectFromString(draft.payload);
+    if (payload['bill_revision'] != bill.revision - 1) return;
+    await saveCartDraft(
+      operatorId: operatorId, profileId: profileId, billId: bill.id,
+      payload: jsonEncode({
+        ...payload,
+        'bill_revision': bill.revision,
+        'quote_context': jsonObjectFromString(bill.payload)['quote_context'],
+      }),
+    );
   }
 
   Future<void> recordReceiptPrint(
@@ -1660,7 +1686,12 @@ class RegisterDatabase extends _$RegisterDatabase {
         WHERE ordered.id=? AND sale.id=?
           AND settled.id=json_extract(sale.request, '$.register_command_id')
       ), 0) AS first''',
-      variables: [Variable(submitted.commandId), Variable(paid.saleId)],
+      variables: [
+        // Split-and-request jobs belong to the split's atomic register command.
+        Variable(jsonObjectFromString(submitted.payload)['register_command_id'] as String?
+            ?? submitted.commandId),
+        Variable(paid.saleId),
+      ],
       readsFrom: {registerCommands, localSales},
     ).getSingle();
     return row.read<int>('first') == 1;

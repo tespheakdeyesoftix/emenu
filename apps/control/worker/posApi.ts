@@ -1,4 +1,5 @@
 import { userPermissions } from "../../../shared/userPermissions";
+import { registerReceiptDesigns } from "./posReceiptDesigns";
 import { branchNumbering, reserveDocumentNumbers } from "./posDocumentNumbers";
 import type { Env } from "./index";
 import { getCatalog } from "./posApiCatalog";
@@ -499,18 +500,20 @@ export async function handlePosApi(
     if (path === "/context") {
       if (request.method !== "GET") return methodNotAllowed();
       const settings = posProfileView(profile);
-      const [current, accepted, authority, defaultMenu, numbering] = await Promise.all([
+      const [current, accepted, authority, defaultMenu, numbering, receiptDesigns] = await Promise.all([
         currentOperations(context),
         paymentTypes(context),
         storeAuthority(context),
         registerDefaultMenu(context),
         branchNumbering(db, profile.branch_id),
+        registerReceiptDesigns(db, profile.id),
       ]);
       return respond({
         profile: {
           ...settings,
           config: {
             ...settings.config,
+            receipt_designs: receiptDesigns,
             selected_ids: context.config.selected_ids ?? null,
             default_menu_id: defaultMenu,
             payment_types: accepted.map((type) => ({
@@ -533,6 +536,8 @@ export async function handlePosApi(
           timezone: identity.timezone,
           currency: identity.currency,
           secondary_currency: identity.currency === "USD" ? "KHR" : "USD",
+          // Display precision only; POS storage remains USD cents and whole KHR.
+          currency_precision: { USD: 2, KHR: 0 },
           secondary_exchange_rate: String(identity.secondary_exchange_rate),
         },
         payment_types: accepted,

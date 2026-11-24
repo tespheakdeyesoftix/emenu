@@ -22,78 +22,135 @@
         @update:model-value="defaultRuleId = $event ? String($event) : null"
       />
     </label>
-    <fieldset
+    <details
       v-for="(rule, index) in rules"
       :key="rule.id"
-      class="min-w-0 space-y-3 rounded-xl border border-black/10 p-3"
+      class="group min-w-0 rounded-xl border border-black/10"
+      :open="expandedRuleIds.has(rule.id)"
+      :data-tax-rule-id="rule.id"
+      @toggle="toggleRule(rule.id, $event)"
     >
-      <legend class="px-1 text-sm font-semibold">
-        {{ t("selling.taxRules.rule", { number: index + 1 }) }}
-      </legend>
-      <div class="flex flex-wrap items-end gap-3">
-        <label class="min-w-0 flex-1">
-          <span class="label">{{ t("selling.taxRules.name") }}</span>
-          <TextInput v-model.trim="rule.tax_name" required maxlength="120" />
-        </label>
-        <label>
-          <span class="label">{{ t("selling.taxMode") }}</span>
-          <Select v-model="rule.tax_mode" :options="modeOptions" />
-        </label>
-        <Button type="button" variant="ghost" @click="removeRule(rule.id)">
-          {{ t("selling.taxRules.remove") }}
-        </Button>
-      </div>
-
-      <div class="grid gap-3 md:grid-cols-3">
-        <fieldset
-          v-for="(level, index) in levels"
-          :key="level.name"
-          class="min-w-0 space-y-2 rounded-lg border border-black/10 p-3"
+      <summary
+        class="flex cursor-pointer list-none items-center gap-3 p-3 [&::-webkit-details-marker]:hidden"
+      >
+        <ChevronRight
+          :size="16"
+          class="shrink-0 transition-transform group-open:rotate-90"
+          aria-hidden="true"
+        />
+        <span class="shrink-0 text-sm text-black/50">{{ index + 1 }}.</span>
+        <span class="min-w-0 flex-1">
+          <span class="block truncate text-sm font-semibold">{{
+            ruleLabel(rule, index)
+          }}</span>
+          <span class="text-xs text-black/60">{{
+            t("selling.modes." + rule.tax_mode)
+          }}</span>
+        </span>
+        <span
+          v-if="defaultRuleId === rule.id"
+          class="rounded-md bg-green-50 px-2 py-1 text-xs font-medium text-green-700"
         >
-          <legend class="px-1 text-sm font-semibold">
-            {{ t("selling.taxRules.level", { number: index + 1 }) }}
-          </legend>
-          <label class="block">
-            <span class="label">{{ t("selling.taxRules.levelName") }}</span>
-            <TextInput v-model.trim="rule[level.name]" maxlength="120" />
+          {{ t("selling.taxRules.defaultBadge") }}
+        </span>
+        <span class="flex shrink-0 items-center gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            class="size-8 disabled:opacity-30"
+            :aria-label="t('menus.moveUp', { name: ruleLabel(rule, index) })"
+            :title="t('common.moveUp')"
+            :disabled="index === 0"
+            @click.stop="moveRule(index, -1)"
+          >
+            <template #icon><ArrowUp :size="16" aria-hidden="true" /></template>
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            class="size-8 disabled:opacity-30"
+            :aria-label="t('menus.moveDown', { name: ruleLabel(rule, index) })"
+            :title="t('common.moveDown')"
+            :disabled="index === rules.length - 1"
+            @click.stop="moveRule(index, 1)"
+          >
+            <template #icon
+              ><ArrowDown :size="16" aria-hidden="true"
+            /></template>
+          </Button>
+        </span>
+      </summary>
+      <div class="space-y-3 border-t border-black/10 p-3">
+        <div class="flex flex-wrap items-end gap-3">
+          <label class="min-w-0 flex-1">
+            <span class="label">{{ t("selling.taxRules.name") }}</span>
+            <TextInput v-model.trim="rule.tax_name" required maxlength="120" />
           </label>
-          <label class="block">
-            <span class="label">{{ t("selling.taxRate") }}</span>
-            <TextInput
-              v-model.number="rule[level.rate]"
-              type="number"
-              min="0"
-              max="100"
-              step="any"
-              required
+          <label>
+            <span class="label">{{ t("selling.taxMode") }}</span>
+            <Select v-model="rule.tax_mode" :options="modeOptions" />
+          </label>
+          <Button type="button" variant="ghost" @click="removeRule(rule.id)">
+            {{ t("selling.taxRules.remove") }}
+          </Button>
+        </div>
+
+        <div class="grid gap-3 md:grid-cols-3">
+          <fieldset
+            v-for="(level, index) in levels"
+            :key="level.name"
+            class="min-w-0 space-y-2 rounded-lg border border-black/10 p-3"
+          >
+            <legend class="px-1 text-sm font-semibold">
+              {{ t("selling.taxRules.level", { number: index + 1 }) }}
+            </legend>
+            <label class="block">
+              <span class="label">{{ t("selling.taxRules.levelName") }}</span>
+              <TextInput v-model.trim="rule[level.name]" maxlength="120" />
+            </label>
+            <label class="block">
+              <span class="label">{{ t("selling.taxRate") }}</span>
+              <TextInput
+                v-model.number="rule[level.rate]"
+                type="number"
+                min="0"
+                max="100"
+                step="any"
+                required
+              />
+            </label>
+            <Checkbox
+              v-model="rule[level.afterDiscount]"
+              :label="t('selling.taxRules.afterDiscount')"
             />
-          </label>
-          <Checkbox
-            v-model="rule[level.afterDiscount]"
-            :label="t('selling.taxRules.afterDiscount')"
-          />
-          <Checkbox
-            v-for="{ field, number } in level.includes"
-            :key="field"
-            v-model="rule[field]"
-            :label="t('selling.taxRules.includeTax', { number })"
-          />
-        </fieldset>
+            <Checkbox
+              v-for="{ field, number } in level.includes"
+              :key="field"
+              v-model="rule[field]"
+              :label="t('selling.taxRules.includeTax', { number })"
+            />
+          </fieldset>
+        </div>
       </div>
-    </fieldset>
+    </details>
   </div>
 </template>
 
 <script setup lang="ts">
 import { Button, Checkbox, Select, TextInput } from "frappe-ui";
-import { Plus } from "lucide-vue-next";
-import { computed } from "vue";
+import { ArrowDown, ArrowUp, ChevronRight, Plus } from "lucide-vue-next";
+import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { posTaxModes, type PosTaxRule } from "../../../../shared/posProfile";
 
 const rules = defineModel<PosTaxRule[]>({ required: true });
-const defaultRuleId = defineModel<string | null>("defaultRuleId", { required: true });
+const defaultRuleId = defineModel<string | null>("defaultRuleId", {
+  required: true,
+});
 const { t } = useI18n();
+const expandedRuleIds = ref(new Set<string>());
+const ruleLabel = (rule: PosTaxRule, index: number) =>
+  rule.tax_name || t("selling.taxRules.rule", { number: index + 1 });
 const modeOptions = computed(() =>
   posTaxModes.map((mode) => ({
     label: t("selling.modes." + mode),
@@ -102,10 +159,12 @@ const modeOptions = computed(() =>
 );
 const defaultRuleOptions = computed(() => [
   { label: t("selling.taxRules.noDefaultRule"), value: "" },
-  ...rules.value.filter(({ tax_name }) => tax_name).map(({ id, tax_name }) => ({
-    label: tax_name,
-    value: id,
-  })),
+  ...rules.value
+    .filter(({ tax_name }) => tax_name)
+    .map(({ id, tax_name }) => ({
+      label: tax_name,
+      value: id,
+    })),
 ]);
 const levels = [
   {
@@ -132,10 +191,11 @@ const levels = [
 ] as const;
 
 function addRule() {
+  const id = "tax_" + crypto.randomUUID().replaceAll("-", "");
   rules.value = [
     ...rules.value,
     {
-      id: "tax_" + crypto.randomUUID().replaceAll("-", ""),
+      id,
       tax_name: "",
       tax_mode: "disabled",
       tax_1_name: "",
@@ -152,10 +212,26 @@ function addRule() {
       calculate_tax_3_after_discount: true,
     },
   ];
+  expandedRuleIds.value.add(id);
+}
+
+function toggleRule(id: string, event: Event) {
+  if ((event.currentTarget as HTMLDetailsElement).open)
+    expandedRuleIds.value.add(id);
+  else expandedRuleIds.value.delete(id);
+}
+
+function moveRule(index: number, offset: -1 | 1) {
+  const target = index + offset;
+  if (target < 0 || target >= rules.value.length) return;
+  const reordered = [...rules.value];
+  [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
+  rules.value = reordered;
 }
 
 function removeRule(id: string) {
   rules.value = rules.value.filter((rule) => rule.id !== id);
+  expandedRuleIds.value.delete(id);
   if (defaultRuleId.value === id) defaultRuleId.value = null;
 }
 </script>

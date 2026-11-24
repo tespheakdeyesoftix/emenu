@@ -1987,6 +1987,36 @@
         }
       }
     },
+    "/api/admin/pos/profiles/{id}/receipt-designs": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "summary": "Read editable receipt template sources for a POS profile",
+        "security": [{ "AdminBearer": [] }],
+        "responses": {
+          "200": { "description": "Design sources, current revision and editing access", "content": { "application/json": {
+            "schema": { "allOf": [
+              { "$ref": "#/components/schemas/ReceiptDesignSources" },
+              { "type": "object", "required": ["can_edit"], "properties": { "can_edit": { "type": "boolean" } } }
+            ] }
+          } } },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "put": {
+        "summary": "Save receipt designs as technical support or a designated receipt editor",
+        "security": [{ "AdminBearer": [] }],
+        "requestBody": { "required": true, "content": { "application/json": {
+          "schema": { "$ref": "#/components/schemas/ReceiptDesignSources" }
+        } } },
+        "responses": {
+          "200": { "description": "Saved revision", "content": { "application/json": {
+            "schema": { "type": "object", "required": ["revision"], "properties": { "revision": { "type": "integer" } } }
+          } } },
+          "409": { "description": "A newer revision already exists" },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/api/admin/pos/profiles/{id}/grants": {
       "get": {
         "tags": ["Owner and manager setup"],
@@ -3826,12 +3856,167 @@
           }
         ]
       },
+      "ReceiptDesignSources": {
+        "type": "object",
+        "required": ["revision", "templates"],
+        "properties": {
+          "revision": { "type": "integer", "minimum": 0 },
+          "assets": { "type": "object", "readOnly": true, "properties": { "print_logo_url": { "type": ["string", "null"] } } },
+          "print_logo_media_id": { "type": ["string", "null"], "writeOnly": true, "description": "An uploaded image ID from this business. Omit to preserve the logo or send null to clear it." },
+          "templates": {
+            "type": "array", "minItems": 3, "maxItems": 24,
+            "items": {
+              "type": "object",
+              "required": ["id", "name", "type", "enabled", "yaml"],
+              "properties": {
+                "id": { "$ref": "#/components/schemas/Id" },
+                "name": { "type": "string", "maxLength": 100 },
+                "type": { "enum": ["pos_receipt", "kot", "label_sticker"] },
+                "enabled": { "type": "boolean" },
+                "is_default": { "type": "boolean", "description": "Preferred active template for this type. Older writes that omit the flag inherit enabled." },
+                "print_copies": { "type": "integer", "minimum": 1, "maximum": 10, "default": 1, "description": "KOT or sticker copies. For POS receipts this legacy field mirrors close_sale_copies in responses." },
+                "request_bill_copies": { "type": "integer", "minimum": 1, "maximum": 10, "description": "POS receipts only. Copies for the requested bill. Existing single-count designs inherit print_copies." },
+                "close_sale_copies": { "type": "integer", "minimum": 1, "maximum": 10, "description": "POS receipts only. Copies for the paid receipt. Existing single-count designs inherit print_copies." },
+                "yaml": { "type": "string", "maxLength": 16000 }
+              }
+            }
+          }
+        }
+      },
+      "ReceiptTableColumns": {
+        "type": "array", "minItems": 1, "maxItems": 12,
+        "items": {
+          "type": "object", "required": ["field", "label", "width"],
+          "properties": {
+            "field": { "type": "string", "description": "Unique per table. Use a product field or description, quantity, price, amount for items. Use a payment field for payments." },
+            "label": { "type": "string", "maxLength": 80 },
+            "width": { "type": "number", "minimum": 1, "maximum": 100 }
+          }
+        }
+      },
+      "ReceiptLayoutBlock": {
+        "type": "object",
+        "oneOf": [
+          { "required": ["text"] }, { "required": ["logo_mm"] }, { "required": ["divider"] },
+          { "required": ["columns", "widths"] }, { "required": ["items", "description"] },
+          { "required": ["payments"] }, { "required": ["each", "blocks"] }
+        ],
+        "properties": {
+          "text": { "type": "string", "maxLength": 1000, "example": "Table {{bill.table}}" },
+          "logo_mm": { "type": "number", "minimum": 3, "description": "Maximum equals the layout paper width." },
+          "divider": { "const": true },
+          "align": { "enum": ["left", "center", "right"] },
+          "font": { "enum": ["Noto Sans Khmer", "Battambang", "sans-serif"] },
+          "size_pt": { "type": "number", "minimum": 5, "maximum": 48 },
+          "bold": { "type": "boolean" },
+          "when_present": { "type": "string", "description": "Render only when this in-scope field is present and nonempty." },
+          "when": {
+            "type": "object", "required": ["field", "operator", "value"],
+            "description": "Compare the raw field in this block's scope. Quoted literals compile to strings and support case-sensitive equality and inequality. A YAML equals sign compiles to ==.",
+            "if": { "properties": { "value": { "type": "string" } } },
+            "then": { "properties": { "operator": { "enum": ["==", "!="] } } },
+            "properties": {
+              "field": { "type": "string", "example": "sale.tax_minor" },
+              "operator": { "enum": [">", ">=", "<", "<=", "==", "!="] },
+              "value": { "type": ["number", "string"], "examples": [0, "bill_requested", "paid"] }
+            }
+          },
+          "columns": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "$ref": "#/components/schemas/ReceiptLayoutBlock" } } },
+          "widths": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "type": "number", "minimum": 1, "maximum": 100 }, "description": "One relative width per column. Omitted YAML widths compile to equal weights." },
+          "each": { "enum": ["products", "voided_products", "payments"] },
+          "blocks": { "type": "array", "minItems": 1, "maxItems": 30, "description": "Inside each, render text, columns, logos or dividers once per source row.", "items": { "$ref": "#/components/schemas/ReceiptLayoutBlock" } },
+          "items": { "$ref": "#/components/schemas/ReceiptTableColumns" },
+          "payments": { "$ref": "#/components/schemas/ReceiptTableColumns" },
+          "header": {
+            "type": "object", "description": "Product or payment table header.",
+            "properties": {
+              "underline": { "type": "boolean" },
+              "background": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+              "color": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" }
+            }
+          },
+          "description": {
+            "type": "array", "maxItems": 12, "items": {
+              "type": "object",
+              "oneOf": [{ "required": ["field"] }, { "required": ["text"] }],
+              "properties": {
+                "field": { "type": "string", "description": "code, name, portion, modifiers, note, or a product field." },
+                "prefix": { "type": "string", "maxLength": 80, "description": "Field parts only." },
+                "hide_if": { "type": "string", "maxLength": 80, "description": "Field parts only. Trim and compare without case sensitivity." },
+                "text": { "type": "string", "maxLength": 1000 },
+                "when": { "const": "is_free", "description": "Text labels only. Show for complimentary lines." },
+                "inline": { "type": "boolean" },
+                "bold": { "type": "boolean" }
+              }
+            }
+          }
+        }
+      },
+      "ReceiptDesigns": {
+        "type": "object",
+        "required": ["version", "revision", "business", "templates"],
+        "properties": {
+          "version": { "const": 1 },
+          "revision": { "type": "integer", "minimum": 0 },
+          "business": {
+            "type": "object",
+            "properties": {
+              "name_km": { "type": "string" },
+              "name_en": { "type": "string" },
+              "contact": { "type": "string" },
+              "vattin": { "type": "string" },
+              "logo_url": { "type": ["string", "null"] }
+            }
+          },
+          "templates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "name", "type", "enabled", "is_default", "print_copies", "layout"],
+              "if": { "properties": { "type": { "const": "pos_receipt" } } },
+              "then": { "required": ["request_bill_copies", "close_sale_copies"] },
+              "properties": {
+                "id": { "$ref": "#/components/schemas/Id" },
+                "name": { "type": "string" },
+                "type": { "enum": ["pos_receipt", "kot", "label_sticker"] },
+                "enabled": { "type": "boolean" },
+                "is_default": { "type": "boolean", "description": "Preferred active design for automatic printing." },
+                "print_copies": { "type": "integer", "minimum": 1, "maximum": 10, "default": 1, "description": "KOT or sticker copies. For POS receipts this legacy field mirrors close_sale_copies in responses." },
+                "request_bill_copies": { "type": "integer", "minimum": 1, "maximum": 10, "description": "POS receipts only. Copies for the requested bill. Existing single-count designs inherit print_copies." },
+                "close_sale_copies": { "type": "integer", "minimum": 1, "maximum": 10, "description": "POS receipts only. Copies for the paid receipt. Existing single-count designs inherit print_copies." },
+                "layout": {
+                  "type": "object",
+                  "description": "Compiled thermal layout. See Receipt designs in pos-api.md for row scopes, product and payment tables, placeholder binding and order-quantity numbering.",
+                  "required": ["version", "paper_mm", "font", "size_pt", "blocks"],
+                  "properties": {
+                    "version": { "const": 1 },
+                    "paper_mm": { "type": "number", "minimum": 30, "maximum": 216 },
+                    "date_format": { "type": "string", "maxLength": 80, "example": "DD/MM/YYYY hh:mm A" },
+                    "currency_format": { "type": "string", "maxLength": 80, "example": "#,###,##0 ៛" },
+                    "height_mm": { "type": "number", "minimum": 20, "maximum": 150 },
+                    "repeat": { "const": "order_quantity" },
+                    "business": { "type": "object", "additionalProperties": false, "properties": {
+                      "name_km": { "type": "string", "maxLength": 500 }, "name_en": { "type": "string", "maxLength": 500 },
+                      "contact": { "type": "string", "maxLength": 500 }, "vattin": { "type": "string", "maxLength": 500 }
+                    } },
+                    "font": { "enum": ["Noto Sans Khmer", "Battambang", "sans-serif"] },
+                    "size_pt": { "type": "number", "minimum": 5, "maximum": 48 },
+                    "blocks": { "type": "array", "minItems": 1, "maxItems": 60, "items": { "$ref": "#/components/schemas/ReceiptLayoutBlock" } }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "ContextProfileConfig": {
         "allOf": [
           { "$ref": "#/components/schemas/ProfileConfigSettings" },
           {
-            "required": ["payment_types"],
+            "required": ["payment_types", "receipt_designs"],
             "properties": {
+              "receipt_designs": { "$ref": "#/components/schemas/ReceiptDesigns" },
+              "assets": { "type": "object", "properties": { "print_logo_url": { "type": ["string", "null"], "description": "Profile-wide logo for logo_mm blocks. Fall back to the business logo when absent." } } },
               "payment_types": {
                 "type": "array",
                 "description": "Effective settings for each payment type and currency pair.",
@@ -4470,6 +4655,7 @@
           "allow_start_cashier_shift",
           "allow_close_cashier_shift",
           "allow_change_product_price",
+          "allow_change_tax_rule",
           "allow_free_item",
           "allow_discount_on_item",
           "allow_discount_on_bill",
@@ -4494,6 +4680,10 @@
           },
           "allow_change_product_price": {
             "type": "boolean"
+          },
+          "allow_change_tax_rule": {
+            "type": "boolean",
+            "description": "Allow Change Tax Rule, managed under Users in Admin Control. Defaults to false for staff and managers unless explicitly enabled; always true for owners."
           },
           "allow_free_item": {
             "type": "boolean"
@@ -5495,6 +5685,7 @@
           "modifiers"
         ],
         "properties": {
+          "sale_id": { "$ref": "#/components/schemas/Id" },
           "status": { "enum": ["new", "submitted", "void", "paid", "cancelled"] },
           "line_key": { "type": ["string", "null"] },
           "void_reason": { "type": ["string", "null"] },
@@ -5608,6 +5799,7 @@
           "reverses_payment_id"
         ],
         "properties": {
+          "sale_id": { "$ref": "#/components/schemas/Id" },
           "id": {
             "$ref": "#/components/schemas/Id"
           },
@@ -5933,6 +6125,10 @@
           "payments"
         ],
         "properties": {
+          "business_id": { "$ref": "#/components/schemas/Id" },
+          "additional_table_bill": { "type": "boolean" },
+          "split_root_id": { "type": ["string", "null"] },
+          "split_rounding_minor": { "type": "integer" },
           "document_number": {
             "type": [
               "string",

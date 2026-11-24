@@ -385,6 +385,8 @@ class StoreHost {
       'store_split_bill': true,
       'store_repeat_bill_split': true,
       'store_table_bill_split': true,
+      'store_split_bill_request': true,
+      'store_table_bill_request': true,
       'store_sale_notes': true,
       'store_void_bill': true,
       if (requestCustomerDirectory != null) 'store_customer_directory': true,

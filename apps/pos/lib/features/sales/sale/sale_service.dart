@@ -47,6 +47,7 @@ class SaleService extends GetxService {
   final _quoteContext = Rxn<Json>();
   final _selectedCatalogMenu = RxnString();
   final _selectedPriceListRule = RxnString();
+  final _selectedTaxRule = Rxn<Json>();
   final _favoriteProductIds = <String>{}.obs;
   Future<void> _cartWrites = Future.value();
   bool _cartSaveFailed = false;
@@ -83,7 +84,18 @@ class SaleService extends GetxService {
   void selectTab(int destination) => register.selectTab(destination);
 
   Json get _quoted => _quoteContext.value ?? context;
-  Json get quoteConfig => _quoteContext.value == null
+  Json get quoteConfig {
+    final base = _baseQuoteConfig;
+    final selected = _selectedTaxRule.value;
+    if (billRequested || selected == null) return base;
+    return {
+      ...base,
+      'sale_tax_rule': taxRules
+          .where((rule) => rule['id'] == selected['id'])
+          .firstOrNull ?? selected,
+    };
+  }
+  Json get _baseQuoteConfig => _quoteContext.value == null
       ? config
       : billRequested
       ? jsonObject(jsonObject(_quoted['profile'])['config'])
@@ -128,6 +140,20 @@ class SaleService extends GetxService {
 
   Json get catalog => jsonObject(register.snapshot.value?['catalog'] ?? {});
   List<Json> get priceListRules => jsonRows(catalog['price_lists']);
+  List<Json> get taxRules => jsonRows(config['tax_rules']);
+  bool get canChangeTaxRule =>
+      cartEditable && taxRules.isNotEmpty &&
+      allowsAction('allow_change_tax_rule');
+  String? get selectedTaxRuleId => defaultTaxRule(quoteConfig)?['id'] as String?;
+
+  void selectTaxRule(String id) {
+    if (!canChangeTaxRule) return;
+    final rule = taxRules.where((rule) => rule['id'] == id).firstOrNull;
+    if (rule == null) return;
+    _selectedTaxRule.value = Map<String, dynamic>.from(rule);
+    _saveCart();
+  }
+
   bool get canSwitchPriceListRule =>
       cartEditable &&
       (!paired.value || context['store_price_list_rules'] == true) &&
@@ -415,6 +441,7 @@ class SaleService extends GetxService {
     _activeBill.value = null;
     _quoteContext.value = null;
     _selectedPriceListRule.value = null;
+    _selectedTaxRule.value = null;
   }
 
   bool get billRequested => activeSaleStatus == "bill_requested";
@@ -484,6 +511,7 @@ class SaleService extends GetxService {
   bool get hasCartDraft => cart.isNotEmpty || _hasBillDetails;
 
   bool get _hasBillDetails =>
+      _selectedTaxRule.value != null ||
       _activeBill.value != null ||
       tableId.value != null ||
       guestCover.value != null ||
@@ -865,6 +893,7 @@ class SaleService extends GetxService {
     'bill_id': _activeBill.value?.id,
     'bill_revision': _activeBill.value?.revision,
     'price_list_rule_id': selectedPriceListRule,
+    if (_selectedTaxRule.value != null) 'tax_rule_id': selectedTaxRuleId,
     'table_id': tableMode == 'disabled' ? null : tableId.value,
     if ((_tableMove.value?.additional ?? _additionalTableBill.value) &&
         tableMode != 'disabled')

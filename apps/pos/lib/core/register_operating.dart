@@ -11,6 +11,7 @@ enum RegisterAction {
   discard,
   checkout,
   reverseSale,
+  requestTableBills,
   openDay,
   closeDay,
   openShift,
@@ -79,6 +80,7 @@ class RegisterOperating {
   final Json activity;
   final RegisterActor actor;
   final DateTime time;
+  late int _sequence = store.sequence;
   late final _profiles = jsonObject(activity['profiles']);
   late final _drawer = jsonObject(_profiles[_profileId] ?? {});
 
@@ -463,15 +465,15 @@ class RegisterOperating {
     String commandId,
     String resourceId,
     Json payload,
-  ) {
+  ) async {
     if (_drawer.isEmpty) {
       _profiles.remove(_profileId);
     } else {
       _profiles[_profileId] = _drawer;
     }
     activity['profiles'] = _profiles;
-    return database.appendStoreEvent(
-      store: store,
+    await database.appendStoreEvent(
+      store: store.copyWith(sequence: _sequence),
       commandId: commandId,
       resourceId: resourceId,
       operatorId: actor.id,
@@ -486,6 +488,7 @@ class RegisterOperating {
       activity: activity,
       profileId: _profileId,
     );
+    _sequence++;
   }
 
   Json _currentShift(Object? id) {

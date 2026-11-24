@@ -24,6 +24,7 @@ class TableBillsDialog extends StatelessWidget {
     this.onTapCurrentBill,
     this.onViewServerBill,
     this.canMerge,
+    this.onRequestBills,
   });
 
   final String tableName;
@@ -35,6 +36,7 @@ class TableBillsDialog extends StatelessWidget {
   final VoidCallback? onTapCurrentBill;
   final void Function(BuildContext, TablePendingBill)? onViewServerBill;
   final bool Function(TablePendingBill)? canMerge;
+  final VoidCallback? onRequestBills;
 
   @override
   Widget build(BuildContext context) {
@@ -117,6 +119,14 @@ class TableBillsDialog extends StatelessWidget {
           onPressed: () => Navigator.pop(context),
           child: Text('cancel'.tr),
         ),
+        if (canMerge == null)
+          OutlinedButton.icon(
+            onPressed: bills.any((bill) => bill.status == 'submitted')
+                ? onRequestBills
+                : null,
+            icon: const Icon(Icons.print_outlined),
+            label: Text('table_request_submitted_bills'.tr),
+          ),
         if (canCreateBill)
           RegisterButton(
             canMerge == null ? 'table_new_bill' : 'table_use_separate_bill',

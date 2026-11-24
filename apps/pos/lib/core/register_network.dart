@@ -494,6 +494,7 @@ class RegisterNetwork {
       var found = false;
       if (verify &&
           !action.consumesCart &&
+          action != RegisterAction.requestTableBills &&
           action != RegisterAction.reverseSale) {
         try {
           found =
@@ -560,6 +561,9 @@ class RegisterNetwork {
       nextTableId: action.nextTableId(body),
       reopenedBill: action.reopenedBill(body),
       mergedBill: mergedBill,
+      requestedBills: action == RegisterAction.requestTableBills
+          ? jsonRows(result['requested_bills']).map(HeldBill.fromJson).toList()
+          : const [],
     );
     return result;
   }

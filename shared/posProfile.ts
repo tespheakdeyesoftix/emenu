@@ -55,6 +55,7 @@ export type PosTableStatusColors = Record<PosTableStatus, string>;
 export const posTableStatuses = Object.keys(posTableStatusColors) as PosTableStatus[];
 
 export type ProfileConfig = PosReceiptSettings & {
+  assets?: { print_logo_url?: string | null };
   working_day_enabled: boolean;
   cashier_shift_enabled: boolean;
   table_mode: "disabled" | "optional" | "required";

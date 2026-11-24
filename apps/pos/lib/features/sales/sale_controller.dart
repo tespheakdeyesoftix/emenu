@@ -30,6 +30,7 @@ import 'sale/widgets/void_bill_note.dart';
 import 'sale/widgets/split_bill_dialog_widget.dart';
 import 'sale/widgets/delete_cart_item_dialog.dart';
 import 'sale/widgets/change_price_dialog.dart';
+import 'sale/widgets/change_tax_rule_dialog_widget.dart';
 import 'sale/widgets/free_item_dialog.dart';
 import 'sale/widgets/item_discount_dialog.dart';
 import 'sale/widgets/product_options_dialog.dart';
@@ -158,6 +159,25 @@ class SaleController extends GetxController {
       ),
       barrierDismissible: false,
     );
+  }
+
+  Future<void> changeTaxRule(BuildContext context) async {
+    if (!service.canChangeTaxRule) return;
+    final profileId = service.installation.value?.profileId;
+    final generation = service.billGeneration;
+    final id = await showDialog<String>(
+      context: context,
+      builder: (_) => ChangeTaxRuleDialogWidget(
+        rules: service.taxRules,
+        selectedId: service.selectedTaxRuleId,
+      ),
+    );
+    if (!context.mounted || isClosed || id == null ||
+        generation != service.billGeneration ||
+        profileId != service.installation.value?.profileId) {
+      return;
+    }
+    service.selectTaxRule(id);
   }
 
   Future<void> switchPriceList(BuildContext context) async {

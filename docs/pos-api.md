@@ -66,7 +66,64 @@ The setup API and `GET /context` return the array in `config.tax_rules`. Send an
 
 Save `config.default_tax_rule_id` with the ID of a rule in this profile, or `null` to clear the selection. Profile responses include that ID and the full selected rule as `config.default_tax_rule`. Removing the selected rule clears the default. An omitted array on a profile update retains the saved rules. Registers use the latest saved tax settings while editing a bill, including when the profile has a pending update. Bill writes with lines recalculate with the same rule. Paid sales retain their recorded tax amounts.
 
-Save print layouts in `config.receipt_templates`. Each template has a stable ID and a type of `receipt`, `kitchen_receipt`, or `qr_label`. Templates include the language, paper width, copy count, title, footer, text size, heading alignment, and a list of fields to print. QR labels also include the label height, QR size, menu or custom URL target, and caption.
+### Receipt designs
+
+The authoring guide lists every version 1 YAML option, its scope and limits, and complete templates for POS receipts, kitchen tickets and stickers. Open it from **Field reference** or **Edit YAML → Layout reference**. The field picker lists supported placeholders with their meanings and sample values. [Receipt template guide and examples](../apps/control/public/receipt-template-guide.html)
+
+In Admin Control, open a POS profile’s **Receipt templates**. Technical support sessions and owners or managers with an explicit receipt-design editing grant for that business can create, enable, and save designs. Other owners and managers can preview them. Every profile starts with a POS receipt, a kitchen order ticket, and a label sticker. Initially only the POS receipt is enabled. Use **Add template** to pick a preset or **Clone** to make an inactive copy. Multiple designs of a type may be active. At most one active design per type may be the default. Choosing another default keeps the previous design active. Deactivating a default clears its default flag.
+
+`GET /context` returns `profile.config.receipt_designs` with `version`, `revision`, `business`, and `templates`. Each entry contains `id`, `name`, `type` (`pos_receipt`, `kot`, or `label_sticker`), `enabled`, `is_default`, `print_copies`, and a compiled JSON `layout`. For `pos_receipt`, use `request_bill_copies` when printing a requested bill (`bill_requested`) and `close_sale_copies` when printing the receipt for a closed sale (`paid`). For example, `{"request_bill_copies":1,"close_sale_copies":2}` means one requested bill and two paid receipts. Each count accepts 1–10 and defaults to 1 for new designs. Old single-count receipts inherit `print_copies` for both events. POS receipt responses also expose `print_copies` equal to the closed-sale count for older clients. KOTs and stickers use `print_copies`. For stickers, apply that count to each unit label and keep its original index and total on each copy. Offer active designs for manual selection and select the active default for automatic printing. If no default is selected, skip automatic selection. Existing saved lists inherit their previously enabled design as the default. Technical saves take effect on the next context fetch.
+
+| Layout element | Rendering contract for version 1 |
+| --- | --- |
+| Paper and font | `paper_mm` and sticker `height_mm` use millimetres. `size_pt` uses points. Fonts are Noto Sans Khmer, Battambang, or sans-serif. A thermal client needs locally available Khmer fonts, text shaping, and a graphics-capable print path for Khmer output. |
+| Blocks | Render `blocks` in sequence. A block contains `text`, `logo_mm`, `columns`, `divider: true`, `items`, `payments`, or `each` with nested `blocks`. Optional styles are `align`, `size_pt`, `bold`, and `font`. Skip a block when its optional `when_present` field resolves to empty. |
+| Headers | `columns` contains a block list per column, with relative `widths`. Place a logo in the first column and business text in the next, or stack them as separate blocks. Resolve `logo_mm` from `profile.config.assets.print_logo_url`, falling back to `receipt_designs.business.logo_url` when no print logo is set. Apply optional per-template `layout.business` overrides for `name_km`, `name_en`, `contact`, or `vattin` before expanding text. The envelope supplies the configured business name and branch contact details. The technical user can enter the second name and VAT number in the YAML. |
+| Bill and summary text | Expand double-brace placeholders using business fields, `bill.number`, `bill.table`, `bill.cashier`, `bill.date`, and formatted `sale.subtotal`, `sale.discount`, `sale.tax`, or `sale.total`. Use `printer.name` for the destination kitchen printer. Missing values render as empty strings. |
+| Product table | `items` defines column order, labels, and relative widths for `description`, `quantity`, `price`, and `amount`. Compose the description from ordered `code`, `name`, `modifiers`, `portion`, and `note` entries. Skip empty entries and values matching `hide_if` after trimming and case folding. Each entry can add a `prefix`. Consecutive `inline: true` entries share a line separated by spaces. |
+| Table headers | In an `items` or `payments` block, `header: { underline: true, background: "#000000", color: "#ffffff" }` draws a solid black line below the header row, a black background, and white text. Each property is optional. Quote six-digit hex colors in YAML. Body cells keep their own style. |
+| Sticker count | `repeat: order_quantity` represents one label per ordered unit in line order. Each label shows its current unit. `label.index` is one-based and `label.total` is the sum of order quantities. An order with quantities 2 and 1 yields 1/3, 2/3, and 3/3. Remove the counter text to hide numbering. |
+
+Under **Edit YAML**, **Upload print logo** stages a shared asset and the copy selectors set the counts for this template. Save applies these settings. The design PUT accepts an optional `print_logo_media_id` from the business media upload. Send `null` to clear the shared logo, or omit the field to keep it. The design GET returns `assets.print_logo_url`.
+
+Open **Field reference** on the template list or in the editor for searchable field names, meanings, examples and YAML snippets. In `text` or `when_present`, bind `sale.*` to the saved sale, and bind `business`, `profile`, `operator`, `working_day`, and `cashier_shift` to register context. Overlay receipt business values on the business context. Missing data resolves to empty. Fields ending in `_minor` use the source currency’s minor units. The formatted amount aliases use the document or tender currency.
+
+Use `product.*` in an `items` column or description, and `payment.*` in a `payments` column. For free-form rows, a block with `each: products`, `each: voided_products`, or `each: payments` renders its nested blocks once per record in the sale’s `lines`, `voided_lines`, or `payments`, respectively. Within that row use double-brace placeholders or `when_present` with the matching prefix. A sticker’s products are scoped to the current unit. For raw database JSON fields, serialize the parsed API snapshot (`sale.receipt`, `sale.tax_rule`, `sale.bill_discount`, or the current line’s `modifiers`). The reference also lists individual fields for tax rules, discounts and receipt snapshots.
+
+To label free items, put `{ text: "FREE", when: is_free, inline: true, bold: true }` immediately after the inline name entry in `description`. Render this literal label only when the current sale line’s boolean `is_free` is true. Omit the entire entry, including its spacing, for other lines.
+
+Use a numeric `when` on any layout block to control visibility. For example, these summary rows display the formatted amounts only when the underlying minor-unit amounts are positive.
+
+```yaml
+  - { text: "Tax {{sale.tax}}", when: "sale.tax_minor > 0", align: right }
+  - { text: "Discount {{sale.discount}}", when: "sale.discount_minor > 0", align: right }
+```
+
+The compiled block in `GET /context` carries a comparison such as `"when": {"field":"sale.tax_minor","operator":">","value":0}`. Resolve the field in the block’s current scope and compare its raw value before formatting. Numeric operands support `>`, `>=`, `<`, `<=`, `==`, and `!=`. Missing, blank, and nonnumeric values make numeric comparisons false. Omit the entire block when the comparison fails. When both `when` and `when_present` are set, both must pass.
+
+For text, compare with a single- or double-quoted literal using `==` or `!=`. Equality also accepts `=` in YAML and compiles to `==`. Compare strings exactly, including case. A missing or non-string field fails both text operators. The compiled `value` is a JSON string. Use the sale status `bill_requested` for a requested bill and `paid` for a closed, settled sale.
+
+```yaml
+  - { text: "INVOICE", align: center, when: 'sale.status == "bill_requested"' }
+  - { text: "RECEIPT", align: center, when: 'sale.status == "paid"' }
+```
+
+**Date and currency formats.** In the editor, choose **Date and currency formats → Apply to YAML**, or add either top-level setting directly. Quote currency masks because YAML treats a space followed by `#` as a comment.
+
+```yaml
+date_format: "DD/MM/YYYY hh:mm A"
+currency_format: "#,###,##0 ៛"
+```
+
+`date_format` formats bill dates, posting dates and timestamp fields. Use `YYYY` or `YY` for year, `M`, `MM`, `MMM` or `MMMM` for month, `D` or `DD` for day, `d` through `dddd` for weekday, `H` or `HH` for 24-hour time, `h` or `hh` for 12-hour time, `m/mm` and `s/ss` for minutes and seconds, `SSS` for milliseconds, `A/a` for AM/PM, and `Z/ZZ` for the timezone offset. Enclose literal words in square brackets. Render timestamps in the business timezone. Calendar dates retain their day and use midnight when time tokens are present. For `bill.date`, use the settlement time, then the latest update or creation time.
+
+`currency_format` formats sale and line monetary fields, price and amount columns, and tender or change amounts for display. USD minor units are cents and KHR minor units are whole riel. The `USD` preset uses `$#,##0.00`; `KHR` uses `#,##0 ៛`. A custom mask can place the currency before or after the number, set grouping with commas, and mix required `0` and optional `#` fractional digits. For example, `"$ #,###,##0.##"` renders 1234.50 USD as `$ 1,234.5`. A plain numeric mask keeps each amount’s own currency. A currency code or symbol selects that output currency. For conversion, multiply base-currency major units by the sale’s recorded secondary exchange rate, or divide in the reverse direction. Read each payment’s own currency. A missing conversion rate produces an empty value. Apply formatting at display time only. Omitted or null settings retain previous display behavior.
+
+The Admin Control endpoint `/api/admin/pos/profiles/{id}/receipt-designs` returns YAML, the current revision, and the caller’s `can_edit` flag on GET. Authorized editors save the complete list with PUT and the revision they read. An outdated revision returns HTTP 409. Existing register clients can continue reading the older fields below.
+
+### Legacy receipt settings
+
+The older `config.receipt_templates` list contains templates of type `receipt`, `kitchen_receipt`, or `qr_label`. It includes the language, paper width, copy count, title, footer, text size, heading alignment, and printable fields. QR labels also specify label height, QR size, link target, and caption.
 
 Set `config.default_receipt_templates` with the template ID for each type. The IDs must belong to matching templates in the profile. Send `null` for a default to clear it. Removing a template clears its default. `GET /context` returns the template list and defaults. Current POS checkout uses the profile’s `receipt_template` and `print_copies` values.
 
@@ -80,6 +137,8 @@ All routes in this section and below use `/api/integrations/pos/v1`.
 2. Send `GET /profiles` with the discovery token. Owners and managers can select active profiles in their business. Other staff need a profile grant.
 3. Send `POST /sessions` with the discovery token and `{"profile_id":"..."}`. Use the returned profile token for register requests. It expires after 12 hours.
 4. Call `GET /context` to read the selected profile, effective settings, operator, business currency, local date, current working day, and current shift. Read copy counts from `profile.config.receipt_templates` and tax modes from `profile.config.tax_rules`. Call `DELETE /sessions/current` to revoke the bearer token used for that request.
+
+`operator.permissions.allow_change_tax_rule` is the boolean **Allow Change Tax Rule** setting managed under Users in Admin Control. It defaults to `false` for staff and managers unless explicitly enabled; owners always receive `true`. Changes appear on the next `GET /context`, including for existing POS sessions. Older Admin Control clients that omit this flag preserve the stored choice.
 
 `GET /context` returns one entry per payment type and currency in `profile.config.payment_types`. The `payment_type` field is the configured name. The `allow_cash_float` flag is always a boolean. A payment type that accepts USD and KHR appears twice with the same ID. The response follows the order saved in the profile.
 

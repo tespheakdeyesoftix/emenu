@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Receipt template guide · Admin Control</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0 auto; max-width: 56rem; padding: 1rem clamp(1rem, 4vw, 3rem) 4rem; font: 1rem/1.55 system-ui, sans-serif; color: #20252a }
+    h1, h2, h3 { line-height: 1.2 }
+    h2 { margin-top: 2.5rem; border-bottom: 1px solid #d5dade; padding-bottom: .4rem }
+    nav { display: flex; flex-wrap: wrap; gap: .35rem 1rem }
+    a { color: #145583 }
+    dt { font-weight: 650; margin-top: .8rem }
+    dd { margin: .2rem 0 .6rem }
+    code, pre { font-family: ui-monospace, monospace }
+    pre { overflow: auto; padding: 1rem; background: #f2f4f5; border-radius: .4rem }
+    table { border-collapse: collapse; width: 100%; font-size: .95rem }
+    th, td { padding: .45rem .7rem; border-bottom: 1px solid #d5dade; text-align: left; vertical-align: top; overflow-wrap: anywhere }
+    tr:nth-child(even) { background: #f7f8f9 }
+    details { margin: 1rem 0 }
+    summary { cursor: pointer; font-weight: 600 }
+    @media print { nav { display: none } pre { white-space: pre-wrap } }
+  </style>
+</head>
+<body><main>
+  <h1>Receipt template guide</h1>
+  <p>Open <strong>POS profile → Receipt templates → Edit YAML</strong>. Find field names and sample values in <strong>Field reference</strong>.</p>
+  <nav aria-label="Contents">
+    <a href="#receipt">Full POS receipt</a><a href="#conditions">Show or hide</a><a href="#formats">Dates and money</a>
+    <a href="#tables">Tables</a><a href="#page">Layout</a><a href="#editor">Editor settings</a><a href="#kot">KOT</a><a href="#sticker">Sticker</a>
+  </nav>
+
+  <h2 id="conditions">Show or hide</h2>
+  <h3>Change the heading with the sale status</h3>
+  <pre><code data-snippet="blocks">  - { text: "INVOICE", align: center, when: 'sale.status == "bill_requested"' }
+  - { text: "RECEIPT", align: center, when: 'sale.status == "paid"' }</code></pre>
+  <p>Requested bill → <strong>INVOICE</strong>. Closed and paid → <strong>RECEIPT</strong>. Open, submitted or cancelled → no heading.</p>
+  <h3>Show positive amounts and optional fields</h3>
+  <pre><code data-snippet="blocks">  - { text: "Discount   {{sale.discount}}", align: right, when: "sale.discount_minor &gt; 0" }
+  - { text: "Tax   {{sale.tax}}", align: right, when: "sale.tax_minor &gt; 0" }
+  - { text: "VATTIN: {{business.vattin}}", when_present: business.vattin }
+  - { logo_mm: 15, when_present: assets.print_logo_url }</code></pre>
+  <p>Compare raw amounts such as <code>sale.tax_minor</code>. Print the formatted amount with <code>{{sale.tax}}</code>. The sample order shows $0.50 tax and hides its zero discount.</p>
+  <h3>Show a payment reference only for a positive payment</h3>
+  <pre><code data-snippet="blocks">  - each: payments
+    blocks:
+      - text: "Reference: {{payment.reference}}"
+        when: "payment.amount_minor &gt; 0"
+        when_present: payment.reference</code></pre>
+  <h3>Show FREE after the name and hide a Normal portion</h3>
+  <pre><code data-snippet="description">    description:
+      - { field: name, inline: true }
+      - { text: "FREE", when: is_free, inline: true, bold: true }
+      - { field: portion, hide_if: Normal, prefix: "· " }
+      - { field: note, prefix: "✎ " }</code></pre>
+  <p>Put <code>description</code> beside <code>items</code>. A free tea with a Large portion prints <strong>Tea FREE</strong> and then <strong>· Large</strong>. Empty fields also hide their prefix.</p>
+  <details><summary>Condition operators</summary>
+    <p>One comparison per <code>when</code>, up to 160 characters. Numbers accept <code>&gt; &gt;= &lt; &lt;= == !=</code>. Quoted strings accept <code>==</code> or <code>!=</code> and match case exactly. A single <code>=</code> also means equality. Missing fields fail comparisons. Blank or nonnumeric values fail numeric comparisons. With <code>when</code> and <code>when_present</code> together, both must pass. A false condition hides the block and its children.</p>
+  </details>
+
+  <h2 id="formats">Dates and money</h2>
+  <p>Choose one date pattern and one currency pattern per template. Put them beside <code>paper_mm</code>, or select <strong>Date and currency formats → Apply to YAML</strong>.</p>
+  <h3>Dates</h3>
+  <table><thead><tr><th scope="col">Top-level YAML</th><th scope="col">Printed result</th></tr></thead><tbody>
+    <tr><td><code data-format="date_format">date_format: "DD/MM/YYYY"</code></td><td>24/11/2026</td></tr>
+    <tr><td><code data-format="date_format">date_format: "DD MMM YYYY"</code></td><td>24 Nov 2026</td></tr>
+    <tr><td><code data-format="date_format">date_format: "DD/MM/YYYY HH:mm"</code></td><td>24/11/2026 14:30</td></tr>
+    <tr><td><code data-format="date_format">date_format: "DD/MM/YYYY hh:mm A"</code></td><td>24/11/2026 02:30 PM</td></tr>
+    <tr><td><code data-format="date_format">date_format: "DD/MM/YYYY HH:mm A"</code></td><td>24/11/2026 14:30 PM</td></tr>
+    <tr><td><code data-format="date_format">date_format: "YYYY-MM-DD HH:mm:ss"</code></td><td>2026-11-24 14:30:00</td></tr>
+    <tr><td><code data-format="date_format">date_format: "dddd, D MMMM YYYY [at] h:mm A Z"</code></td><td>Tuesday, 24 November 2026 at 2:30 PM +07:00</td></tr>
+  </tbody></table>
+  <h3>Currency</h3>
+  <p>Example sale total <strong>USD 1,234.50</strong>. Saved exchange rate <strong>4,000 KHR per USD</strong>.</p>
+  <table><thead><tr><th scope="col">Top-level YAML</th><th scope="col">Printed result</th></tr></thead><tbody>
+    <tr><td><code data-format="currency_format">currency_format: USD</code></td><td>$1,234.50</td></tr>
+    <tr><td><code data-format="currency_format">currency_format: KHR</code></td><td>4,938,000 ៛</td></tr>
+    <tr><td><code data-format="currency_format">currency_format: "$ #,###,##0.##"</code></td><td>$ 1,234.5</td></tr>
+    <tr><td><code data-format="currency_format">currency_format: "$ #,##0.00"</code></td><td>$ 1,234.50</td></tr>
+    <tr><td><code data-format="currency_format">currency_format: "#,###,##0 ៛"</code></td><td>4,938,000 ៛</td></tr>
+    <tr><td><code data-format="currency_format">currency_format: "#,##0.00"</code></td><td>1,234.50</td></tr>
+    <tr><td><code data-format="currency_format">currency_format: "#,##0.00 USD"</code></td><td>1,234.50 USD</td></tr>
+  </tbody></table>
+  <details><summary>Format tokens and rules</summary>
+    <p>Dates use the business timezone. Year <code>YYYY YY</code> · month <code>M MM MMM MMMM</code> · day <code>D DD</code> · weekday <code>d dd ddd dddd</code> · hour <code>H HH h hh</code> · minute <code>m mm</code> · second <code>s ss SSS</code> · AM/PM <code>A a</code> · offset <code>Z ZZ</code>. Wrap literal words in brackets. Bill date uses settlement, last update or creation time, in that order.</p>
+    <p>Quote custom masks. <code>0</code> requires a digit, <code>#</code> makes it optional, and commas group thousands. Use at least one integer zero and up to six decimal places, required zeros first. A currency symbol or code selects the output currency. A plain mask keeps the original currency. Each payment uses its tender currency. A missing exchange rate gives a blank converted amount. Omit the format or use <code>null</code> for original display. Maximum 80 characters per format.</p>
+  </details>
+
+  <h2 id="tables">Table styles and payments</h2>
+  <pre><code data-snippet="blocks">  - payments:
+      - { field: payment.payment_type_name, label: "Method", width: 65 }
+      - { field: payment.amount, label: "Paid", width: 35 }
+    header: { underline: true, background: "#000000", color: "#ffffff" }</code></pre>
+  <p>Use the same <code>header</code> beside <code>items</code> for product headings. For a line only, use <code>header: { underline: true }</code>. <strong>Table headers</strong> in the editor changes these settings in the draft.</p>
+  <h2 id="page">Layout shortcuts</h2>
+  <pre><code data-snippet="blocks">  - columns:
+      - - { logo_mm: 15 }
+      - - { text: "{{business.name_km}}", font: Battambang, size_pt: 15, bold: true }
+    widths: [1, 3]
+  - divider: true
+  - { text: "សូមអរគុណ!", align: center }</code></pre>
+  <p>Override business details at the top of the template:</p>
+  <pre><code data-snippet="root">business: { name_km: "ហាងកាហ្វេ", name_en: "Angkor Café", contact: "012 000 000", vattin: "SAMPLE-001" }</code></pre>
+  <details><summary>Layout options and limits</summary>
+    <ul>
+      <li><code>version: 1</code> · paper 30–216 mm · font 5–48 pt · Noto Sans Khmer, Battambang or sans-serif · alignment left, center or right. Stickers require height 20–150 mm and <code>repeat: order_quantity</code>.</li>
+      <li>Text up to 1,000 characters. Logo width from 3 mm to paper width. Business overrides up to 500 characters per field.</li>
+      <li>1–4 columns, 1–20 blocks per column, weights 1–100. Omitted widths give equal columns.</li>
+      <li>1–12 table columns with unique fields, labels up to 80 characters and relative widths 1–100. Item columns accept description, quantity, price, amount or product fields. Payment columns accept payment fields.</li>
+      <li>Up to 12 description parts. Use code, name, portion, modifiers, note or a product field. Both field and text parts accept inline and bold. Prefix and hide_if accept 80 characters each. Hide_if ignores case and surrounding spaces.</li>
+      <li><code>each</code> supports products, voided_products and payments. Give it 1–30 text, column, logo or divider blocks. Product and payment placeholders use their matching row scope.</li>
+      <li>16,000 YAML characters · 1–60 top-level blocks · 100 blocks overall · four nested levels beneath the top level. One block kind per entry.</li>
+    </ul>
+  </details>
+  <h2 id="editor">Editor settings</h2>
+  <ul>
+    <li><strong>Add template</strong> opens a POS receipt, KOT or sticker preset. <strong>Clone</strong> copies its layout and copy count into an inactive template. Keep at least one of each type, up to 24 per profile. Names can contain 100 characters.</li>
+    <li><strong>Active</strong> makes a template selectable. <strong>Default</strong> selects one active template per type for automatic printing. Deactivating it clears Default. A new profile starts with the POS receipt active and default.</li>
+    <li>For POS receipts, set <strong>Request bill copies</strong> and <strong>Closed sale receipt copies</strong> separately. For example, choose 1 for the requested bill and 2 for the paid receipt. Each accepts 1–10. Existing receipts start with their saved count in both fields.</li>
+    <li>KOTs and stickers use <strong>Print copies</strong> (1–10, default 1). With two copies, sticker 1/3 prints twice as 1/3.</li>
+    <li><strong>Upload print logo → Save</strong> shares a JPG, PNG or WebP across this profile via <code>profile.config.assets.print_logo_url</code>. Removing it restores the business logo.</li>
+    <li>Support and designated editors can use <strong>Edit YAML</strong>, <strong>Full screen</strong>, <strong>Open YAML file</strong> (.yaml/.yml), <strong>Download YAML</strong> and <strong>Save</strong>. <strong>Preview</strong> shows a sample order. Sticker arrows change the sample unit.</li>
+  </ul>
+  <h2 id="examples">Copy-ready templates</h2>
+  <p>Choose the matching type in Add template, then paste one complete example into the YAML editor.</p>
+  <h3 id="receipt">POS receipt</h3>
+  <pre><code data-template="pos_receipt">version: 1
+paper_mm: 80
+font: Noto Sans Khmer
+size_pt: 10
+
+# Override business data here when needed.
+# business: { name_km: "ឈ្មោះអាជីវកម្ម", name_en: "Business name", vattin: "VAT number" }
+
+blocks:
+  - columns:
+      - - { logo_mm: 15 }
+      - - { text: "{{business.name_km}}", bold: true, size_pt: 15 }
+        - { text: "{{business.name_en}}" }
+        - { text: "{{business.contact}}" }
+        - { text: "VATTIN: {{business.vattin}}", when_present: business.vattin }
+    widths: [1, 3]
+  - { text: "INVOICE", align: center, when: 'sale.status == "bill_requested"' }
+  - { text: "RECEIPT", align: center, when: 'sale.status == "paid"' }
+  - columns:
+      - - { text: "Bill {{bill.number}}" }
+        - { text: "Table {{bill.table}}" }
+      - - { text: "{{bill.date}}", align: right }
+        - { text: "{{bill.cashier}}", align: right }
+  - divider: true
+  - items:
+      - { field: description, label: "បរិយាយ", width: 55 }
+      - { field: quantity, label: "Qty", width: 10 }
+      - { field: price, label: "Price", width: 15 }
+      - { field: amount, label: "Amount", width: 20 }
+    description:
+      - { field: code, inline: true }
+      - { field: name, inline: true }
+      - { field: portion, hide_if: Normal, prefix: "· " }
+      - { field: modifiers, prefix: "+ " }
+      - { field: note, prefix: "✎ " }
+  - divider: true
+  - { text: "Subtotal   {{sale.subtotal}}", align: right }
+  - { text: "Discount   {{sale.discount}}", align: right, when: "sale.discount_minor &gt; 0" }
+  - { text: "Tax   {{sale.tax}}", align: right, when: "sale.tax_minor &gt; 0" }
+  - { text: "Total   {{sale.total}}", align: right, bold: true, size_pt: 14 }
+  - { text: "សូមអរគុណ!", align: center }</code></pre>
+  <h3 id="kot">Kitchen order ticket</h3>
+  <pre><code data-template="kot">version: 1
+paper_mm: 80
+font: Battambang
+size_pt: 12
+blocks:
+  - { text: "KOT · {{printer.name}}", bold: true }
+  - { text: "Table {{bill.table}} · {{bill.number}}" }
+  - each: products
+    blocks:
+      - { text: "{{product.quantity}} × {{product.product_name}}" }
+      - { text: "{{product.note}}", when_present: product.note }
+  - each: voided_products
+    blocks:
+      - { text: "VOID · {{product.product_name}} · {{product.void_reason}}" }</code></pre>
+  <h3 id="sticker">Label sticker</h3>
+  <pre><code data-template="label_sticker">version: 1
+paper_mm: 58
+height_mm: 45
+repeat: order_quantity
+font: Noto Sans Khmer
+size_pt: 9
+blocks:
+  - { text: "{{bill.number}}" }
+  - each: products
+    blocks:
+      - { text: "{{product.product_name}}", bold: true }
+  - { text: "{{label.index}}/{{label.total}}", align: right }</code></pre>
+</main></body>
+</html>

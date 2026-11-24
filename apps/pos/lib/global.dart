@@ -6,6 +6,8 @@ import 'package:get/get.dart';
 import 'shared/forms/input_number_dialog_widget.dart';
 import 'shared/loading_dialog_widget.dart';
 
+export 'core/currency_format.dart';
+
 const app = App();
 
 class App {

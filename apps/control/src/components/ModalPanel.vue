@@ -22,6 +22,7 @@
     <div
       class="admin-modal-body"
       :class="{
+        'admin-modal-body--window': fullscreen,
         'admin-modal-body--fixed': fixedHeight,
         'admin-modal-body--fullscreen': mobileFullscreen,
       }"
@@ -46,6 +47,7 @@ withDefaults(
     size?: "default" | "large";
     mobileFullscreen?: boolean;
     fixedHeight?: boolean;
+    fullscreen?: boolean;
   }>(),
   {
     closeOnBackdrop: true,

@@ -344,6 +344,13 @@ class RegisterController extends GetxController implements SalesRegister {
 
   void applyProfileSnapshot(Json? state) {
     final wasRequired = snapshot.value != null && tableMode == 'required';
+    final profileContext = state?['context'];
+    final profileBusiness = profileContext is Map
+        ? profileContext['business']
+        : null;
+    CurrencyFormatting.configure(
+      profileBusiness is Map ? Map<String, dynamic>.from(profileBusiness) : null,
+    );
     snapshot.value = state;
     if (state == null || tableMode != 'required') return;
     sales.clearStaleTableSelection(clearEmpty: !wasRequired);
@@ -535,7 +542,8 @@ class RegisterController extends GetxController implements SalesRegister {
                 reopenedBill,
                 reason: pendingBody['reason'] as String?,
               );
-            } else if (resumed == null || resumed.consumesCart) {
+            } else if (resumed == null || resumed.consumesCart ||
+                resumed == RegisterAction.requestTableBills) {
               await sales.loadCart(active);
             }
           }
@@ -557,6 +565,7 @@ class RegisterController extends GetxController implements SalesRegister {
               tab.value = tablesTab;
             }
             message.value = switch (resumed) {
+              RegisterAction.requestTableBills => 'BILL_REQUESTED',
               RegisterAction.hold when merged =>
                 sales.activeBillId == mergeTarget
                     ? 'BILLS_MERGED'

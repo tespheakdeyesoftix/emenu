@@ -4,7 +4,10 @@ import frappeui from "frappe-ui/vite";
 
 export default defineConfig({
   // Frappe UI ships Vue and TypeScript source. Let Vite transform it before serving it.
-  optimizeDeps: { exclude: ["frappe-ui"] },
+  optimizeDeps: {
+    exclude: ["frappe-ui"],
+    include: ["@codemirror/commands", "@codemirror/language", "@codemirror/lang-yaml", "@codemirror/view"],
+  },
   plugins: [
     frappeui({ frappeProxy: false, jinjaBootData: false, buildConfig: false }),
     vue(),

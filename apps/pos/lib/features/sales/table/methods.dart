@@ -112,9 +112,10 @@ extension TableViewMethods on SaleController {
         choice = (billId: bill.id, startNew: false);
       } else if (bills.isNotEmpty) {
         final configured = service.config['table_status_colors'];
+        var requestBills = false;
         choice = await showDialog<TableBillChoice>(
           context: context,
-          builder: (_) => TableBillsDialog(
+          builder: (dialogContext) => TableBillsDialog(
             tableName: tableLabel(table),
             bills: bills,
             currency: service.currency,
@@ -123,8 +124,19 @@ extension TableViewMethods on SaleController {
             canCreateBill: service.canStartTableBill(id),
             activeBillId: current ? service.activeBillId : null,
             onViewServerBill: service.online.value ? _viewServerBill : null,
+            onRequestBills: service.canRequestSubmittedTableBills(table)
+                ? () {
+                    requestBills = true;
+                    Navigator.pop(dialogContext);
+                  }
+                : null,
           ),
         );
+        if (requestBills && context.mounted && !isClosed &&
+            generation == service.billGeneration) {
+          await service.requestSubmittedTableBills(table);
+          return;
+        }
         if (choice == null || !context.mounted || isClosed) return;
       }
       final startNew = choice?.startNew == true;

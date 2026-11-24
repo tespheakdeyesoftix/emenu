@@ -210,6 +210,7 @@ before(async () => {
           scriptPath: bundle,
           compatibilityDate: "2026-09-01",
           d1Databases: { DB: "isolated-pos-api-tests" },
+          r2Buckets: ["MEDIA"],
           kvNamespaces: ["CATALOG_CACHE"],
           bindings: {
             ALLOWED_ORIGINS: "https://admin.test",
@@ -600,6 +601,7 @@ test("profile selection, CORS, branch and tenant boundaries, and live access rev
   );
   await read(admin, "/profiles", 401);
   const token = await start(profile);
+  assert.deepEqual((await read(token, "/context")).business.currency_precision, { USD: 2, KHR: 0 });
   await status(await request(setup + "/profiles", token), 401);
   assert.equal((await read(token, "/tables")).tables[0].id, "table-a");
   assert.deepEqual(
@@ -928,6 +930,168 @@ test("two profiles share an overnight day, carry bills between shifts and reconc
   await write(token, `/working-days/${day.id}/close`, {}, 200);
 });
 
+test("technical receipt designs round-trip from Admin Control to register context", async () => {
+  const profile = await newProfile("Bilingual receipt designs", {});
+  const path = setup + "/profiles/" + profile.id + "/receipt-designs";
+  const initial = await status(await request(path, admin), 200);
+  assert.equal(initial.revision, 0);
+  assert.equal(initial.can_edit, false);
+  assert.deepEqual(initial.templates.map(t => [t.type, t.enabled]), [
+    ["pos_receipt", true], ["kot", false], ["label_sticker", false],
+  ]);
+  await status(await request(path, admin, "PUT", initial), 403);
+
+  async function support(user, business) {
+    const token = randomBytes(32).toString("hex");
+    await prepare(`INSERT INTO sessions (id,user_id,token_hash,expires_at,business_id,session_type,actor_email)
+      VALUES (?,?,?,?,?,'support','technician@example.test')`, randomUUID(), user,
+      createHash("sha256").update(token).digest("hex"), new Date(Date.now() + 300000).toISOString(), business).run();
+    return token;
+  }
+  const tech = await support("owner", "cafe");
+  const logoForm = new FormData();
+  logoForm.append("file", new Blob([Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64")], {type:"image/png"}), "print.png");
+  const multipart = new Response(logoForm);
+  const logo = await status(await runtime.dispatchFetch("http://localhost/api/admin/media", {
+    method:"POST", headers:{authorization:"Bearer " + tech, "content-type":multipart.headers.get("content-type")}, body:await multipart.arrayBuffer(),
+  }), 201);
+  assert.equal((await status(await request(path, tech), 200)).can_edit, true);
+  await status(await request(path, await support("stranger", "other")), 404);
+  await status(await request(setup + "/profiles/" + profile.id, tech, "PATCH", {name:"Other name"}), 403);
+  const access = await status(await request("/api/admin/workspace-access", tech), 200);
+  assert.ok(access.accessibleControlPages.includes("posProfiles"));
+  const update = structuredClone(initial);
+  update.print_logo_media_id = logo.id;
+  assert.equal(initial.assets.print_logo_url, null);
+  await status(await request(path, tech, "PUT", {...update, print_logo_media_id:"unknown-logo"}),400);
+  const kot = update.templates.find(t => t.type === "kot");
+  kot.enabled = true;
+  kot.is_default = true;
+  kot.yaml = kot.yaml.replace("KOT · ", "Kitchen · ");
+  const saleReceipt = update.templates.find(t => t.type === "pos_receipt");
+  saleReceipt.yaml += '  - { text: "INVOICE", align: center, when: \'sale.status = "bill_requested"\' }\n' +
+    '  - { text: "RECEIPT", align: center, when: \'sale.status == "paid"\' }\n';
+  saleReceipt.print_copies = 3;
+  saleReceipt.request_bill_copies = 2;
+  saleReceipt.close_sale_copies = 3;
+  for (const expression of ["sale.missing > 0", "payment.amount_minor > 0", "sale.tax_minor >", "sale.tax_minor > 0 || true"]) {
+    const yaml = saleReceipt.yaml.replace("sale.tax_minor > 0", expression);
+    await status(await request(path,tech,"PUT",{...update,templates:update.templates.map(t=>t===saleReceipt ? {...t,yaml} : t)}),400);
+  }
+  saleReceipt.yaml = saleReceipt.yaml.replace("header: { underline: true }", 'header: { underline: true, background: "#000000", color: "#ffffff" }');
+  for (const bad of [{print_copies:0},{print_copies:11},{request_bill_copies:0},{close_sale_copies:11},{request_bill_copies:1.5},{close_sale_copies:null},{yaml:saleReceipt.yaml.replace("#000000","invalid")}]) {
+    await status(await request(path,tech,"PUT",{...update,templates:update.templates.map(t=>t===saleReceipt ? {...t,...bad} : t)}),400);
+  }
+  saleReceipt.yaml = saleReceipt.yaml.replace("field: name, inline: true }",
+    'field: name, inline: true }\n      - { text: "FREE", when: is_free, inline: true, bold: true }');
+  saleReceipt.yaml += '\nbusiness: { name_km: "ហាងកាហ្វេ", vattin: "SAMPLE-123" }\n';
+  saleReceipt.yaml += 'date_format: "DD/MM/YYYY HH:mm A"\ncurrency_format: "#,###,##0 ៛"\n';
+  for (const bad of ['date_format: "QQQQ"', 'currency_format: "#,00.0#"']) {
+    const invalid = {...kot, yaml: kot.yaml + "\n" + bad + "\n"};
+    await status(await request(path, tech, "PUT", {...update, templates: update.templates.map(t => t === kot ? invalid : t)}), 400);
+  }
+  await status(await request(path, tech, "PUT", {...update, templates: [...update.templates, {...kot, id:"second-kitchen"}]}), 400);
+  const clone = {...kot, id:"second-kitchen", name:"Cold kitchen", is_default:false};
+  for (const [table, prefix, source] of [["sales","sale",null],["sale_products","product","products"],["sale_payments","payment","payments"]]) {
+    const {results} = await db.prepare(`SELECT name FROM pragma_table_xinfo('${table}')`).all();
+    assert.ok(results.length);
+    if (source) clone.yaml += "  - each: " + source + "\n    blocks:\n";
+    for (let i = 0; i < results.length; i += 8) {
+      const text = results.slice(i,i+8).map(({name})=>"{{"+prefix+"."+name+"}}").join(" ");
+      clone.yaml += (source ? "      " : "  ") + "- text: " + JSON.stringify(text) + "\n";
+    }
+  }
+  const extraBlocks = '  - each: products\n    blocks:\n      - text: "{{product.category_name}} / {{sale.customer_name}}"\n' +
+    '  - payments:\n      - {field: payment.amount, label: Paid, width: 1}\n';
+  clone.yaml += extraBlocks;
+  await status(await request(path, tech, "PUT", {...update, templates: [...update.templates,{...clone, yaml:clone.yaml.replace("product.category_name","payment.reference")}]}),400);
+  await status(await request(path, tech, "PUT", {...update, templates: [...update.templates,{...clone, type:"label_sticker",enabled:false,is_default:true,yaml:initial.templates[2].yaml}]}),400);
+  update.templates.push(clone);
+  await status(await request(path, tech, "PUT", {...update, templates: [{...kot, yaml:"blocks: ["}, ...initial.templates]}), 400);
+  assert.deepEqual(await status(await request(path, tech, "PUT", update), 200), {revision: 1});
+  await status(await request(path, tech, "PUT", {...initial, print_logo_media_id:null}), 409);
+  assert.equal((await status(await request(path,tech),200)).assets.print_logo_url, logo.url);
+  const updatedProfile = await adminWrite("/profiles/" + profile.id, "PATCH", {config:profileConfig({})},200);
+  assert.equal(updatedProfile.config.assets.print_logo_url,logo.url);
+  assert.deepEqual((await status(await request(path, admin), 200)).templates, update.templates);
+  await prepare("UPDATE memberships SET can_edit_receipt_designs=1 WHERE user_id='owner' AND business_id='cafe'").run();
+  try {
+    const granted = await status(await request(path, admin), 200);
+    assert.equal(granted.can_edit, true);
+    assert.deepEqual(await status(await request(path, admin, "PUT", granted), 200), {revision: 2});
+  } finally {
+    await prepare("UPDATE memberships SET can_edit_receipt_designs=0 WHERE user_id='owner' AND business_id='cafe'").run();
+  }
+  await status(await request(path, admin, "PUT", {...update, revision: 2, can_edit: true}), 403);
+  const register = await start(profile);
+  const registerConfig = (await read(register, "/context")).profile.config;
+  assert.equal(registerConfig.assets.print_logo_url,logo.url);
+  const {templates, revision, version, business} = registerConfig.receipt_designs;
+  assert.ok(business.name_km || business.name_en);
+  assert.ok("logo_url" in business);
+  assert.deepEqual([version, revision], [1, 2]);
+  assert.ok(templates.every(t => !("yaml" in t)));
+  const kitchen = templates.find(t => t.type === "kot");
+  assert.equal(kitchen.enabled, true);
+  assert.equal(kitchen.is_default, true);
+  const secondKitchen = templates.find(t=>t.id==="second-kitchen");
+  assert.equal(secondKitchen.enabled,true);
+  assert.equal(secondKitchen.is_default,false);
+  assert.equal(secondKitchen.layout.blocks.at(-2).each,"products");
+  assert.equal(secondKitchen.layout.blocks.at(-1).payments[0].field,"payment.amount");
+  assert.equal(kitchen.layout.blocks[0].text, "Kitchen · {{printer.name}}");
+  const sticker = templates.find(t => t.type === "label_sticker");
+  assert.equal(sticker.layout.repeat, "order_quantity");
+  assert.equal(sticker.layout.blocks.at(-1).text, "{{label.index}}/{{label.total}}");
+  const receipt = templates.find(t => t.type === "pos_receipt");
+  for (const [text,value] of [["INVOICE","bill_requested"],["RECEIPT","paid"]]) {
+    assert.deepEqual(receipt.layout.blocks.find(row=>row.text===text).when,
+      {field:"sale.status",operator:"==",value});
+  }
+  for (const name of ["tax", "discount"]) {
+    const block = receipt.layout.blocks.find(row => row.text?.includes("{{sale." + name + "}}"));
+    assert.deepEqual(block.when, {field:"sale." + name + "_minor",operator:">",value:0});
+  }
+  assert.equal(receipt.print_copies,3);
+  assert.deepEqual([receipt.request_bill_copies,receipt.close_sale_copies],[2,3]);
+  for (const t of [kitchen,sticker]) {
+    assert.equal(t.print_copies,1);
+    assert.equal(t.request_bill_copies,undefined);
+    assert.equal(t.close_sale_copies,undefined);
+  }
+  assert.deepEqual(receipt.layout.blocks.find(b => b.items).header, {underline:true,background:"#000000",color:"#ffffff"});
+  assert.equal(receipt.layout.date_format, "DD/MM/YYYY HH:mm A");
+  assert.equal(receipt.layout.currency_format, "#,###,##0 ៛");
+  assert.equal(kitchen.layout.date_format, undefined);
+  assert.deepEqual(receipt.layout.business, {name_km: "ហាងកាហ្វេ", vattin: "SAMPLE-123"});
+  assert.deepEqual(receipt.layout.blocks[0].widths, [1, 3]);
+  const description = receipt.layout.blocks.find(b => b.items).description;
+  assert.deepEqual(description[description.findIndex(p => p.field === "name") + 1],
+    {text: "FREE", when: "is_free", inline: true, bold: true});
+  assert.equal(receipt.layout.blocks.find(b => b.items).description.find(d => d.field === "portion").hide_if, "Normal");
+  // Profiles saved before separate default flags used their enabled template as the default.
+  const singleCountClient = (await status(await request(path,tech),200));
+  singleCountClient.templates = singleCountClient.templates.map(({request_bill_copies,close_sale_copies,...t})=>t);
+  await status(await request(path,tech,"PUT",singleCountClient),200);
+  const kept = (await read(register,"/context")).profile.config.receipt_designs.templates.find(t=>t.id===receipt.id);
+  assert.deepEqual([kept.request_bill_copies,kept.close_sale_copies],[2,3]);
+  const legacy = initial.templates.map(({is_default, print_copies, request_bill_copies, close_sale_copies, ...t}) => ({
+    ...t, ...(t.type==="pos_receipt" && {print_copies:4}), layout:templates.find(v=>v.id===t.id).layout,
+  }));
+  await prepare("UPDATE pos_receipt_designs SET templates_json=? WHERE profile_id=?", JSON.stringify(legacy),profile.id).run();
+  const oldAdmin = await status(await request(path,admin),200);
+  const oldRegister = (await read(register,"/context")).profile.config.receipt_designs;
+  for (const result of [oldAdmin,oldRegister])
+    assert.deepEqual(result.templates.map(t=>t.is_default),[true,false,false]);
+  for (const result of [oldAdmin,oldRegister]) {
+    const oldReceipt = result.templates.find(t=>t.type==="pos_receipt");
+    assert.deepEqual([oldReceipt.print_copies,oldReceipt.request_bill_copies,oldReceipt.close_sale_copies],[4,4,4]);
+    assert.ok(result.templates.filter(t=>t.type!=="pos_receipt").every(t=>t.print_copies===1));
+  }
+  await status(await request(path,tech,"PUT",{...oldAdmin, print_logo_media_id:null}),200);
+  assert.equal((await read(register,"/context")).profile.config.assets.print_logo_url,null);
+});
+
 test("POS profile receipt templates round-trip with defaults for each type", async () => {
   const receipt = {
     id: "sale-en",
@@ -1245,6 +1409,44 @@ test("POS sales store discounted tax levels, aggregate lines and reverse the sav
   }, 200);
 });
 
+test("POS sales change and remove tax rules and preserve the selection at checkout", async () => {
+  const exempt = { ...compoundTax, id: "exempt", tax_name: "No tax",
+    tax_1_rate: 0, tax_2_rate: 0, tax_3_rate: 0 };
+  const profile = await newProfile("Sale tax selection", {
+    working_day_enabled: false, cashier_shift_enabled: false,
+    tax_rules: [compoundTax, exempt], default_tax_rule_id: compoundTax.id,
+  });
+  const token = await start(profile);
+  await write(token, "/sales", { lines: [coffee()], tax_rule_id: "missing" }, 400);
+  const draft = await write(token, "/sales", { lines: [coffee()], tax_rule_id: exempt.id });
+  assert.deepEqual(draft.tax_rule, exempt);
+  assert.equal(draft.tax_minor, 0);
+  assert.equal(draft.total_minor, 251);
+  const taxed = await write(token, `/sales/${draft.id}`, {
+    revision: draft.revision, lines: [coffee()], tax_rule_id: compoundTax.id,
+  }, 200, randomUUID(), "PATCH");
+  assert.deepEqual(taxed.tax_rule, compoundTax);
+  assert.ok(taxed.tax_minor > 0);
+  const removed = await write(token, `/sales/${draft.id}`, {
+    revision: taxed.revision, lines: [coffee()], tax_rule_id: exempt.id,
+  }, 200, randomUUID(), "PATCH");
+  const edited = await write(token, `/sales/${draft.id}`, {
+    revision: removed.revision, lines: [coffee(2)],
+  }, 200, randomUUID(), "PATCH");
+  assert.deepEqual(edited.tax_rule, exempt);
+  assert.equal(edited.tax_minor, 0);
+  assert.equal(edited.total_minor, 502);
+  const paid = await write(token, `/sales/${draft.id}/checkout`, {
+    revision: edited.revision, expected_total_minor: 502, payments: [cashPayment(502)],
+  }, 200);
+  assert.deepEqual(paid.tax_rule, exempt);
+  assert.equal(paid.total_minor, 502);
+  assert.equal(paid.business_id, "cafe");
+  assert.equal(paid.additional_table_bill, false);
+  assert.equal(paid.lines[0].sale_id, paid.id);
+  assert.equal(paid.payments[0].sale_id, paid.id);
+});
+
 test("line edits reprice the base with modifiers and settle complimentary items", async () => {
   const profile = await newProfile("Edited items", {
     working_day_enabled: false, cashier_shift_enabled: false,
@@ -1327,6 +1529,12 @@ test("POS profiles save multiple three-level tax rules and reject rates outside 
   const patch = (fields, expected = 200) => adminWrite(profilePath, "PATCH", {
     config: profileConfig(fields),
   }, expected);
+  const reorderedRules = [noTax, cambodia, vatOnly];
+  const reordered = await patch({ tax_rules: reorderedRules });
+  assert.deepEqual(reordered.config.tax_rules, reorderedRules);
+  assert.deepEqual((await context()).tax_rules, reorderedRules);
+  assert.equal((await context()).default_tax_rule_id, vatOnly.id);
+  await patch({ tax_rules: rules });
   for (const rate of ["tax_1_rate", "tax_2_rate", "tax_3_rate"]) {
     const denied = await patch({ tax_rules: [{ ...cambodia, [rate]: 100.01 }] }, 400);
     assert.match(denied.error, /must be between 0 and 100/);
@@ -3086,10 +3294,13 @@ test("moves items between submitted table bills and closes an empty bill on save
         { id: newId, items: [[0, 3000], [1, 2000], [2, 1000]], total_minor: source.total_minor + other.total_minor },
       ],
     },
-  }, 200);
-  assert.deepEqual(merged.bill_ids, [newId]);
-  assert.equal((await read(token, path(sourceId))).status, "cancelled");
-  assert.deepEqual((await read(token, path(newId))).lines.map(line => line.quantity), [3, 2, 1]);
+  }, 409);
+  assert.equal(merged.code, "SPLIT_ORIGINAL_EMPTY");
+  const unchanged = await read(token, path(sourceId));
+  assert.equal(unchanged.status, "submitted");
+  assert.equal(unchanged.revision, current.revision);
+  assert.deepEqual(unchanged.lines, current.lines);
+  assert.deepEqual((await read(token, path(newId))).lines, added.lines);
 });
 
 test("store split events preserve sequence on failure and sync a repeat split after the root is paid", async () => {
@@ -3150,10 +3361,27 @@ test("store split events preserve sequence on failure and sync a repeat split af
   assert.equal((await read(token, `/sales/${later}`)).split_root_id, id);
 });
 
+test("tax rule permission defaults to owner-only for existing users", async () => {
+  const profile = await newProfile("Tax permission defaults", {
+    table_mode: "disabled", cashier_shift_enabled: false, working_day_enabled: false,
+  });
+  const owner = await start(profile);
+  assert.equal((await read(owner, "/context")).operator.permissions.allow_change_tax_rule, true);
+  for (const role of ["manager", "editor"]) {
+    const user = `tax-permission-${role}`;
+    await account(user, "cafe", role);
+    await prepare("INSERT INTO pos_profile_grants(business_id,profile_id,user_id) VALUES ('cafe',?,?)", profile.id, user).run();
+    const session = await start(profile, await login(user));
+    assert.equal((await read(session, "/context")).operator.permissions.allow_change_tax_rule, false);
+    const users = await status(await request("/api/admin/users", admin), 200);
+    assert.equal(users.users.find(row => row.id === user).permissions.allow_change_tax_rule, false);
+  }
+});
+
 test("owners manage additional users and POS permissions take effect on existing sessions", async () => {
   const keys = [
     "allow_start_working_day","allow_close_working_day","allow_start_cashier_shift","allow_close_cashier_shift",
-    "allow_change_product_price","allow_free_item","allow_discount_on_item","allow_discount_on_bill",
+    "allow_change_product_price","allow_change_tax_rule","allow_free_item","allow_discount_on_item","allow_discount_on_bill",
     "allow_process_payment","allow_cancel_print_bill","allow_void_bill","allow_edit_closed_bill","allow_accept_payment",
   ];
   const permissions = Object.fromEntries(keys.map(key => [key,false]));
@@ -3188,16 +3416,19 @@ test("owners manage additional users and POS permissions take effect on existing
     name:user.name,role:"editor",username:user.username,profile_ids:[profile.id],permissions:{...permissions,...changes},
   });
   assert.deepEqual((await read(session,"/context")).operator.permissions,permissions);
-  await update({allow_void_bill:true,allow_edit_closed_bill:true,allow_accept_payment:true});
+  await update({allow_void_bill:true,allow_edit_closed_bill:true,allow_accept_payment:true,allow_change_tax_rule:true});
   const corrected=(await manage()).users.find(row=>row.id===created.id).permissions;
   assert.equal(corrected.allow_void_bill,true);
   assert.equal(corrected.allow_edit_closed_bill,true);
   assert.equal(corrected.allow_accept_payment,true);
+  assert.equal(corrected.allow_change_tax_rule,true);
+  assert.equal((await read(session,"/context")).operator.permissions.allow_change_tax_rule,true);
   const stored=JSON.parse(await prepare("SELECT permissions FROM users WHERE id=?",created.id).first("permissions"));
   assert.equal(stored.allow_void_bill,true);
   assert.equal(stored.allow_edit_closed_bill,true);
   assert.equal(stored.allow_accept_payment,true);
-  const {allow_void_bill,allow_edit_closed_bill,allow_accept_payment,...legacyPermissions}=permissions;
+  assert.equal(stored.allow_change_tax_rule,true);
+  const {allow_void_bill,allow_edit_closed_bill,allow_accept_payment,allow_change_tax_rule,...legacyPermissions}=permissions;
   await manage("/"+created.id,"PATCH",{
     name:user.name,role:"editor",username:user.username,profile_ids:[profile.id],permissions:legacyPermissions,
   });
@@ -3205,8 +3436,14 @@ test("owners manage additional users and POS permissions take effect on existing
   assert.equal(preserved.allow_void_bill,true);
   assert.equal(preserved.allow_edit_closed_bill,true);
   assert.equal(preserved.allow_accept_payment,true);
+  assert.equal(preserved.allow_change_tax_rule,true);
+  assert.equal((await read(session,"/context")).operator.permissions.allow_change_tax_rule,true);
   await manage("/"+created.id,"PATCH",{...user,permissions:{...permissions,allow_void_bill:"yes"}},400);
+  for (const value of ["true", 1, null]) {
+    await manage("/"+created.id,"PATCH",{...user,permissions:{...permissions,allow_change_tax_rule:value}},400);
+  }
   await update({});
+  assert.equal((await read(session,"/context")).operator.permissions.allow_change_tax_rule,false);
 
   for(const line of [
     coffee(1,{base_price_override_minor:150}),
@@ -3261,6 +3498,9 @@ test("explicit working day and shift grants allow staff to operate without manag
   };
   const created=await status(await request("/api/admin/users",admin,"POST",fields),201);
   const token=await start(profile,await login("shift-staff"));
+  assert.equal((await read(token,"/context")).operator.permissions.allow_change_tax_rule,false);
+  const stored=JSON.parse(await prepare("SELECT permissions FROM users WHERE id=?",created.id).first("permissions"));
+  assert.equal(stored.allow_change_tax_rule,false);
   await write(token,"/working-days",{},403);
   await status(await request("/api/admin/users/"+created.id,admin,"PATCH",{
     ...fields, passwordProof:undefined,

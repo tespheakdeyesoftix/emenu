@@ -122,7 +122,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
     _setAmount(
       paid == null
           ? null
-          : _convert((_payable - paid).abs(), _currency),
+          : _convert(paid >= _payable ? 0 : _payable - paid, _currency),
     );
   }
 
@@ -198,7 +198,10 @@ class _PaymentDialogState extends State<PaymentDialog> {
     final minor =
         presetAmount ??
         (_amountSource == _AmountSource.balance && previous != null
-            ? _convert((_payable - previous).abs(), method.currency)
+            ? _convert(
+                previous >= _payable ? 0 : _payable - previous,
+                method.currency,
+              )
             : _enteredAmount(method.currency));
     if (minor == null || minor < 1 || minor > maxPosAmount) {
       setState(() => _error = 'payment_amount_invalid');
@@ -313,7 +316,11 @@ class _PaymentDialogState extends State<PaymentDialog> {
     final paid = _netPayment(_entries);
     final canAddPreset =
         paid != null && paid < _payable && _entries.length < 60;
-    final label = ((paid ?? 0) > _payable ? 'change' : 'amount').tr;
+    final label =
+        (_amountSource == _AmountSource.typed && (paid ?? 0) > _payable
+                ? 'change'
+                : 'amount')
+            .tr;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 10,
@@ -496,8 +503,11 @@ class _PaymentDialogState extends State<PaymentDialog> {
       Card(
         margin: EdgeInsets.zero,
         child: ListTile(
-          dense: true,
-          contentPadding: const EdgeInsets.only(left: 12, right: 4),
+          minTileHeight: 80,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          titleTextStyle: Theme.of(context).textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
           title: Text(
             [
               widget.types.firstWhere(
@@ -516,6 +526,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
           },
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
+            spacing: 12,
             children: [
               Text(
                 displayAmount(
@@ -523,12 +534,21 @@ class _PaymentDialogState extends State<PaymentDialog> {
                       (entry['amount_minor'] as int),
                   entry['currency'] as String,
                 ),
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
               ),
               IconButton(
                 tooltip: 'payment_remove'.tr,
                 color: Theme.of(context).colorScheme.error,
+                style: IconButton.styleFrom(
+                  minimumSize: const Size(52, 52),
+                  backgroundColor: Theme.of(context).colorScheme.error.withValues(
+                    alpha: .08,
+                  ),
+                ),
                 onPressed: () => _removePayment(index),
-                icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                icon: const Icon(Icons.delete_outline_rounded, size: 28),
               ),
             ],
           ),
@@ -547,6 +567,8 @@ class _PaymentDialogState extends State<PaymentDialog> {
 
   Widget _invoiceTotal(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final ink = colors.onPrimary;
     final other = _convert(_payable, _secondary);
     final changeDue = (_netPayment(_entries) ?? 0) - _payable;
     final canTipFromChange =
@@ -554,52 +576,114 @@ class _PaymentDialogState extends State<PaymentDialog> {
         changeDue > 0 &&
         _payable < maxPosAmount &&
         _cashChange() != null;
-    return _panel(
-      theme.colorScheme.primaryContainer,
-      children: [
-        if (_canTip) ...[
-          Text(
-            '${'payment_bill_total'.tr} · ${displayAmount(widget.total, widget.currency)}',
-          ),
-          Text('${'payment_tip'.tr} · ${displayAmount(_tip, widget.currency)}'),
-        ],
-        Text(
-          (_canTip ? 'payment_total_to_collect' : 'total').tr,
-          style: theme.textTheme.titleSmall,
-        ),
-        Wrap(
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 12,
-          children: [
-            Text(
-              displayAmount(_payable, widget.currency),
-              style: theme.textTheme.headlineSmall,
-            ),
-            if (other != null)
-              Text(
-                displayAmount(other, _secondary),
-                style: theme.textTheme.titleMedium,
-              ),
-          ],
-        ),
-        if (_canTip)
-          Wrap(
-            spacing: 8,
+    return DefaultTextStyle.merge(
+      style: TextStyle(color: ink),
+      child: _panel(
+        colors.primary,
+        children: [
+          Row(
+            spacing: 10,
             children: [
-              TextButton(
-                onPressed: () => _editTip(),
+              Icon(Icons.receipt_long_outlined, color: ink, size: 22),
+              Expanded(
                 child: Text(
-                  (_tip == 0 ? 'payment_add_tip' : 'payment_edit_tip').tr,
+                  (_canTip ? 'payment_total_to_collect' : 'total').tr,
+                  style: theme.textTheme.titleMedium?.copyWith(color: ink),
                 ),
               ),
-              if (canTipFromChange)
-                TextButton(
-                  onPressed: () => _editTip(cashChange: changeDue),
-                  child: Text('payment_tip_from_change'.tr),
-                ),
             ],
           ),
-      ],
+          SizedBox(
+            width: double.infinity,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.center,
+              child: Text(
+                [
+                  _payable.toMinorCurrency(widget.currency),
+                  if (other != null) other.toMinorCurrency(_secondary),
+                ].join(' | '),
+                style: theme.textTheme.headlineLarge?.copyWith(
+                  color: ink,
+                  fontSize: 34,
+                  height: 1.25,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ),
+          if (_canTip) ...[
+            Divider(height: 1, color: ink.withValues(alpha: .22)),
+            Row(
+              spacing: 16,
+              children: [
+                for (final detail in [
+                  ('payment_bill_total', widget.total),
+                  ('payment_tip', _tip),
+                ])
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          detail.$1.tr,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: ink.withValues(alpha: .75),
+                          ),
+                        ),
+                        Text(
+                          displayAmount(detail.$2, widget.currency),
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            color: ink,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: ink,
+                    backgroundColor: ink.withValues(alpha: .12),
+                  ),
+                  onPressed: () => _editTip(),
+                  icon: Icon(
+                    _tip == 0 ? Icons.add_rounded : Icons.edit_outlined,
+                    size: 18,
+                  ),
+                  label: Text(
+                    (_tip == 0 ? 'payment_add_tip' : 'payment_edit_tip').tr,
+                  ),
+                ),
+                if (_tip > 0)
+                  TextButton.icon(
+                    style: TextButton.styleFrom(foregroundColor: ink),
+                    onPressed: () {
+                      setState(() {
+                        _tip = 0;
+                        _fillBalance(_netPayment(_entries));
+                        _error = null;
+                      });
+                    },
+                    icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                    label: Text('payment_remove_tip'.tr),
+                  ),
+                if (canTipFromChange)
+                  TextButton(
+                    style: TextButton.styleFrom(foregroundColor: ink),
+                    onPressed: () => _editTip(cashChange: changeDue),
+                    child: Text('payment_tip_from_change'.tr),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -609,56 +693,101 @@ class _PaymentDialogState extends State<PaymentDialog> {
     final due = paid == null ? null : _payable - paid;
     final other = due == null ? null : _convert(due.abs(), _secondary);
     final settled = due == 0;
-    Widget row(String label, String value) => Row(
-      spacing: 8,
+    final change = due != null && due < 0;
+    final accent = settled
+        ? AppColors.success
+        : change
+        ? const Color(0xff1d4ed8)
+        : AppColors.warning;
+    return _panel(
+      Color.alphaBlend(
+        accent.withValues(alpha: .08),
+        theme.colorScheme.surface,
+      ),
+      borderColor: accent.withValues(alpha: .3),
       children: [
-        Expanded(child: Text(label)),
-        Flexible(
-          child: Text(
-            value,
-            textAlign: TextAlign.end,
-            style: const TextStyle(fontWeight: FontWeight.w700),
-          ),
+        Row(
+          spacing: 12,
+          children: [
+            Expanded(
+              child: Text(
+                'payment_total_paid'.tr,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            Flexible(
+              child: Text(
+                paid == null ? '—' : displayAmount(paid, widget.currency),
+                textAlign: TextAlign.end,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
+        Divider(height: 1, color: accent.withValues(alpha: .2)),
+        Row(
+          spacing: 10,
+          children: [
+            Icon(
+              settled
+                  ? Icons.check_circle_rounded
+                  : change
+                  ? Icons.currency_exchange_rounded
+                  : Icons.account_balance_wallet_outlined,
+              color: accent,
+              size: 22,
+            ),
+            Expanded(
+              child: Text(
+                (change ? 'payment_change_due' : 'payment_amount_due').tr,
+                style: theme.textTheme.titleSmall?.copyWith(color: accent),
+              ),
+            ),
+            Flexible(
+              flex: 2,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: AlignmentDirectional.centerEnd,
+                child: Text(
+                  [
+                    due == null
+                        ? '—'
+                        : due.abs().toMinorCurrency(widget.currency),
+                    if (other != null) other.toMinorCurrency(_secondary),
+                  ].join(' | '),
+                  style: theme.textTheme.headlineMedium?.copyWith(
+                    color: accent,
+                    fontSize: 28,
+                    height: 1.2,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ],
     );
-    return DefaultTextStyle.merge(
-      style: TextStyle(
-        color: settled ? Colors.white : theme.colorScheme.onSurface,
-      ),
-      child: _panel(
-        settled ? AppColors.success : theme.colorScheme.surfaceContainerHigh,
-        children: [
-          row(
-            'payment_total_paid'.tr,
-            paid == null ? '—' : displayAmount(paid, widget.currency),
-          ),
-          row(
-            (due != null && due < 0
-                    ? 'payment_change_due'
-                    : 'payment_amount_due')
-                .tr,
-            due == null ? '—' : displayAmount(due.abs(), widget.currency),
-          ),
-          if (other != null)
-            Align(
-              alignment: AlignmentDirectional.centerEnd,
-              child: Text(displayAmount(other, _secondary)),
-            ),
-        ],
-      ),
-    );
   }
 
-  Widget _panel(Color color, {required List<Widget> children}) => Container(
+  Widget _panel(
+    Color color, {
+    Color? borderColor,
+    required List<Widget> children,
+  }) => Container(
     decoration: BoxDecoration(
       color: color,
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(18),
+      border: borderColor == null ? null : Border.all(color: borderColor),
     ),
     padding: const EdgeInsets.all(14),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: 4,
+      spacing: 8,
       children: children,
     ),
   );
@@ -689,11 +818,11 @@ class _PaymentDialogState extends State<PaymentDialog> {
     final colors = theme.colorScheme;
     return Dialog(
       insetPadding: const EdgeInsets.all(14),
-      constraints: const BoxConstraints(maxWidth: 1560, maxHeight: 900),
+      constraints: const BoxConstraints(maxWidth: 1560, maxHeight: 720),
       clipBehavior: Clip.antiAlias,
       child: SizedBox(
         width: 1560,
-        height: 900,
+        height: 720,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -733,12 +862,16 @@ class _PaymentDialogState extends State<PaymentDialog> {
                     final invoice = _invoiceTotal(context);
                     final payments = _paymentRows(context);
                     final balance = _balance(context);
-                    final notice = _error == null ? null : RegisterNotice(_error);
-                    final actions = _actions();
-                    final minSplitHeight = _canTip ? 500 : 420;
-                    if (bounds.maxWidth < 720 ||
-                        bounds.maxHeight < minSplitHeight) {
+                    final notice = _error == null
+                        ? null
+                        : RegisterNotice(_error);
+                    final actions = Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: _actions(),
+                    );
+                    if (bounds.maxWidth < 720 || bounds.maxHeight < 420) {
                       return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         spacing: 8,
                         children: [
                           Expanded(
@@ -746,9 +879,9 @@ class _PaymentDialogState extends State<PaymentDialog> {
                               invoice,
                               ...inputs,
                               ...payments,
-                              balance,
                             ]),
                           ),
+                          balance,
                           ?notice,
                           actions,
                         ],
@@ -768,11 +901,10 @@ class _PaymentDialogState extends State<PaymentDialog> {
                           Expanded(child: _scroll([inputs.last])),
                         Expanded(
                           child: Column(
-                            spacing: 8,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
+                            spacing: 8,
                             children: [
-                              invoice,
-                              Expanded(child: _scroll(payments)),
+                              Expanded(child: _scroll([invoice, ...payments])),
                               balance,
                               ?notice,
                               actions,

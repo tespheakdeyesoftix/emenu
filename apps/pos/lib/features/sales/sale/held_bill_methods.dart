@@ -35,8 +35,10 @@ extension HeldBillMethods on SaleService {
     HeldBill source, {
     List<List<int>>? quantities,
     List<HeldBill> tableBills = const [],
+    bool requestBill = false,
   }) async {
     if (!canOpenBillSplit || !supportsBillSplit || activeHeldBill != source) return false;
+    if (requestBill && (!canRequestSplitBills || quantities == null)) return false;
     if (hasUnsavedBillChanges || !CartLine.billItemsSubmitted(jsonObjectFromString(source.payload))) {
       message.value = 'SPLIT_SUBMIT_REQUIRED';
       return false;
@@ -49,6 +51,7 @@ extension HeldBillMethods on SaleService {
         'bill_id': source.id,
         'bill_revision': source.revision,
         'expected_context': operatingContext,
+        if (requestBill) 'request_bill': true,
         if (quantities == null)
           'restore_split': true
         else if (tableBills.isEmpty)
@@ -70,7 +73,7 @@ extension HeldBillMethods on SaleService {
         heldBills.assignAll(await database.watchHeldBills(profileId: source.profileId).first);
       }
       message.value = completed
-          ? (quantities == null ? 'BILLS_MERGED' : tableBills.isEmpty ? 'BILL_SPLIT' : 'TABLE_BILLS_UPDATED')
+          ? (requestBill ? 'BILL_REQUESTED' : quantities == null ? 'BILLS_MERGED' : tableBills.isEmpty ? 'BILL_SPLIT' : 'TABLE_BILLS_UPDATED')
           : 'BILL_CHANGED';
     });
     return completed;
@@ -100,11 +103,18 @@ extension HeldBillMethods on SaleService {
     if (bill == null || bill.revision != active.revision) return true;
 
     final saved = jsonObjectFromString(bill.payload);
+    final savedConfig = jsonObject(
+      jsonObject(jsonObject(saved['quote_context'])['profile'])['config'],
+    );
+    final savedTaxRule = defaultTaxRule(billRequested
+        ? savedConfig
+        : withCurrentTaxSettings(savedConfig, config));
     String requests(Iterable<CartLine> lines) =>
         jsonEncode(lines.map((line) => line.request).toList());
     return effectiveCustomerId != (saved['customer_id'] ?? defaultCustomerId) ||
         guestCover.value != saved['guest_cover'] ||
         saleNote.value != saved['note'] ||
+        selectedTaxRuleId != savedTaxRule?['id'] ||
         billDiscount != readBillDiscount(saved['bill_discount']) ||
         selectedPostingDate.value != saved['posting_date'] ||
         requests(cart) != requests(CartLine.billLines(saved)) ||
@@ -154,6 +164,11 @@ extension HeldBillMethods on SaleService {
     }
     return _saveOpenOrder('bill_requested', returnToTables: tableMode == 'required', submit: true);
   }
+
+  bool get canRequestSplitBills =>
+      canOpenBillSplit &&
+      (context['capabilities'] as Map?)?['bill_request_lock'] == true &&
+      (!paired.value || context['store_split_bill_request'] == true);
 
   String? get _cancelPrintBillBlocker {
     if (commandPending.value) return 'STORE_COMMAND_PENDING';
@@ -346,6 +361,8 @@ extension HeldBillMethods on SaleService {
     }
     final saved = jsonObject(jsonDecode(bill.payload));
     _quoteContext.value = jsonObject(saved['quote_context']);
+    final taxRule = _baseQuoteConfig['sale_tax_rule'];
+    _selectedTaxRule.value = taxRule is Map ? jsonObject(taxRule) : null;
     _selectedPriceListRule.value = saved['price_list_rule_id'] as String?;
     tableId.value = bill.tableId;
     _additionalTableBill.value = saved['additional_table_bill'] == true;

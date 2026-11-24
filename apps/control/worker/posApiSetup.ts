@@ -32,6 +32,7 @@ import { posPlanEnabled } from "./subscriptionPlans";
 import { activeCatalogNodes } from "./posApiCatalog";
 import { readTaxRules } from "./posApiTaxRules";
 import { readReceiptSettings } from "./posApiReceiptTemplates";
+import { adminReceiptDesigns } from "./posReceiptDesigns";
 import { readBusinessSales, readSellingOverview } from "./posApiSales";
 import { readShiftAudit } from "./posApiShiftReports";
 import { manageCustomerDirectory, readCustomerPhoto } from "./posApiCustomers";
@@ -466,6 +467,9 @@ async function profileSetup(
     ]);
     if (!result.meta.changes) conflict("A payment type, default customer or price list changed. Refresh and retry.");
   } else {
+    // Receipt assets are edited independently. Preserve the latest value inside the write.
+    const withAssets = `CASE WHEN json_type(config_json,'$.assets')='object'
+      THEN json_set(?3,'$.assets',json_extract(config_json,'$.assets')) ELSE ?3 END`;
     const canDeactivate = `${idleProfile} AND NOT EXISTS (
       SELECT 1 FROM pos_store_authorities a
       WHERE a.business_id=pos_profiles.business_id AND a.branch_id=pos_profiles.branch_id
@@ -481,9 +485,9 @@ async function profileSetup(
         db,
         `UPDATE pos_profiles SET
       name=?1,is_active=?2,
-      config_json=CASE WHEN ?3 IS NOT NULL AND ${idleProfile} THEN ?3 ELSE config_json END,
+      config_json=CASE WHEN ?3 IS NOT NULL AND ${idleProfile} THEN ${withAssets} ELSE config_json END,
       pending_config_json=CASE WHEN ?3 IS NULL THEN pending_config_json
-        WHEN ${idleProfile} THEN NULL ELSE ?3 END,
+        WHEN ${idleProfile} THEN NULL ELSE ${withAssets} END,
       version=version+CASE WHEN (?3 IS NOT NULL AND ${idleProfile}) OR is_active<>?2 THEN 1 ELSE 0 END
       WHERE business_id=?4 AND id=?5 AND (?2=1 OR (${canDeactivate}))
         AND NOT (${incompatiblePaymentConfig("?3", "?4")})
@@ -661,13 +665,16 @@ export async function handlePosSetup(
   request: Request,
   url: URL,
   db: D1Database,
-  auth: { businessId: string; role: string; sessionType: string },
+  auth: { userId: string; businessId: string; role: string; sessionType: string },
   path: string,
   businessDate: () => string,
+  mediaUrl: (objectKey: string, id: string) => string,
 ) {
   try {
     requireManager(auth.role);
-    if (auth.sessionType !== "customer") {
+    const designs = path.match(/^\/profiles\/([a-zA-Z0-9_-]{1,80})\/receipt-designs$/);
+    const support = auth.sessionType === "support";
+    if (auth.sessionType !== "customer" && !(support && (designs || (path === "/profiles" && request.method === "GET")))) {
       return respond(
         { error: "Use a business staff session", code: "FORBIDDEN" },
         403,
@@ -676,6 +683,7 @@ export async function handlePosSetup(
     const enabled = await sql(db, `SELECT ${posPlanEnabled("?")} AS enabled`, auth.businessId)
       .first<number>("enabled");
     requirePosPlan(enabled ?? 0);
+    if (designs) return await adminReceiptDesigns(request, db, auth, designs[1], mediaUrl);
     if (request.method === "GET") {
       if (path === "/overview") return await readSellingOverview(db, auth.businessId, businessDate());
       if (path === "/sales") return await readBusinessSales(db, url, auth.businessId);

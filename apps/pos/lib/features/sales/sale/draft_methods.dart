@@ -25,6 +25,8 @@ extension SaleDraftMethods on SaleService {
     _selectedPriceListRule.value = saved['price_list_rule_id'] as String?;
     final quote = saved['quote_context'];
     _quoteContext.value = quote == null ? null : jsonObject(quote);
+    final taxRule = saved['tax_rule'] ?? _baseQuoteConfig['sale_tax_rule'];
+    _selectedTaxRule.value = taxRule is Map ? jsonObject(taxRule) : null;
     tableId.value = saved['table_id'] as String?;
     _additionalTableBill.value = saved['additional_table_bill'] == true;
     guestCover.value = saved['guest_cover'] as int?;
@@ -100,6 +102,7 @@ extension SaleDraftMethods on SaleService {
         ? jsonEncode({
             'bill_revision': bill?.revision,
             'price_list_rule_id': ?selectedPriceListRule,
+            'tax_rule': ?_selectedTaxRule.value,
             'quote_context': items.isEmpty && bill == null
                 ? null
                 : _quoteContext.value,

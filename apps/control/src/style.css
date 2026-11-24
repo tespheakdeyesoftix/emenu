@@ -130,6 +130,27 @@ button {
   height: min(30rem, max(8rem, calc(100dvh - 14rem)));
 }
 
+.dialog-scroll-container [data-position]:has(.admin-modal-body--window) {
+  padding: 0;
+}
+[data-slot="content"]:has(.admin-modal-body--window) {
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  margin: 0;
+  border-radius: 0;
+  display: flex;
+  flex-direction: column;
+}
+[data-slot="content"]:has(.admin-modal-body--window) > :first-child {
+  flex: 1;
+  min-height: 0;
+}
+.admin-modal-body--window {
+  --yaml-height: max(12rem, calc(100dvh - 20rem));
+  max-height: calc(100dvh - 10rem);
+}
+
 @media (max-width: 639px) {
   .dialog-scroll-container [data-position]:has(.admin-modal-body--fullscreen) {
     padding: 0;

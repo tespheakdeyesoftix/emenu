@@ -4093,6 +4093,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   const accessibleControlPages = controlPageIds.filter(
     (page) =>
       page === "users" ? auth.role === "owner" && auth.sessionType === "customer" :
+      page === "posProfiles" && auth.sessionType === "support" ? Boolean(auth.posEnabled) && !disabledControlPages.has(page) :
       page === "bookings" ? bookingAccess.visible :
         page === "telegramNotifications" ? telegramAccess :
         sellingControlPages.includes(page) ? canAccessSelling && !disabledControlPages.has(page) :
@@ -4141,6 +4142,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     return handlePosSetup(
       request, url, env.DB, auth, path.slice(posAdminPath.length),
       () => localDateKey(new Date(), auth.timezone || "UTC"),
+      (key, id) => mediaUrl(env, key, workerMediaUrl(env, id)),
     );
 
   const branchSettings = path.match(/^\/api\/admin\/branches\/([a-zA-Z0-9_-]+)\/settings$/);

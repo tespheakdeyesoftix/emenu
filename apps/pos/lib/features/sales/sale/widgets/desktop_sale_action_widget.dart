@@ -314,6 +314,15 @@ class _DockMoreMenu extends GetView<SaleController> {
                   : null,
             ),
           ),
+          Obx(
+            () => _MoreMenuItem(
+              label: 'sale_change_tax_rule',
+              icon: Icons.receipt_outlined,
+              onPressed: controller.service.canChangeTaxRule
+                  ? () => controller.changeTaxRule(context)
+                  : null,
+            ),
+          ),
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             child: Divider(height: 1),
