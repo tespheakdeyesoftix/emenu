@@ -1,0 +1,129 @@
+import 'package:drift/native.dart';
+import 'package:emenu_pos/core/pos_api.dart';
+import 'package:emenu_pos/core/register_database.dart';
+import 'package:emenu_pos/features/register/register_controller.dart';
+import 'package:emenu_pos/features/sales/sale/sale_service.dart';
+import 'package:emenu_pos/features/sales/table/table_plan_view.dart';
+import 'package:emenu_pos/features/sales/table/widgets/table_status_label.dart';
+import 'package:emenu_pos/ui/translations.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
+
+void main() {
+  testWidgets(
+    'group tabs count tables and statuses count bills in the active group',
+    (tester) async {
+      final database = RegisterDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      addTearDown(Get.reset);
+      final register = RegisterController(database);
+      final service = register.sales;
+      final tables = <Json>[
+        {
+          'id': 'U07',
+          'name': 'U07',
+          'group_id': 'main',
+          'group_name': 'Main Group',
+          'pending_sales': [
+            {'id': 'one', 'status': 'submitted'},
+            {'id': 'two', 'status': 'bill_requested'},
+            {'id': 'three', 'status': 'bill_requested'},
+          ],
+        },
+        {
+          'id': 'U08',
+          'name': 'U08',
+          'group_id': 'main',
+          'group_name': 'Main Group',
+        },
+        {
+          'id': 'P01',
+          'name': 'P01',
+          'group_id': 'pool',
+          'group_name': 'Pool',
+          'pending_sales': [
+            {'id': 'held', 'status': 'hold'},
+          ],
+        },
+      ];
+      await tester.pumpWidget(
+        GetMaterialApp(
+          locale: const Locale('en'),
+          translations: PosTranslations(),
+          home: Scaffold(
+            body: Obx(
+              () => GroupedTableCards(
+                tables: tables,
+                totals: service.tableSaleTotals(tables),
+                pendingBills: service.pendingTableBills(tables),
+                currency: 'USD',
+                configuredColors: const {},
+                tableStatus: service.tableStatus,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Map<String, int> counts() => {
+        for (final label in tester.widgetList<TableStatusLabel>(
+          find.byType(TableStatusLabel),
+        ))
+          label.status: label.count,
+      };
+      String groupCount(String name) {
+        final tab = find.ancestor(
+          of: find.text(name),
+          matching: find.byType(Tab),
+        );
+        final badge = tester.widget<Badge>(
+          find.descendant(of: tab, matching: find.byType(Badge)),
+        );
+        return (badge.label! as Text).data!;
+      }
+
+      expect(groupCount('Main Group'), '2');
+      expect(groupCount('Pool'), '1');
+      expect(counts(), {
+        'vacant': 1,
+        'occupied': 1,
+        'bill_requested': 2,
+        'hold': 0,
+        'booked': 0,
+      });
+      await tester.tap(find.text('Pool'));
+      await tester.pumpAndSettle();
+      expect(counts(), {
+        'vacant': 0,
+        'occupied': 0,
+        'bill_requested': 0,
+        'hold': 1,
+        'booked': 0,
+      });
+
+      // A local update supersedes the remote copy, without double counting it.
+      register.heldBills.add(
+        HeldBill(
+          id: 'held',
+          profileId: 'front',
+          tableId: 'P01',
+          payload: '{"status":"bill_requested"}',
+          revision: 2,
+          updatedAt: DateTime.utc(2026, 11, 26),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(counts(), {
+        'vacant': 0,
+        'occupied': 0,
+        'bill_requested': 1,
+        'hold': 0,
+        'booked': 0,
+      });
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+}

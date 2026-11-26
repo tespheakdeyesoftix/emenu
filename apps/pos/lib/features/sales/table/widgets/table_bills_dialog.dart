@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../../core/currency_format.dart';
 import '../../../../core/pos_api.dart';
-import '../../../../core/pricing.dart';
 import '../../../../ui/shared_widgets.dart';
 import '../../sale/sale_history_entry.dart' show displaySaleReference;
 import '../../sale/sale_service.dart' show TablePendingBill;
@@ -170,7 +170,10 @@ class _PendingBillCard extends StatelessWidget {
     };
     final statusColor = tableStatusColor(tableStatus, configuredColors);
     final statusInk = tableStatusForeground(statusColor);
-    final reference = displaySaleReference(bill.id, bill.data['document_number']);
+    final reference = displaySaleReference(
+      bill.id,
+      bill.data['document_number'],
+    );
     final customer = (bill.data['customer_name'] as String?)?.trim() ?? '';
     final total = bill.data['total_minor'] as int?;
     final cover = bill.data['guest_cover'] as int?;
@@ -249,8 +252,7 @@ class _PendingBillCard extends StatelessWidget {
                       FittedBox(
                         fit: BoxFit.scaleDown,
                         child: Text(
-                          displayAmount(
-                            total,
+                          total.toMinorCurrency(
                             bill.data['currency'] as String? ?? currency,
                           ),
                           style: theme.textTheme.titleMedium?.copyWith(

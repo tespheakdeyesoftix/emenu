@@ -9,7 +9,6 @@ import 'package:get/get.dart';
 import 'package:printing/printing.dart';
 
 import '../../../../core/pos_api.dart';
-import '../../../../core/pricing.dart';
 import '../../../../core/register_database.dart';
 import '../../../../global.dart';
 import '../../../../shared/forms/app_dropdown.dart';
@@ -51,8 +50,12 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
   String? _status;
 
   LocalSale get _sale => widget.sale;
-  String get _number => _receipt['document_number'] as String? ??
-      (_sale.settlement == null ? null : jsonObjectFromString(_sale.settlement!)['document_number'] as String?) ??
+  String get _number =>
+      _receipt['document_number'] as String? ??
+      (_sale.settlement == null
+          ? null
+          : jsonObjectFromString(_sale.settlement!)['document_number']
+                as String?) ??
       _receiptNumber(_sale.id);
 
   @override
@@ -185,42 +188,45 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
                                 for (final line in lines)
                                   _ReceiptRow(
                                     '${line['quantity']} × ${line['name_$language'] ?? line['product_id']}',
-                                    displayAmount(
-                                      line['total_minor'] as int,
-                                      _sale.currency,
-                                    ),
+                                    (line['total_minor'] as int)
+                                        .toMinorCurrency(_sale.currency),
                                   ),
                                 const Divider(color: Colors.black),
-                                if (_data['bill_discount_amount_minor'] case final int discount when discount != 0)
+                                if (_data['bill_discount_amount_minor']
+                                    case final int discount when discount != 0)
                                   _ReceiptRow(
                                     'cart_bill_discount'.tr,
-                                    displayAmount(-discount, _sale.currency),
+                                    (-discount).toMinorCurrency(_sale.currency),
                                   ),
                                 if (_template['show_tax'] == true)
                                   _ReceiptRow(
                                     'receipt_tax'.tr,
-                                    displayAmount(
-                                      (_data['bill_totals'] as Map?)?['tax_minor'] as int? ?? lines.fold(
-                                        0,
-                                        (sum, row) =>
-                                            sum + (row['tax_minor'] as int),
-                                      ),
-                                      _sale.currency,
-                                    ),
+                                    ((_data['bill_totals']
+                                                    as Map?)?['tax_minor']
+                                                as int? ??
+                                            lines.fold<int>(
+                                              0,
+                                              (sum, row) =>
+                                                  sum +
+                                                  (row['tax_minor'] as int),
+                                            ))
+                                        .toMinorCurrency(_sale.currency),
                                   ),
                                 if (tip != 0) ...[
                                   _ReceiptRow(
                                     'payment_bill_total'.tr,
-                                    displayAmount(_sale.total, _sale.currency),
+                                    _sale.total.toMinorCurrency(_sale.currency),
                                   ),
                                   _ReceiptRow(
                                     'payment_tip'.tr,
-                                    displayAmount(tip, _sale.currency),
+                                    tip.toMinorCurrency(_sale.currency),
                                   ),
                                 ],
                                 _ReceiptRow(
                                   'total'.tr,
-                                  displayAmount(_sale.total + tip, _sale.currency),
+                                  (_sale.total + tip).toMinorCurrency(
+                                    _sale.currency,
+                                  ),
                                   bold: true,
                                 ),
                                 for (final payment in jsonRows(
@@ -232,10 +238,10 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
                                         : names[payment['payment_type_id']]
                                                   as String? ??
                                               'payment_type'.tr,
-                                    displayAmount(
-                                      payment['amount_minor'] as int,
-                                      payment['currency'] as String,
-                                    ),
+                                    (payment['amount_minor'] as int)
+                                        .toMinorCurrency(
+                                          payment['currency'] as String,
+                                        ),
                                   ),
                                 if (widget.syncStatus != 'synced')
                                   Text(
@@ -315,15 +321,18 @@ class ReversalDialog extends StatelessWidget {
       'reverse_sale',
       details: [
         Text(
-          displayAmount(sale.total + tip, sale.currency),
+          (sale.total + tip).toMinorCurrency(sale.currency),
           style: Theme.of(context).textTheme.titleLarge,
         ),
         if (tip != 0)
-          _ReceiptRow('payment_tip'.tr, displayAmount(tip, sale.currency)),
+          _ReceiptRow('payment_tip'.tr, tip.toMinorCurrency(sale.currency)),
         Text((offlineOperations ? 'reversal_external' : 'reversal_wait').tr),
         for (final entry in _netTenders(sale).entries)
           if (entry.value > 0)
-            _ReceiptRow(entry.key.$1, displayAmount(entry.value, entry.key.$2)),
+            _ReceiptRow(
+              entry.key.$1,
+              entry.value.toMinorCurrency(entry.key.$2),
+            ),
       ],
     );
   }

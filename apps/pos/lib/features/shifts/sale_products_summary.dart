@@ -1,5 +1,6 @@
 import 'package:get/get.dart';
 
+import '../../core/currency_format.dart';
 import '../../core/pos_api.dart';
 import '../../core/pricing.dart';
 import '../../helpers/helper.dart' show catalogLabel;
@@ -54,14 +55,14 @@ List<TicketLine> saleProductsSummary(Json report, String baseCurrency) {
         lines.add(
           TicketLine(
             '${normalizedQuantity(item.units / 1000)} × ${item.name}',
-            displayAmount(item.amount, currency),
+            item.amount.toMinorCurrency(currency),
           ),
         );
       }
       lines.add(
         TicketLine(
           'report_category_total'.tr,
-          displayAmount(categoryAmount, currency),
+          categoryAmount.toMinorCurrency(currency),
           TicketStyle.total,
         ),
       );
@@ -70,8 +71,9 @@ List<TicketLine> saleProductsSummary(Json report, String baseCurrency) {
     int? sum(String key) => totals.any((row) => row[key] is! int)
         ? null
         : totals.fold<int>(0, (value, row) => value + (row[key] as int));
-    String money(int? value) =>
-        value == null ? 'shift_unavailable'.tr : displayAmount(value, currency);
+    String money(int? value) => value == null
+        ? 'shift_unavailable'.tr
+        : value.toMinorCurrency(currency);
     final subtotal = sum('subtotal_minor');
     final discount = sum('discount_minor');
     final tax = sum('tax_minor');

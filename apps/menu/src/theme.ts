@@ -36,6 +36,7 @@ export type MenuTheme = {
   cardStyle: "flat" | "bordered" | "shadow";
   cornerStyle: "square" | "soft" | "rounded";
   imageRatio: "square" | "landscape" | "portrait";
+  productImageFit: "contain" | "cover";
   productPlaceholderMediaId: string;
   productPlaceholderUrl: string;
   defaultProductView: "grid" | "list";
@@ -93,6 +94,7 @@ export const defaultMenuTheme = (primaryColor = "#e84231"): MenuTheme => ({
   cardStyle: "shadow",
   cornerStyle: "rounded",
   imageRatio: "landscape",
+  productImageFit: "contain",
   productPlaceholderMediaId: "",
   productPlaceholderUrl: "",
   defaultProductView: "grid",
@@ -242,6 +244,8 @@ export function menuThemeVariables(theme: MenuTheme) {
         : theme.cornerStyle === "soft"
           ? "0.75rem"
           : "999px",
+    "--menu-product-image-fit":
+      theme.productImageFit === "cover" ? "cover" : "contain",
     "--menu-image-ratio":
       theme.imageRatio === "square"
         ? "1 / 1"

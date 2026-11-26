@@ -426,15 +426,28 @@
                 :options="cornerOptions"
               />
               <ChoiceField
-                v-model="draft.imageRatio"
-                label="Product images"
-                :options="imageOptions"
-              />
-              <ChoiceField
                 v-model="draft.defaultProductView"
                 label="Default view"
                 :options="viewOptions"
               />
+              <ChoiceField
+                v-model="draft.imageRatio"
+                :label="$t('pages.appearance.cards.imageShape')"
+                :options="imageOptions"
+              />
+              <div>
+                <ChoiceField
+                  v-model="draft.productImageFit"
+                  :label="$t('pages.appearance.cards.imageFit')"
+                  :options="[
+                    ['contain', $t('pages.appearance.cards.imageFitContain')],
+                    ['cover', $t('pages.appearance.cards.imageFitCover')],
+                  ]"
+                />
+                <p class="mb-0 mt-2 text-xs leading-5 text-black/45">
+                  {{ $t('pages.appearance.cards.imageFitHelp') }}
+                </p>
+              </div>
               <ChoiceField
                 v-model="draft.headerStyle"
                 label="Header"
@@ -736,7 +749,11 @@
                       :src="product.imageUrl"
                       :fallback-src="productPlaceholderPreviewUrl"
                       alt=""
-                      class="absolute inset-0 size-full object-cover"
+                      class="absolute inset-0 size-full"
+                      :style="{
+                        objectFit: draft.productImageFit,
+                        background: draft.backgroundColor,
+                      }"
                     >
                       <template #fallback>
                         <span
@@ -1114,6 +1131,7 @@ const ChoiceField = defineComponent({
           {
             class: "input",
             value: props.modelValue,
+            "aria-label": props.label,
             onChange: (event: Event) =>
               emit(
                 "update:modelValue",

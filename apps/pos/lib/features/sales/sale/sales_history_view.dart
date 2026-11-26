@@ -5,8 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../../core/currency_format.dart';
 import '../../../core/pos_api.dart';
-import '../../../core/pricing.dart';
 import '../../../core/register_database.dart';
 import '../../../core/register_history_scope.dart';
 import '../../../core/register_operating.dart' show registerLocalDate;
@@ -454,7 +454,7 @@ class _TabTotal extends StatelessWidget {
           Text('${tab.label.tr} · $count', style: TextStyle(color: color)),
           Text(
             '${tab == SaleHistoryStatus.all ? "${'sales_net'.tr} " : ''}'
-            '${amounts.isEmpty ? displayAmount(0, currency) : amounts.map((code) => displayAmount(totals[code]!, code)).join(' · ')}',
+            '${amounts.isEmpty ? 0.toMinorCurrency(currency) : amounts.map((code) => (totals[code]!).toMinorCurrency(code)).join(' · ')}',
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ],
@@ -512,7 +512,7 @@ class _SalesCards extends StatelessWidget {
                         ),
                         Flexible(
                           child: _Cell(
-                            displayAmount(entry.amount, entry.currency),
+                            entry.amount.toMinorCurrency(entry.currency),
                             style: style.titleMedium,
                           ),
                         ),
@@ -649,7 +649,7 @@ class _SalesTable extends StatelessWidget {
                               ),
                               _Cell('${entry.quantity}'),
                               _Cell(
-                                displayAmount(entry.amount, entry.currency),
+                                entry.amount.toMinorCurrency(entry.currency),
                                 style: theme.textTheme.titleSmall,
                               ),
                             ]),

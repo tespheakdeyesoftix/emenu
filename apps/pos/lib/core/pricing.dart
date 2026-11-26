@@ -10,7 +10,9 @@ num normalizedQuantity(num value) {
 }
 
 bool validSaleQuantity(num value) =>
-    value.isFinite && value > 0 && value <= 999 &&
+    value.isFinite &&
+    value > 0 &&
+    value <= 999 &&
     normalizedQuantity(value) == value;
 
 Json legacyTaxSettings(Json config) =>
@@ -28,9 +30,13 @@ Json withCurrentTaxSettings(Json saved, Json current) => {
   ])
     key: current[key],
   if (saved['sale_tax_rule'] is Map)
-    'sale_tax_rule': jsonRows(current['tax_rules'])
-        .where((rule) => rule['id'] == (saved['sale_tax_rule'] as Map)['id'])
-        .firstOrNull ?? saved['sale_tax_rule'],
+    'sale_tax_rule':
+        jsonRows(current['tax_rules'])
+            .where(
+              (rule) => rule['id'] == (saved['sale_tax_rule'] as Map)['id'],
+            )
+            .firstOrNull ??
+        saved['sale_tax_rule'],
 };
 
 Json? defaultTaxRule(Json config) {
@@ -40,7 +46,9 @@ Json? defaultTaxRule(Json config) {
   if (selected is Map) return jsonObject(selected);
   final id = config['default_tax_rule_id'];
   if (id is! String || id.isEmpty) return null;
-  return jsonRows(config['tax_rules']).where((rule) => rule['id'] == id).firstOrNull;
+  return jsonRows(config['tax_rules'])
+      .where((rule) => rule['id'] == id)
+      .firstOrNull;
 }
 
 class BillTotals {
@@ -91,8 +99,13 @@ BillDiscount? readBillDiscount(Object? value) {
     final bps = value['percent_bps'];
     final note = value['note'];
     if ((amount == null && bps is int && bps > 0 && bps <= 10000 ||
-            bps == null && amount is int && amount > 0 && amount <= maxPosAmount) &&
-        note is String && note.trim().isNotEmpty && note.trim().length <= 500) {
+            bps == null &&
+                amount is int &&
+                amount > 0 &&
+                amount <= maxPosAmount) &&
+        note is String &&
+        note.trim().isNotEmpty &&
+        note.trim().length <= 500) {
       return (amount: amount as int?, bps: bps as int?, note: note.trim());
     }
   }
@@ -122,7 +135,10 @@ int billDiscountAmount(BillDiscount? discount, int subtotal) {
   BillTotals Function(int index, int discount) reprice, {
   int rounding = 0,
 }) {
-  final base = items.fold(0, (sum, line) => sum + line.subtotal - line.discount);
+  final base = items.fold(
+    0,
+    (sum, line) => sum + line.subtotal - line.discount,
+  );
   final applied = billDiscountAmount(discount, base);
   final divisor = BigInt.from(base);
   final discountUnits = BigInt.from(applied);
@@ -244,7 +260,10 @@ BillTotals lineTotals({
   var taxes = [0, 0, 0];
   int discountFor(int base) => discountBps == null
       ? discount
-      : _round(BigInt.from(base) * BigInt.from(discountBps), BigInt.from(10000));
+      : _round(
+          BigInt.from(base) * BigInt.from(discountBps),
+          BigInt.from(10000),
+        );
   final int amountOff;
   if (mode == 'inclusive') {
     final scale =
@@ -377,7 +396,7 @@ String displayAmount(int minor, String currency) =>
     minor.toMinorCurrency(currency);
 
 String displayDiscount(int minor, String currency, {int? rateBps}) {
-  final amount = displayAmount(minor, currency);
+  final amount = minor.toMinorCurrency(currency);
   if (rateBps == null) return amount;
   final rate = (rateBps / 100)
       .toStringAsFixed(2)
@@ -478,7 +497,8 @@ List<Json>? cashChangeEntries({
   var primaryChange = excess;
   var secondaryChange = 0;
   if (excess > primaryCash && cash[secondary]! > 0) {
-    int reduction(int change) => secondaryPaid -
+    int reduction(int change) =>
+        secondaryPaid -
         _secondaryPaymentValue(secondaryNet - change, primary, rate);
 
     // Convert the remaining tender together, matching checkout rounding.

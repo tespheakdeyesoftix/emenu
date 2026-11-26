@@ -18,6 +18,9 @@ import 'cart_line.dart';
 import 'catalog_navigation.dart';
 import 'customer/customer_directory.dart';
 import 'sale_screen_settings.dart';
+import '../../printing/receipt_data.dart';
+import '../../printing/receipt_printing.dart';
+import '../../printing/receipt_template.dart';
 
 part 'draft_methods.dart';
 part 'held_bill_methods.dart';
@@ -26,7 +29,51 @@ part 'bill_information_methods.dart';
 part '../table/table_methods.dart';
 
 class SaleService extends GetxService {
-  SaleService(this.register);
+  SaleService(this.register, {PrintReceipts? printReceipts})
+      { this.printReceipts = printReceipts ?? _printReceipts; }
+
+  late final PrintReceipts printReceipts;
+
+  Future<void> _recordPrinted(ReceiptData data, int copies) async {
+    // Held invoices have no LocalSale row; paid reprints keep the existing audit.
+    if (data.status == 'paid') {
+      await database.recordReceiptPrint(data.id,
+        (data.value['operator'] as Map?)?['id'] as String? ?? data.sale['settled_by'] as String,
+        copies);
+    }
+  }
+
+  Future<void> _printReceipts(List<ReceiptData> bills, Json config, ReceiptPrintEvent event) =>
+    ReceiptPrinting.instance.printBatch(bills, config, event, onPrinted: _recordPrinted);
+
+  Future<void> _printRequested(Json? result, Json printContext) async {
+    if (result == null || ReceiptTemplate.active(jsonObject((printContext['profile'] as Map?)?['config'])).isEmpty) return;
+    try {
+      final snapshots = jsonRows(result['requested_bills']);
+      if (snapshots.isEmpty) throw const FormatException('receipt_snapshot_unavailable');
+      await printReceipts([
+        for (final snapshot in snapshots)
+          ReceiptData.requested(HeldBill.fromJson(snapshot), printContext),
+      ], jsonObject((printContext['profile'] as Map?)?['config']), ReceiptPrintEvent.requestBill);
+    } catch (error) {
+      register.showError(error);
+    }
+  }
+
+  Future<void> printCompletedSale(LocalSale sale, {Json? printContext, bool automatic = false}) async {
+    final snapshot = printContext ?? context;
+    try {
+      final data = ReceiptData.completed(sale, snapshot);
+      final settings = jsonObject((snapshot['profile'] as Map?)?['config']);
+      if (automatic) {
+        await printReceipts([data], settings, ReceiptPrintEvent.closeSale);
+      } else {
+        await ReceiptPrinting.instance.printBatch([data], settings, ReceiptPrintEvent.closeSale, automatic: false, onPrinted: _recordPrinted);
+      }
+    } catch (error) {
+      register.showError(error);
+    }
+  }
 
   final SalesRegister register;
   final cart = <CartLine>[].obs;
@@ -859,8 +906,10 @@ class SaleService extends GetxService {
     List<Json> payments, {
     int tip = 0,
     bool closeSaleOnSuccess = false,
+    bool printReceipt = true,
   }) async {
     Json? completed;
+    final printContext = jsonObject(jsonDecode(jsonEncode(context)));
     await register.run(() async {
       requireUserAction(context, operator.value!.role, 'allow_process_payment');
       if (tip != 0 && !supportsSaleTips) {
@@ -885,6 +934,14 @@ class SaleService extends GetxService {
       }
       register.wakeSaleSync();
     });
+    if (completed != null && printReceipt) {
+      final snapshot = completed!['sale'];
+      if (snapshot is Map) {
+        await printCompletedSale(LocalSale.fromJson(jsonObject(snapshot)), printContext: printContext, automatic: true);
+      } else if (ReceiptTemplate.active(config).isNotEmpty) {
+        message.value = 'receipt_snapshot_unavailable';
+      }
+    }
     return completed;
   }
 

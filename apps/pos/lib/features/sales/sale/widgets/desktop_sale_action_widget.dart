@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import '../../../printing/receipt_printing.dart';
 
 import '../../sale_controller.dart';
 import '../sale_service.dart';
@@ -259,6 +260,19 @@ class _DockMoreMenu extends GetView<SaleController> {
           onPressed: () => menu.isOpen ? menu.close() : menu.open(),
         ),
         menuChildren: [
+          Obx(() => controller.service.billRequested ? _MoreMenuItem(
+            label: 'receipt_reprint_bill',
+            icon: Icons.print_outlined,
+            onPressed: controller.service.reprintRequestedBill,
+          ) : const SizedBox.shrink()),
+          _MoreMenuItem(
+            label: 'receipt_printer',
+            icon: Icons.print_outlined,
+            onPressed: () async {
+              try { await ReceiptPrinting.instance.configure(); }
+              catch (error) { controller.service.register.showError(error); }
+            },
+          ),
           _MoreMenuItem(
             label: 'sale_view_bill',
             icon: Icons.receipt_long_outlined,

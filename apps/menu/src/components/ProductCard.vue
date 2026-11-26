@@ -17,7 +17,7 @@
           ? hasDescription
             ? 'w-32 sm:w-44'
             : 'w-28 sm:w-32'
-          : 'w-full'
+          : 'menu-product-grid-media w-full'
       "
     >
       <button
@@ -32,26 +32,12 @@
         alt=""
         loading="lazy"
         decoding="async"
-        class="menu-product-image w-full bg-cream object-contain"
-        :class="
-          viewMode === 'list'
-            ? hasDescription
-              ? 'h-full min-h-[142px]'
-              : 'h-full min-h-[112px]'
-            : 'h-44 sm:h-52'
-        "
+        class="menu-product-image absolute inset-0 size-full bg-cream"
       >
         <template #fallback>
           <span
-            class="menu-product-image grid w-full place-items-center bg-cream text-ink/25"
+            class="absolute inset-0 grid size-full place-items-center bg-cream text-ink/25"
             aria-hidden="true"
-            :class="
-              viewMode === 'list'
-                ? hasDescription
-                  ? 'h-full min-h-[142px]'
-                  : 'h-full min-h-[112px]'
-                : 'h-44 sm:h-52'
-            "
           >
             <PackageOpen :size="viewMode === 'list' ? 26 : 34" />
           </span>

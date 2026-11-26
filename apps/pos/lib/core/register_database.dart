@@ -11,6 +11,7 @@ import 'register_history_scope.dart';
 
 part 'register_database.g.dart';
 part 'shift_sync_queue.dart';
+part 'order_sync_recovery.dart';
 
 class RegisterUiPreferences extends Table {
   IntColumn get id => integer().withDefault(const Constant(1))();
@@ -280,7 +281,15 @@ class RegisterDatabase extends _$RegisterDatabase {
       RegisterDatabase(NativeDatabase.createInBackground(file));
 
   @override
-  int get schemaVersion => 24;
+  int get schemaVersion => 25;
+
+  Future<void> _createOrderSyncReconciliations() => customStatement('''
+    CREATE TABLE IF NOT EXISTS order_sync_reconciliations (
+      command_id TEXT PRIMARY KEY, bill_id TEXT NOT NULL,
+      target_bill_id TEXT NOT NULL, profile_id TEXT NOT NULL,
+      reconciled_at TEXT NOT NULL, evidence TEXT NOT NULL
+    )
+  ''');
 
   Future<void> _createDocumentRanges() => customStatement('''
     CREATE TABLE IF NOT EXISTS document_ranges (
@@ -449,8 +458,10 @@ class RegisterDatabase extends _$RegisterDatabase {
       await _createSavedNotes();
       await _createProductFavorites();
       await _createDocumentRanges();
+      await _createOrderSyncReconciliations();
     },
     onUpgrade: (migrator, from, to) async {
+      if (from < 25) await _createOrderSyncReconciliations();
       if (from < 24) await _createDocumentRanges();
       if (from < 23) await _createProductFavorites();
       if (from < 21) await _createSavedNotes();

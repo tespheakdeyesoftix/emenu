@@ -28,7 +28,6 @@ extension SaleMethods on SaleController {
 
   Future<void> pay(BuildContext context, int total) async {
     if (!_validatePayment(total)) return;
-    final navigator = Navigator.of(context, rootNavigator: true);
     final generation = service.billGeneration;
     final operator = service.operator.value;
     final profileId = service.installation.value?.profileId;
@@ -52,16 +51,12 @@ extension SaleMethods on SaleController {
         !_validatePayment(total)) {
       return;
     }
-    final saved = await service.checkout(payment.entries, tip: payment.tip);
-    if (payment.printReceipt && saved != null) {
-      await _printCheckoutReceipt(navigator, saved, operator.id, profileId);
-    }
+    await service.checkout(payment.entries, tip: payment.tip, printReceipt: payment.printReceipt);
   }
 
   Future<void> quickPay(BuildContext context) async {
     final total = service.cartPreviewTotal;
     if (!_validatePayment(total)) return;
-    final navigator = Navigator.of(context, rootNavigator: true);
     final generation = service.billGeneration;
     final operatorId = service.operator.value?.id;
     final profileId = service.installation.value?.profileId;
@@ -71,10 +66,10 @@ extension SaleMethods on SaleController {
       final tender = _quickPayTender(total);
       final confirmation = tender == null
           ? 'payment_settle_confirm'.trParams({
-              'amount': displayAmount(total, service.currency),
+              'amount': total.toMinorCurrency(service.currency),
             })
           : 'quick_pay_confirm'.trParams({
-              'amount': displayAmount(tender.amount, tender.currency),
+              'amount': tender.amount.toMinorCurrency(tender.currency),
               'method': tender.name,
             });
       final printReceipt = await showDialog<bool>(
@@ -112,21 +107,15 @@ extension SaleMethods on SaleController {
         service.message.value = 'quick_pay_method_changed';
         return;
       }
-      final saved = await service.checkout(
-        [
-          if (tender != null)
-            {
-              'payment_type_id': tender.id,
-              'currency': tender.currency,
-              'amount_minor': tender.amount,
-              'entry_type': 'tender',
-            },
-        ],
-        closeSaleOnSuccess: true,
-      );
-      if (saved != null && printReceipt) {
-        await _printCheckoutReceipt(navigator, saved, operatorId, profileId);
-      }
+      await service.checkout([
+        if (tender != null)
+          {
+            'payment_type_id': tender.id,
+            'currency': tender.currency,
+            'amount_minor': tender.amount,
+            'entry_type': 'tender',
+          },
+      ], closeSaleOnSuccess: true, printReceipt: printReceipt);
     } on FormatException catch (error) {
       service.register.showError(error);
     }
@@ -144,9 +133,8 @@ extension SaleMethods on SaleController {
     if (id is! String || id.isEmpty || type == null || name is! String) {
       throw const FormatException('quick_pay_default_required');
     }
-    final currencies = paymentCurrencies(type).where(
-      (currency) => currency == 'USD' || currency == 'KHR',
-    );
+    final currencies = paymentCurrencies(type)
+        .where((currency) => currency == 'USD' || currency == 'KHR');
     final base = service.currency;
     final currency = currencies.contains(base) ? base : currencies.firstOrNull;
     if (currency == null) {
@@ -168,46 +156,6 @@ extension SaleMethods on SaleController {
     return (id: id, name: name, currency: currency, amount: amount);
   }
 
-  Future<void> _printCheckoutReceipt(
-    NavigatorState navigator,
-    Json saved,
-    String operatorId,
-    String profileId,
-  ) async {
-    try {
-      final saleId = saved['bill_id'] as String;
-      final cached = service.pending
-          .where((row) => row.$1.id == saleId)
-          .firstOrNull;
-      final sale = saved['sale'] is Map
-          ? LocalSale.fromJson(jsonObject(saved['sale']))
-          : cached?.$1 ?? await service.database.originalSale(profileId, saleId);
-      if (!navigator.mounted ||
-          isClosed ||
-          service.operator.value?.id != operatorId ||
-          service.installation.value?.profileId != profileId) {
-        return;
-      }
-      if (sale == null) {
-        service.message.value = 'payment_receipt_unavailable';
-        return;
-      }
-      await showDialog<void>(
-        context: navigator.context,
-        barrierDismissible: false,
-        builder: (_) => ReceiptDialog(
-          sale: sale,
-          syncStatus: cached?.$2.status ?? 'pending',
-          printOnOpen: true,
-          recordPrint: (copies) =>
-              service.recordReceiptPrint(sale, operatorId, copies),
-        ),
-      );
-    } catch (error) {
-      service.register.showError(error);
-    }
-  }
-
   bool _validatePayment(int total) {
     if (service.cart.isEmpty || service.busy.value) return false;
     final blocker = service.paymentBlocker;
@@ -226,7 +174,10 @@ extension SaleMethods on SaleController {
     return true;
   }
 
-  Future<void> submitOrder(BuildContext context, {bool startNew = false}) async {
+  Future<void> submitOrder(
+    BuildContext context, {
+    bool startNew = false,
+  }) async {
     final alreadyRequested = startNew && service.billRequested;
     final canSubmit = startNew ? service.canSubmitAndNew : service.canSubmit;
     if (_confirmingSubmit || (!alreadyRequested && !canSubmit)) return;
@@ -236,7 +187,9 @@ extension SaleMethods on SaleController {
       if (!alreadyRequested && !await app.onConfirm('cart_submit_confirm'.tr)) {
         return;
       }
-      if (!context.mounted || isClosed || generation != service.billGeneration) {
+      if (!context.mounted ||
+          isClosed ||
+          generation != service.billGeneration) {
         return;
       }
       final started = alreadyRequested
@@ -284,7 +237,10 @@ extension SaleMethods on SaleController {
           replaceLine(line, service.withOptions(line, next));
         }
       case CartAction.free:
-        if (!service.allowsAction('allow_free_item')) { service.message.value = 'PERMISSION_DENIED'; return; }
+        if (!service.allowsAction('allow_free_item')) {
+          service.message.value = 'PERMISSION_DENIED';
+          return;
+        }
         if (line.isFree) {
           replaceLine(line, service.restorePrice(line));
         } else {
@@ -293,7 +249,10 @@ extension SaleMethods on SaleController {
       case CartAction.note:
         await editItemNote(context, line);
       case CartAction.discount:
-        if (!service.allowsAction('allow_discount_on_item')) { service.message.value = 'PERMISSION_DENIED'; return; }
+        if (!service.allowsAction('allow_discount_on_item')) {
+          service.message.value = 'PERMISSION_DENIED';
+          return;
+        }
         if (line.hasDiscount) {
           replaceLine(line, line.withDiscount());
         } else {
@@ -420,13 +379,18 @@ extension SaleMethods on SaleController {
     final readOnly = <HeldBill>[];
     if (source.tableId != null) {
       for (final candidate in service.heldBills) {
-        if (candidate.id == source.id || candidate.profileId != source.profileId ||
-            candidate.tableId != source.tableId) continue;
+        if (candidate.id == source.id ||
+            candidate.profileId != source.profileId ||
+            candidate.tableId != source.tableId)
+          continue;
         final data = jsonObjectFromString(candidate.payload);
-        if (service.supportsTableBillSplit && editable.length < maxSplitBills - 1 &&
+        if (service.supportsTableBillSplit &&
+            editable.length < maxSplitBills - 1 &&
             candidate.workingDayId == source.workingDayId &&
-            data['status'] == 'submitted' && jsonRows(data['lines']).isNotEmpty &&
-            CartLine.billItemsSubmitted(data) && compatibleTableSplitBills(saved, data)) {
+            data['status'] == 'submitted' &&
+            jsonRows(data['lines']).isNotEmpty &&
+            CartLine.billItemsSubmitted(data) &&
+            compatibleTableSplitBills(saved, data)) {
           editable.add(candidate);
         } else {
           readOnly.add(candidate);
@@ -434,7 +398,9 @@ extension SaleMethods on SaleController {
       }
     }
     final tableBills = editable.isEmpty ? <HeldBill>[] : [source, ...editable];
-    if (groupId != null && tableBills.isEmpty && !service.supportsRepeatBillSplit) {
+    if (groupId != null &&
+        tableBills.isEmpty &&
+        !service.supportsRepeatBillSplit) {
       service.message.value = 'SERVER_UPGRADE_REQUIRED';
       return false;
     }
@@ -461,18 +427,18 @@ extension SaleMethods on SaleController {
         onRequestBill: service.canRequestSplitBills
             ? () => requestBill = true
             : null,
-        onReviewGroup: offerGroupReview && groupId != null ? () {
-          reviewGroup = true;
-          Navigator.pop(dialogContext);
-        } : null,
+        onReviewGroup: offerGroupReview && groupId != null
+            ? () {
+                reviewGroup = true;
+                Navigator.pop(dialogContext);
+              }
+            : null,
         guestCover: saved['guest_cover'] as int?,
         table: saved['table_label'] as String?,
         customer: saved['customer_name'] as String?,
       ),
     );
-    if (!context.mounted ||
-        isClosed ||
-        service.billGeneration != generation) {
+    if (!context.mounted || isClosed || service.billGeneration != generation) {
       return false;
     }
     if (reviewGroup && groupId != null) {
@@ -484,7 +450,10 @@ extension SaleMethods on SaleController {
       return service.printBill();
     }
     final savedSplit = await service.applyBillSplit(
-      source, quantities: quantities, tableBills: tableBills, requestBill: requestBill,
+      source,
+      quantities: quantities,
+      tableBills: tableBills,
+      requestBill: requestBill,
     );
     if (savedSplit && !isClosed) selectedLine.value = null;
     return savedSplit;
@@ -501,11 +470,15 @@ extension SaleMethods on SaleController {
       final manifest = root == null
           ? <Json>[]
           : jsonRows(jsonObjectFromString(root.payload)['split_manifest']);
-      final canRestore = manifest.length > 1 &&
+      final canRestore =
+          manifest.length > 1 &&
           manifest.length == bills.length &&
-          manifest.every((part) => bills.any(
-            (bill) => bill.id == part['id'] && bill.revision == part['revision'],
-          ));
+          manifest.every(
+            (part) => bills.any(
+              (bill) =>
+                  bill.id == part['id'] && bill.revision == part['revision'],
+            ),
+          );
       final choice = await showDialog<SplitGroupChoice>(
         context: context,
         fullscreenDialog: true,
@@ -536,7 +509,8 @@ extension SaleMethods on SaleController {
         }
         return;
       }
-      final target = service.splitGroup(rootId)
+      final target = service
+          .splitGroup(rootId)
           .where((bill) => bill.id == choice.billId)
           .firstOrNull;
       if (target == null) {
@@ -544,7 +518,8 @@ extension SaleMethods on SaleController {
         return;
       }
       if (target.id != source.id) {
-        if (!await service.discardCart() || isClosed || !context.mounted) return;
+        if (!await service.discardCart() || isClosed || !context.mounted)
+          return;
         selectedLine.value = null;
         service.resumeBill(target);
       }
@@ -590,8 +565,12 @@ extension SaleMethods on SaleController {
   }
 
   Future<void> editPrice(BuildContext context, CartLine line) async {
-    bool editable() => service.cartEditable && service.cart.contains(line) &&
-        service.supportsCartLineEdits && !line.voided && !line.isFree;
+    bool editable() =>
+        service.cartEditable &&
+        service.cart.contains(line) &&
+        service.supportsCartLineEdits &&
+        !line.voided &&
+        !line.isFree;
     if (!editable() || !service.checkProductEdit(line, CartProductEdit.price)) {
       return;
     }
@@ -607,8 +586,11 @@ extension SaleMethods on SaleController {
           currency: currency,
           reasons: reasons,
           forgetReason: service.database.forgetPriceReason,
-          validAmount: (amount) =>
-              service.validLineAmount(line, key, amountInputValue(amount, currency)),
+          validAmount: (amount) => service.validLineAmount(
+            line,
+            key,
+            amountInputValue(amount, currency),
+          ),
         ),
       );
       if (change == null || !context.mounted || !editable()) return;
@@ -636,8 +618,11 @@ extension SaleMethods on SaleController {
       return;
     }
     final generation = service.billGeneration;
-    bool current() => context.mounted && !isClosed &&
-        service.billGeneration == generation && service.canEditBillDiscount;
+    bool current() =>
+        context.mounted &&
+        !isClosed &&
+        service.billGeneration == generation &&
+        service.canEditBillDiscount;
     try {
       final reasons = await service.database.discountReasons();
       if (!context.mounted || !current()) return;
@@ -653,13 +638,15 @@ extension SaleMethods on SaleController {
         ),
       );
       if (result == null || !current()) return;
-      final applied = service.setBillDiscount(result.amount == 0 && result.bps == null
-          ? null
-          : (
-              amount: result.bps == null ? result.amount : null,
-              bps: result.bps,
-              note: result.reason.text,
-            ));
+      final applied = service.setBillDiscount(
+        result.amount == 0 && result.bps == null
+            ? null
+            : (
+                amount: result.bps == null ? result.amount : null,
+                bps: result.bps,
+                note: result.reason.text,
+              ),
+      );
       if (applied && result.reason.remember) {
         await service.database.rememberDiscountReason(result.reason.text);
       }
@@ -669,10 +656,15 @@ extension SaleMethods on SaleController {
   }
 
   Future<void> editDiscount(BuildContext context, CartLine line) async {
-    bool editable() => service.cartEditable && service.cart.contains(line) &&
-        service.supportsItemDiscountDetails && !line.voided && !line.isFree &&
+    bool editable() =>
+        service.cartEditable &&
+        service.cart.contains(line) &&
+        service.supportsItemDiscountDetails &&
+        !line.voided &&
+        !line.isFree &&
         !line.hasDiscount;
-    if (!editable() || !service.checkProductEdit(line, CartProductEdit.discount)) {
+    if (!editable() ||
+        !service.checkProductEdit(line, CartProductEdit.discount)) {
       return;
     }
     try {
@@ -692,7 +684,9 @@ extension SaleMethods on SaleController {
           forgetReason: service.database.forgetDiscountReason,
         ),
       );
-      if (!context.mounted || discount == null || !editable() ||
+      if (!context.mounted ||
+          discount == null ||
+          !editable() ||
           !service.checkProductEdit(line, CartProductEdit.discount)) {
         return;
       }

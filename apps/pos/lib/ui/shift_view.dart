@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../core/currency_format.dart';
 import '../core/api_endpoint.dart';
 import '../core/pos_api.dart';
 import '../core/pricing.dart';
@@ -296,7 +297,7 @@ class _ShiftViewState extends State<ShiftView> {
           if (name is String) Text(name),
           Text('${action.tr} · ${event.operatorName ?? event.operatorId}'),
           if (amount is int && currency is String)
-            Text(displayAmount(amount, currency)),
+            Text(amount.toMinorCurrency(currency)),
           Text('recover_original_operator'.tr),
         ],
       ),
@@ -347,7 +348,7 @@ class _ShiftViewState extends State<ShiftView> {
   Set<String> _pendingBills(Json snapshot) {
     final profile = controller.installation.value?.profileId;
     return {
-      ...? (snapshot['pending_bill_ids'] as List?)?.whereType<String>(),
+      ...?(snapshot['pending_bill_ids'] as List?)?.whereType<String>(),
       for (final bill in controller.heldBills)
         if (bill.profileId == profile) bill.id,
     };
@@ -363,13 +364,20 @@ class _ShiftViewState extends State<ShiftView> {
       final subtitle = [
         (controller.context['profile'] as Map?)?['name'],
         shift?['document_number'],
-        (controller.context['working_day'] as Map?)?['business_date'] ?? shift?['business_date'] ?? controller.context['local_date'],
+        (controller.context['working_day'] as Map?)?['business_date'] ??
+            shift?['business_date'] ??
+            controller.context['local_date'],
       ].whereType<String>().join(' · ');
       final rows = jsonRows(preview['counts']);
       final counts = await showDialog<List<Json>>(
         context: context,
-        builder: (_) => CloseShiftDialogWidget(rows: rows, subtitle: subtitle,
-          pendingBills: _pendingBills(preview).length, initial: entered, changed: changed),
+        builder: (_) => CloseShiftDialogWidget(
+          rows: rows,
+          subtitle: subtitle,
+          pendingBills: _pendingBills(preview).length,
+          initial: entered,
+          changed: changed,
+        ),
       );
       if (counts == null || !mounted) return;
       entered = {
@@ -407,16 +415,23 @@ class _ShiftViewState extends State<ShiftView> {
       final confirmed = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
-        builder: (_) => CloseShiftDialogWidget(rows: jsonRows(review['counts']), subtitle: subtitle,
-          pendingBills: pending.length, review: true),
+        builder: (_) => CloseShiftDialogWidget(
+          rows: jsonRows(review['counts']),
+          subtitle: subtitle,
+          pendingBills: pending.length,
+          review: true,
+        ),
       );
       if (!mounted || confirmed == null) return;
       if (!confirmed) {
         changed = false;
         continue;
       }
-      if (controller.heldBills.any((bill) =>
-          bill.profileId == controller.installation.value?.profileId && !pending.contains(bill.id))) {
+      if (controller.heldBills.any(
+        (bill) =>
+            bill.profileId == controller.installation.value?.profileId &&
+            !pending.contains(bill.id),
+      )) {
         changed = true;
         continue;
       }
@@ -434,7 +449,11 @@ class _ShiftViewState extends State<ShiftView> {
         }
         return;
       }
-      if (!const {'RECONCILIATION_CHANGED', 'SHIFT_PENDING_BILLS_CHANGED'}.contains(controller.message.value)) return;
+      if (!const {
+        'RECONCILIATION_CHANGED',
+        'SHIFT_PENDING_BILLS_CHANGED',
+      }.contains(controller.message.value))
+        return;
       await controller.refreshRegister();
       changed = true;
     }
@@ -700,7 +719,9 @@ class _ShiftViewState extends State<ShiftView> {
     final register =
         (settings['profile'] as Map?)?['name']?.toString() ??
         'shift_register'.tr;
-    final activeTab = tab == _ShiftTab.reports && !detailsEnabled ? _ShiftTab.current : tab;
+    final activeTab = tab == _ShiftTab.reports && !detailsEnabled
+        ? _ShiftTab.current
+        : tab;
     final reportTab = activeTab == _ShiftTab.reports;
     String stamp(Object? value) =>
         shiftTimestamp(context, value, zone, businessDate: date);

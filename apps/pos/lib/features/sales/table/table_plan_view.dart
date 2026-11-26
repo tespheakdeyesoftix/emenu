@@ -19,6 +19,7 @@ class TablePlanView extends GetView<SaleController> {
     return GroupedTableCards(
       tables: tables,
       totals: service.tableSaleTotals(tables),
+      pendingBills: service.pendingTableBills(tables),
       currency: service.currency,
       configuredColors: service.config['table_status_colors'],
       initialGroupId: service.tableGroupId.value,
@@ -34,6 +35,7 @@ class GroupedTableCards extends StatelessWidget {
     super.key,
     required this.tables,
     required this.totals,
+    required this.pendingBills,
     required this.currency,
     required this.configuredColors,
     required this.tableStatus,
@@ -45,6 +47,7 @@ class GroupedTableCards extends StatelessWidget {
 
   final List<Json> tables;
   final Map<String, TableSaleTotals> totals;
+  final Map<String, List<TablePendingBill>> pendingBills;
   final String currency;
   final Object? configuredColors;
   final String Function(Json) tableStatus;
@@ -84,18 +87,39 @@ class GroupedTableCards extends StatelessWidget {
               isScrollable: true,
               tabAlignment: TabAlignment.start,
               onTap: (index) => onGroupChanged?.call(groupIds[index]),
-              tabs: [for (final label in groups.values) Tab(text: label)],
-            ),
-            Wrap(
-              spacing: 14,
-              runSpacing: 6,
-              children: [
-                for (final status in tableStatusColors.keys)
-                  TableStatusLabel(
-                    status,
-                    tableStatusColor(status, configured),
+              tabs: [
+                for (final group in groups.entries)
+                  Tab(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 8,
+                      children: [
+                        Text(group.value),
+                        Badge(
+                          backgroundColor: Theme.of(context)
+                              .colorScheme
+                              .surfaceContainerHighest,
+                          textColor: Theme.of(context)
+                              .colorScheme
+                              .onSurfaceVariant,
+                          label: Text(
+                            '${tables.where((table) => (table['group_id'] ?? '') == group.key).length}',
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
               ],
+            ),
+            Builder(
+              builder: (context) {
+                final tabs = DefaultTabController.of(context);
+                return AnimatedBuilder(
+                  animation: tabs,
+                  builder: (context, _) =>
+                      _statusSummary(groupIds[tabs.index], configured),
+                );
+              },
             ),
             Expanded(
               child: TableElapsedClock(
@@ -111,6 +135,41 @@ class GroupedTableCards extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _statusSummary(String group, Json configured) {
+    final counts = {for (final status in tableStatusColors.keys) status: 0};
+    for (final table in tables.where(
+      (row) => (row['group_id'] ?? '') == group,
+    )) {
+      final status = tableStatus(table);
+      // Vacant/booked describe tables; active statuses count individual bills,
+      // even when several statuses share a table with one priority color.
+      if (status == 'vacant' || status == 'booked') {
+        counts[status] = counts[status]! + 1;
+      }
+      for (final bill
+          in pendingBills[table['id']] ?? const <TablePendingBill>[]) {
+        final billStatus = switch (bill.status) {
+          'submitted' || 'open' => 'occupied',
+          'bill_requested' => 'bill_requested',
+          _ => 'hold',
+        };
+        counts[billStatus] = counts[billStatus]! + 1;
+      }
+    }
+    return Wrap(
+      spacing: 14,
+      runSpacing: 6,
+      children: [
+        for (final status in tableStatusColors.keys)
+          TableStatusLabel(
+            status,
+            tableStatusColor(status, configured),
+            count: counts[status]!,
+          ),
+      ],
     );
   }
 

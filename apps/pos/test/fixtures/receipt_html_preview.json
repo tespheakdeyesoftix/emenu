@@ -1,0 +1,135 @@
+{
+  "version": 1,
+  "paper_mm": 80,
+  "font": "Noto Sans Khmer",
+  "size_pt": 10,
+  "blocks": [
+    {
+      "columns": [
+        [
+          {
+            "logo_mm": 15
+          }
+        ],
+        [
+          {
+            "size_pt": 15,
+            "bold": true,
+            "text": "{{business.name_km}}"
+          },
+          {
+            "text": "{{business.name_en}}"
+          },
+          {
+            "text": "{{business.contact}}"
+          },
+          {
+            "when_present": "business.vattin",
+            "text": "VATTIN: {{business.vattin}}"
+          }
+        ]
+      ],
+      "widths": [
+        1,
+        3
+      ]
+    },
+    {
+      "columns": [
+        [
+          {
+            "text": "Bill {{bill.number}}"
+          },
+          {
+            "text": "Table {{bill.table}}"
+          }
+        ],
+        [
+          {
+            "align": "right",
+            "text": "{{bill.date}}"
+          },
+          {
+            "align": "right",
+            "text": "{{bill.cashier}}"
+          }
+        ]
+      ],
+      "widths": [
+        1,
+        1
+      ]
+    },
+    {
+      "divider": true
+    },
+    {
+      "items": [
+        {
+          "field": "description",
+          "label": "បរិយាយ",
+          "width": 55
+        },
+        {
+          "field": "quantity",
+          "label": "Qty",
+          "width": 10
+        },
+        {
+          "field": "price",
+          "label": "Price",
+          "width": 15
+        },
+        {
+          "field": "amount",
+          "label": "Amount",
+          "width": 20
+        }
+      ],
+      "description": [
+        {
+          "inline": true,
+          "field": "code"
+        },
+        {
+          "inline": true,
+          "field": "name"
+        },
+        {
+          "field": "portion",
+          "prefix": "· ",
+          "hide_if": "Normal"
+        },
+        {
+          "field": "modifiers",
+          "prefix": "+ "
+        },
+        {
+          "field": "note",
+          "prefix": "✎ "
+        }
+      ]
+    },
+    {
+      "divider": true
+    },
+    {
+      "align": "right",
+      "text": "Subtotal   {{sale.subtotal}}"
+    },
+    {
+      "align": "right",
+      "text": "Tax   {{sale.tax}}"
+    },
+    {
+      "align": "right",
+      "size_pt": 14,
+      "bold": true,
+      "text": "Total   {{sale.total}}"
+    },
+    {
+      "align": "center",
+      "text": "សូមអរគុណ!"
+    }
+  ]
+}

@@ -1,0 +1,295 @@
+import 'package:timezone/timezone.dart' as tz;
+
+import '../../core/currency_format.dart';
+import '../../core/pos_api.dart';
+import 'receipt_data.dart';
+
+class ReceiptFields {
+  ReceiptFields(this.data, this.layout);
+  final ReceiptData data;
+  final Json layout;
+  static const aliases = {
+    'sale.subtotal': 'sale.subtotal_minor',
+    'sale.tax': 'sale.tax_minor',
+    'sale.discount': 'sale.discount_minor',
+    'sale.total': 'sale.total_minor',
+    'payment.amount': 'payment.amount_minor',
+    'price': 'product.unit_price_minor',
+    'amount': 'product.total_minor',
+  };
+
+  Object? raw(String path, [Json scope = const {}]) {
+    final normalized = switch (path) {
+      'quantity' => 'product.quantity',
+      'code' => 'product.product_code',
+      'name' => 'product.product_name',
+      'portion' => 'product.portion_name',
+      'note' => 'product.note',
+      'modifiers' => 'product.modifiers',
+      _ => aliases[path] ?? path,
+    };
+    Object? current = {
+      ...data.value,
+      ...scope,
+      'business': {
+        ...jsonObject(data.value['business'] ?? {}),
+        ...jsonObject(layout['business'] ?? {}),
+      },
+    };
+    for (final part in normalized.split('.')) {
+      if (current is! Map) return null;
+      current = current[part];
+    }
+    return current;
+  }
+
+  bool visible(Json block, Json scope) {
+    if (block['when_present'] case final String field) {
+      final value = raw(field, scope);
+      if (value == null || value == false || value == 0 || value == '') {
+        return false;
+      }
+    }
+    if (block['when'] case final Map condition) {
+      final actual = raw(condition['field'] as String, scope);
+      final expected = condition['value'];
+      final operator = condition['operator'];
+      if (expected is String) {
+        return actual is String &&
+            switch (operator) {
+              '==' => actual == expected,
+              '!=' => actual != expected,
+              _ => false,
+            };
+      }
+      final number = actual is num
+          ? actual
+          : actual is String
+          ? num.tryParse(actual)
+          : null;
+      if (number == null || !number.isFinite || expected is! num) return false;
+      return switch (operator) {
+        '==' => number == expected,
+        '!=' => number != expected,
+        '>' => number > expected,
+        '>=' => number >= expected,
+        '<' => number < expected,
+        '<=' => number <= expected,
+        _ => false,
+      };
+    }
+    return true;
+  }
+
+  String interpolate(String text, Json scope) => text.replaceAllMapped(
+    RegExp(r'\{\{\s*([\w.]+)\s*\}\}'),
+    (match) => format(match[1]!, scope),
+  );
+
+  String format(String field, [Json scope = const {}]) {
+    final value = raw(field, scope);
+    if (value == null) return '';
+    if (value is List) {
+      return value
+          .map(
+            (row) => row is Map
+                ? row['label_km'] ??
+                      row['label_en'] ??
+                      row['label'] ??
+                      row['name'] ??
+                      ''
+                : row,
+          )
+          .where((value) => value.toString().isNotEmpty)
+          .join(', ');
+    }
+    final datePattern = layout['date_format'];
+    if (field == 'bill.date' &&
+        datePattern == null &&
+        DateTime.tryParse(value.toString()) != null) {
+      return date(value.toString(), 'DD MMM [·] HH:mm');
+    }
+    if (datePattern is String &&
+        (field == 'bill.date' ||
+            RegExp(r'(_at|\.business_date|\.posting_date)$').hasMatch(field))) {
+      return date(value.toString(), datePattern);
+    }
+    final amountField = aliases[field] ?? field;
+    final monetary =
+        aliases.containsKey(field) ||
+        RegExp(
+          r'(_minor|\.tax_[123]_amount|\.total_tax_amount|\.total_amount)$',
+        ).hasMatch(amountField);
+    if (monetary && value is num) {
+      final from = field.startsWith('payment.')
+          ? ((scope['payment'] as Map?)?['currency'] as String? ??
+                data.currency)
+          : data.currency;
+      if (layout['currency_format'] case final String mask) {
+        return money(value.round(), from, mask);
+      }
+      if (field == 'price' || field == 'amount') {
+        // HTML table aliases are major-unit numbers, without currency symbols.
+        return money(value.round(), from, from == 'USD' ? '#,##0.00' : '#,##0');
+      }
+      if (aliases.containsKey(field)) {
+        final configured =
+            (data.value['business'] as Map?)?['currency_precision'];
+        return CurrencyFormatting(
+          precision: {
+            for (final code in ['USD', 'KHR'])
+              code:
+                  configured is Map &&
+                      configured[code] is int &&
+                      configured[code] >= 0 &&
+                      configured[code] <= 6
+                  ? configured[code] as int
+                  : code == 'USD'
+                  ? 2
+                  : 0,
+          },
+        ).formatMinor(value.round(), from);
+      }
+    }
+    return value.toString();
+  }
+
+  String money(int minor, String from, String pattern) {
+    if (pattern == 'USD') pattern = r'$#,##0.00';
+    if (pattern == 'KHR') pattern = '#,##0 ៛';
+    final match = RegExp(
+      r'^((?:USD|KHR|\$|៛)? *)([#,0]+)(?:\.([0#]+))?( *(?:USD|KHR|\$|៛)?)$',
+    ).firstMatch(pattern);
+    if (match == null) throw const FormatException('receipt_invalid_layout');
+    final prefix = match[1]!,
+        integer = match[2]!,
+        fraction = match[3] ?? '',
+        suffix = match[4]!;
+    final symbol = (prefix + suffix).trim();
+    final target = symbol == r'$' || symbol == 'USD'
+        ? 'USD'
+        : symbol.isEmpty
+        ? from
+        : 'KHR';
+    var numerator = BigInt.from(minor.abs());
+    var denominator = BigInt.from(from == 'USD' ? 100 : 1);
+    if (target != from) {
+      final rate = RegExp(r'^(\d+)(?:\.(\d+))?$').firstMatch(data.exchangeRate);
+      if (rate == null) {
+        throw const FormatException('receipt_invalid_exchange_rate');
+      }
+      final digits = rate[2] ?? '';
+      final rateNumerator = BigInt.parse('${rate[1]}$digits');
+      final rateDenominator = BigInt.from(10).pow(digits.length);
+      if (rateNumerator <= BigInt.zero) {
+        throw const FormatException('receipt_invalid_exchange_rate');
+      }
+      numerator *= from == data.currency ? rateNumerator : rateDenominator;
+      denominator *= from == data.currency ? rateDenominator : rateNumerator;
+    }
+    // Round once at the template's display precision, after currency conversion.
+    final rounded =
+        (numerator * BigInt.from(10).pow(fraction.length) +
+            denominator ~/ BigInt.two) ~/
+        denominator;
+    final digits = rounded.toString().padLeft(fraction.length + 1, '0');
+    var whole = digits
+        .substring(0, digits.length - fraction.length)
+        .padLeft(integer.replaceAll(RegExp(r'[^0]'), '').length, '0');
+    if (integer.contains(',')) {
+      whole = whole.replaceAllMapped(
+        RegExp(r'(\d)(?=(\d{3})+$)'),
+        (m) => '${m[1]},',
+      );
+    }
+    var decimal = fraction.isEmpty
+        ? ''
+        : digits.substring(digits.length - fraction.length);
+    final requiredDigits = fraction.replaceAll('#', '').length;
+    while (decimal.length > requiredDigits && decimal.endsWith('0')) {
+      decimal = decimal.substring(0, decimal.length - 1);
+    }
+    return '${minor < 0 && rounded != BigInt.zero ? '-' : ''}$prefix$whole${decimal.isEmpty ? '' : '.$decimal'}$suffix';
+  }
+
+  String date(String input, String pattern) {
+    final parsed = DateTime.tryParse(input);
+    if (parsed == null) return '';
+    final zoneName =
+        (data.value['business'] as Map?)?['timezone'] as String? ?? 'UTC';
+    final zone = tz.getLocation(zoneName);
+    final calendar = RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(input);
+    final value = calendar
+        ? tz.TZDateTime(zone, parsed.year, parsed.month, parsed.day)
+        : tz.TZDateTime.from(
+            DateTime.parse(
+              input.endsWith('Z') || RegExp(r'[+-]\d\d:\d\d$').hasMatch(input)
+                  ? input
+                  : '${input}Z',
+            ),
+            zone,
+          );
+    String two(int n) => '$n'.padLeft(2, '0');
+    const months = [
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December',
+    ];
+    const days = [
+      'Monday',
+      'Tuesday',
+      'Wednesday',
+      'Thursday',
+      'Friday',
+      'Saturday',
+      'Sunday',
+    ];
+    final offset = value.timeZoneOffset;
+    final offsetText =
+        '${offset.isNegative ? '-' : '+'}${two(offset.inHours.abs())}:${two(offset.inMinutes.abs() % 60)}';
+    final tokens = <String, String>{
+      'YYYY': '${value.year}',
+      'YY': two(value.year % 100),
+      'MMMM': months[value.month - 1],
+      'MMM': months[value.month - 1].substring(0, 3),
+      'MM': two(value.month),
+      'M': '${value.month}',
+      'DD': two(value.day),
+      'D': '${value.day}',
+      'dddd': days[value.weekday - 1],
+      'ddd': days[value.weekday - 1].substring(0, 3),
+      'dd': days[value.weekday - 1].substring(0, 2),
+      'd': '${value.weekday % 7}',
+      'HH': two(value.hour),
+      'H': '${value.hour}',
+      'hh': two(value.hour % 12 == 0 ? 12 : value.hour % 12),
+      'h': '${value.hour % 12 == 0 ? 12 : value.hour % 12}',
+      'mm': two(value.minute),
+      'm': '${value.minute}',
+      'ss': two(value.second),
+      's': '${value.second}',
+      'SSS': '${value.millisecond}'.padLeft(3, '0'),
+      'A': value.hour < 12 ? 'AM' : 'PM',
+      'a': value.hour < 12 ? 'am' : 'pm',
+      'Z': offsetText,
+      'ZZ': offsetText.replaceAll(':', ''),
+    };
+    return pattern.replaceAllMapped(
+      RegExp(
+        r'\[[^\[\]]*\]|YYYY|YY|MMMM|MMM|MM|M|DD|D|dddd|ddd|dd|d|HH|H|hh|h|mm|m|ss|s|SSS|ZZ|Z|A|a',
+      ),
+      (match) => match[0]!.startsWith('[')
+          ? match[0]!.substring(1, match[0]!.length - 1)
+          : tokens[match[0]]!,
+    );
+  }
+}

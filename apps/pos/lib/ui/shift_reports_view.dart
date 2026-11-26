@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import '../core/currency_format.dart';
 import '../core/api_endpoint.dart';
 import '../core/pos_api.dart';
 import '../core/pricing.dart';
@@ -41,7 +42,7 @@ String shiftPerson(Json data, String key) =>
     (data['${key}_name'] ?? data[key] ?? 'shift_unavailable'.tr).toString();
 
 String shiftAmount(Json row, String field) =>
-    displayAmount((row[field] as int?) ?? 0, row['currency'] as String);
+    ((row[field] as int?) ?? 0).toMinorCurrency(row['currency'] as String);
 
 String shiftBusinessDate(BuildContext context, Object? value) {
   final date = DateTime.tryParse(value?.toString() ?? '');
@@ -54,7 +55,7 @@ String shiftVariance(Json row) {
   final value = row['variance_minor'] as int;
   if (value == 0) return 'shift_balanced'.tr;
   final label = value < 0 ? 'shift_short' : 'shift_over';
-  return '${label.tr} ${displayAmount(value.abs(), row['currency'] as String)}';
+  return '${label.tr} ${(value.abs()).toMinorCurrency(row['currency'] as String)}';
 }
 
 class ShiftTotals {
@@ -148,7 +149,7 @@ class ShiftTotals {
   }
 
   String amount(int? value) =>
-      value == null ? 'shift_unavailable'.tr : displayAmount(value, currency);
+      value == null ? 'shift_unavailable'.tr : value.toMinorCurrency(currency);
 }
 
 class ShiftMetric extends StatelessWidget {
@@ -284,8 +285,6 @@ class ShiftStatusPill extends StatelessWidget {
     );
   }
 }
-
-
 
 class ShiftDayReview extends StatelessWidget {
   const ShiftDayReview(
@@ -665,15 +664,13 @@ class _PaymentRows extends StatelessWidget {
           if (index > 0) const Divider(height: 18),
           _ShiftValue(
             currency,
-            displayAmount(
-              payments
-                  .where((row) => row['currency'] == currency)
-                  .fold<int>(
-                    0,
-                    (sum, row) => sum + (row['amount_minor'] as int? ?? 0),
-                  ),
-              currency,
-            ),
+            (payments
+                    .where((row) => row['currency'] == currency)
+                    .fold<int>(
+                      0,
+                      (sum, row) => sum + (row['amount_minor'] as int? ?? 0),
+                    ))
+                .toMinorCurrency(currency),
             strong: true,
           ),
           for (final row in payments.where(
@@ -724,18 +721,16 @@ class _DrawerRows extends StatelessWidget {
           ])
             _ShiftValue(
               label.tr,
-              displayAmount(
-                cash
-                    .where(
-                      (row) =>
-                          row['currency'] == currency && row['kind'] == kind,
-                    )
-                    .fold<int>(
-                      0,
-                      (sum, row) => sum + (row['amount_minor'] as int),
-                    ),
-                currency,
-              ),
+              (cash
+                      .where(
+                        (row) =>
+                            row['currency'] == currency && row['kind'] == kind,
+                      )
+                      .fold<int>(
+                        0,
+                        (sum, row) => sum + (row['amount_minor'] as int),
+                      ))
+                  .toMinorCurrency(currency),
               color: switch (kind) {
                 'cash_in' => AppColors.success,
                 'cash_out' => colors.error,
@@ -1394,7 +1389,7 @@ List<TicketLine> _billListLines(Object? data, String Function(Object?) stamp) {
         TicketLine(
           details.join('\n'),
           amount is int && currency is String
-              ? displayAmount(amount, currency)
+              ? amount.toMinorCurrency(currency)
               : 'shift_unavailable'.tr,
         ),
       );
@@ -1527,7 +1522,7 @@ List<TicketLine> _ticketLines(
       lines.add(
         TicketLine(
           "${'total'.tr} · $currency",
-          displayAmount(total, currency),
+          total.toMinorCurrency(currency),
           TicketStyle.total,
         ),
       );
@@ -1576,7 +1571,7 @@ List<TicketLine> _ticketLines(
                 (row) => row['kind'] == kind && row['currency'] == currency,
               )
               .fold<int>(0, (sum, row) => sum + (row['amount_minor'] as int));
-          lines.add(TicketLine(label.tr, displayAmount(amount, currency)));
+          lines.add(TicketLine(label.tr, amount.toMinorCurrency(currency)));
         }
         if (data['payments'] != null) {
           final net = payments
@@ -1589,7 +1584,7 @@ List<TicketLine> _ticketLines(
           lines.add(
             TicketLine(
               'report_net_cash_payments'.tr,
-              displayAmount(net, currency),
+              net.toMinorCurrency(currency),
             ),
           );
         }

@@ -44,6 +44,8 @@ extension HeldBillMethods on SaleService {
       return false;
     }
     var completed = false;
+    Json? printResult;
+    final printContext = jsonObject(jsonDecode(jsonEncode(context)));
     await register.run(() async {
       final actor = operator.value!;
       await flushCart();
@@ -64,6 +66,7 @@ extension HeldBillMethods on SaleService {
             'parts': quantities,
           },
       });
+      if (requestBill) printResult = result;
       register.wakeSaleSync();
       await loadCart(actor);
       completed = activeBillId == result['bill_id'];
@@ -76,6 +79,7 @@ extension HeldBillMethods on SaleService {
           ? (requestBill ? 'BILL_REQUESTED' : quantities == null ? 'BILLS_MERGED' : tableBills.isEmpty ? 'BILL_SPLIT' : 'TABLE_BILLS_UPDATED')
           : 'BILL_CHANGED';
     });
+    if (printResult != null) await _printRequested(printResult, printContext);
     return completed;
   }
 
@@ -169,6 +173,17 @@ extension HeldBillMethods on SaleService {
       canOpenBillSplit &&
       (context['capabilities'] as Map?)?['bill_request_lock'] == true &&
       (!paired.value || context['store_split_bill_request'] == true);
+
+  Future<void> reprintRequestedBill() async {
+    final bill = activeHeldBill;
+    if (bill == null || !billRequested || busy.value || commandPending.value) return;
+    try {
+      await ReceiptPrinting.instance.printBatch(
+        [ReceiptData.requested(bill, context)], config, ReceiptPrintEvent.requestBill,
+        automatic: false,
+      );
+    } catch (error) { register.showError(error); }
+  }
 
   String? get _cancelPrintBillBlocker {
     if (commandPending.value) return 'STORE_COMMAND_PENDING';
@@ -316,16 +331,19 @@ extension HeldBillMethods on SaleService {
     bool keepTable = false,
   }) async {
     var saved = false;
+    Json? printResult;
+    final printContext = jsonObject(jsonDecode(jsonEncode(context)));
     await register.run(() async {
       await flushCart();
       final continueAtTable =
           keepTable && tableMode != 'disabled' && tableId.value != null;
-      await register.sendCommand(RegisterAction.hold, {
+      final result = await register.sendCommand(RegisterAction.hold, {
         ..._cartCommand(),
         'table_status': tableStatus,
         if (submit) 'submit_order': true,
         if (continueAtTable) 'start_new_at_table': true,
       });
+      if (tableStatus == 'bill_requested') printResult = result;
       clearCart(keepTable: continueAtTable);
       if (returnToTables) tab.value = SaleService.tablesTab;
       message.value = switch (tableStatus) {
@@ -336,6 +354,7 @@ extension HeldBillMethods on SaleService {
       saved = true;
       if (submit) register.wakeSaleSync();
     });
+    if (printResult != null) await _printRequested(printResult, printContext);
     return saved;
   }
 

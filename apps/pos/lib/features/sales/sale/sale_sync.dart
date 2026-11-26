@@ -44,6 +44,9 @@ class SaleSync {
   Future<void> _flush() async {
     try {
       while (true) {
+        // A failed pre-merge update can outlive a later acknowledged checkout.
+        // Retire it only when the recorded merge and paid line history prove it.
+        await database.reconcileClosedMergedOrders();
         final event = await database.nextStoreEvent();
         if (event != null) {
           if (event.status != 'pending' ||

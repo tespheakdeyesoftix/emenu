@@ -1,3 +1,4 @@
+import '../../../../core/currency_format.dart';
 import '../../../../helpers/helper.dart';
 
 import 'package:flutter/material.dart';
@@ -116,7 +117,7 @@ class CartItemRow extends StatelessWidget {
                             ],
                           ),
                           Text(
-                            '${line.quantity} × ${displayAmount(line.unit, currency)}',
+                            '${line.quantity} × ${line.unit.toMinorCurrency(currency)}',
                             style: type.bodySmall?.copyWith(
                               color: selected
                                   ? colors.onPrimaryContainer
@@ -131,7 +132,7 @@ class CartItemRow extends StatelessWidget {
                                     final price = option['price_minor'] as int;
                                     return price == 0 || line.isFree
                                         ? label
-                                        : '$label (${displayAmount(price, currency)})';
+                                        : '$label (${price.toMinorCurrency(currency)})';
                                   })
                                   .join(', '),
                               style: type.bodySmall,
@@ -158,7 +159,10 @@ class CartItemRow extends StatelessWidget {
                               style: type.bodySmall,
                             ),
                           if (line.freeReason case final reason?)
-                            Text('${'cart_free'.tr} · $reason', style: type.bodySmall),
+                            Text(
+                              '${'cart_free'.tr} · $reason',
+                              style: type.bodySmall,
+                            ),
                           if (line.order['void_reason']
                               case final String reason)
                             Text(reason, style: type.bodySmall),
@@ -172,7 +176,7 @@ class CartItemRow extends StatelessWidget {
                         spacing: 4,
                         children: [
                           Text(
-                            displayAmount(amountAfterDiscount, currency),
+                            amountAfterDiscount.toMinorCurrency(currency),
                             style: type.titleMedium?.copyWith(
                               decoration: line.voided
                                   ? TextDecoration.lineThrough
@@ -201,7 +205,10 @@ class CartItemRow extends StatelessWidget {
                                     child: InkWell(
                                       onTap: onEditQuantity,
                                       child: ConstrainedBox(
-                                        constraints: const BoxConstraints(minWidth: 20, minHeight: 32),
+                                        constraints: const BoxConstraints(
+                                          minWidth: 20,
+                                          minHeight: 32,
+                                        ),
                                         child: Center(
                                           widthFactor: 1,
                                           child: FittedBox(
@@ -210,7 +217,9 @@ class CartItemRow extends StatelessWidget {
                                               '${line.quantity}',
                                               style: type.labelLarge?.copyWith(
                                                 fontWeight: FontWeight.w700,
-                                                color: onEditQuantity == null ? theme.disabledColor : null,
+                                                color: onEditQuantity == null
+                                                    ? theme.disabledColor
+                                                    : null,
                                               ),
                                             ),
                                           ),

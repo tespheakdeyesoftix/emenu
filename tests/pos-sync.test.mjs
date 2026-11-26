@@ -2357,6 +2357,30 @@ test("menu themes publish only the business's uploaded product placeholder", asy
   assert.equal((await menu()).productPlaceholderUrl, "");
 });
 
+test("menu product image style publishes independently of image shape and safely defaults to fit", async () => {
+  const menu = async () => (
+    await expectStatus(await request("/api/public/businesses/test-a/menu", undefined, null, "GET"), 200)
+  ).business.menuTheme;
+  const publish = (menuTheme) => request("/api/admin/menu-theme", { menuTheme }, "owner-a", "PUT");
+  const original = await menu();
+  assert.equal(original.productImageFit, "contain");
+
+  for (const imageRatio of ["square", "landscape", "portrait"]) {
+    const saved = await expectStatus(await publish({ ...original, imageRatio, productImageFit: "cover" }), 200);
+    assert.equal(saved.menuTheme.productImageFit, "cover");
+    const published = await menu();
+    assert.equal(published.productImageFit, "cover");
+    assert.equal(published.imageRatio, imageRatio);
+  }
+  await expectStatus(await publish({ ...original, productImageFit: "contain" }), 200);
+  assert.equal((await menu()).productImageFit, "contain");
+  await expectStatus(await publish({ ...original, productImageFit: "invalid" }), 200);
+  assert.equal((await menu()).productImageFit, "contain");
+  const { productImageFit, ...legacy } = original;
+  await expectStatus(await publish(legacy), 200);
+  assert.equal((await menu()).productImageFit, "contain");
+});
+
 test("menu themes publish the Khmer font separately from the heading and body fonts", async () => {
   const menu = async () => (
     await expectStatus(await request("/api/public/businesses/test-a/menu", undefined, null, "GET"), 200)

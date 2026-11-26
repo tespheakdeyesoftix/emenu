@@ -409,9 +409,11 @@ input {
 .menu-category-card {
   border-radius: var(--menu-card-radius) !important;
 }
-.menu-product-image {
+.menu-product-grid-media {
   aspect-ratio: var(--menu-image-ratio);
-  height: auto !important;
+}
+.menu-product-image {
+  object-fit: var(--menu-product-image-fit, contain);
 }
 .menu-theme[data-card-style="flat"] .menu-product-card,
 .menu-theme[data-card-style="flat"] .menu-category-card {

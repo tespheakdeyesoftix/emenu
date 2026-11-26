@@ -1,0 +1,518 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/painting.dart';
+import 'package:flutter/services.dart';
+
+import '../../core/pos_api.dart';
+import 'receipt_data.dart';
+import 'receipt_fields.dart';
+
+class ReceiptFonts {
+  static Future<void>? _loaded;
+  static Future<void> load() => _loaded ??= _load();
+  static Future<void> _load() async {
+    for (final entry in {
+      'Receipt Latin': 'Arimo.ttf',
+      'Receipt Khmer': 'NotoSansKhmer.ttf',
+      'Receipt Symbols': 'NotoSansSymbols2-Regular.ttf',
+    }.entries) {
+      final loader = FontLoader(entry.key);
+      loader.addFont(rootBundle.load('assets/fonts/${entry.value}'));
+      await loader.load();
+    }
+    for (final family in ['Battambang', 'Noto Sans']) {
+      final base = family.replaceAll(' ', '');
+      for (final weight in ['Regular', 'Bold']) {
+        final loader = FontLoader('$family $weight');
+        loader.addFont(rootBundle.load('assets/fonts/$base-$weight.ttf'));
+        await loader.load();
+      }
+    }
+  }
+}
+
+class PrinterGeometry {
+  const PrinterGeometry({
+    required this.dpi,
+    required this.widthDots,
+    this.leftMarginDots = 0,
+  });
+  final int dpi, widthDots, leftMarginDots;
+  double points(num value) => value * dpi / 72;
+  double mm(num value) => value * dpi / 25.4;
+  void validate() {
+    if (dpi < 72 ||
+        dpi > 1200 ||
+        widthDots < 128 ||
+        widthDots > 5000 ||
+        leftMarginDots < 0 ||
+        leftMarginDots >= widthDots - 64) {
+      throw const FormatException('receipt_invalid_printer');
+    }
+  }
+}
+
+class ReceiptPaintRecord {
+  const ReceiptPaintRecord(
+    this.text,
+    this.bounds,
+    this.sizePt,
+    this.bold,
+    this.font,
+  );
+  final String text, font;
+  final ui.Rect bounds;
+  final double sizePt;
+  final bool bold;
+}
+
+class ReceiptRasterBand {
+  const ReceiptRasterBand(this.top, this.width, this.height, this.rgba);
+  final int top, width, height;
+  final Uint8List rgba;
+}
+
+class RenderedReceipt {
+  RenderedReceipt(this.picture, this.width, this.height, this.records);
+  final ui.Picture picture;
+  final int width, height;
+  final List<ReceiptPaintRecord> records;
+
+  /// Render each band directly from the shaped picture at printer resolution.
+  Stream<ReceiptRasterBand> bands({int rows = 256}) async* {
+    if (rows < 1 || rows > 4096) throw ArgumentError.value(rows);
+    for (var y = 0; y < height; y += rows) {
+      final count = math.min(rows, height - y);
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(recorder);
+      canvas.drawColor(const ui.Color(0xffffffff), ui.BlendMode.src);
+      canvas.translate(0, -y.toDouble());
+      canvas.drawPicture(picture);
+      final slice = recorder.endRecording();
+      final image = await slice.toImage(width, count);
+      slice.dispose();
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      image.dispose();
+      if (bytes == null) throw StateError('Receipt raster unavailable');
+      yield ReceiptRasterBand(
+        y,
+        width,
+        count,
+        bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
+      );
+    }
+  }
+
+  Future<Uint8List> png() async {
+    final image = await picture.toImage(width, height);
+    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    image.dispose();
+    if (bytes == null) throw StateError('Receipt preview unavailable');
+    return bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes);
+  }
+
+  void dispose() => picture.dispose();
+}
+
+class _Style {
+  const _Style(this.font, this.points, this.bold, this.align, this.color);
+  final String font;
+  final double points;
+  final bool bold;
+  final ui.TextAlign align;
+  final ui.Color color;
+  _Style merge(Json block) => _Style(
+    block['font'] as String? ?? font,
+    (block['size_pt'] as num?)?.toDouble() ?? points,
+    block['bold'] as bool? ?? bold,
+    switch (block['align']) {
+      'left' => ui.TextAlign.left,
+      'center' => ui.TextAlign.center,
+      'right' => ui.TextAlign.right,
+      _ => align,
+    },
+    block['color'] is String
+        ? ui.Color(
+            int.parse(
+              'ff${(block['color'] as String).substring(1)}',
+              radix: 16,
+            ),
+          )
+        : color,
+  );
+}
+
+class ReceiptRenderer {
+  Future<RenderedReceipt> render({
+    required ReceiptData data,
+    required Json layout,
+    required PrinterGeometry printer,
+    ui.Image? logo,
+  }) async {
+    printer.validate();
+    if (layout['version'] != 1 || layout['blocks'] is! List) {
+      throw const FormatException('receipt_invalid_layout');
+    }
+    await ReceiptFonts.load();
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    canvas.drawColor(const ui.Color(0xffffffff), ui.BlendMode.src);
+    final engine = _Layout(canvas, ReceiptFields(data, layout), printer, logo);
+    final root = const _Style(
+      'Noto Sans Khmer',
+      10,
+      false,
+      ui.TextAlign.left,
+      ui.Color(0xff000000),
+    ).merge(layout);
+    final bottom = engine.blocks(
+      jsonRows(layout['blocks']),
+      {},
+      root,
+      printer.leftMarginDots + printer.mm(2),
+      printer.mm(2),
+      printer.widthDots - printer.leftMarginDots - printer.mm(4),
+    );
+    if (bottom > 200000) {
+      recorder.endRecording().dispose();
+      throw const FormatException('receipt_too_long');
+    }
+    return RenderedReceipt(
+      recorder.endRecording(),
+      printer.widthDots,
+      math.max(1, (bottom + printer.mm(2)).ceil()),
+      engine.records,
+    );
+  }
+}
+
+class _Layout {
+  _Layout(this.canvas, this.fields, this.printer, this.logo);
+  final ui.Canvas canvas;
+  final ReceiptFields fields;
+  final PrinterGeometry printer;
+  final ui.Image? logo;
+  final records = <ReceiptPaintRecord>[];
+
+  TextStyle textStyle(_Style style) {
+    final family = style.font == 'Battambang'
+        ? 'Battambang ${style.bold ? 'Bold' : 'Regular'}'
+        : 'Receipt Khmer';
+    return TextStyle(
+      // The HTML preview restricts its Khmer face to Khmer Unicode ranges;
+      // Latin uses the browser's Arial-compatible sans-serif metrics.
+      fontFamily: 'Receipt Latin',
+      fontFamilyFallback: [family, 'Receipt Khmer', 'Receipt Symbols'],
+      fontVariations: [ui.FontVariation('wght', style.bold ? 700 : 400)],
+      fontSize: printer.points(style.points),
+      fontWeight: style.bold ? FontWeight.w700 : FontWeight.w400,
+      height: 1.375,
+      color: style.color,
+    );
+  }
+
+  double text(
+    String value,
+    _Style style,
+    double x,
+    double y,
+    double width, {
+    List<InlineSpan>? spans,
+  }) {
+    if (value.isEmpty && spans == null) return y;
+    final painter = TextPainter(
+      text: TextSpan(
+        text: spans == null ? value : null,
+        style: textStyle(style),
+        children: spans,
+      ),
+      textAlign: style.align,
+      // CSS uses the requested line-height even when a Khmer/symbol fallback
+      // has taller font metrics. Keep each line on that same baseline grid.
+      strutStyle: StrutStyle(
+        fontFamily: 'Noto Sans Regular',
+        fontSize: printer.points(style.points),
+        height: 1.375,
+        leading: 0,
+        forceStrutHeight: true,
+      ),
+      textDirection: ui.TextDirection.ltr,
+      textScaler: TextScaler.noScaling,
+    )..layout(minWidth: math.max(1, width), maxWidth: math.max(1, width));
+    painter.paint(canvas, ui.Offset(x, y));
+    records.add(
+      ReceiptPaintRecord(
+        value,
+        ui.Rect.fromLTWH(x, y, width, painter.height),
+        style.points,
+        style.bold,
+        style.font,
+      ),
+    );
+    final bottom = y + painter.height;
+    painter.dispose();
+    return bottom;
+  }
+
+  double blocks(
+    List<Json> blocks,
+    Json scope,
+    _Style inherited,
+    double x,
+    double y,
+    double width,
+  ) {
+    var cursor = y;
+    for (final block in blocks) {
+      if (!fields.visible(block, scope)) continue;
+      final bottom = this.block(
+        block,
+        scope,
+        inherited.merge(block),
+        x,
+        cursor,
+        width,
+      );
+      cursor = math.max(cursor, bottom);
+    }
+    return cursor;
+  }
+
+  double block(
+    Json block,
+    Json scope,
+    _Style style,
+    double x,
+    double y,
+    double width,
+  ) {
+    if (block['text'] case final String value) {
+      // CSS whitespace-pre-line collapses horizontal whitespace, keeping lines.
+      return text(
+        fields.interpolate(value, scope).replaceAll(RegExp(r'[^\S\n]+'), ' '),
+        style,
+        x,
+        y,
+        width,
+      );
+    }
+    if (block['divider'] == true) {
+      // HTML: my-1 border-t border-dashed (4px margins, 1px border).
+      final inset = printer.points(3), stroke = printer.points(.75);
+      final dash = printer.points(2.25);
+      final paint = ui.Paint()
+        ..color = style.color
+        ..strokeWidth = stroke;
+      for (var left = x; left < x + width; left += dash * 2) {
+        canvas.drawLine(
+          ui.Offset(left, y + inset + stroke / 2),
+          ui.Offset(math.min(left + dash, x + width), y + inset + stroke / 2),
+          paint,
+        );
+      }
+      return y + inset * 2 + stroke;
+    }
+    if (block['logo_mm'] case final num mm) {
+      final logo = this.logo;
+      if (logo == null) return y;
+      final logoWidth = math.min(width, printer.mm(mm));
+      final height = logoWidth * logo.height / logo.width;
+      final left = style.align == ui.TextAlign.right
+          ? x + width - logoWidth
+          : style.align == ui.TextAlign.center
+          ? x + (width - logoWidth) / 2
+          : x;
+      canvas.drawImageRect(
+        logo,
+        ui.Rect.fromLTWH(0, 0, logo.width.toDouble(), logo.height.toDouble()),
+        ui.Rect.fromLTWH(left, y, logoWidth, height),
+        ui.Paint()..filterQuality = ui.FilterQuality.high,
+      );
+      return y + height;
+    }
+    if (block['columns'] case final List columns) {
+      final weights =
+          (block['widths'] as List?)?.cast<num>() ??
+          List<num>.filled(columns.length, 1);
+      final sum = weights.fold<num>(0, (a, b) => a + b);
+      final gap = printer.points(3); // HTML grid gap-1 = 4 CSS pixels.
+      final available = width - gap * (columns.length - 1);
+      var left = x, bottom = y;
+      for (var i = 0; i < columns.length; i++) {
+        final cellWidth = available * weights[i] / sum;
+        bottom = math.max(
+          bottom,
+          blocks(jsonRows(columns[i]), scope, style, left, y, cellWidth),
+        );
+        left += cellWidth + gap;
+      }
+      return bottom;
+    }
+    if (block['each'] case final String source) {
+      var bottom = y;
+      for (final row in jsonRows(fields.data.value[source])) {
+        bottom = blocks(
+          jsonRows(block['blocks']),
+          {...scope, source == 'payments' ? 'payment' : 'product': row},
+          style,
+          x,
+          bottom,
+          width,
+        );
+      }
+      return bottom;
+    }
+    final payment = block.containsKey('payments');
+    final columns = jsonRows(block[payment ? 'payments' : 'items']);
+    if (columns.isEmpty) throw const FormatException('receipt_invalid_layout');
+    final sum = columns.fold<num>(0, (sum, row) => sum + (row['width'] as num));
+    final padding = printer.points(3); // pb-1 headers; py-1 body; no x padding.
+    final header = jsonObject(block['header'] ?? {});
+    double row(
+      List<String> values,
+      double top,
+      _Style rowStyle, {
+      Json? product,
+      bool heading = false,
+    }) {
+      var left = x, bottom = top;
+      final painters = <void Function()>[];
+      for (var i = 0; i < columns.length; i++) {
+        final col = columns[i];
+        final cellWidth = width * (col['width'] as num) / sum;
+        final field = col['field'] as String;
+        final align = field == 'description' ? 'left' : 'right';
+        final cellStyle = rowStyle.merge({'align': align});
+        List<InlineSpan>? description;
+        if (!heading && field == 'description' && product != null) {
+          description = describe(jsonRows(block['description']), {
+            ...scope,
+            'product': product,
+          }, cellStyle);
+        }
+        final spans = description ?? [TextSpan(text: values[i])];
+        final painter =
+            TextPainter(
+              text: TextSpan(style: textStyle(cellStyle), children: spans),
+              textAlign: cellStyle.align,
+              strutStyle: StrutStyle(
+                fontFamily: 'Noto Sans Regular',
+                fontSize: printer.points(cellStyle.points),
+                height: 1.375,
+                leading: 0,
+                forceStrutHeight: true,
+              ),
+              textDirection: ui.TextDirection.ltr,
+              textScaler: TextScaler.noScaling,
+            )..layout(
+              minWidth: math.max(1, cellWidth),
+              maxWidth: math.max(1, cellWidth),
+            );
+        final point = ui.Offset(left, top + (heading ? 0 : padding));
+        bottom = math.max(bottom, point.dy + painter.height + padding);
+        records.add(
+          ReceiptPaintRecord(
+            painter.text!.toPlainText(),
+            ui.Rect.fromLTWH(point.dx, point.dy, painter.width, painter.height),
+            cellStyle.points,
+            cellStyle.bold,
+            cellStyle.font,
+          ),
+        );
+        painters.add(() {
+          painter.paint(canvas, point);
+          painter.dispose();
+        });
+        left += cellWidth;
+      }
+      if (heading && header['background'] is String) {
+        final color = ui.Color(
+          int.parse(
+            'ff${(header['background'] as String).substring(1)}',
+            radix: 16,
+          ),
+        );
+        canvas.drawRect(
+          ui.Rect.fromLTRB(x, top, x + width, bottom),
+          ui.Paint()..color = color,
+        );
+      }
+      for (final paint in painters) {
+        paint();
+      }
+      if (heading && header['underline'] == true) {
+        canvas.drawLine(
+          ui.Offset(x, bottom),
+          ui.Offset(x + width, bottom),
+          ui.Paint()
+            ..color = rowStyle.color
+            ..strokeWidth = printer.points(.75),
+        );
+      }
+      return bottom;
+    }
+
+    var bottom = row(
+      columns.map((col) => col['label'] as String? ?? '').toList(),
+      y,
+      style.merge({'bold': true, ...header}),
+      heading: true,
+    );
+    for (final value in jsonRows(
+      fields.data.value[payment ? 'payments' : 'products'],
+    )) {
+      final rowScope = {...scope, payment ? 'payment' : 'product': value};
+      bottom = row(
+        columns
+            .map(
+              (col) => col['field'] == 'description'
+                  ? ''
+                  : fields.format(col['field'] as String, rowScope),
+            )
+            .toList(),
+        bottom,
+        style,
+        product: payment ? null : value,
+      );
+    }
+    return bottom;
+  }
+
+  List<InlineSpan> describe(List<Json> parts, Json scope, _Style style) {
+    if (parts.isEmpty) {
+      parts = [
+        {'field': 'name'},
+      ];
+    }
+    final spans = <InlineSpan>[];
+    var previousInline = false;
+    for (final part in parts) {
+      if (part['when'] == 'is_free' &&
+          fields.raw('product.is_free', scope) != true) {
+        continue;
+      }
+      final value = part['text'] is String
+          ? fields.interpolate(part['text'] as String, scope)
+          : fields.format(part['field'] as String, scope);
+      if (value.isEmpty ||
+          value.trim().toLowerCase() ==
+              (part['hide_if'] as String?)?.trim().toLowerCase()) {
+        continue;
+      }
+      final separator = spans.isEmpty
+          ? ''
+          : part['inline'] == true && previousInline
+          ? ' '
+          : '\n';
+      spans.add(
+        TextSpan(
+          text: '$separator${part['prefix'] ?? ''}$value',
+          style: textStyle(style.merge(part)),
+        ),
+      );
+      previousInline = part['inline'] == true;
+    }
+    return spans;
+  }
+}

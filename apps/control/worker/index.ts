@@ -357,6 +357,7 @@ const MENU_THEME_KHMER_FONTS = new Set<string>(menuKhmerFonts);
 const MENU_CARD_STYLES = new Set(["flat", "bordered", "shadow"]);
 const MENU_CORNER_STYLES = new Set(["square", "soft", "rounded"]);
 const MENU_IMAGE_RATIOS = new Set(["square", "landscape", "portrait"]);
+const MENU_PRODUCT_IMAGE_FITS = new Set(["contain", "cover"]);
 const MENU_PRODUCT_VIEWS = new Set(["grid", "list"]);
 const MENU_BOTTOM_NAV_STYLES = new Set([
   "simple",
@@ -430,6 +431,7 @@ const defaultMenuTheme = (primaryColor = "#e84231") => ({
   cardStyle: "shadow",
   cornerStyle: "rounded",
   imageRatio: "landscape",
+  productImageFit: "contain",
   productPlaceholderMediaId: "",
   productPlaceholderUrl: "",
   defaultProductView: "grid",
@@ -585,6 +587,11 @@ function menuTheme(value: unknown, legacyPrimary = "#e84231") {
     cardStyle: choice("cardStyle", MENU_CARD_STYLES, base.cardStyle),
     cornerStyle: choice("cornerStyle", MENU_CORNER_STYLES, base.cornerStyle),
     imageRatio: choice("imageRatio", MENU_IMAGE_RATIOS, base.imageRatio),
+    productImageFit: choice(
+      "productImageFit",
+      MENU_PRODUCT_IMAGE_FITS,
+      base.productImageFit,
+    ),
     defaultProductView: choice(
       "defaultProductView",
       MENU_PRODUCT_VIEWS,

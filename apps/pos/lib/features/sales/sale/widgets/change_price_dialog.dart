@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../../core/currency_format.dart';
 import '../../../../core/pricing.dart';
 import '../../../../shared/forms/input_number_dialog_widget.dart';
 import '../../../../shared/forms/reusable_reason_field.dart';
@@ -72,7 +73,7 @@ class _ChangePriceDialogState extends State<ChangePriceDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 12,
           children: [
-            Text(displayAmount(_amount, widget.currency)),
+            Text(_amount.toMinorCurrency(widget.currency)),
             ReusableReasonField(
               reasons: _reasons,
               initialReason: _reason,

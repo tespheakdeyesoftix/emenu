@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../core/currency_format.dart';
 import '../auths/login_service.dart';
 import '../auths/widgets/switch_user_dialog_widget.dart';
 import '../core/pos_api.dart';
-import '../core/pricing.dart';
 import '../features/sales/sale/sale_history_entry.dart'
     show displaySaleReference;
 import '../shared/surface_card.dart';
@@ -266,7 +266,7 @@ class _PendingBillCard extends StatelessWidget {
                 ),
                 if (amount is int && code != null)
                   Text(
-                    displayAmount(amount, code),
+                    amount.toMinorCurrency(code),
                     style: theme.textTheme.titleMedium,
                   ),
               ],

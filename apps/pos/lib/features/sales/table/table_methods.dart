@@ -38,10 +38,12 @@ extension TableMethods on SaleService {
           {'id': bill.id, 'revision': bill.revision},
     ];
     var completed = false;
+    Json? printResult;
+    final printContext = jsonObject(jsonDecode(jsonEncode(context)));
     await register.run(() async {
       final actor = operator.value!;
       await flushCart();
-      await register.sendCommand(RegisterAction.requestTableBills, {
+      printResult = await register.sendCommand(RegisterAction.requestTableBills, {
         'table_id': table['id'],
         'bills': references,
         'expected_context': operatingContext,
@@ -58,6 +60,7 @@ extension TableMethods on SaleService {
       message.value = 'BILL_REQUESTED';
       completed = true;
     });
+    if (printResult != null) await _printRequested(printResult, printContext);
     return completed;
   }
 
@@ -445,11 +448,16 @@ extension TableMethods on SaleService {
       !hasParkedTable(id);
 
   String tableStatus(Json table) {
-    final id = table['id'];
-    final held = heldBills.where((bill) => bill.tableId == id).firstOrNull;
-    if (held != null) {
-      final saved = jsonObject(jsonDecode(held.payload));
-      return saved['table_status'] as String? ?? 'hold';
+    final statuses = (pendingTableBills([table])[table['id']] ??
+            const <TablePendingBill>[])
+        .map((bill) => bill.status)
+        .toSet();
+    // A table can contain several bills; color follows workflow priority,
+    // independently of which bill was saved most recently.
+    if (statuses.contains('hold')) return 'hold';
+    if (statuses.contains('bill_requested')) return 'bill_requested';
+    if (statuses.contains('submitted') || statuses.contains('open')) {
+      return 'occupied';
     }
     if (table['open_sale_id'] != null) return 'occupied';
     final arrival = DateTime.tryParse(

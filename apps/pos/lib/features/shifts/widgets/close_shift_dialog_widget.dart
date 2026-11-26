@@ -165,7 +165,7 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
   }) {
     final colors = Theme.of(context).colorScheme;
     return Text(
-      value == null ? '—' : displayAmount(value, currency),
+      value == null ? '—' : value.toMinorCurrency(currency),
       textAlign: TextAlign.end,
       style: TextStyle(
         fontWeight: bold ? FontWeight.w700 : null,

@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../../core/currency_format.dart';
 import '../../../../core/pos_api.dart';
 import '../../../../core/pricing.dart';
 import '../../../../helpers/helper.dart';
@@ -254,8 +255,12 @@ class _PagedCatalogGridState extends State<_PagedCatalogGrid> {
                     name: catalogLabel(product),
                     code: product['code']?.toString(),
                     imageUrl: product['image_url']?.toString(),
-                    price: displayAmount(product['price_minor'] as int, currency),
-                    orderedQuantity: normalizedQuantity(quantities[product['id']] ?? 0),
+                    price: (product['price_minor'] as int).toMinorCurrency(
+                      currency,
+                    ),
+                    orderedQuantity: normalizedQuantity(
+                      quantities[product['id']] ?? 0,
+                    ),
                     onTap: () => controller.addProduct(context, product),
                     isFavorite: favorites.contains(id),
                     onFavoriteTap: () =>

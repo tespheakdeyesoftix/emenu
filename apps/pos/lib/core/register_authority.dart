@@ -419,6 +419,10 @@ class RegisterAuthority {
       final sale = await database.originalSale(profileId, id);
       return {'bill_id': id, if (sale != null) 'sale': sale.toJson()};
     }
+    if (action == RegisterAction.hold && input['table_status'] == 'bill_requested') {
+      final bill = await database.heldBill(profileId, id);
+      return {'bill_id': id, 'requested_bills': [if (bill != null) bill.toJson()]};
+    }
     return {'bill_id': id};
   }
 
@@ -629,6 +633,7 @@ class RegisterAuthority {
     } else {
       await operating.splitBill(commandId, root.id, payload);
     }
+    var requested = <HeldBill>[];
     if (requestBill) {
       final tableParts = payload['table_split'];
       final parts = tableParts is Map
@@ -640,10 +645,11 @@ class RegisterAuthority {
         if (held == null) throw const FormatException('BILL_CHANGED');
         bills.add(held);
       }
-      await _requestHeldBills(commandId, actor, snapshot, context, bills, time, operating);
+      requested = await _requestHeldBills(commandId, actor, snapshot, context, bills, time, operating);
     }
     final bill = (await database.heldBill(root.profileId, activeBillId ?? root.id))!;
-    return {'bill_id': bill.id, 'merged_bill': bill.toJson()};
+    return {'bill_id': bill.id, 'merged_bill': bill.toJson(),
+      if (requestBill) 'requested_bills': requested.map((bill) => bill.toJson()).toList()};
   }
 
   Future<Json> _requestTableBills(
@@ -1478,6 +1484,13 @@ class RegisterAuthority {
     final quotedProfile = jsonObject(quoteContext['profile']);
     final cancelPrintReason = saved?['cancel_print_reason'] as String?;
     final receipt = {
+      'business_id': business['id'],
+      'branch_id': quotedProfile['branch_id'],
+      'table_code': tableCode,
+      'working_day_id': operating['working_day_id'],
+      'shift_id': operating['shift_id'],
+      'tax_mode': defaultTaxRule(config)?['tax_mode'] ?? legacyTaxSettings(config)['tax_mode'] ?? 'disabled',
+      'tax_rate_bps': legacyTaxSettings(config)['tax_rate_bps'] ?? 0,
       'document_number': ?document['document_number'],
       'business_name': business['name'],
       'profile_name': quotedProfile['name'],
@@ -1504,6 +1517,11 @@ class RegisterAuthority {
       ].whereType<String>().where((label) => label.trim().isNotEmpty).firstOrNull,
       'modifiers': line.modifiers,
     };
+    final printVoids = [for (final row in voidedLines) {
+      ...CartLine.fromHeldSnapshot(row).quote(config),
+      ...productDetails(CartLine.fromHeldSnapshot(row)),
+      'product_code': jsonObject(row['product'])['code'],
+    }];
     Json storeSale() {
       final catalog = jsonObject(snapshot['catalog']);
       final legacyTax = legacyTaxSettings(config);
@@ -1568,10 +1586,18 @@ class RegisterAuthority {
           'customer_id': customerId,
           'customer_name': customerName,
           'note': ?note,
+          'receipt': receipt,
+          'exchange_rate': rate,
+          'tax_rule': defaultTaxRule(config),
+          'bill_totals': summary.totals.amounts,
+          'print_lines': [for (final (index, line) in lines.indexed) {
+            ...prices[index], ...productDetails(line),
+            'product_code': line.product['code'],
+          }],
+          'print_voided_lines': printVoids,
           if (billDiscount != null) ...{
             'bill_discount': billDiscountJson(billDiscount),
             'bill_discount_amount_minor': summary.billDiscount,
-            'bill_totals': summary.totals.amounts,
           },
           'cancel_print_reason': ?cancelPrintReason,
           'table_code': tableCode,
@@ -1641,6 +1667,7 @@ class RegisterAuthority {
         'draft': draft,
         'note': ?note,
         'register_command_id': commandId,
+        'created_at': heldBillOpenedAt(saved ?? {}, held?.updatedAt ?? time).toUtc().toIso8601String(),
         if (submitted) 'submitted_order': true,
         if (locked) 'bill_requested': true,
         'quote': [
@@ -1648,16 +1675,19 @@ class RegisterAuthority {
             {
               ...prices[index],
               ...productDetails(line),
+              'product_code': line.product['code'],
               'category_id': line.product['category_id'],
               'category_name': line.product['category_name'],
             },
         ],
+        'bill_totals': summary.totals.amounts,
+        'tax_rule': defaultTaxRule(config),
         if (billDiscount != null) ...{
           'bill_discount': billDiscountJson(billDiscount),
           'bill_discount_amount_minor': summary.billDiscount,
-          'bill_totals': summary.totals.amounts,
         },
         'voided_lines': voidedLines,
+        'print_voided_lines': printVoids,
         'exchange_rate': rate,
         'payments': payments,
         if (tip != 0) 'tip_minor': tip,

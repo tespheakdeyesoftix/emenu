@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../../core/currency_format.dart';
 import '../../../../core/pricing.dart';
 import '../../../../shared/forms/input_number_dialog_widget.dart';
 import '../../../../shared/forms/reusable_reason_field.dart';
@@ -103,7 +104,9 @@ class _ItemDiscountDialogState extends State<ItemDiscountDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 12,
           children: [
-            Text(_percent ? '$_value%' : displayAmount(units, widget.currency)),
+            Text(
+              _percent ? '$_value%' : units.toMinorCurrency(widget.currency),
+            ),
             ReusableReasonField(
               reasons: _reasons,
               initialReason: _reason,

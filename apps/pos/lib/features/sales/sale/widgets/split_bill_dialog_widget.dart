@@ -78,7 +78,9 @@ class _SplitBillDialogWidgetState extends State<SplitBillDialogWidget> {
   List<_DraftBill> _initialBills() {
     if (!_isTableSplit) {
       return [
-        _DraftBill([for (final line in _lines) splitQuantityUnits(line.quantity)]),
+        _DraftBill([
+          for (final line in _lines) splitQuantityUnits(line.quantity),
+        ]),
         _emptyBill(),
       ];
     }
@@ -116,7 +118,8 @@ class _SplitBillDialogWidgetState extends State<SplitBillDialogWidget> {
     });
   }
 
-  String _draftTitle(int index) => index == 0 && (widget.isRepeatSplit || _isTableSplit)
+  String _draftTitle(int index) =>
+      index == 0 && (widget.isRepeatSplit || _isTableSplit)
       ? 'split_current_bill'.tr
       : _billTitle(index);
 
@@ -222,26 +225,34 @@ class _SplitBillDialogWidgetState extends State<SplitBillDialogWidget> {
 
   Widget _draftCard(int index, _DraftBill bill, SplitBillPart? preview) {
     final isOriginal = identical(bill, _original);
-    final existing = index < widget.tableBills.length ? widget.tableBills[index] : null;
-    final saved = existing == null ? null : jsonObjectFromString(existing.payload);
+    final existing = index < widget.tableBills.length
+        ? widget.tableBills[index]
+        : null;
+    final saved = existing == null
+        ? null
+        : jsonObjectFromString(existing.payload);
     final customer = saved?['customer_name'] as String?;
-    final config = index < _tableSources.length ? _tableSources[index].config : widget.config;
+    final config = index < _tableSources.length
+        ? _tableSources[index].config
+        : widget.config;
     final canReceive = _bills.any(
       (source) => !identical(source, bill) && source.selection.isNotEmpty,
     );
     return _BillCard(
       key: bill.key,
       title: _draftTitle(index),
-      subtitle: existing == null ? null : [
-        displaySaleReference(existing.id, saved?['document_number']),
-        if (customer != null && customer.isNotEmpty) customer,
-      ].join(' · '),
-      amount: preview == null
+      subtitle: existing == null
           ? null
-          : displayAmount(preview.totals.total, widget.currency),
+          : [
+              displaySaleReference(existing.id, saved?['document_number']),
+              if (customer != null && customer.isNotEmpty) customer,
+            ].join(' · '),
+      amount: preview?.totals.total.toMinorCurrency(widget.currency),
       emptyMessage: isOriginal
           ? 'split_keep_original'.tr
-          : existing == null ? 'split_empty_bill'.tr : 'split_bill_closes'.tr,
+          : existing == null
+          ? 'split_empty_bill'.tr
+          : 'split_bill_closes'.tr,
       summary: preview == null
           ? null
           : CartSummary(
@@ -324,20 +335,31 @@ class _SplitBillDialogWidgetState extends State<SplitBillDialogWidget> {
     return _BillCard(
       title: displaySaleReference(bill.id, saved['document_number']),
       subtitle: 'split_bill_read_only'.tr,
-      amount: displayAmount(saved['total_minor'] as int, currency),
+      amount: (saved['total_minor'] as int).toMinorCurrency(currency),
       items: [
         for (final line in CartLine.billLines(saved))
-          _BillItemRow(line: line, units: splitQuantityUnits(line.quantity), currency: currency),
+          _BillItemRow(
+            line: line,
+            units: splitQuantityUnits(line.quantity),
+            currency: currency,
+          ),
       ],
     );
   }
 
-  Future<void> _save(List<List<int>> quantities, {bool requestBill = false}) async {
+  Future<void> _save(
+    List<List<int>> quantities, {
+    bool requestBill = false,
+  }) async {
     if (!_original.hasItems) return;
     if (requestBill && widget.onRequestBill == null) return;
-    final closesBills = _isTableSplit &&
-        quantities.take(_tableSources.length).any((row) => row.every((units) => units == 0));
-    if (closesBills && !await app.onConfirm('split_close_bills_confirm'.tr)) return;
+    final closesBills =
+        _isTableSplit &&
+        quantities
+            .take(_tableSources.length)
+            .any((row) => row.every((units) => units == 0));
+    if (closesBills && !await app.onConfirm('split_close_bills_confirm'.tr))
+      return;
     if (!mounted) return;
     if (requestBill) widget.onRequestBill!();
     Navigator.pop(context, quantities);
@@ -407,12 +429,14 @@ class _SplitBillDialogWidgetState extends State<SplitBillDialogWidget> {
     final theme = Theme.of(context);
     final activeBills = _bills.where((bill) => bill.hasItems).toList();
     final hasRemainder = _original.hasItems;
-    final hasTableChanges = _isTableSplit && _bills.indexed.any((entry) {
-      final (index, bill) = entry;
-      return index >= _tableSources.length
-          ? bill.hasItems
-          : !tableSplitUnchanged(index, bill.quantities, _tableSources);
-    });
+    final hasTableChanges =
+        _isTableSplit &&
+        _bills.indexed.any((entry) {
+          final (index, bill) = entry;
+          return index >= _tableSources.length
+              ? bill.hasItems
+              : !tableSplitUnchanged(index, bill.quantities, _tableSources);
+        });
     final selectedUnits = _bills
         .expand((bill) => bill.selection.values)
         .fold<int>(0, (sum, units) => sum + units);
@@ -421,11 +445,14 @@ class _SplitBillDialogWidgetState extends State<SplitBillDialogWidget> {
         if (index < _tableSources.length || bill.hasItems) bill,
     ];
     final quantities = [for (final bill in destinations) bill.quantities];
-    final hasTooManyLines = _isTableSplit &&
+    final hasTooManyLines =
+        _isTableSplit &&
         quantities.any((row) => row.where((units) => units > 0).length > 60);
-    final canSave = hasRemainder && (_isTableSplit
-        ? hasTableChanges && !hasTooManyLines
-        : activeBills.length > 1);
+    final canSave =
+        hasRemainder &&
+        (_isTableSplit
+            ? hasTableChanges && !hasTooManyLines
+            : activeBills.length > 1);
     final previews = <_DraftBill, SplitBillPart>{};
     if (_isTableSplit) {
       final parts = priceTableSplit(_tableSources, quantities, 'preview');
@@ -547,7 +574,7 @@ class _SplitBillDialogWidgetState extends State<SplitBillDialogWidget> {
                           hasTooManyLines
                               ? 'SPLIT_LINE_LIMIT'.tr
                               : hasRemainder
-                              ? '${'total'.tr} · ${displayAmount(total, widget.currency)}'
+                              ? '${'total'.tr} · ${total.toMinorCurrency(widget.currency)}'
                               : 'split_keep_original'.tr,
                           style: theme.textTheme.titleSmall?.copyWith(
                             color: hasRemainder
@@ -561,8 +588,11 @@ class _SplitBillDialogWidgetState extends State<SplitBillDialogWidget> {
                           alignment: WrapAlignment.end,
                           children: [
                             OutlinedButton.icon(
-                              onPressed: widget.onRequestBill != null &&
-                                      hasRemainder && !hasTooManyLines && selectedUnits == 0
+                              onPressed:
+                                  widget.onRequestBill != null &&
+                                      hasRemainder &&
+                                      !hasTooManyLines &&
+                                      selectedUnits == 0
                                   ? () => _save(quantities, requestBill: true)
                                   : null,
                               icon: const Icon(Icons.print_outlined),
@@ -784,7 +814,9 @@ class _BillCard extends StatelessWidget {
               child: Row(
                 spacing: 12,
                 children: [
-                  Expanded(child: Text('total'.tr, style: theme.textTheme.titleSmall)),
+                  Expanded(
+                    child: Text('total'.tr, style: theme.textTheme.titleSmall),
+                  ),
                   Text(amount!, style: theme.textTheme.titleSmall),
                 ],
               ),
@@ -820,7 +852,7 @@ class _BillItemRow extends StatelessWidget {
     final code = (line.product['code'] as String?)?.trim();
     final name = line.name(Get.locale?.languageCode ?? 'km');
     final details = [
-      if (line.isFree) 'cart_free'.tr else displayAmount(line.unit, currency),
+      if (line.isFree) 'cart_free'.tr else line.unit.toMinorCurrency(currency),
       if (line.portion case final portion?) catalogLabel(portion),
       ...line.modifiers.map(catalogLabel),
       ?line.note,
@@ -961,10 +993,15 @@ class SplitBillGroupDialogWidget extends StatelessWidget {
     final amounts = CartLine.billTotals(lines, config, discount);
     final customer = data['customer_name'] as String?;
     final table = data['table_label'] as String?;
-    final canSplit = data['status'] == 'submitted' &&
+    final canSplit =
+        data['status'] == 'submitted' &&
         lines.isNotEmpty &&
         lines.every((line) => line.submitted) &&
-        lines.fold<int>(0, (units, line) => units + splitQuantityUnits(line.quantity)) > 1;
+        lines.fold<int>(
+              0,
+              (units, line) => units + splitQuantityUnits(line.quantity),
+            ) >
+            1;
     return _BillCard(
       key: ValueKey(bill.id),
       title: _billTitle(data['split_index'] as int? ?? index),
@@ -973,7 +1010,7 @@ class SplitBillGroupDialogWidget extends StatelessWidget {
         if (table != null && table.isNotEmpty) table,
         if (customer != null && customer.isNotEmpty) customer,
       ].join(' · '),
-      amount: displayAmount(data['total_minor'] as int, currency),
+      amount: (data['total_minor'] as int).toMinorCurrency(currency),
       selected: bill.id == activeBillId,
       onSelect: () => Navigator.pop<SplitGroupChoice>(context, (
         billId: bill.id,
@@ -981,7 +1018,9 @@ class SplitBillGroupDialogWidget extends StatelessWidget {
       )),
       action: canSplit
           ? IconButton(
-              tooltip: (canSplitAgain ? 'split_again' : 'SERVER_UPGRADE_REQUIRED').tr,
+              tooltip:
+                  (canSplitAgain ? 'split_again' : 'SERVER_UPGRADE_REQUIRED')
+                      .tr,
               onPressed: canSplitAgain
                   ? () => Navigator.pop<SplitGroupChoice>(context, (
                       billId: bill.id,

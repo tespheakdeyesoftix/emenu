@@ -79,11 +79,26 @@ flutter:
   # the material Icons class.
   uses-material-design: true
   assets:
+    - assets/fonts/Arimo.ttf
+    - assets/fonts/Arimo-OFL.txt
+    - assets/fonts/NotoSansSymbols2-Regular.ttf
+    - assets/fonts/NotoSansSymbols2-OFL.txt
+    - assets/fonts/NotoSans-OFL.txt
+    - assets/fonts/NotoSans-Regular.ttf
+    - assets/fonts/NotoSans-Bold.ttf
+    - assets/fonts/NotoSansKhmer.ttf
     - assets/fonts/NotoSansKhmer-OFL.txt
+    - assets/fonts/Battambang-OFL.txt
   fonts:
     - family: Noto Sans Khmer
       fonts:
         - asset: assets/fonts/NotoSansKhmer.ttf
+    - family: Battambang
+      fonts:
+        - asset: assets/fonts/Battambang-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Battambang-Bold.ttf
+          weight: 700
 
   # To add assets to your application, add an assets section, like this:
   # assets:

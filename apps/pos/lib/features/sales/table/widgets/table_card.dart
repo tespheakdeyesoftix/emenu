@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../../core/currency_format.dart';
 import '../../../../core/pos_api.dart';
-import '../../../../core/pricing.dart';
 import '../../../../helpers/helper.dart';
 import '../../sale/sale_service.dart' show TableSaleTotals;
 import 'table_elapsed_clock.dart';
@@ -88,8 +88,8 @@ class TableCard extends StatelessWidget {
                           message:
                               '${'table_pending_bills'.tr} · ${totals.pendingBills}',
                           child: Badge(
-                            backgroundColor: ink,
-                            textColor: tableStatusForeground(ink),
+                            backgroundColor: Colors.red.shade700,
+                            textColor: Colors.white,
                             largeSize: 22,
                             label: Text('${totals.pendingBills}'),
                           ),
@@ -150,7 +150,7 @@ class TableCard extends StatelessWidget {
                           child: FittedBox(
                             fit: BoxFit.scaleDown,
                             child: Text(
-                              displayAmount(totals.amount, currency),
+                              totals.amount.toMinorCurrency(currency),
                               style: theme.textTheme.titleSmall?.copyWith(
                                 color: ink,
                                 fontWeight: FontWeight.bold,

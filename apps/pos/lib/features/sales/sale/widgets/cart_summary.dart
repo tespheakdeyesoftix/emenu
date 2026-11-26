@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../../core/currency_format.dart';
 import '../../../../core/pricing.dart';
 import '../../../../shared/app_theme.dart';
 
@@ -49,12 +50,12 @@ class CartSummary extends StatelessWidget {
           children: [
             CartAmount(
               label: subtotalLabel ?? 'cart_subtotal'.tr,
-              amount: displayAmount(amounts.subtotal, currency),
+              amount: amounts.subtotal.toMinorCurrency(currency),
             ),
             if (discount != 0)
               CartAmount(
                 label: 'cart_discount'.tr,
-                amount: displayAmount(-discount, currency),
+                amount: (-discount).toMinorCurrency(currency),
               ),
             if (billDiscount case final applied?)
               CartAmount(
@@ -71,19 +72,18 @@ class CartSummary extends StatelessWidget {
                   (taxRule?['tax_mode'] != 'disabled' && taxRate(index) > 0))
                 CartAmount(
                   label: taxLabel(index),
-                  amount: displayAmount(tax, currency),
+                  amount: tax.toMinorCurrency(currency),
                 ),
             if (amounts.rounding != 0)
               CartAmount(
                 label: 'split_rounding'.tr,
-                amount: displayAmount(amounts.rounding, currency),
+                amount: amounts.rounding.toMinorCurrency(currency),
               ),
             if (needsDiscountReview)
               Text(
                 'cart_tax_discount_review'.tr,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.error,
-                ),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: Theme.of(context).colorScheme.error),
               ),
           ],
         ),

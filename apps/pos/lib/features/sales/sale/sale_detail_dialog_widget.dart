@@ -2,12 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../../core/currency_format.dart';
 import '../../../core/pos_api.dart';
 import '../../../core/pricing.dart';
 import 'cart_line.dart';
 import 'sale_history_entry.dart';
 import 'sale_service.dart';
-import 'widgets/receipt_dialog.dart';
+import 'widgets/receipt_dialog.dart' show ReversalDialog;
 import 'widgets/void_bill_note.dart';
 
 String salesActivityLabel(
@@ -86,16 +87,7 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
     widget.afterChange();
   }
 
-  Future<void> _receipt() => showDialog<void>(
-    context: context,
-    barrierDismissible: false,
-    builder: (_) => ReceiptDialog(
-      sale: _entry.sale!,
-      syncStatus: _entry.sync!.status,
-      recordPrint: (copies) =>
-          _service.recordReceiptPrint(_entry.sale!, widget.operatorId, copies),
-    ),
-  );
+  Future<void> _receipt() => _service.printCompletedSale(_entry.sale!);
 
   @override
   Widget build(BuildContext context) {
@@ -223,7 +215,8 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
     final tip = (data['tip_minor'] as int?) ?? 0;
     final reason = data['reason'] as String?;
     final cancelPrintReason =
-        (data['cancel_print_reason'] ?? receipt['cancel_print_reason']) as String?;
+        (data['cancel_print_reason'] ?? receipt['cancel_print_reason'])
+            as String?;
     final saleNote = data['note'] as String?;
     final billDiscount = historyObject(data['bill_discount']);
     final billDiscountNote = billDiscount['note'] as String?;
@@ -296,7 +289,7 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
             voided
                 ? 'sales_void'.tr
                 : line['total_minor'] is int
-                ? displayAmount(line['total_minor'] as int, currency)
+                ? (line['total_minor'] as int).toMinorCurrency(currency)
                 : '—',
           ),
         );
@@ -326,9 +319,9 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
         ...itemRows,
         if (itemRows.isNotEmpty) const Divider(),
         if (totals['subtotal_minor'] case final subtotal?)
-          _detailRow('cart_subtotal'.tr, displayAmount(subtotal, currency)),
+          _detailRow('cart_subtotal'.tr, subtotal.toMinorCurrency(currency)),
         if (totals['discount_minor'] case final discount? when discount != 0)
-          _detailRow('sales_discount'.tr, displayAmount(discount, currency)),
+          _detailRow('sales_discount'.tr, discount.toMinorCurrency(currency)),
         if (billDiscountAmount != null && billDiscountNote != null)
           _detailRow(
             '${'cart_bill_discount'.tr} · $billDiscountNote',
@@ -339,14 +332,14 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
             ),
           ),
         if (totals['tax_minor'] case final tax? when tax != 0)
-          _detailRow('receipt_tax'.tr, displayAmount(tax, currency)),
+          _detailRow('receipt_tax'.tr, tax.toMinorCurrency(currency)),
         if (tip != 0) ...[
-          _detailRow('payment_bill_total'.tr, displayAmount(total, currency)),
-          _detailRow('payment_tip'.tr, displayAmount(tip, currency)),
+          _detailRow('payment_bill_total'.tr, total.toMinorCurrency(currency)),
+          _detailRow('payment_tip'.tr, tip.toMinorCurrency(currency)),
         ],
         _detailRow(
           'total'.tr,
-          displayAmount(total + tip, currency),
+          (total + tip).toMinorCurrency(currency),
           emphasized: true,
         ),
         if (payments.isNotEmpty) const Divider(),
@@ -358,8 +351,7 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
                           names[payment['payment_type_id']] ??
                           'payment_type'.tr)
                       as String,
-            displayAmount(
-              payment['amount_minor'] as int,
+            (payment['amount_minor'] as int).toMinorCurrency(
               payment['currency'] as String,
             ),
           ),

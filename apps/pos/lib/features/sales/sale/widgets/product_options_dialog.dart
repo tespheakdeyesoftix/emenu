@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../../core/currency_format.dart';
 import '../../../../core/pos_api.dart';
-import '../../../../core/pricing.dart';
 import '../../../../helpers/helper.dart';
 import '../../../../ui/shared_widgets.dart';
 import '../cart_line.dart';
@@ -59,17 +59,23 @@ class ProductOptionsDialogDialogState extends State<ProductOptionsDialog> {
         );
     final theme = Theme.of(context);
     final optionTheme = theme.chipTheme.copyWith(
-      color: WidgetStateProperty.resolveWith((states) =>
-          states.contains(WidgetState.selected)
-              ? const Color(0xff1d4ed8)
-              : theme.colorScheme.surfaceContainerHigh),
+      color: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected)
+            ? const Color(0xff1d4ed8)
+            : theme.colorScheme.surfaceContainerHigh,
+      ),
       showCheckmark: true,
       checkmarkColor: Colors.white,
       labelStyle: theme.textTheme.labelLarge?.copyWith(
-        color: WidgetStateColor.resolveWith((states) =>
-            states.contains(WidgetState.selected) ? Colors.white : theme.colorScheme.onSurface),
+        color: WidgetStateColor.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? Colors.white
+              : theme.colorScheme.onSurface,
+        ),
       ),
-      secondaryLabelStyle: theme.textTheme.labelLarge?.copyWith(color: Colors.white),
+      secondaryLabelStyle: theme.textTheme.labelLarge?.copyWith(
+        color: Colors.white,
+      ),
     );
     Widget section(
       String title,
@@ -124,7 +130,7 @@ class ProductOptionsDialogDialogState extends State<ProductOptionsDialog> {
                       selected: portion?['id'] == row['id'],
                       onSelected: (_) => setState(() => portion = row),
                       label: Text(
-                        '${catalogLabel(row)} · ${displayAmount(row['price_minor'] as int, widget.currency)}',
+                        '${catalogLabel(row)} · ${(row['price_minor'] as int).toMinorCurrency(widget.currency)}',
                       ),
                     ),
                 ], requiredChoice: true),
@@ -140,7 +146,7 @@ class ProductOptionsDialogDialogState extends State<ProductOptionsDialog> {
                       label: Text(
                         option['price_minor'] == 0
                             ? catalogLabel(option)
-                            : '${catalogLabel(option)} · ${displayAmount(option['price_minor'] as int, widget.currency)}',
+                            : '${catalogLabel(option)} · ${(option['price_minor'] as int).toMinorCurrency(widget.currency)}',
                       ),
                       onSelected: (checked) => setState(() {
                         final list = selections.putIfAbsent(

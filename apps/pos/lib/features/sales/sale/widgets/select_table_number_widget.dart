@@ -46,6 +46,7 @@ class SelectTableNumberWidget extends GetView<SaleController> {
             return GroupedTableCards(
               tables: tables,
               totals: service.tableSaleTotals(tables),
+              pendingBills: service.pendingTableBills(tables),
               currency: service.currency,
               configuredColors: service.config['table_status_colors'],
               initialGroupId:

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../../core/currency_format.dart';
 import '../../../../core/bill_information.dart';
 import '../../../../core/pos_api.dart';
 import '../../../../core/pricing.dart';
@@ -123,10 +124,8 @@ class ViewTempBillDialogWidget extends StatelessWidget {
                                       padding: const EdgeInsets.all(12),
                                       child: CartAmount(
                                         label: 'total'.tr,
-                                        amount: displayAmount(
-                                          summary.totals.total,
-                                          currency,
-                                        ),
+                                        amount: summary.totals.total
+                                            .toMinorCurrency(currency),
                                         prominent: true,
                                       ),
                                     ),
@@ -199,7 +198,10 @@ class _BillInformation extends StatelessWidget {
       title: 'bill_preview_bill_details'.tr,
       fields: [
         if (service.activeBillId case final id?)
-          ('sales_reference', displaySaleReference(id, service.activeDocumentNumber)),
+          (
+            'sales_reference',
+            displaySaleReference(id, service.activeDocumentNumber),
+          ),
         if (postingDate != null)
           (
             'posting_date',
@@ -420,7 +422,7 @@ class _BillItemsState extends State<_BillItems> {
               _description(context, item),
               _cell(_displayQuantity(item.quantityThousandths), numeric: true),
               _cell(
-                displayAmount(item.line.unit, widget.currency),
+                item.line.unit.toMinorCurrency(widget.currency),
                 numeric: true,
               ),
               _cell(
@@ -434,7 +436,7 @@ class _BillItemsState extends State<_BillItems> {
                 numeric: true,
               ),
               _cell(
-                displayAmount(item.amount, widget.currency),
+                item.amount.toMinorCurrency(widget.currency),
                 style: theme.textTheme.titleSmall,
                 numeric: true,
               ),

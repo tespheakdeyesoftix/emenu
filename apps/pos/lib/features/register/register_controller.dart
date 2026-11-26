@@ -19,6 +19,7 @@ import '../../core/register_network.dart';
 import '../../core/register_shift_reports.dart';
 import '../../global.dart';
 import '../sales/sale/sale_sync.dart';
+import '../printing/receipt_assets.dart';
 
 export '../sales/sale/cart_line.dart' show CartLine;
 
@@ -352,6 +353,7 @@ class RegisterController extends GetxController implements SalesRegister {
       profileBusiness is Map ? Map<String, dynamic>.from(profileBusiness) : null,
     );
     snapshot.value = state;
+    if (state != null) unawaited(warmReceiptAssets(config));
     if (state == null || tableMode != 'required') return;
     sales.clearStaleTableSelection(clearEmpty: !wasRequired);
     if (tab.value == sellTab && (!wasRequired || tableId.value == null)) {

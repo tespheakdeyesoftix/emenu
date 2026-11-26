@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../../core/currency_format.dart';
 import '../../../../core/pricing.dart';
 import '../../sale_controller.dart';
 
@@ -17,10 +18,11 @@ class CartFooter extends GetView<SaleController> {
     final currency = service.currency;
     String? secondary;
     try {
-      secondary = displayAmount(
-        primaryToSecondary(total, currency, service.exchangeRate),
-        currency == 'USD' ? 'KHR' : 'USD',
-      );
+      secondary = (primaryToSecondary(
+        total,
+        currency,
+        service.exchangeRate,
+      )).toMinorCurrency(currency == 'USD' ? 'KHR' : 'USD');
     } on FormatException {
       // Keep the primary amount available if the alternate currency is invalid.
     }
@@ -36,7 +38,7 @@ class CartFooter extends GetView<SaleController> {
         spacing: 8,
         children: [
           _CartTotals(
-            total: displayAmount(total, currency),
+            total: total.toMinorCurrency(currency),
             secondary: secondary,
             quantity: quantity,
           ),
@@ -136,7 +138,9 @@ class _CartCheckoutActions extends StatelessWidget {
       backgroundColor: primary ? ink : ink.withValues(alpha: .14),
       side: primary
           ? null
-          : BorderSide(color: ink.withValues(alpha: onSubmit == null ? .12 : .38)),
+          : BorderSide(
+              color: ink.withValues(alpha: onSubmit == null ? .12 : .38),
+            ),
       disabledForegroundColor: ink.withValues(alpha: .48),
       disabledBackgroundColor: ink.withValues(alpha: .08),
       minimumSize: const Size(48, 48),

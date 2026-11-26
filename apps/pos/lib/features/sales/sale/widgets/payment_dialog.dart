@@ -180,7 +180,9 @@ class _PaymentDialogState extends State<PaymentDialog> {
       isFloat: scale == 100,
       decimalPlaces: scale == 100 ? 2 : 0,
     );
-    if (!mounted || amount == null || ModalRoute.of(context)?.isCurrent != true) {
+    if (!mounted ||
+        amount == null ||
+        ModalRoute.of(context)?.isCurrent != true) {
       return;
     }
     setState(() {
@@ -280,19 +282,19 @@ class _PaymentDialogState extends State<PaymentDialog> {
     _confirming = true;
     try {
       final change = changeByCurrency.entries
-          .map((entry) => displayAmount(entry.value, entry.key))
+          .map((entry) => entry.value.toMinorCurrency(entry.key))
           .join(' + ');
-      final amount = displayAmount(_payable, widget.currency);
+      final amount = _payable.toMinorCurrency(widget.currency);
       final confirmation = _tip == 0
           ? (change.isEmpty
                     ? 'payment_settle_confirm'
                     : 'payment_settle_change_confirm')
-              .trParams({'amount': amount, 'change': change})
+                .trParams({'amount': amount, 'change': change})
           : [
               'payment_settle_tip_confirm'.trParams({
                 'amount': amount,
-                'bill': displayAmount(widget.total, widget.currency),
-                'tip': displayAmount(_tip, widget.currency),
+                'bill': widget.total.toMinorCurrency(widget.currency),
+                'tip': _tip.toMinorCurrency(widget.currency),
               }),
               if (change.isNotEmpty) '${'payment_change_due'.tr} · $change',
             ].join('\n');
@@ -419,7 +421,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
                               presetAmount: minor,
                             )
                           : null,
-                      child: Text(displayAmount(minor, cashCurrency)),
+                      child: Text(minor.toMinorCurrency(cashCurrency)),
                     ),
                 ],
               ),
@@ -465,7 +467,8 @@ class _PaymentDialogState extends State<PaymentDialog> {
                           vertical: 8,
                         ),
                       ),
-                      onPressed: _payable > 0 &&
+                      onPressed:
+                          _payable > 0 &&
                               _entries.length < 60 &&
                               (!changeDue || method.type['kind'] == 'cash')
                           ? () => _acceptPayment(method)
@@ -482,7 +485,8 @@ class _PaymentDialogState extends State<PaymentDialog> {
             );
           },
         ),
-        if (_canEnter && !changeDue &&
+        if (_canEnter &&
+            !changeDue &&
             _methods.any((method) => method.type['kind'] != 'cash'))
           AppTextField(
             controller: _reference,
@@ -504,10 +508,12 @@ class _PaymentDialogState extends State<PaymentDialog> {
         margin: EdgeInsets.zero,
         child: ListTile(
           minTileHeight: 80,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          titleTextStyle: Theme.of(context).textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w600,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 8,
           ),
+          titleTextStyle: Theme.of(context).textTheme.titleMedium
+              ?.copyWith(fontWeight: FontWeight.w600),
           title: Text(
             [
               widget.types.firstWhere(
@@ -529,23 +535,19 @@ class _PaymentDialogState extends State<PaymentDialog> {
             spacing: 12,
             children: [
               Text(
-                displayAmount(
-                  (entry['entry_type'] == 'change' ? -1 : 1) *
-                      (entry['amount_minor'] as int),
-                  entry['currency'] as String,
-                ),
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
+                ((entry['entry_type'] == 'change' ? -1 : 1) *
+                        (entry['amount_minor'] as int))
+                    .toMinorCurrency(entry['currency'] as String),
+                style: Theme.of(context).textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w700),
               ),
               IconButton(
                 tooltip: 'payment_remove'.tr,
                 color: Theme.of(context).colorScheme.error,
                 style: IconButton.styleFrom(
                   minimumSize: const Size(52, 52),
-                  backgroundColor: Theme.of(context).colorScheme.error.withValues(
-                    alpha: .08,
-                  ),
+                  backgroundColor: Theme.of(context).colorScheme.error
+                      .withValues(alpha: .08),
                 ),
                 onPressed: () => _removePayment(index),
                 icon: const Icon(Icons.delete_outline_rounded, size: 28),
@@ -632,7 +634,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
                           ),
                         ),
                         Text(
-                          displayAmount(detail.$2, widget.currency),
+                          (detail.$2).toMinorCurrency(widget.currency),
                           style: theme.textTheme.titleMedium?.copyWith(
                             color: ink,
                           ),
@@ -718,11 +720,15 @@ class _PaymentDialogState extends State<PaymentDialog> {
               ),
             ),
             Flexible(
-              child: Text(
-                paid == null ? '—' : displayAmount(paid, widget.currency),
-                textAlign: TextAlign.end,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: AlignmentDirectional.centerEnd,
+                child: Text(
+                  paid == null ? '—' : paid.toMinorCurrency(widget.currency),
+                  textAlign: TextAlign.end,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ),
@@ -875,11 +881,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
                         spacing: 8,
                         children: [
                           Expanded(
-                            child: _scroll([
-                              invoice,
-                              ...inputs,
-                              ...payments,
-                            ]),
+                            child: _scroll([invoice, ...inputs, ...payments]),
                           ),
                           balance,
                           ?notice,

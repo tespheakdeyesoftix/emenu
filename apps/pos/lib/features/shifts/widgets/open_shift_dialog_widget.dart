@@ -242,7 +242,7 @@ class _OpenShiftDialogWidgetState extends State<OpenShiftDialogWidget> {
                 tileColor: theme.colorScheme.surfaceContainerHighest,
                 title: Text('${'shift_opening_total'.tr} · ${widget.currency}'),
                 trailing: Text(
-                  total == null ? '—' : displayAmount(total, widget.currency),
+                  total == null ? '—' : total.toMinorCurrency(widget.currency),
                   style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.bold,
                   ),

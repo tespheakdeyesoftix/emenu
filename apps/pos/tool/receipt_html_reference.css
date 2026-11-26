@@ -1,0 +1,30 @@
+/* Tailwind preflight and only the classes used by ReceiptDesignBlock.vue. */
+@font-face {font-family: "eMenu Khmer"; src: url("data:font/woff2;base64,FONT_DATA") format("woff2"); font-weight: 100 900; unicode-range: U+1780-17FF,U+19E0-19FF,U+200C-200D,U+25CC;}
+* {box-sizing: border-box; margin: 0; padding: 0; border-width: 0; border-style: solid;}
+html {font-family: Arial, sans-serif;}
+body {background: white;}
+article {width: 80mm; padding: 2mm; font: 10pt/1.375 "eMenu Khmer", Arial, sans-serif; color: black;}
+.whitespace-pre-line {white-space: pre-line; overflow-wrap: anywhere;}
+.grid {display: grid;}
+.items-start {align-items: start;}
+.gap-1 {gap: 4px;}
+.my-1 {margin-top: 4px; margin-bottom: 4px;}
+.border-t {border-top-width: 1px;}
+.border-dashed {border-style: dashed;}
+.border-black {border-color: black;}
+.inline-block {display: inline-block;}
+.max-w-full {max-width: 100%;}
+.object-contain {object-fit: contain;}
+.w-full {width: 100%;}
+.table-fixed {table-layout: fixed;}
+.border-collapse {border-collapse: collapse;}
+.align-top {vertical-align: top;}
+.pb-1 {padding-bottom: 4px;}
+.py-1 {padding-top: 4px; padding-bottom: 4px;}
+.text-left {text-align: left;}
+.text-right {text-align: right;}
+.inline {display: inline;}
+.block {display: block;}
+th {font-weight: bold;}
+td,th {overflow-wrap: anywhere;}
+img {max-width: 100%; height: auto; vertical-align: middle;}

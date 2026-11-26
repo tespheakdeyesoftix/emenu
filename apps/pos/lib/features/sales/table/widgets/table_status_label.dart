@@ -32,9 +32,15 @@ Color tableStatusForeground(Color background) =>
     background.computeLuminance() > 0.179 ? Colors.black : Colors.white;
 
 class TableStatusLabel extends StatelessWidget {
-  const TableStatusLabel(this.status, this.color, {super.key});
+  const TableStatusLabel(
+    this.status,
+    this.color, {
+    super.key,
+    required this.count,
+  });
   final String status;
   final Color color;
+  final int count;
 
   @override
   Widget build(BuildContext context) => Row(
@@ -65,6 +71,15 @@ class TableStatusLabel extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: Theme.of(context).textTheme.labelSmall
               ?.copyWith(fontWeight: FontWeight.w600),
+        ),
+      ),
+      Tooltip(
+        message:
+            '${(status == 'vacant' || status == 'booked' ? 'tables' : 'table_pending_bills').tr}: $count',
+        child: Badge(
+          backgroundColor: color,
+          textColor: tableStatusForeground(color),
+          label: Text('$count'),
         ),
       ),
     ],

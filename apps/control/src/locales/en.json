@@ -832,6 +832,11 @@
         "layout": "Layout & navigation"
       },
       "cards": {
+        "imageShape": "Product image shape",
+        "imageFit": "Product image style",
+        "imageFitContain": "Fit — show full image",
+        "imageFitCover": "Cover — fill card",
+        "imageFitHelp": "Cover fills the image area and may crop the edges. Fit shows the whole photo.",
         "itemCode": "Item code",
         "itemCodeHelp": "Show each product's item code on menu cards and product details.",
         "itemCodeColor": "Item-code color",

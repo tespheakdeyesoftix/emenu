@@ -36,6 +36,7 @@ export type MenuTheme = {
   cardStyle: "flat" | "bordered" | "shadow";
   cornerStyle: "square" | "soft" | "rounded";
   imageRatio: "square" | "landscape" | "portrait";
+  productImageFit: "contain" | "cover";
   productPlaceholderMediaId: string;
   productPlaceholderUrl: string;
   defaultProductView: "grid" | "list";
@@ -97,7 +98,8 @@ const backgroundDefaults = {
   backgroundOverlayColor: "#1b1b19",
   backgroundOverlayOpacity: 20,
 };
-const productPlaceholderDefaults = {
+const productImageDefaults = {
+  productImageFit: "contain" as const,
   productPlaceholderMediaId: "",
   productPlaceholderUrl: "",
 };
@@ -154,7 +156,7 @@ export const menuThemePresets: Array<{
       bottomNavFontSize: 13,
       headerStyle: "banner",
       categoryStyle: "images",
-      ...productPlaceholderDefaults,
+      ...productImageDefaults,
       ...backgroundDefaults,
       backgroundType: "pattern",
     },
@@ -205,7 +207,7 @@ export const menuThemePresets: Array<{
       bottomNavFontSize: 13,
       headerStyle: "minimal",
       categoryStyle: "underline",
-      ...productPlaceholderDefaults,
+      ...productImageDefaults,
       ...backgroundDefaults,
       backgroundPatternColor: "#18181b",
       backgroundPatternOpacity: 5,
@@ -257,7 +259,7 @@ export const menuThemePresets: Array<{
       bottomNavFontSize: 13,
       headerStyle: "solid",
       categoryStyle: "pills",
-      ...productPlaceholderDefaults,
+      ...productImageDefaults,
       ...backgroundDefaults,
       backgroundType: "pattern",
       backgroundPattern: "waves",
@@ -310,7 +312,7 @@ export const menuThemePresets: Array<{
       bottomNavFontSize: 13,
       headerStyle: "solid",
       categoryStyle: "pills",
-      ...productPlaceholderDefaults,
+      ...productImageDefaults,
       ...backgroundDefaults,
       backgroundType: "pattern",
       backgroundPattern: "khmer-diamond",
@@ -334,4 +336,5 @@ export const defaultMenuTheme = (primaryColor = "#e84231"): MenuTheme => ({
 export const cloneMenuTheme = (theme: MenuTheme): MenuTheme => ({
   ...theme,
   khmerFont: theme.khmerFont ?? defaultMenuKhmerFont,
+  productImageFit: theme.productImageFit === "cover" ? "cover" : "contain",
 });
