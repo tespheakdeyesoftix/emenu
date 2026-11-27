@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -10,6 +9,7 @@ import 'package:printing/printing.dart';
 
 import '../../../../core/pos_api.dart';
 import '../../../../core/register_database.dart';
+import '../../../../core/sale_reference.dart';
 import '../../../../global.dart';
 import '../../../../shared/forms/app_dropdown.dart';
 import '../../../../ui/shared_widgets.dart';
@@ -50,13 +50,11 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
   String? _status;
 
   LocalSale get _sale => widget.sale;
-  String get _number =>
-      _receipt['document_number'] as String? ??
-      (_sale.settlement == null
-          ? null
-          : jsonObjectFromString(_sale.settlement!)['document_number']
-                as String?) ??
-      _receiptNumber(_sale.id);
+  String get _number => displaySaleReference(
+    _sale.id,
+    (_sale.settlement == null ? null : jsonObjectFromString(_sale.settlement!)['document_number'])
+        ?? _data['document_number'] ?? _receipt['document_number'],
+  );
 
   @override
   void initState() {
@@ -338,8 +336,7 @@ class ReversalDialog extends StatelessWidget {
   }
 }
 
-String _receiptNumber(String id) =>
-    id.substring(0, min(8, id.length)).toUpperCase();
+String _receiptNumber(String id) => displaySaleReference(id, null);
 
 Map<(String, String), int> _netTenders(LocalSale sale) {
   final request = jsonObject(jsonDecode(sale.request));

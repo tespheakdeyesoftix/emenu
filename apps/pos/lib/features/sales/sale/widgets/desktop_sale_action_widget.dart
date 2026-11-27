@@ -52,9 +52,10 @@ class DesktopSaleActionWidget extends GetView<SaleController> {
                           return _DockActionButton(
                             showLabel: showLabels,
                             label: (cancelling
-                                    ? 'cancel_print_bill'
+                                    ? 'cancel_print_short'
                                     : 'sale_print_bill')
                                 .tr,
+                            tooltip: cancelling ? 'cancel_print_bill'.tr : null,
                             icon: Icons.print_outlined,
                             destructive: cancelling,
                             onPressed: cancelling
@@ -67,7 +68,7 @@ class DesktopSaleActionWidget extends GetView<SaleController> {
                         child: Obx(
                           () => _DockActionButton(
                             showLabel: showLabels,
-                            label: 'cart_bill_discount'.tr,
+                            label: 'cart_discount'.tr,
                             icon: Icons.percent_rounded,
                             onPressed: controller.service.canEditBillDiscount
                                 ? () => controller.editBillDiscount(context)
@@ -143,10 +144,12 @@ class _DockActionButton extends StatelessWidget {
     this.foreground,
     required this.onPressed,
     this.showLabel = true,
+    this.tooltip,
     this.destructive = false,
   });
 
   final String label;
+  final String? tooltip;
   final IconData icon;
   final Color? background;
   final Color? foreground;
@@ -164,7 +167,7 @@ class _DockActionButton extends StatelessWidget {
         ? colors.onErrorContainer.withValues(alpha: .65)
         : colors.onInverseSurface.withValues(alpha: .55);
     return Tooltip(
-      message: label,
+      message: tooltip ?? label,
       child: TextButton(
         onPressed: onPressed,
         style: TextButton.styleFrom(
@@ -191,11 +194,9 @@ class _DockActionButton extends StatelessWidget {
             Icon(icon, size: 18),
             if (showLabel) ...[
               const SizedBox(height: 3),
-              Text(
-                label,
-                textAlign: TextAlign.center,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(label, maxLines: 1, softWrap: false),
               ),
             ],
           ],

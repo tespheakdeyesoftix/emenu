@@ -572,7 +572,6 @@ class RegisterAuthority {
       }
       manifest.addAll(ids.skip(1).map((id) => {'id': id, 'revision': 1}));
       final originalSnapshot = groupData['split_original'] ?? saved;
-      final claims = <String, dynamic>{};
       final partData = {...saved}
         ..remove('document_claim')
         ..remove('document_number')
@@ -584,8 +583,7 @@ class RegisterAuthority {
       for (final (index, part) in parts.indexed) {
         final document = index == 0
             ? {'document_number': ?saved['document_number'], 'document_claim': ?saved['document_claim']}
-            : await issueDocumentNumber(database, context, 'sale', activity['business_date'] as String);
-        if (index > 0 && document['document_claim'] != null) claims[ids[index]] = document['document_claim'];
+            : <String, dynamic>{};
         await database.holdBill(
           id: ids[index], profileId: root.profileId, tableId: root.tableId,
           workingDayId: root.workingDayId, revision: index == 0 ? root.revision : null,
@@ -615,7 +613,6 @@ class RegisterAuthority {
       }
       payload = {
         'expected_context': activity,
-        if (claims.isNotEmpty) 'document_claims': claims,
         'split_root_id': ?existingGroupId,
         'expected_total_minor': saved['total_minor'],
         'line_keys': lines.map((line) => line.order['line_key']).toList(),
@@ -645,7 +642,7 @@ class RegisterAuthority {
         if (held == null) throw const FormatException('BILL_CHANGED');
         bills.add(held);
       }
-      requested = await _requestHeldBills(commandId, actor, snapshot, context, bills, time, operating);
+      requested = await _requestHeldBills(commandId, actor, snapshot, context, bills, time, operating, input['requested_template_name'] as String?);
     }
     final bill = (await database.heldBill(root.profileId, activeBillId ?? root.id))!;
     return {'bill_id': bill.id, 'merged_bill': bill.toJson(),
@@ -686,6 +683,7 @@ class RegisterAuthority {
     }
     final requested = await _requestHeldBills(
       commandId, actor, snapshot, context, bills, time, operating,
+      input['requested_template_name'] as String?,
     );
     return {'requested_bills': requested.map((bill) => bill.toJson()).toList()};
   }
@@ -693,6 +691,7 @@ class RegisterAuthority {
   Future<List<HeldBill>> _requestHeldBills(
     String commandId, RegisterActor actor, Json snapshot, Json context,
     List<HeldBill> bills, DateTime time, RegisterOperating? operating,
+    String? templateName,
   ) async {
     final requested = <HeldBill>[];
     for (final (index, held) in bills.indexed) {
@@ -704,6 +703,7 @@ class RegisterAuthority {
         RegisterAction.hold, '${commandId}_print_${index + 1}', held.id,
         held.profileId, actor, snapshot, context, held, {
           'table_status': 'bill_requested',
+          'requested_template_name': ?templateName,
           'submit_order': true,
           'table_id': held.tableId,
           'guest_cover': data['guest_cover'],
@@ -780,7 +780,6 @@ class RegisterAuthority {
       throw const FormatException('SPLIT_LINE_LIMIT');
     }
     final parts = <Json>[];
-    final claims = <String, dynamic>{};
     String? activeBillId;
     for (final (index, part) in priced.indexed) {
       final bill = index < bills.length ? bills[index] : null;
@@ -822,10 +821,6 @@ class RegisterAuthority {
               ..remove('voided_lines')
               ..['additional_table_bill'] = true)
           : snapshots[index];
-      if (bill == null) {
-        metadata.addAll(await issueDocumentNumber(database, context, 'sale', activity['business_date'] as String));
-        if (metadata['document_claim'] != null) claims[id] = metadata['document_claim'];
-      }
       await database.holdBill(
         id: id,
         profileId: current.profileId,
@@ -847,7 +842,6 @@ class RegisterAuthority {
     }
     final payload = {
       'expected_context': activity,
-      if (claims.isNotEmpty) 'document_claims': claims,
       'table_split': {
         'seed': seed,
         'sources': [
@@ -1457,9 +1451,9 @@ class RegisterAuthority {
         if (merge!.keys.isNotEmpty) 'merge_line_keys': merge.keys,
       },
     };
-    final needsNumber = (submit || action == RegisterAction.checkout) &&
-        !const ['submitted', 'bill_requested'].contains(saved?['status']);
-    final document = saved?['document_number'] != null
+    final needsNumber = action == RegisterAction.checkout ||
+        (requested && activeConfig['sale_document_number_on'] != 'close_order');
+    final document = (saved?['document_number'] as String?)?.trim().isNotEmpty == true
         ? <String, dynamic>{'document_number': saved!['document_number'], 'document_claim': ?saved['document_claim']}
         : needsNumber
             ? await issueDocumentNumber(database, context, 'sale', operating['business_date'] as String)
@@ -1485,6 +1479,8 @@ class RegisterAuthority {
     final types = jsonRows(quoteContext['payment_types']);
     final quotedProfile = jsonObject(quoteContext['profile']);
     final cancelPrintReason = saved?['cancel_print_reason'] as String?;
+    final creatorId = held == null ? actor.id : saved?['created_by'];
+    final creatorName = saved == null ? actor.displayName : billCreatorName(saved);
     final receipt = {
       'business_id': business['id'],
       'branch_id': quotedProfile['branch_id'],
@@ -1499,6 +1495,8 @@ class RegisterAuthority {
       'branch_name': quotedProfile['branch_name'],
       'business_date': postingDate,
       'operator_name': actor.displayName,
+      'created_by_name': creatorName,
+      if (action == RegisterAction.checkout) 'closed_by_name': actor.displayName,
       'customer_name': customerName,
       if (summary.totals.rounding != 0)
         'split_rounding_minor': summary.totals.rounding,
@@ -1550,6 +1548,7 @@ class RegisterAuthority {
           for (final (index, line) in lines.indexed)
             {
               ...prices[index],
+              'allow_discount': line.product['allow_discount'] != false,
               'product_code': line.product['code'],
               ...productDetails(line),
               'price_list_id':
@@ -1580,9 +1579,12 @@ class RegisterAuthority {
         allowOccupiedTable: allowOccupiedTable,
         payload: {
           ...document,
+          'requested_template_name': ?(requested ? input['requested_template_name'] : saved?['requested_template_name']),
           'operating_context': operating,
           if (additionalTableBill) 'additional_table_bill': true,
           'operator_name': actor.displayName,
+          'created_by': creatorId,
+          'created_by_name': creatorName,
           'customer_id': customerId,
           'customer_name': customerName,
           'note': ?note,
@@ -1678,6 +1680,10 @@ class RegisterAuthority {
         'note': ?note,
         'register_command_id': commandId,
         'created_at': heldBillOpenedAt(saved ?? {}, held?.updatedAt ?? time).toUtc().toIso8601String(),
+        'settled_at': time.toUtc().toIso8601String(),
+        'created_by': creatorId,
+        'created_by_name': creatorName,
+        'closed_by_name': actor.displayName,
         if (submitted) 'submitted_order': true,
         if (locked) 'bill_requested': true,
         'quote': [

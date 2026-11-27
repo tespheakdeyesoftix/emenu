@@ -1,7 +1,9 @@
 import { receiptBillFields } from "../../../shared/posProfile";
+import { enabledProfileSaleTypes } from "../../../shared/saleTypes";
+import { businessSaleTypes } from "./posSaleTypes";
 import { registerPrinters } from "./posApiPrinters";
 import { userPermissions } from "../../../shared/userPermissions";
-import { branchNumbering, reserveDocumentNumbers } from "./posDocumentNumbers";
+import { profileNumbering, reserveDocumentNumbers } from "./posDocumentNumbers";
 import type { Env } from "./index";
 import { getCatalog } from "./posApiCatalog";
 import { readRegisterCustomerPhoto, registerCustomerDirectory } from "./posApiCustomers";
@@ -78,13 +80,21 @@ function unauthenticated(): never {
 }
 
 function receiptBillInfo(value: unknown) {
-  const rows = object(value).cells;
+  const grid = object(value);
+  const rows = grid.cells;
   if (!Array.isArray(rows) || !rows.length || rows.length > 8) invalid("Choose 1–8 bill information rows");
   const width = Array.isArray(rows[0]) ? rows[0].length : 0;
   if (width < 1 || width > 3) invalid("Choose 1–3 bill information columns");
   const alignments = ["left", "center", "right"] as const;
   const segmenter = new Intl.Segmenter(undefined, {granularity:"grapheme"});
-  return {cells: rows.map(row => {
+  let columnWidths: number[] | undefined;
+  if ("column_widths" in grid) {
+    const widths = grid.column_widths;
+    if (!Array.isArray(widths) || widths.length !== 3) invalid("Choose three bill column widths");
+    columnWidths = widths.map(w => integer(w, "column_widths", 10, 60));
+  }
+  return {...("equal_label_widths" in grid ? {equal_label_widths:boolean(grid.equal_label_widths,"equal_label_widths")} : {}),
+    ...(columnWidths ? {column_widths: columnWidths} : {}), cells: rows.map(row => {
     if (!Array.isArray(row) || row.length !== width) invalid("Bill information rows must have equal widths");
     return row.map(entry => {
       if (entry === null) return null;
@@ -92,7 +102,7 @@ function receiptBillInfo(value: unknown) {
       const field = choice(cell.field, "field", receiptBillFields);
       const label = cell.label;
       if (typeof label !== "string" || Array.from(segmenter.segment(label)).length > 60) invalid("Invalid cell label");
-      const formats = field === "date" ? ["standard","dateTime","date","isoDate","time24","time12"]
+      const formats = ["date","timeIn","timeOut"].includes(field) ? ["standard","dateTime","date","isoDate","time24","time12"]
         : ["subtotal","discount","tax","tip","total"].includes(field) ? ["standard","amountOnly","currencyCode"]
         : field === "guests" ? ["standard","grouped"] : ["standard"];
       return {field, label:label.trim(), label_align:choice(cell.label_align,"label_align",alignments),
@@ -103,31 +113,101 @@ function receiptBillInfo(value: unknown) {
 }
 
 // The register resizes uploads before saving them with the profile's offline receipt settings.
-function receiptLogoPng(value: unknown): string | null {
+function receiptImagePng(value: unknown, maxEdge: number): string | null {
   if (value === null) return null;
-  if (typeof value !== "string" || value.length > 218456) invalid("Receipt logo exceeds 160 KiB");
+  if (typeof value !== "string" || value.length > 218456) invalid("Receipt image exceeds 160 KiB");
   let bytes: Uint8Array;
   try {
     bytes = Uint8Array.from(atob(value), c => c.charCodeAt(0));
   } catch {
-    invalid("Invalid receipt logo encoding");
+    invalid("Invalid receipt image encoding");
   }
-  if (bytes.length < 57 || bytes.length > 163840) invalid("Invalid receipt logo size");
+  if (bytes.length < 57 || bytes.length > 163840) invalid("Invalid receipt image size");
   const png = new DataView(bytes.buffer);
   if (png.getUint32(0) !== 0x89504e47 || png.getUint32(4) !== 0x0d0a1a0a ||
       png.getUint32(8) !== 13 || png.getUint32(12) !== 0x49484452 ||
       png.getUint32(bytes.length - 8) !== 0x49454e44 ||
-      [png.getUint32(16), png.getUint32(20)].some(edge => edge < 1 || edge > 192))
-    invalid("Choose a PNG receipt logo up to 192 pixels per side");
+      [png.getUint32(16), png.getUint32(20)].some(edge => edge < 1 || edge > maxEdge))
+    invalid(`Choose a PNG receipt image up to ${maxEdge} pixels per side`);
   return value;
+}
+
+function receiptSettings(body: Record<string, unknown>) {
+  if (body.template_id !== "pos_receipt" || (body.paper_mm !== 58 && body.paper_mm !== 80))
+    invalid("Choose a thermal receipt and a supported paper width");
+  if (typeof body.heading !== "string" || body.heading.length > 100 ||
+      typeof body.footer !== "string" || body.footer.length > 160)
+    invalid("Invalid receipt heading or footer");
+  // Merge optional header fields so older registers can still save their copy counts.
+  const header: Record<string, string | number | boolean | null> = {};
+  for (const [field, limit] of Object.entries({
+    business_name_km: 100, business_name_en: 100, address: 300, phone: 80, vatin: 64,
+  })) {
+    if (!(field in body)) continue;
+    const value = body[field];
+    if (typeof value !== "string" || value.length > limit) invalid("Invalid " + field);
+    header[field] = value.trim();
+  }
+  if ("khmer_size_pt" in body) header.khmer_size_pt = body.khmer_size_pt === null
+    ? null : integer(body.khmer_size_pt, "khmer_size_pt", 8, 30);
+  for (const key of ["draft_title", "paid_title"] as const) {
+    if (!(key in body)) continue;
+    const title = body[key];
+    if (typeof title !== "string" || Array.from(new Intl.Segmenter(undefined, {granularity:"grapheme"}).segment(title)).length > 100)
+      invalid("Invalid " + key);
+    header[key] = title.trim();
+  }
+  if ("title_font" in body) header.title_font = choice(body.title_font, "title_font", ["noto_khmer", "battambang", "kh_muol"] as const);
+  if ("title_size_pt" in body) header.title_size_pt = body.title_size_pt === null ? null : integer(body.title_size_pt, "title_size_pt", 6, 30);
+  if ("logo_png" in body) header.logo_png = receiptImagePng(body.logo_png, 192);
+  if ("bank_qr_png" in body) header.bank_qr_png = receiptImagePng(body.bank_qr_png, 512);
+  if ("summary_margin_percent" in body) header.summary_margin_percent = integer(body.summary_margin_percent, "summary_margin_percent", 0, 50);
+  for (const key of ["show_secondary_total", "show_exchange_rate", "rate_in_secondary_currency", "total_divider_top", "total_divider_bottom"] as const) {
+    if (key in body) header[key] = boolean(body[key], key);
+  }
+  if ("receipt_number_code" in body) header.receipt_number_code = choice(body.receipt_number_code, "receipt_number_code", ["none", "barcode", "qr"] as const);
+  if ("product_language" in body) header.product_language = choice(body.product_language, "product_language", ["default","en","km"] as const);
+  if ("template_name" in body) {
+    if (typeof body.template_name !== "string" || body.template_name.length > 80) invalid("Invalid receipt template name");
+    header.template_name = body.template_name.trim();
+  }
+  if ("show_bill_note" in body) header.show_bill_note = boolean(body.show_bill_note, "show_bill_note");
+  if ("show_logo" in body) header.show_logo = boolean(body.show_logo, "show_logo");
+  for (const field of ["logo_width_mm", "logo_height_mm", "bank_qr_width_mm", "bank_qr_height_mm"] as const) {
+    if (field in body) header[field] = body[field] === null ? null : integer(body[field], field, 1, 60);
+  }
+  if ("logo_position" in body) header.logo_position = choice(body.logo_position, "logo_position", ["top", "left"] as const);
+  return {
+    template_id: "pos_receipt", paper_mm: body.paper_mm,
+    header_font: choice(body.header_font, "header_font", ["noto_khmer", "kh_muol"] as const),
+    heading: body.heading.trim(), footer: body.footer.trim(), ...header,
+    ...("summary_labels" in body ? { summary_labels: receiptLabels(body.summary_labels,
+      ["subtotal", "discount", "billDiscount", "tip", "total", "secondaryTotal", "payment", "change", "exchangeRate"], 60) } : {}),
+    ...("items" in body ? { items: receiptItemSettings(body.items) } : {}),
+    ...("bill_info" in body ? { bill_info: receiptBillInfo(body.bill_info) } : {}),
+    request_bill_copies: integer(body.request_bill_copies, "request_bill_copies", 1, 10),
+    close_sale_copies: integer(body.close_sale_copies, "close_sale_copies", 1, 10),
+  };
+}
+
+function receiptLabels(value: unknown, allowed: readonly string[], maxLength: number) {
+  const segmenter = new Intl.Segmenter(undefined, {granularity:"grapheme"});
+  return Object.fromEntries(Object.entries(object(value)).map(([key, title]) => {
+    if (!allowed.includes(key) || typeof title !== "string" || Array.from(segmenter.segment(title)).length > maxLength)
+      invalid("Invalid receipt label");
+    return [key, title.trim()];
+  }));
 }
 
 function receiptItemSettings(value: unknown) {
   const items = object(value);
   const result: Record<string, unknown> = {};
+  const allowed = ["number", "description", "quantity", "price", "discount", "amount"];
+  if ("titles" in items) {
+    result.titles = receiptLabels(items.titles, allowed, 40);
+  }
   if ("widths" in items) {
     const widths = object(items.widths);
-    const allowed = ["number", "description", "quantity", "price", "discount", "amount"];
     result.widths = Object.fromEntries(Object.entries(widths).map(([key, width]) => {
       if (!allowed.includes(key)) invalid("Unknown receipt column");
       return [key, integer(width, key, 5, 60)];
@@ -143,7 +223,7 @@ function receiptItemSettings(value: unknown) {
         new Set(list).size !== list.length) invalid("Invalid " + key);
     result[key] = list;
   }
-  for (const key of ["header_background", "header_border_top", "header_border_bottom"]) {
+  for (const key of ["header_background", "header_border_top", "header_border_bottom", "item_divider"]) {
     if (key in items) result[key] = boolean(items[key], key);
   }
   for (const key of ["header_font", "item_font"]) {
@@ -598,42 +678,30 @@ export async function handlePosApi(
       if (request.method !== "PUT") return methodNotAllowed();
       requireManager(identity.role);
       if (readOnly) throw new PosError(402, "READ_ONLY", "The profile is read only.");
-      const body = await bodyOf(request, 256 * 1024);
-      if (body.template_id !== "pos_receipt" || (body.paper_mm !== 58 && body.paper_mm !== 80))
-        invalid("Choose a thermal receipt and a supported paper width");
-      if (typeof body.heading !== "string" || body.heading.length > 100 ||
-          typeof body.footer !== "string" || body.footer.length > 160)
-        invalid("Invalid receipt heading or footer");
-      // Merge optional header fields so older registers can still save their copy counts.
-      const header: Record<string, string | number | boolean | null> = {};
-      for (const [field, limit] of Object.entries({
-        business_name_km: 100, business_name_en: 100, address: 300, phone: 80, vatin: 64,
-      })) {
-        if (!(field in body)) continue;
-        const value = body[field];
-        if (typeof value !== "string" || value.length > limit) invalid("Invalid " + field);
-        header[field] = value.trim();
+      const body = await bodyOf(request, 1536 * 1024);
+      const receipt: Record<string, unknown> = receiptSettings(body);
+      const expectedVersion = "expected_variants_version" in body
+        ? integer(body.expected_variants_version, "expected_variants_version", 0, Number.MAX_SAFE_INTEGER - 1) : null;
+      if (expectedVersion !== null) receipt.variants_version = expectedVersion + 1;
+      if ("variants" in body) {
+        if (!Array.isArray(body.variants)) invalid("Expected receipt templates");
+        const names = new Set([String(receipt.template_name || "Classic thermal receipt").toLowerCase()]);
+        receipt.variants = body.variants.map(value => {
+          const variant = object(value);
+          if ("variants" in variant) invalid("Nested receipt templates are not supported");
+          const name = typeof variant.template_name === "string" ? variant.template_name.trim().toLowerCase() : "";
+          if (!name || names.has(name)) invalid("Receipt templates need distinct names");
+          names.add(name);
+          return receiptSettings(variant);
+        });
       }
-      if ("khmer_size_pt" in body) header.khmer_size_pt = body.khmer_size_pt === null
-        ? null : integer(body.khmer_size_pt, "khmer_size_pt", 8, 30);
-      if ("logo_png" in body) header.logo_png = receiptLogoPng(body.logo_png);
-      if ("show_logo" in body) header.show_logo = boolean(body.show_logo, "show_logo");
-      if ("logo_position" in body) header.logo_position = choice(body.logo_position, "logo_position", ["top", "left"] as const);
-      const receipt = {
-        template_id: "pos_receipt", paper_mm: body.paper_mm,
-        header_font: choice(body.header_font, "header_font", ["noto_khmer", "kh_muol"] as const),
-        heading: body.heading.trim(), footer: body.footer.trim(), ...header,
-        ...("items" in body ? { items: receiptItemSettings(body.items) } : {}),
-        ...("bill_info" in body ? { bill_info: receiptBillInfo(body.bill_info) } : {}),
-        request_bill_copies: integer(body.request_bill_copies, "request_bill_copies", 1, 10),
-        close_sale_copies: integer(body.close_sale_copies, "close_sale_copies", 1, 10),
-      };
       const saved = await sql(db, `UPDATE pos_profiles SET config_json=json_patch(config_json,?1),
         pending_config_json=CASE WHEN pending_config_json IS NULL THEN NULL ELSE json_patch(pending_config_json,?1) END,
         version=version+1 WHERE business_id=?2 AND id=?3 AND is_active=1
+          AND (?4 IS NULL OR coalesce(json_extract(config_json,'$.pos_receipt.variants_version'),0)=?4)
         RETURNING json_extract(config_json,'$.pos_receipt') AS receipt`,
-        JSON.stringify({pos_receipt:receipt}), identity.business_id, profile.id).first<string>("receipt");
-      if (!saved) conflict("The profile is no longer active");
+        JSON.stringify({pos_receipt:receipt}), identity.business_id, profile.id, expectedVersion).first<string>("receipt");
+      if (!saved) conflict("Refresh the profile and reopen receipt settings before saving.");
       return respond({ pos_receipt: JSON.parse(saved) });
     }
     if (path === "/printers") {
@@ -643,13 +711,14 @@ export async function handlePosApi(
     if (path === "/context") {
       if (request.method !== "GET") return methodNotAllowed();
       const settings = posProfileView(profile);
-      const [current, accepted, authority, defaultMenu, numbering, printers] = await Promise.all([
+      const [current, accepted, authority, defaultMenu, numbering, printers, saleTypes] = await Promise.all([
         currentOperations(context),
         paymentTypes(context),
         storeAuthority(context),
         registerDefaultMenu(context),
-        branchNumbering(db, profile.branch_id),
+        profileNumbering(context),
         registerPrinters(db, identity.business_id),
+        businessSaleTypes(db,identity.business_id),
       ]);
       return respond({
         profile: {
@@ -677,6 +746,7 @@ export async function handlePosApi(
         business: {
           id: identity.business_id,
           name: identity.business_name,
+          sale_types: saleTypes.types,
           timezone: identity.timezone,
           currency: identity.currency,
           secondary_currency: identity.currency === "USD" ? "KHR" : "USD",
@@ -684,6 +754,7 @@ export async function handlePosApi(
           currency_precision: { USD: 2, KHR: 0 },
           secondary_exchange_rate: String(identity.secondary_exchange_rate),
         },
+        allowed_sale_types: enabledProfileSaleTypes(saleTypes.types,context.config.allowed_sale_types),
         payment_types: accepted,
         printers,
         local_date: context.localDate,

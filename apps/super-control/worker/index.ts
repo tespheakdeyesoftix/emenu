@@ -442,6 +442,17 @@ export default {
         message.includes("JWT") ||
         message.includes("signature") ||
         message.includes("claim");
+      const controlUnavailable = /Worker "angkor-emenu-api" not found|service binding.*(?:unavailable|not connected)/i.test(message);
+      if (controlUnavailable) {
+        const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+        return responseJson({
+          error: local
+            ? "Control API is unavailable. Start npm run dev:api and npm run dev:super-worker, then try again."
+            : "Business management is temporarily unavailable. Please try again.",
+          code: "CONTROL_API_UNAVAILABLE",
+          requestId,
+        }, 503);
+      }
       return responseJson(
         {
           error: accessFailure

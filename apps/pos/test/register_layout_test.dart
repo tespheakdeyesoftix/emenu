@@ -38,7 +38,8 @@ class _StaffRegister extends RegisterController {
     List<Json>? rows;
     await run(() async {
       rows = [
-        {'user_id': 'cashier', 'name': 'Cashier', 'username': null},
+        {'user_id': 'cashier', 'name': 'Cashier', 'username': 'bakery-cashier'},
+        {'user_id': 'manager', 'name': 'Manager', 'username': 'bakery-manager'},
       ];
     });
     return rows;
@@ -412,59 +413,92 @@ void main() {
     });
   }
 
-  testWidgets('a manager assigns a username from the desktop register', (
-    tester,
-  ) async {
-    final database = RegisterDatabase(NativeDatabase.memory());
-    addTearDown(database.close);
-    addTearDown(Get.reset);
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(1150, 800);
-    final controller = _StaffRegister(database);
-    controller.operator.value = const RegisterOperator(
-      id: 'manager',
-      email: 'manager@example.test',
-      displayName: 'Manager',
-      role: 'manager',
-      failedPins: 0,
-      accessRevoked: false,
-    );
-    controller.snapshot.value = {
-      'context': {
-        'profile': {
-          'name': 'Main',
-          'config': {'table_mode': 'disabled'},
+  for (final width in [1150.0, 420.0]) {
+    testWidgets('a manager assigns a staff username from Profile at width $width', (
+      tester,
+    ) async {
+      final database = RegisterDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      addTearDown(Get.reset);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 800);
+      final controller = _StaffRegister(database);
+      controller.operator.value = const RegisterOperator(
+        id: 'manager',
+        email: 'manager@example.test',
+        displayName: 'Manager',
+        role: 'manager',
+        failedPins: 0,
+        accessRevoked: false,
+      );
+      controller.snapshot.value = {
+        'context': {
+          'profile': {
+            'name': 'Main',
+            'config': {'table_mode': 'disabled'},
+          },
+          'business': {'currency': 'USD'},
+          'capabilities': {'staff_usernames': true},
         },
-        'business': {'currency': 'USD'},
-        'capabilities': {'staff_usernames': true},
-      },
-      'catalog': {'products': []},
-      'tables': [],
-      'customers': [],
-    };
-    await tester.pumpWidget(
-      GetMaterialApp(
-        theme: AppTheme.light,
-        locale: const Locale('en'),
-        translations: PosTranslations(),
-        home: RegisterShell(controller),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Staff usernames'));
-    await tester.pumpAndSettle();
-    expect(find.text('Cashier'), findsOneWidget);
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Username'),
-      'front-till',
-    );
-    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
-    await tester.pumpAndSettle();
-    expect(controller.saved, ('cashier', 'front-till'));
-    expect(tester.takeException(), isNull);
-  });
+        'catalog': {'products': []},
+        'tables': [],
+        'customers': [],
+      };
+      await tester.pumpWidget(
+        GetMaterialApp(
+          theme: AppTheme.light,
+          locale: const Locale('en'),
+          translations: PosTranslations(),
+          home: RegisterShell(controller),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Staff usernames'), findsNothing);
+      if (width >= 800) {
+        await tester.tap(find.byTooltip('Profile'));
+      } else {
+        await tester.tap(find.byIcon(Icons.menu));
+        await tester.pumpAndSettle();
+        expect(find.text('Staff usernames'), findsNothing);
+        await tester.tap(find.widgetWithText(ListTile, 'Profile'));
+      }
+      await tester.pumpAndSettle();
+      final staffSetting = find.widgetWithText(ListTile, 'Staff usernames');
+      await tester.ensureVisible(staffSetting);
+      await tester.tap(staffSetting);
+      await tester.pumpAndSettle();
+      expect(find.text('Cashier'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Username'),
+        'front-till',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(controller.saved, ('cashier', 'front-till'));
+      await tester.tap(find.widgetWithText(TextButton, 'Back'));
+      await tester.pumpAndSettle();
+      controller.operator.value = controller.operator.value!.copyWith(
+        id: 'cashier', displayName: 'Cashier', role: 'editor',
+      );
+      await tester.pumpAndSettle();
+      expect(staffSetting, findsNothing);
+      final ownSetting = find.widgetWithText(ListTile, 'My POS username');
+      await tester.ensureVisible(ownSetting);
+      await tester.tap(ownSetting);
+      await tester.pumpAndSettle();
+      final dialog = find.byType(AlertDialog);
+      expect(find.descendant(of: dialog, matching: find.byType(DropdownButton<String>)), findsNothing);
+      final username = find.widgetWithText(TextField, 'Username');
+      expect(tester.widget<TextField>(username).controller!.text, 'bakery-cashier');
+      await tester.enterText(username, 'my-till');
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(controller.saved, ('cashier', 'my-till'));
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets(
     'Khmer sales view adapts to a desktop rail and phone navigation',
@@ -564,7 +598,14 @@ void main() {
               'code': 'C1',
               'price_minor': 300,
             },
-            {'id': 'tea', 'name': 'Tea', 'code': 'T1', 'price_minor': 200},
+            {
+              'id': 'tea', 'name': 'Tea', 'code': 'T1', 'price_minor': 2000,
+              'portions': [
+                {'id': 'large', 'name': 'Large', 'price_minor': 3000},
+                {'id': 'small', 'name': 'Small', 'price_minor': 2000},
+                {'id': 'medium', 'name': 'Medium', 'price_minor': 2500},
+              ],
+            },
           ],
         };
       await tester.pumpWidget(
@@ -584,6 +625,8 @@ void main() {
       );
       final coffee = find.widgetWithText(ProductCard, 'Coffee');
       final tea = find.widgetWithText(ProductCard, 'Tea');
+      expect(find.text('1 USD = 4,000 KHR'), findsOneWidget);
+      expect(find.descendant(of: tea, matching: find.text(r'$20.00 – $30.00')), findsOneWidget);
       expect(search, findsOneWidget);
       for (final width in [1250.0, 1080.0, 900.0]) {
         tester.view.physicalSize = Size(width, 800);

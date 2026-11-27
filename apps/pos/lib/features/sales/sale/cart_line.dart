@@ -64,6 +64,8 @@ class CartLine {
   bool get hasLineEdits =>
       basePriceOverride != null || priceChangeReason != null || isFree || note != null;
   bool get hasDiscount => discount > 0 || discountBps != null;
+  bool get eligibleForBillDiscount =>
+      product['allow_discount'] != false && !hasDiscount && !isFree && !voided;
   bool get canMerge => !submitted && !hasLineEdits && !hasDiscount;
 
   CartLine withQuantity(num next, {int? discount, Json? order}) => CartLine(
@@ -229,6 +231,7 @@ class CartLine {
     previews ?? [for (final line in lines) line.totals(config)],
     discount,
     (index, amount) => lines[index].totals(config, effectiveDiscount: amount),
+    eligibleForBillDiscount: (index) => lines[index].eligibleForBillDiscount,
     rounding: lines.isEmpty ? 0 : (config['split_rounding_minor'] as int? ?? 0),
   );
 

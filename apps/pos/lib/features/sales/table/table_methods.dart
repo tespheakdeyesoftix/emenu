@@ -40,12 +40,14 @@ extension TableMethods on SaleService {
     var completed = false;
     Json? printResult;
     final printContext = jsonObject(jsonDecode(jsonEncode(context)));
+    if (!await _chooseRequestTemplate(printContext) || !canRequestSubmittedTableBills(table)) return false;
     await register.run(() async {
       final actor = operator.value!;
       await flushCart();
       printResult = await register.sendCommand(RegisterAction.requestTableBills, {
         'table_id': table['id'],
         'bills': references,
+        'requested_template_name': ?printContext['profile']['config']['pos_receipt']?['template_name'],
         'expected_context': operatingContext,
       });
       if (references.any((bill) => bill['id'] == activeBillId)) {

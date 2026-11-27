@@ -16,13 +16,20 @@ class CartFooter extends GetView<SaleController> {
       service.cart.fold<num>(0, (sum, line) => sum + line.quantity),
     );
     final currency = service.currency;
+    final secondaryCurrency = currency == 'USD' ? 'KHR' : 'USD';
+    final rate = service.exchangeRate;
     String? secondary;
+    String? rateLabel;
     try {
       secondary = (primaryToSecondary(
         total,
         currency,
-        service.exchangeRate,
-      )).toMinorCurrency(currency == 'USD' ? 'KHR' : 'USD');
+        rate,
+      )).toMinorCurrency(secondaryCurrency);
+      final value = double.parse(rate);
+      if (value.isFinite && value > 0) {
+        rateLabel = '1 $currency = ${formatExchangeRate(value)} $secondaryCurrency';
+      }
     } on FormatException {
       // Keep the primary amount available if the alternate currency is invalid.
     }
@@ -41,6 +48,7 @@ class CartFooter extends GetView<SaleController> {
             total: total.toMinorCurrency(currency),
             secondary: secondary,
             quantity: quantity,
+            rateLabel: rateLabel,
           ),
           _CartCheckoutActions(
             onPay: service.canStartPayment
@@ -59,11 +67,13 @@ class _CartTotals extends StatelessWidget {
     required this.total,
     required this.secondary,
     required this.quantity,
+    required this.rateLabel,
   });
 
   final String total;
   final String? secondary;
   final num quantity;
+  final String? rateLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -77,6 +87,7 @@ class _CartTotals extends StatelessWidget {
       spacing: 12,
       children: [
         Expanded(
+          flex: 2,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             spacing: 2,
@@ -88,7 +99,13 @@ class _CartTotals extends StatelessWidget {
                   fontWeight: FontWeight.w700,
                 ),
               ),
-              Text('${'cart_total_quantity'.tr} · $quantity', style: muted),
+              Wrap(
+                spacing: 10,
+                children: [
+                  Text('${'cart_total_quantity'.tr} · $quantity', style: muted),
+                  if (rateLabel != null) Text(rateLabel!, style: muted),
+                ],
+              ),
             ],
           ),
         ),

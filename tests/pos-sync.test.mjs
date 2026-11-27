@@ -604,6 +604,61 @@ test("legacy booking alerts still use the saved bot and branch chat after Super 
   assert.equal((await expectStatus(await bookingAdmin(`/${failed.reference}`), 200)).booking.status, "requested");
 });
 
+test("Super Control directory loads and filters registered businesses with pagination", async () => {
+  const worker = await mf.getWorker("super");
+  const directory = (query = "",identity = "super@example.test") => worker.fetch("http://localhost/api/super/businesses" + query, {
+    headers: { "x-test-identity": identity },
+  });
+  await expectStatus(await directory("",""),401);
+  const initial = await expectStatus(await directory(),200);
+  assert.equal(initial.total,2);
+  assert.deepEqual(initial.items.map(business => business.id).sort(),["biz_a","biz_b"]);
+  for (const business of initial.items) {
+    assert.equal(business.memberCount,business.id === "biz_a" ? 2 : 1);
+    assert.equal(business.subscription.status,"unlimited");
+  }
+  const owner = await expectStatus(await directory("?q=a%40example.test"),200);
+  assert.deepEqual(owner.items.map(business => business.id),["biz_a"]);
+  assert.equal((await expectStatus(await directory("?q=does-not-exist"),200)).total,0);
+  const first = await expectStatus(await directory("?pageSize=1&page=1"),200);
+  const next = await expectStatus(await directory("?pageSize=1&page=2"),200);
+  assert.equal(first.totalPages,2);
+  assert.equal(first.items.length,1);
+  assert.equal(next.items.length,1);
+  assert.notEqual(first.items[0].id,next.items[0].id);
+  await db.batch([
+    db.prepare("UPDATE businesses SET is_active=0 WHERE id='biz_b'"),
+    db.prepare("UPDATE business_subscriptions SET current_period_end_at='2000-01-01T00:00:00Z' WHERE business_id='biz_b'"),
+  ]);
+  for (const [query,id] of [["?status=active","biz_a"],["?status=disabled","biz_b"],
+    ["?subscriptionStatus=current","biz_a"],["?subscriptionStatus=expired","biz_b"],["?subscriptionStatus=unlimited","biz_a"]]) {
+    assert.deepEqual((await expectStatus(await directory(query),200)).items.map(business => business.id),[id]);
+  }
+  await db.prepare("UPDATE business_subscriptions SET current_period_end_at=datetime('now','+3 days') WHERE business_id='biz_a'").run();
+  assert.deepEqual((await expectStatus(await directory("?subscriptionStatus=expiring"),200)).items.map(business => business.id),["biz_a"]);
+  assert.equal((await expectStatus(await superRequest("biz_a",undefined,"GET","super@example.test",""),200)).business.id,"biz_a");
+});
+
+test("Super Control reports a missing Control worker as unavailable without masking database errors", async () => {
+  const bundled = await build({
+    entryPoints: [resolve(root,"apps/super-control/worker/index.ts")],
+    bundle: true,write: false,format: "esm",platform: "neutral",target: "es2022",
+  });
+  const { default: handler } = await import("data:text/javascript;base64," + Buffer.from(bundled.outputFiles[0].contents).toString("base64"));
+  const identity = { access: { getIdentity: async () => ({ email: "super@example.test" }) } };
+  const env = { SUPER_ADMIN_EMAIL: "super@example.test",CONTROL_ADMIN: {
+    listBusinesses: () => { throw new Error('Worker "angkor-emenu-api" not found. Make sure it is running locally.'); },
+  } };
+  const failure = await expectStatus(await handler.fetch(new Request("http://localhost/api/super/businesses"),env,identity),503);
+  assert.equal(failure.code,"CONTROL_API_UNAVAILABLE");
+  assert.match(failure.error,/npm run dev:api/);
+  assert.ok(failure.requestId);
+  env.CONTROL_ADMIN.listBusinesses = () => { throw new Error("D1_ERROR: unrelated query failure"); };
+  const database = await expectStatus(await handler.fetch(new Request("http://localhost/api/super/businesses"),env,identity),500);
+  assert.equal(database.code,undefined);
+  assert.equal(database.error,"Request could not be completed");
+});
+
 test("subscription plans publish current prices, provision selected access, and preserve existing subscriptions", async () => {
   const worker = await mf.getWorker("super");
   const plans = (method = "GET", path = "", body, identity = "super@example.test") =>
@@ -2267,10 +2322,14 @@ test("order WebSocket broadcasts saved orders once to authenticated listeners fo
     assert.equal(messages.length, 1);
     assert.deepEqual(foreignMessages, []);
   } finally {
-    for (const socket of sockets) {
+    await Promise.all(sockets.map((socket) => new Promise((resolve) => {
+      if (socket.readyState === WebSocketClient.CLOSED) return resolve();
+      const timeout = setTimeout(() => socket.terminate(), 2000);
       socket.on("error", () => {});
-      socket.terminate();
-    }
+      socket.once("close", () => { clearTimeout(timeout); resolve(); });
+      if (socket.readyState === WebSocketClient.OPEN) socket.close(1000, "Test complete");
+      else if (socket.readyState === WebSocketClient.CONNECTING) socket.terminate();
+    })));
   }
 });
 

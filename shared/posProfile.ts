@@ -56,7 +56,7 @@ export type PosTableStatus = keyof typeof posTableStatusColors;
 export type PosTableStatusColors = Record<PosTableStatus, string>;
 export const posTableStatuses = Object.keys(posTableStatusColors) as PosTableStatus[];
 
-export const receiptBillFields = ["number","date","table","cashier","customer","guests","note","currency","subtotal","discount","tax","tip","total"] as const;
+export const receiptBillFields = ["number","date","timeIn","timeOut","table","cashier","closedBy","customer","guests","note","currency","subtotal","discount","tax","tip","total"] as const;
 export type ReceiptBillCell = {
   field: typeof receiptBillFields[number];
   label: string;
@@ -66,27 +66,48 @@ export type ReceiptBillCell = {
   format: "standard" | "dateTime" | "date" | "isoDate" | "time24" | "time12" | "amountOnly" | "currencyCode" | "grouped";
 };
 
-export type ProfileConfig = {
-  pos_receipt?: {
+export type ReceiptSettings = {
     template_id: "pos_receipt";
+    template_name?: string;
+    product_language?: "default" | "en" | "km";
     paper_mm: 58 | 80;
     header_font: "noto_khmer" | "kh_muol";
     heading: string;
     business_name_km?: string;
     business_name_en?: string;
     khmer_size_pt?: number | null;
+    draft_title?: string;
+    paid_title?: string;
+    title_font?: "noto_khmer" | "battambang" | "kh_muol";
+    title_size_pt?: number | null;
     show_logo?: boolean;
     logo_png?: string | null;
+    summary_margin_percent?: number;
+    summary_labels?: Partial<Record<"subtotal" | "discount" | "billDiscount" | "tip" | "total" | "secondaryTotal" | "payment" | "change" | "exchangeRate", string>>;
+    show_secondary_total?: boolean;
+    total_divider_top?: boolean;
+    total_divider_bottom?: boolean;
+    show_exchange_rate?: boolean;
+    rate_in_secondary_currency?: boolean;
+    show_bill_note?: boolean;
+    receipt_number_code?: "none" | "barcode" | "qr";
+    bank_qr_png?: string | null;
+    bank_qr_width_mm?: number | null;
+    bank_qr_height_mm?: number | null;
     logo_position?: "top" | "left";
+    logo_width_mm?: number | null;
+    logo_height_mm?: number | null;
     address?: string;
     phone?: string;
     vatin?: string;
-    bill_info?: {cells: (ReceiptBillCell | null)[][]};
+    bill_info?: {equal_label_widths?: boolean; cells: (ReceiptBillCell | null)[][]; column_widths?: [number, number, number]};
     items?: {
+      titles?: Partial<Record<"number" | "description" | "quantity" | "price" | "discount" | "amount", string>>;
       widths?: Partial<Record<"number" | "description" | "quantity" | "price" | "discount" | "amount", number>>;
       header_background?: boolean;
       header_border_top?: boolean;
       header_border_bottom?: boolean;
+      item_divider?: boolean;
       header_font?: "noto_khmer" | "battambang" | "kh_muol";
       item_font?: "noto_khmer" | "battambang" | "kh_muol";
       header_size_pt?: number | null;
@@ -98,6 +119,14 @@ export type ProfileConfig = {
     request_bill_copies: number;
     close_sale_copies: number;
   };
+
+export type ProfileConfig = {
+  pos_receipt?: ReceiptSettings & {variants?: ReceiptSettings[]; variants_version?: number};
+  working_day_series_id?: string | null;
+  cashier_shift_series_id?: string | null;
+  sale_series_id?: string | null;
+  allow_close_working_day?: boolean;
+  sale_document_number_on?: "print_bill" | "close_order";
   working_day_enabled: boolean;
   cashier_shift_enabled: boolean;
   show_cash_float_closing_amount?: boolean;
@@ -109,6 +138,8 @@ export type ProfileConfig = {
   selected_ids: string[] | null;
   default_menu_id: string | null;
   default_price_list_id?: string | null;
+  default_sale_type?: string;
+  allowed_sale_types?: string[] | null;
   payment_types: {
     id: string;
     currency: PosCurrency;
@@ -124,6 +155,8 @@ export type ProfileConfig = {
 };
 
 export type ProfileConfigView = ProfileConfig & {
+  default_sale_type: string;
+  allowed_sale_types: string[] | null;
   show_cash_float_closing_amount: boolean;
   default_tax_rule: PosTaxRule | null;
 };

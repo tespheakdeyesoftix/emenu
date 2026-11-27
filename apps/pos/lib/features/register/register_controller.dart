@@ -200,9 +200,11 @@ class RegisterController extends GetxController implements SalesRegister {
   bool allowsAction(String permission) =>
       allowsUserAction(context, operator.value?.role ?? "", permission);
 
-  bool get canManageStaffUsernames =>
-      (operator.value?.role == 'owner' || operator.value?.role == 'manager') &&
+  bool get canEditPosUsername =>
+      operator.value != null &&
       (context['capabilities'] as Map?)?['staff_usernames'] == true;
+  bool get canManageStaffUsernames => canEditPosUsername &&
+      (operator.value?.role == 'owner' || operator.value?.role == 'manager');
 
   @override
   void onInit() {
@@ -328,6 +330,7 @@ class RegisterController extends GetxController implements SalesRegister {
         api,
         operator.value!.id,
         (token) => api.pages(ApiEndpoint.staff, 'staff', token),
+        profileId: installation.value?.profileId,
       );
     });
     return rows;
@@ -336,6 +339,9 @@ class RegisterController extends GetxController implements SalesRegister {
   Future<Json?> setStaffUsername(String id, String input) async {
     Json? saved;
     await run(() async {
+      if (!canEditPosUsername || (!canManageStaffUsernames && id != operator.value?.id)) {
+        throw const FormatException('PERMISSION_DENIED');
+      }
       final api = _api!;
       final username = input.trim();
       final commandId = const Uuid().v4();
@@ -349,6 +355,7 @@ class RegisterController extends GetxController implements SalesRegister {
           commandId: commandId,
           body: {'username': username.isEmpty ? null : username},
         ),
+        profileId: installation.value?.profileId,
       );
       message.value = 'POS_USERNAME_SAVED';
     });

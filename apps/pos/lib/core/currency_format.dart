@@ -109,3 +109,15 @@ extension MinorCurrencyAmount on int {
   String toMinorCurrency([String? currency]) =>
       CurrencyFormatting.current.formatMinor(this, currency);
 }
+
+String formatExchangeRate(double rate) {
+  // A rate can be smaller than the display precision of either currency.
+  final digits = double.parse(rate.toStringAsPrecision(12)).toString();
+  if (digits.contains('e')) return digits;
+  final parts = digits.split('.');
+  final whole = parts.first.replaceAllMapped(
+    RegExp(r'(\d)(?=(\d{3})+$)'),
+    (match) => '${match[1]},',
+  );
+  return parts.length == 1 || parts[1] == '0' ? whole : '$whole.${parts[1]}';
+}

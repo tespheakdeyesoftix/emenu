@@ -133,12 +133,13 @@ int billDiscountAmount(BillDiscount? discount, int subtotal) {
   List<BillTotals> items,
   BillDiscount? discount,
   BillTotals Function(int index, int discount) reprice, {
+  required bool Function(int index) eligibleForBillDiscount,
   int rounding = 0,
 }) {
-  final base = items.fold(
-    0,
-    (sum, line) => sum + line.subtotal - line.discount,
-  );
+  var base = 0;
+  for (final (index, item) in items.indexed) {
+    if (eligibleForBillDiscount(index)) base += item.subtotal;
+  }
   final applied = billDiscountAmount(discount, base);
   final divisor = BigInt.from(base);
   final discountUnits = BigInt.from(applied);
@@ -147,15 +148,15 @@ int billDiscountAmount(BillDiscount? discount, int subtotal) {
   var gross = 0, subtotal = 0, itemDiscount = 0, tax1 = 0, tax2 = 0, tax3 = 0;
   for (final (index, item) in items.indexed) {
     var priced = item;
-    if (applied != 0) {
+    if (applied != 0 && eligibleForBillDiscount(index)) {
       // Round cumulatively so the line shares add up to the exact discount.
-      netThroughLine += item.subtotal - item.discount;
+      netThroughLine += item.subtotal;
       final cumulative = _roundRatio(
         discountUnits * BigInt.from(netThroughLine),
         divisor,
       ).toInt();
       if (cumulative != allocated) {
-        priced = reprice(index, item.discount + cumulative - allocated);
+        priced = reprice(index, cumulative - allocated);
       }
       allocated = cumulative;
     }
@@ -398,10 +399,14 @@ String displayAmount(int minor, String currency) =>
 String displayDiscount(int minor, String currency, {int? rateBps}) {
   final amount = minor.toMinorCurrency(currency);
   if (rateBps == null) return amount;
+  return '${displayDiscountPercent(rateBps)} ($amount)';
+}
+
+String displayDiscountPercent(int rateBps) {
   final rate = (rateBps / 100)
       .toStringAsFixed(2)
       .replaceFirst(RegExp(r'\.?0+$'), '');
-  return '$rate% ($amount)';
+  return '$rate%';
 }
 
 int? parseAmount(String input, String currency, {bool signed = false}) {

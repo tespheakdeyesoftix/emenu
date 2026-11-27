@@ -85,7 +85,7 @@ abstract final class ApiEndpoint {
   /// GET: List customer groups available to the register.
   static const customerGroups = '/customer-groups';
 
-  /// GET: List staff and POS usernames using a manager session. No body.
+  /// GET: Staff see their own POS username. Managers see eligible profile staff.
   /// Query example: `{"page":"1","page_size":"100"}`.
   static const staff = '/staff';
 

@@ -219,6 +219,7 @@ class _CartGroupState extends State<_CartGroup> {
     final amounts = controller.service.previewTotalOf(line);
     final card = CartItemRow(
       line: line,
+      productLanguage: controller.screenSettings.languageCode(Get.locale?.languageCode ?? 'km'),
       statusColor: line.voided
           ? Theme.of(context).colorScheme.error
           : line.submitted

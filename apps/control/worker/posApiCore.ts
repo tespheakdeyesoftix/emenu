@@ -136,6 +136,12 @@ export function errorResponse(error: unknown): Response {
   const limit = planLimitError(error);
   if (limit) return respond(limit, 409);
   const message = String(error);
+  if (message.includes("DOCUMENT_SERIES_IN_USE"))
+    return respond({code:"DOCUMENT_SERIES_IN_USE",error:"This series is used by a profile or reserved numbers. Keep its document table and change profile selections before deleting it."},409);
+  if (message.includes("INVALID_DOCUMENT_SERIES"))
+    return respond({code:"INVALID_DOCUMENT_SERIES",error:"Choose a document series from this business for the correct document table."},409);
+  if (message.includes("DOCUMENT_SERIES_EXHAUSTED"))
+    return respond({code:"DOCUMENT_SERIES_EXHAUSTED",error:"This series has reached its maximum number. Create a new series."},409);
   if (message.includes("INVALID_DOCUMENT_RANGE"))
     return respond({ code: "INVALID_DOCUMENT_RANGE", error: "The document number does not belong to this register or working period." }, 409);
   if (
@@ -361,6 +367,13 @@ function normalizeProfileConfig(config: ProfileConfig): ProfileConfigView {
     ...settings,
     show_cash_float_closing_amount: config.show_cash_float_closing_amount ?? true,
     default_menu_id: config.default_menu_id ?? null,
+    default_sale_type: config.default_sale_type ?? "dine_in",
+    allowed_sale_types: config.allowed_sale_types ?? null,
+    working_day_series_id: config.working_day_series_id ?? null,
+    cashier_shift_series_id: config.cashier_shift_series_id ?? null,
+    sale_series_id: config.sale_series_id ?? null,
+    allow_close_working_day: config.allow_close_working_day ?? true,
+    sale_document_number_on: config.sale_document_number_on ?? "print_bill",
     default_price_list_id: config.default_price_list_id ?? null,
     prompt_guest_cover: config.prompt_guest_cover ?? false,
     table_status_colors: { ...posTableStatusColors, ...config.table_status_colors },

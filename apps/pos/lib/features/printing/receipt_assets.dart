@@ -22,16 +22,20 @@ String? receiptLogoUrl(Json config) {
   return primary is String && primary.trim().isNotEmpty ? primary : null;
 }
 
+Future<ui.Image> decodeReceiptPng(String encoded) async {
+  final codec = await ui.instantiateImageCodec(base64Decode(encoded));
+  try {
+    return (await codec.getNextFrame()).image;
+  } finally {
+    codec.dispose();
+  }
+}
+
 Future<ui.Image?> receiptLogo(Json config) async {
   try {
     final uploaded = (config['pos_receipt'] as Map?)?['logo_png'];
     if (uploaded is String && uploaded.isNotEmpty) {
-      final codec = await ui.instantiateImageCodec(base64Decode(uploaded));
-      try {
-        return (await codec.getNextFrame()).image;
-      } finally {
-        codec.dispose();
-      }
+      return await decodeReceiptPng(uploaded);
     }
     final url = receiptLogoUrl(config);
     if (url == null) return null;

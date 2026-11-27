@@ -4,6 +4,7 @@ import {
   allowsCashFloat,
   choice,
   conflict,
+  PosError,
   currencyOf,
   integer,
   invalid,
@@ -333,6 +334,8 @@ export async function writeDay(
   const { db, identity, profile, now } = context;
   const { business_id: businessId, user_id: actor } = identity;
   requirePosPermission(context, id ? "allow_close_working_day" : "allow_start_working_day");
+  if(id&&context.config.allow_close_working_day===false)
+    throw new PosError(403,"PROFILE_WORKING_DAY_CLOSE_FORBIDDEN","This POS profile is not allowed to close the working day");
   if (!id) {
     if (!context.config.working_day_enabled)
       conflict("Working days are disabled on this profile", "FEATURE_DISABLED");

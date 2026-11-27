@@ -18,6 +18,8 @@ export type PosTableGroup = NamedOption & { branch_id: string };
 export type PosPaymentOption = NamedOption & { kind: PaymentKind; payment_type_group?: PaymentTypeGroup | null; currency: PosCurrency | null };
 
 export type PosProfileOptions = {
+  document_series?: import("../../../../shared/managedDocumentSeries").ManagedDocumentSeries[];
+  sale_types?: import("../../../../shared/saleTypes").SaleType[];
   branches: NamedOption[];
   table_groups: PosTableGroup[];
   categories: CatalogOption[];

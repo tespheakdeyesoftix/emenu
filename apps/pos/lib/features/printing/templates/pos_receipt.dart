@@ -21,10 +21,29 @@ enum ReceiptItemColumn {
   const ReceiptItemColumn(this.field, this.heading, this.defaultWidth);
   final String field, heading;
   final int defaultWidth;
+  String defaultHeading(int paperMm) =>
+      this == amount && paperMm == 58 ? 'Amt' : heading;
   bool get optional => this == number || this == discount;
 }
 
 enum ReceiptItemDetail { code, modifiers, note, free }
+
+enum ReceiptNumberCode { none, barcode, qr }
+
+enum ReceiptSummaryLabel {
+  subtotal('Subtotal', 'bill_field_subtotal'),
+  discount('Product Discount', 'receipt_item_discount'),
+  billDiscount('Bill Discount', 'cart_bill_discount'),
+  tip('Tip', 'bill_field_tip'),
+  total('សរុប / Total', 'bill_field_total'),
+  secondaryTotal('Total', 'receipt_secondary_total'),
+  payment('', 'receipt_payment_prefix'),
+  change('Change', 'payment_change_due'),
+  exchangeRate('Exchange rate', 'receipt_exchange_rate');
+
+  const ReceiptSummaryLabel(this.defaultText, this.settingLabel);
+  final String defaultText, settingLabel;
+}
 
 enum ReceiptTableFont {
   notoKhmer('noto_khmer', 'Noto Sans Khmer'),
@@ -41,11 +60,13 @@ enum ReceiptTableFont {
 class ReceiptItemSettings {
   const ReceiptItemSettings({
     this.widths = const {},
+    this.titles = const {},
     this.hiddenColumns = const {},
     this.hiddenDetails = const {},
     this.headerBackground = false,
     this.headerBorderTop = true,
     this.headerBorderBottom = true,
+    this.itemDivider = false,
     this.headerFont = ReceiptTableFont.notoKhmer,
     this.itemFont = ReceiptTableFont.notoKhmer,
     this.headerSizePt,
@@ -53,9 +74,12 @@ class ReceiptItemSettings {
   });
 
   final Map<ReceiptItemColumn, int> widths;
+  final Map<ReceiptItemColumn, String> titles;
+  static const maxTitleLength = 40;
   final Set<ReceiptItemColumn> hiddenColumns;
   final Set<ReceiptItemDetail> hiddenDetails;
   final bool headerBackground, headerBorderTop, headerBorderBottom;
+  final bool itemDivider;
   final ReceiptTableFont headerFont, itemFont;
   final int? headerSizePt, itemSizePt;
   static const minWidth = 5, maxWidth = 60;
@@ -69,14 +93,23 @@ class ReceiptItemSettings {
   factory ReceiptItemSettings.fromJson(Object? saved) {
     if (saved is! Map) return const ReceiptItemSettings();
     final widths = saved['widths'];
+    final titles = saved['titles'];
     final columns = saved['hidden_columns'];
     final details = saved['hidden_details'];
     int? size(Object? value) =>
         value is int && value >= minSizePt && value <= maxSizePt ? value : null;
     return ReceiptItemSettings(
+      titles: {
+        if (titles is Map)
+          for (final c in ReceiptItemColumn.values)
+            if (titles[c.name] case final String title
+                when title.trim().isNotEmpty)
+              c: title.trim(),
+      },
       headerBackground: saved['header_background'] == true,
       headerBorderTop: saved['header_border_top'] != false,
       headerBorderBottom: saved['header_border_bottom'] != false,
+      itemDivider: saved['item_divider'] == true,
       headerFont: ReceiptTableFont.read(saved['header_font']),
       itemFont: ReceiptTableFont.read(saved['item_font']),
       headerSizePt: size(saved['header_size_pt']),
@@ -106,11 +139,15 @@ class ReceiptItemSettings {
     'header_background': headerBackground,
     'header_border_top': headerBorderTop,
     'header_border_bottom': headerBorderBottom,
+    'item_divider': itemDivider,
     'header_font': headerFont.id,
     'item_font': itemFont.id,
     'header_size_pt': headerSizePt,
     'item_size_pt': itemSizePt,
     'widths': {for (final c in ReceiptItemColumn.values) c.name: width(c)},
+    'titles': {
+      for (final c in ReceiptItemColumn.values) c.name: titles[c]?.trim() ?? '',
+    },
     'hidden_columns': [
       for (final c in ReceiptItemColumn.values)
         if (c.optional && hiddenColumns.contains(c)) c.name,
@@ -125,14 +162,34 @@ class ReceiptItemSettings {
 class PosReceiptSettings {
   const PosReceiptSettings({
     this.design = PosReceiptDesign.classic,
+    this.templateName = '',
+    this.productLanguage = 'default',
     this.paperMm = 80,
     this.headerFont = 'noto_khmer',
     this.khmerSizePt,
+    this.draftTitle = defaultDraftTitle,
+    this.paidTitle = defaultPaidTitle,
+    this.titleFont = ReceiptTableFont.notoKhmer,
+    this.titleSizePt,
     this.nameKm = '',
     this.nameEn = '',
     this.showLogo = true,
     this.logoPng,
     this.logoPosition = 'top',
+    this.logoWidthMm,
+    this.logoHeightMm,
+    this.summaryMarginPercent = 0,
+    this.summaryLabels = const {},
+    this.showSecondaryTotal = false,
+    this.totalDividerTop = false,
+    this.totalDividerBottom = false,
+    this.showExchangeRate = false,
+    this.rateInSecondaryCurrency = true,
+    this.showBillNote = false,
+    this.receiptNumberCode = ReceiptNumberCode.none,
+    this.bankQrPng,
+    this.bankQrWidthMm,
+    this.bankQrHeightMm,
     this.address = '',
     this.phone = '',
     this.vatin = '',
@@ -144,6 +201,13 @@ class PosReceiptSettings {
   });
 
   final PosReceiptDesign design;
+  final String templateName, productLanguage;
+
+  static List<PosReceiptSettings> templates(Json config) => [
+    PosReceiptSettings.fromConfig(config),
+    for (final row in jsonRows((config['pos_receipt'] as Map?)?['variants']))
+      PosReceiptSettings.fromConfig({'pos_receipt': row}),
+  ];
   final int paperMm, requestCopies, paidCopies;
   final String headerFont,
       nameKm,
@@ -154,8 +218,35 @@ class PosReceiptSettings {
       vatin,
       footer;
   final int? khmerSizePt;
+  static const defaultDraftTitle = 'ពង្រាង · DRAFT';
+  static const defaultPaidTitle = 'បង្កាន់ដៃ · Paid receipt';
+  final String draftTitle, paidTitle;
+  String get draftHeading =>
+      draftTitle.trim().isEmpty ? defaultDraftTitle : draftTitle.trim();
+  String get paidHeading =>
+      paidTitle.trim().isEmpty ? defaultPaidTitle : paidTitle.trim();
+  final ReceiptTableFont titleFont;
+  final int? titleSizePt;
   final bool showLogo;
   final String? logoPng;
+  final int? logoWidthMm, logoHeightMm;
+  final int summaryMarginPercent;
+  final Map<ReceiptSummaryLabel, String> summaryLabels;
+  final bool showSecondaryTotal, showExchangeRate, rateInSecondaryCurrency;
+  final bool totalDividerTop, totalDividerBottom;
+  String summaryLabel(ReceiptSummaryLabel field) {
+    final label = summaryLabels[field]?.trim() ?? '';
+    return label.isEmpty ? field.defaultText : label;
+  }
+
+  final bool showBillNote;
+  final ReceiptNumberCode receiptNumberCode;
+  final String? bankQrPng;
+  final int? bankQrWidthMm, bankQrHeightMm;
+  static const maxSummaryMargin = 50;
+  static const defaultQrMm = 32;
+  static const maxLogoMm = 60;
+  static int autoLogoMm(int paperMm) => paperMm == 58 ? 11 : 14;
   final ReceiptItemSettings items;
   final ReceiptBillInfo billInfo;
   static const minSizePt = 8, maxSizePt = 30;
@@ -177,8 +268,21 @@ class PosReceiptSettings {
         saved.containsKey('business_name_en');
     final legacyIsKhmer = RegExp(r'[\u1780-\u17ff]').hasMatch(legacy);
     final size = saved['khmer_size_pt'];
+    final titleSize = saved['title_size_pt'];
+    int? imageDimension(String key) => switch (saved[key]) {
+      final int mm when mm >= 1 && mm <= maxLogoMm => mm,
+      _ => null,
+    };
     return PosReceiptSettings(
+      templateName: saved['template_name'] as String? ?? '',
+      productLanguage: switch (saved['product_language']) { 'en' => 'en', 'km' => 'km', _ => 'default' },
       design: design,
+      draftTitle: saved['draft_title'] as String? ?? defaultDraftTitle,
+      paidTitle: saved['paid_title'] as String? ?? defaultPaidTitle,
+      titleFont: ReceiptTableFont.read(saved['title_font']),
+      titleSizePt: titleSize is int && titleSize >= 6 && titleSize <= 30
+          ? titleSize
+          : null,
       paperMm: saved['paper_mm'] == 58 ? 58 : 80,
       headerFont: saved['header_font'] == 'kh_muol' ? 'kh_muol' : 'noto_khmer',
       nameKm:
@@ -193,6 +297,32 @@ class PosReceiptSettings {
       showLogo: saved['show_logo'] != false,
       logoPng: saved['logo_png'] as String?,
       logoPosition: saved['logo_position'] == 'left' ? 'left' : 'top',
+      logoWidthMm: imageDimension('logo_width_mm'),
+      logoHeightMm: imageDimension('logo_height_mm'),
+      summaryMarginPercent: switch (saved['summary_margin_percent']) {
+        final int value when value >= 0 && value <= maxSummaryMargin => value,
+        _ => 0,
+      },
+      summaryLabels: {
+        if (saved['summary_labels'] case final Map labels)
+          for (final field in ReceiptSummaryLabel.values)
+            if (labels[field.name] case final String label
+                when label.trim().isNotEmpty)
+              field: label.trim(),
+      },
+      showSecondaryTotal: saved['show_secondary_total'] == true,
+      totalDividerTop: saved['total_divider_top'] == true,
+      totalDividerBottom: saved['total_divider_bottom'] == true,
+      showExchangeRate: saved['show_exchange_rate'] == true,
+      rateInSecondaryCurrency: saved['rate_in_secondary_currency'] != false,
+      showBillNote: saved['show_bill_note'] == true,
+      receiptNumberCode: ReceiptNumberCode.values
+              .where((code) => code.name == saved['receipt_number_code'])
+              .firstOrNull ??
+          ReceiptNumberCode.none,
+      bankQrPng: saved['bank_qr_png'] as String?,
+      bankQrWidthMm: imageDimension('bank_qr_width_mm'),
+      bankQrHeightMm: imageDimension('bank_qr_height_mm'),
       address: saved['address'] as String? ?? '',
       phone: saved['phone'] as String? ?? '',
       vatin: saved['vatin'] as String? ?? '',
@@ -208,15 +338,38 @@ class PosReceiptSettings {
 
   Json toJson() => {
     'template_id': design.id,
+    'template_name': templateName.trim(),
+    'product_language': productLanguage,
     'paper_mm': paperMm,
     'header_font': headerFont,
     'heading': nameKm.trim().isNotEmpty ? nameKm.trim() : nameEn.trim(),
     'business_name_km': nameKm.trim(),
     'business_name_en': nameEn.trim(),
     'khmer_size_pt': khmerSizePt,
+    'draft_title': draftHeading,
+    'paid_title': paidHeading,
+    'title_font': titleFont.id,
+    'title_size_pt': titleSizePt,
     'show_logo': showLogo,
     'logo_png': logoPng,
     'logo_position': logoPosition,
+    'logo_width_mm': logoWidthMm,
+    'logo_height_mm': logoHeightMm,
+    'summary_margin_percent': summaryMarginPercent,
+    'summary_labels': {
+      for (final field in ReceiptSummaryLabel.values)
+        field.name: summaryLabels[field]?.trim() ?? '',
+    },
+    'show_secondary_total': showSecondaryTotal,
+    'total_divider_top': totalDividerTop,
+    'total_divider_bottom': totalDividerBottom,
+    'show_exchange_rate': showExchangeRate,
+    'rate_in_secondary_currency': rateInSecondaryCurrency,
+    'show_bill_note': showBillNote,
+    'receipt_number_code': receiptNumberCode.name,
+    'bank_qr_png': bankQrPng,
+    'bank_qr_width_mm': bankQrWidthMm,
+    'bank_qr_height_mm': bankQrHeightMm,
     'address': address.trim(),
     'phone': phone.trim(),
     'vatin': vatin.trim(),
@@ -257,39 +410,39 @@ class PosReceiptSettings {
       bool optional = false,
     }) => {
       if (optional) 'when_present': field,
+      if (summaryMarginPercent > 0) 'left_inset_percent': summaryMarginPercent,
       'bold': total,
       if (total) 'size_pt': wide ? 13 : 11,
-      'columns': [
-        [
-          {'text': label},
-        ],
-        [
-          {'text': '{{$field}}', 'align': 'right'},
-        ],
-      ],
-      'widths': [1, 1],
+      'summary_amount': field,
+      'label': label,
     };
     return ReceiptTemplate({
       'id': design.id,
       'name': 'Classic thermal receipt',
       ...toJson(),
       'layout': {
+        'product_language': productLanguage,
         'version': 1,
         'paper_mm': paperMm,
+        if (bankQrPng != null) 'bank_qr_png': bankQrPng,
         'size_pt': wide ? 9 : 8,
         'business': {
+          for (final field in ReceiptSummaryLabel.values)
+            'summary_${field.name}': summaryLabel(field),
           'receipt_km': nameKm.trim(),
           'receipt_en': nameEn.trim(),
           'receipt_address': address.trim(),
           'receipt_phone': phone.trim(),
           'receipt_vatin': vatin.trim(),
           'receipt_footer': footer.trim(),
+          'draft_title': draftHeading,
+          'paid_title': paidHeading,
         },
         'blocks': [
           if (showLogo)
             {
-              'logo_mm': wide ? 14 : 11,
-              'max_height_mm': wide ? 14 : 11,
+              'logo_mm': logoWidthMm ?? autoLogoMm(paperMm),
+              'max_height_mm': logoHeightMm ?? autoLogoMm(paperMm),
               if (!leftLogo) 'gap_after_mm': 1.5,
               'align': 'center',
               if (leftLogo) 'beside': names,
@@ -305,15 +458,18 @@ class PosReceiptSettings {
           for (final paid in [false, true])
             {
               'text': paid
-                  ? 'បង្កាន់ដៃ · Paid receipt'
-                  : 'វិក្កយបត្រ · Request bill',
+                  ? '{{business.paid_title}}'
+                  : '{{business.draft_title}}',
+              'font': titleFont.label,
+              'use_selected_face': true,
+              if (titleSizePt != null) 'size_pt': titleSizePt,
               'when': {
                 'field': 'sale.status',
                 'operator': '==',
                 'value': paid ? 'paid' : 'bill_requested',
               },
               'align': 'center',
-              'bold': true,
+              'bold': titleFont != ReceiptTableFont.khMuol,
             },
           {'divider': true},
           ...billInfo.blocks,
@@ -323,13 +479,18 @@ class PosReceiptSettings {
               for (final column in items.columns)
                 {
                   'field': column.field,
-                  'label': !wide && column == ReceiptItemColumn.amount
-                      ? 'Amt'
-                      : column.heading,
+                  'label':
+                      items.titles[column] ?? column.defaultHeading(paperMm),
+                  if (column == ReceiptItemColumn.number ||
+                      column == ReceiptItemColumn.quantity)
+                    'align': 'center',
+                  if (items.titles.containsKey(column)) 'wrap_heading': true,
                   'width': items.width(column),
                 },
             ],
             'column_gap_pt': 1.5,
+            'row_padding_pt': 1,
+            'item_divider': items.itemDivider,
             'fit_numeric_cells': true,
             'font': items.itemFont.label,
             'size_pt': items.itemSizePt ?? (wide ? 8.5 : 7.5),
@@ -349,21 +510,53 @@ class PosReceiptSettings {
               if (!items.hiddenDetails.contains(ReceiptItemDetail.code))
                 {'field': 'code', 'inline': true},
               {'field': 'name', 'inline': true},
+              if (!items.hiddenDetails.contains(ReceiptItemDetail.free))
+                {
+                  'text': '- FREE',
+                  'when': 'is_free',
+                  'inline': true,
+                  'bold': true,
+                },
               {'field': 'portion', 'hide_if': 'Normal', 'prefix': '· '},
               if (!items.hiddenDetails.contains(ReceiptItemDetail.modifiers))
                 {'field': 'modifiers', 'prefix': '+ '},
               if (!items.hiddenDetails.contains(ReceiptItemDetail.note))
                 {'field': 'note', 'prefix': '· '},
-              if (!items.hiddenDetails.contains(ReceiptItemDetail.free))
-                {'text': 'Free', 'when': 'is_free', 'bold': true},
+              if (items.hiddenColumns.contains(ReceiptItemColumn.discount))
+                {
+                  'field': 'product.discount_detail',
+                  'prefix': items.titles[ReceiptItemColumn.discount] ?? 'discount',
+                },
             ],
           },
           {'divider': true},
-          amountRow('Subtotal', 'sale.subtotal'),
-          amountRow('Discount', 'sale.discount', optional: true),
-          amountRow('Tax', 'sale.tax', optional: true),
-          amountRow('Tip', 'sale.tip', optional: true),
-          amountRow('សរុប / Total', 'sale.payable', total: true),
+          amountRow('{{business.summary_subtotal}}', 'sale.subtotal'),
+          {
+            'each': 'discounts',
+            'blocks': [
+              amountRow(
+                '{{discount_line.label}}',
+                'discount_line.amount',
+              ),
+            ],
+          },
+          {
+            'each': 'taxes',
+            'blocks': [amountRow('{{tax.label}}', 'tax.amount')],
+          },
+          amountRow('{{business.summary_tip}}', 'sale.tip', optional: true),
+          if (totalDividerTop) {'divider': true},
+          amountRow('{{business.summary_total}}', 'sale.payable', total: true),
+          if (showSecondaryTotal)
+            amountRow(
+              (summaryLabels[ReceiptSummaryLabel.secondaryTotal]?.trim() ?? '').isEmpty
+                  ? '{{business.summary_secondaryTotal}} ({{summary.secondary_currency}})'
+                  : '{{business.summary_secondaryTotal}}',
+              'summary.secondary_total',
+              total: true,
+              optional: true,
+            ),
+          if (totalDividerBottom) {'divider': true},
           {
             'each': 'payments',
             'blocks': [
@@ -371,8 +564,10 @@ class PosReceiptSettings {
                 {
                   ...amountRow(
                     change
-                        ? 'Change · {{payment.payment_type_name}}'
-                        : '{{payment.payment_type_name}}',
+                        ? '{{business.summary_change}} · {{payment.payment_type_name}}'
+                        : summaryLabel(ReceiptSummaryLabel.payment).isEmpty
+                        ? '{{payment.payment_type_name}}'
+                        : '{{business.summary_payment}} · {{payment.payment_type_name}}',
                     'payment.amount',
                   ),
                   'when': {
@@ -383,10 +578,33 @@ class PosReceiptSettings {
                 },
             ],
           },
+          if (showExchangeRate)
+            amountRow(
+              '{{business.summary_exchangeRate}}',
+              rateInSecondaryCurrency
+                  ? 'summary.rate_in_secondary'
+                  : 'summary.rate_in_main',
+              optional: true,
+            ),
+          if (showBillNote)
+            {'text': '{{sale.note}}', 'when_present': 'sale.note'},
+          if (bankQrPng != null)
+            {
+              'image': 'bank_qr',
+              'logo_mm': bankQrWidthMm ?? defaultQrMm,
+              'max_height_mm': bankQrHeightMm ?? defaultQrMm,
+              'align': 'center',
+              'gap_after_mm': 3,
+            },
           if (footer.trim().isNotEmpty) ...[
             {'divider': true},
             {'text': '{{business.receipt_footer}}', 'align': 'center'},
           ],
+          if (receiptNumberCode != ReceiptNumberCode.none)
+            {
+              'receipt_number_code': receiptNumberCode.name,
+              'when': {'field': 'sale.status', 'operator': '==', 'value': 'paid'},
+            },
         ],
       },
     });
@@ -394,16 +612,20 @@ class PosReceiptSettings {
 
   static ReceiptData sample(Json context, ReceiptPrintEvent event) {
     final paid = event == ReceiptPrintEvent.closeSale;
+    final now = DateTime.now().toUtc();
     final business = jsonObject(context['business'] ?? {});
     final khr = business['currency'] == 'KHR';
     int minor(int cents) => khr ? cents * 40 : cents;
     return ReceiptData({
       'business': {'name': 'ហាងនំប៉័ង', ...business},
       'bill': {
-        'number': 'SAMPLE · POS-PRINT-TEST',
-        'date': DateTime.now().toUtc().toIso8601String(),
+        'number': 'SAMPLE-POS-PRINT-TEST',
+        'date': now.toIso8601String(),
+        'time_in': now.subtract(const Duration(minutes: 45)).toIso8601String(),
+        if (paid) 'time_out': now.toIso8601String(),
         'table': 'A01',
-        'cashier': 'Dara',
+        'cashier': paid ? 'Sokha' : 'Dara',
+        'closed_by': paid ? 'Sokha' : 'Dara',
       },
       'sale': {
         'id': 'POS-PRINT-TEST',
@@ -413,9 +635,21 @@ class PosReceiptSettings {
         'tip_minor': 0,
         'status': paid ? 'paid' : 'bill_requested',
         'currency': khr ? 'KHR' : 'USD',
+        'secondary_exchange_rate':
+            business['secondary_exchange_rate'] ?? (khr ? '0.00025' : '4000'),
         'subtotal_minor': minor(800),
         'discount_minor': minor(50),
+        'bill_discount': {'amount_minor': minor(25), 'note': 'Voucher'},
+        'bill_discount_amount_minor': minor(25),
         'tax_minor': minor(75),
+        'tax_rule': {
+          'tax_1_name': 'VAT',
+          'tax_1_rate': 8,
+          'tax_2_name': 'Local tax',
+          'tax_2_rate': 2,
+        },
+        'tax_1_amount': minor(60),
+        'tax_2_amount': minor(15),
         'total_minor': minor(825),
         'payable_minor': minor(825),
       },
@@ -424,6 +658,8 @@ class PosReceiptSettings {
           'line_number': 1,
           'product_code': 'C01',
           'product_name': 'កាហ្វេទឹកដោះគោ',
+          'name_km': 'កាហ្វេទឹកដោះគោ',
+          'name_en': 'Milk coffee',
           'portion_name': 'Large',
           'modifiers': [
             {'label_en': 'Oat milk'},
@@ -431,13 +667,15 @@ class PosReceiptSettings {
           'note': 'Less ice',
           'quantity': 2,
           'unit_price_minor': minor(275),
-          'discount_minor': minor(50),
-          'total_minor': minor(500),
+          'discount_minor': minor(25),
+          'total_minor': minor(525),
         },
         {
           'line_number': 2,
           'product_code': 'B02',
           'product_name': 'Butter croissant',
+          'name_en': 'Butter croissant',
+          'name_km': 'នំក្រូសង់ប៊ឺ',
           'quantity': 1,
           'unit_price_minor': minor(250),
           'total_minor': minor(250),
@@ -446,6 +684,8 @@ class PosReceiptSettings {
           'line_number': 3,
           'product_code': 'T01',
           'product_name': 'Tea',
+          'name_en': 'Tea',
+          'name_km': 'តែ',
           'is_free': true,
           'quantity': 1,
           'unit_price_minor': 0,

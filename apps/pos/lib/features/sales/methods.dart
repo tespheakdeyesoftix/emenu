@@ -72,6 +72,8 @@ extension SaleMethods on SaleController {
         types: service.quotePaymentTypes,
         defaultType: service.config['default_payment_type_id'] as String?,
         tipsEnabled: service.supportsSaleTips,
+        receiptTemplates: PosReceiptSettings.templates(service.config),
+        requestedTemplateName: service.requestedTemplateName,
         customer: service.selectedCustomer,
       ),
     );
@@ -83,7 +85,7 @@ extension SaleMethods on SaleController {
         !_validatePayment(total)) {
       return;
     }
-    await service.checkout(payment.entries, tip: payment.tip, printReceipt: payment.printReceipt);
+    await service.checkout(payment.entries, tip: payment.tip, printReceipt: payment.printReceipt, receiptTemplate: payment.receiptTemplate);
   }
 
   Future<void> quickPay(BuildContext context) async {
@@ -104,11 +106,18 @@ extension SaleMethods on SaleController {
               'amount': tender.amount.toMinorCurrency(tender.currency),
               'method': tender.name,
             });
+      final templates = PosReceiptSettings.templates(service.config);
+      var selected = preferredReceiptTemplate(templates, service.requestedTemplateName);
       final printReceipt = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           title: Text('sale_quick_pay'.tr),
-          content: Text(confirmation),
+          content: templates.length == 1 ? Text(confirmation) : SizedBox(width: 360,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text(confirmation), const SizedBox(height: 16),
+              ReceiptTemplatePicker(templates: templates, initialSelection: selected, onChanged: (v) => selected = v),
+            ]),
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext),
@@ -147,7 +156,8 @@ extension SaleMethods on SaleController {
             'amount_minor': tender.amount,
             'entry_type': 'tender',
           },
-      ], closeSaleOnSuccess: true, printReceipt: printReceipt);
+      ], closeSaleOnSuccess: true, printReceipt: printReceipt,
+        receiptTemplate: templates.length > 1 && printReceipt ? selected.toJson() : null);
     } on FormatException catch (error) {
       service.register.showError(error);
     }

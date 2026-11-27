@@ -46,6 +46,8 @@ extension HeldBillMethods on SaleService {
     var completed = false;
     Json? printResult;
     final printContext = jsonObject(jsonDecode(jsonEncode(context)));
+    if (requestBill && (!await _chooseRequestTemplate(printContext) ||
+        !canRequestSplitBills || activeHeldBill != source || hasUnsavedBillChanges)) return false;
     await register.run(() async {
       final actor = operator.value!;
       await flushCart();
@@ -54,6 +56,7 @@ extension HeldBillMethods on SaleService {
         'bill_revision': source.revision,
         'expected_context': operatingContext,
         if (requestBill) 'request_bill': true,
+        if (requestBill) 'requested_template_name': ?printContext['profile']['config']['pos_receipt']?['template_name'],
         if (quantities == null)
           'restore_split': true
         else if (tableBills.isEmpty)
@@ -180,7 +183,7 @@ extension HeldBillMethods on SaleService {
     if (bill == null || !billRequested || busy.value || commandPending.value) return;
     try {
       await ReceiptPrinting.instance.printBatch(
-        [ReceiptData.requested(bill, context)], _printerConfig(config), ReceiptPrintEvent.requestBill,
+        [ReceiptData.requested(bill, context, operatorName: operator.value?.displayName)], _printerConfig(config), ReceiptPrintEvent.requestBill,
         automatic: false,
       );
     } catch (error) { register.showError(error); }
@@ -334,6 +337,8 @@ extension HeldBillMethods on SaleService {
     var saved = false;
     Json? printResult;
     final printContext = jsonObject(jsonDecode(jsonEncode(context)));
+    if (tableStatus == 'bill_requested' &&
+        (!await _chooseRequestTemplate(printContext) || !canSubmit || hasTableMove)) return false;
     await register.run(() async {
       await flushCart();
       final continueAtTable =
@@ -341,6 +346,7 @@ extension HeldBillMethods on SaleService {
       final result = await register.sendCommand(RegisterAction.hold, {
         ..._cartCommand(),
         'table_status': tableStatus,
+        if (tableStatus == 'bill_requested') 'requested_template_name': ?printContext['profile']['config']['pos_receipt']?['template_name'],
         if (submit) 'submit_order': true,
         if (continueAtTable) 'start_new_at_table': true,
       });

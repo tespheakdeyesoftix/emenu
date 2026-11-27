@@ -1,4 +1,5 @@
 import { issueDocuments } from "./posDocumentNumbers";
+import { chooseSaleType, guardSaleTypes, saleTypeNameSql } from "./posSaleTypes";
 import { requirePosPermission, requireLinePermissions } from "./posPermissions";
 import type { PosTaxRule } from "../../../shared/posProfile";
 import type { Env } from "./index";
@@ -49,13 +50,13 @@ const amountFields = amountColumns.join(" ");
 const amountInserts = amountColumns.map(() => "?").join(",");
 const amountReversal = amountColumns.map((column) => "-" + column).join(",");
 const calculatedAmounts = "total_tax_amount total_amount";
-const salesColumns = `id document_number branch_id profile_id working_day_id shift_id reverses_sale_id status revision business_date
+const salesColumns = `id sale_type document_number branch_id profile_id working_day_id shift_id reverses_sale_id status revision business_date
   currency secondary_exchange_rate tax_mode tax_rate_bps ${amountFields} ${calculatedAmounts} tip_minor table_id table_code
   table_label guest_cover customer_id customer_name note reason created_at created_by updated_at updated_by settled_at settled_by
   split_root_id split_rounding_minor`;
 const lineColumns = `id line_number product_id product_code product_name portion_id portion_name
   price_list_id quantity unit_price_minor ${amountFields} note price_change_reason free_reason discount_bps discount_note`;
-const savedLineColumns = `${lineColumns} base_price_override_minor is_free`;
+const savedLineColumns = `${lineColumns} base_price_override_minor is_free allow_discount`;
 const paymentColumns = `id line_number payment_type_id payment_type_name payment_kind currency
   entry_type amount_minor reference reverses_payment_id`;
 const reversalId = "(SELECT r.id FROM sales r WHERE r.reverses_sale_id=s.id)";
@@ -69,8 +70,16 @@ const lineJson = jsonRow("l", `${lineColumns} ${calculatedAmounts} status ${orde
   is_free: "json(CASE WHEN l.is_free=1 THEN 'true' ELSE 'false' END)",
 });
 const paymentJson = jsonRow("p", paymentColumns, { sale_id: "p.sale_id" });
+const actorNames = {
+  created_by_name: "COALESCE(NULLIF(json_extract(s.receipt_json,'$.created_by_name'),''),(SELECT display_name FROM users WHERE id=s.created_by))",
+  closed_by_name: "json_extract(s.receipt_json,'$.closed_by_name')",
+};
+const actorNameColumns = Object.entries(actorNames).map(([name, expression]) => expression + " AS " + name).join(",");
+
 const saleJson = jsonRow("s", salesColumns, {
+  ...actorNames,
   business_id: "s.business_id",
+  sale_type_name: saleTypeNameSql(),
   additional_table_bill: "json(CASE WHEN s.additional_table_bill=1 THEN 'true' ELSE 'false' END)",
   tax_rule: "json(s.tax_rule_json)",
   bill_discount: "json(s.bill_discount_json)",
@@ -91,6 +100,8 @@ const resultOf = (id: string) => ({
 const saleStatuses = ["open", "submitted", "bill_requested", "paid", "cancelled"] as const;
 export type Sale = {
   id: string;
+  document_number: string | null;
+  sale_type: string;
   status: typeof saleStatuses[number];
   revision: number;
   working_day_id: string | null;
@@ -143,13 +154,20 @@ function saleDiscount(context: PosContext, value: unknown, existing: Sale | null
   return { discount, changed };
 }
 
-type PricedSaleLine = ReturnType<typeof saleLineTotals> & { unit_price_minor: number; quantity: number };
+type BillDiscountLine = { allow_discount: number; discount_minor: number; discount_bps: number | null; subtotal_minor: number };
+
+export function billDiscountBase(line: BillDiscountLine) {
+  return line.allow_discount === 1 && line.discount_minor === 0 && line.discount_bps == null
+    ? line.subtotal_minor : 0;
+}
+
+type PricedSaleLine = ReturnType<typeof saleLineTotals> & BillDiscountLine & { unit_price_minor: number; quantity: number };
 
 export function discountedSaleAmounts(
   lines: PricedSaleLine[], discount: BillDiscount | null,
   mode: string, bps: number, rule: PosTaxRule | null,
 ) {
-  const base = lines.reduce((sum, line) => sum + line.subtotal_minor - line.discount_minor, 0);
+  const base = lines.reduce((sum, line) => sum + billDiscountBase(line), 0);
   if (!discount || !base) return sumAmounts(lines);
   const allocate = (numerator: bigint, denominator: bigint) =>
     Number((2n * numerator + denominator) / (2n * denominator));
@@ -159,7 +177,9 @@ export function discountedSaleAmounts(
   let netThroughLine = 0;
   let allocated = 0;
   return sumAmounts(lines.map(line => {
-    netThroughLine += line.subtotal_minor - line.discount_minor;
+    const eligible = billDiscountBase(line);
+    if (eligible === 0) return line;
+    netThroughLine += eligible;
     const cumulative = allocate(BigInt(amount) * BigInt(netThroughLine), BigInt(base));
     const share = cumulative - allocated;
     allocated = cumulative;
@@ -209,6 +229,8 @@ export async function readBusinessSales(db: D1Database, url: URL, businessId: st
   const filters = ["s.business_id=?"];
   const values = [businessId];
   const status = url.searchParams.get("status");
+  const saleType = url.searchParams.get("sale_type");
+  if (saleType !== null) { recordId(saleType,"sale_type"); filters.push("s.sale_type=?"); values.push(saleType); }
   const date = url.searchParams.get("business_date");
   if (status !== null) {
     choice(status, "status", saleStatuses);
@@ -221,7 +243,7 @@ export async function readBusinessSales(db: D1Database, url: URL, businessId: st
     values.push(date);
   }
   return respond(await pageOf(db, url, "sales", `
-    SELECT s.id,s.document_number,s.business_date,s.created_at,s.customer_name,s.table_label,s.status,
+    SELECT s.id,s.sale_type,${saleTypeNameSql()} AS sale_type_name,s.document_number,s.business_date,s.created_at,s.customer_name,s.table_label,s.status,
       s.currency,s.total_minor,s.total_amount,s.total_tax_amount,s.tip_minor,s.reverses_sale_id,${reversalId} AS reversed_by_sale_id,
       b.name AS branch_name,p.name AS profile_name
     FROM sales s
@@ -260,7 +282,7 @@ export async function readSales(context: PosContext, url: URL, id?: string) {
   }
   if (url.searchParams.has("history")) {
     if (url.searchParams.get("history") !== "active" ||
-        ["status", "business_date", "table_id", "shift_id", "working_day_id"]
+        ["status", "business_date", "table_id", "shift_id", "working_day_id", "sale_type"]
           .some((field) => url.searchParams.has(field))) {
       invalid("Use history=active without other sales filters");
     }
@@ -274,6 +296,7 @@ export async function readSales(context: PosContext, url: URL, id?: string) {
     "table_id",
     "shift_id",
     "working_day_id",
+    "sale_type",
   ]) {
     const value = url.searchParams.get(field);
     if (value === null) continue;
@@ -293,7 +316,7 @@ export async function readSales(context: PosContext, url: URL, id?: string) {
       db,
       url,
       "sales",
-      `SELECT ${columns},${reversalId} AS reversed_by_sale_id
+      `SELECT ${columns},${actorNameColumns},${saleTypeNameSql()} AS sale_type_name,${reversalId} AS reversed_by_sale_id
     FROM sales s WHERE ${filters.join(" AND ")} ORDER BY s.created_at DESC,s.id DESC`,
       values,
     ),
@@ -318,7 +341,7 @@ async function readActiveSales(context: PosContext, url: URL) {
     : kind === "working_day" ? "s.working_day_id" : "s.business_date";
   const columns = salesColumns.split(/\s+/).map((column) => "s." + column).join(",");
   const page = await pageOf(db, url, "sales", `
-    SELECT ${columns},${reversalId} AS reversed_by_sale_id,
+    SELECT ${columns},${actorNameColumns},${saleTypeNameSql()} AS sale_type_name,${reversalId} AS reversed_by_sale_id,
       (SELECT COALESCE(SUM(l.quantity),0) FROM sale_products l WHERE l.sale_id=s.id AND l.status<>'void') AS item_quantity
     FROM sales s WHERE s.business_id=? AND s.profile_id=? AND ? IS NOT NULL
       AND (s.status IN ('open','submitted','bill_requested') OR (s.status='paid' AND ${paidScope}=?)
@@ -530,6 +553,9 @@ export async function saveSale(
   if (body.tip_minor != null && body.tip_minor !== 0) invalid("Enter the tip at checkout");
   const additionalTableBill = boolean(body.additional_table_bill ?? false, "additional_table_bill");
   const existing = id ? await findSale(context, id) : null;
+  const saleType = await chooseSaleType(db,identity.business_id,body.sale_type,config.default_sale_type,existing?.sale_type,false,config.allowed_sale_types);
+  if (existing?.status === "bill_requested" && saleType.code !== existing.sale_type)
+    conflict("Cancel Print Bill before editing this bill.","BILL_REQUESTED");
   checkSplitState(body, existing);
   const moving = body.move_table === true;
   const merging = body.merge_bill === true;
@@ -620,6 +646,8 @@ export async function saveSale(
     const quantity = Number(line.quantity);
     return {
       ...saleLineTotals(lineGross(unit, quantity), taxMode, taxRate, taxRule, Number(line.discount_minor)),
+      allow_discount: Number(line.allow_discount),
+      discount_bps: line.discount_bps == null ? null : Number(line.discount_bps),
       unit_price_minor: unit,
       quantity,
     };
@@ -661,15 +689,17 @@ export async function saveSale(
       table.group_id,
     );
   }
+  guardSaleTypes(guard,identity.business_id,saleType.json);
   const writes: D1PreparedStatement[] = [];
   if (existing) {
     writes.push(
       sql(
         db,
-        `UPDATE sales SET status=?,table_id=?,table_code=?,table_label=?,guest_cover=?,customer_id=?,customer_name=?,note=?,business_date=?,receipt_json=?,
+        `UPDATE sales SET sale_type=?,status=?,table_id=?,table_code=?,table_label=?,guest_cover=?,customer_id=?,customer_name=?,note=?,business_date=?,receipt_json=?,
       tax_mode=?,tax_rate_bps=?,tax_rule_json=?,additional_table_bill=?,bill_discount_json=?,split_rounding_minor=?,
       ${amountColumns.map((column) => `${column}=COALESCE(?,${column})`).join(",")},
       revision=revision+1,updated_at=?,updated_by=? WHERE id=?`,
+        saleType.code,
         submit ? (body.request_bill === true ? "bill_requested" : "submitted") : existing.status,
         table.id,
         table.code,
@@ -696,6 +726,7 @@ export async function saveSale(
     const receipt = JSON.stringify({
       ...(selectedTaxRuleId == null ? {} : { tax_rule_id: selectedTaxRuleId }),
       ...(requestedPostingDate == null ? {} : { posting_date: postingDate }),
+      created_by_name: identity.display_name,
       business_name: identity.business_name,
       profile_name: profile.name,
       branch_name: profile.branch_name,
@@ -703,11 +734,12 @@ export async function saveSale(
     writes.push(
       sql(
         db,
-        `INSERT INTO sales (id,business_id,branch_id,profile_id,working_day_id,status,business_date,
+        `INSERT INTO sales (id,sale_type,business_id,branch_id,profile_id,working_day_id,status,business_date,
       currency,secondary_exchange_rate,tax_mode,tax_rate_bps,tax_rule_json,${amountColumns.join(",")},table_id,table_code,
       table_label,guest_cover,customer_id,customer_name,receipt_json,note,created_at,created_by,updated_at,updated_by,additional_table_bill,bill_discount_json)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,${amountInserts},?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,${amountInserts},?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         sale,
+        saleType.code,
         identity.business_id,
         profile.branch_id,
         profile.id,
@@ -740,8 +772,8 @@ export async function saveSale(
   if (lines) {
     writes.push(...await writeOrderLines(context, sale, lines, body, taxMode, taxRate, taxRule, merged?.lines));
   }
-  if (submit && (!existing || existing.status === "open"))
-    writes.push(issueDocuments(context, "sale", businessDate, [{ id: sale, claim: body.document_claim }]));
+  if (submit && body.request_bill === true && !existing?.document_number)
+    writes.push(issueDocuments(context, "sale", businessDate, [{ id: sale, claim: body.document_claim }], "print_bill"));
   if (merged) writes.push(voidMergedSource(context, guard, merged.source, sale));
   return command.commit(existing ? 200 : 201, guard, writes, resultOf(sale));
 }
@@ -940,6 +972,9 @@ async function checkout(
   requirePosPermission(context,"allow_process_payment");
   checkSplitState(command.body, sale);
   const { db, identity, now } = context;
+  const saleType=await chooseSaleType(db,identity.business_id,command.body.sale_type,context.config.default_sale_type,sale.sale_type,false,context.config.allowed_sale_types);
+  if (sale.status === "bill_requested" && saleType.code !== sale.sale_type)
+    conflict("Cancel Print Bill before editing this bill.","BILL_REQUESTED");
   const expected = integer(
     command.body.expected_total_minor,
     "expected_total_minor",
@@ -967,14 +1002,16 @@ async function checkout(
   );
   await requirePaymentCustomer(context, types, entries, sale.customer_id);
   const guard = openSaleGuard(openGuard(day, shift), sale, revision);
+  guardSaleTypes(guard,identity.business_id,saleType.json);
   return command.commit(
     200,
     guard,
     [
       sql(
         db,
-        `UPDATE sales SET status='paid',revision=revision+1,shift_id=?,business_date=?,tip_minor=?,
-      updated_at=?,updated_by=?,settled_at=?,settled_by=? WHERE id=?`,
+        `UPDATE sales SET sale_type=?,status='paid',revision=revision+1,shift_id=?,business_date=?,tip_minor=?,
+      updated_at=?,updated_by=?,settled_at=?,settled_by=?,receipt_json=json_set(receipt_json,'$.closed_by_name',?) WHERE id=?`,
+        saleType.code,
         shift?.id ?? null,
         postingDate,
         tip,
@@ -982,15 +1019,22 @@ async function checkout(
         identity.user_id,
         now,
         identity.user_id,
+        identity.display_name,
         sale.id,
       ),
-      ...(sale.status === "open" ? [issueDocuments(context, "sale", businessDate, [{ id: sale.id, claim: command.body.document_claim }])] : []),
+      issueDocuments(context, "sale", businessDate, [{ id: sale.id, claim: command.body.document_claim }], "close_order"),
       insertSalePayments(db, sale.id, entries),
       ...updateShiftActivity(context, shift),
       promoteProfile(context),
     ],
     resultOf(sale.id),
   );
+}
+
+// A recovery is authorized by an owner but belongs to the original register operator.
+async function receiptActorName(context: PosContext) {
+  if (!context.storeImport?.recovery) return context.identity.display_name;
+  return sql(context.db, "SELECT display_name FROM users WHERE id=?", context.identity.user_id).first<string>("display_name");
 }
 
 export async function importStoreSale(
@@ -1009,6 +1053,9 @@ export async function importStoreSale(
     invalid("Enter the tip at checkout");
   }
   const previous = await findSale(context,id);
+  const saleType=await chooseSaleType(db,identity.business_id,body.sale_type,context.config.default_sale_type,previous?.sale_type,true,context.config.allowed_sale_types);
+  if (previous?.status === "bill_requested" && saleType.code !== previous.sale_type)
+    conflict("Cancel Print Bill before editing this bill.","BILL_REQUESTED");
   checkSplitState(body, previous);
   const moving = body.move_table === true;
   const merging = body.merge_bill === true;
@@ -1050,14 +1097,21 @@ export async function importStoreSale(
   const merged = merging
     ? await tableMerge(context, body, id, table, day?.id ?? null)
     : null;
-  const pricingHistory = [...savedLines, ...(merged?.lines ?? [])];
-  const lines = list(body.lines, "lines", 60).map((raw, index) => {
-    const line = object(raw);
+  const pricingHistory: Record<string, unknown>[] = [...savedLines, ...(merged?.lines ?? [])];
+  const inputs = list(body.lines, "lines", 60).map(object);
+  // Look up new products once. A register snapshot can further restrict the catalog permission.
+  const productIds = [...new Set(inputs.map(line => recordId(line.product_id, "product_id")))];
+  const catalogFlags = new Map(productIds.length ? (await sql(db,
+    "SELECT id,allow_discount FROM products WHERE business_id=? AND id IN (SELECT value FROM json_each(?))",
+    identity.business_id, JSON.stringify(productIds),
+  ).all<{ id: string; allow_discount: number }>()).results.map(row => [row.id, row.allow_discount] as const) : []);
+  const lines = inputs.map((line, index) => {
     const quantity = saleQuantity(line.quantity);
     const unit = integer(line.unit_price_minor, "unit_price_minor", 0);
     const gross = lineGross(unit, quantity);
     const edits = saleLineEdits(line);
-    requireLinePermissions(context, { ...line, ...edits }, pricingHistory.find(old => line.line_key != null && old.line_key === line.line_key));
+    const previousLine = pricingHistory.find(old => line.line_key != null && old.line_key === line.line_key);
+    requireLinePermissions(context, { ...line, ...edits }, previousLine);
     const amounts = saleLineTotals(gross, taxMode, taxRate, taxRule, edits.discount_minor, edits.discount_bps);
     if (
       amounts.subtotal_minor !== line.subtotal_minor ||
@@ -1110,6 +1164,9 @@ export async function importStoreSale(
       product_id: recordId(line.product_id, "product_id"),
       product_code: optionalText(line.product_code, "product code", 250),
       product_name: string(line.product_name, "product name", 250),
+      allow_discount: previousLine && previousLine.product_id === line.product_id
+        ? Number(previousLine.allow_discount)
+        : Number(catalogFlags.get(String(line.product_id)) === 1 && line.allow_discount !== false),
       portion_id:
         line.portion_id == null
           ? null
@@ -1161,10 +1218,12 @@ export async function importStoreSale(
   const note = optionalText(body.note, "sale note", 500);
   const receipt = object(body.receipt);
   const template = object(receipt.template);
-  const cancelPrintReason = previous
-    ? object(JSON.parse(previous.receipt_json)).cancel_print_reason
-    : null;
+  const priorReceipt = previous ? object(JSON.parse(previous.receipt_json)) : null;
+  const cancelPrintReason = priorReceipt?.cancel_print_reason;
+  const actorName = await receiptActorName(context);
   const savedReceipt = {
+    created_by_name: priorReceipt ? priorReceipt.created_by_name : actorName,
+    ...(status === "paid" ? { closed_by_name: actorName } : {}),
     ...(typeof cancelPrintReason === "string" ? { cancel_print_reason: cancelPrintReason } : {}),
     business_name: string(receipt.business_name, "business name", 250),
     profile_name:
@@ -1211,10 +1270,11 @@ export async function importStoreSale(
         taxMode !== previous.tax_mode || taxRate !== previous.tax_rate_bps ||
         !equal(taxRule, JSON.parse(previous.tax_rule_json ?? "null")) ||
         table !== previous.table_id || cover !== previous.guest_cover || customer !== previous.customer_id ||
-        note !== previous.note || postingDate !== previous.business_date)
+        note !== previous.note || postingDate !== previous.business_date || saleType.code !== previous.sale_type)
       conflict("Cancel Print Bill before editing this bill.", "BILL_REQUESTED");
   }
   const guard = openGuard(day, shift);
+  guardSaleTypes(guard,identity.business_id,saleType.json);
   guard.query += previous
     ? " AND EXISTS (SELECT 1 FROM sales WHERE id=? AND revision=? AND status=?)"
     : " AND NOT EXISTS (SELECT 1 FROM sales WHERE id=?)";
@@ -1249,12 +1309,12 @@ export async function importStoreSale(
     [
       sql(
         db,
-        `INSERT INTO sales (id,business_id,branch_id,profile_id,working_day_id,shift_id,status,business_date,
+        `INSERT INTO sales (id,sale_type,business_id,branch_id,profile_id,working_day_id,shift_id,status,business_date,
         currency,secondary_exchange_rate,tax_mode,tax_rate_bps,tax_rule_json,${amountColumns.join(",")},
         table_id,table_code,table_label,guest_cover,customer_id,customer_name,receipt_json,note,
         created_at,created_by,updated_at,updated_by,settled_at,settled_by,additional_table_bill,bill_discount_json,tip_minor,split_rounding_minor)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,${amountInserts},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(id) DO UPDATE SET status=excluded.status,revision=sales.revision+1,
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,${amountInserts},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET sale_type=excluded.sale_type,status=excluded.status,revision=sales.revision+1,
           shift_id=excluded.shift_id,business_date=excluded.business_date,
           tax_mode=excluded.tax_mode,tax_rate_bps=excluded.tax_rate_bps,tax_rule_json=excluded.tax_rule_json,
           ${amountColumns.map((column) => `${column}=excluded.${column}`).join(",")},
@@ -1268,6 +1328,7 @@ export async function importStoreSale(
           receipt_json=excluded.receipt_json,updated_at=excluded.updated_at,updated_by=excluded.updated_by,
           settled_at=excluded.settled_at,settled_by=excluded.settled_by`,
         id,
+        saleType.code,
         identity.business_id,
         profile.branch_id,
         profile.id,
@@ -1301,7 +1362,7 @@ export async function importStoreSale(
         rounding,
       ),
       ...await writeOrderLines(context, id, lines, body, taxMode, taxRate, taxRule, merged?.lines),
-      ...(!previous || previous.status === "open" ? [issueDocuments(context, "sale", businessDate, [{ id, claim: body.document_claim }])] : []),
+      issueDocuments(context, "sale", businessDate, [{ id, claim: body.document_claim }], status === "paid" ? "close_order" : status === "bill_requested" ? "print_bill" : "submit"),
       ...(sourceVoid ? [sourceVoid] : []),
       ...(status === "paid" ? [
         insertSalePayments(db, id, entries),
@@ -1357,6 +1418,7 @@ async function reverse(context: PosContext, command: Command, original: Sale) {
   }
   const { day, shift, businessDate } = operating;
   const sale = context.storeImport?.resourceId ?? newId("possale");
+  const actorName = await receiptActorName(context);
   const guard = openGuard(day, shift);
   return command.commit(
     201,
@@ -1368,17 +1430,19 @@ async function reverse(context: PosContext, command: Command, original: Sale) {
     [
       sql(
         db,
-        `INSERT INTO sales(id,business_id,branch_id,profile_id,working_day_id,shift_id,reverses_sale_id,status,
+        `INSERT INTO sales(id,sale_type,business_id,branch_id,profile_id,working_day_id,shift_id,reverses_sale_id,status,
       business_date,currency,secondary_exchange_rate,tax_mode,tax_rate_bps,tax_rule_json,${amountColumns.join(",")},
       table_id,table_code,table_label,guest_cover,customer_id,customer_name,receipt_json,note,reason,created_at,created_by,
       updated_at,updated_by,settled_at,settled_by,bill_discount_json,tip_minor)
-      SELECT ?,business_id,branch_id,profile_id,?,?,id,'paid',?,currency,secondary_exchange_rate,tax_mode,tax_rate_bps,
-        tax_rule_json,${amountReversal},table_id,table_code,table_label,guest_cover,customer_id,customer_name,receipt_json,
-        note,?,?,?,?,?,?,?,bill_discount_json,-tip_minor FROM sales WHERE id=?`,
+      SELECT ?,sale_type,business_id,branch_id,profile_id,?,?,id,'paid',?,currency,secondary_exchange_rate,tax_mode,tax_rate_bps,
+        tax_rule_json,${amountReversal},table_id,table_code,table_label,guest_cover,customer_id,customer_name,
+        json_set(receipt_json,'$.created_by_name',?,'$.closed_by_name',?),note,?,?,?,?,?,?,?,bill_discount_json,-tip_minor FROM sales WHERE id=?`,
         sale,
         day?.id ?? null,
         shift?.id ?? null,
         businessDate,
+        actorName,
+        actorName,
         reason,
         now,
         identity.user_id,
@@ -1391,9 +1455,9 @@ async function reverse(context: PosContext, command: Command, original: Sale) {
       sql(
         db,
         `INSERT INTO sale_products(id,sale_id,line_number,product_id,product_code,product_name,portion_id,portion_name,category_id,category_name,
-      price_list_id,modifiers_json,quantity,unit_price_minor,${amountColumns.join(",")},note,base_price_override_minor,is_free,price_change_reason,free_reason,discount_bps,discount_note)
+      price_list_id,modifiers_json,quantity,unit_price_minor,${amountColumns.join(",")},note,base_price_override_minor,is_free,price_change_reason,free_reason,discount_bps,discount_note,allow_discount)
       SELECT 'posl_'||lower(hex(randomblob(16))),?,line_number,product_id,product_code,product_name,portion_id,portion_name,category_id,category_name,
-        price_list_id,modifiers_json,-quantity,unit_price_minor,${amountReversal},note,base_price_override_minor,is_free,price_change_reason,free_reason,discount_bps,discount_note
+        price_list_id,modifiers_json,-quantity,unit_price_minor,${amountReversal},note,base_price_override_minor,is_free,price_change_reason,free_reason,discount_bps,discount_note,allow_discount
       FROM sale_products WHERE sale_id=? AND status<>'void'`,
         sale,
         original.id,
@@ -1407,7 +1471,7 @@ async function reverse(context: PosContext, command: Command, original: Sale) {
         sale,
         original.id,
       ),
-      issueDocuments(context, "sale", businessDate, [{ id: sale, claim: command.body.document_claim }]),
+      issueDocuments(context, "sale", businessDate, [{ id: sale, claim: command.body.document_claim }], "close_order"),
       ...updateShiftActivity(context, shift),
     ],
     resultOf(sale),
@@ -1442,7 +1506,8 @@ export async function saleAction(
          receipt_json=CASE WHEN ? IS NULL THEN receipt_json
                            ELSE json_set(receipt_json,'$.cancel_print_reason',?) END
        WHERE id=?`,
-      next,context.now,context.identity.user_id,reason,reason,id)], resultOf(id));
+      next,context.now,context.identity.user_id,reason,reason,id),
+      ...(action==="request-bill"?[issueDocuments(context,"sale",sale.business_date,[{id,claim:command.body.document_claim}],"print_bill")]:[])], resultOf(id));
   }
 
   const revision = assertRevision(sale, context.storeImport && action === "cancel"

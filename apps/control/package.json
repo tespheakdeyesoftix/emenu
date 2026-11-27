@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port 5173",
-    "dev:api": "wrangler dev worker/index.ts --port 8787 --persist-to .wrangler/state",
+    "dev:api": "node ../../scripts/dev-worker.mjs control",
     "dev:api:lan": "node ../../scripts/serve-pos-lan.mjs",
     "db:migrate:local": "wrangler d1 migrations apply angkor-emenu --local --persist-to .wrangler/state",
     "build": "vite build && wrangler deploy worker/index.ts --dry-run --outdir dist-worker",

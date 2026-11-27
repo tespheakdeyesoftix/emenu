@@ -54,6 +54,9 @@
                   t("selling.workingDay")
                 }}</label
               >
+              <label v-if="config.working_day_enabled" class="flex items-center gap-2">
+                <Checkbox v-model="config.allow_close_working_day" />{{ t("documentSeries.allowCloseDay") }}
+              </label>
               <label class="flex items-center gap-2">
                 <Checkbox v-model="config.show_cash_float_closing_amount"
                   :aria-label="t('selling.showCashFloatClosingAmount')" />
@@ -83,6 +86,24 @@
               </label>
             </div>
 
+            <fieldset class="space-y-4 rounded-xl border border-outline-gray-2 p-4">
+              <legend class="px-1 text-sm font-semibold">{{ t("saleTypes.allowed") }}</legend>
+              <Checkbox v-model="allSaleTypes" :label="t('saleTypes.allEnabled')" :aria-label="t('saleTypes.allEnabled')" />
+              <p class="m-0 text-sm text-ink-gray-5">{{ t("saleTypes.allowedHelp") }}</p>
+              <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                <Checkbox v-for="type in enabledSaleTypes" :key="type.code" :model-value="isSaleTypeAllowed(type.code)"
+                  :label="type.name" :aria-label="t('saleTypes.allowFor',{name:type.name})"
+                  @update:model-value="toggleSaleType(type.code,Boolean($event))" />
+              </div>
+              <p v-if="!saleTypeChoices.length" role="alert" class="m-0 text-sm text-red-600">{{ t("saleTypes.chooseAllowed") }}</p>
+              <label class="block sm:max-w-md">
+                <span class="label">{{ t("saleTypes.default") }}</span>
+                <Select v-model="config.default_sale_type" size="lg" variant="outline" required
+                  :aria-label="t('saleTypes.default')" :options="saleTypeChoices" />
+                <p class="mb-0 mt-2 text-sm text-ink-gray-5">{{ t("saleTypes.profileHelp") }}</p>
+              </label>
+            </fieldset>
+
             <fieldset v-if="config.table_mode !== 'disabled'" class="space-y-3 rounded-xl border border-outline-gray-2 p-4">
               <legend class="px-1 text-sm font-semibold">{{ t("selling.tablePlanSettings") }}</legend>
               <label class="flex items-center gap-2 text-sm">
@@ -103,6 +124,24 @@
                 @click="Object.assign(tableStatusColors, posTableStatusColors)"
               />
             </fieldset>
+          </TabPanel>
+
+          <TabPanel as="section" :force-mount="true" value="series" data-profile-tab="series" class="space-y-5 data-[state=inactive]:hidden">
+            <p class="text-sm text-ink-gray-6">{{ t("documentSeries.profileHelp") }}</p>
+            <div class="grid gap-5 sm:grid-cols-2">
+              <label><span class="label">{{ t("documentSeries.tables.working_days") }}</span>
+                <Select v-model="config.working_day_series_id" size="lg" variant="outline" :required="config.working_day_enabled" :aria-label="t('documentSeries.tables.working_days')" :options="seriesChoices('working_days')" />
+              </label>
+              <label><span class="label">{{ t("documentSeries.tables.cashier_shifts") }}</span>
+                <Select v-model="config.cashier_shift_series_id" size="lg" variant="outline" :required="requiresShiftSeries" :aria-label="t('documentSeries.tables.cashier_shifts')" :options="seriesChoices('cashier_shifts')" />
+              </label>
+              <label><span class="label">{{ t("documentSeries.tables.sales") }}</span>
+                <Select v-model="config.sale_series_id" size="lg" variant="outline" required :aria-label="t('documentSeries.tables.sales')" :options="seriesChoices('sales')" />
+              </label>
+              <Select v-model="config.sale_document_number_on" size="lg" variant="outline" :label="t('documentSeries.generateOn')" :options="[{value:'print_bill',label:t('documentSeries.onPrint')},{value:'close_order',label:t('documentSeries.onClose')}]" />
+            </div>
+            <p class="text-sm text-ink-gray-5">{{ t("documentSeries.requiredHelp") }}</p>
+            <p class="text-sm text-ink-gray-5">{{ t("documentSeries.printHelp") }}</p>
           </TabPanel>
 
           <TabPanel as="section" :force-mount="true" value="users" data-profile-tab="users"
@@ -348,6 +387,7 @@ import { Alert, Button, Checkbox, LoadingText, Select, TabPanel, TextInput } fro
 import { computed, nextTick, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { ArrowDown, ArrowUp } from "lucide-vue-next";
+import { defaultSaleTypes, enabledProfileSaleTypes } from "../../../../shared/saleTypes";
 import { defaultPaymentRequiresCustomer, posTableStatusColors, posTableStatuses, type ProfileConfig, type PosProfileQuota, type PosTableStatusColors } from "../../../../shared/posProfile";
 import { ControlRequestError, useAdminStore } from "../stores/admin";
 import type {
@@ -375,6 +415,7 @@ const currentProfile = ref(props.profile);
 const profileTab = ref("general");
 const profileTabs = computed(() => [
   { id: "general", label: t("selling.profileTabs.general") },
+  { id: "series", label: t("nav.documentSeries") },
   { id: "users", label: t("nav.users") },
   { id: "catalog", label: t("selling.profileTabs.catalog") },
   { id: "tables", label: t("selling.profileTabs.tables") },
@@ -389,6 +430,11 @@ const config = ref<ProfileConfig>(
   originalConfig
     ? JSON.parse(JSON.stringify(originalConfig))
     : {
+        working_day_series_id: props.options.document_series?.find(row=>row.table_name==='working_days')?.id??null,
+        cashier_shift_series_id: props.options.document_series?.find(row=>row.table_name==='cashier_shifts')?.id??null,
+        sale_series_id: props.options.document_series?.find(row=>row.table_name==='sales')?.id??null,
+        allow_close_working_day: true,
+        sale_document_number_on: "print_bill",
         working_day_enabled: false,
         cashier_shift_enabled: false,
         show_cash_float_closing_amount: true,
@@ -397,6 +443,8 @@ const config = ref<ProfileConfig>(
         selected_ids: null,
         default_menu_id: null,
         default_price_list_id: null,
+        allowed_sale_types: null,
+        default_sale_type: (props.options.sale_types ?? defaultSaleTypes).find(type=>type.enabled)?.code ?? "dine_in",
         payment_types: [],
         default_payment_type_id: "",
         default_customer_id: walkInId,
@@ -406,6 +454,25 @@ const config = ref<ProfileConfig>(
         default_tax_rule_id: null,
       },
 );
+const seriesChoices=(table:string)=>[{value:"",label:t('documentSeries.choose')},...(props.options.document_series??[]).filter(row=>row.table_name===table).map(row=>({value:row.id,label:row.name+" · "+row.template}))];
+const requiresShiftSeries=computed(()=>config.value.working_day_enabled||config.value.cashier_shift_enabled||acceptedPayments.value.some(allowsCashFloat));
+const enabledSaleTypes = computed(()=>(props.options.sale_types ?? defaultSaleTypes).filter(type=>type.enabled));
+const saleTypeChoices = computed(()=>enabledProfileSaleTypes(props.options.sale_types ?? defaultSaleTypes,config.value.allowed_sale_types)
+  .map(type=>({label:type.name,value:type.code})));
+function keepAllowedDefault() {
+  if(!saleTypeChoices.value.some(type=>type.value===config.value.default_sale_type))
+    config.value.default_sale_type=saleTypeChoices.value[0]?.value??"";
+}
+const allSaleTypes=computed({
+  get:()=>config.value.allowed_sale_types==null,
+  set:(all:boolean)=>{config.value.allowed_sale_types=all?null:enabledSaleTypes.value.map(type=>type.code);keepAllowedDefault();},
+});
+const isSaleTypeAllowed=(code:string)=>config.value.allowed_sale_types==null||config.value.allowed_sale_types.includes(code);
+function toggleSaleType(code:string,checked:boolean) {
+  const allowed=config.value.allowed_sale_types??enabledSaleTypes.value.map(type=>type.code);
+  config.value.allowed_sale_types=checked?[...new Set([...allowed,code])]:allowed.filter(value=>value!==code);
+  keepAllowedDefault();
+}
 const name = ref(props.profile?.name ?? "");
 const branchId = ref(
   props.profile?.branch_id ?? props.options.branches[0]?.id ?? "",
@@ -520,7 +587,7 @@ const branchTableGroups = computed(() =>
 );
 
 function editableConfig({ default_tax_rule, ...config }: PosProfile["config"]): ProfileConfig {
-  return { ...config, show_cash_float_closing_amount: config.show_cash_float_closing_amount ?? true };
+  return { ...config, allowed_sale_types:config.allowed_sale_types??null,allow_close_working_day:config.allow_close_working_day??true,sale_document_number_on:config.sale_document_number_on??"print_bill",show_cash_float_closing_amount: config.show_cash_float_closing_amount ?? true };
 }
 
 function selectCatalogNodes(ids: string[]) {
@@ -633,6 +700,11 @@ async function save(event: SubmitEvent) {
     profileTab.value = "general";
     return;
   }
+  if(!saleTypeChoices.value.length||!saleTypeChoices.value.some(type=>type.value===config.value.default_sale_type)) {
+    profileTab.value="general";
+    error.value=t(saleTypeChoices.value.length?"saleTypes.chooseDefault":"saleTypes.chooseAllowed");
+    return;
+  }
   const cashByCurrency = new Map<string, string>();
   for (const payment of acceptedPayments.value.filter(payment => payment.kind === "cash")) {
     const currency = paymentCurrency(payment);
@@ -671,6 +743,18 @@ async function save(event: SubmitEvent) {
     updated.table_group_ids = tableGroupIds.value.length
       ? tableGroupIds.value
       : null;
+  const requiredSeries = [
+    ["sales", updated.sale_series_id, true],
+    ["working_days", updated.working_day_series_id, updated.working_day_enabled],
+    ["cashier_shifts", updated.cashier_shift_series_id, updated.working_day_enabled || updated.cashier_shift_enabled],
+  ] as const;
+  for (const [table, id, required] of requiredSeries) {
+    if (required && !id) {
+      profileTab.value = "series";
+      error.value = t("documentSeries.selectionRequired", { table:t("documentSeries.tables."+table) });
+      return;
+    }
+  }
   const changed = JSON.stringify(updated) !== JSON.stringify(originalConfig);
   if (
     changed &&

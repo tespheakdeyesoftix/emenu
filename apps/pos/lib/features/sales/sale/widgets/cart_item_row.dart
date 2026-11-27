@@ -13,6 +13,7 @@ class CartItemRow extends StatelessWidget {
   const CartItemRow({
     super.key,
     required this.line,
+    this.productLanguage,
     required this.statusColor,
     required this.amountAfterDiscount,
     required this.discountAmount,
@@ -25,6 +26,7 @@ class CartItemRow extends StatelessWidget {
   });
 
   final CartLine line;
+  final String? productLanguage;
   final Color statusColor;
   final int amountAfterDiscount;
   final int discountAmount;
@@ -40,7 +42,7 @@ class CartItemRow extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final type = theme.textTheme;
-    final name = line.name(Get.locale?.languageCode ?? 'km');
+    final name = line.name(productLanguage ?? Get.locale?.languageCode ?? 'km');
     final code = line.product['code']?.toString().trim();
     final portion = line.portion;
     final portionLabel = portion == null

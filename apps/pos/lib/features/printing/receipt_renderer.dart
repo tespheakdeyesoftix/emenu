@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:barcode/barcode.dart';
 import 'package:flutter/foundation.dart' show FlutterError;
 import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +11,7 @@ import '../../core/pos_api.dart';
 import 'receipt_data.dart';
 import 'receipt_bill_info.dart';
 import 'receipt_fields.dart';
+import 'receipt_assets.dart';
 
 class ReceiptFonts {
   static Future<void>? _fontRegistration;
@@ -176,10 +178,34 @@ class ReceiptRenderer {
       throw const FormatException('receipt_invalid_layout');
     }
     await ReceiptFonts.load();
+    final encoded = layout['bank_qr_png'] as String?;
+    final bankQr = encoded != null && data.status == 'bill_requested'
+        ? await decodeReceiptPng(encoded)
+        : null;
+    try {
+      return _paint(data, layout, printer, logo, bankQr);
+    } finally {
+      bankQr?.dispose();
+    }
+  }
+
+  RenderedReceipt _paint(
+    ReceiptData data,
+    Json layout,
+    PrinterGeometry printer,
+    ui.Image? logo,
+    ui.Image? bankQr,
+  ) {
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
     canvas.drawColor(const ui.Color(0xffffffff), ui.BlendMode.src);
-    final engine = _Layout(canvas, ReceiptFields(data, layout), printer, logo);
+    final engine = _Layout(
+      canvas,
+      ReceiptFields(data, layout),
+      printer,
+      logo,
+      bankQr,
+    );
     final root = const _Style(
       'Noto Sans Khmer',
       10,
@@ -209,11 +235,12 @@ class ReceiptRenderer {
 }
 
 class _Layout {
-  _Layout(this.canvas, this.fields, this.printer, this.logo);
+  _Layout(this.canvas, this.fields, this.printer, this.logo, this.bankQr);
   final ui.Canvas canvas;
   final ReceiptFields fields;
   final PrinterGeometry printer;
   final ui.Image? logo;
+  final ui.Image? bankQr;
   final records = <ReceiptPaintRecord>[];
 
   TextStyle textStyle(_Style style, {bool useSelectedFace = false}) {
@@ -245,12 +272,14 @@ class _Layout {
     double y,
     double width, {
     List<InlineSpan>? spans,
+    bool useSelectedFace = false,
+    bool fitWidth = false,
   }) {
     if (value.isEmpty && spans == null) return y;
     final painter = TextPainter(
       text: TextSpan(
         text: spans == null ? value : null,
-        style: textStyle(style),
+        style: textStyle(style, useSelectedFace: useSelectedFace),
         children: spans,
       ),
       textAlign: style.align,
@@ -265,18 +294,44 @@ class _Layout {
       ),
       textDirection: ui.TextDirection.ltr,
       textScaler: TextScaler.noScaling,
-    )..layout(minWidth: math.max(1, width), maxWidth: math.max(1, width));
-    painter.paint(canvas, ui.Offset(x, y));
+    );
+    final slot = math.max(1.0, width);
+    var layoutWidth = slot;
+    if (fitWidth) {
+      painter.layout();
+      // Measure shaped text before wrapping. Keep explicit line breaks.
+      layoutWidth = math.max(slot, painter.maxIntrinsicWidth.ceilToDouble());
+    }
+    painter.layout(minWidth: layoutWidth, maxWidth: layoutWidth);
+    final scale = slot / layoutWidth;
+    // Keep neighboring labels and values on the same baseline after scaling.
+    final top = scale < 1
+        ? y +
+              painter.computeDistanceToActualBaseline(
+                    ui.TextBaseline.alphabetic,
+                  ) *
+                  (1 - scale)
+        : y;
+    if (scale < 1) {
+      canvas.save();
+      canvas.translate(x, top);
+      canvas.scale(scale);
+      painter.paint(canvas, ui.Offset.zero);
+      canvas.restore();
+    } else {
+      painter.paint(canvas, ui.Offset(x, y));
+    }
+    final height = painter.height * scale;
     records.add(
       ReceiptPaintRecord(
         value,
-        ui.Rect.fromLTWH(x, y, width, painter.height),
-        style.points,
+        ui.Rect.fromLTWH(x, top, width, height),
+        style.points * scale,
         style.bold,
         style.font,
       ),
     );
-    final bottom = y + painter.height;
+    final bottom = top + height;
     painter.dispose();
     return bottom;
   }
@@ -305,6 +360,50 @@ class _Layout {
     return cursor;
   }
 
+  double receiptNumberCode(String mode, double x, double y, double width) {
+    final number = fields.raw('bill.number')?.toString() ?? '';
+    if (number.trim().isEmpty) return y;
+    final qr = mode == 'qr';
+    final encoder = qr ? Barcode.qrCode() : Barcode.code128();
+    // Code 128 cannot represent every Unicode receipt number.
+    if (!qr && !encoder.isValid(number)) {
+      return receiptNumberCode('qr', x, y, width);
+    }
+    final bars = encoder
+        .make(number, width: 1, height: 1, drawText: false)
+        .whereType<BarcodeBar>()
+        .where((bar) => bar.black)
+        .toList();
+    // QR rows are one module high. Code 128 includes single-module bars.
+    final unit = qr
+        ? bars.first.height
+        : bars.map((bar) => bar.width).reduce(math.min);
+    final modules = (1 / unit).round();
+    final quiet = qr ? 4 : 10;
+    final maxDots = width.floor() ~/ (modules + 2 * quiet);
+    if (!qr && maxDots < 1) return receiptNumberCode('qr', x, y, width);
+    final dots = math.min(maxDots, math.max(1, printer.mm(qr ? 0.8 : 0.33).round()));
+    if (dots == 0) return y;
+    final symbolWidth = dots * modules;
+    final height = qr ? symbolWidth : printer.mm(7).round();
+    final left = (x + (width - symbolWidth) / 2).round();
+    final gap = qr ? quiet * dots : printer.mm(2).ceil();
+    final top = y.ceil() + gap;
+    final ink = ui.Paint()..isAntiAlias = false;
+    for (final bar in bars) {
+      canvas.drawRect(
+        ui.Rect.fromLTRB(
+          left + (bar.left * symbolWidth).roundToDouble(),
+          top + (bar.top * height).roundToDouble(),
+          left + ((bar.left + bar.width) * symbolWidth).roundToDouble(),
+          top + ((bar.top + bar.height) * height).roundToDouble(),
+        ),
+        ink,
+      );
+    }
+    return (top + height + gap).toDouble();
+  }
+
   double block(
     Json block,
     Json scope,
@@ -313,6 +412,9 @@ class _Layout {
     double y,
     double width,
   ) {
+    if (block['receipt_number_code'] case 'barcode' || 'qr') {
+      return receiptNumberCode(block['receipt_number_code'] as String, x, y, width);
+    }
     if (block.containsKey('bill_cell')) {
       final cell = BillInfoCell.read(block['bill_cell']);
       if (cell == null) return y;
@@ -323,20 +425,60 @@ class _Layout {
         'align': cell.valueAlign.name,
         'bold': cell.field == BillInfoField.number,
       });
-      if (label.isEmpty) return text(value, valueStyle, x, y, width);
       final labelStyle = style.merge({'align': cell.labelAlign.name});
+      double fit(
+        String content,
+        _Style face,
+        double left,
+        double top,
+        double available,
+      ) => text(content, face, left, top, available, fitWidth: true);
+      if (block['column_cells'] case final List peers) {
+        final alignedValue = valueStyle.merge({'align': 'left'});
+        double measure(String content, _Style face) => TextPainter.computeWidth(
+          text: TextSpan(text: content, style: textStyle(face)),
+          textDirection: ui.TextDirection.ltr,
+        );
+        var widestLabel = 0.0, widestValue = 0.0;
+        for (final peer
+            in peers.map(BillInfoCell.read).whereType<BillInfoCell>()) {
+          final content = fields.billCellValue(peer, scope);
+          if (content.trim().isEmpty) continue;
+          widestLabel = math.max(
+            widestLabel,
+            measure(peer.label.trim(), labelStyle),
+          );
+          widestValue = math.max(
+            widestValue,
+            measure(
+              content,
+              style.merge({'bold': peer.field == BillInfoField.number}),
+            ),
+          );
+        }
+        if (widestLabel == 0) return fit(value, alignedValue, x, y, width);
+        final gap = printer.points(2);
+        final slot =
+            widestLabel *
+            math.min(1.0, (width - gap) / (widestLabel + widestValue));
+        return math.max(
+          fit(label, labelStyle, x, y, slot),
+          fit(value, alignedValue, x + slot + gap, y, width - slot - gap),
+        );
+      }
+      if (label.isEmpty) return fit(value, valueStyle, x, y, width);
       if (cell.stacked) {
-        final next = text(label, labelStyle, x, y, width);
-        return text(value, valueStyle, x, next, width);
+        final next = fit(label, labelStyle, x, y, width);
+        return fit(value, valueStyle, x, next, width);
       }
       if (cell.labelAlign == cell.valueAlign) {
-        return text('$label $value', valueStyle, x, y, width);
+        return fit('$label $value', valueStyle, x, y, width);
       }
       final gap = printer.points(2);
       final half = (width - gap) / 2;
       return math.max(
-        text(label, labelStyle, x, y, half),
-        text(value, valueStyle, x + half + gap, y, half),
+        fit(label, labelStyle, x, y, half),
+        fit(value, valueStyle, x + half + gap, y, half),
       );
     }
     if (block['text'] case final String value) {
@@ -347,6 +489,7 @@ class _Layout {
         x,
         y,
         width,
+        useSelectedFace: block['use_selected_face'] == true,
       );
     }
     if (block['divider'] == true) {
@@ -366,10 +509,18 @@ class _Layout {
       return y + inset * 2 + stroke;
     }
     if (block['logo_mm'] case final num mm) {
-      final logo = this.logo;
+      final isQr = block['image'] == 'bank_qr';
+      final logo = isQr ? bankQr : this.logo;
       final beside = jsonRows(block['beside']);
       if (logo == null) return blocks(beside, scope, style, x, y, width);
-      var logoWidth = math.min(width, printer.mm(mm));
+      if (isQr) y += printer.mm(3);
+      final gap = printer.mm(2);
+      final available = isQr
+          ? width - printer.mm(6)
+          : beside.isEmpty
+          ? width
+          : (width - gap) / 2;
+      var logoWidth = math.min(available, printer.mm(mm));
       if (block['max_height_mm'] case final num limit) {
         logoWidth = math.min(
           logoWidth,
@@ -379,7 +530,7 @@ class _Layout {
       final height = logoWidth * logo.height / logo.width;
       var bottom = y + height;
       if (beside.isNotEmpty) {
-        final inset = logoWidth + printer.mm(2);
+        final inset = logoWidth + gap;
         bottom = math.max(
           bottom,
           blocks(
@@ -408,9 +559,47 @@ class _Layout {
           logoWidth,
           height,
         ),
-        ui.Paint()..filterQuality = ui.FilterQuality.high,
+        ui.Paint()
+          ..filterQuality = isQr
+              ? ui.FilterQuality.none
+              : ui.FilterQuality.high,
       );
       return bottom + printer.mm(block['gap_after_mm'] as num? ?? 0);
+    }
+    if (block['summary_amount'] case final String field) {
+      final inset = width * ((block['left_inset_percent'] as num?) ?? 0) / 100;
+      final label = fields.interpolate(block['label'] as String, scope);
+      final amount = fields.format(field, scope);
+      final gap = printer.points(3);
+      final available = width - inset - gap;
+      double measure(String value) =>
+          TextPainter.computeWidth(
+            text: TextSpan(text: value, style: textStyle(style)),
+            textDirection: ui.TextDirection.ltr,
+          ).ceilToDouble() +
+          1;
+      final naturalAmount = measure(amount);
+      final amountWidth =
+          naturalAmount *
+          math.min(1.0, available / (measure(label) + naturalAmount));
+      return math.max(
+        text(
+          label,
+          style,
+          x + inset,
+          y,
+          available - amountWidth,
+          fitWidth: true,
+        ),
+        text(
+          amount,
+          style.merge({'align': 'right'}),
+          x + width - amountWidth,
+          y,
+          amountWidth,
+          fitWidth: true,
+        ),
+      );
     }
     if (block['columns'] case final List columns) {
       final weights =
@@ -432,10 +621,24 @@ class _Layout {
     }
     if (block['each'] case final String source) {
       var bottom = y;
-      for (final row in jsonRows(fields.data.value[source])) {
+      final rows = switch (source) {
+        'taxes' => fields.data.taxLines,
+        'discounts' => fields.data.discountLines(
+          productLabel: fields.format('business.summary_discount', scope),
+          billLabel: fields.format('business.summary_billDiscount', scope),
+        ),
+        _ => jsonRows(fields.data.value[source]),
+      };
+      final key = switch (source) {
+        'taxes' => 'tax',
+        'discounts' => 'discount_line',
+        'payments' => 'payment',
+        _ => 'product',
+      };
+      for (final row in rows) {
         bottom = blocks(
           jsonRows(block['blocks']),
-          {...scope, source == 'payments' ? 'payment' : 'product': row},
+          {...scope, key: row},
           style,
           x,
           bottom,
@@ -449,7 +652,8 @@ class _Layout {
     if (columns.isEmpty) throw const FormatException('receipt_invalid_layout');
     final sum = columns.fold<num>(0, (sum, row) => sum + (row['width'] as num));
     final gap = printer.points(block['column_gap_pt'] as num? ?? 0);
-    final padding = printer.points(3); // pb-1 headers; py-1 body; no x padding.
+    final headerPadding = printer.points(3);
+    final rowPadding = printer.points(block['row_padding_pt'] as num? ?? 3);
     final header = jsonObject(block['header'] ?? {});
     final inset = printer.points(header['inset_pt'] as num? ?? 0);
     final available = width - gap * (columns.length - 1) - inset * 2;
@@ -459,6 +663,7 @@ class _Layout {
       _Style rowStyle, {
       Json? product,
       bool heading = false,
+      bool firstItem = false,
     }) {
       var left = x + inset, bottom = top;
       final useSelectedFace =
@@ -468,7 +673,8 @@ class _Layout {
         final col = columns[i];
         final cellWidth = available * (col['width'] as num) / sum;
         final field = col['field'] as String;
-        final align = field == 'description' ? 'left' : 'right';
+        final align =
+            col['align'] ?? (field == 'description' ? 'left' : 'right');
         final cellStyle = rowStyle.merge({'align': align});
         List<InlineSpan>? description;
         if (!heading && field == 'description' && product != null) {
@@ -476,6 +682,7 @@ class _Layout {
             jsonRows(block['description']),
             {...scope, 'product': product},
             cellStyle,
+            width: cellWidth,
             useSelectedFace: useSelectedFace,
           );
         }
@@ -503,14 +710,23 @@ class _Layout {
             );
         if (block['fit_numeric_cells'] == true &&
             field != 'description' &&
+            !(heading && col['wrap_heading'] == true) &&
             painter.maxIntrinsicWidth > cellWidth) {
           painter.textScaler = TextScaler.linear(
             cellWidth / painter.maxIntrinsicWidth,
           );
           painter.layout(minWidth: cellWidth, maxWidth: cellWidth);
         }
-        final point = ui.Offset(left, top + (heading ? inset : padding));
-        bottom = math.max(bottom, point.dy + painter.height + padding);
+        final topPadding = heading
+            ? inset
+            : firstItem
+            ? headerPadding
+            : rowPadding;
+        final point = ui.Offset(left, top + topPadding);
+        bottom = math.max(
+          bottom,
+          point.dy + painter.height + (heading ? headerPadding : rowPadding),
+        );
         records.add(
           ReceiptPaintRecord(
             painter.text!.toPlainText(),
@@ -561,9 +777,18 @@ class _Layout {
       style.merge({'bold': true, ...header}),
       heading: true,
     );
-    for (final value in jsonRows(
+    for (final (index, value) in jsonRows(
       fields.data.value[payment ? 'payments' : 'products'],
-    )) {
+    ).indexed) {
+      if (index > 0 && block['item_divider'] == true) {
+        canvas.drawLine(
+          ui.Offset(x, bottom),
+          ui.Offset(x + width, bottom),
+          ui.Paint()
+            ..color = style.color
+            ..strokeWidth = printer.points(.5),
+        );
+      }
       final rowScope = {...scope, payment ? 'payment' : 'product': value};
       bottom = row(
         columns
@@ -576,6 +801,7 @@ class _Layout {
         bottom,
         style,
         product: payment ? null : value,
+        firstItem: index == 0,
       );
     }
     return bottom;
@@ -585,6 +811,7 @@ class _Layout {
     List<Json> parts,
     Json scope,
     _Style style, {
+    required double width,
     required bool useSelectedFace,
   }) {
     if (parts.isEmpty) {
@@ -612,10 +839,23 @@ class _Layout {
           : part['inline'] == true && previousInline
           ? ' '
           : '\n';
+      var content = "${part['prefix'] ?? ''}$value";
+      var face = textStyle(style.merge(part), useSelectedFace: useSelectedFace);
+      if (part['field'] == 'product.discount_detail') {
+        content = content.replaceAll(RegExp(r'[\r\n]+'), ' ');
+        final measured = TextPainter.computeWidth(
+          text: TextSpan(text: content, style: face),
+          textDirection: ui.TextDirection.ltr,
+        );
+        final available = math.max(1.0, width - 1);
+        if (measured > available) {
+          face = face.copyWith(fontSize: face.fontSize! * available / measured);
+        }
+      }
       spans.add(
         TextSpan(
-          text: '$separator${part['prefix'] ?? ''}$value',
-          style: textStyle(style.merge(part), useSelectedFace: useSelectedFace),
+          text: '$separator$content',
+          style: face,
         ),
       );
       previousInline = part['inline'] == true;

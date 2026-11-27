@@ -5,6 +5,7 @@ import {
   invalid,
   missing,
   pageOf,
+  privileged,
   requireManager,
   respond,
   sql,
@@ -48,7 +49,7 @@ export async function resolveStaffUsername(
 }
 
 export async function listStaffUsernames(context: PosContext, url: URL) {
-  requireManager(context.identity.role);
+  const ownOnly = !privileged(context.identity.role);
   return respond(
     await pageOf(
       context.db,
@@ -56,8 +57,8 @@ export async function listStaffUsernames(context: PosContext, url: URL) {
       "staff",
       `SELECT m.user_id,u.display_name AS name,m.role,m.pos_username AS username
     FROM memberships m JOIN users u ON u.id=m.user_id
-    WHERE ${eligibleStaff} ORDER BY u.display_name COLLATE NOCASE,m.user_id`,
-      [context.identity.business_id, context.profile.id],
+    WHERE ${eligibleStaff}${ownOnly ? " AND m.user_id=?" : ""} ORDER BY u.display_name COLLATE NOCASE,m.user_id`,
+      [context.identity.business_id, context.profile.id, ...(ownOnly ? [context.identity.user_id] : [])],
     ),
   );
 }
@@ -67,7 +68,8 @@ export async function setStaffUsername(
   request: Request,
   userId: string,
 ) {
-  requireManager(context.identity.role);
+  const editingOther = userId !== context.identity.user_id;
+  if (editingOther) requireManager(context.identity.role);
   const command = await Command.read(request, context);
   if (command instanceof Response) return command;
   const username =
@@ -85,7 +87,7 @@ export async function setStaffUsername(
       {
         query: `EXISTS (SELECT 1 ${matching})`,
         params,
-        manager: true,
+        manager: editingOther,
         allowReadOnly: true,
         allowStoreAuthority: true,
       },

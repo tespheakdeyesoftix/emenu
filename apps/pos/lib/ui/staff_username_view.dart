@@ -39,8 +39,14 @@ class _StaffUsernameViewState extends State<StaffUsernameView> {
   Future<void> _load() async {
     final staff = await widget.register.loadStaffUsernames();
     if (!mounted || staff == null) return;
-    _staff = staff;
-    _select(staff.firstOrNull?['user_id'] as String?);
+    final register = widget.register;
+    final rows = register.canManageStaffUsernames
+        ? staff
+        : staff
+              .where((row) => row['user_id'] == register.operator.value?.id)
+              .toList();
+    _staff = rows;
+    _select(rows.firstOrNull?['user_id'] as String?);
   }
 
   void _select(String? id) {
@@ -67,8 +73,13 @@ class _StaffUsernameViewState extends State<StaffUsernameView> {
     final busy = register.busy.value;
     final staff = _staff;
     final selected = _selected;
+    final manageStaff = register.canManageStaffUsernames;
+    final canSave =
+        register.canEditPosUsername &&
+        selected != null &&
+        (manageStaff || selected == register.operator.value?.id);
     return AlertDialog(
-      title: Text('staff_usernames'.tr),
+      title: Text((manageStaff ? 'staff_usernames' : 'my_pos_username').tr),
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
@@ -85,23 +96,24 @@ class _StaffUsernameViewState extends State<StaffUsernameView> {
               else if (staff.isEmpty)
                 Text('no_profile_staff'.tr)
               else ...[
-                AppSelectionField<String>(
-                  key: ValueKey(selected),
-                  initialValue: selected,
-                  decoration: InputDecoration(labelText: 'staff'.tr),
-                  isExpanded: true,
-                  items: [
-                    for (final row in staff)
-                      DropdownMenuItem(
-                        value: row['user_id'] as String,
-                        child: Text(
-                          row['name'] as String,
-                          overflow: TextOverflow.ellipsis,
+                if (manageStaff)
+                  AppSelectionField<String>(
+                    key: ValueKey(selected),
+                    initialValue: selected,
+                    decoration: InputDecoration(labelText: 'staff'.tr),
+                    isExpanded: true,
+                    items: [
+                      for (final row in staff)
+                        DropdownMenuItem(
+                          value: row['user_id'] as String,
+                          child: Text(
+                            row['name'] as String,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
-                      ),
-                  ],
-                  onChanged: busy ? null : _select,
-                ),
+                    ],
+                    onChanged: busy ? null : _select,
+                  ),
                 AppTextField(
                   controller: _username,
                   enabled: !busy,
@@ -125,7 +137,7 @@ class _StaffUsernameViewState extends State<StaffUsernameView> {
         ),
         RegisterButton(
           'save',
-          onPressed: busy || selected == null ? null : () => _save(selected),
+          onPressed: busy || !canSave ? null : () => _save(selected),
         ),
       ],
     );

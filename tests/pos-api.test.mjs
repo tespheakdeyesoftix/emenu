@@ -31,6 +31,7 @@ let cash;
 let cashKHR;
 let qr;
 let main;
+let defaultSeriesConfig={};
 
 const prepare = (query, ...params) => db.prepare(query).bind(...params);
 const proofFor = (email) =>
@@ -113,6 +114,7 @@ const write = async (
 const adminWrite = async (path, method, body, expected = 201, token = admin) =>
   status(await request(setup + path, token, method, body), expected);
 const profileConfig = (overrides) => ({
+  ...defaultSeriesConfig,
   table_mode: "optional",
   payment_types: [
     { id: cash, currency: "USD" },
@@ -177,6 +179,7 @@ const closeShift = (token, shift, preview, expected = 200) =>
     `/cashier-shifts/${shift.id}/close`,
     {
       activity_revision: preview.activity_revision,
+      acknowledged_pending_bill_ids: preview.pending_bill_ids ?? [],
       counts: preview.counts.map((row) => ({
         payment_type_id: row.payment_type_id,
         currency: row.currency,
@@ -274,6 +277,19 @@ before(async () => {
       await prepare(`INSERT INTO products(id,business_id,category_id,name,slug,price_cents,allow_discount,allow_change_price,is_open_product,allow_free)
         VALUES ('quantity-migration-product','cafe','quantity-migration-category','Existing product','quantity-migration-product',2.25,0,0,1,0)`).run();
     }
+    if (name === "0111_sale_types.sql") {
+      await prepare(`INSERT INTO sales(id,business_id,branch_id,profile_id,status,business_date,currency,
+        secondary_exchange_rate,tax_mode,tax_rate_bps,subtotal_minor,tax_minor,total_minor,customer_id,customer_name,
+        receipt_json,created_at,created_by,updated_at,updated_by)
+        SELECT 'sale-type-migration','cafe',branch_id,id,'paid','2026-01-01','USD','4000','disabled',0,100,0,100,
+          'legacy-customer','Legacy Customer','{}','2026-01-01T00:00:00Z','owner','2026-01-01T00:00:00Z','owner'
+        FROM pos_profiles WHERE id='payment-migration'`).run();
+    }
+    if(name==="0113_managed_document_series.sql") {
+      await prepare("UPDATE branches SET document_series_json=?,document_series_revision=3 WHERE id=(SELECT branch_id FROM pos_profiles WHERE id='payment-migration')",JSON.stringify({working_day:{pattern:"OLD-WD-{YYYY}-",digits:5},cashier_shift:{pattern:"OLD-SH-",digits:4},sale:{pattern:"OLD-INV-{YYYYMM}-",digits:6}})).run();
+      await prepare("INSERT INTO pos_document_ranges(id,branch_id,profile_id,kind,period,prefix,digits,first_value,last_value) SELECT 'legacy-number-range',branch_id,id,'sale','202611','OLD-INV-202611-',6,1,256 FROM pos_profiles WHERE id='payment-migration'").run();
+      await prepare("UPDATE sales SET document_number='OLD-INV-202611-000001' WHERE id='sale-type-migration'").run();
+    }
     const statements = splitSql(
       await readFile(resolve(migrations, name), "utf8"),
     );
@@ -306,6 +322,20 @@ before(async () => {
   assert.deepEqual(JSON.parse(paymentMigration.pending_config_json).payment_types, [
     { id: "legacy-cash", currency: "KHR" },
   ]);
+  const migratedConfig=JSON.parse(paymentMigration.config_json),pendingConfig=JSON.parse(paymentMigration.pending_config_json);
+  assert.equal(migratedConfig.allow_close_working_day,true);
+  assert.equal(migratedConfig.sale_document_number_on,"print_bill");
+  assert.equal(pendingConfig.sale_series_id,migratedConfig.sale_series_id);
+  const migratedSeries=await prepare("SELECT * FROM document_series WHERE id=?",migratedConfig.sale_series_id).first();
+  assert.equal(migratedSeries.template,"OLD-INV-{YYYYMM}-");assert.equal(migratedSeries.current,256);
+  assert.equal(await prepare("SELECT series_id FROM pos_document_ranges WHERE id='legacy-number-range'").first("series_id"),migratedSeries.id);
+  assert.equal(await prepare("SELECT document_number FROM sales WHERE id='sale-type-migration'").first("document_number"),"OLD-INV-202611-000001");
+  for(const [table,field] of [["working_days","working_day_series_id"],["cashier_shifts","cashier_shift_series_id"],["sales","sale_series_id"]]) {
+    defaultSeriesConfig[field]=await prepare("SELECT id FROM document_series WHERE business_id='cafe' AND table_name=? ORDER BY id LIMIT 1",table).first("id");
+  }
+  assert.equal(JSON.parse(paymentMigration.config_json).default_sale_type,"dine_in");
+  assert.equal(JSON.parse(paymentMigration.pending_config_json).default_sale_type,"dine_in");
+  assert.equal(await prepare("SELECT sale_type FROM sales WHERE id='sale-type-migration'").first("sale_type"),"dine_in");
   await prepare("DELETE FROM pos_profiles WHERE id='payment-migration'").run();
   await prepare("UPDATE businesses SET disabled_control_pages_json='[]' WHERE id IN ('cafe','other')").run();
   assert.deepEqual((await read(legacyToken, "/profiles")).profiles, []);
@@ -423,7 +453,7 @@ test("POS subscription limits apply across branches and use the paid sale date",
     assert.deepEqual(await checkout(first, 200, checkoutKey), paid);
     assert.deepEqual(
       (await status(await request("/api/admin/workspace-access", admin), 200)).accessibleControlPages,
-      ["users", "branchSettings", "sellingOverview", "posProfiles", "posPaymentTypes", "printers", "posCustomers", "salesList"],
+      ["users", "sellingOverview", "posProfiles", "documentSeries", "posSaleTypes", "posPaymentTypes", "printers", "posCustomers", "salesList"],
     );
     const choices = await adminWrite("/profile-options", "GET", undefined, 200);
     assert.ok(choices.branches.some((branch) => branch.id === main));
@@ -503,7 +533,7 @@ test("Control POS profile allowance stays live across branches, plan edits and c
     const otherBranch = await prepare("SELECT id FROM branches WHERE business_id='other' AND is_default=1").first("id");
     otherProfile = await adminWrite("/profiles","POST",{
       name: "Other business quota",branch_id: otherBranch,
-      config: { payment_types: [{ id: otherPayment.id,currency: "USD" }],default_payment_type_id: otherPayment.id },
+      config: { sale_series_id:await prepare("SELECT id FROM document_series WHERE business_id='other' AND table_name='sales' LIMIT 1").first("id"),payment_types: [{ id: otherPayment.id,currency: "USD" }],default_payment_type_id: otherPayment.id },
     },201,otherAdmin);
     assert.deepEqual(await adminWrite("/profile-quota","GET",undefined,200,otherAdmin),{ active: 1,limit: null });
     assert.deepEqual(await quota(),{ active: 1,limit: 1 });
@@ -594,8 +624,14 @@ test("staff usernames use the existing password proof and respect business and p
   assert.equal(loginResult.user_id, "cashier");
   const cashier = await start(profile, loginResult.token);
   await status(await resolveUsername(cashier, "front.till"), 403);
-  await read(cashier, "/staff", 403);
-  await assign(cashier, "cashier", "self-set", 403);
+  assert.deepEqual((await read(cashier, "/staff")).staff, [
+    { user_id: "cashier", name: "cashier", role: "editor", username: "front.till" },
+  ]);
+  await assign(cashier, "username-manager", "self-set", 403);
+  await assign(cashier, "cashier", "SELF-SET");
+  assert.equal((await read(cashier, "/staff")).staff[0].username, "self-set");
+  await assign(cashier, "cashier", null);
+  assert.equal((await read(cashier, "/staff")).staff[0].username, null);
 
   const competing = await Promise.all(["cashier", "username-manager"].map((id) =>
     request(prefix + `/staff/${id}/username`, owner, "PUT", { username: "same-till" }, randomUUID()),
@@ -1507,6 +1543,44 @@ test("submitted orders persist on both tables and settle or cancel in place", as
   assert.equal(cancelled.lines[0].status, "cancelled");
 });
 
+test("shift close requires review of current pending bills and carryovers", async () => {
+  const branch="pending-bill-review-branch";
+  await prepare("INSERT INTO branches(id,business_id,slug,name) VALUES (?,'cafe',?,'Pending bill review')",branch,branch).run();
+  const profile=await newProfile("Pending bill review",{table_mode:"disabled",cashier_shift_enabled:true},branch);
+  const token=await start(profile);
+  const shift=await write(token,"/cashier-shifts",{});
+  const first=await write(token,"/sales",{lines:[coffee()]});
+  const preview=await reconciliation(token,shift);
+  assert.deepEqual(preview.pending_bill_ids,[first.id]);
+  const input={activity_revision:preview.activity_revision,counts:preview.counts.map(row=>({
+    payment_type_id:row.payment_type_id,currency:row.currency,declared_minor:row.expected_minor,
+  }))};
+  const close=body=>write(token,`/cashier-shifts/${shift.id}/close`,body,409);
+  assert.equal((await close(input)).code,"SHIFT_PENDING_BILLS_CHANGED");
+  const second=await write(token,"/sales",{lines:[coffee(2)]});
+  const changed=await reconciliation(token,shift);
+  assert.deepEqual(changed.pending_bill_ids.toSorted(),[first.id,second.id].toSorted());
+  assert.equal((await close({...input,activity_revision:changed.activity_revision,
+    acknowledged_pending_bill_ids:preview.pending_bill_ids})).code,"SHIFT_PENDING_BILLS_CHANGED");
+  assert.equal((await read(token,`/cashier-shifts/${shift.id}`)).closed_at,null);
+  await closeShift(token,shift,changed);
+  assert.equal((await read(token,`/sales/${first.id}`)).status,"open");
+  assert.equal((await read(token,`/sales/${second.id}`)).status,"open");
+
+  const next=await write(token,"/cashier-shifts",{});
+  const carryovers=await reconciliation(token,next);
+  assert.deepEqual(carryovers.pending_bill_ids.toSorted(),[first.id,second.id].toSorted());
+  assert.equal((await write(token,`/cashier-shifts/${next.id}/close`,{
+    activity_revision:carryovers.activity_revision,counts:input.counts,
+    acknowledged_pending_bill_ids:[],
+  },409)).code,"SHIFT_PENDING_BILLS_CHANGED");
+  for(const bill of [first,second])
+    await write(token,`/sales/${bill.id}/cancel`,{revision:bill.revision,reason:"Reviewed carryover"},200);
+  const cleared=await reconciliation(token,next);
+  assert.deepEqual(cleared.pending_bill_ids,[]);
+  await closeShift(token,next,cleared);
+});
+
 test("active sales history pages current shift activity and carries open bills forward", async () => {
   const profile = await newProfile("Sales history", {
     working_day_enabled: false,
@@ -1631,6 +1705,28 @@ test("shift-only, day-only and independent profiles, menu descendants and inclus
   }
 });
 
+test("receipt cashier records the closing operator independently of the bill creator", async () => {
+  const profile = await newProfile("Receipt attribution", {working_day_enabled:false, cashier_shift_enabled:false});
+  const opener = await start(profile);
+  await account("receipt-closer", "cafe", "manager");
+  await prepare("UPDATE users SET display_name='Sokha' WHERE id='receipt-closer'").run();
+  const closer = await start(profile, await login("receipt-closer"));
+  const bill = await write(opener, "/sales", {lines:[coffee()]});
+  assert.equal(bill.created_by_name, "owner");
+  assert.equal(bill.closed_by_name, null);
+  const checkout = {revision:bill.revision, expected_total_minor:bill.total_minor,
+    payments:[cashPayment(bill.total_minor)], closed_by_name:"Untrusted name"};
+  const key = randomUUID();
+  const paid = await write(closer, `/sales/${bill.id}/checkout`, checkout, 200, key);
+  assert.equal(paid.settled_by, "receipt-closer");
+  assert.equal(paid.closed_by_name, "Sokha");
+  assert.equal(paid.created_by_name, "owner");
+  await prepare("UPDATE users SET display_name='Renamed' WHERE id='receipt-closer'").run();
+  assert.deepEqual(await write(closer, `/sales/${bill.id}/checkout`, checkout, 200, key), paid);
+  assert.equal((await read(opener, `/sales/${bill.id}`)).closed_by_name, "Sokha");
+  assert.equal((await read(opener, "/sales?status=paid")).sales[0].closed_by_name, "Sokha");
+});
+
 test("settlement rollback, concurrent idempotent retry, and close versus checkout", async () => {
   const profile = await newProfile("Concurrency", {
     cashier_shift_enabled: true,
@@ -1685,6 +1781,7 @@ test("settlement rollback, concurrent idempotent retry, and close versus checkou
   const preview = await reconciliation(token, shift);
   const countInput = {
     activity_revision: preview.activity_revision,
+    acknowledged_pending_bill_ids: preview.pending_bill_ids,
     counts: preview.counts.map((row) => ({
       payment_type_id: row.payment_type_id,
       currency: row.currency,
@@ -2074,6 +2171,7 @@ test("the designated owner recovers a removed operator's queued entries without 
   const copies = await Promise.all([recover(owner, second, secondKey), recover(owner, second, secondKey)]);
   assert.deepEqual(copies[0], copies[1]);
   assert.equal(copies[0].settled_by, "recovery-cashier");
+  assert.equal(copies[0].closed_by_name, "recovery-cashier");
   assert.equal(copies[0].profile_id, target.id);
   assert.equal(copies[0].payments.length, 1);
   const changed = { ...second, occurred_at: "2026-01-14T16:35:00.000Z" };
@@ -2209,10 +2307,12 @@ test(
 );
 
 test("the documented smoke script opens, settles, renders a receipt, and closes", async () => {
+  const branch="smoke-script-branch";
+  await prepare("INSERT INTO branches(id,business_id,slug,name) VALUES (?,'cafe',?,'Smoke script')",branch,branch).run();
   const profile = await newProfile("Smoke script", {
     working_day_enabled: true,
     cashier_shift_enabled: true,
-  });
+  }, branch);
   const address = await runtime.ready;
   const env = {
     ...process.env,
@@ -2299,7 +2399,10 @@ test("KHR sales keep table and product snapshots and reconcile a reversal under 
   const usdCash = (await adminWrite("/payment-types", "POST", {
     name: "USD drawer", kind: "cash", currency: "USD",
   }, 201, otherAdmin)).id;
+  const khrSeries=(await adminWrite("/profile-options","GET",undefined,200,otherAdmin)).document_series;
   const config = (id) => ({
+    sale_series_id:khrSeries.find(row=>row.table_name==="sales").id,
+    cashier_shift_series_id:khrSeries.find(row=>row.table_name==="cashier_shifts").id,
     cashier_shift_enabled: true,
     table_mode: "required",
     default_payment_type_id: id,
@@ -2727,7 +2830,7 @@ test("bill posting dates and counter cover follow profile settings", async () =>
   await closeShift(token, shift, await reconciliation(token, shift));
 });
 
-test("table plan settings, real booking assignments, and guest snapshots reach the POS API", async () => {
+test("table plan settings, real booking assignments, and guest snapshots reach the POS API", async (t) => {
   const name = "Table service";
   const config = {
     table_mode: "optional",
@@ -2750,6 +2853,13 @@ test("table plan settings, real booking assignments, and guest snapshots reach t
 
   const booking = "BK-1234567890ABCDEF";
   const overlapping = "BK-1234567890ABCDE0";
+  // This plan intentionally enables only bookings; do not leak it into later catalog tests.
+  t.after(() => db.batch([
+    prepare("DELETE FROM bookings WHERE id IN (?,?)",booking,overlapping),
+    prepare("DELETE FROM business_booking_settings WHERE business_id='cafe'"),
+    prepare("DELETE FROM business_subscriptions WHERE id='pos-reservations'"),
+    prepare("DELETE FROM subscription_plans WHERE id='pos-reservations'"),
+  ]));
   const arrival = new Date(Date.now() + 10 * 60_000).toISOString();
   await db.batch([
     prepare("INSERT INTO business_booking_settings(business_id,enabled) VALUES ('cafe',1)"),
@@ -2983,13 +3093,45 @@ test("POS profile staff can manage customers and safely retry directory writes",
   await adminWrite(`/profiles/${profile.id}`, "PATCH", { config: profileConfig({ default_customer_id: created.id }) }, 200);
   await write(token, path, {}, 409, randomUUID(), "DELETE");
   const sale = await write(token, "/sales", { customer_id: created.id, lines: [coffee()] });
-  await write(token, `/sales/${sale.id}/cancel`, { revision: sale.revision, reason: "Directory test" }, 200);
+  const cancel = { revision: sale.revision, reason: "Directory test" };
+  assert.equal((await write(token, `/sales/${sale.id}/cancel`, cancel, 403)).code,"PERMISSION_DENIED");
+  // Managing the customer directory does not grant permission to void bills.
+  const owner = await start(profile);
+  await write(owner, `/sales/${sale.id}/cancel`, cancel, 200);
   await adminWrite(`/profiles/${profile.id}`, "PATCH", { config: profileConfig({ default_customer_id: null }) }, 200);
   const deleteKey = randomUUID();
   assert.deepEqual(await write(token, path, {}, 200, deleteKey, "DELETE"), { success: true });
   assert.deepEqual(await write(token, path, {}, 200, deleteKey, "DELETE"), { success: true });
   await read(token, path, 404);
   assert.equal((await read(token, `/sales/${sale.id}`)).customer_name, fields.name);
+});
+
+test("bill discount skips restricted and already discounted items", async () => {
+  const profile = await newProfile("Eligible discount items", {
+    table_mode: "disabled", working_day_enabled: false, cashier_shift_enabled: false,
+    tax_mode: "disabled", tax_rate_bps: 0,
+  });
+  const token = await start(profile);
+  await prepare("UPDATE products SET allow_discount=0 WHERE id='food-product'").run();
+  try {
+    const lines = [coffee(), coffee(1, { discount_minor: 25 }),
+      coffee(1, { discount_bps: 5000 }), { product_id: "food-product", quantity: 1 }];
+    const base = await write(token, "/sales", { lines });
+    const eligible = base.lines[0].subtotal_minor;
+    const discounted = await write(token, "/sales", {
+      lines, bill_discount: { percent_bps: 5000, note: "Half price" },
+    });
+    const half = Math.round(eligible / 2);
+    assert.equal(discounted.bill_discount_amount_minor, half);
+    assert.equal(discounted.total_minor, base.total_minor - half);
+    const capped = await write(token, "/sales/" + discounted.id, {
+      revision: discounted.revision, bill_discount: { amount_minor: eligible + 100, note: "Fixed" },
+    }, 200, randomUUID(), "PATCH");
+    assert.equal(capped.bill_discount_amount_minor, eligible);
+    assert.equal(capped.total_minor, base.total_minor - eligible);
+  } finally {
+    await prepare("UPDATE products SET allow_discount=1 WHERE id='food-product'").run();
+  }
 });
 
 test("splits 45 quantity bills atomically, preserves the payable total, and restores them before settlement", async () => {
@@ -3807,6 +3949,41 @@ test("On Account and FOC default to requiring a customer and preserve explicit o
   assert.equal(flag(saved.config.payment_types,foc.id),true);
 });
 
+test("payment setting guards follow affected profiles and their offline branch", async (t) => {
+  const branch="payment-settings-authority";
+  const separate="payment-settings-separate";
+  await db.batch([branch,separate].map(id=>prepare(
+    "INSERT INTO branches(id,business_id,slug,name) VALUES (?,'cafe',?,?)",id,id,id)));
+  const method=label=>adminWrite("/payment-types","POST",{
+    name:"Authority guard "+label,payment_type_group:"QR Payment",currency:"USD",
+  });
+  const [hostPayment,peerPayment,pendingPayment,separatePayment,unusedPayment]=await Promise.all(
+    ["host","peer","pending","other branch","unused"].map(method));
+  const settings=payment=>({table_mode:"disabled",payment_types:[{id:payment.id,currency:"USD"}],default_payment_type_id:payment.id});
+  const host=await newProfile("Payment authority host",settings(hostPayment),branch);
+  const peer=await newProfile("Payment authority peer",settings(peerPayment),branch);
+  const outside=await newProfile("Payment authority other branch",settings(separatePayment),separate);
+  await prepare("UPDATE pos_profiles SET pending_config_json=? WHERE id=?",
+    JSON.stringify({...peer.config,...settings(pendingPayment)}),peer.id).run();
+  const token=await start(host);
+  const key=generateKeyPairSync("ed25519").publicKey.export({format:"jwk"}).x;
+  await write(token,"/devices",{device_id:randomUUID(),device_name:"Payment guard host",
+    public_key:Buffer.from(key,"base64url").toString("hex")});
+  const {epoch}=await write(token,"/store-authority",{});
+  t.after(()=>write(token,"/store-authority",{epoch,last_sequence:0},200,randomUUID(),"DELETE"));
+  const patch=(payment,expected)=>adminWrite("/payment-types/"+payment.id,"PATCH",{payment_type_group:"Bank"},expected);
+  assert.equal((await patch(unusedPayment,200)).payment_type_group,"Bank");
+  assert.equal((await patch(separatePayment,200)).payment_type_group,"Bank");
+  const refreshed=await adminWrite("/profiles/"+outside.id,"GET",undefined,200);
+  assert.ok(refreshed.version>outside.version);
+  for(const payment of [hostPayment,peerPayment,pendingPayment]) {
+    const denied=await patch(payment,409);
+    assert.match(denied.error,/Release the offline POS register/);
+    assert.equal((await adminWrite("/payment-types/"+payment.id,"GET",undefined,200)).payment_type_group,"QR Payment");
+  }
+  assert.equal((await read(token,"/store-authority")).authority.epoch,epoch);
+});
+
 test("a QR-labelled payment in the Cash group blocks duplicate USD cash methods until corrected", async () => {
   const qrLabelled=await adminWrite("/payment-types","POST",{name:"Save regression ACLEDA QR USD",payment_type_group:"Cash",currency:"USD"});
   const methods=[{id:cash,currency:"USD",allow_cash_float:true},{id:cashKHR,currency:"KHR",allow_cash_float:true},{id:qrLabelled.id,currency:"USD",allow_cash_float:true}];
@@ -4303,7 +4480,10 @@ test("printer product assignment rejects foreign, invalid and unauthorized reque
 });
 
 test("register thermal receipt settings round trip and survive profile edits", async () => {
-  const profile = await newProfile("Thermal receipt test", {});
+  const series = await adminWrite("/document-series", "POST", {
+    name: "Thermal receipt tests", table_name: "sales", template: "TEST-", reset: "continues", digits: 6,
+  });
+  const profile = await newProfile("Thermal receipt test", {sale_series_id:series.id});
   const token = await start(profile);
   const receipt = { template_id: "pos_receipt", paper_mm: 58, header_font: "kh_muol",
     heading: "ហាងនំប៉័ង", footer: "សូមអរគុណ!", request_bill_copies: 1, close_sale_copies: 2 };
@@ -4327,46 +4507,614 @@ test("register thermal receipt settings round trip and survive profile edits", a
     await prepare("UPDATE businesses SET logo_url=? WHERE id='cafe'", previousLogo).run();
   }
   const header = {business_name_km:"ហាងនំប៉័ង", business_name_en:"Bread House", khmer_size_pt:18,
-    show_logo:false, logo_position:"left", address:"12 Main Street", phone:"012 345 678", vatin:"VAT-123"};
-  const items = {widths:{number:7,description:42,quantity:10,price:15,discount:15,amount:18},
+    draft_title:"ពង្រាង · DRAFT", paid_title:"បង្កាន់ដៃ · Receipt", title_font:"battambang", title_size_pt:12,
+    summary_labels:{total:"Grand total",change:"Change due",discount:"Menu savings",billDiscount:"Order savings"}, show_secondary_total:true, show_exchange_rate:true, total_divider_top:true, total_divider_bottom:false,
+    rate_in_secondary_currency:false, summary_margin_percent:35, show_bill_note:true, receipt_number_code:"qr", bank_qr_width_mm:30, bank_qr_height_mm:26,
+    show_logo:false, logo_position:"left", logo_width_mm:24, logo_height_mm:10, address:"12 Main Street", phone:"012 345 678", vatin:"VAT-123"};
+  const items = {titles:{number:"ល.រ.",amount:"Amount due"},widths:{number:7,description:42,quantity:10,price:15,discount:15,amount:18},
     hidden_columns:["number"],hidden_details:["modifiers","free"],header_background:true,
-    header_border_top:false,header_border_bottom:true,header_font:"kh_muol",item_font:"battambang",
+    header_border_top:false,header_border_bottom:true,item_divider:true,header_font:"kh_muol",item_font:"battambang",
     header_size_pt:10,item_size_pt:9};
   const cell = {field:"date",label:"កាលបរិច្ឆេទ",label_align:"left",value_align:"right",stacked:true,format:"date"};
-  const bill_info = {cells:[[cell,null],[null,{...cell,field:"total",format:"amountOnly"}]]};
+  const bill_info = {equal_label_widths:true,column_widths:[45,15,30],cells:[[cell,null],[null,{...cell,field:"total",format:"amountOnly"}],[{...cell,field:"timeIn",format:"dateTime"},{...cell,field:"timeOut",format:"time12"}],[{...cell,field:"closedBy",format:"standard"},null]]};
   const branded = {...receipt, ...header, items, bill_info};
-  for (const invalidItems of [null,{widths:{price:0}},{widths:{tax:10}},
+  const english = {...receipt, template_name:"Receipt EN", product_language:"en"};
+  const bilingual = {...branded, template_name:"Receipt KH", product_language:"km", variants:[english]};
+  assert.deepEqual((await put(bilingual,200)).pos_receipt,bilingual);
+  await put({...bilingual,variants:[english,english]},400);
+  await put({...bilingual,variants:[{...english,product_language:"xx"}]},400);
+  await put({...bilingual,variants:[{...english,paper_mm:75}]},400);
+  await put({...branded, template_name:"", product_language:"default",variants:[]},200);
+  Object.assign(branded,{template_name:"",product_language:"default",variants:[]});
+  for (const invalidItems of [null,{titles:{tax:"VAT"}},{titles:{amount:3}},{titles:{price:"x".repeat(41)}},{widths:{price:0}},{widths:{tax:10}},
     {hidden_details:["other"]},{hidden_columns:["amount"]},{item_font:"unknown"},{header_size_pt:5},
-    {item_size_pt:19},{header_background:"yes"},{header_border_top:null},{header_border_bottom:0}]) {
+    {item_size_pt:19},{header_background:"yes"},{header_border_top:null},{header_border_bottom:0},{item_divider:"yes"}]) {
     await put({...branded,items:invalidItems},400);
   }
   assert.deepEqual((await put(branded, 200)).pos_receipt, branded);
   for (const cells of [[],[[]],[[null],[null,null]],[Array(4).fill(null)],Array(9).fill([null]),
-    [[{...cell,field:"unknown"}]],[[{...cell,field:"table"}]],[[{...cell,label_align:"bottom"}]],
+    [[{...cell,field:"unknown"}]],[[{...cell,field:"table"}]],[[{...cell,field:"timeOut",format:"amountOnly"}]],[[{...cell,label_align:"bottom"}]],
     [[{...cell,stacked:1}]],[[{...cell,label:"a".repeat(61)}]]]) {
     await put({...branded,bill_info:{cells}},400);
   }
   await put({...branded, khmer_size_pt:31},400);
   await put({...branded, logo_position:"right"},400);
+  await put({...branded,title_font:"missing"},400);
+  await put({...branded,title_size_pt:31},400);
+  await put({...branded,draft_title:"x".repeat(101)},400);
+  await put({...branded,bill_info:{...bill_info,equal_label_widths:"true"}},400);
+  await put({...branded, logo_width_mm:0},400);
+  await put({...branded, logo_height_mm:61},400);
   await put({...branded, show_logo:"false"},400);
   await put({...branded, phone:"1".repeat(81)},400);
   assert.deepEqual((await put(receipt, 200)).pos_receipt, branded);
   assert.deepEqual((await read(token,"/context")).profile.config.pos_receipt, branded);
   const resized = await put({...receipt,bill_info:{cells:[[null]]}},200);
   assert.deepEqual(resized.pos_receipt.bill_info.cells,[[null]]);
+  assert.deepEqual(resized.pos_receipt.bill_info.column_widths,[45,15,30]);
+  assert.equal(resized.pos_receipt.bill_info.equal_label_widths,true);
+  for (const widths of [null,[30,30],[0,30,30],[30,61,30],[30.5,30,30]]) {
+    await put({...branded,bill_info:{...bill_info,column_widths:widths}},400);
+  }
   const shown = await put({...receipt,items:{hidden_columns:[]}},200);
   assert.deepEqual(shown.pos_receipt.items,{...items,hidden_columns:[]});
+  const resetTitle = await put({...receipt,items:{titles:{amount:""}}},200);
+  assert.deepEqual(resetTitle.pos_receipt.items.titles,{number:"ល.រ.",amount:""});
   const auto = await put({...receipt,items:{header_size_pt:null,item_size_pt:null}},200);
   assert.equal(auto.pos_receipt.items.header_size_pt ?? null,null);
   assert.equal(auto.pos_receipt.items.item_size_pt ?? null,null);
   assert.equal(auto.pos_receipt.items.item_font,"battambang");
   const logo = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jIp8AAAAASUVORK5CYII=";
-  assert.equal((await put({...branded,logo_png:logo},200)).pos_receipt.logo_png,logo);
+  await put({...branded,summary_labels:{tax:"Sales tax"}},400);
+  await put({...branded,summary_labels:{total:"x".repeat(61)}},400);
+  await put({...branded,show_secondary_total:1},400);
+  await put({...branded,total_divider_top:1},400);
+  await put({...branded,total_divider_bottom:"yes"},400);
+  await put({...branded,show_exchange_rate:"yes"},400);
+  await put({...branded,rate_in_secondary_currency:null},400);
+  assert.deepEqual((await put({...receipt,summary_labels:{change:""}},200)).pos_receipt.summary_labels,
+    {total:"Grand total",change:"",discount:"Menu savings",billDiscount:"Order savings"});
+  await put({...branded,summary_margin_percent:51},400);
+  await put({...branded,show_bill_note:1},400);
+  await put({...branded,receipt_number_code:"qrcode"},400);
+  await put({...branded,bank_qr_width_mm:0},400);
+  await put({...branded,bank_qr_height_mm:61},400);
+  await put({...branded,bank_qr_png:"bad"},400);
+  const images = (await put({...branded,bank_qr_png:logo,logo_png:logo},200)).pos_receipt;
+  assert.equal(images.bank_qr_png,logo);
+  assert.equal(images.logo_png,logo);
+  assert.equal((await put(receipt,200)).pos_receipt.bank_qr_png,logo);
+  const cleared = (await put({...receipt,bank_qr_png:null},200)).pos_receipt;
+  assert.equal(cleared.bank_qr_png,undefined);
+  assert.equal(cleared.logo_png,logo);
   assert.equal((await put(receipt,200)).pos_receipt.logo_png,logo);
   await put({...branded,logo_png:"broken"},400);
   assert.equal((await read(token,"/context")).profile.config.pos_receipt.logo_png,logo);
   assert.equal((await put({...branded,logo_png:null},200)).pos_receipt.logo_png,undefined);
-  const reset = await put({...branded,business_name_en:"",khmer_size_pt:null},200);
+  const reset = await put({...branded,business_name_en:"",khmer_size_pt:null,logo_width_mm:null,logo_height_mm:null},200);
+  assert.equal(reset.pos_receipt.logo_width_mm,undefined);
+  assert.equal(reset.pos_receipt.logo_height_mm,undefined);
   assert.equal(reset.pos_receipt.business_name_en,"");
   assert.equal(reset.pos_receipt.khmer_size_pt ?? null,null);
+  const changed = await put({...bilingual,expected_variants_version:0},200);
+  assert.equal(changed.pos_receipt.variants_version,1);
+  await put({...bilingual,expected_variants_version:0},409);
+});
+
+async function saleTypeFixture(business) {
+  const branch=business+"_branch",category=business+"_category",product=business+"_product";
+  await db.batch([
+    prepare("INSERT INTO businesses(id,name,slug,currency,timezone,disabled_control_pages_json) VALUES (?,?,?,'USD','Asia/Phnom_Penh','[]')",business,business,business),
+    prepare("INSERT INTO branches(id,business_id,slug,name,is_default) VALUES (?,?,'sale-types','Sale types',0)",branch,business),
+    prepare("INSERT INTO categories(id,business_id,name,slug) VALUES (?,?,'Food','food')",category,business),
+    prepare("INSERT INTO products(id,business_id,category_id,name,slug,price_cents) VALUES (?,?,?,'Coffee','coffee',2)",product,business,category),
+    prepare("INSERT INTO price_lists(id,business_id,name,is_normal) SELECT ?,?,'Normal Rate',1 WHERE NOT EXISTS (SELECT 1 FROM price_lists WHERE business_id=? AND is_normal=1)",business+"_normal",business,business),
+  ]);
+  const owner=business+"-owner";
+  await account(owner,business,"owner");
+  const token=(await status(await request("/api/auth/login",null,"POST",{
+    email:emailFor(owner),passwordProof:proofFor(emailFor(owner)),authVersion:version,
+  }),200)).token;
+  const manage=async(method="GET",body,expected=200,who=token)=>status(await request(setup+"/sale-types",who,method,body),expected);
+  const payment=await adminWrite("/payment-types","POST",{name:"Cash USD",payment_type_group:"Cash",currency:"USD"},201,token);
+  const series=Object.fromEntries((await prepare("SELECT id,table_name FROM document_series WHERE business_id=?",business).all()).results.map(row=>[({working_days:"working_day_series_id",cashier_shifts:"cashier_shift_series_id",sales:"sale_series_id"})[row.table_name],row.id]));
+  const settings={...series,table_mode:"disabled",payment_types:[{id:payment.id,currency:"USD",allow_cash_float:false}],default_payment_type_id:payment.id};
+  const profile=async(name,config={})=>adminWrite("/profiles","POST",{name,branch_id:branch,config:{...settings,...config}},201,token);
+  const discovery=await login(owner,business);
+  const options=()=>adminWrite("/profile-options","GET",undefined,200,token);
+  const patch=async(saved,changes,expected=200)=>adminWrite("/profiles/"+saved.id,"PATCH",{config:{...saved.config,...changes}},expected,token);
+  const line={product_id:product,quantity:1};
+  const tender=amount=>({payment_type_id:payment.id,currency:"USD",amount_minor:amount});
+  return {business,branch,product,owner,token,manage,profile,discovery,options,patch,line,tender,settings};
+}
+
+test("business JSON sale types are shared across profiles and retain stable codes and unrelated settings",async()=>{
+  const f=await saleTypeFixture("sale-types-shared");
+  await prepare("UPDATE businesses SET selling_settings_json=json_set(selling_settings_json,'$.future_setting',42) WHERE id=?",f.business).run();
+  const initial=await f.manage();
+  assert.deepEqual(initial.sale_types.map(type=>[type.code,type.name]),[
+    ["dine_in","Dine In"],["take_away","Take Away"],["delivery","Delivery"],["pickup","Pickup"],
+  ]);
+  const a=await f.profile("Front",{default_sale_type:"delivery"});
+  const b=await f.profile("Counter",{default_sale_type:"take_away"});
+  const tokenA=await start(a,f.discovery),tokenB=await start(b,f.discovery);
+  assert.equal((await read(tokenA,"/context")).profile.config.default_sale_type,"delivery");
+  const types=[...initial.sale_types.map(type=>({...type,name:type.code==="pickup"?"Collect at counter":type.name})),
+    {code:"drive_through",name:"Drive Through",enabled:true}].reverse();
+  const saved=await f.manage("PUT",{revision:initial.revision,sale_types:types});
+  assert.equal((await f.options()).sale_types[0].code,"drive_through");
+  for(const token of [tokenA,tokenB])assert.deepEqual((await read(token,"/context")).business.sale_types,saved.sale_types);
+  assert.ok(!Object.hasOwn((await read(tokenA,"/context")).profile.config,"sale_types"));
+  assert.equal(JSON.parse(await prepare("SELECT selling_settings_json FROM businesses WHERE id=?",f.business)
+    .first("selling_settings_json")).future_setting,42);
+  const changed=await f.patch(b,{default_sale_type:"drive_through"});
+  assert.equal(changed.config.default_sale_type,"drive_through");
+  assert.equal(a.config.default_sale_type,"delivery");
+  await f.manage("PUT",{revision:initial.revision,sale_types:types},409);
+});
+
+test("sale type management validates input, tenant boundaries, access and profile defaults",async()=>{
+  const f=await saleTypeFixture("sale-types-validation");
+  const initial=await f.manage();
+  const put=(types,expected=400,extra={})=>f.manage("PUT",{revision:initial.revision,sale_types:types,...extra},expected);
+  for(const types of [[],null,"bad",initial.sale_types.map(type=>({...type,enabled:false})),
+    [...initial.sale_types,initial.sale_types[0]],initial.sale_types.slice(1),
+    initial.sale_types.map(type=>({...type,code:"Bad Code"})),
+    initial.sale_types.map(type=>({...type,name:" "})),
+    initial.sale_types.map(type=>({...type,enabled:1}))])await put(types);
+  await put(initial.sale_types,400,{business_id:"cafe"});
+  await f.manage("POST",{},405);
+  await f.manage("GET",undefined,401,null);
+  await f.manage("GET",undefined,401,f.discovery);
+  const staff=f.business+"-staff";await account(staff,f.business,"editor");
+  const editor=(await status(await request("/api/auth/login",null,"POST",{
+    email:emailFor(staff),passwordProof:proofFor(emailFor(staff)),authVersion:version,
+  }),200)).token;
+  await f.manage("GET",undefined,403,editor);
+  await f.manage("PUT",{revision:initial.revision,sale_types:initial.sale_types},403,editor);
+  assert.deepEqual((await f.manage()).sale_types,initial.sale_types);
+  assert.ok(!(await status(await request(setup+"/sale-types",admin),200)).sale_types.some(type=>type.code==="drive_through"));
+  const a=await f.profile("Default pickup",{default_sale_type:"pickup"});
+  await put(initial.sale_types.map(type=>({...type,enabled:type.code!=="pickup"})),409);
+  const changed=await f.patch(a,{default_sale_type:"delivery"});
+  const disabled=await put(initial.sale_types.map(type=>({...type,enabled:type.code!=="pickup"})),200);
+  assert.equal(disabled.sale_types.find(type=>type.code==="pickup").enabled,false);
+  for(const value of ["pickup","missing","drive_through",null,123,""])
+    await f.patch(changed,{default_sale_type:value},400);
+  await prepare("UPDATE businesses SET disabled_control_pages_json=? WHERE id=?",JSON.stringify(["posSaleTypes"]),f.business).run();
+  await f.manage("GET",undefined,403);
+  await f.manage("PUT",{revision:disabled.revision,sale_types:disabled.sale_types},403);
+  assert.equal((await f.options()).sale_types.length,4);
+});
+
+test("sales persist explicit and default types through edits, checkout, split and reversal",async()=>{
+  const f=await saleTypeFixture("sale-types-sales");
+  const profile=await f.profile("Delivery default",{default_sale_type:"delivery"});
+  const token=await start(profile,f.discovery);
+  const first=await write(token,"/sales",{lines:[f.line]});
+  assert.equal(first.sale_type,"delivery");assert.equal(first.sale_type_name,"Delivery");
+  const explicit=await write(token,"/sales",{lines:[f.line],sale_type:"pickup"});
+  assert.equal(explicit.sale_type,"pickup");
+  const updated=await write(token,"/sales/"+explicit.id,{revision:explicit.revision,sale_type:"take_away"},200,randomUUID(),"PATCH");
+  assert.equal(updated.sale_type,"take_away");
+  await f.patch(profile,{default_sale_type:"dine_in"});
+  const edited=await write(token,"/sales/"+first.id,{revision:first.revision,note:"Keep fulfillment"},200,randomUUID(),"PATCH");
+  assert.equal(edited.sale_type,"delivery");
+  for(const sale_type of ["foreign_code",null,1,""])
+    await write(token,"/sales",{lines:[f.line],sale_type},400);
+  const paid=await write(token,"/sales/"+edited.id+"/checkout",{
+    revision:edited.revision,expected_total_minor:edited.total_minor,payments:[f.tender(edited.total_minor)],
+  },200);
+  assert.equal(paid.sale_type,"delivery");
+  const reversed=await write(token,"/sales/"+paid.id+"/reverse",{reason:"Test reversal"});
+  assert.equal(reversed.sale_type,"delivery");
+  const id=randomUUID();
+  const submitted=await write(token,"/sales/"+id+"/submit",{lines:[{...f.line,quantity:2}],sale_type:"pickup"});
+  const other=randomUUID();
+  await write(token,"/sales/"+id+"/split",{expected_total_minor:submitted.total_minor,
+    line_keys:submitted.lines.map(line=>line.line_key),parts:[
+      {id,quantities:[1000],total_minor:200},{id:other,quantities:[1000],total_minor:200},
+    ]},200);
+  for(const bill of [id,other])assert.equal((await read(token,"/sales/"+bill)).sale_type,"pickup");
+  const list=await adminWrite("/sales?sale_type=pickup","GET",undefined,200,f.token);
+  assert.deepEqual(list.sales.map(row=>row.id).toSorted(),[id,other].toSorted());
+  assert.ok(list.sales.every(row=>row.sale_type_name==="Pickup"));
+  assert.ok((await read(token,"/sales?sale_type=pickup")).sales.every(row=>row.sale_type==="pickup"));
+});
+
+test("disabled sale types preserve existing bills and pending profile defaults remain protected",async()=>{
+  const f=await saleTypeFixture("sale-types-disabled");
+  const profile=await f.profile("Old pickup",{default_sale_type:"pickup"});
+  const token=await start(profile,f.discovery);
+  const old=await write(token,"/sales",{lines:[f.line]});
+  const queued=await f.patch(profile,{default_sale_type:"delivery"});
+  assert.equal(queued.config.default_sale_type,"pickup");
+  assert.equal(queued.pending_config.default_sale_type,"delivery");
+  let master=await f.manage();
+  const disable=code=>master.sale_types.map(type=>({...type,enabled:type.code!==code}));
+  await f.manage("PUT",{revision:master.revision,sale_types:disable("delivery")},409);
+  await f.manage("PUT",{revision:master.revision,sale_types:disable("pickup")},409);
+  const paid=await write(token,"/sales/"+old.id+"/checkout",{
+    revision:old.revision,expected_total_minor:old.total_minor,payments:[f.tender(old.total_minor)],
+  },200);
+  assert.equal((await read(token,"/context")).profile.config.default_sale_type,"delivery");
+  master=await f.manage("PUT",{revision:master.revision,sale_types:disable("pickup")});
+  await write(token,"/sales",{lines:[f.line],sale_type:"pickup"},400);
+  const reversal=await write(token,"/sales/"+paid.id+"/reverse",{reason:"Preserve disabled type"});
+  assert.equal(reversal.sale_type,"pickup");
+  assert.equal((await write(token,"/sales",{lines:[f.line]})).sale_type,"delivery");
+});
+
+
+test("offline sale imports retain known disabled types and validate unknown types",async(t)=>{
+  const f=await saleTypeFixture("sale-types-offline");
+  const profile=await f.profile("Offline takeaway",{default_sale_type:"take_away",allowed_sale_types:["take_away"]});
+  const token=await start(profile,f.discovery);
+  const master=await f.manage();
+  await f.manage("PUT",{revision:master.revision,sale_types:master.sale_types.map(type=>({...type,enabled:type.code!=="pickup"}))});
+  const key=generateKeyPairSync("ed25519").publicKey.export({format:"jwk"}).x;
+  await write(token,"/devices",{device_id:randomUUID(),device_name:"Sale types import",public_key:Buffer.from(key,"base64url").toString("hex")});
+  const {epoch}=await write(token,"/store-authority",{});
+  const context=await read(token,"/context");
+  const payload={currency:"USD",exchange_rate:"4000",tax_mode:"disabled",tax_rate_bps:0,
+    table_mode:"disabled",customer_id:"walkin_"+f.business,customer_name:"Walk-in",
+    expected_context:{business_date:context.local_date,working_day_id:null,shift_id:null},
+    lines:[{line_key:"import-line",product_id:f.product,product_name:"Coffee",price_list_id:"",
+      quantity:1,unit_price_minor:200,subtotal_minor:200,discount_minor:0,tax_minor:0,total_minor:200}],
+    total_minor:200,payment_types:context.payment_types,payments:[f.tender(200)],receipt:{business_name:f.business,template:{show_tax:false},copies:1},sale_type:"pickup"};
+  const event=(sequence,body)=>({epoch,sequence,kind:"checkout",resource_id:randomUUID(),occurred_at:new Date().toISOString(),
+    settings:{working_day_enabled:false,cashier_shift_enabled:false},payload:body});
+  await write(token,"/store-operations",event(1,{...payload,sale_type:"foreign_type"}),400);
+  assert.equal((await read(token,"/store-authority")).authority.last_sequence,0);
+  const input=event(1,payload),command=randomUUID();
+  const saved=await write(token,"/store-operations",input,201,command);
+  assert.equal(saved.sale_type,"pickup");
+  assert.deepEqual(await write(token,"/store-operations",input,201,command),saved);
+  const {sale_type:omitted,...legacy}=payload;
+  assert.equal((await write(token,"/store-operations",event(2,legacy))).sale_type,"take_away");
+  await write(token,"/store-authority",{epoch,last_sequence:2},200,randomUUID(),"DELETE");
+});
+
+
+async function seriesFixture(name) {
+  const f=await saleTypeFixture(name);
+  const manage=(path="",method="GET",body,expected=200,token=f.token)=>adminWrite("/document-series"+path,method,body,expected,token);
+  const create=(changes={})=>manage("","POST",{name:"Sale numbers",table_name:"sales",template:name.toUpperCase()+"-{YYYYMMDD}-",reset:"daily",digits:4,...changes},201);
+  const get=id=>manage("/"+id);
+  return {...f,manage,create,get};
+}
+test("document series CRUD validates templates, is tenant isolated and supports safe manual resets",async()=>{
+  const f=await seriesFixture("series-crud");
+  const initial=await f.manage();assert.equal(initial.document_series.length,3);
+  assert.ok(initial.document_series.every(row=>row.business_id===f.business));
+  const row=await f.create();assert.equal(row.current,0);assert.match(row.next_number,/-0001$/);
+  assert.equal(row.minimum_current,0);
+  const twenty=await f.manage("/"+row.id+"/reset","POST",{revision:row.revision,expected_current:0,current:20});
+  assert.match(twenty.next_number,/-0021$/);
+  const zero=await f.manage("/"+row.id+"/reset","POST",{revision:twenty.revision,expected_current:20,current:0});
+  assert.equal(zero.current,0);
+  await f.manage("/"+row.id+"/reset","POST",{revision:twenty.revision,expected_current:20,current:0},409);
+  await f.manage("/"+row.id,"PATCH",{revision:row.revision,name:"Stale"},409);
+  for(const values of [{template:"BAD-{bad}-"},{digits:0},{digits:13},{reset:"weekly"},{table_name:"users"},{template:"INV-{YYYY"},{template:"INV-{YY}-"},{template:" "},{template:"x".repeat(81)}])await f.manage("","POST",{name:"Invalid",table_name:"sales",template:"INV-{YYYYMMDD}-",reset:"daily",digits:4,...values},400);
+  const other=await seriesFixture("series-crud-other");
+  await f.manage("/"+row.id,"GET",undefined,404,other.token);
+  await f.manage("/"+row.id,"PATCH",{revision:zero.revision,name:"Forged",business_id:other.business},400);
+  await f.manage("/"+row.id,"DELETE",undefined,404,other.token);
+  const order=await f.create({name:"Future order series",table_name:"orders",template:"ORD-{YYYYMM}-",reset:"monthly"});
+  assert.equal(order.table_name,"orders");
+  await f.manage("/"+order.id,"DELETE");await f.manage("/"+order.id,"GET",undefined,404);
+  await f.manage("/"+row.id,"DELETE");
+  await status(await request("/api/admin/branches/"+f.branch+"/settings",f.token),404);
+});
+
+test("document series profile selections require matching business and table, including pending settings",async()=>{
+  const f=await seriesFixture("series-profile"),foreign=await seriesFixture("series-profile-foreign");
+  const rows=(await f.manage()).document_series;
+  const wd=rows.find(row=>row.table_name==="working_days"),sale=rows.find(row=>row.table_name==="sales");
+  for(const config of [{sale_series_id:null},{working_day_enabled:true,working_day_series_id:null},{working_day_enabled:true,cashier_shift_series_id:null},{cashier_shift_enabled:true,cashier_shift_series_id:null},{sale_series_id:wd.id},{sale_series_id:foreign.settings.sale_series_id},{allow_close_working_day:"yes"},{sale_document_number_on:"submit"}]) {
+    await adminWrite("/profiles","POST",{name:"Invalid series",branch_id:f.branch,config:{...f.settings,...config}},400,f.token);
+  }
+  const profile=await f.profile("Main register",{working_day_enabled:true});
+  assert.equal(profile.config.sale_series_id,sale.id);
+  await f.manage("/"+sale.id,"DELETE",undefined,409);
+  await f.manage("/"+sale.id,"PATCH",{revision:sale.revision,table_name:"orders"},409);
+  const token=await start(profile,f.discovery);
+  const day=await write(token,"/working-days",{});assert.match(day.document_number,/^WD-/);
+  const custom=await f.create();
+  // Opening a bill stages this config instead of removing the active selection.
+  await write(token,"/sales",{lines:[f.line]});
+  const saved=await f.patch(profile,{sale_series_id:custom.id});
+  assert.equal(saved.pending_config.sale_series_id,custom.id);
+  await f.manage("/"+custom.id,"DELETE",undefined,409);
+});
+
+test("sale document numbers follow print or close timing, stay stable, and share a counter across profiles",async()=>{
+  const f=await seriesFixture("series-timing"),series=await f.create();
+  const printProfile=await f.profile("Print numbering",{sale_series_id:series.id,sale_document_number_on:"print_bill"});
+  const closeProfile=await f.profile("Close numbering",{sale_series_id:series.id,sale_document_number_on:"close_order"});
+  const a=await start(printProfile,f.discovery),b=await start(closeProfile,f.discovery);
+  const draft=await write(a,"/sales",{lines:[f.line]});assert.equal(draft.document_number,null);
+  let first=await write(a,`/sales/${draft.id}/submit`,{revision:draft.revision},200);assert.equal(first.document_number,null);
+  first=await write(a,`/sales/${first.id}/request-bill`,{revision:first.revision},200);assert.match(first.document_number,/-0001$/);
+  const number=first.document_number;
+  first=await write(a,`/sales/${first.id}/cancel-print-bill`,{revision:first.revision,reason:"Add item"},200);
+  first=await write(a,`/sales/${first.id}/request-bill`,{revision:first.revision},200);assert.equal(first.document_number,number);
+  await write(a,`/sales/${first.id}/checkout`,{revision:first.revision,expected_total_minor:first.total_minor,payments:[f.tender(first.total_minor)]},200);
+  let second=await write(b,"/sales",{lines:[f.line]});
+  second=await write(b,`/sales/${second.id}/request-bill`,{revision:second.revision},200);assert.equal(second.document_number,null);
+  second=await write(b,`/sales/${second.id}/checkout`,{revision:second.revision,expected_total_minor:second.total_minor,payments:[f.tender(second.total_minor)]},200);assert.match(second.document_number,/-0002$/);
+  const third=await write(a,"/sales",{lines:[f.line]});
+  const body={revision:third.revision,expected_total_minor:third.total_minor,payments:[f.tender(third.total_minor)]},key=randomUUID();
+  const paid=await write(a,`/sales/${third.id}/checkout`,body,200,key);assert.match(paid.document_number,/-0003$/);
+  assert.deepEqual(await write(a,`/sales/${third.id}/checkout`,body,200,key),paid);
+  const reverse=await write(a,`/sales/${paid.id}/reverse`,{reason:"Return"});assert.match(reverse.document_number,/-0004$/);
+  const updated=await f.get(series.id);assert.equal(updated.current,4);
+  const reset=await f.manage("/"+series.id+"/reset","POST",{revision:updated.revision,expected_current:4,current:0});
+  assert.equal(reset.current,0);assert.equal(reset.allow_duplicate_numbers,true);assert.match(reset.warning,/duplicate/);assert.match(reset.next_number,/-0001$/);
+  for (const [session,expected] of [[a,true],[b,false]]) {
+    const requested=await write(session,`/sales/${randomUUID()}/submit`,{lines:[f.line],request_bill:true});
+    assert.equal(Boolean(requested.document_number),expected);
+  }
+});
+
+test("document ranges reserve atomically across profiles and old claims retain their formatting after edits",async()=>{
+  const f=await seriesFixture("series-ranges"),series=await f.create({template:"RANGE-",reset:"continues"});
+  const p=await f.profile("A",{sale_series_id:series.id}),q=await f.profile("B",{sale_series_id:series.id});
+  const a=await start(p,f.discovery),b=await start(q,f.discovery);
+  const context=await read(a,"/context"),date=context.local_date;
+  const reserve=async(token,id=randomUUID(),revision=context.document_numbering.revision,expected=200)=>write(token,"/document-number-ranges",{kind:"sale",business_date:date,request_id:id,revision},expected);
+  const requestId=randomUUID(),first=(await reserve(a,requestId)).range;
+  assert.equal(first.first_value,1);assert.equal(first.last_value,256);
+  assert.deepEqual((await reserve(a,requestId)).range,first);
+  const concurrentId=randomUUID();
+  const replayed=await Promise.all([reserve(a,concurrentId),reserve(a,concurrentId)]);
+  assert.deepEqual(replayed[0],replayed[1]);
+  const ranges=await Promise.all([reserve(a),reserve(b),reserve(a),reserve(b)]);
+  assert.deepEqual(ranges.map(row=>row.range.first_value).sort((x,y)=>x-y),[513,769,1025,1281]);
+  let row=await f.get(series.id);assert.equal(row.current,1536);assert.equal(row.minimum_current,0);assert.equal(row.previous_highest,1536);
+  await f.manage("/"+series.id+"/reset","POST",{revision:row.revision,expected_current:0,current:1700},409);
+  row=await f.manage("/"+series.id+"/reset","POST",{revision:row.revision,expected_current:1536,current:1700});
+  await reserve(a,randomUUID(),context.document_numbering.revision,409);
+  assert.deepEqual((await reserve(a,requestId)).range,first);
+  row=await f.manage("/"+series.id,"PATCH",{revision:row.revision,template:"NEW-{YYYYMM}-",reset:"monthly"});
+  const bill=await write(a,"/sales",{lines:[f.line]});
+  const paid=await write(a,`/sales/${bill.id}/checkout`,{revision:bill.revision,expected_total_minor:bill.total_minor,payments:[f.tender(bill.total_minor)],document_claim:{range_id:first.id,ordinal:7}},200);
+  assert.equal(paid.document_number,"RANGE-0007");
+  const fresh=await read(a,"/context");
+  const next=(await reserve(a,randomUUID(),fresh.document_numbering.revision)).range;
+  assert.equal(next.first_value,1);assert.match(next.prefix,/^NEW-/);
+  const foreign=await seriesFixture("series-range-foreign");
+  const fp=await foreign.profile("Foreign"),ft=await start(fp,foreign.discovery),fb=await write(ft,"/sales",{lines:[foreign.line]});
+  const denied=await write(ft,`/sales/${fb.id}/checkout`,{revision:fb.revision,expected_total_minor:fb.total_minor,payments:[foreign.tender(fb.total_minor)],document_claim:{range_id:first.id,ordinal:8}},409);
+  assert.equal(denied.code,"INVALID_DOCUMENT_RANGE");assert.equal((await read(ft,`/sales/${fb.id}`)).status,"open");
+});
+
+test("document series reset daily, monthly and yearly independently of continuous counters",async()=>{
+  const f=await seriesFixture("series-periods");
+  const date=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Phnom_Penh",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+  const future={daily:new Date(Date.parse(date+"T12:00:00Z")+86400000).toISOString().slice(0,10),monthly:date.slice(0,5)+String(Number(date.slice(5,7))%12+1).padStart(2,"0")+"-01",yearly:String(Number(date.slice(0,4))+1)+"-01-01",continues:new Date(Date.parse(date+"T12:00:00Z")+86400000).toISOString().slice(0,10)};
+  if(future.monthly<date)future.monthly=String(Number(date.slice(0,4))+1)+"-01-01";
+  for(const reset of ["daily","monthly","yearly","continues"]) {
+    const template=reset==="continues"?"CONT-":reset==="daily"?"DAY-{YYYYMMDD}-":reset==="monthly"?"MONTH-{YYYYMM}-":"YEAR-{YYYY}-";
+    const series=await f.create({name:reset,template,reset}),profile=await f.profile(reset,{sale_series_id:series.id}),token=await start(profile,f.discovery),context=await read(token,"/context");
+    const reserve=async business_date=>(await write(token,"/document-number-ranges",{kind:"sale",business_date,request_id:randomUUID(),revision:context.document_numbering.revision},200)).range;
+    const first=await reserve(context.local_date),later=await reserve(future[reset]),back=await reserve(context.local_date);
+    assert.equal(first.first_value,1);assert.equal(later.first_value,reset==="continues"?257:1);assert.equal(back.first_value,reset==="continues"?513:257);
+  }
+});
+
+test("POS profile close-working-day control is enforced by the API without blocking an allowed register",async()=>{
+  const f=await seriesFixture("series-close-day");
+  const restricted=await f.profile("Cannot close",{working_day_enabled:true,cashier_shift_enabled:true,allow_close_working_day:false});
+  const allowed=await f.profile("Can close",{working_day_enabled:true,allow_close_working_day:true});
+  const a=await start(restricted,f.discovery),b=await start(allowed,f.discovery);
+  const day=await write(a,"/working-days",{});assert.match(day.document_number,/^WD-/);
+  const shift=await write(a,"/cashier-shifts",{working_day_id:day.id,opening_floats:[]});assert.match(shift.document_number,/^SH-/);
+  const denied=await write(a,`/working-days/${day.id}/close`,{},403);assert.equal(denied.code,"PROFILE_WORKING_DAY_CLOSE_FORBIDDEN");
+  await write(b,`/working-days/${day.id}/close`,{},409);
+  await closeShift(a,shift,await reconciliation(a,shift));
+  assert.ok((await write(b,`/working-days/${day.id}/close`,{},200)).closed_at);
+});
+
+test("document series counter exhaustion rolls back reservations",async()=>{
+  const f=await seriesFixture("series-exhaust"),series=await f.create({template:"EXHAUST-",reset:"continues",current:999999999999});
+  const profile=await f.profile("Exhausted",{sale_series_id:series.id}),token=await start(profile,f.discovery),context=await read(token,"/context");
+  const result=await write(token,"/document-number-ranges",{kind:"sale",request_id:randomUUID(),business_date:context.local_date,revision:context.document_numbering.revision},409);
+  assert.equal(result.code,"DOCUMENT_SERIES_EXHAUSTED");assert.equal((await f.get(series.id)).current,999999999999);
+  assert.equal(await prepare("SELECT count(*) AS count FROM pos_document_ranges WHERE series_id=?",series.id).first("count"),0);
+});
+
+
+test("document series management enforces Admin Control role, page access and shared counters across branches",async()=>{
+  const f=await seriesFixture("series-access");
+  await f.manage("","GET",undefined,401,null);
+  const staff=f.business+"-staff";await account(staff,f.business,"editor");
+  const staffToken=(await status(await request("/api/auth/login",null,"POST",{email:emailFor(staff),passwordProof:proofFor(emailFor(staff)),authVersion:version}),200)).token;
+  await f.manage("","GET",undefined,403,staffToken);
+  await f.manage("","GET",undefined,401,f.discovery);
+  await prepare("UPDATE businesses SET disabled_control_pages_json=? WHERE id=?",JSON.stringify(["documentSeries"]),f.business).run();
+  await f.manage("","GET",undefined,403);
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[]' WHERE id=?",f.business).run();
+  const series=await f.create({template:"SHARED-",reset:"continues"});
+  const another=await f.create({name:"Another series with the same prefix",template:"SHARED-",reset:"continues"});
+  const branch=(await f.options()).branches.find(row=>row.id!==f.branch).id;
+  const a=await f.profile("Main",{sale_series_id:series.id});
+  const b=await adminWrite("/profiles","POST",{name:"Other branch",branch_id:branch,config:{...f.settings,sale_series_id:series.id}},201,f.token);
+  const c=await f.profile("Other series",{sale_series_id:another.id});
+  const tokens=await Promise.all([a,b,c].map(profile=>start(profile,f.discovery)));
+  const paid=[];
+  for(const token of tokens){const bill=await write(token,"/sales",{lines:[f.line]});paid.push(await write(token,`/sales/${bill.id}/checkout`,{revision:bill.revision,expected_total_minor:bill.total_minor,payments:[f.tender(bill.total_minor)]},200));}
+  assert.deepEqual(paid.map(sale=>sale.document_number),["SHARED-0001","SHARED-0002","SHARED-0003"]);
+  assert.equal((await f.get(series.id)).current,2);assert.equal((await f.get(another.id)).current,3);
+});
+
+
+test("document series protect assigned rows while preserving business deletion cascades",async()=>{
+  const f=await seriesFixture("series-cascade");
+  await f.profile("Existing profile");
+  await prepare("DELETE FROM businesses WHERE id=?",f.business).run();
+  assert.equal(await prepare("SELECT count(*) AS count FROM document_series WHERE business_id=?",f.business).first("count"),0);
+  assert.equal(await prepare("SELECT count(*) AS count FROM pos_profiles WHERE business_id=?",f.business).first("count"),0);
+});
+
+
+test("profile allowed sale types validate and round trip without changing legacy all-types behavior",async()=>{
+  const f=await saleTypeFixture("allowed-types-settings");
+  const legacy=await f.profile("All types");assert.equal(legacy.config.allowed_sale_types,null);
+  const legacyToken=await start(legacy,f.discovery);
+  assert.deepEqual((await read(legacyToken,"/context")).allowed_sale_types.map(type=>type.code),["dine_in","take_away","delivery","pickup"]);
+  const profile=await f.profile("Delivery counter",{allowed_sale_types:["delivery","pickup"]});
+  assert.equal(profile.config.default_sale_type,"delivery");
+  assert.deepEqual(profile.config.allowed_sale_types,["delivery","pickup"]);
+  const token=await start(profile,f.discovery),context=await read(token,"/context");
+  assert.deepEqual(context.profile.config.allowed_sale_types,["delivery","pickup"]);
+  assert.deepEqual(context.allowed_sale_types.map(type=>[type.code,type.name]),[["delivery","Delivery"],["pickup","Pickup"]]);
+  assert.equal(context.business.sale_types.length,4);
+  assert.deepEqual((await adminWrite("/profiles/"+profile.id,"GET",undefined,200,f.token)).config.allowed_sale_types,["delivery","pickup"]);
+  const {allowed_sale_types:omitted,...oldClientConfig}=profile.config;
+  const preserved=await adminWrite("/profiles/"+profile.id,"PATCH",{config:oldClientConfig},200,f.token);
+  assert.deepEqual(preserved.config.allowed_sale_types,["delivery","pickup"]);
+  const invalidLists=[[],["pickup","pickup"],["UNKNOWN"],[null],[123],"pickup",false,{},Array.from({length:51},()=>"pickup"),["not_in_business"]];
+  for(const allowed_sale_types of invalidLists)await f.patch(profile,{allowed_sale_types},400);
+  await f.patch(profile,{allowed_sale_types:["pickup"],default_sale_type:"delivery"},400);
+  await f.patch(profile,{allowed_sale_types:["pickup"]},400);
+  assert.deepEqual((await adminWrite("/profiles/"+profile.id,"GET",undefined,200,f.token)).config.allowed_sale_types,["delivery","pickup"]);
+  const cleared=await f.patch(profile,{allowed_sale_types:null});assert.equal(cleared.config.allowed_sale_types,null);
+  assert.equal((await read(token,"/context")).allowed_sale_types.length,4);
+  const foreign=await saleTypeFixture("allowed-types-foreign");const master=await foreign.manage();
+  await foreign.manage("PUT",{revision:master.revision,sale_types:[...master.sale_types,{code:"private_type",name:"Private",enabled:true,sort_order:4}]});
+  await f.patch(cleared,{allowed_sale_types:["private_type"],default_sale_type:"private_type"},400);
+});
+
+test("profile allowed sale types reject new selections while saved bills and pending settings retain their type",async()=>{
+  const f=await saleTypeFixture("allowed-types-sales");
+  const profile=await f.profile("Dine in and takeaway",{allowed_sale_types:["dine_in","take_away"],default_sale_type:"dine_in"});
+  const token=await start(profile,f.discovery);
+  await write(token,"/sales",{lines:[f.line],sale_type:"delivery"},400);
+  await write(token,"/sales/"+randomUUID()+"/submit",{lines:[f.line],sale_type:"pickup"},400);
+  const sale=await write(token,"/sales",{lines:[f.line],sale_type:"take_away"});
+  await write(token,"/sales/"+sale.id,{revision:sale.revision,sale_type:"pickup"},400,randomUUID(),"PATCH");
+  await write(token,"/sales/"+sale.id+"/checkout",{revision:sale.revision,sale_type:"delivery",expected_total_minor:sale.total_minor,payments:[f.tender(sale.total_minor)]},400);
+  assert.equal((await read(token,"/sales/"+sale.id)).sale_type,"take_away");
+  const queued=await f.patch(profile,{allowed_sale_types:["dine_in"]});
+  assert.deepEqual(queued.config.allowed_sale_types,["dine_in","take_away"]);
+  assert.deepEqual(queued.pending_config.allowed_sale_types,["dine_in"]);
+  assert.deepEqual((await read(token,"/context")).allowed_sale_types.map(type=>type.code),["dine_in","take_away"]);
+  const paid=await write(token,"/sales/"+sale.id+"/checkout",{revision:sale.revision,expected_total_minor:sale.total_minor,payments:[f.tender(sale.total_minor)]},200);
+  assert.equal(paid.sale_type,"take_away");
+  assert.deepEqual((await read(token,"/context")).allowed_sale_types.map(type=>type.code),["dine_in"]);
+  await write(token,"/sales",{lines:[f.line],sale_type:"take_away"},400);
+  assert.equal((await write(token,"/sales",{lines:[f.line]})).sale_type,"dine_in");
+  const reversal=await write(token,"/sales/"+paid.id+"/reverse",{reason:"Keep the historical sale type"});
+  assert.equal(reversal.sale_type,"take_away");
+});
+
+test("profile allowed sale types follow enabled business types and include future types only in all mode",async()=>{
+  const f=await saleTypeFixture("allowed-types-business");
+  const all=await f.profile("All enabled"),custom=await f.profile("Pickup only",{allowed_sale_types:["pickup"],default_sale_type:"pickup"});
+  const allToken=await start(all,f.discovery),customToken=await start(custom,f.discovery);
+  let master=await f.manage();
+  master=await f.manage("PUT",{revision:master.revision,sale_types:[...master.sale_types,{code:"drive_through",name:"Drive through",enabled:true,sort_order:4}]});
+  assert.ok((await read(allToken,"/context")).allowed_sale_types.some(type=>type.code==="drive_through"));
+  assert.deepEqual((await read(customToken,"/context")).allowed_sale_types.map(type=>type.code),["pickup"]);
+  await write(customToken,"/sales",{lines:[f.line],sale_type:"drive_through"},400);
+  let saved=await f.patch(custom,{allowed_sale_types:["pickup","drive_through"]});
+  assert.equal((await read(customToken,"/context")).allowed_sale_types.length,2);
+  master=await f.manage("PUT",{revision:master.revision,sale_types:master.sale_types.map(type=>({...type,enabled:type.code!=="drive_through",name:type.code==="pickup"?"Collect at counter":type.name}))});
+  const choices=(await read(customToken,"/context")).allowed_sale_types;
+  assert.deepEqual(choices.map(type=>[type.code,type.name]),[["pickup","Collect at counter"]]);
+  // A retained disabled selection does not prevent editing unrelated profile settings.
+  saved=await f.patch(saved,{prompt_guest_cover:true});assert.deepEqual(saved.config.allowed_sale_types,["pickup","drive_through"]);
+  await write(customToken,"/sales",{lines:[f.line],sale_type:"drive_through"},400);
+  await f.patch(saved,{allowed_sale_types:["drive_through"],default_sale_type:"drive_through"},400);
+  await f.manage("PUT",{revision:master.revision,sale_types:master.sale_types.map(type=>({...type,enabled:type.code!=="pickup"}))},409);
+});
+
+
+test("document series save fixed prefixes with every reset mode and avoid duplicate numbers across periods",async()=>{
+  const f=await seriesFixture("series-fixed-prefix");
+  for(const reset of ["daily","monthly","yearly","continues"]) {
+    const created=await f.create({name:reset,template:reset.toUpperCase()+"-",reset,digits:4});
+    assert.equal(created.template,reset.toUpperCase()+"-");assert.equal(created.reset,reset);
+    const edited=await f.manage("/"+created.id,"PATCH",{revision:created.revision,template:"FIXED-"+reset.toUpperCase()+"-",reset,digits:4});
+    assert.equal(edited.template,"FIXED-"+reset.toUpperCase()+"-");assert.match(edited.next_number,/-0001$/);
+  }
+  const old=await f.create({name:"Sale from screenshot",template:"INV-{YYYYMM}-",reset:"monthly",digits:6,current:1024});
+  const series=await f.manage("/"+old.id,"PATCH",{revision:old.revision,template:"INV-",reset:"monthly",digits:4});
+  assert.equal(series.template,"INV-");assert.equal(series.reset,"monthly");assert.equal(series.digits,4);
+  assert.equal(series.next_number,"INV-1025");
+  const profile=await f.profile("Fixed invoice prefix",{sale_series_id:series.id}),token=await start(profile,f.discovery);
+  const bill=await write(token,"/sales",{lines:[f.line]});
+  const paid=await write(token,`/sales/${bill.id}/checkout`,{revision:bill.revision,expected_total_minor:bill.total_minor,payments:[f.tender(bill.total_minor)]},200);
+  assert.equal(paid.document_number,"INV-1025");
+  const context=await read(token,"/context"),date=context.local_date;
+  const month=new Date(Date.parse(date.slice(0,7)+"-01T12:00:00Z"));month.setUTCMonth(month.getUTCMonth()+1);
+  const future=month.toISOString().slice(0,10);
+  const reserve=async business_date=>(await write(token,"/document-number-ranges",{kind:"sale",business_date,request_id:randomUUID(),revision:context.document_numbering.revision},200)).range;
+  const next=await reserve(future);assert.equal(next.prefix,"INV-");assert.equal(next.first_value,1026);
+  const back=await reserve(date);assert.equal(back.first_value,next.last_value+1);
+  const current=await f.get(series.id);assert.equal(current.minimum_current,0);assert.equal(current.previous_highest,back.last_value);
+  const reset=await f.manage("/"+series.id+"/reset","POST",{revision:current.revision,expected_current:current.current,current:0});
+  assert.equal(reset.next_number,"INV-0001");assert.equal(reset.allow_duplicate_numbers,true);assert.match(reset.warning,/duplicate/);
+  assert.equal((await read(token,"/sales/"+paid.id)).document_number,"INV-1025");
+});
+
+
+test("manual resets warn but permit duplicate sale numbers without replacing records or reserved ranges",async()=>{
+  const f=await seriesFixture("series-repeat-sale"),series=await f.create({template:"INV-",reset:"continues"});
+  const profile=await f.profile("Reset invoice",{sale_series_id:series.id}),token=await start(profile,f.discovery);
+  const reserve=async()=>{const context=await read(token,"/context");return (await write(token,"/document-number-ranges",{
+    kind:"sale",business_date:context.local_date,request_id:randomUUID(),revision:context.document_numbering.revision},200)).range;};
+  const oldRange=await reserve(),unusedRange=await reserve();
+  assert.equal(oldRange.first_value,1);assert.equal(unusedRange.last_value,512);
+  const pay=async claim=>{const bill=await write(token,"/sales",{lines:[f.line]});return write(token,`/sales/${bill.id}/checkout`,{
+    revision:bill.revision,expected_total_minor:bill.total_minor,payments:[f.tender(bill.total_minor)],...(claim?{document_claim:claim}:{})},200);};
+  const original=await pay({range_id:oldRange.id,ordinal:1}),second=await pay({range_id:oldRange.id,ordinal:2});
+  assert.equal(original.document_number,"INV-0001");assert.equal(second.document_number,"INV-0002");
+  const row=await f.get(series.id);assert.equal(row.current,512);assert.equal(row.previous_highest,512);assert.equal(row.minimum_current,0);
+  const reset=await f.manage("/"+series.id+"/reset","POST",{revision:row.revision,expected_current:512,current:1});
+  assert.equal(reset.current,1);assert.equal(reset.next_number,"INV-0002");assert.equal(reset.allow_duplicate_numbers,true);assert.match(reset.warning,/duplicate/);
+  const context=await read(token,"/context");assert.equal(context.document_numbering.series.sale.allow_duplicate_numbers,true);
+  const bill=await write(token,"/sales",{lines:[f.line]}),key=randomUUID();
+  const body={revision:bill.revision,expected_total_minor:bill.total_minor,payments:[f.tender(bill.total_minor)]};
+  const repeated=await write(token,`/sales/${bill.id}/checkout`,body,200,key);
+  assert.equal(repeated.document_number,second.document_number);assert.notEqual(repeated.id,second.id);
+  assert.deepEqual(await write(token,`/sales/${bill.id}/checkout`,body,200,key),repeated);
+  assert.equal((await f.get(series.id)).current,2);
+  for(const sale of [original,second,repeated])assert.equal((await read(token,"/sales/"+sale.id)).document_number,sale.document_number);
+  const duplicates=(await prepare("SELECT id FROM sales WHERE business_id=? AND document_number='INV-0002'",f.business).all()).results;
+  assert.deepEqual(duplicates.map(sale=>sale.id).sort(),[second.id,repeated.id].sort());
+  const later=await pay({range_id:unusedRange.id,ordinal:257});assert.equal(later.document_number,"INV-0257");
+  const ranges=await Promise.all([reserve(),reserve()]);
+  assert.deepEqual(ranges.map(range=>range.first_value).sort((a,b)=>a-b),[3,259]);
+  assert.ok(ranges.every(range=>range.series_epoch===reset.counter_epoch));
+  assert.equal(ranges[0].series_id,series.id);
+  await f.manage("/"+series.id+"/reset","POST",{revision:reset.revision,expected_current:1,current:0},409);
+  const latest=await f.get(series.id);assert.equal(latest.current,514);assert.equal(latest.previous_highest,514);
+  const resumed=await f.manage("/"+series.id+"/reset","POST",{revision:latest.revision,expected_current:514,current:1000});
+  assert.equal(resumed.allow_duplicate_numbers,false);assert.equal(resumed.warning,undefined);
+  assert.equal((await pay()).document_number,"INV-1001");
+  const foreign=await seriesFixture("series-repeat-foreign");
+  await f.manage("/"+series.id+"/reset","POST",{revision:resumed.revision,expected_current:1001,current:0},404,foreign.token);
+  for(const current of [-1,1.5,"1",1000000000000])await f.manage("/"+series.id+"/reset","POST",{
+    revision:resumed.revision,expected_current:1001,current},400);
+});
+
+test("manual reset permits repeated working-day and cashier-shift labels while keeping separate resource IDs",async()=>{
+  const f=await seriesFixture("series-repeat-shift"),profile=await f.profile("Repeat day and shift",{
+    working_day_enabled:true,cashier_shift_enabled:true}),token=await start(profile,f.discovery);
+  const day=await write(token,"/working-days",{}),shift=await write(token,"/cashier-shifts",{working_day_id:day.id,opening_floats:[]});
+  await closeShift(token,shift,await reconciliation(token,shift));
+  await write(token,`/working-days/${day.id}/close`,{},200);
+  for(const id of [profile.config.working_day_series_id,profile.config.cashier_shift_series_id]){
+    const row=await f.get(id);assert.equal(row.current,1);
+    const reset=await f.manage("/"+id+"/reset","POST",{revision:row.revision,expected_current:1,current:0});
+    assert.equal(reset.current,0);assert.equal(reset.allow_duplicate_numbers,true);assert.match(reset.warning,/duplicate/);
+  }
+  const nextDay=await write(token,"/working-days",{}),nextShift=await write(token,"/cashier-shifts",{working_day_id:nextDay.id,opening_floats:[]});
+  assert.equal(nextDay.document_number,day.document_number);assert.notEqual(nextDay.id,day.id);
+  assert.equal(nextShift.document_number,shift.document_number);assert.notEqual(nextShift.id,shift.id);
+  for(const [table,number] of [["working_days",day.document_number],["cashier_shifts",shift.document_number]]){
+    assert.equal(await prepare(`SELECT count(*) AS count FROM ${table} WHERE business_id=? AND document_number=?`,f.business,number).first("count"),2);
+  }
 });

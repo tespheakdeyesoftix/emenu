@@ -13,6 +13,22 @@ import '../sale_screen_settings.dart';
 import 'catalog_folder_card.dart';
 import 'product_card.dart';
 
+String _cardPrice(Json product, String currency) {
+  final portions = jsonRows(product['portions']);
+  if (portions.isEmpty) {
+    return (product['price_minor'] as int).toMinorCurrency(currency);
+  }
+  var lowest = portions.first['price_minor'] as int;
+  var highest = lowest;
+  for (final portion in portions.skip(1)) {
+    final price = portion['price_minor'] as int;
+    lowest = min(lowest, price);
+    highest = max(highest, price);
+  }
+  final from = lowest.toMinorCurrency(currency);
+  return lowest == highest ? from : '$from – ${highest.toMinorCurrency(currency)}';
+}
+
 class CatalogProductGrid extends GetView<SaleController> {
   const CatalogProductGrid({super.key, this.bottomPadding = 0});
 
@@ -79,6 +95,7 @@ class CatalogProductGrid extends GetView<SaleController> {
       key: ValueKey(scope),
       controller: controller,
       layout: controller.productCardLayout.value,
+      settings: controller.screenSettings,
       folders: folders,
       products: products,
       emptyProducts: emptyProducts,
@@ -92,6 +109,7 @@ class _PagedCatalogGrid extends StatefulWidget {
     super.key,
     required this.controller,
     required this.layout,
+    required this.settings,
     required this.folders,
     required this.products,
     required this.emptyProducts,
@@ -100,6 +118,7 @@ class _PagedCatalogGrid extends StatefulWidget {
 
   final SaleController controller;
   final ProductCardLayout layout;
+  final SaleScreenSettings settings;
   final List<Json> folders;
   final List<Json> products;
   final Widget? emptyProducts;
@@ -183,7 +202,7 @@ class _PagedCatalogGridState extends State<_PagedCatalogGrid> {
     final products = widget.products;
     final controller = widget.controller;
     const gap = 8.0;
-    final extent = ProductCard.gridExtent(context, widget.layout);
+    final extent = ProductCard.gridExtent(context, widget.layout, widget.settings);
     final delegate = switch (widget.layout) {
       ProductCardLayout.imageTop => SliverGridDelegateWithMaxCrossAxisExtent(
         maxCrossAxisExtent: 208,
@@ -242,6 +261,7 @@ class _PagedCatalogGridState extends State<_PagedCatalogGrid> {
                 quantities[id] = (quantities[id] ?? 0) + line.quantity;
               }
               final currency = controller.service.currency;
+              final language = controller.screenSettings.languageCode(Get.locale?.languageCode ?? 'km');
               final favorites = controller.service.favoriteProductIds;
               return SliverGrid.builder(
                 gridDelegate: delegate,
@@ -252,12 +272,11 @@ class _PagedCatalogGridState extends State<_PagedCatalogGrid> {
                   return ProductCard(
                     key: ValueKey('catalog-product-$id'),
                     layout: widget.layout,
-                    name: catalogLabel(product),
+                    settings: widget.settings,
+                    name: catalogLabel(product, language: language),
                     code: product['code']?.toString(),
                     imageUrl: product['image_url']?.toString(),
-                    price: (product['price_minor'] as int).toMinorCurrency(
-                      currency,
-                    ),
+                    price: _cardPrice(product, currency),
                     orderedQuantity: normalizedQuantity(
                       quantities[product['id']] ?? 0,
                     ),

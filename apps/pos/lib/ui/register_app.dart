@@ -40,7 +40,6 @@ import '../shared/register_app_bar.dart';
 import 'operator_profile_view.dart';
 import 'shared_widgets.dart';
 import 'shift_view.dart';
-import 'staff_username_view.dart';
 import 'store_view.dart';
 import 'translations.dart';
 
@@ -225,7 +224,6 @@ class _RegisterShellState extends State<RegisterShell> {
           ? (online ? 'store_connected' : 'store_disconnected')
           : (online ? 'connected' : 'offline');
       final owner = controller.operator.value?.role == 'owner';
-      final canManageStaff = controller.canManageStaffUsernames;
       final waiting = controller.pending
           .where((row) => row.$2.status != 'synced')
           .length;
@@ -260,7 +258,6 @@ class _RegisterShellState extends State<RegisterShell> {
         _ => destinations.firstWhere((row) => row.$1 == selected).$3.tr,
       };
       final colors = Theme.of(context).colorScheme;
-      final busy = controller.busy.value;
       final notice = controller.commandPending.value
           ? 'STORE_COMMAND_PENDING'
           : controller.message.value;
@@ -354,12 +351,6 @@ class _RegisterShellState extends State<RegisterShell> {
                     onPressed: () => _storeDevices(context),
                     tooltip: 'store_devices'.tr,
                     icon: const Icon(Icons.lan_outlined),
-                  ),
-                if (wide && canManageStaff)
-                  IconButton(
-                    onPressed: busy ? null : () => _staffUsernames(context),
-                    tooltip: 'staff_usernames'.tr,
-                    icon: const Icon(Icons.badge_outlined),
                   ),
                 ?trailing,
               ],
@@ -474,15 +465,6 @@ class _RegisterShellState extends State<RegisterShell> {
                           onTap: () {
                             Navigator.pop(context);
                             _storeDevices(context);
-                          },
-                        ),
-                      if (canManageStaff)
-                        ListTile(
-                          leading: const Icon(Icons.badge_outlined),
-                          title: Text('staff_usernames'.tr),
-                          onTap: () {
-                            Navigator.pop(context);
-                            _staffUsernames(context);
                           },
                         ),
                       ListTile(
@@ -645,11 +627,6 @@ class _RegisterShellState extends State<RegisterShell> {
   void _storeDevices(BuildContext context) => showDialog<void>(
     context: context,
     builder: (context) => StoreView(controller),
-  );
-
-  void _staffUsernames(BuildContext context) => showDialog<void>(
-    context: context,
-    builder: (context) => StaffUsernameView(controller),
   );
 
   Widget _navIcon(int id, IconData icon, int waiting) =>

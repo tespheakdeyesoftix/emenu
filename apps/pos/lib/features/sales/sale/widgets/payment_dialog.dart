@@ -11,7 +11,10 @@ import '../../../../shared/forms/app_text_field.dart';
 import '../../../../shared/forms/number_pad.dart';
 import '../../../../ui/shared_widgets.dart';
 
-typedef PaymentSelection = ({List<Json> entries, int tip, bool printReceipt});
+import '../../../printing/templates/pos_receipt.dart';
+import '../../../printing/receipt_template_picker.dart';
+
+typedef PaymentSelection = ({List<Json> entries, int tip, bool printReceipt, Json? receiptTemplate});
 typedef _PaymentMethod = ({Json type, String currency});
 
 enum _AmountSource { balance, typed }
@@ -25,6 +28,8 @@ class PaymentDialog extends StatefulWidget {
     required this.types,
     required this.defaultType,
     this.tipsEnabled = false,
+    this.receiptTemplates = const [],
+    this.requestedTemplateName,
     this.customer,
   });
 
@@ -34,6 +39,8 @@ class PaymentDialog extends StatefulWidget {
   final List<Json> types;
   final String? defaultType;
   final bool tipsEnabled;
+  final List<PosReceiptSettings> receiptTemplates;
+  final String? requestedTemplateName;
   final Json? customer;
 
   @override
@@ -305,7 +312,12 @@ class _PaymentDialogState extends State<PaymentDialog> {
               }),
               if (change.isNotEmpty) '${'payment_change_due'.tr} · $change',
             ].join('\n');
-      final confirmed = await app.onConfirm(confirmation);
+      PosReceiptSettings? selected;
+      final chooseTemplate = printReceipt && widget.receiptTemplates.length > 1;
+      if (chooseTemplate) {
+        selected = await chooseReceiptTemplate(context, widget.receiptTemplates, confirmation: confirmation, preferredName: widget.requestedTemplateName);
+      }
+      final confirmed = chooseTemplate ? selected != null : await app.onConfirm(confirmation);
       if (!confirmed || !mounted || ModalRoute.of(context)?.isCurrent != true) {
         return;
       }
@@ -313,6 +325,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
         entries: entries,
         tip: _tip,
         printReceipt: printReceipt,
+        receiptTemplate: selected?.toJson(),
       ));
     } finally {
       _confirming = false;
@@ -670,8 +683,11 @@ class _PaymentDialogState extends State<PaymentDialog> {
                   ),
                 ),
                 if (_tip > 0)
-                  TextButton.icon(
-                    style: TextButton.styleFrom(foregroundColor: ink),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.red.shade200,
+                      side: BorderSide(color: Colors.red.shade200),
+                    ),
                     onPressed: () {
                       setState(() {
                         _tip = 0;

@@ -16,6 +16,7 @@ class ReceiptBillInfoEditor extends StatefulWidget {
 }
 
 class _ReceiptBillInfoEditorState extends State<ReceiptBillInfoEditor> {
+  late final widths = List.of(widget.value.columnWidths);
   // Keep cells outside the visible rectangle while the cashier tries different sizes.
   late final draft = <(int, int), BillInfoCell?>{
     for (final (r, row) in widget.value.cells.indexed)
@@ -24,12 +25,17 @@ class _ReceiptBillInfoEditorState extends State<ReceiptBillInfoEditor> {
   int get rows => widget.value.cells.length;
   int get columns => widget.value.cells.first.length;
 
-  void publish(int height, int width) => widget.onChanged(
-    ReceiptBillInfo([
-      for (var r = 0; r < height; r++)
-        [for (var c = 0; c < width; c++) draft[(r, c)]],
-    ]),
-  );
+  void publish(int height, int width, {bool? equalLabelWidths}) =>
+      widget.onChanged(
+        ReceiptBillInfo(
+          [
+            for (var r = 0; r < height; r++)
+              [for (var c = 0; c < width; c++) draft[(r, c)]],
+          ],
+          List.unmodifiable(widths),
+          equalLabelWidths ?? widget.value.equalLabelWidths,
+        ),
+      );
 
   Future<void> edit(int r, int c) async {
     final result = await showDialog<({BillInfoCell? cell})>(
@@ -58,6 +64,114 @@ class _ReceiptBillInfoEditorState extends State<ReceiptBillInfoEditor> {
       if (value != null) change(value);
     },
   );
+
+  bool get touchDrag => switch (Theme.of(context).platform) {
+    TargetPlatform.android ||
+    TargetPlatform.iOS ||
+    TargetPlatform.fuchsia => true,
+    _ => false,
+  };
+
+  Widget gridCell(int r, int c, BillInfoCell? cell) {
+    final position = (r, c);
+    final label = cell == null
+        ? 'bill_cell_empty'.tr
+        : cell.label.isEmpty
+        ? 'bill_field_${cell.field.name}'.tr
+        : cell.label;
+    return DragTarget<(int, int)>(
+      onWillAcceptWithDetails: (details) => details.data != position,
+      onAcceptWithDetails: (details) {
+        final source = details.data;
+        final moved = draft[source];
+        if (moved == null || source == position) return;
+        draft[source] = draft[position];
+        draft[position] = moved;
+        publish(rows, columns);
+      },
+      builder: (context, hovering, _) {
+        final button = OutlinedButton(
+          key: ValueKey('bill_cell_${r}_$c'),
+          style: OutlinedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            backgroundColor: hovering.isEmpty
+                ? null
+                : Theme.of(context).colorScheme.secondaryContainer,
+          ),
+          onPressed: () => edit(r, c),
+          child: Text(
+            label,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+          ),
+        );
+        if (cell == null) return button;
+        final feedback = Material(
+          elevation: 4,
+          borderRadius: BorderRadius.circular(8),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 180),
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis),
+            ),
+          ),
+        );
+        if (touchDrag) {
+          return LongPressDraggable<(int, int)>(
+            data: position,
+            maxSimultaneousDrags: 1,
+            feedback: feedback,
+            child: button,
+          );
+        }
+        return Draggable<(int, int)>(
+          data: position,
+          maxSimultaneousDrags: 1,
+          feedback: feedback,
+          child: button,
+        );
+      },
+    );
+  }
+
+  Widget widthControls() {
+    final total = widths.take(columns).reduce((a, b) => a + b);
+    return Column(
+      children: [
+        for (var c = 0; c < columns; c++)
+          Row(
+            children: [
+              Text('bill_column_width'.trParams({'column': '${c + 1}'})),
+              Expanded(
+                child: Slider(
+                  key: ValueKey('bill_width_$c'),
+                  min: ReceiptBillInfo.minWidth.toDouble(),
+                  max: ReceiptBillInfo.maxWidth.toDouble(),
+                  divisions:
+                      ReceiptBillInfo.maxWidth - ReceiptBillInfo.minWidth,
+                  value: widths[c].toDouble(),
+                  semanticFormatterCallback: (v) =>
+                      '${(100 * v / (total - widths[c] + v)).round()}%',
+                  onChanged: (v) {
+                    widths[c] = v.round();
+                    publish(rows, columns);
+                  },
+                ),
+              ),
+              SizedBox(
+                width: 40,
+                child: Text(
+                  '${(100 * widths[c] / total).round()}%',
+                  textAlign: TextAlign.end,
+                ),
+              ),
+            ],
+          ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) => ExpansionTile(
@@ -88,34 +202,32 @@ class _ReceiptBillInfoEditorState extends State<ReceiptBillInfoEditor> {
         ],
       ),
       const SizedBox(height: 8),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text('bill_equal_label_widths'.tr),
+        subtitle: Text('bill_equal_label_hint'.tr),
+        value: widget.value.equalLabelWidths,
+        onChanged: (value) => publish(rows, columns, equalLabelWidths: value),
+      ),
+      if (rows * columns > 1)
+        Text(
+          (touchDrag ? 'bill_grid_touch_drag' : 'bill_grid_drag').tr,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
       for (final (r, row) in widget.value.cells.indexed)
         Row(
           children: [
             for (final (c, cell) in row.indexed)
               Expanded(
+                flex: widths[c],
                 child: Padding(
                   padding: const EdgeInsets.all(2),
-                  child: OutlinedButton(
-                    key: ValueKey('bill_cell_${r}_$c'),
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                    ),
-                    onPressed: () => edit(r, c),
-                    child: Text(
-                      cell == null
-                          ? 'bill_cell_empty'.tr
-                          : cell.label.isEmpty
-                          ? 'bill_field_${cell.field.name}'.tr
-                          : cell.label,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
+                  child: gridCell(r, c, cell),
                 ),
               ),
           ],
         ),
+      if (columns > 1) widthControls(),
     ],
   );
 }

@@ -28,6 +28,7 @@ class _SaleScreenSettingDialogWidgetState
     extends State<SaleScreenSettingDialogWidget> {
   final _form = GlobalKey<FormState>();
   late SaleScreenLayout _layout = widget.initialSettings.layout;
+  late SaleProductLanguage _language = widget.initialSettings.productLanguage;
   late final _width = TextEditingController(
     text: '${widget.initialSettings.orderProductListWidth}',
   );
@@ -35,6 +36,9 @@ class _SaleScreenSettingDialogWidgetState
     text: '${widget.initialSettings.catalogWidth}',
   );
   bool _saving = false;
+  late int _nameSize = widget.initialSettings.productNameSize;
+  late int _priceSize = widget.initialSettings.productPriceSize;
+  late final _color = TextEditingController(text: widget.initialSettings.productPriceColor ?? '');
 
   Future<void> _save() async {
     if (_saving || !_form.currentState!.validate()) return;
@@ -42,6 +46,10 @@ class _SaleScreenSettingDialogWidgetState
     final saved = await widget.save(
       SaleScreenSettings(
         layout: _layout,
+        productLanguage: _language,
+        productNameSize: _nameSize,
+        productPriceSize: _priceSize,
+        productPriceColor: _color.text.trim().isEmpty ? null : _color.text.trim().toUpperCase(),
         orderProductListWidth: int.parse(_width.text),
         catalogWidth: int.parse(_catalogWidth.text),
       ),
@@ -57,9 +65,19 @@ class _SaleScreenSettingDialogWidgetState
   @override
   void dispose() {
     _width.dispose();
+    _color.dispose();
     _catalogWidth.dispose();
     super.dispose();
   }
+
+  Widget _fontSize(String label, int size, ValueChanged<int> change) =>
+      AppSelectionField<int>(
+        label: label,
+        initialValue: size,
+        items: [for (final value in SaleScreenSettings.fontSizes)
+          DropdownMenuItem(value: value, child: Text('$value'))],
+        onChanged: _saving ? null : (value) => setState(() => change(value!)),
+      );
 
   @override
   Widget build(BuildContext context) => PopScope(
@@ -88,6 +106,18 @@ class _SaleScreenSettingDialogWidgetState
                 onChanged: _saving
                     ? null
                     : (value) => setState(() => _layout = value!),
+              ),
+              AppSelectionField<SaleProductLanguage>(
+                label: 'receipt_product_language',
+                initialValue: _language,
+                isExpanded: true,
+                items: [
+                  for (final language in SaleProductLanguage.values)
+                    DropdownMenuItem(value: language, child: Text(
+                      (language == SaleProductLanguage.auto ? 'use_app_language' : 'receipt_lang_${language.name}').tr,
+                    )),
+                ],
+                onChanged: _saving ? null : (value) => setState(() => _language = value!),
               ),
               AppTextFormField(
                 key: const ValueKey('order-product-list-width'),
@@ -133,6 +163,23 @@ class _SaleScreenSettingDialogWidgetState
                 },
                 onFieldSubmitted: _saving ? null : (_) => _save(),
               ),
+              AppTextFormField(
+                controller: _color,
+                enabled: !_saving,
+                decoration: InputDecoration(
+                  labelText: 'product_card_price_color'.tr,
+                  hintText: '#B3261E',
+                  helperText: 'product_card_color_help'.tr,
+                  prefixIcon: Icon(Icons.circle, color: SaleScreenSettings.validPriceColor(_color.text.trim())
+                      ? Color(0xff000000 | int.parse(_color.text.trim().substring(1), radix: 16))
+                      : Theme.of(context).colorScheme.primary),
+                ),
+                onChanged: (_) => setState(() {}),
+                validator: (value) => (value ?? '').trim().isEmpty ||
+                    SaleScreenSettings.validPriceColor(value!.trim()) ? null : 'product_card_color_format'.tr,
+              ),
+              _fontSize('product_card_name_size', _nameSize, (size) => _nameSize = size),
+              _fontSize('product_card_price_size', _priceSize, (size) => _priceSize = size),
             ],
           ),
         ),

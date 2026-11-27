@@ -73,18 +73,19 @@ async function connect() {
 
 function printReceipt(sale) {
   const receipt = sale.receipt;
+  const template = receipt.template ?? {};
   const lines = [
-    receipt.template.title || receipt.business_name,
+    template.title || receipt.business_name,
     `${receipt.branch_name} / ${receipt.profile_name}`,
     `${sale.id} | ${sale.business_date}`,
     ...sale.lines.map(
       (line) => `${line.quantity} × ${line.product_name}  ${line.total_minor}`,
     ),
-    ...(receipt.template.show_tax ? [`Tax ${sale.tax_minor}`] : []),
+    ...((template.show_tax ?? true) ? [`Tax ${sale.tax_minor}`] : []),
     `Total ${sale.total_minor} ${sale.currency} minor units`,
-    receipt.template.footer,
+    template.footer ?? "",
   ];
-  for (let copy = 0; copy < receipt.copies; copy++)
+  for (let copy = 0; copy < (receipt.copies ?? 1); copy++)
     console.log(lines.join("\n") + "\n");
 }
 
@@ -192,11 +193,15 @@ async function run() {
     });
     printReceipt(paid);
     const preview = await read(`/cashier-shifts/${shiftId}/reconciliation`);
+    if (preview.pending_bill_ids?.length)
+      throw new Error("Review and resolve pending bills in the register before closing this demo shift");
     const closed = await write(
       `/cashier-shifts/${shiftId}/close`,
       "shift_close",
       {
         activity_revision: preview.activity_revision,
+        // This noninteractive demo cannot acknowledge unpaid bills on an operator's behalf.
+        acknowledged_pending_bill_ids: [],
         counts: preview.counts.map((row) => ({
           payment_type_id: row.payment_type_id,
           currency: row.currency,

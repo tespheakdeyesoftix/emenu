@@ -13,6 +13,31 @@ const product = {'id': 'coffee', 'name': 'Coffee', 'price_minor': 251};
 const config = {'tax_mode': 'exclusive', 'tax_rate_bps': 700};
 
 void main() {
+  test('bill discounts use only permitted lines without an item discount', () {
+    const allowed = {'price_minor': 10000, 'allow_discount': true};
+    const restricted = {'price_minor': 10000, 'allow_discount': false};
+    const lines = [
+      CartLine(restricted),
+      CartLine(allowed, discountBps: 5000),
+      CartLine(allowed),
+      CartLine(allowed, discount: 500),
+      CartLine({'price_minor': 1}, discountBps: 1),
+    ];
+    const half = (amount: null, bps: 5000, note: 'VIP');
+    final priced = CartLine.billTotals(lines, config, half);
+    expect(priced.billDiscount, 5000);
+    expect(priced.totals.discount, 10500);
+    final expected = [
+      for (final line in lines)
+        line.totals(config, effectiveDiscount: line.eligibleForBillDiscount ? 5000 : null),
+    ];
+    expect(priced.totals.tax, expected.fold<int>(0, (sum, row) => sum + row.tax));
+    expect(priced.totals.total, expected.fold<int>(0, (sum, row) => sum + row.total));
+    const fixed = (amount: 20000, bps: null, note: 'Voucher');
+    expect(CartLine.billTotals(lines, config, fixed).billDiscount, 10000);
+    expect(CartLine.billTotals([lines[0], lines[1], lines[3], lines[4]], config, half).billDiscount, 0);
+  });
+
   testWidgets('save and request bill validates the original and returns the split', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1300, 780));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -221,15 +246,16 @@ void main() {
       const items = [
         CartLine(product, quantity: 2.375, discount: 9, note: 'No ice'),
         CartLine(product, quantity: 1, discountBps: 1250),
+        CartLine(product),
       ];
       const discount = (amount: 45, bps: null, note: 'Guest discount');
       final original = CartLine.billTotals(items, config, discount);
       final parts = priceSplitBill(
         items,
         [
-          [1000, 0],
-          [375, 1000],
-          [1000, 0],
+          [1000, 0, 0],
+          [375, 1000, 0],
+          [1000, 0, 1000],
         ],
         config,
         discount,
@@ -240,7 +266,7 @@ void main() {
       expect(parts.map((part) => part.lines.first.quantity), [1, .375, 1]);
       expect(parts[1].lines.last.discountBps, 1250);
       expect(parts.every((part) => part.lines.first.note == 'No ice'), isTrue);
-      expect(parts.fold<int>(0, (sum, part) => sum + part.billDiscount), 45);
+      expect(parts.map((part) => part.billDiscount), [0, 0, 45]);
       expect(
         parts.fold<int>(0, (sum, part) => sum + part.lines.first.discount),
         9,

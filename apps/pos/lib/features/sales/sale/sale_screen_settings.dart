@@ -1,5 +1,7 @@
 enum ProductCardLayout { imageTop, imageLeft }
 
+enum SaleProductLanguage { auto, en, km }
+
 enum SaleScreenLayout {
   menuTop('menu_top'),
   menuLeft('menu_left'),
@@ -15,6 +17,10 @@ class SaleScreenSettings {
     this.layout = SaleScreenLayout.menuTop,
     this.orderProductListWidth = defaultWidth,
     this.catalogWidth = defaultCatalogWidth,
+    this.productLanguage = SaleProductLanguage.auto,
+    this.productPriceColor,
+    this.productNameSize = 14,
+    this.productPriceSize = 16,
   });
 
   static const minWidth = 280;
@@ -27,11 +33,26 @@ class SaleScreenSettings {
   final SaleScreenLayout layout;
   final int orderProductListWidth;
   final int catalogWidth;
+  final SaleProductLanguage productLanguage;
+  final String? productPriceColor;
+  final int productNameSize, productPriceSize;
+  static const fontSizes = [12, 14, 16, 18, 20, 22, 24];
+  static bool validPriceColor(Object? color) =>
+      color is String && RegExp(r'^#[a-fA-F0-9]{6}$').hasMatch(color);
+
+  String languageCode(String appLanguage) =>
+      productLanguage == SaleProductLanguage.auto ? appLanguage : productLanguage.name;
 
   factory SaleScreenSettings.fromJson(Map<String, dynamic>? data) {
     final width = data?['order_product_list_width'];
     final catalogWidth = data?['catalog_width'];
     return SaleScreenSettings(
+      productPriceColor: validPriceColor(data?['product_price_color']) ? data!['product_price_color'] as String : null,
+      productNameSize: fontSizes.contains(data?['product_name_size']) ? data!['product_name_size'] as int : 14,
+      productPriceSize: fontSizes.contains(data?['product_price_size']) ? data!['product_price_size'] as int : 16,
+      productLanguage: SaleProductLanguage.values
+          .where((language) => language.name == data?['product_language']).firstOrNull ??
+          SaleProductLanguage.auto,
       layout:
           SaleScreenLayout.values
               .where((layout) => layout.key == data?['sell_screen_layout'])

@@ -1,4 +1,23 @@
 {
+  "saleTypes": {
+    "help": "Managed once for this business and shared by every POS profile. Rename, reorder or disable types, or add another type. Codes stay the same so saved sales remain identifiable.",
+    "defaultHelp": "A type used as a default in any POS profile, including pending settings, must remain enabled. Existing sales keep their saved type.",
+    "add": "Add sale type",
+    "enabled": "Enabled",
+    "nameFor": "Name for {code}",
+    "enableFor": "Enable {name}",
+    "discard": "Discard changes",
+    "default": "Default sale type",
+    "profileHelp": "Choose a default from the allowed sale types. New sales use it when the API caller does not specify a type.",
+    "saved": "Sale types saved for all POS profiles.",
+    "saleType": "Sale type",
+    "allowed": "Allowed sale types",
+    "allEnabled": "Allow all enabled sale types",
+    "allowedHelp": "Choose the sale types this POS profile can use. Allow all also includes new sale types enabled in the business.",
+    "allowFor": "Allow {name}",
+    "chooseAllowed": "Select at least one enabled sale type for this profile.",
+    "chooseDefault": "Choose a default from this profile’s allowed sale types."
+  },
   "language": {
     "label": "Language",
     "english": "English",
@@ -63,29 +82,7 @@
     "protected": "Kept {count} with orders.",
     "unavailable": "{count} were already unavailable."
   },
-  "branchSettings": {
-    "heading": "Document numbering",
-    "branch": "Branch",
-    "document": "Document",
-    "pattern": "Prefix and date",
-    "digits": "Minimum digits",
-    "example": "Example",
-    "working_day": "Working day",
-    "cashier_shift": "Cashier shift",
-    "sale": "Sale",
-    "continuous": "Continuous",
-    "year": "Yearly",
-    "month": "Monthly",
-    "period": "Reset",
-    "hint": "The working date sets the year or month. Numbers already issued keep their format.",
-    "activate": "Enable numbering",
-    "saved": "Branch settings saved",
-    "empty": "No branches available",
-    "invalid": "Use one date token and 1–12 digits.",
-    "unsaved": "Discard unsaved branch settings?"
-  },
   "nav": {
-    "branchSettings": "Branch settings",
     "users": "Users",
     "overview": "Overview",
     "business": "Business information",
@@ -103,6 +100,7 @@
     "qrDesigns": "QR designs",
     "sellingOverview": "Dashboard",
     "posProfiles": "POS profile settings",
+    "posSaleTypes": "Sale types",
     "posPaymentTypes": "Payment types",
     "posCustomers": "Customers",
     "salesList": "Sales list",
@@ -113,7 +111,8 @@
       "design": "Design",
       "business": "Business"
     },
-    "printers": "Printers"
+    "printers": "Printers",
+    "documentSeries": "Document series"
   },
   "customers": {
     "searchPlaceholder": "Search by name, phone number, or customer code",
@@ -196,54 +195,62 @@
   },
   "staff": {
     "accountDetails": "Account details",
-    "groups": {"operations": "Day & shift", "items": "Items & pricing", "payments": "Bills & payments", "corrections": "Bill corrections"},
-    "descriptions": {"allow_void_bill": "Permit voiding a bill.", "allow_edit_closed_bill": "Permit changes to a completed bill."},
+    "groups": {
+      "operations": "Day & shift",
+      "items": "Items & pricing",
+      "payments": "Bills & payments",
+      "corrections": "Bill corrections"
+    },
+    "descriptions": {
+      "allow_void_bill": "Permit voiding a bill.",
+      "allow_edit_closed_bill": "Permit changes to a completed bill."
+    },
     "userCapacity": "{count} of {limit} users used",
     "unlimitedUsers": "{count} users · Unlimited",
     "ownerCounts": "The owner counts toward the subscription plan’s user limit.",
     "limitReached": "User limit reached. Remove a user or upgrade the subscription plan to add another account.",
-  "title": "Users",
-  "add": "Add user",
-  "edit": "Edit user",
-  "name": "Name",
-  "email": "Email",
-  "password": "Password",
-  "newPassword": "New password",
-  "passwordHelp": "Leave blank to keep the current password.",
-  "username": "POS username",
-  "usernameHelp": "Optional. Use 2–40 letters, digits, dots, hyphens or underscores.",
-  "role": "Role",
-  "roles": {
-    "owner": "Owner",
-    "manager": "Manager",
-    "editor": "Staff"
+    "title": "Users",
+    "add": "Add user",
+    "edit": "Edit user",
+    "name": "Name",
+    "email": "Email",
+    "password": "Password",
+    "newPassword": "New password",
+    "passwordHelp": "Leave blank to keep the current password.",
+    "username": "POS username",
+    "usernameHelp": "Optional. Use 2–40 letters, digits, dots, hyphens or underscores.",
+    "role": "Role",
+    "roles": {
+      "owner": "Owner",
+      "manager": "Manager",
+      "editor": "Staff"
+    },
+    "profiles": "POS profile access",
+    "noProfiles": "Create a POS profile to give this user register access.",
+    "managerProfiles": "Managers can access all POS profiles.",
+    "permissions": "POS permissions",
+    "allowedCount": "{count} of {total} allowed",
+    "accountOwner": "Account owner",
+    "remove": "Remove access",
+    "removeTitle": "Remove user access?",
+    "removeMessage": "{name} will lose access to this business and its POS profiles.",
+    "actions": {
+      "allow_accept_payment": "Allow accept payment",
+      "allow_void_bill": "Allow void bill",
+      "allow_edit_closed_bill": "Allow edit closed bill",
+      "allow_start_working_day": "Allow start working day",
+      "allow_close_working_day": "Allow close working day",
+      "allow_start_cashier_shift": "Allow start cashier shift",
+      "allow_close_cashier_shift": "Allow close cashier shift",
+      "allow_change_product_price": "Allow change product price",
+      "allow_change_tax_rule": "Allow Change Tax Rule",
+      "allow_free_item": "Allow free item",
+      "allow_discount_on_item": "Allow discount on item",
+      "allow_discount_on_bill": "Allow discount on bill",
+      "allow_process_payment": "Allow process payment",
+      "allow_cancel_print_bill": "Allow cancel print bill"
+    }
   },
-  "profiles": "POS profile access",
-  "noProfiles": "Create a POS profile to give this user register access.",
-  "managerProfiles": "Managers can access all POS profiles.",
-  "permissions": "POS permissions",
-  "allowedCount": "{count} of {total} allowed",
-  "accountOwner": "Account owner",
-  "remove": "Remove access",
-  "removeTitle": "Remove user access?",
-  "removeMessage": "{name} will lose access to this business and its POS profiles.",
-  "actions": {
-    "allow_accept_payment": "Allow accept payment",
-    "allow_void_bill": "Allow void bill",
-    "allow_edit_closed_bill": "Allow edit closed bill",
-    "allow_start_working_day": "Allow start working day",
-    "allow_close_working_day": "Allow close working day",
-    "allow_start_cashier_shift": "Allow start cashier shift",
-    "allow_close_cashier_shift": "Allow close cashier shift",
-    "allow_change_product_price": "Allow change product price",
-    "allow_change_tax_rule": "Allow Change Tax Rule",
-    "allow_free_item": "Allow free item",
-    "allow_discount_on_item": "Allow discount on item",
-    "allow_discount_on_bill": "Allow discount on bill",
-    "allow_process_payment": "Allow process payment",
-    "allow_cancel_print_bill": "Allow cancel print bill"
-  }
-},
   "selling": {
     "profileUsers": {
       "title": "POS profile access",
@@ -388,7 +395,10 @@
     "edit": "Edit notification",
     "empty": "Create a notification to send alerts to one or more Telegram chats.",
     "source": "Source",
-    "sources": { "Order": "Order", "Booking": "Booking" },
+    "sources": {
+      "Order": "Order",
+      "Booking": "Booking"
+    },
     "chat": "Telegram chat IDs",
     "chatHelp": "Separate chat IDs with commas. You can add up to {count} chats.",
     "token": "Telegram bot token",
@@ -408,7 +418,12 @@
     "enabled": "Send notifications",
     "active": "Active",
     "paused": "Paused",
-    "delivery": { "pending": "Delivery pending", "sent": "Last delivery sent", "failed": "Last delivery failed", "cancelled": "Last delivery cancelled" },
+    "delivery": {
+      "pending": "Delivery pending",
+      "sent": "Last delivery sent",
+      "failed": "Last delivery failed",
+      "cancelled": "Last delivery cancelled"
+    },
     "history": {
       "title": "Delivery history",
       "retention": "Each notification rule sets how long its delivery history is kept.",
@@ -1012,5 +1027,54 @@
       "failed": "Could not load or assign products. Please try again.",
       "saved": "Assigned {count} products: {added} new links, {existing} already assigned."
     }
+  },
+  "documentSeries": {
+    "add": "Add document series",
+    "edit": "Edit document series",
+    "delete": "Delete document series",
+    "name": "Series name",
+    "table": "Document table",
+    "template": "Template",
+    "reset": "Reset",
+    "digits": "Minimum digits",
+    "current": "Current number",
+    "next": "Next number",
+    "preview": "Format preview",
+    "digitsValue": "{count} digits",
+    "empty": "No document series yet.",
+    "choose": "Choose a series",
+    "tables": {
+      "working_days": "Working day",
+      "cashier_shifts": "Cashier shift",
+      "sales": "Sale",
+      "orders": "Order"
+    },
+    "resets": {
+      "yearly": "Yearly",
+      "monthly": "Monthly",
+      "daily": "Daily",
+      "continues": "Continuous"
+    },
+    "tokens": "Date tokens: {'{YYYY}'}, {'{MM}'}, {'{DD}'}, {'{YYYYMM}'}, {'{YYYYMMDD}'}. The sequence is added after this template.",
+    "resetHelp": "Date tokens are optional. Normal numbering avoids reused numbers. Resetting below previously issued or reserved numbers allows duplicates for this series.",
+    "counterHelp": "Current number includes numbers reserved for offline registers. Issued numbers keep their original format. Order series are available for configuration; QR order numbers are unchanged.",
+    "resetCurrent": "Reset current number",
+    "setCurrent": "Set current number",
+    "resetSafety": "Previously issued or reserved numbers reach {highest}. You can reset to any number from 0. The next number will be current + 1.",
+    "deleteHelp": "Delete “{name}”? Series selected by active or pending POS profile settings must be unassigned first. Existing document numbers are kept.",
+    "saved": "Document series saved",
+    "deleted": "Document series deleted",
+    "counterSaved": "Current number updated",
+    "allowCloseDay": "Allow closing the working day",
+    "profileHelp": "Choose business document series for this POS profile. Manage formats and counters in Selling → Document series.",
+    "generateOn": "Generate sale document number",
+    "onPrint": "When printing the bill",
+    "onClose": "When closing the order",
+    "requiredHelp": "Working day and cashier shift series are required when working days are enabled. A cashier shift series is also required when cash floats enable shifts.",
+    "printHelp": "Printing uses the Request Bill API action. If payment is completed without printing first, the number is generated when the order closes. Existing numbers are kept.",
+    "selectionRequired": "Choose a document series for {table}.",
+    "invalidTemplate": "Use a prefix up to 80 characters and only the supported date tokens.",
+    "duplicateWarning": "This reset may create duplicate document numbers. You can still save.",
+    "duplicateWarningTitle": "Duplicate number warning"
   }
 }

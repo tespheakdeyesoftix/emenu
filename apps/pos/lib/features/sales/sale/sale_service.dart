@@ -22,6 +22,8 @@ import 'sale_screen_settings.dart';
 import '../../printing/receipt_data.dart';
 import '../../printing/receipt_printing.dart';
 import '../../printing/receipt_template.dart';
+import '../../printing/receipt_template_picker.dart';
+import '../../printing/templates/pos_receipt.dart';
 
 part 'draft_methods.dart';
 part 'held_bill_methods.dart';
@@ -34,6 +36,37 @@ class SaleService extends GetxService {
       { this.printReceipts = printReceipts ?? _printReceipts; }
 
   late final PrintReceipts printReceipts;
+
+  bool _choosingRequestTemplate = false;
+
+  String? get requestedTemplateName {
+    final bill = activeHeldBill;
+    return bill == null ? null : jsonObjectFromString(bill.payload)['requested_template_name'] as String?;
+  }
+
+  Future<bool> _chooseRequestTemplate(Json printContext) async {
+    final profileConfig = printContext['profile']['config'] as Map;
+    final templates = PosReceiptSettings.templates(jsonObject(profileConfig));
+    if (templates.length == 1) return true;
+    if (_choosingRequestTemplate) return false;
+    final actor = operator.value?.id;
+    final profile = installation.value?.profileId;
+    final generation = billGeneration;
+    final active = _activeBill.value;
+    _choosingRequestTemplate = true;
+    try {
+      final selected = await chooseReceiptTemplate(Get.overlayContext!, templates);
+      if (selected == null || actor != operator.value?.id ||
+          profile != installation.value?.profileId || generation != billGeneration ||
+          active?.id != _activeBill.value?.id || active?.revision != _activeBill.value?.revision) {
+        return false;
+      }
+      profileConfig['pos_receipt'] = selected.toJson();
+      return true;
+    } finally {
+      _choosingRequestTemplate = false;
+    }
+  }
 
   Future<void> _recordPrinted(ReceiptData data, int copies) async {
     // Held invoices have no LocalSale row; paid reprints keep the existing audit.
@@ -61,18 +94,19 @@ class SaleService extends GetxService {
       if (snapshots.isEmpty) throw const FormatException('receipt_snapshot_unavailable');
       await printReceipts([
         for (final snapshot in snapshots)
-          ReceiptData.requested(HeldBill.fromJson(snapshot), printContext),
+          ReceiptData.requested(HeldBill.fromJson(snapshot), printContext, operatorName: operator.value?.displayName),
       ], jsonObject((printContext['profile'] as Map?)?['config']), ReceiptPrintEvent.requestBill);
     } catch (error) {
       register.showError(error);
     }
   }
 
-  Future<void> printCompletedSale(LocalSale sale, {Json? printContext, bool automatic = false}) async {
+  Future<void> printCompletedSale(LocalSale sale, {Json? printContext, Json? receiptTemplate, bool automatic = false}) async {
     final snapshot = printContext ?? context;
     try {
       final data = ReceiptData.completed(sale, snapshot);
       final settings = jsonObject((snapshot['profile'] as Map?)?['config']);
+      if (receiptTemplate != null) settings['pos_receipt'] = receiptTemplate;
       if (automatic) {
         await printReceipts([data], settings, ReceiptPrintEvent.closeSale);
       } else {
@@ -170,10 +204,8 @@ class SaleService extends GetxService {
   Json get operatingContext => register.operatingContext;
   BillTotals totalOf(CartLine line) => line.totals(quoteConfig);
   BillDiscount? get billDiscount => _billDiscount.value;
-  int get billDiscountBase => cart.fold(0, (sum, line) {
-    final totals = previewTotalOf(line);
-    return sum + totals.subtotal - totals.discount;
-  });
+  int get billDiscountBase => cart.where((line) => line.eligibleForBillDiscount)
+      .fold(0, (sum, line) => sum + previewTotalOf(line).subtotal);
   int get cartTotal =>
       CartLine.billTotals(cart, quoteConfig, billDiscount).totals.total;
 
@@ -348,6 +380,10 @@ class SaleService extends GetxService {
         settings.layout.key,
         settings.orderProductListWidth,
         catalogWidth: settings.catalogWidth,
+        productLanguage: settings.productLanguage.name,
+        productPriceColor: settings.productPriceColor,
+        productPriceSize: settings.productPriceSize,
+        productNameSize: settings.productNameSize,
       );
       screenSettings.value = settings;
       saved = true;
@@ -919,6 +955,7 @@ class SaleService extends GetxService {
     int tip = 0,
     bool closeSaleOnSuccess = false,
     bool printReceipt = true,
+    Json? receiptTemplate,
   }) async {
     Json? completed;
     final printContext = jsonObject(jsonDecode(jsonEncode(context)));
@@ -949,7 +986,7 @@ class SaleService extends GetxService {
     if (completed != null && printReceipt) {
       final snapshot = completed!['sale'];
       if (snapshot is Map) {
-        await printCompletedSale(LocalSale.fromJson(jsonObject(snapshot)), printContext: printContext, automatic: true);
+        await printCompletedSale(LocalSale.fromJson(jsonObject(snapshot)), printContext: printContext, receiptTemplate: receiptTemplate, automatic: true);
       } else {
         message.value = 'receipt_snapshot_unavailable';
       }

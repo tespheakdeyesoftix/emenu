@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import '../../../core/pos_api.dart';
+import '../../../core/sale_reference.dart';
+export '../../../core/sale_reference.dart';
 import '../../../core/pricing.dart';
 import '../../../core/register_database.dart';
 import '../../../core/register_history_scope.dart';
@@ -63,16 +65,6 @@ class SaleHistoryEntry {
   String get reference => saleHistoryReference(id, documentNumber);
   String get displayReference => displaySaleReference(id, documentNumber);
 }
-
-String saleHistoryReference(String id, [Object? documentNumber]) {
-  if (documentNumber is String && documentNumber.isNotEmpty) return documentNumber;
-  final significant = id.startsWith('possale_') ? id.substring(8) : id;
-  return (significant.length > 8 ? significant.substring(0, 8) : significant)
-      .toUpperCase();
-}
-
-String displaySaleReference(String id, Object? number) =>
-    number is String && number.isNotEmpty ? number : '#${saleHistoryReference(id)}';
 
 Json historyObject(Object? data) => data is Map ? jsonObject(data) : {};
 Json decodeHistoryObject(String? data) =>

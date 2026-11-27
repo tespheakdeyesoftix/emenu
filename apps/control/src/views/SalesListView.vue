@@ -102,6 +102,8 @@ type Sale = {
   customer_name: string;
   table_label: string | null;
   status: SaleStatus;
+  sale_type: string;
+  sale_type_name: string;
   currency: SupportedCurrency;
   total_minor: number;
   reverses_sale_id: string | null;
@@ -119,6 +121,7 @@ const saleColumns = computed(() => [
   { key: "business_date", label: t("selling.businessDate"), width: "108px" },
   { key: "profile_name", label: t("selling.profile"), width: "minmax(124px, 1.15fr)" },
   { key: "customer_name", label: t("selling.customer"), width: "minmax(120px, 1fr)" },
+  { key: "sale_type_name", label: t("saleTypes.saleType"), width: "116px" },
   { key: "status", label: t("pages.orders.status"), width: "92px" },
   { key: "total_minor", label: t("pages.orders.total"), width: "minmax(95px, 0.8fr)", align: "end" },
 ]);

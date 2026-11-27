@@ -25,6 +25,8 @@ import 'sale/sale_screen_settings.dart';
 import 'sale/widgets/sale_screen_setting_dialog_widget.dart';
 import 'sale/widgets/confirm_exit_sale_dialog_widget.dart';
 import 'sale/widgets/payment_dialog.dart';
+import '../printing/templates/pos_receipt.dart';
+import '../printing/receipt_template_picker.dart';
 import 'sale/widgets/void_bill_note.dart';
 import 'sale/widgets/split_bill_dialog_widget.dart';
 import 'sale/widgets/delete_cart_item_dialog.dart';

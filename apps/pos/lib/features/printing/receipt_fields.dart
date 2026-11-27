@@ -2,6 +2,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../core/currency_format.dart';
 import '../../core/pos_api.dart';
+import '../../core/pricing.dart' show displayDiscountPercent, primaryToSecondary;
 import 'receipt_data.dart';
 import 'receipt_bill_info.dart';
 
@@ -12,6 +13,8 @@ class ReceiptFields {
   static const aliases = {
     'sale.subtotal': 'sale.subtotal_minor',
     'sale.tax': 'sale.tax_minor',
+    'tax.amount': 'tax.amount_minor',
+    'discount_line.amount': 'discount_line.amount_minor',
     'sale.tip': 'sale.tip_minor',
     'sale.payable': 'sale.payable_minor',
     'sale.discount': 'sale.discount_minor',
@@ -23,6 +26,11 @@ class ReceiptFields {
   };
 
   Object? raw(String path, [Json scope = const {}]) {
+    if (path == 'name' && ['en', 'km'].contains(layout['product_language'])) {
+      final translated = (scope['product'] as Map?)?['name_${layout['product_language']}'];
+      if (translated is String && translated.trim().isNotEmpty) return translated;
+    }
+    if (path.startsWith('summary.')) return currencySummary[path];
     final normalized = switch (path) {
       'quantity' => 'product.quantity',
       'code' => 'product.product_code',
@@ -45,6 +53,47 @@ class ReceiptFields {
       current = current[part];
     }
     return current;
+  }
+
+  late final currencyFormatter = CurrencyFormatting(
+    precision: {
+      for (final code in ['USD', 'KHR'])
+        if ((data.value['business'] as Map?)?['currency_precision']
+            case final Map digits)
+          if (digits[code] case final int n when n >= 0 && n <= 6) code: n,
+    },
+  );
+
+  // Reprints use the rate captured with the order, including when the register
+  // has since switched profiles. Older receipts may have no recorded rate.
+  late final Map<String, String> currencySummary = _currencySummary();
+
+  Map<String, String> _currencySummary() {
+    final main = data.currency;
+    final secondary = main == 'USD' ? 'KHR' : 'USD';
+    final rate = double.tryParse(data.exchangeRate);
+    if (rate == null || !rate.isFinite || rate <= 0) return {};
+    final payable = data.sale['payable_minor'];
+    try {
+      final converted = payable is int
+          ? primaryToSecondary(payable, main, data.exchangeRate)
+          : null;
+      return {
+        'summary.secondary_currency': secondary,
+        if (converted != null)
+          'summary.secondary_total': currencyFormatter.formatMinor(
+            converted,
+            secondary,
+          ),
+        'summary.rate_in_secondary':
+            '1 $main = ${formatExchangeRate(rate)} $secondary',
+        if ((1 / rate).isFinite)
+          'summary.rate_in_main':
+              '1 $secondary = ${formatExchangeRate(1 / rate)} $main',
+      };
+    } on FormatException {
+      return {};
+    }
   }
 
   bool visible(Json block, Json scope) {
@@ -91,6 +140,19 @@ class ReceiptFields {
   );
 
   String format(String field, [Json scope = const {}]) {
+    if (field == 'discount' || field == 'product.discount_detail') {
+      final rate = raw('product.discount_bps', scope);
+      final percent = rate is int && rate > 0 && rate <= 10000
+          ? displayDiscountPercent(rate)
+          : null;
+      if (field == 'product.discount_detail') {
+        final amount = raw('product.discount_minor', scope) as int? ?? 0;
+        if (amount == 0 && percent == null) return '';
+        final money = currencyFormatter.formatMinor(amount, data.currency);
+        return percent == null ? ': $money' : '($percent): $money';
+      }
+      if (percent != null) return percent;
+    }
     final value = raw(field, scope);
     if (value == null) return '';
     if (value is List) {
@@ -108,6 +170,12 @@ class ReceiptFields {
           .join(', ');
     }
     final datePattern = layout['date_format'];
+    if (field == 'bill.time_in' || field == 'bill.time_out') {
+      return date(
+        value.toString(),
+        datePattern is String ? datePattern : 'HH:mm',
+      );
+    }
     if (field == 'bill.date' &&
         datePattern == null &&
         DateTime.tryParse(value.toString()) != null) {
@@ -137,22 +205,7 @@ class ReceiptFields {
         return money(value.round(), from, from == 'USD' ? '#,##0.00' : '#,##0');
       }
       if (aliases.containsKey(field)) {
-        final configured =
-            (data.value['business'] as Map?)?['currency_precision'];
-        return CurrencyFormatting(
-          precision: {
-            for (final code in ['USD', 'KHR'])
-              code:
-                  configured is Map &&
-                      configured[code] is int &&
-                      configured[code] >= 0 &&
-                      configured[code] <= 6
-                  ? configured[code] as int
-                  : code == 'USD'
-                  ? 2
-                  : 0,
-          },
-        ).formatMinor(value.round(), from);
+        return currencyFormatter.formatMinor(value.round(), from);
       }
     }
     return value.toString();

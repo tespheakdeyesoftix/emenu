@@ -4,8 +4,8 @@ import 'package:get/get.dart';
 import '../core/pos_api.dart';
 import '../ui/shared_widgets.dart';
 
-String catalogLabel(Json row) {
-  final language = Get.locale?.languageCode ?? 'km';
+String catalogLabel(Json row, {String? language}) {
+  language ??= Get.locale?.languageCode ?? 'km';
   for (final key in [
     'label_$language',
     'name_$language',

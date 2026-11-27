@@ -20,6 +20,10 @@ class RegisterUiPreferences extends Table {
   IntColumn get orderProductListWidth =>
       integer().withDefault(const Constant(350))();
   IntColumn get catalogWidth => integer().withDefault(const Constant(200))();
+  TextColumn get productLanguage => text().withDefault(const Constant('auto'))();
+  TextColumn get productPriceColor => text().nullable()();
+  IntColumn get productNameSize => integer().withDefault(const Constant(14))();
+  IntColumn get productPriceSize => integer().withDefault(const Constant(16))();
 
   @override
   Set<Column> get primaryKey => {id};
@@ -281,7 +285,7 @@ class RegisterDatabase extends _$RegisterDatabase {
       RegisterDatabase(NativeDatabase.createInBackground(file));
 
   @override
-  int get schemaVersion => 26;
+  int get schemaVersion => 29;
 
   Future<void> _createOpenProductPresets() => customStatement('''
     CREATE TABLE IF NOT EXISTS open_product_presets (
@@ -330,7 +334,7 @@ class RegisterDatabase extends _$RegisterDatabase {
   Future<void> _createDocumentRanges() => customStatement('''
     CREATE TABLE IF NOT EXISTS document_ranges (
       id TEXT PRIMARY KEY, branch_id TEXT NOT NULL, profile_id TEXT NOT NULL, kind TEXT NOT NULL,
-      revision INTEGER NOT NULL, period TEXT NOT NULL, prefix TEXT, digits INTEGER,
+      revision INTEGER NOT NULL, period TEXT NOT NULL, series_scope TEXT NOT NULL DEFAULT '', prefix TEXT, digits INTEGER,
       next_value INTEGER, last_value INTEGER
     )
   ''');
@@ -498,6 +502,20 @@ class RegisterDatabase extends _$RegisterDatabase {
       await _createOpenProductPresets();
     },
     onUpgrade: (migrator, from, to) async {
+      if (from >= 13 && from < 29) {
+        await migrator.addColumn(registerUiPreferences, registerUiPreferences.productPriceColor);
+        await migrator.addColumn(registerUiPreferences, registerUiPreferences.productNameSize);
+        await migrator.addColumn(registerUiPreferences, registerUiPreferences.productPriceSize);
+      }
+      if (from >= 24 && from < 28) {
+        final columns = await customSelect('PRAGMA table_info(document_ranges)').get();
+        if (!columns.any((column) => column.read<String>('name') == 'series_scope')) {
+          await customStatement("ALTER TABLE document_ranges ADD COLUMN series_scope TEXT NOT NULL DEFAULT ''");
+        }
+      }
+      if (from >= 13 && from < 27) {
+        await migrator.addColumn(registerUiPreferences, registerUiPreferences.productLanguage);
+      }
       if (from < 26) await _createOpenProductPresets();
       if (from < 25) await _createOrderSyncReconciliations();
       if (from < 24) await _createDocumentRanges();
@@ -591,6 +609,10 @@ class RegisterDatabase extends _$RegisterDatabase {
             'sell_screen_layout': row.sellScreenLayout,
             'order_product_list_width': row.orderProductListWidth,
             'catalog_width': row.catalogWidth,
+            'product_language': row.productLanguage,
+            'product_price_color': row.productPriceColor,
+            'product_name_size': row.productNameSize,
+            'product_price_size': row.productPriceSize,
           };
   }
 
@@ -598,12 +620,20 @@ class RegisterDatabase extends _$RegisterDatabase {
     String layout,
     int width, {
     int catalogWidth = 200,
+    String productLanguage = 'auto',
+    String? productPriceColor,
+    int productNameSize = 14,
+    int productPriceSize = 16,
   }) => into(registerUiPreferences).insertOnConflictUpdate(
     RegisterUiPreferencesCompanion.insert(
       id: const Value(1),
       sellScreenLayout: Value(layout),
       orderProductListWidth: Value(width),
       catalogWidth: Value(catalogWidth),
+      productLanguage: Value(productLanguage),
+      productPriceColor: Value(productPriceColor),
+      productNameSize: Value(productNameSize),
+      productPriceSize: Value(productPriceSize),
     ),
   );
 

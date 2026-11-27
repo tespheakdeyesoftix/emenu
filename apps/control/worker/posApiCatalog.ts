@@ -610,6 +610,8 @@ export async function saleLines(
       product_id: input.productId,
       product_code: product.code,
       product_name: productName,
+      allow_discount: input.previous && input.previous.product_id === input.productId
+        ? Number(input.previous.allow_discount) : Number(Boolean(product.allowDiscount)),
       portion_id: input.portionId,
       portion_name: portion
         ? String(

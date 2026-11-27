@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show listEquals, mapEquals;
+
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -7,6 +9,7 @@ import '../../core/api_endpoint.dart';
 import '../../core/image_resize.dart';
 import '../../core/pos_api.dart';
 import '../printing/receipt_printing.dart';
+import '../printing/receipt_bill_info.dart';
 import '../printing/receipt_template.dart';
 import '../printing/templates/pos_receipt.dart';
 import '../printing/printer_mapping_store.dart';
@@ -33,28 +36,43 @@ class SettingService extends GetxService {
   bool get canSaveReceipt =>
       const {'owner', 'manager'}.contains(register.operator.value?.role);
 
-  Future<String?> pickReceiptLogo() async {
+  Future<String?> pickReceiptLogo() => _pickReceiptImage([192]);
+
+  Future<String?> pickBankQr() => _pickReceiptImage([512, 384, 256, 192]);
+
+  Future<String?> _pickReceiptImage(List<int> sizes) async {
     final file = await ImagePicker().pickImage(
       source: ImageSource.gallery,
       requestFullMetadata: false,
     );
     if (file == null) return null;
-    return base64Encode(await resizeToPng(file.path, maxEdge: 192));
+    for (final size in sizes) {
+      final png = await resizeToPng(file.path, maxEdge: size);
+      if (png.length <= 160 * 1024) return base64Encode(png);
+    }
+    throw const FormatException('receipt_image_too_large');
   }
 
   Future<void> saveReceipt(
     String expectedScope,
     PosReceiptSettings settings,
-  ) async {
+  ) => saveReceiptVariants(expectedScope, settings, const []);
+
+  Future<void> saveReceiptVariants(
+    String expectedScope, PosReceiptSettings settings, List<PosReceiptSettings> variants, {
+    int? expectedVersion,
+  }) async {
     if (scope != expectedScope) {
       throw const FormatException('SELECTION_CHANGED');
     }
     final profile = register.installation.value!.profileId;
     final operator = register.operator.value!;
     final body = settings.toJson();
-    if ((register.config['pos_receipt'] as Map?)?['logo_png'] ==
-        settings.logoPng) {
-      body.remove('logo_png');
+    if (variants.isNotEmpty) body['variants'] = variants.map((v) => v.toJson()).toList();
+    if (expectedVersion != null) body['expected_variants_version'] = expectedVersion;
+    final current = register.config['pos_receipt'] as Map?;
+    for (final key in ['logo_png', 'bank_qr_png']) {
+      if (current?[key] == body[key]) body.remove(key);
     }
     final result = await register.access.withSession(
       register.api,
@@ -69,10 +87,46 @@ class SettingService extends GetxService {
     );
     final saved = jsonObject(result['pos_receipt']);
     final savedItems = saved['items'];
-    if (!saved.containsKey('business_name_km') ||
+    final savedSettings = PosReceiptSettings.fromConfig({'pos_receipt': saved});
+    if (savedSettings.templateName != settings.templateName ||
+        savedSettings.productLanguage != settings.productLanguage ||
+        (variants.isNotEmpty && !listEquals(
+          jsonRows(saved['variants']).map((v) => jsonEncode(PosReceiptSettings.fromConfig({'pos_receipt': v}).toJson())).toList(),
+          variants.map((v) => jsonEncode(v.toJson())).toList(),
+        )) ||
+        !saved.containsKey('business_name_km') ||
+        saved['logo_width_mm'] != settings.logoWidthMm ||
+        saved['logo_height_mm'] != settings.logoHeightMm ||
+        savedSettings.summaryMarginPercent != settings.summaryMarginPercent ||
+        savedSettings.showSecondaryTotal != settings.showSecondaryTotal ||
+        savedSettings.totalDividerTop != settings.totalDividerTop ||
+        savedSettings.totalDividerBottom != settings.totalDividerBottom ||
+        savedSettings.showExchangeRate != settings.showExchangeRate ||
+        savedSettings.rateInSecondaryCurrency != settings.rateInSecondaryCurrency ||
+        ReceiptSummaryLabel.values.any(
+          (field) => savedSettings.summaryLabel(field) != settings.summaryLabel(field),
+        ) ||
+        savedSettings.showBillNote != settings.showBillNote ||
+        savedSettings.receiptNumberCode != settings.receiptNumberCode ||
+        savedSettings.bankQrWidthMm != settings.bankQrWidthMm ||
+        savedSettings.bankQrHeightMm != settings.bankQrHeightMm ||
+        (body.containsKey('bank_qr_png') &&
+            saved['bank_qr_png'] != settings.bankQrPng) ||
+        savedSettings.draftHeading != settings.draftHeading ||
+        savedSettings.paidHeading != settings.paidHeading ||
+        savedSettings.titleFont != settings.titleFont ||
+        savedSettings.titleSizePt != settings.titleSizePt ||
+        savedSettings.billInfo.equalLabelWidths !=
+            settings.billInfo.equalLabelWidths ||
         savedItems is! Map ||
         !savedItems.containsKey('header_background') ||
+        !mapEquals(savedSettings.items.titles, settings.items.titles) ||
+        savedSettings.items.itemDivider != settings.items.itemDivider ||
         saved['bill_info'] is! Map ||
+        !listEquals(
+          ReceiptBillInfo.fromJson(saved['bill_info']).columnWidths,
+          settings.billInfo.columnWidths,
+        ) ||
         (body.containsKey('logo_png') &&
             saved['logo_png'] != settings.logoPng)) {
       throw const FormatException('SERVER_UPGRADE_REQUIRED');

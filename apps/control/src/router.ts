@@ -16,7 +16,6 @@ import { telegramOrderQuery } from "./utils/telegramOrderLink";
 const pages = {
   overview: OverviewView,
   business: BusinessView,
-  branchSettings: () => import("./views/BranchSettingsView.vue"),
   users: () => import("./views/UsersView.vue"),
   appearance: AppearanceView,
   catalog: CatalogView,
@@ -25,6 +24,8 @@ const pages = {
   managePrices: ManagePricesView,
   sellingOverview: () => import("./views/SellingOverviewView.vue"),
   posProfiles: () => import("./views/PosProfilesView.vue"),
+  documentSeries: () => import("./views/DocumentSeriesView.vue"),
+  posSaleTypes: () => import("./views/PosSaleTypesView.vue"),
   posPaymentTypes: () => import("./views/PosPaymentTypesView.vue"),
   printers: () => import("./views/PrintersView.vue"),
   posCustomers: () => import("./views/PosCustomersView.vue"),
@@ -46,6 +47,7 @@ const router = createRouter({
       path: "/",
       component: AppShell,
       children: [
+        { path: "branch-settings", redirect: "/selling/document-series" },
         ...controlPageIds.map((name) => ({
           path: name === "bookings" ? "bookings/:bookingId?" : controlPages[name].path.slice(1),
           name,

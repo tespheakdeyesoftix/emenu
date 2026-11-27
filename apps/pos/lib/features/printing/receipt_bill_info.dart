@@ -24,8 +24,11 @@ enum BillValueFormat {
 enum BillInfoField {
   number('bill.number'),
   date('bill.date'),
+  timeIn('bill.time_in'),
+  timeOut('bill.time_out'),
   table('bill.table'),
   cashier('bill.cashier'),
+  closedBy('bill.closed_by'),
   customer('sale.customer_name'),
   guests('sale.guest_cover'),
   note('sale.note'),
@@ -39,7 +42,7 @@ enum BillInfoField {
   const BillInfoField(this.path);
   final String path;
   List<BillValueFormat> get formats => switch (this) {
-    date => const [
+    date || timeIn || timeOut => const [
       BillValueFormat.standard,
       BillValueFormat.dateTime,
       BillValueFormat.date,
@@ -115,8 +118,14 @@ class ReceiptBillInfo {
       [BillInfoCell(BillInfoField.table, label: 'Table')],
       [BillInfoCell(BillInfoField.cashier, label: 'Cashier')],
     ],
+    this.columnWidths = const [30, 30, 30],
+    this.equalLabelWidths = false,
   ]);
   final List<List<BillInfoCell?>> cells;
+  // Keep the width of each slot when a column is temporarily hidden.
+  final List<int> columnWidths;
+  final bool equalLabelWidths;
+  static const minWidth = 10, maxWidth = 60;
   static const maxRows = 8, maxColumns = 3;
 
   factory ReceiptBillInfo.fromJson(Object? saved) {
@@ -135,10 +144,26 @@ class ReceiptBillInfo {
       }
       cells.add(row.map(BillInfoCell.read).toList());
     }
-    return ReceiptBillInfo(cells);
+    final widths = (saved as Map)['column_widths'];
+    if (widths is List &&
+        widths.length == maxColumns &&
+        widths.every((w) => w is int && w >= minWidth && w <= maxWidth)) {
+      return ReceiptBillInfo(
+        cells,
+        widths.cast<int>().toList(),
+        saved['equal_label_widths'] == true,
+      );
+    }
+    return ReceiptBillInfo(cells, const [
+      30,
+      30,
+      30,
+    ], saved['equal_label_widths'] == true);
   }
 
   Json toJson() => {
+    'column_widths': columnWidths,
+    'equal_label_widths': equalLabelWidths,
     'cells': [
       for (final row in cells) [for (final cell in row) cell?.toJson()],
     ],
@@ -147,10 +172,20 @@ class ReceiptBillInfo {
   List<Json> get blocks => [
     for (final row in cells)
       {
+        'widths': columnWidths.take(row.length).toList(),
         'columns': [
-          for (final cell in row)
+          for (final (column, cell) in row.indexed)
             [
-              if (cell != null) {'bill_cell': cell.toJson()},
+              if (cell != null)
+                {
+                  'bill_cell': cell.toJson(),
+                  if (equalLabelWidths && !cell.stacked)
+                    'column_cells': [
+                      for (final other in cells)
+                        if (other[column] case final peer? when !peer.stacked)
+                          peer.toJson(),
+                    ],
+                },
             ],
         ],
       },

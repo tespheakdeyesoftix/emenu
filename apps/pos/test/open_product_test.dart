@@ -60,6 +60,10 @@ void main() {
     var db = RegisterDatabase(NativeDatabase(file));
     await db.rememberNote('existing', 'Keep this note');
     await db.customStatement('DROP TABLE open_product_presets');
+    for (final column in ['product_name_size', 'product_price_size', 'product_price_color']) {
+      await db.customStatement('ALTER TABLE register_ui_preferences DROP COLUMN $column');
+    }
+    await db.customStatement('ALTER TABLE register_ui_preferences DROP COLUMN product_language');
     await db.customStatement('PRAGMA user_version=25');
     await db.close();
     db = RegisterDatabase(NativeDatabase(file));

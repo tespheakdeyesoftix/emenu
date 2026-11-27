@@ -28,6 +28,8 @@ import {
   type PosProfile,
   type ProfileConfig,
 } from "./posApiCore";
+import { documentSeriesOptions, manageDocumentSeries, readProfileSeries, unavailableDocumentSeries } from "./posDocumentSeries";
+import { businessSaleTypes, readProfileSaleTypes, manageSaleTypes, unavailableDefaultSaleType } from "./posSaleTypes";
 import { managePrinterProducts } from "./posApiPrinterProducts";
 import { managePrinters } from "./posApiPrinters";
 import { posPlanEnabled } from "./subscriptionPlans";
@@ -220,7 +222,11 @@ async function readConfig(
     invalid("Choose a default tax rule from this profile");
 
   const cashierShiftEnabled = boolean(input.cashier_shift_enabled ?? false, "cashier_shift_enabled");
+  const workingDayEnabled=boolean(input.working_day_enabled??false,"working_day_enabled");
+  const shiftsEnabled=cashierShiftEnabled||types.some(type=>type.allow_cash_float===true);
+  const documentSettings=await readProfileSeries(db,businessId,input,saved,workingDayEnabled,shiftsEnabled);
   return {
+    ...documentSettings,
     working_day_enabled: boolean(
       input.working_day_enabled ?? false,
       "working_day_enabled",
@@ -240,6 +246,7 @@ async function readConfig(
     selected_ids: selected,
     default_menu_id: defaultMenu,
     default_price_list_id: defaultPriceList,
+    ...await readProfileSaleTypes(db,businessId,input,saved),
     payment_types: types,
     default_payment_type_id: defaultType,
     default_customer_id: customerId,
@@ -306,7 +313,11 @@ async function updatePaymentType(
     SELECT next_pending FROM revised WHERE pending_changed
   )
   SELECT CASE
-    WHEN EXISTS (SELECT 1 FROM pos_store_authorities WHERE business_id=?2)
+    WHEN EXISTS (
+      SELECT 1 FROM revised JOIN pos_profiles p ON p.id=revised.id
+      JOIN pos_store_authorities authority ON authority.business_id=p.business_id AND authority.branch_id=p.branch_id
+      WHERE revised.current_changed OR revised.pending_changed
+    )
       THEN 'Release the offline POS register before changing payment settings.'
     WHEN EXISTS (
       SELECT 1 FROM pos_profiles JOIN revised ON revised.id=pos_profiles.id
@@ -459,7 +470,9 @@ async function profileSetup(
       (id,business_id,branch_id,name,is_active,config_json)
       SELECT ?1,?2,?3,?4,?5,?6 WHERE NOT (${incompatiblePaymentConfig("?6", "?2")})
         AND NOT (${missingDefaultCustomer("?6", "?2")})
-        AND NOT (${missingDefaultPriceList("?6", "?2")})`,
+        AND NOT (${missingDefaultPriceList("?6", "?2")})
+        AND NOT (${unavailableDefaultSaleType("?6", "?2")})
+        AND NOT (${unavailableDocumentSeries("?6", "?2")})`,
         profileId,
         businessId,
         branchId,
@@ -468,7 +481,7 @@ async function profileSetup(
         config,
       ),
     ]);
-    if (!result.meta.changes) conflict("A payment type, default customer or price list changed. Refresh and retry.");
+    if (!result.meta.changes) conflict("A payment type, default customer, price list or sale type changed. Refresh and retry.");
   } else {
     // Receipt settings are owned by the register. Preserve the latest value
     // even if the profile editor opened before a register saved its settings.
@@ -495,7 +508,9 @@ async function profileSetup(
       WHERE business_id=?4 AND id=?5 AND (?2=1 OR (${canDeactivate}))
         AND NOT (${incompatiblePaymentConfig("?3", "?4")})
         AND NOT (${missingDefaultCustomer("?3", "?4")})
-        AND NOT (${missingDefaultPriceList("?3", "?4")})`,
+        AND NOT (${missingDefaultPriceList("?3", "?4")})
+        AND NOT (${unavailableDefaultSaleType("?3", "?4")})
+        AND NOT (${unavailableDocumentSeries("?3", "?4")})`,
         name,
         active,
         config,
@@ -510,6 +525,10 @@ async function profileSetup(
       if (config && await sql(db, "SELECT " + missingDefaultPriceList("?1", "?2") + " AS missing",
         config, businessId).first<number>("missing"))
         conflict("The default price list changed. Refresh and retry.");
+      if (config && await sql(db,"SELECT "+unavailableDefaultSaleType("?1","?2")+" AS missing",config,businessId).first<number>("missing"))
+        conflict("The default or allowed sale types changed. Refresh and retry.");
+      if(config&&await sql(db,"SELECT "+unavailableDocumentSeries("?1","?2")+" AS missing",config,businessId).first<number>("missing"))
+        conflict("The document series changed. Refresh and retry.");
       if (active) conflict("The payment type changed. Refresh and retry.");
       conflict("Resolve open POS activity before deactivating this profile");
     }
@@ -639,7 +658,7 @@ async function paymentDirectory(
 }
 
 async function profileOptions(db: D1Database, businessId: string) {
-  const [branches, tableGroups, categories, menus, payments, customers, priceLists] = await Promise.all([
+  const [branches, tableGroups, categories, menus, payments, customers, priceLists, saleTypes, documentSeries] = await Promise.all([
     sql(db, `SELECT id,name FROM branches WHERE business_id=? AND is_active=1 ORDER BY is_default DESC,name,id`, businessId).all(),
     sql(db, `SELECT id,name,branch_id FROM table_groups WHERE business_id=? AND is_active=1 ORDER BY sort_order,name,id`, businessId).all(),
     sql(db, `${activeCatalogNodes("category")}
@@ -652,6 +671,8 @@ async function profileOptions(db: D1Database, businessId: string) {
     sql(db, `SELECT id,name,kind,currency,payment_type_group FROM pos_payment_types WHERE business_id=? ORDER BY name,id`, businessId).all(),
     sql(db, `SELECT id,name FROM pos_customers WHERE business_id=? AND is_walk_in=0 ORDER BY name,id`, businessId).all(),
     sql(db, "SELECT id,name FROM price_lists WHERE business_id=? AND is_archived=0 ORDER BY is_normal DESC,name,id", businessId).all(),
+    businessSaleTypes(db,businessId),
+    documentSeriesOptions(db,businessId),
   ]);
   return respond({
     branches: branches.results,
@@ -661,6 +682,8 @@ async function profileOptions(db: D1Database, businessId: string) {
     payment_types: payments.results,
     customers: customers.results,
     price_lists: priceLists.results,
+    sale_types: saleTypes.types,
+    document_series: documentSeries,
   });
 }
 
@@ -684,6 +707,9 @@ export async function handlePosSetup(
     const enabled = await sql(db, `SELECT ${posPlanEnabled("?")} AS enabled`, auth.businessId)
       .first<number>("enabled");
     requirePosPlan(enabled ?? 0);
+    const documentSeriesPath=path.match(/^\/document-series(?:\/([a-zA-Z0-9_-]{1,80})(?:\/(reset))?)?$/);
+    if(documentSeriesPath)return await manageDocumentSeries(request,db,auth.businessId,businessDate(),documentSeriesPath[1],documentSeriesPath[2]);
+    if (path === "/sale-types") return await manageSaleTypes(request,db,auth.businessId);
     if (request.method === "GET") {
       if (path === "/overview") return await readSellingOverview(db, auth.businessId, businessDate());
       if (path === "/sales") return await readBusinessSales(db, url, auth.businessId);

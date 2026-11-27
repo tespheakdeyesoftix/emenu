@@ -162,6 +162,8 @@ Future<Json> recordRegisterReversal({
         'document_number': document['document_number'],
         'business_date': current['business_date'],
         'operator_name': actor.displayName,
+        'created_by_name': actor.displayName,
+        'closed_by_name': actor.displayName,
         'payment_type_names': {
           for (final payment in originalPayments)
             payment['payment_type_id'] as String: payment['payment_type_name'],

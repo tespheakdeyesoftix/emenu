@@ -6,7 +6,7 @@ import {
   recordId, sql, type Command, type Guard, type PosContext,
 } from "./posApiCore";
 import {
-  amountColumns, assertExpectedContext, discountedSaleAmounts, findSale, useSubmittedBusinessDate,
+  amountColumns, assertExpectedContext, billDiscountBase, discountedSaleAmounts, findSale, useSubmittedBusinessDate,
   openSaleGuard, type BillDiscount, type Sale,
 } from "./posApiSales";
 import { openGuard, operatingContext } from "./posApiShifts";
@@ -18,6 +18,7 @@ type SplitLine = ReturnType<typeof saleLineTotals> & {
   quantity: number;
   unit_price_minor: number;
   discount_bps: number | null;
+  allow_discount: number;
   modifiers_json: string;
 };
 type SplitPart = { id: string; quantities: number[]; total?: number };
@@ -33,7 +34,7 @@ const lineColumns = [
   "product_name", "category_id", "category_name", "portion_id", "portion_name", "price_list_id", "modifiers_json",
   "quantity", "unit_price_minor", ...amountColumns, "note", "price_change_reason",
   "free_reason", "base_price_override_minor", "is_free", "discount_bps",
-  "discount_note", "status", "order_session", "ordered_at", "ordered_by", "ordered_by_name",
+  "discount_note", "allow_discount", "status", "order_session", "ordered_at", "ordered_by", "ordered_by_name",
 ];
 
 const valueOf = (name: string) => `json_extract(value,'$.${name}')`;
@@ -79,8 +80,10 @@ function priceParts(sale: Sale, lines: SplitLine[], parts: SplitPart[]) {
     }
   }
   const discount: BillDiscount | null = JSON.parse(sale.bill_discount_json ?? "null");
-  const weights = portions.map(rows => sum(rows.map(line => line.subtotal_minor - line.discount_minor)));
-  const fixed = divide(Math.min(discount && "amount_minor" in discount ? discount.amount_minor : 0, sum(weights)), weights);
+  const weights = portions.map(rows => sum(rows.map(billDiscountBase)));
+  const fixedAmount = discount && "amount_minor" in discount
+    ? Math.min(discount.amount_minor, sum(lines.map(billDiscountBase)), sum(weights)) : 0;
+  const fixed = divide(fixedAmount, weights);
   const discounts = portions.map((_, index) =>
     discount && "amount_minor" in discount
       ? fixed[index] > 0 ? { ...discount, amount_minor: fixed[index] } : null
@@ -118,7 +121,9 @@ function updateRoot(
 
 function insertLines(context: PosContext, lines: SplitLine[]) {
   return sql(context.db, `INSERT INTO sale_products(${lineColumns.join(",")})
-    SELECT ${lineColumns.map(valueOf).join(",")} FROM json_each(?)`, JSON.stringify(lines));
+    SELECT ${lineColumns.map(key => key === "allow_discount"
+      ? `COALESCE(${valueOf(key)},(SELECT p.allow_discount FROM products p WHERE p.id=${valueOf("product_id")}),0)`
+      : valueOf(key)).join(",")} FROM json_each(?)`, JSON.stringify(lines));
 }
 
 function reply(id: string, ids: string[]) {
@@ -128,7 +133,7 @@ function reply(id: string, ids: string[]) {
 type PricedPart = ReturnType<typeof priceParts>[number];
 
 function insertSplitBills(context: PosContext, template: string, group: string | null, parts: PricedPart[]) {
-  const copy = "business_id,branch_id,profile_id,working_day_id,status,business_date,currency,secondary_exchange_rate,tax_mode,tax_rate_bps,tax_rule_json,table_id,table_code,table_label,customer_id,customer_name,receipt_json,note,created_at,created_by".split(",");
+  const copy = "sale_type,business_id,branch_id,profile_id,working_day_id,status,business_date,currency,secondary_exchange_rate,tax_mode,tax_rate_bps,tax_rule_json,table_id,table_code,table_label,customer_id,customer_name,receipt_json,note,created_at,created_by".split(",");
   return sql(context.db, `INSERT INTO sales(id,${copy.join(",")},guest_cover,bill_discount_json,split_root_id,split_rounding_minor,
     updated_at,updated_by,additional_table_bill,${amountColumns.join(",")})
     SELECT ${valueOf("id")},${copy.map(key => `s.${key}`).join(",")},${valueOf("guests")},${valueOf("discount")},

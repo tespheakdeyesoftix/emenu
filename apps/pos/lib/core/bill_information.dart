@@ -1,5 +1,21 @@
 import 'pos_api.dart';
 
+String? billPersonName(Iterable<Object?> candidates) => candidates
+    .whereType<String>()
+    .map((name) => name.trim())
+    .where((name) => name.isNotEmpty)
+    .firstOrNull;
+
+String? billCreatorName(Json bill) {
+  final receipt = bill['receipt'] as Map?;
+  return billPersonName([
+    bill['created_by_name'],
+    receipt?['created_by_name'],
+    bill['operator_name'],
+    receipt?['operator_name'],
+  ]);
+}
+
 DateTime? parseBillDate(Object? value) {
   if (value is! String || !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value)) {
     return null;

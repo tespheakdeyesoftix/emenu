@@ -10,6 +10,7 @@ import 'receipt_data.dart';
 import 'receipt_print_service.dart';
 import 'receipt_printer.dart';
 import 'receipt_template.dart';
+import 'receipt_template_picker.dart';
 import 'templates/pos_receipt.dart';
 import 'printer_mapping_store.dart';
 
@@ -58,7 +59,11 @@ class ReceiptPrinting {
     Future<void> Function(ReceiptData, int)? onPrinted,
   ) async {
     if (bills.isEmpty) return;
-    final settings = PosReceiptSettings.fromConfig(config);
+    final choices = PosReceiptSettings.templates(config);
+    final settings = choices.length == 1 ? choices.first :
+        await chooseReceiptTemplate(Get.key.currentState!.overlay!.context, choices);
+    if (settings == null) return;
+    config = {...config, 'pos_receipt': settings.toJson()};
     final template = settings.template;
     final scope = config['_printer_scope'] as String?;
     if (scope == null) throw const FormatException('printer_not_assigned');

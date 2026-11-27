@@ -97,10 +97,8 @@ List<SplitBillPart> priceSplitBill(
   }
   final weights = [
     for (final part in parts)
-      part.fold<int>(0, (sum, line) {
-        final amounts = line.totals(baseConfig);
-        return sum + amounts.subtotal - amounts.discount;
-      }),
+      part.where((line) => line.eligibleForBillDiscount)
+          .fold<int>(0, (sum, line) => sum + line.totals(baseConfig).subtotal),
   ];
   final capacity = weights.fold<int>(0, (sum, value) => sum + value);
   final originalDiscount = CartLine.billTotals(original, config, discount);

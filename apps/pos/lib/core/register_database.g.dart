@@ -54,12 +54,64 @@ class $RegisterUiPreferencesTable extends RegisterUiPreferences
     requiredDuringInsert: false,
     defaultValue: const Constant(200),
   );
+  static const VerificationMeta _productLanguageMeta = const VerificationMeta(
+    'productLanguage',
+  );
+  @override
+  late final GeneratedColumn<String> productLanguage = GeneratedColumn<String>(
+    'product_language',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('auto'),
+  );
+  static const VerificationMeta _productPriceColorMeta = const VerificationMeta(
+    'productPriceColor',
+  );
+  @override
+  late final GeneratedColumn<String> productPriceColor =
+      GeneratedColumn<String>(
+        'product_price_color',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _productNameSizeMeta = const VerificationMeta(
+    'productNameSize',
+  );
+  @override
+  late final GeneratedColumn<int> productNameSize = GeneratedColumn<int>(
+    'product_name_size',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(14),
+  );
+  static const VerificationMeta _productPriceSizeMeta = const VerificationMeta(
+    'productPriceSize',
+  );
+  @override
+  late final GeneratedColumn<int> productPriceSize = GeneratedColumn<int>(
+    'product_price_size',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(16),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
     sellScreenLayout,
     orderProductListWidth,
     catalogWidth,
+    productLanguage,
+    productPriceColor,
+    productNameSize,
+    productPriceSize,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -103,6 +155,42 @@ class $RegisterUiPreferencesTable extends RegisterUiPreferences
         ),
       );
     }
+    if (data.containsKey('product_language')) {
+      context.handle(
+        _productLanguageMeta,
+        productLanguage.isAcceptableOrUnknown(
+          data['product_language']!,
+          _productLanguageMeta,
+        ),
+      );
+    }
+    if (data.containsKey('product_price_color')) {
+      context.handle(
+        _productPriceColorMeta,
+        productPriceColor.isAcceptableOrUnknown(
+          data['product_price_color']!,
+          _productPriceColorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('product_name_size')) {
+      context.handle(
+        _productNameSizeMeta,
+        productNameSize.isAcceptableOrUnknown(
+          data['product_name_size']!,
+          _productNameSizeMeta,
+        ),
+      );
+    }
+    if (data.containsKey('product_price_size')) {
+      context.handle(
+        _productPriceSizeMeta,
+        productPriceSize.isAcceptableOrUnknown(
+          data['product_price_size']!,
+          _productPriceSizeMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -128,6 +216,22 @@ class $RegisterUiPreferencesTable extends RegisterUiPreferences
         DriftSqlType.int,
         data['${effectivePrefix}catalog_width'],
       )!,
+      productLanguage: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}product_language'],
+      )!,
+      productPriceColor: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}product_price_color'],
+      ),
+      productNameSize: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}product_name_size'],
+      )!,
+      productPriceSize: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}product_price_size'],
+      )!,
     );
   }
 
@@ -143,11 +247,19 @@ class RegisterUiPreference extends DataClass
   final String sellScreenLayout;
   final int orderProductListWidth;
   final int catalogWidth;
+  final String productLanguage;
+  final String? productPriceColor;
+  final int productNameSize;
+  final int productPriceSize;
   const RegisterUiPreference({
     required this.id,
     required this.sellScreenLayout,
     required this.orderProductListWidth,
     required this.catalogWidth,
+    required this.productLanguage,
+    this.productPriceColor,
+    required this.productNameSize,
+    required this.productPriceSize,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -156,6 +268,12 @@ class RegisterUiPreference extends DataClass
     map['sell_screen_layout'] = Variable<String>(sellScreenLayout);
     map['order_product_list_width'] = Variable<int>(orderProductListWidth);
     map['catalog_width'] = Variable<int>(catalogWidth);
+    map['product_language'] = Variable<String>(productLanguage);
+    if (!nullToAbsent || productPriceColor != null) {
+      map['product_price_color'] = Variable<String>(productPriceColor);
+    }
+    map['product_name_size'] = Variable<int>(productNameSize);
+    map['product_price_size'] = Variable<int>(productPriceSize);
     return map;
   }
 
@@ -165,6 +283,12 @@ class RegisterUiPreference extends DataClass
       sellScreenLayout: Value(sellScreenLayout),
       orderProductListWidth: Value(orderProductListWidth),
       catalogWidth: Value(catalogWidth),
+      productLanguage: Value(productLanguage),
+      productPriceColor: productPriceColor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(productPriceColor),
+      productNameSize: Value(productNameSize),
+      productPriceSize: Value(productPriceSize),
     );
   }
 
@@ -180,6 +304,12 @@ class RegisterUiPreference extends DataClass
         json['orderProductListWidth'],
       ),
       catalogWidth: serializer.fromJson<int>(json['catalogWidth']),
+      productLanguage: serializer.fromJson<String>(json['productLanguage']),
+      productPriceColor: serializer.fromJson<String?>(
+        json['productPriceColor'],
+      ),
+      productNameSize: serializer.fromJson<int>(json['productNameSize']),
+      productPriceSize: serializer.fromJson<int>(json['productPriceSize']),
     );
   }
   @override
@@ -190,6 +320,10 @@ class RegisterUiPreference extends DataClass
       'sellScreenLayout': serializer.toJson<String>(sellScreenLayout),
       'orderProductListWidth': serializer.toJson<int>(orderProductListWidth),
       'catalogWidth': serializer.toJson<int>(catalogWidth),
+      'productLanguage': serializer.toJson<String>(productLanguage),
+      'productPriceColor': serializer.toJson<String?>(productPriceColor),
+      'productNameSize': serializer.toJson<int>(productNameSize),
+      'productPriceSize': serializer.toJson<int>(productPriceSize),
     };
   }
 
@@ -198,11 +332,21 @@ class RegisterUiPreference extends DataClass
     String? sellScreenLayout,
     int? orderProductListWidth,
     int? catalogWidth,
+    String? productLanguage,
+    Value<String?> productPriceColor = const Value.absent(),
+    int? productNameSize,
+    int? productPriceSize,
   }) => RegisterUiPreference(
     id: id ?? this.id,
     sellScreenLayout: sellScreenLayout ?? this.sellScreenLayout,
     orderProductListWidth: orderProductListWidth ?? this.orderProductListWidth,
     catalogWidth: catalogWidth ?? this.catalogWidth,
+    productLanguage: productLanguage ?? this.productLanguage,
+    productPriceColor: productPriceColor.present
+        ? productPriceColor.value
+        : this.productPriceColor,
+    productNameSize: productNameSize ?? this.productNameSize,
+    productPriceSize: productPriceSize ?? this.productPriceSize,
   );
   RegisterUiPreference copyWithCompanion(RegisterUiPreferencesCompanion data) {
     return RegisterUiPreference(
@@ -216,6 +360,18 @@ class RegisterUiPreference extends DataClass
       catalogWidth: data.catalogWidth.present
           ? data.catalogWidth.value
           : this.catalogWidth,
+      productLanguage: data.productLanguage.present
+          ? data.productLanguage.value
+          : this.productLanguage,
+      productPriceColor: data.productPriceColor.present
+          ? data.productPriceColor.value
+          : this.productPriceColor,
+      productNameSize: data.productNameSize.present
+          ? data.productNameSize.value
+          : this.productNameSize,
+      productPriceSize: data.productPriceSize.present
+          ? data.productPriceSize.value
+          : this.productPriceSize,
     );
   }
 
@@ -225,14 +381,26 @@ class RegisterUiPreference extends DataClass
           ..write('id: $id, ')
           ..write('sellScreenLayout: $sellScreenLayout, ')
           ..write('orderProductListWidth: $orderProductListWidth, ')
-          ..write('catalogWidth: $catalogWidth')
+          ..write('catalogWidth: $catalogWidth, ')
+          ..write('productLanguage: $productLanguage, ')
+          ..write('productPriceColor: $productPriceColor, ')
+          ..write('productNameSize: $productNameSize, ')
+          ..write('productPriceSize: $productPriceSize')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode =>
-      Object.hash(id, sellScreenLayout, orderProductListWidth, catalogWidth);
+  int get hashCode => Object.hash(
+    id,
+    sellScreenLayout,
+    orderProductListWidth,
+    catalogWidth,
+    productLanguage,
+    productPriceColor,
+    productNameSize,
+    productPriceSize,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -240,7 +408,11 @@ class RegisterUiPreference extends DataClass
           other.id == this.id &&
           other.sellScreenLayout == this.sellScreenLayout &&
           other.orderProductListWidth == this.orderProductListWidth &&
-          other.catalogWidth == this.catalogWidth);
+          other.catalogWidth == this.catalogWidth &&
+          other.productLanguage == this.productLanguage &&
+          other.productPriceColor == this.productPriceColor &&
+          other.productNameSize == this.productNameSize &&
+          other.productPriceSize == this.productPriceSize);
 }
 
 class RegisterUiPreferencesCompanion
@@ -249,23 +421,39 @@ class RegisterUiPreferencesCompanion
   final Value<String> sellScreenLayout;
   final Value<int> orderProductListWidth;
   final Value<int> catalogWidth;
+  final Value<String> productLanguage;
+  final Value<String?> productPriceColor;
+  final Value<int> productNameSize;
+  final Value<int> productPriceSize;
   const RegisterUiPreferencesCompanion({
     this.id = const Value.absent(),
     this.sellScreenLayout = const Value.absent(),
     this.orderProductListWidth = const Value.absent(),
     this.catalogWidth = const Value.absent(),
+    this.productLanguage = const Value.absent(),
+    this.productPriceColor = const Value.absent(),
+    this.productNameSize = const Value.absent(),
+    this.productPriceSize = const Value.absent(),
   });
   RegisterUiPreferencesCompanion.insert({
     this.id = const Value.absent(),
     this.sellScreenLayout = const Value.absent(),
     this.orderProductListWidth = const Value.absent(),
     this.catalogWidth = const Value.absent(),
+    this.productLanguage = const Value.absent(),
+    this.productPriceColor = const Value.absent(),
+    this.productNameSize = const Value.absent(),
+    this.productPriceSize = const Value.absent(),
   });
   static Insertable<RegisterUiPreference> custom({
     Expression<int>? id,
     Expression<String>? sellScreenLayout,
     Expression<int>? orderProductListWidth,
     Expression<int>? catalogWidth,
+    Expression<String>? productLanguage,
+    Expression<String>? productPriceColor,
+    Expression<int>? productNameSize,
+    Expression<int>? productPriceSize,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -273,6 +461,10 @@ class RegisterUiPreferencesCompanion
       if (orderProductListWidth != null)
         'order_product_list_width': orderProductListWidth,
       if (catalogWidth != null) 'catalog_width': catalogWidth,
+      if (productLanguage != null) 'product_language': productLanguage,
+      if (productPriceColor != null) 'product_price_color': productPriceColor,
+      if (productNameSize != null) 'product_name_size': productNameSize,
+      if (productPriceSize != null) 'product_price_size': productPriceSize,
     });
   }
 
@@ -281,6 +473,10 @@ class RegisterUiPreferencesCompanion
     Value<String>? sellScreenLayout,
     Value<int>? orderProductListWidth,
     Value<int>? catalogWidth,
+    Value<String>? productLanguage,
+    Value<String?>? productPriceColor,
+    Value<int>? productNameSize,
+    Value<int>? productPriceSize,
   }) {
     return RegisterUiPreferencesCompanion(
       id: id ?? this.id,
@@ -288,6 +484,10 @@ class RegisterUiPreferencesCompanion
       orderProductListWidth:
           orderProductListWidth ?? this.orderProductListWidth,
       catalogWidth: catalogWidth ?? this.catalogWidth,
+      productLanguage: productLanguage ?? this.productLanguage,
+      productPriceColor: productPriceColor ?? this.productPriceColor,
+      productNameSize: productNameSize ?? this.productNameSize,
+      productPriceSize: productPriceSize ?? this.productPriceSize,
     );
   }
 
@@ -308,6 +508,18 @@ class RegisterUiPreferencesCompanion
     if (catalogWidth.present) {
       map['catalog_width'] = Variable<int>(catalogWidth.value);
     }
+    if (productLanguage.present) {
+      map['product_language'] = Variable<String>(productLanguage.value);
+    }
+    if (productPriceColor.present) {
+      map['product_price_color'] = Variable<String>(productPriceColor.value);
+    }
+    if (productNameSize.present) {
+      map['product_name_size'] = Variable<int>(productNameSize.value);
+    }
+    if (productPriceSize.present) {
+      map['product_price_size'] = Variable<int>(productPriceSize.value);
+    }
     return map;
   }
 
@@ -317,7 +529,11 @@ class RegisterUiPreferencesCompanion
           ..write('id: $id, ')
           ..write('sellScreenLayout: $sellScreenLayout, ')
           ..write('orderProductListWidth: $orderProductListWidth, ')
-          ..write('catalogWidth: $catalogWidth')
+          ..write('catalogWidth: $catalogWidth, ')
+          ..write('productLanguage: $productLanguage, ')
+          ..write('productPriceColor: $productPriceColor, ')
+          ..write('productNameSize: $productNameSize, ')
+          ..write('productPriceSize: $productPriceSize')
           ..write(')'))
         .toString();
   }
@@ -8452,6 +8668,10 @@ typedef $$RegisterUiPreferencesTableCreateCompanionBuilder =
       Value<String> sellScreenLayout,
       Value<int> orderProductListWidth,
       Value<int> catalogWidth,
+      Value<String> productLanguage,
+      Value<String?> productPriceColor,
+      Value<int> productNameSize,
+      Value<int> productPriceSize,
     });
 typedef $$RegisterUiPreferencesTableUpdateCompanionBuilder =
     RegisterUiPreferencesCompanion Function({
@@ -8459,6 +8679,10 @@ typedef $$RegisterUiPreferencesTableUpdateCompanionBuilder =
       Value<String> sellScreenLayout,
       Value<int> orderProductListWidth,
       Value<int> catalogWidth,
+      Value<String> productLanguage,
+      Value<String?> productPriceColor,
+      Value<int> productNameSize,
+      Value<int> productPriceSize,
     });
 
 class $$RegisterUiPreferencesTableFilterComposer
@@ -8487,6 +8711,26 @@ class $$RegisterUiPreferencesTableFilterComposer
 
   ColumnFilters<int> get catalogWidth => $composableBuilder(
     column: $table.catalogWidth,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get productLanguage => $composableBuilder(
+    column: $table.productLanguage,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get productPriceColor => $composableBuilder(
+    column: $table.productPriceColor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get productNameSize => $composableBuilder(
+    column: $table.productNameSize,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get productPriceSize => $composableBuilder(
+    column: $table.productPriceSize,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -8519,6 +8763,26 @@ class $$RegisterUiPreferencesTableOrderingComposer
     column: $table.catalogWidth,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get productLanguage => $composableBuilder(
+    column: $table.productLanguage,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get productPriceColor => $composableBuilder(
+    column: $table.productPriceColor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get productNameSize => $composableBuilder(
+    column: $table.productNameSize,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get productPriceSize => $composableBuilder(
+    column: $table.productPriceSize,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$RegisterUiPreferencesTableAnnotationComposer
@@ -8545,6 +8809,26 @@ class $$RegisterUiPreferencesTableAnnotationComposer
 
   GeneratedColumn<int> get catalogWidth => $composableBuilder(
     column: $table.catalogWidth,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get productLanguage => $composableBuilder(
+    column: $table.productLanguage,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get productPriceColor => $composableBuilder(
+    column: $table.productPriceColor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get productNameSize => $composableBuilder(
+    column: $table.productNameSize,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get productPriceSize => $composableBuilder(
+    column: $table.productPriceSize,
     builder: (column) => column,
   );
 }
@@ -8599,11 +8883,19 @@ class $$RegisterUiPreferencesTableTableManager
                 Value<String> sellScreenLayout = const Value.absent(),
                 Value<int> orderProductListWidth = const Value.absent(),
                 Value<int> catalogWidth = const Value.absent(),
+                Value<String> productLanguage = const Value.absent(),
+                Value<String?> productPriceColor = const Value.absent(),
+                Value<int> productNameSize = const Value.absent(),
+                Value<int> productPriceSize = const Value.absent(),
               }) => RegisterUiPreferencesCompanion(
                 id: id,
                 sellScreenLayout: sellScreenLayout,
                 orderProductListWidth: orderProductListWidth,
                 catalogWidth: catalogWidth,
+                productLanguage: productLanguage,
+                productPriceColor: productPriceColor,
+                productNameSize: productNameSize,
+                productPriceSize: productPriceSize,
               ),
           createCompanionCallback:
               ({
@@ -8611,11 +8903,19 @@ class $$RegisterUiPreferencesTableTableManager
                 Value<String> sellScreenLayout = const Value.absent(),
                 Value<int> orderProductListWidth = const Value.absent(),
                 Value<int> catalogWidth = const Value.absent(),
+                Value<String> productLanguage = const Value.absent(),
+                Value<String?> productPriceColor = const Value.absent(),
+                Value<int> productNameSize = const Value.absent(),
+                Value<int> productPriceSize = const Value.absent(),
               }) => RegisterUiPreferencesCompanion.insert(
                 id: id,
                 sellScreenLayout: sellScreenLayout,
                 orderProductListWidth: orderProductListWidth,
                 catalogWidth: catalogWidth,
+                productLanguage: productLanguage,
+                productPriceColor: productPriceColor,
+                productNameSize: productNameSize,
+                productPriceSize: productPriceSize,
               ),
           withReferenceMapper: (p0) => p0
               .map(

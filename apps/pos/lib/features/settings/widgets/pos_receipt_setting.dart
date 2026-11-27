@@ -20,27 +20,86 @@ class PosReceiptSetting extends StatefulWidget {
 }
 
 class _PosReceiptSettingState extends State<PosReceiptSetting> {
+  late final drafts = PosReceiptSettings.templates(widget.controller.service.register.config);
+  late final scope = widget.controller.service.scope;
+  late final variantsVersion = (widget.controller.service.register.config['pos_receipt'] as Map?)?['variants_version'] as int? ?? 0;
+  int index = 0;
+  int generation = 0;
+
+  @override
+  Widget build(BuildContext context) => _ReceiptEditor(
+    key: ValueKey(generation),
+    scope: scope,
+    variantsVersion: variantsVersion,
+    controller: widget.controller,
+    drafts: drafts,
+    index: index,
+    select: (next) => setState(() { index = next; generation++; }),
+  );
+}
+
+class _ReceiptEditor extends StatefulWidget {
+  const _ReceiptEditor({super.key, required this.controller, required this.drafts, required this.scope, required this.variantsVersion,
+    required this.index, required this.select});
+  final SettingController controller;
+  final String scope;
+  final int variantsVersion;
+  final List<PosReceiptSettings> drafts;
+  final int index;
+  final ValueChanged<int> select;
+  @override
+  State<_ReceiptEditor> createState() => _ReceiptEditorState();
+}
+
+class _ReceiptEditorState extends State<_ReceiptEditor> {
   late final service = widget.controller.service;
-  late final String scope;
+  String get scope => widget.scope;
   late final config = service.register.config;
   late final profileContext = service.register.context;
-  late final initial = PosReceiptSettings.fromConfig(config);
+  late final initial = widget.drafts[widget.index];
+  late String templateName = initial.templateName, productLanguage = initial.productLanguage;
   late var billInfo = initial.billInfo;
   late final nameKm = TextEditingController(text: initial.nameKm);
   late final nameEn = TextEditingController(text: initial.nameEn);
   late final address = TextEditingController(text: initial.address);
   late final phone = TextEditingController(text: initial.phone);
   late final vatin = TextEditingController(text: initial.vatin);
+  late final draftTitle = TextEditingController(text: initial.draftTitle);
+  late final paidTitle = TextEditingController(text: initial.paidTitle);
+  late var titleFont = initial.titleFont;
+  late int? titleSize = initial.titleSizePt;
   late bool showLogo = initial.showLogo;
   late String? logoPng = initial.logoPng;
   late String logoPosition = initial.logoPosition;
+  late int? logoWidthMm = initial.logoWidthMm;
+  late int? logoHeightMm = initial.logoHeightMm;
+  late int summaryMargin = initial.summaryMarginPercent;
+  late final summaryLabels = {
+    for (final field in ReceiptSummaryLabel.values)
+      field: TextEditingController(text: initial.summaryLabels[field]),
+  };
+  late bool showSecondaryTotal = initial.showSecondaryTotal;
+  late bool totalDividerTop = initial.totalDividerTop;
+  late bool totalDividerBottom = initial.totalDividerBottom;
+  late bool showExchangeRate = initial.showExchangeRate;
+  late bool rateInSecondaryCurrency = initial.rateInSecondaryCurrency;
+  late bool showBillNote = initial.showBillNote;
+  late ReceiptNumberCode receiptNumberCode = initial.receiptNumberCode;
+  late String? bankQrPng = initial.bankQrPng;
+  late int? bankQrWidthMm = initial.bankQrWidthMm,
+      bankQrHeightMm = initial.bankQrHeightMm;
   late int? khmerSizePt = initial.khmerSizePt;
   late final columnWidths = Map.of(initial.items.widths);
+  late final columnTitles = {
+    for (final column in ReceiptItemColumn.values)
+      column: TextEditingController(text: initial.items.titles[column]),
+  };
   late final hiddenColumns = Set.of(initial.items.hiddenColumns);
   late final hiddenDetails = Set.of(initial.items.hiddenDetails);
   late bool headerBackground = initial.items.headerBackground;
   late bool headerBorderTop = initial.items.headerBorderTop;
   late bool headerBorderBottom = initial.items.headerBorderBottom;
+  late bool itemDivider = initial.items.itemDivider;
   late ReceiptTableFont tableHeaderFont = initial.items.headerFont;
   late ReceiptTableFont tableItemFont = initial.items.itemFont;
   late int? tableHeaderSize = initial.items.headerSizePt;
@@ -60,6 +119,8 @@ class _PosReceiptSettingState extends State<PosReceiptSetting> {
 
   PosReceiptSettings get settings => PosReceiptSettings(
     design: design,
+    templateName: templateName,
+    productLanguage: productLanguage,
     billInfo: billInfo,
     paperMm: paper,
     headerFont: font,
@@ -68,14 +129,40 @@ class _PosReceiptSettingState extends State<PosReceiptSetting> {
     address: address.text,
     phone: phone.text,
     vatin: vatin.text,
+    draftTitle: draftTitle.text,
+    paidTitle: paidTitle.text,
+    titleFont: titleFont,
+    titleSizePt: titleSize,
     showLogo: showLogo,
     logoPng: logoPng,
     logoPosition: logoPosition,
+    logoWidthMm: logoWidthMm,
+    logoHeightMm: logoHeightMm,
+    summaryMarginPercent: summaryMargin,
+    summaryLabels: {
+      for (final entry in summaryLabels.entries) entry.key: entry.value.text,
+    },
+    showSecondaryTotal: showSecondaryTotal,
+    totalDividerTop: totalDividerTop,
+    totalDividerBottom: totalDividerBottom,
+    showExchangeRate: showExchangeRate,
+    rateInSecondaryCurrency: rateInSecondaryCurrency,
+    showBillNote: showBillNote,
+    receiptNumberCode: receiptNumberCode,
+    bankQrPng: bankQrPng,
+    bankQrWidthMm: bankQrWidthMm,
+    bankQrHeightMm: bankQrHeightMm,
     khmerSizePt: khmerSizePt,
     items: ReceiptItemSettings(
+      titles: {
+        for (final entry in columnTitles.entries)
+          if (entry.value.text.trim().isNotEmpty)
+            entry.key: entry.value.text.trim(),
+      },
       headerBackground: headerBackground,
       headerBorderTop: headerBorderTop,
       headerBorderBottom: headerBorderBottom,
+      itemDivider: itemDivider,
       headerFont: tableHeaderFont,
       itemFont: tableItemFont,
       headerSizePt: tableHeaderSize,
@@ -92,8 +179,6 @@ class _PosReceiptSettingState extends State<PosReceiptSetting> {
   @override
   void initState() {
     super.initState();
-    // Capture the intended profile before the first user action.
-    scope = service.scope;
     preview = renderPreview(settings, event);
   }
 
@@ -147,24 +232,31 @@ class _PosReceiptSettingState extends State<PosReceiptSetting> {
     debounce = Timer(const Duration(milliseconds: 220), updatePreview);
   }
 
-  Future<void> pickLogo() async {
+  Future<void> pickImage({bool bankQr = false}) async {
     if (working) return;
     setState(() {
       working = true;
       feedback = null;
     });
     try {
-      final selected = await service.pickReceiptLogo();
+      final selected = bankQr
+          ? await service.pickBankQr()
+          : await service.pickReceiptLogo();
       if (selected != null && mounted) {
-        logoPng = selected;
-        showLogo = true;
+        if (bankQr) {
+          bankQrPng = selected;
+        } else {
+          logoPng = selected;
+          showLogo = true;
+        }
         updatePreview();
       }
     } catch (_) {
       if (mounted) {
         setState(() {
           failed = true;
-          feedback = 'receipt_logo_invalid'.tr;
+          feedback =
+              (bankQr ? 'receipt_qr_invalid' : 'receipt_logo_invalid').tr;
         });
       }
     } finally {
@@ -188,7 +280,12 @@ class _PosReceiptSettingState extends State<PosReceiptSetting> {
           });
         }
       } else {
-        await service.saveReceipt(scope, settings);
+        widget.drafts[widget.index] = settings;
+        if (widget.drafts.length == 1) {
+          await service.saveReceipt(scope, settings);
+        } else {
+          await service.saveReceiptVariants(scope, widget.drafts.first, widget.drafts.skip(1).toList(), expectedVersion: widget.variantsVersion);
+        }
         if (mounted) Navigator.of(context).pop();
       }
     } catch (error) {
@@ -211,10 +308,18 @@ class _PosReceiptSettingState extends State<PosReceiptSetting> {
   void dispose() {
     debounce?.cancel();
     nameKm.dispose();
+    for (final controller in [
+      ...columnTitles.values,
+      ...summaryLabels.values,
+    ]) {
+      controller.dispose();
+    }
     nameEn.dispose();
     address.dispose();
     phone.dispose();
     vatin.dispose();
+    draftTitle.dispose();
+    paidTitle.dispose();
     footer.dispose();
     super.dispose();
   }
@@ -252,13 +357,14 @@ class _PosReceiptSettingState extends State<PosReceiptSetting> {
     ),
   );
 
-  Widget tableTypography({
+  Widget typography({
     required String fontLabel,
     required String sizeLabel,
     required ReceiptTableFont font,
     required int? size,
     required ValueChanged<ReceiptTableFont> onFont,
     required ValueChanged<int?> onSize,
+    int maxSize = ReceiptItemSettings.maxSizePt,
   }) => Row(
     children: [
       Expanded(
@@ -287,11 +393,7 @@ class _PosReceiptSettingState extends State<PosReceiptSetting> {
           decoration: InputDecoration(labelText: sizeLabel.tr),
           items: [
             DropdownMenuItem(value: 0, child: Text('receipt_table_auto'.tr)),
-            for (
-              var n = ReceiptItemSettings.minSizePt;
-              n <= ReceiptItemSettings.maxSizePt;
-              n++
-            )
+            for (var n = ReceiptItemSettings.minSizePt; n <= maxSize; n++)
               DropdownMenuItem(value: n, child: Text('$n pt')),
           ],
           onChanged: (value) {
@@ -319,6 +421,28 @@ class _PosReceiptSettingState extends State<PosReceiptSetting> {
         Text(
           'receipt_table_header'.tr,
           style: Theme.of(context).textTheme.titleSmall,
+        ),
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          title: Text('receipt_column_titles'.tr),
+          children: [
+            for (final column in ReceiptItemColumn.values)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: TextField(
+                  key: ValueKey('receipt_title_${column.name}'),
+                  controller: columnTitles[column],
+                  maxLength: ReceiptItemSettings.maxTitleLength,
+                  decoration: InputDecoration(
+                    labelText: 'receipt_col_${column.name}'.tr,
+                    hintText: column.defaultHeading(paper),
+                    floatingLabelBehavior: FloatingLabelBehavior.always,
+                    counterText: '',
+                  ),
+                  onChanged: textChanged,
+                ),
+              ),
+          ],
         ),
         Wrap(
           spacing: 8,
@@ -350,7 +474,7 @@ class _PosReceiptSettingState extends State<PosReceiptSetting> {
           ],
         ),
         const SizedBox(height: 12),
-        tableTypography(
+        typography(
           fontLabel: 'receipt_table_header_font',
           sizeLabel: 'receipt_table_header_size',
           font: tableHeaderFont,
@@ -359,13 +483,22 @@ class _PosReceiptSettingState extends State<PosReceiptSetting> {
           onSize: (value) => tableHeaderSize = value,
         ),
         const SizedBox(height: 12),
-        tableTypography(
+        typography(
           fontLabel: 'receipt_table_item_font',
           sizeLabel: 'receipt_table_item_size',
           font: tableItemFont,
           size: tableItemSize,
           onFont: (value) => tableItemFont = value,
           onSize: (value) => tableItemSize = value,
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text('receipt_item_divider'.tr),
+          value: itemDivider,
+          onChanged: (value) {
+            itemDivider = value;
+            updatePreview();
+          },
         ),
         const SizedBox(height: 16),
         Text('receipt_optional_columns'.tr),
@@ -427,6 +560,20 @@ class _PosReceiptSettingState extends State<PosReceiptSetting> {
             ],
           ),
         const SizedBox(height: 8),
+        DropdownButtonFormField<String>(
+          initialValue: productLanguage,
+          decoration: InputDecoration(labelText: 'receipt_product_language'.tr),
+          items: [
+            for (final lang in ['default', 'en', 'km'])
+              DropdownMenuItem(value: lang, child: Text('receipt_lang_$lang'.tr)),
+          ],
+          onChanged: (value) {
+            if (value == null) return;
+            productLanguage = value;
+            updatePreview();
+          },
+        ),
+        const SizedBox(height: 12),
         Text('receipt_detail_options'.tr),
         Wrap(
           spacing: 8,
@@ -450,28 +597,108 @@ class _PosReceiptSettingState extends State<PosReceiptSetting> {
     );
   }
 
+  Widget imageDimension(
+    String label,
+    int? value,
+    ValueChanged<int?> change, {
+    int? autoMm,
+  }) => Expanded(
+    child: DropdownButtonFormField<int>(
+      initialValue: value ?? 0,
+      isExpanded: true,
+      menuMaxHeight: 320,
+      decoration: InputDecoration(labelText: label.tr),
+      items: [
+        DropdownMenuItem(
+          value: 0,
+          child: Text(
+            '${'receipt_logo_auto'.tr} (${autoMm ?? PosReceiptSettings.autoLogoMm(paper)} mm)',
+          ),
+        ),
+        for (var mm = 1; mm <= PosReceiptSettings.maxLogoMm; mm++)
+          DropdownMenuItem(value: mm, child: Text('$mm mm')),
+      ],
+      onChanged: (mm) {
+        change(mm == 0 ? null : mm);
+        updatePreview();
+      },
+    ),
+  );
+
+  Widget summaryLabelField(ReceiptSummaryLabel field) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: TextField(
+      controller: summaryLabels[field],
+      maxLength: 60,
+      onChanged: textChanged,
+      decoration: InputDecoration(
+        labelText: field.settingLabel.tr,
+        hintText: field.defaultText,
+        counterText: '',
+        floatingLabelBehavior: FloatingLabelBehavior.always,
+      ),
+    ),
+  );
+
+  String displayName(PosReceiptSettings draft) =>
+      draft.templateName.isEmpty ? draft.design.label.tr : draft.templateName;
+
+  Future<void> nameTemplate({required bool clone}) async {
+    String name = clone ? '' : displayName(settings);
+    final chosen = await showDialog<String>(context: context, builder: (ctx) =>
+      StatefulBuilder(builder: (ctx, refresh) {
+        final valid = name.trim().isNotEmpty && !widget.drafts.indexed.any((entry) =>
+          (clone || entry.$1 != widget.index) &&
+          displayName(entry.$2).toLowerCase() == name.trim().toLowerCase());
+        return AlertDialog(
+          title: Text((clone ? 'receipt_clone' : 'receipt_rename').tr),
+          content: TextFormField(initialValue: clone ? '' : displayName(settings),
+            autofocus: true, maxLength: 80, decoration: InputDecoration(labelText: 'receipt_template_name'.tr),
+            onChanged: (v) => refresh(() => name = v)),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text('cancel'.tr)),
+            FilledButton(onPressed: valid ? () => Navigator.pop(ctx, name.trim()) : null,
+              child: Text('confirm'.tr)),
+          ],
+        );
+      }));
+    if (!mounted || chosen == null) return;
+    if (clone) {
+      widget.drafts[widget.index] = settings;
+      widget.drafts.add(PosReceiptSettings.fromConfig({'pos_receipt': {
+        ...settings.toJson(), 'template_name': chosen,
+      }}));
+      widget.select(widget.drafts.length - 1);
+    } else {
+      setState(() {
+        templateName = chosen;
+        widget.drafts[widget.index] = settings;
+      });
+    }
+  }
+
   Widget controls() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      for (final option in PosReceiptDesign.values)
-        Card(
-          margin: EdgeInsets.zero,
-          child: ListTile(
-            leading: const Icon(Icons.receipt_long_outlined),
-            title: Text(option.label.tr),
-            selected: option == design,
-            trailing: Icon(
-              option == design
-                  ? Icons.check_circle
-                  : Icons.radio_button_unchecked,
-            ),
-            onTap: () {
-              if (option == design) return;
-              design = option;
-              updatePreview();
-            },
-          ),
-        ),
+      Row(children: [
+        Expanded(child: DropdownButtonFormField<int>(
+          initialValue: widget.index, isExpanded: true,
+          decoration: InputDecoration(labelText: 'receipt_template_name'.tr),
+          items: [for (final (i, draft) in widget.drafts.indexed)
+            DropdownMenuItem(value: i, child: Text(displayName(draft)))],
+          onChanged: (i) {
+            if (i == null || i == widget.index) return;
+            widget.drafts[widget.index] = settings;
+            widget.select(i);
+          },
+        )),
+        if (service.canSaveReceipt) ...[
+          IconButton(tooltip: 'receipt_rename'.tr, icon: const Icon(Icons.edit_outlined),
+            onPressed: () => nameTemplate(clone: false)),
+          IconButton(tooltip: 'receipt_clone'.tr, icon: const Icon(Icons.copy),
+            onPressed: () => nameTemplate(clone: true)),
+        ],
+      ]),
       const SizedBox(height: 16),
       Text('receipt_paper'.tr),
       const SizedBox(height: 6),
@@ -540,16 +767,16 @@ class _PosReceiptSettingState extends State<PosReceiptSetting> {
               (logoPng == null ? 'receipt_upload_logo' : 'receipt_replace_logo')
                   .tr,
             ),
-            onPressed: service.canSaveReceipt ? pickLogo : null,
+            onPressed: working ? null : () => pickImage(),
           ),
           if (logoPng != null)
             TextButton(
-              onPressed: service.canSaveReceipt
-                  ? () {
+              onPressed: working
+                  ? null
+                  : () {
                       logoPng = null;
                       updatePreview();
-                    }
-                  : null,
+                    },
               child: Text('receipt_remove_upload'.tr),
             ),
         ],
@@ -569,6 +796,22 @@ class _PosReceiptSettingState extends State<PosReceiptSetting> {
             updatePreview();
           },
         ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            imageDimension(
+              'receipt_logo_width',
+              logoWidthMm,
+              (mm) => logoWidthMm = mm,
+            ),
+            const SizedBox(width: 8),
+            imageDimension(
+              'receipt_logo_height',
+              logoHeightMm,
+              (mm) => logoHeightMm = mm,
+            ),
+          ],
+        ),
       ],
       const SizedBox(height: 16),
       headerField(
@@ -580,14 +823,184 @@ class _PosReceiptSettingState extends State<PosReceiptSetting> {
       ),
       headerField('receipt_phone', phone, 80, keyboard: TextInputType.phone),
       headerField('receipt_vatin', vatin, 64),
+      ExpansionTile(
+        tilePadding: EdgeInsets.zero,
+        title: Text('receipt_titles'.tr),
+        childrenPadding: const EdgeInsets.only(bottom: 12),
+        children: [
+          headerField('receipt_draft_title', draftTitle, 100),
+          headerField('receipt_paid_title', paidTitle, 100),
+          typography(
+            fontLabel: 'receipt_title_font',
+            sizeLabel: 'receipt_title_size',
+            font: titleFont,
+            size: titleSize,
+            maxSize: 30,
+            onFont: (value) => titleFont = value,
+            onSize: (value) => titleSize = value,
+          ),
+        ],
+      ),
       ReceiptBillInfoEditor(
         value: billInfo,
         onChanged: (value) {
-          billInfo = value;
-          updatePreview();
+          setState(() => billInfo = value);
+          textChanged('');
         },
       ),
-      productListControls(),
+      ChipTheme(
+        data: ChipTheme.of(context).copyWith(
+          color: WidgetStateProperty.resolveWith((states) => states.contains(WidgetState.selected)
+              ? Theme.of(context).colorScheme.primary
+              : Theme.of(context).colorScheme.surface),
+          labelStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
+            color: WidgetStateColor.resolveWith((states) => states.contains(WidgetState.selected)
+                ? Theme.of(context).colorScheme.onPrimary
+                : Theme.of(context).colorScheme.onSurface),
+          ),
+          showCheckmark: true,
+          checkmarkColor: Theme.of(context).colorScheme.onPrimary,
+          side: BorderSide(color: Theme.of(context).colorScheme.outline),
+        ),
+        child: productListControls(),
+      ),
+      ExpansionTile(
+        tilePadding: EdgeInsets.zero,
+        title: Text('receipt_summary'.tr),
+        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('receipt_summary_margin'.tr),
+          Row(
+            children: [
+              Expanded(
+                child: Slider(
+                  min: 0,
+                  max: PosReceiptSettings.maxSummaryMargin.toDouble(),
+                  divisions: PosReceiptSettings.maxSummaryMargin,
+                  value: summaryMargin.toDouble(),
+                  label: '$summaryMargin%',
+                  onChanged: (v) {
+                    setState(() => summaryMargin = v.round());
+                    textChanged('');
+                  },
+                ),
+              ),
+              Text('$summaryMargin%'),
+            ],
+          ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text('receipt_summary_labels'.tr),
+            children: [
+              for (final field in ReceiptSummaryLabel.values)
+                if (field != ReceiptSummaryLabel.secondaryTotal)
+                  summaryLabelField(field),
+            ],
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('receipt_show_secondary_total'.tr),
+            value: showSecondaryTotal,
+            onChanged: (value) {
+              showSecondaryTotal = value;
+              updatePreview();
+            },
+          ),
+          summaryLabelField(ReceiptSummaryLabel.secondaryTotal),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('receipt_total_divider_top'.tr),
+            value: totalDividerTop,
+            onChanged: (value) {
+              totalDividerTop = value;
+              updatePreview();
+            },
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('receipt_total_divider_bottom'.tr),
+            value: totalDividerBottom,
+            onChanged: (value) {
+              totalDividerBottom = value;
+              updatePreview();
+            },
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('receipt_show_exchange_rate'.tr),
+            value: showExchangeRate,
+            onChanged: (value) {
+              showExchangeRate = value;
+              updatePreview();
+            },
+          ),
+          if (showExchangeRate)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text('receipt_rate_in_secondary'.tr),
+              value: rateInSecondaryCurrency,
+              onChanged: (value) {
+                rateInSecondaryCurrency = value;
+                updatePreview();
+              },
+            ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('receipt_show_bill_note'.tr),
+            value: showBillNote,
+            onChanged: (v) {
+              showBillNote = v;
+              updatePreview();
+            },
+          ),
+          Wrap(
+            spacing: 8,
+            children: [
+              OutlinedButton.icon(
+                icon: const Icon(Icons.qr_code),
+                label: Text(
+                  (bankQrPng == null
+                          ? 'receipt_upload_qr'
+                          : 'receipt_replace_qr')
+                      .tr,
+                ),
+                onPressed: working ? null : () => pickImage(bankQr: true),
+              ),
+              if (bankQrPng != null)
+                TextButton(
+                  onPressed: working
+                      ? null
+                      : () {
+                          bankQrPng = null;
+                          updatePreview();
+                        },
+                  child: Text('receipt_remove_qr'.tr),
+                ),
+            ],
+          ),
+          if (bankQrPng != null) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                imageDimension(
+                  'receipt_qr_width',
+                  bankQrWidthMm,
+                  (v) => bankQrWidthMm = v,
+                  autoMm: PosReceiptSettings.defaultQrMm,
+                ),
+                const SizedBox(width: 8),
+                imageDimension(
+                  'receipt_qr_height',
+                  bankQrHeightMm,
+                  (v) => bankQrHeightMm = v,
+                  autoMm: PosReceiptSettings.defaultQrMm,
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 12),
+        ],
+      ),
       const SizedBox(height: 16),
       TextField(
         controller: footer,
@@ -596,7 +1009,26 @@ class _PosReceiptSettingState extends State<PosReceiptSetting> {
         onChanged: textChanged,
         decoration: InputDecoration(labelText: 'receipt_footer'.tr),
       ),
-      const SizedBox(height: 4),
+      const SizedBox(height: 8),
+      DropdownButtonFormField<ReceiptNumberCode>(
+        initialValue: receiptNumberCode,
+        isExpanded: true,
+        decoration: InputDecoration(labelText: 'paid_receipt_number_code'.tr),
+        items: [
+          for (final code in ReceiptNumberCode.values)
+            DropdownMenuItem(
+              value: code,
+              child: Text('receipt_number_code_${code.name}'.tr),
+            ),
+        ],
+        onChanged: (value) {
+          if (value == null) return;
+          receiptNumberCode = value;
+          event = ReceiptPrintEvent.closeSale;
+          updatePreview();
+        },
+      ),
+      const SizedBox(height: 12),
       Row(
         children: [
           Expanded(

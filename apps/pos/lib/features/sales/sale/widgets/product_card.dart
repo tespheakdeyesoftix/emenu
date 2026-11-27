@@ -15,6 +15,7 @@ class ProductCard extends StatelessWidget {
     this.code,
     this.imageUrl,
     this.layout = ProductCardLayout.imageTop,
+    this.settings = const SaleScreenSettings(),
     this.isFavorite = false,
     this.onFavoriteTap,
   });
@@ -26,10 +27,13 @@ class ProductCard extends StatelessWidget {
   static double gridExtent(
     BuildContext context, [
     ProductCardLayout layout = ProductCardLayout.imageTop,
+    SaleScreenSettings settings = const SaleScreenSettings(),
   ]) {
     final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
     final scale = textScale.clamp(1.0, double.infinity);
-    return switch (layout) {
+    final extra = ((settings.productNameSize - 14).clamp(0, 10) * 2 +
+        (settings.productPriceSize - 16).clamp(0, 8)) * 1.45 * scale;
+    return extra + switch (layout) {
       ProductCardLayout.imageTop => _photoHeight + 20 + 76 * scale,
       ProductCardLayout.imageLeft => 20 + 92 * scale,
     };
@@ -42,6 +46,7 @@ class ProductCard extends StatelessWidget {
   final String? imageUrl;
   final VoidCallback onTap;
   final ProductCardLayout layout;
+  final SaleScreenSettings settings;
   final bool isFavorite;
   final VoidCallback? onFavoriteTap;
 
@@ -135,19 +140,23 @@ class ProductCard extends StatelessWidget {
           ),
         Text(
           name,
-          style: type.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+          style: type.titleSmall?.copyWith(fontWeight: FontWeight.w600, fontSize: settings.productNameSize.toDouble()),
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
         const Spacer(),
-        Text(
-          price,
-          style: type.titleMedium?.copyWith(
-            color: colors.primary,
-            fontWeight: FontWeight.w700,
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            price,
+            style: type.titleMedium?.copyWith(
+              color: settings.productPriceColor == null ? colors.primary :
+                  Color(0xff000000 | int.parse(settings.productPriceColor!.substring(1), radix: 16)),
+              fontSize: settings.productPriceSize.toDouble(),
+              fontWeight: FontWeight.w700,
+            ),
+            maxLines: 1,
           ),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
         ),
       ],
     );

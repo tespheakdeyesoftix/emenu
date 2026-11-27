@@ -7,6 +7,7 @@ import '../shared/forms/app_text_field.dart';
 import '../shared/forms/number_pad.dart';
 
 import 'shared_widgets.dart';
+import 'staff_username_view.dart';
 
 class OperatorProfileView extends StatelessWidget {
   const OperatorProfileView(this.controller, {super.key});
@@ -73,6 +74,24 @@ class OperatorProfileView extends StatelessWidget {
                     ? null
                     : () => showPinEditor(context, controller),
               ),
+              if (controller.canEditPosUsername)
+                ListTile(
+                  contentPadding: const EdgeInsets.all(16),
+                  tileColor: colors.surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20),
+                    side: BorderSide(color: colors.outlineVariant),
+                  ),
+                  leading: const Icon(Icons.badge_outlined),
+                  title: Text((controller.canManageStaffUsernames
+                      ? 'staff_usernames' : 'my_pos_username').tr),
+                  trailing: const Icon(Icons.chevron_right),
+                  enabled: !controller.busy.value,
+                  onTap: () => showDialog<void>(
+                    context: context,
+                    builder: (_) => StaffUsernameView(controller),
+                  ),
+                ),
               Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: OutlinedButton.icon(

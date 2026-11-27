@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
+import 'package:emenu_pos/features/printing/receipt_data.dart';
 
 import 'package:emenu_pos/core/pos_api.dart';
 import 'package:emenu_pos/features/printing/printer_mapping_store.dart';
@@ -66,6 +68,19 @@ class TestPrinter implements ReceiptPrinter {
   }
 }
 
+class RecordingReceiptService extends ReceiptPrintService {
+  RecordingReceiptService() : super(printer: TestPrinter());
+  final jobs = <(String, int)>[];
+
+  @override
+  Future<bool> print({required ReceiptData data, required ReceiptTemplate template,
+    required ReceiptPrintEvent event, required ReceiptPrinterSettings settings,
+    ui.Image? logo, String? outputPath, bool automatic = true}) async {
+    jobs.add((settings.name, template.copies(event)));
+    return true;
+  }
+}
+
 class FakeDiscovery extends PrinterDiscovery {
   @override
   Future<List<DiscoveredPrinter>> installed() async => [
@@ -107,12 +122,19 @@ class TestSettings extends SettingService {
 class TestReceiptSettings extends TestSettings {
   TestReceiptSettings(super.register);
   PosReceiptSettings? saved;
+  List<PosReceiptSettings> clones = [];
+  @override
+  Future<void> saveReceiptVariants(String scope, PosReceiptSettings primary, List<PosReceiptSettings> variants, {int? expectedVersion}) async {
+    saved = primary;
+    clones = variants;
+  }
   ReceiptPrintEvent? sampleEvent;
+  String? sampleLogo;
   static const logo = 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAAFUlEQVR4nGNkYGD4z4AHMOGTpI4CAIIUAQeqcFo1AAAAAElFTkSuQmCC';
   @override
   Future<String?> pickReceiptLogo() async => logo;
   @override
-  bool get canSaveReceipt => true;
+  Future<String?> pickBankQr() async => logo;
   @override
   Future<void> saveReceipt(String expectedScope, PosReceiptSettings settings) async {
     expect(expectedScope, 'bakery');
@@ -121,6 +143,7 @@ class TestReceiptSettings extends TestSettings {
   @override
   Future<void> printSample(String expectedScope, PosReceiptSettings settings, ReceiptPrintEvent event) async {
     sampleEvent = event;
+    sampleLogo = settings.logoPng;
   }
 }
 
@@ -152,6 +175,8 @@ void main() {
     final db = RegisterDatabase(NativeDatabase.memory());
     addTearDown(db.close);
     final register = RegisterController(db);
+    register.operator.value = const RegisterOperator(id:'manager', email:'manager@example.test',
+      displayName:'Manager', role:'manager', failedPins:0, accessRevoked:false);
     register.snapshot.value = {'context': {
       'profile': {'id': 'bakery', 'name': 'Bakery', 'config': {}},
       'business': {'name': 'Bakery', 'currency': 'USD'},
@@ -178,6 +203,29 @@ void main() {
     await tester.pump();
     await tester.tap(left);
     await tester.pump();
+    for (final (label, value) in [('Max logo width', '2 mm'), ('Max logo height', '3 mm')]) {
+      final control = find.ancestor(of: find.text(label), matching: find.byType(InputDecorator));
+      await Scrollable.ensureVisible(tester.element(control), alignment: .5);
+      await tester.pump();
+      await tester.tap(control);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      final option = find.text(value).last;
+      await tester.ensureVisible(option);
+      await tester.tap(option);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+    }
+    final titles = find.text('Receipt titles');
+    await Scrollable.ensureVisible(tester.element(titles), alignment: .5);
+    await tester.tap(titles);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    for (final (label, value) in [('Requested bill title', 'Draft copy'), ('Paid receipt title', 'Customer receipt')]) {
+      final field = find.widgetWithText(TextField, label);
+      await tester.ensureVisible(field);
+      await tester.enterText(field, value);
+    }
     final section = find.text('Product list');
     await Scrollable.ensureVisible(tester.element(section), alignment: .5);
     await tester.pump();
@@ -191,7 +239,20 @@ void main() {
       await tester.tap(chip);
       await tester.pump();
       expect(tester.widget<FilterChip>(chip).selected, label == 'Background');
+      final element = tester.element(chip);
+      final colors = Theme.of(element).colorScheme;
+      final states = label == 'Background' ? {WidgetState.selected} : <WidgetState>{};
+      expect(ChipTheme.of(element).color!.resolve(states),
+          states.isEmpty ? colors.surface : colors.primary);
+      final chipLabel = tester.element(find.descendant(of: chip, matching: find.text(label)));
+      expect(DefaultTextStyle.of(chipLabel).style.color,
+          states.isEmpty ? colors.onSurface : colors.onPrimary);
     }
+    final itemDivider = find.text('Show line between items');
+    await Scrollable.ensureVisible(tester.element(itemDivider), alignment: .5);
+    await tester.pump();
+    await tester.tap(itemDivider);
+    await tester.pump();
     for (final (label, value) in [('Header font', 'Kh Muol'), ('Item font', 'Battambang'),
       ('Header size', '11 pt'), ('Item size', '9 pt')]) {
       final control = find.ancestor(of: find.text(label), matching: find.byType(InputDecorator));
@@ -211,6 +272,57 @@ void main() {
     await tester.pump();
     await tester.tapAt(tester.getTopLeft(slider) + Offset(tester.getSize(slider).width * .8, tester.getSize(slider).height / 2));
     await tester.pump(const Duration(milliseconds: 250));
+    final headings = find.text('Column titles');
+    await Scrollable.ensureVisible(tester.element(headings), alignment: .5);
+    await tester.pump();
+    await tester.tap(headings);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final heading = find.byKey(const ValueKey('receipt_title_description'));
+    await tester.ensureVisible(heading);
+    await tester.enterText(heading, 'Menu item');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final summary = find.text('Bill summary');
+    await Scrollable.ensureVisible(tester.element(summary), alignment: .5);
+    await tester.pump();
+    await tester.tap(summary);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final summaryLabels = find.text('Summary labels');
+    await tester.ensureVisible(summaryLabels);
+    await tester.tap(summaryLabels);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final totalLabel = find.widgetWithText(TextField, 'Total payable');
+    for (final (label, custom) in [('Item discount', 'Menu savings'), ('Bill discount', 'Order savings')]) {
+      final field = find.widgetWithText(TextField, label);
+      await tester.ensureVisible(field);
+      await tester.enterText(field, custom);
+    }
+    await tester.ensureVisible(totalLabel);
+    await tester.enterText(totalLabel, 'Grand total');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.ensureVisible(summaryLabels);
+    await tester.tap(summaryLabels);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final secondaryLabel = find.widgetWithText(TextField, 'Second-currency grand total label');
+    await tester.ensureVisible(secondaryLabel);
+    await tester.enterText(secondaryLabel, 'សរុបជារៀល');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump(const Duration(milliseconds: 350));
+    for (final action in ['Show grand total in second currency',
+      'Show exchange rate on the last summary row', 'Quote the rate in the second currency',
+      'Show bill note below summary', 'Upload bank QR code', 'Remove QR code', 'Upload bank QR code']) {
+      final button = find.text(action);
+      await Scrollable.ensureVisible(tester.element(button), alignment: .5);
+      await tester.pump();
+      await tester.tap(button);
+      await tester.pump();
+    }
     for (final (label, value) in [
       ('Business name in Khmer','ហាងនំប៉័ង'), ('Business name in English','Bread House'),
       ('Address','12 Main Street'), ('Phone number','012 345 678'), ('VAT identification number','K001-123'),
@@ -225,13 +337,54 @@ void main() {
     await tester.pump();
     expect(service.sampleEvent, ReceiptPrintEvent.closeSale);
     expect(service.saved, isNull);
+    final duplicate = find.byTooltip('Duplicate receipt template');
+    await Scrollable.ensureVisible(tester.element(duplicate));
+    await tester.pump();
+    await tester.tap(duplicate);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds:350));
+    await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'Receipt EN');
+    await tester.pump();
+    await tester.tap(find.text('Confirm'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds:350));
+    await Scrollable.ensureVisible(tester.element(section), alignment: .5);
+    await tester.tap(section);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds:350));
+    await Scrollable.ensureVisible(tester.element(find.text('Sale product name')), alignment: .5);
+    await tester.tap(find.text('Sale product name'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds:350));
+    await tester.tap(find.text('English').last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds:350));
     await tester.tap(find.text('Save'));
     await tester.pump();
+    expect(service.clones.single.templateName, 'Receipt EN');
+    expect(service.clones.single.productLanguage, 'en');
+    expect(service.clones.single.footer, service.saved!.footer);
+    expect(service.clones.single.logoPng, service.saved!.logoPng);
+    expect(service.saved!.productLanguage, 'default');
     expect(service.saved?.paperMm, 58);
     expect(service.saved?.logoPng, TestReceiptSettings.logo);
     expect(service.saved?.nameKm, 'ហាងនំប៉័ង');
     expect(service.saved?.nameEn, 'Bread House');
     expect(service.saved?.logoPosition, 'left');
+    expect(service.saved?.showBillNote, isTrue);
+    expect(service.saved?.showSecondaryTotal, isTrue);
+    expect(service.saved?.summaryLabel(ReceiptSummaryLabel.total), 'Grand total');
+    expect(service.saved?.summaryLabel(ReceiptSummaryLabel.discount), 'Menu savings');
+    expect(service.saved?.summaryLabel(ReceiptSummaryLabel.billDiscount), 'Order savings');
+    expect(service.saved?.summaryLabel(ReceiptSummaryLabel.secondaryTotal), 'សរុបជារៀល');
+    expect(service.saved?.showExchangeRate, isTrue);
+    expect(service.saved?.rateInSecondaryCurrency, isFalse);
+    expect(service.saved?.bankQrPng, TestReceiptSettings.logo);
+    expect(service.saved?.items.titles[ReceiptItemColumn.description], 'Menu item');
+    expect(service.saved?.draftTitle, 'Draft copy');
+    expect(service.saved?.paidTitle, 'Customer receipt');
+    expect(service.saved?.logoWidthMm, 2);
+    expect(service.saved?.logoHeightMm, 3);
     expect(service.saved?.address, '12 Main Street');
     expect(service.saved?.phone, '012 345 678');
     expect(service.saved?.vatin, 'K001-123');
@@ -240,6 +393,7 @@ void main() {
     expect(service.saved?.items.headerBackground, isTrue);
     expect(service.saved?.items.headerBorderTop, isFalse);
     expect(service.saved?.items.headerBorderBottom, isFalse);
+    expect(service.saved?.items.itemDivider, isTrue);
     expect(service.saved?.items.headerFont, ReceiptTableFont.khMuol);
     expect(service.saved?.items.itemFont, ReceiptTableFont.battambang);
     expect(service.saved?.items.headerSizePt, 11);
@@ -247,6 +401,44 @@ void main() {
     expect(service.saved!.items.width(ReceiptItemColumn.description), greaterThan(35));
     expect(tester.takeException(), isNull);
   });
+  testWidgets('cashier can choose, sample, and remove a draft logo', (tester) async {
+    await tester.runAsync(ReceiptFonts.load);
+    await tester.binding.setSurfaceSize(const Size(1100, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final db = RegisterDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final register = RegisterController(db);
+    register.operator.value = const RegisterOperator(id:'cashier', email:'cashier@example.test',
+      displayName:'Cashier', role:'editor', failedPins:0, accessRevoked:false);
+    register.snapshot.value = {'context': {
+      'profile': {'id':'bakery','name':'Bakery','config':{}},
+      'business': {'name':'Bakery','currency':'USD'},
+    }};
+    final service = TestReceiptSettings(register);
+    Get.put(SettingController(service));
+    await tester.pumpWidget(GetMaterialApp(locale:const Locale('en'), translations:PosTranslations(),
+      home:const Scaffold(body:SettingScreen())));
+    await tester.tap(find.text('POS receipt settings'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds:350));
+    Future<void> tapLogoAction(String label) async {
+      final button = find.text(label);
+      await Scrollable.ensureVisible(tester.element(button), alignment:.5);
+      await tester.pump();
+      await tester.tap(button);
+      await tester.pump();
+    }
+    await tapLogoAction('Upload logo');
+    await tapLogoAction('Replace logo');
+    await tester.tap(find.text('Print sample'));
+    await tester.pump();
+    expect(service.sampleLogo, TestReceiptSettings.logo);
+    await tapLogoAction('Remove uploaded logo');
+    expect(find.text('Upload logo'), findsOneWidget);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton,'Save')).onPressed, isNull);
+    expect(service.saved, isNull);
+  });
+
   Future<PrinterMappingStore> store() async {
     final temp = await Directory.systemTemp.createTemp('pos-printer-test-');
     addTearDown(() => temp.delete(recursive: true));
@@ -341,6 +533,35 @@ void main() {
       },
     );
   }
+
+  testWidgets('request bill can cancel printing or send the selected template to both printers', (tester) async {
+    final printer = RecordingReceiptService();
+    final printing = ReceiptPrinting(service: printer, mappings: MemoryMappings());
+    final config = {
+      '_printer_scope': 'bakery', '_printer_directory': directory,
+      'pos_receipt': {...const PosReceiptSettings(templateName: 'Receipt KH').toJson(),
+        'variants': [const PosReceiptSettings(templateName: 'Receipt EN', requestCopies: 2).toJson()]},
+    };
+    await tester.pumpWidget(GetMaterialApp(locale: const Locale('en'), translations: PosTranslations(),
+      home: const Scaffold(body: SizedBox())));
+    await tester.pumpAndSettle();
+    Future<void> send() => printing.printBatch([receiptData()], config, ReceiptPrintEvent.requestBill);
+    final cancelled = send();
+    await tester.pump();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await cancelled;
+    expect(printer.jobs, isEmpty);
+    final sent = send();
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(Card, 'Receipt KH'), findsOneWidget);
+    await tester.tap(find.widgetWithText(Card, 'Receipt EN'));
+    await tester.pumpAndSettle();
+    await sent;
+    expect(printer.jobs, [(cashier.name, 2), (office.name, 2)]);
+  });
 
   test('unassigned receipts fail clearly and never fall back to a different profile', () async {
     final mappings = await store();

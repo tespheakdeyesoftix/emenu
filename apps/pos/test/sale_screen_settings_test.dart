@@ -445,6 +445,26 @@ void main() {
     },
   );
 
+  testWidgets('changing product language updates the catalog and existing cart line', (tester) async {
+    final snapshot = catalogSnapshot();
+    final bread = snapshot['catalog']['products'][0] as Json;
+    bread['name_en'] = 'Bread roll';
+    bread['name_km'] = 'នំប៉័ង';
+    register.snapshot.value = snapshot;
+    service.add(CartLine(bread));
+    await mount(tester);
+    for (final (language, name) in [
+      (SaleProductLanguage.km, 'នំប៉័ង'),
+      (SaleProductLanguage.en, 'Bread roll'),
+    ]) {
+      service.screenSettings.value = SaleScreenSettings(productLanguage: language);
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: find.byKey(const ValueKey('catalog-product-bread')),
+        matching: find.textContaining(name)), findsOneWidget);
+      expect(find.text('B1 · $name'), findsWidgets);
+    }
+  });
+
   test('products assigned to several menus render once', () {
     final snapshot = catalogSnapshot();
     final catalog = snapshot['catalog'] as Json;
@@ -468,6 +488,8 @@ void main() {
             layout: SaleScreenLayout.menuLeft,
             orderProductListWidth: 500,
             catalogWidth: 280,
+            productLanguage: SaleProductLanguage.en,
+            productNameSize: 20, productPriceSize: 22, productPriceColor: '#B3261E',
           ),
         ),
         isTrue,
@@ -477,6 +499,10 @@ void main() {
       expect(restored.screenSettings.value.layout, SaleScreenLayout.menuLeft);
       expect(restored.screenSettings.value.orderProductListWidth, 500);
       expect(restored.screenSettings.value.catalogWidth, 280);
+      expect(restored.screenSettings.value.languageCode('km'), 'en');
+      expect(restored.screenSettings.value.productNameSize, 20);
+      expect(restored.screenSettings.value.productPriceSize, 22);
+      expect(restored.screenSettings.value.productPriceColor, '#B3261E');
       expect(service.cart.single, same(original));
       expect(
         await service.saveScreenSettings(
@@ -511,6 +537,10 @@ void main() {
       final file = File('${folder.path}/register.sqlite');
       final old = RegisterDatabase(NativeDatabase(file));
       await old.saveUiPreferences('menu_left', 480);
+      for (final column in ['product_name_size', 'product_price_size', 'product_price_color']) {
+        await old.customStatement('ALTER TABLE register_ui_preferences DROP COLUMN $column');
+      }
+      await old.customStatement('ALTER TABLE register_ui_preferences DROP COLUMN product_language');
       await old.customStatement(
         'ALTER TABLE register_ui_preferences DROP COLUMN catalog_width',
       );
@@ -522,6 +552,8 @@ void main() {
         'sell_screen_layout': 'menu_left',
         'order_product_list_width': 480,
         'catalog_width': 200,
+        'product_language': 'auto',
+        'product_name_size': 14, 'product_price_size': 16, 'product_price_color': null,
       });
       await upgraded.saveUiPreferences('menu_left', 480, catalogWidth: 300);
       expect((await upgraded.readUiPreferences())!['catalog_width'], 300);
