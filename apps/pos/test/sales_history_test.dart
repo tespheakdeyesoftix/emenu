@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:drift/native.dart';
 import 'package:emenu_pos/core/pos_api.dart';
 import 'package:emenu_pos/core/register_database.dart';
 import 'package:emenu_pos/core/register_history_scope.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
 import 'package:emenu_pos/features/sales/sale/sale_history_entry.dart';
-import 'package:emenu_pos/features/sales/sale/sales_history_view.dart';
+import 'package:emenu_pos/features/sale_list/sale_list_screen.dart';
+import 'package:emenu_pos/features/sale_list/sale_list_binding.dart';
+import 'package:emenu_pos/features/sale_list/sale_list_controller.dart';
 import 'package:emenu_pos/features/sales/sale_binding.dart';
 import 'package:emenu_pos/ui/translations.dart';
 import 'package:flutter/material.dart';
@@ -51,6 +55,9 @@ class HistoryRegister extends RegisterController {
   HistoryRegister(super.database);
 
   bool serverUnavailable = false;
+  Completer<Json>? pendingServer;
+  Completer<Json>? pendingDetail;
+  int reads = 0;
 
   @override
   Future<Json> readSalesHistory(
@@ -58,6 +65,11 @@ class HistoryRegister extends RegisterController {
     int? serverPage,
     String? saleId,
   }) async {
+    reads++;
+    if (saleId != null && pendingDetail != null) return pendingDetail!.future;
+    if (serverPage != null && pendingServer != null) {
+      return pendingServer!.future;
+    }
     final rows = [
       hostedSale('possale_aaaaaaaa'),
       {...hostedSale('possale_bbbbbbbb'), 'status': 'open'},
@@ -230,13 +242,14 @@ void main() {
         },
       };
       SaleBinding(register).dependencies();
+      SaleListBinding(register).dependencies();
       await tester.pumpWidget(
         GetMaterialApp(
           translations: PosTranslations(),
           locale: const Locale('en'),
           supportedLocales: const [Locale('en'), Locale('km')],
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
-          home: const Scaffold(body: SalesHistoryView()),
+          home: const Scaffold(body: SaleListScreen()),
         ),
       );
       await tester.pumpAndSettle();
@@ -254,7 +267,9 @@ void main() {
 
       await tester.tap(find.text('#AAAAAAAA'));
       await tester.pumpAndSettle();
-      expect(find.text('1 × Coffee'), findsOneWidget);
+      expect(find.text('Coffee'), findsOneWidget);
+      expect(find.text('Description'), findsOneWidget);
+      expect(find.text('Summary'), findsOneWidget);
       expect(find.text('Reverse sale'), findsNothing);
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
@@ -293,8 +308,49 @@ void main() {
         isNot(tester.getTopLeft(find.text('#BBBBBBBB')).dy),
       );
       expect(tester.takeException(), isNull);
+      await tester.tap(find.text('#AAAAAAAA'));
+      await tester.pumpAndSettle();
+      expect(find.text('Coffee'), findsOneWidget);
+      expect(find.text('close'.tr).hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('close'.tr));
+      await tester.pumpAndSettle();
+
+      // Responses from the previous operator must not populate the next scope.
+      final controller = Get.find<SaleListController>();
+      final service = controller.service;
+      final generation = service.generation;
+      final previousOperator = register.operator.value;
+      final entry = service.rows.first;
+      register.pendingServer = Completer<Json>();
+      register.pendingDetail = Completer<Json>();
+      service.refresh();
+      final detail = service.loadDetail(entry, generation);
+      final staleDetail = expectLater(detail, throwsStateError);
+      controller.tab.value = SaleHistoryStatus.closed;
+      register.operator.value = null;
+      register.pendingServer!.complete({
+        'history_scope': secondScope.toJson(),
+        'sales': [hostedSale('stale')],
+      });
+      register.pendingDetail!.complete(hostedSale(entry.id));
+      await staleDetail;
+      await tester.pumpAndSettle();
+      expect(service.rows, isEmpty);
+      expect(service.isCurrent(generation), isFalse);
+      expect(controller.tab.value, SaleHistoryStatus.all);
+
+      register.pendingServer = null;
+      register.pendingDetail = null;
+      register.serverUnavailable = false;
+      register.operator.value = previousOperator;
+      await tester.pumpAndSettle();
+      expect(service.rows, hasLength(2));
       await tester.pumpWidget(const SizedBox());
       await tester.pumpAndSettle();
+      final reads = register.reads;
+      await tester.pump(const Duration(seconds: 35));
+      expect(register.reads, reads, reason: 'Leaving the list stops polling');
     },
   );
 }

@@ -1,5 +1,3 @@
-import type { PosReceiptSettings } from "./posReceipts";
-
 export type PosProfileQuota = { active: number; limit: number | null };
 
 export type PosCurrency = "USD" | "KHR";
@@ -10,11 +8,15 @@ export const paymentKindByGroup = {
   "Credit Card": "card",
   Bank: "other",
   "QR Payment": "qr",
+  "On Account": "other",
+  FOC: "other",
   Other: "other",
 } as const satisfies Record<string, PaymentKind>;
 
 export type PaymentTypeGroup = keyof typeof paymentKindByGroup;
 export const paymentTypeGroups = Object.keys(paymentKindByGroup) as PaymentTypeGroup[];
+export const defaultPaymentRequiresCustomer = (group?: PaymentTypeGroup | null) =>
+  group === "On Account" || group === "FOC";
 export const defaultPaymentGroup: Record<PaymentKind, PaymentTypeGroup> = {
   cash: "Cash",
   card: "Credit Card",
@@ -54,10 +56,51 @@ export type PosTableStatus = keyof typeof posTableStatusColors;
 export type PosTableStatusColors = Record<PosTableStatus, string>;
 export const posTableStatuses = Object.keys(posTableStatusColors) as PosTableStatus[];
 
-export type ProfileConfig = PosReceiptSettings & {
-  assets?: { print_logo_url?: string | null };
+export const receiptBillFields = ["number","date","table","cashier","customer","guests","note","currency","subtotal","discount","tax","tip","total"] as const;
+export type ReceiptBillCell = {
+  field: typeof receiptBillFields[number];
+  label: string;
+  label_align: "left" | "center" | "right";
+  value_align: "left" | "center" | "right";
+  stacked: boolean;
+  format: "standard" | "dateTime" | "date" | "isoDate" | "time24" | "time12" | "amountOnly" | "currencyCode" | "grouped";
+};
+
+export type ProfileConfig = {
+  pos_receipt?: {
+    template_id: "pos_receipt";
+    paper_mm: 58 | 80;
+    header_font: "noto_khmer" | "kh_muol";
+    heading: string;
+    business_name_km?: string;
+    business_name_en?: string;
+    khmer_size_pt?: number | null;
+    show_logo?: boolean;
+    logo_png?: string | null;
+    logo_position?: "top" | "left";
+    address?: string;
+    phone?: string;
+    vatin?: string;
+    bill_info?: {cells: (ReceiptBillCell | null)[][]};
+    items?: {
+      widths?: Partial<Record<"number" | "description" | "quantity" | "price" | "discount" | "amount", number>>;
+      header_background?: boolean;
+      header_border_top?: boolean;
+      header_border_bottom?: boolean;
+      header_font?: "noto_khmer" | "battambang" | "kh_muol";
+      item_font?: "noto_khmer" | "battambang" | "kh_muol";
+      header_size_pt?: number | null;
+      item_size_pt?: number | null;
+      hidden_columns?: ("number" | "discount")[];
+      hidden_details?: ("code" | "modifiers" | "note" | "free")[];
+    };
+    footer: string;
+    request_bill_copies: number;
+    close_sale_copies: number;
+  };
   working_day_enabled: boolean;
   cashier_shift_enabled: boolean;
+  show_cash_float_closing_amount?: boolean;
   table_mode: "disabled" | "optional" | "required";
   table_group_ids?: string[] | null;
   prompt_guest_cover?: boolean;
@@ -70,15 +113,17 @@ export type ProfileConfig = PosReceiptSettings & {
     id: string;
     currency: PosCurrency;
     allow_cash_float?: boolean;
+    require_customer?: boolean;
   }[];
   default_payment_type_id: string;
   default_customer_id: string;
-  receipt_template: { title: string; footer: string; show_tax: boolean };
-  print_copies: number;
   tax_mode: PosTaxMode;
   tax_rate_bps: number;
   tax_rules: PosTaxRule[];
   default_tax_rule_id: string | null;
 };
 
-export type ProfileConfigView = ProfileConfig & { default_tax_rule: PosTaxRule | null };
+export type ProfileConfigView = ProfileConfig & {
+  show_cash_float_closing_amount: boolean;
+  default_tax_rule: PosTaxRule | null;
+};

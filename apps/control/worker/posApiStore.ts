@@ -12,6 +12,7 @@ import {
   newId,
   object,
   pageOf,
+  paymentTypes,
   PosError,
   recordId,
   requireManager,
@@ -253,6 +254,7 @@ async function savedTenderTypes(
   value: unknown,
 ): Promise<PaymentType[]> {
   const ids = new Set<string>();
+  const requirements = new Map((await paymentTypes(context)).map(type => [type.id, type.require_customer]));
   const types = list(value, "payment_types", 20).flatMap((raw) => {
     const row = object(raw);
     const id = recordId(row.id, "payment type ID");
@@ -278,6 +280,8 @@ async function savedTenderTypes(
       ...(row.allow_cash_float === undefined
         ? {}
         : { allow_cash_float: boolean(row.allow_cash_float, "allow_cash_float") }),
+      require_customer: (row.require_customer === undefined ? false : boolean(row.require_customer, "require_customer")) ||
+        requirements.get(id) === true,
     };
     return currencies.map((currency) => ({ ...type, currency }));
   });

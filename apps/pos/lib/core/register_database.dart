@@ -281,7 +281,43 @@ class RegisterDatabase extends _$RegisterDatabase {
       RegisterDatabase(NativeDatabase.createInBackground(file));
 
   @override
-  int get schemaVersion => 25;
+  int get schemaVersion => 26;
+
+  Future<void> _createOpenProductPresets() => customStatement('''
+    CREATE TABLE IF NOT EXISTS open_product_presets (
+      business_id TEXT NOT NULL, product_id TEXT NOT NULL,
+      currency TEXT NOT NULL, name_key TEXT NOT NULL,
+      name TEXT NOT NULL, price_minor INTEGER NOT NULL,
+      PRIMARY KEY (business_id, product_id, currency, name_key)
+    )
+  ''');
+
+  static String openProductNameKey(String name) =>
+      name.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+
+  Future<List<Json>> openProductPresets(String businessId, String productId, String currency) async => [
+    for (final row in await customSelect(
+      'SELECT name_key,name,price_minor FROM open_product_presets WHERE business_id=? AND product_id=? AND currency=? ORDER BY name_key',
+      variables: [Variable(businessId), Variable(productId), Variable(currency)],
+    ).get()) row.data,
+  ];
+
+  Future<void> saveOpenProductPreset(String businessId, String productId, String currency, String name, int price) async {
+    final cleaned = name.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (cleaned.isEmpty || cleaned.length > 250 || price < 0 || price > maxPosAmount) {
+      throw const FormatException('INVALID_OPEN_PRODUCT');
+    }
+    await customStatement('''
+      INSERT INTO open_product_presets(business_id,product_id,currency,name_key,name,price_minor)
+      VALUES(?,?,?,?,?,?) ON CONFLICT(business_id,product_id,currency,name_key)
+      DO UPDATE SET name=excluded.name,price_minor=excluded.price_minor
+    ''', [businessId, productId, currency, openProductNameKey(cleaned), cleaned, price]);
+  }
+
+  Future<void> deleteOpenProductPreset(String businessId, String productId, String currency, String nameKey) => customStatement(
+    'DELETE FROM open_product_presets WHERE business_id=? AND product_id=? AND currency=? AND name_key=?',
+    [businessId, productId, currency, nameKey],
+  );
 
   Future<void> _createOrderSyncReconciliations() => customStatement('''
     CREATE TABLE IF NOT EXISTS order_sync_reconciliations (
@@ -459,8 +495,10 @@ class RegisterDatabase extends _$RegisterDatabase {
       await _createProductFavorites();
       await _createDocumentRanges();
       await _createOrderSyncReconciliations();
+      await _createOpenProductPresets();
     },
     onUpgrade: (migrator, from, to) async {
+      if (from < 26) await _createOpenProductPresets();
       if (from < 25) await _createOrderSyncReconciliations();
       if (from < 24) await _createDocumentRanges();
       if (from < 23) await _createProductFavorites();
@@ -622,6 +660,14 @@ class RegisterDatabase extends _$RegisterDatabase {
     'permissions_json TEXT NOT NULL, PRIMARY KEY(profile_id,user_id))',
   );
 
+  Future<void> cacheReceiptSettings(String profileId, Json settings) async {
+    await customUpdate(
+      "UPDATE profile_snapshots SET payload=json_set(payload, '\$.context.profile.config.pos_receipt', json(?)) WHERE profile_id=?",
+      variables: [Variable.withString(jsonEncode(settings)), Variable.withString(profileId)],
+      updates: {profileSnapshots},
+    );
+  }
+
   Future<Json> saveSnapshot(String profileId, Json snapshot) async {
     await saveOperatorPermissions(profileId, jsonObject(jsonObject(snapshot["context"])["operator"] ?? const {}));
     await into(profileSnapshots).insertOnConflictUpdate(
@@ -724,7 +770,8 @@ class RegisterDatabase extends _$RegisterDatabase {
       (activity['profiles'] as Map)[profileId] ?? {},
     );
     // An API refresh can see a changed profile before the offline shift syncs.
-    // Keep shift and payment settings stable while using the latest tax rules.
+    // Keep the operating shift stable, but use current checkout payment options.
+    // Opening floats and historical tender details stay in the activity journal.
     final held = operating['profile'] == null
         ? await (select(heldBills)
                 ..where((row) => row.profileId.equals(profileId))
@@ -777,15 +824,17 @@ class RegisterDatabase extends _$RegisterDatabase {
               'selected_ids',
               'default_menu_id',
               'table_status_colors',
+              'payment_types',
+              'default_payment_type_id',
             ])
               if (latestConfig.containsKey(key)) key: latestConfig[key],
             if (shift != null) 'cashier_shift_enabled': true,
           },
         },
         'payment_types':
+            context['payment_types'] ??
             operating['payment_types'] ??
-            heldQuote?['payment_types'] ??
-            context['payment_types'],
+            heldQuote?['payment_types'],
         'working_day': day,
         'cashier_shift': shift,
         'store_operations': store.epoch.isNotEmpty,

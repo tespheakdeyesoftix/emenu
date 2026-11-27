@@ -18,6 +18,7 @@ class PinInputField extends StatelessWidget {
     required this.onSubmit,
     required this.submitLabel,
     this.label = 'pin',
+    this.showSubmitButton = true,
   });
 
   final TextEditingController pin;
@@ -26,6 +27,7 @@ class PinInputField extends StatelessWidget {
   final ValueChanged<String> onDigit;
   final VoidCallback onBackspace, onSubmit;
   final String label, submitLabel;
+  final bool showSubmitButton;
 
   @override
   Widget build(
@@ -61,7 +63,7 @@ class PinInputField extends StatelessWidget {
             backspace: enabled && value.text.isNotEmpty ? onBackspace : null,
             clear: enabled && value.text.isNotEmpty ? pin.clear : null,
           ),
-          RegisterButton(submitLabel, onPressed: submit),
+          if (showSubmitButton) RegisterButton(submitLabel, onPressed: submit),
         ],
       );
     },

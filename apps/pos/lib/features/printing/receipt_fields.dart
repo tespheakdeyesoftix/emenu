@@ -3,6 +3,7 @@ import 'package:timezone/timezone.dart' as tz;
 import '../../core/currency_format.dart';
 import '../../core/pos_api.dart';
 import 'receipt_data.dart';
+import 'receipt_bill_info.dart';
 
 class ReceiptFields {
   ReceiptFields(this.data, this.layout);
@@ -11,10 +12,13 @@ class ReceiptFields {
   static const aliases = {
     'sale.subtotal': 'sale.subtotal_minor',
     'sale.tax': 'sale.tax_minor',
+    'sale.tip': 'sale.tip_minor',
+    'sale.payable': 'sale.payable_minor',
     'sale.discount': 'sale.discount_minor',
     'sale.total': 'sale.total_minor',
     'payment.amount': 'payment.amount_minor',
     'price': 'product.unit_price_minor',
+    'discount': 'product.discount_minor',
     'amount': 'product.total_minor',
   };
 
@@ -128,7 +132,7 @@ class ReceiptFields {
       if (layout['currency_format'] case final String mask) {
         return money(value.round(), from, mask);
       }
-      if (field == 'price' || field == 'amount') {
+      if (field == 'price' || field == 'amount' || field == 'discount') {
         // HTML table aliases are major-unit numbers, without currency symbols.
         return money(value.round(), from, from == 'USD' ? '#,##0.00' : '#,##0');
       }
@@ -152,6 +156,33 @@ class ReceiptFields {
       }
     }
     return value.toString();
+  }
+
+  String billCellValue(BillInfoCell cell, Json scope) {
+    final path = cell.field.path;
+    final value = raw(path, scope);
+    if (value == null) return '';
+    final pattern = cell.format.datePattern;
+    if (pattern != null) return date(value.toString(), pattern);
+    final formatted = format(path, scope);
+    switch (cell.format) {
+      case BillValueFormat.amountOnly:
+      case BillValueFormat.currencyCode:
+        final number = formatted
+            .replaceAll(r'$', '')
+            .replaceAll('៛', '')
+            .trim();
+        return cell.format == BillValueFormat.currencyCode
+            ? '${data.currency} $number'
+            : number;
+      case BillValueFormat.grouped:
+        return formatted.replaceAllMapped(
+          RegExp(r'(\d)(?=(\d{3})+$)'),
+          (match) => '${match[1]},',
+        );
+      default:
+        return formatted;
+    }
   }
 
   String money(int minor, String from, String pattern) {

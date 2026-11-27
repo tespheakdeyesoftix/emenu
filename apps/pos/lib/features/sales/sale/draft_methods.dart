@@ -1,6 +1,30 @@
 part of 'sale_service.dart';
 
 extension SaleDraftMethods on SaleService {
+  CartLine _restoreDraftLine(Json saved) {
+    final line = CartLine.fromHeldSnapshot(saved);
+    final current = jsonRows(catalog['products'])
+        .where((product) => product['id'] == line.product['id'])
+        .firstOrNull;
+    if (line.submitted ||
+        line.voided ||
+        (!line.isOpenProduct && current?['is_open_product'] != true) ||
+        (line.isOpenProduct &&
+            line.openProductName != null &&
+            line.basePriceOverride != null)) {
+      return line;
+    }
+    // Older drafts predate open-product entry, or their catalog flag changed
+    // after the item was added. Preserve their recorded name and base price;
+    // modifiers, discounts, quantities and line history stay in the snapshot.
+    return CartLine.fromHeldSnapshot({
+      ...saved,
+      'product': {...line.product, 'is_open_product': true},
+      'product_name': line.openProductName ?? line.saleProductName,
+      'base_price_override_minor': line.basePrice,
+    });
+  }
+
   void keepCartAfterOperatorSwitch(List<String> parkedTableIds) {
     _parkedTableIds.assignAll(parkedTableIds);
     billGeneration++;
@@ -59,7 +83,7 @@ extension SaleDraftMethods on SaleService {
         }
       }
     }
-    cart.assignAll(lines.map(CartLine.fromHeldSnapshot));
+    cart.assignAll(lines.map(_restoreDraftLine));
     voidedLines.assignAll(
       jsonRows(saved['voided_lines']).map(CartLine.fromHeldSnapshot),
     );

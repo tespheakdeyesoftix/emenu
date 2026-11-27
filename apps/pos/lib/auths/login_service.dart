@@ -15,8 +15,152 @@ class LoginService extends GetxService {
     : _apiFactory = apiFactory ?? PosApi.new;
 
   final RegisterController register;
+  static const _loginMethodKey = 'emenu.pos.login.method';
+  Future<void> _loginMethodWrites = Future.value();
+
+  Future<bool> prefersPasswordLogin() async {
+    await _loginMethodWrites;
+    return await register.access.vault.read(key: _loginMethodKey) == 'password';
+  }
+
+  Future<void> rememberLoginMethod({required bool password}) {
+    final write = _loginMethodWrites.then(
+      (_) => register.access.vault.write(
+        key: _loginMethodKey,
+        value: password ? 'password' : 'pin',
+      ),
+    );
+    // Keep subsequent preference writes usable after a storage failure.
+    _loginMethodWrites = write.then<void>((_) {}, onError: (Object _) {});
+    return write;
+  }
+
   final PosApi Function(String) _apiFactory;
   final profiles = <Json>[].obs;
+  final switchProfiles = <Json>[].obs;
+  String? _switchScope;
+
+  String get _currentScope =>
+      '${register.installation.value?.profileId}:${register.operator.value?.id}';
+
+  /// Never carry one operator's profile grants into another operator's menu.
+  List<Json> get availableSwitchProfiles =>
+      _switchScope == _currentScope ? switchProfiles.toList() : const [];
+
+  Future<void> refreshSwitchProfiles() async {
+    final setup = register.installation.value;
+    final actor = register.operator.value;
+    final scope = _currentScope;
+    if (setup == null ||
+        actor == null ||
+        register.stage.value != RegisterStage.ready) {
+      return;
+    }
+    if (_switchScope != scope) switchProfiles.clear();
+    final api = _apiFactory(setup.apiOrigin);
+    try {
+      final available = await register.access.withSession(
+        api,
+        actor.id,
+        (token) => api.pages(ApiEndpoint.profiles, 'profiles', token),
+      );
+      if (_currentScope != scope) return;
+      _switchScope = scope;
+      switchProfiles.assignAll(
+        available.where((row) => row['branch_id'] == setup.branchId),
+      );
+    } catch (_) {
+      if (_currentScope == scope) switchProfiles.clear();
+    } finally {
+      api.close();
+    }
+  }
+
+  Future<bool> switchProfile(String profileId, {String? password}) async {
+    var switched = false;
+    await register.run(() async {
+      final setup = register.installation.value;
+      final actor = register.operator.value;
+      final scope = _currentScope;
+      if (setup == null ||
+          actor == null ||
+          register.stage.value != RegisterStage.ready) {
+        throw const FormatException('SIGN_IN_REQUIRED');
+      }
+      if (setup.profileId == profileId) {
+        switched = true;
+        return;
+      }
+      if (register.network.isTill) {
+        throw const FormatException('PROFILE_PAIRED_TILL');
+      }
+      if (register.sales.hasTableMove) {
+        throw const FormatException('SUBMIT_TABLE_CHANGE_FIRST');
+      }
+      PosApi? api;
+      String? discovery;
+      try {
+        String token;
+        if (password != null) {
+          final authenticated = await _authenticatePassword(
+            setup.apiOrigin,
+            setup.businessSlug,
+            actor.email,
+            password,
+          );
+          api = authenticated.$1;
+          discovery = token = authenticated.$2;
+        } else {
+          api = _apiFactory(setup.apiOrigin);
+          final saved = await register.access.passwordSessionForOperator(
+            actor.id,
+          );
+          if (saved == null) {
+            throw const FormatException('PASSWORD_SESSION_REQUIRED');
+          }
+          token = saved;
+        }
+        final available = await api.pages(
+          ApiEndpoint.profiles,
+          'profiles',
+          token,
+        );
+        if (_currentScope != scope) {
+          throw const FormatException('SIGN_IN_REQUIRED');
+        }
+        final eligible = available
+            .where((row) => row['branch_id'] == setup.branchId)
+            .toList();
+        _switchScope = scope;
+        switchProfiles.assignAll(eligible);
+        if (!eligible.any((row) => row['id'] == profileId)) {
+          throw const FormatException('NO_PROFILES');
+        }
+        await _activateProfile(
+          api,
+          token,
+          profileId,
+          email: actor.email,
+          slug: setup.businessSlug,
+          expectedOperatorId: actor.id,
+          destination: register.tab.value,
+        );
+        switched = true;
+      } on PosApiError catch (error) {
+        if (error.status == 401 && password == null) {
+          throw const FormatException('PASSWORD_SESSION_REQUIRED');
+        }
+        rethrow;
+      } finally {
+        if (api != null) {
+          if (discovery != null) await _logout(api, discovery);
+          api.close();
+        }
+      }
+    });
+    return switched;
+  }
+
   PosApi? _discoveryApi;
   String? _discoveryToken;
   String? _email;
@@ -44,9 +188,7 @@ class LoginService extends GetxService {
       final eligible = available
           .where(
             (profile) =>
-                setup == null ||
-                (profile['id'] == setup.profileId &&
-                    profile['branch_id'] == setup.branchId),
+                setup == null || profile['branch_id'] == setup.branchId,
           )
           .toList();
       if (eligible.isEmpty) {
@@ -62,9 +204,27 @@ class LoginService extends GetxService {
       _email = email;
       _slug = slug.trim();
       profiles.assignAll(eligible);
-      register.stage.value = RegisterStage.selectProfile;
+      // The installation stores the last successfully selected profile. Always
+      // recheck it against this user's fresh API grants before using it.
+      final remembered = setup?.profileId;
+      final automatic = eligible.any((profile) => profile['id'] == remembered)
+          ? remembered
+          : eligible.length == 1
+          ? eligible.single['id'] as String
+          : null;
+      if (automatic == null) {
+        register.stage.value = RegisterStage.selectProfile;
+      } else {
+        try {
+          await _selectProfile(automatic);
+        } catch (_) {
+          // Keep discovery usable so an enrollment failure can be retried.
+          register.stage.value = RegisterStage.selectProfile;
+          rethrow;
+        }
+      }
     } catch (_) {
-      api.close();
+      if (!identical(_discoveryApi, api)) api.close();
       rethrow;
     }
   });
@@ -110,7 +270,10 @@ class LoginService extends GetxService {
     }
   }
 
-  Future<void> selectProfile(String profileId) => register.run(() async {
+  Future<void> selectProfile(String profileId) =>
+      register.run(() => _selectProfile(profileId));
+
+  Future<void> _selectProfile(String profileId) async {
     final api = _discoveryApi;
     final discoveryToken = _discoveryToken;
     if (api == null || discoveryToken == null) {
@@ -120,44 +283,109 @@ class LoginService extends GetxService {
         'Sign in with your password again.',
       );
     }
-    await _withProfileSession(
+    if (!profiles.any((profile) => profile['id'] == profileId)) {
+      throw const FormatException('NO_PROFILES');
+    }
+    await _activateProfile(
       api,
       discoveryToken,
       profileId,
       email: _email!,
       slug: _slug!,
+    );
+    await _logout(api, discoveryToken);
+    _clearDiscovery();
+    register.stage.value = RegisterStage.ready;
+  }
+
+  Future<void> _activateProfile(
+    PosApi api,
+    String token,
+    String profileId, {
+    required String email,
+    required String slug,
+    String? expectedOperatorId,
+    int? destination,
+  }) async {
+    final previous = register.installation.value;
+    final changingProfile = previous != null && previous.profileId != profileId;
+    if (changingProfile) {
+      if (register.network.isTill) {
+        throw const FormatException('PROFILE_PAIRED_TILL');
+      }
+      await register.waitForRegisterRefresh();
+      if (register.commandPending.value) {
+        throw const FormatException('STORE_COMMAND_PENDING');
+      }
+      await register.sales.flushCart(persistCurrent: true);
+    }
+    await _withProfileSession(
+      api,
+      token,
+      profileId,
+      email: email,
+      slug: slug,
+      beforeEnroll: (operatorId) async {
+        if (expectedOperatorId != null &&
+            (operatorId != expectedOperatorId ||
+                register.operator.value?.id != expectedOperatorId ||
+                register.installation.value?.profileId !=
+                    previous?.profileId)) {
+          throw const FormatException('WRONG_REGISTER_SESSION');
+        }
+      },
       finish: (operatorId, firstSignIn, isTill) async {
-        register.installation.value = await register.database.installation();
-        await register.refreshPinStaff();
-        register.pinConfigured.value = await register.access.hasPin(operatorId);
-        register.operator.value = await register.database.operatorById(
-          operatorId,
-        );
-        await register.loadUserPermissions(operatorId);
-        register.applyProfileSnapshot(
-          await register.database.readSnapshot(
-            register.installation.value!.profileId,
-          ),
-        );
-        if (register.snapshot.value == null) {
+        final nextInstallation = await register.database.installation();
+        final nextOperator = await register.database.operatorById(operatorId);
+        final nextSnapshot = await register.database.readSnapshot(profileId);
+        if (nextInstallation == null ||
+            nextOperator == null ||
+            nextSnapshot == null) {
           throw const PosApiError(
             409,
             'SYNC_REQUIRED',
             'Load the store profile.',
           );
         }
-        register.online.value = !isTill;
-        await register.connectToApi(api.origin.toString());
-        if (isTill) await register.refreshRegister();
-        await register.sales.loadCart(register.operator.value!);
-        register.tab.value = register.landingTab;
-        register.offerPinSetup = firstSignIn;
+        if (changingProfile) {
+          register.stage.value = RegisterStage.loading;
+          register.sales.clearSession();
+          register.pending.clear();
+          register.heldBills.clear();
+        }
+        register.installation.value = nextInstallation;
+        register.operator.value = nextOperator;
+        register.applyProfileSnapshot(nextSnapshot);
+        try {
+          await register.refreshPinStaff();
+          register.pinConfigured.value = await register.access.hasPin(
+            operatorId,
+          );
+          await register.loadUserPermissions(operatorId);
+          register.online.value = !isTill;
+          await register.connectToApi(api.origin.toString());
+          if (isTill) await register.refreshRegister();
+          await register.sales.loadCart(register.operator.value!);
+          register.tab.value = destination == null
+              ? register.landingTab
+              : destination == RegisterController.tablesTab &&
+                    register.tableMode == 'disabled'
+              ? RegisterController.sellTab
+              : destination == RegisterController.sellTab &&
+                    register.tableMode == 'required' &&
+                    register.tableId.value == null
+              ? RegisterController.tablesTab
+              : destination;
+          register.offerPinSetup = firstSignIn;
+        } finally {
+          // Enrollment has committed a valid profile snapshot and credentials.
+          // A later connection failure must not strand the register loading.
+          if (changingProfile) register.stage.value = RegisterStage.ready;
+        }
       },
     );
-    await _logout(api, discoveryToken);
-    _clearDiscovery();
     register.stage.value = RegisterStage.ready;
-  });
+  }
 
   Future<void> _withProfileSession(
     PosApi api,
@@ -175,11 +403,16 @@ class LoginService extends GetxService {
   }) async {
     final session = await api.startSession(discoveryToken, profileId);
     final token = session['token'] as String;
+    var enrolled = false;
     try {
       final isTill = register.network.isTill;
       final data = isTill
           ? {'context': await api.request(ApiEndpoint.context, token: token)}
           : await register.access.prepareProfile(api, token);
+      if (jsonObject(jsonObject(data['context'])['profile'])['id'] !=
+          profileId) {
+        throw const FormatException('WRONG_PROFILE');
+      }
       final operatorId =
           jsonObject(jsonObject(data['context'])['operator'])['id'] as String;
       if (beforeEnroll != null) await beforeEnroll(operatorId);
@@ -192,10 +425,12 @@ class LoginService extends GetxService {
         session: session,
         snapshot: data,
         updateSnapshot: !isTill,
+        allowProfileSwitch: !isTill,
       );
+      enrolled = true;
       await finish(operatorId, firstSignIn, isTill);
     } catch (_) {
-      await _logout(api, token);
+      if (!enrolled) await _logout(api, token);
       rethrow;
     }
   }

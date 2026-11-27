@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -24,6 +26,9 @@ class LoginController extends GetxController {
   final profileId = RxnString();
   final usePassword = false.obs;
   Worker? _stageWorker;
+  int _methodRevision = 0;
+  bool _unlocking = false;
+  String _previousPin = '';
 
   RegisterController get register => service.register;
   bool get busy => register.busy.value;
@@ -47,7 +52,7 @@ class LoginController extends GetxController {
   }
 
   String? get selectedProfileId {
-    final selected = profileId.value;
+    final selected = profileId.value ?? register.installation.value?.profileId;
     return service.profiles.any((profile) => profile['id'] == selected)
         ? selected
         : service.profiles.firstOrNull?['id'] as String?;
@@ -57,6 +62,8 @@ class LoginController extends GetxController {
   void onInit() {
     super.onInit();
     _resetForm(prefill: true);
+    pin.addListener(_pinChanged);
+    unawaited(_loadLoginMethod());
     _stageWorker = ever(register.stage, (stage) {
       if (stage == RegisterStage.ready) {
         _resetForm();
@@ -65,6 +72,46 @@ class LoginController extends GetxController {
         _resetForm(prefill: true);
       } else if (stage == RegisterStage.selectProfile) {
         profileId.value = null;
+      }
+    });
+  }
+
+  Future<void> _loadLoginMethod() async {
+    final revision = _methodRevision;
+    try {
+      final saved = await service.prefersPasswordLogin();
+      if (!isClosed && revision == _methodRevision) usePassword.value = saved;
+    } catch (_) {
+      // PIN remains the default when a preference has not been stored yet.
+    }
+  }
+
+  void _rememberLoginMethod(bool password) {
+    _methodRevision++;
+    unawaited(
+      service.rememberLoginMethod(password: password).catchError((
+        Object error,
+      ) {
+        if (!isClosed) register.showError(error);
+      }),
+    );
+  }
+
+  void _pinChanged() {
+    final entered = pin.text;
+    if (_previousPin == entered) return;
+    _previousPin = entered;
+    if (!RegExp(r'^\d{6}$').hasMatch(entered)) return;
+    final selected = selectedStaffId;
+    scheduleMicrotask(() {
+      if (!isClosed &&
+          !_unlocking &&
+          !busy &&
+          !showPassword &&
+          register.stage.value == RegisterStage.locked &&
+          selectedStaffId == selected &&
+          pin.text == entered) {
+        unawaited(unlock());
       }
     });
   }
@@ -108,19 +155,31 @@ class LoginController extends GetxController {
     if (busy) return;
     pin.clear();
     usePassword.value = true;
+    _rememberLoginMethod(true);
   }
 
   void showPinLogin() {
     if (busy) return;
     password.clear();
     usePassword.value = false;
+    _rememberLoginMethod(false);
   }
 
   Future<void> unlock() async {
     final selected = selectedStaffId;
-    if (busy || selected == null || pin.text.length != pinLength) return;
-    await service.unlock(selected, pin.text);
-    if (!isClosed) pin.clear();
+    if (busy ||
+        _unlocking ||
+        selected == null ||
+        !RegExp(r'^\d{6}$').hasMatch(pin.text)) {
+      return;
+    }
+    _unlocking = true;
+    try {
+      await service.unlock(selected, pin.text);
+    } finally {
+      if (!isClosed) pin.clear();
+      _unlocking = false;
+    }
   }
 
   void editPin(String? digit) {
@@ -147,7 +206,6 @@ class LoginController extends GetxController {
     }
     staffId.value = null;
     profileId.value = null;
-    usePassword.value = false;
     if (!prefill || !kDebugMode) return;
     final setup = register.installation.value;
     final apiHost = Uri.tryParse(setup?.apiOrigin ?? '')?.host;
@@ -155,13 +213,13 @@ class LoginController extends GetxController {
         const {'localhost', '127.0.0.1', '::1'}.contains(apiHost)) {
       account.text = 'cashier@pheakdey-backery.example.test';
       password.text = '12345678';
-      usePassword.value = true;
     }
   }
 
   @override
   void onClose() {
     _stageWorker?.dispose();
+    pin.removeListener(_pinChanged);
     for (final input in [origin, slug, account, password, pin]) {
       input.dispose();
     }

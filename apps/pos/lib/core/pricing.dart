@@ -435,6 +435,16 @@ List<String> paymentCurrencies(Json type) {
 bool paymentTypeAcceptsTip(Json type) =>
     const ['cash', 'card', 'qr'].contains(type['kind']);
 
+bool paymentTypeRequiresCustomer(Json type) =>
+    type['require_customer'] == true || type['require_customer'] == 1;
+
+bool isNamedPaymentCustomer(Json? customer) =>
+    customer != null &&
+    customer['id'] is String &&
+    !(customer['id'] as String).startsWith('walkin_') &&
+    customer['is_walk_in'] != true &&
+    customer['is_walk_in'] != 1;
+
 void validateCheckoutPayments({
   required List<Json> entries,
   required List<Json> paymentTypes,

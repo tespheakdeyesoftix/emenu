@@ -1,3 +1,4 @@
+import { productPrinterAssignments, readProductPrinters } from "./productPrinters";
 import { adminUsers } from "./adminUsers";
 import { documentKinds, validSeries, type DocumentSeries } from "../../../shared/documentSeries";
 import { WorkerEntrypoint } from "cloudflare:workers";
@@ -1757,7 +1758,7 @@ function parseSortOrder(value: unknown) {
 }
 
 async function productOptions(body: Json, db: D1Database, businessId: string) {
-  const posFields = ["allowDiscount", "allowChangePrice", "isOpenProduct", "allowFree"] as const;
+  const posFields = ["allowDiscount", "allowChangePrice", "isOpenProduct", "allowFree", "allowAppendQuantity", "isOpenQuantity", "isOpenPrice", "allowSendToKitchen"] as const;
   for (const field of posFields) {
     const value = body[field];
     if (value !== undefined && typeof value !== "boolean" && value !== 0 && value !== 1)
@@ -1961,6 +1962,8 @@ function controlPagesForResource(
       if (path === `${posAdminPath}/sales` || path === `${posAdminPath}/shift-audit`) return ["salesList"];
       if (path === `${posAdminPath}/payment-types` || path.startsWith(`${posAdminPath}/payment-types/`))
         return ["posPaymentTypes"];
+      if (path === `${posAdminPath}/printers` || path.startsWith(`${posAdminPath}/printers/`))
+        return ["printers"];
       if (/^\/api\/admin\/pos\/(customers|customer-groups)(?:\/|$)/.test(path))
         return ["posCustomers"];
       return ["posProfiles"];
@@ -4149,7 +4152,6 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     return handlePosSetup(
       request, url, env.DB, auth, path.slice(posAdminPath.length),
       () => localDateKey(new Date(), auth.timezone || "UTC"),
-      (key, id) => mediaUrl(env, key, workerMediaUrl(env, id)),
     );
 
   const branchSettings = path.match(/^\/api\/admin\/branches\/([a-zA-Z0-9_-]+)\/settings$/);
@@ -5963,6 +5965,9 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
             product.is_featured AS isFeatured,
             product.allow_discount AS allowDiscount, product.allow_change_price AS allowChangePrice,
             product.is_open_product AS isOpenProduct, product.allow_free AS allowFree,
+            product.allow_append_quantity AS allowAppendQuantity,
+            product.is_open_quantity AS isOpenQuantity, product.is_open_price AS isOpenPrice,
+            product.allow_send_to_kitchen AS allowSendToKitchen,
              product.is_available AS isAvailable, product.sort_order AS sortOrder,
              product.created_at AS createdAt, product.updated_at AS updatedAt
            FROM products product WHERE ${whereSql}
@@ -6013,11 +6018,13 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         image,
       ]);
     }
+    const printersByProduct = await readProductPrinters(env.DB,auth.businessId,productIds);
     return json({
       categories: categories.results,
       products: pageProducts.map(({ assignedMenuIdsJson, ...product }) => ({
         ...hydrateProduct(product),
         menuIds: jsonArray(assignedMenuIdsJson),
+        printerIds: (printersByProduct.get(String(product.id)) ?? []).map(printer => printer.id),
         images: imagesByProduct.get(String(product.id)) ?? [],
       })),
       banners: banners.results,
@@ -6108,6 +6115,13 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       .run();
     await invalidatePublicMenu(env, auth.businessId);
     return json({ id: categoryId }, 201);
+  }
+
+  if (request.method === "GET" && path === "/api/admin/products/printer-options") {
+    const { results } = await env.DB.prepare(`SELECT id,printer_name,group_item_by FROM printers
+      WHERE business_id=? AND printer_type='KOT Printer' ORDER BY printer_name COLLATE NOCASE,id`)
+      .bind(auth.businessId).all();
+    return json({ printers: results });
   }
 
   if (request.method === "POST" && path === "/api/admin/products") {
@@ -6215,6 +6229,9 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       return json({ error: "The Menus module is disabled" },403);
     const assignments = await localMenuAssignments(env.DB,auth.businessId,productId,body.menuIds);
     if (!assignments) return json({ error: "Choose submenus managed by this business" },400);
+    const printerAssignments = await productPrinterAssignments(env.DB,auth.businessId,productId,
+      options.posOptions.allowSendToKitchen,body.printerIds);
+    if ("error" in printerAssignments) return json({ error: printerAssignments.error },400);
     const pricing = await productPriceStatements(
       env,
       auth.businessId,
@@ -6229,8 +6246,9 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         `INSERT INTO products
          (id,business_id,category_id,code,rating,name,name_km,name_en,name_zh,slug,description,
           price_cents,max_price,unit,portions_json,modifier_groups_json,image_url,primary_media_id,
-          is_featured,is_available,sort_order,allow_discount,allow_change_price,is_open_product,allow_free)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          is_featured,is_available,sort_order,allow_discount,allow_change_price,is_open_product,allow_free,
+          allow_append_quantity,is_open_quantity,is_open_price,allow_send_to_kitchen)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       ).bind(
         productId,
         auth.businessId,
@@ -6261,6 +6279,10 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         options.posOptions.allowChangePrice ?? 1,
         options.posOptions.isOpenProduct ?? 0,
         options.posOptions.allowFree ?? 1,
+        options.posOptions.allowAppendQuantity ?? 1,
+        options.posOptions.isOpenQuantity ?? 0,
+        options.posOptions.isOpenPrice ?? 0,
+        options.posOptions.allowSendToKitchen ?? 0,
       ),
       ...mediaIds.map((mediaId, index) =>
         env.DB.prepare(
@@ -6277,6 +6299,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       ),
       ...pricing.statements,
       ...assignments,
+      ...printerAssignments.statements,
       publicMenuVersionStatement(env.DB,auth.businessId),
     ]);
     return json({ id: productId }, 201);
@@ -6696,6 +6719,9 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       return json({ error: "The Menus module is disabled" },403);
     const assignments = await localMenuAssignments(env.DB,auth.businessId,productId,body.menuIds);
     if (!assignments) return json({ error: "Choose submenus managed by this business" },400);
+    const printerAssignments = await productPrinterAssignments(env.DB,auth.businessId,productId,
+      options.posOptions.allowSendToKitchen,body.printerIds);
+    if ("error" in printerAssignments) return json({ error: printerAssignments.error },400);
     const pricing = await productPriceStatements(
       env,
       auth.businessId,
@@ -6713,6 +6739,9 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
          is_featured=?, is_available=?, sort_order=?,
          allow_discount=COALESCE(?,allow_discount), allow_change_price=COALESCE(?,allow_change_price),
          is_open_product=COALESCE(?,is_open_product), allow_free=COALESCE(?,allow_free),
+         allow_append_quantity=COALESCE(?,allow_append_quantity),
+         is_open_quantity=COALESCE(?,is_open_quantity), is_open_price=COALESCE(?,is_open_price),
+         allow_send_to_kitchen=COALESCE(?,allow_send_to_kitchen),
          updated_at=CURRENT_TIMESTAMP
          WHERE id=? AND business_id=?`,
       ).bind(
@@ -6743,6 +6772,10 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         options.posOptions.allowChangePrice,
         options.posOptions.isOpenProduct,
         options.posOptions.allowFree,
+        options.posOptions.allowAppendQuantity,
+        options.posOptions.isOpenQuantity,
+        options.posOptions.isOpenPrice,
+        options.posOptions.allowSendToKitchen,
         productId,
         auth.businessId,
       ),
@@ -6764,6 +6797,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       ),
       ...pricing.statements,
       ...assignments,
+      ...printerAssignments.statements,
       publicMenuVersionStatement(env.DB,auth.businessId),
     ]);
     return json({ ok: true });
@@ -7625,7 +7659,8 @@ async function executeBusinessClone(
        (id,business_id,category_id,name,slug,description,price_cents,max_price,
         image_url,calories,prep_minutes,is_featured,is_available,sort_order,
         name_km,name_en,name_zh,primary_media_id,code,unit,portions_json,
-        modifier_groups_json,rating,allow_discount,allow_change_price,is_open_product,allow_free)
+        modifier_groups_json,rating,allow_discount,allow_change_price,is_open_product,allow_free,
+        allow_append_quantity,is_open_quantity,is_open_price)
        SELECT json_extract(value,'$.id'),?,json_extract(value,'$.category_id'),
         json_extract(value,'$.name'),json_extract(value,'$.slug'),
         json_extract(value,'$.description'),json_extract(value,'$.price_cents'),
@@ -7640,7 +7675,10 @@ async function executeBusinessClone(
         COALESCE(json_extract(value,'$.allow_discount'),1),
         COALESCE(json_extract(value,'$.allow_change_price'),1),
         COALESCE(json_extract(value,'$.is_open_product'),0),
-        COALESCE(json_extract(value,'$.allow_free'),1)
+        COALESCE(json_extract(value,'$.allow_free'),1),
+        COALESCE(json_extract(value,'$.allow_append_quantity'),1),
+        COALESCE(json_extract(value,'$.is_open_quantity'),0),
+        COALESCE(json_extract(value,'$.is_open_price'),0)
        FROM json_each(?)`,
       targetId,
     ),
@@ -9168,6 +9206,9 @@ export default {
       headers.set("referrer-policy", "strict-origin-when-cross-origin");
       return new Response(response.body, { status: response.status, headers });
     } catch (error) {
+      if (String(error).includes("PRODUCT_PRINTER_REQUIRES_KOT")) return json({
+        error: "A selected kitchen printer changed. Refresh the printer list and try again.", code: "PRODUCT_PRINTER_CHANGED",
+      },409,{ ...cors(request,env), "cache-control": "private, no-store" });
       const limit = planLimitError(error);
       if (limit) return json(limit, 409, { ...cors(request, env), "cache-control": "no-store" });
       const requestId = crypto.randomUUID();

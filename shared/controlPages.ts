@@ -11,6 +11,7 @@ export const controlPages = {
   sellingOverview: { path: "/selling", label: "Selling dashboard" },
   posProfiles: { path: "/selling/pos-profiles", label: "POS profile settings" },
   posPaymentTypes: { path: "/selling/payment-types", label: "Payment types" },
+  printers: { path: "/selling/printers", label: "Printers" },
   posCustomers: { path: "/selling/customers", label: "Customers" },
   salesList: { path: "/selling/sales", label: "Sales list" },
   orders: { path: "/orders", label: "Orders" },
@@ -27,7 +28,7 @@ export const controlPageIds = Object.keys(controlPages) as ControlPage[];
 
 // These pages use the plan's POS setting instead of its menu feature list.
 export const sellingControlPages: readonly ControlPage[] = [
-  "sellingOverview", "posProfiles", "posPaymentTypes", "posCustomers", "salesList", "branchSettings",
+  "sellingOverview", "posProfiles", "posPaymentTypes", "printers", "posCustomers", "salesList", "branchSettings",
 ];
 
 export const catalogReaderPages: ControlPage[] = [

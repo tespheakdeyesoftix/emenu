@@ -17,6 +17,7 @@ import 'cart_action.dart';
 import 'cart_line.dart';
 import 'catalog_navigation.dart';
 import 'customer/customer_directory.dart';
+import '../../printing/printer_mapping_store.dart';
 import 'sale_screen_settings.dart';
 import '../../printing/receipt_data.dart';
 import '../../printing/receipt_printing.dart';
@@ -43,11 +44,18 @@ class SaleService extends GetxService {
     }
   }
 
+  Json _printerConfig(Json settings) => {
+    ...settings,
+    '_printer_scope': installation.value == null ? null : PrinterMappingStore.scope(
+      installation.value!.apiOrigin, installation.value!.businessId, installation.value!.profileId),
+    '_printer_directory': context['printers'],
+  };
+
   Future<void> _printReceipts(List<ReceiptData> bills, Json config, ReceiptPrintEvent event) =>
-    ReceiptPrinting.instance.printBatch(bills, config, event, onPrinted: _recordPrinted);
+    ReceiptPrinting.instance.printBatch(bills, _printerConfig(config), event, onPrinted: _recordPrinted);
 
   Future<void> _printRequested(Json? result, Json printContext) async {
-    if (result == null || ReceiptTemplate.active(jsonObject((printContext['profile'] as Map?)?['config'])).isEmpty) return;
+    if (result == null) return;
     try {
       final snapshots = jsonRows(result['requested_bills']);
       if (snapshots.isEmpty) throw const FormatException('receipt_snapshot_unavailable');
@@ -68,7 +76,7 @@ class SaleService extends GetxService {
       if (automatic) {
         await printReceipts([data], settings, ReceiptPrintEvent.closeSale);
       } else {
-        await ReceiptPrinting.instance.printBatch([data], settings, ReceiptPrintEvent.closeSale, automatic: false, onPrinted: _recordPrinted);
+        await ReceiptPrinting.instance.printBatch([data], _printerConfig(settings), ReceiptPrintEvent.closeSale, automatic: false, onPrinted: _recordPrinted);
       }
     } catch (error) {
       register.showError(error);
@@ -154,7 +162,10 @@ class SaleService extends GetxService {
   Json get business => jsonObject(_quoted['business']);
   String get currency => business['currency'] as String;
   String get exchangeRate => business['secondary_exchange_rate'].toString();
-  List<Json> get quotePaymentTypes => jsonRows(_quoted['payment_types']);
+  // Tender availability follows the current profile, even for an older bill.
+  // Pricing and exchange rates continue to use its saved quote.
+  List<Json> get quotePaymentTypes =>
+      jsonRows(context['payment_types'] ?? _quoted['payment_types']);
   String get tableMode => config['table_mode'] as String? ?? 'disabled';
   Json get operatingContext => register.operatingContext;
   BillTotals totalOf(CartLine line) => line.totals(quoteConfig);
@@ -390,7 +401,8 @@ class SaleService extends GetxService {
       .withQuantity(original.quantity, order: original.order)
       .withLineEdits({
         ...original.lineEdits,
-        if (next.portion?['id'] != original.portion?['id'])
+        if (original.isOpenProduct) ...next.lineEdits,
+        if (!original.isOpenProduct && next.portion?['id'] != original.portion?['id'])
           'base_price_override_minor': null,
       });
 
@@ -938,7 +950,7 @@ class SaleService extends GetxService {
       final snapshot = completed!['sale'];
       if (snapshot is Map) {
         await printCompletedSale(LocalSale.fromJson(jsonObject(snapshot)), printContext: printContext, automatic: true);
-      } else if (ReceiptTemplate.active(config).isNotEmpty) {
+      } else {
         message.value = 'receipt_snapshot_unavailable';
       }
     }

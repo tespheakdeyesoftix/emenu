@@ -15,8 +15,10 @@ class SaleBinding extends Bindings {
       Get.put<SaleService>(register.sales);
     }
     if (!Get.isRegistered<SaleController>()) {
-      Get.lazyPut<SaleController>(
-        () => SaleController(Get.find<SaleService>()),
+      // RegisterShell owns this controller across dialogs and tab changes.
+      Get.put<SaleController>(
+        SaleController(Get.find<SaleService>()),
+        permanent: true,
       );
     }
   }

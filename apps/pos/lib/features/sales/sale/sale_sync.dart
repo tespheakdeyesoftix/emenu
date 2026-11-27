@@ -222,6 +222,11 @@ class SaleSync {
       );
 
   void _requireLineDetails(Json context, Json payload) {
+    if (_hasLineReason(payload, 'is_open_product') &&
+        (context['capabilities'] as Map?)?['open_products'] != true) {
+      throw const PosApiError(503, 'OPEN_PRODUCT_UPGRADE_REQUIRED',
+          'Update the server before synchronizing open products.');
+    }
     if (payload.containsKey('bill_discount') &&
         (context['capabilities'] as Map?)?['bill_discount'] != true) {
       throw const PosApiError(
@@ -567,6 +572,8 @@ class SaleSync {
                   (actual[index]['is_free'] == true) ||
               (quoted[index]['discount_minor'] ?? 0) !=
                   (actual[index]['discount_minor'] ?? 0) ||
+              (quoted[index]['product_name'] != null &&
+                  quoted[index]['product_name'] != actual[index]['product_name']) ||
               (quoted[index]['price_list_id'] != null &&
                   quoted[index]['price_list_id'] != actual[index]['price_list_id']) ||
               fields.any(

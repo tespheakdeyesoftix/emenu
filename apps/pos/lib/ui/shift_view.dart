@@ -12,6 +12,8 @@ import '../core/register_shift_reports.dart';
 import '../features/register/register_controller.dart';
 import '../features/shifts/widgets/close_shift_dialog_widget.dart';
 import '../features/shifts/widgets/open_shift_dialog_widget.dart';
+import '../features/shifts/widgets/pending_shift_orders_dialog.dart';
+import '../features/sales/sale/sale_service.dart';
 import '../shared/forms/app_selection_field.dart';
 import '../shared/forms/app_text_field.dart';
 import '../shared/surface_card.dart';
@@ -355,7 +357,20 @@ class _ShiftViewState extends State<ShiftView> {
   }
 
   Future<void> _reconcileShift(String id) async {
+    final profile = controller.installation.value?.profileId;
+    final operatorId = controller.operator.value?.id;
+    bool isCurrent() => mounted &&
+        controller.installation.value?.profileId == profile &&
+        controller.operator.value?.id == operatorId;
+    Future<String?> viewOrders(Set<String> ids) async {
+      final choice = await showDialog<String>(
+        context: context,
+        builder: (_) => PendingShiftOrdersDialog(register: controller, pendingIds: ids),
+      );
+      return isCurrent() ? choice : null;
+    }
     var entered = <String, int>{};
+    var closingNotes = <String, String>{};
     var changed = false;
     while (mounted) {
       final preview = await controller.shiftPreview(id);
@@ -369,17 +384,31 @@ class _ShiftViewState extends State<ShiftView> {
             controller.context['local_date'],
       ].whereType<String>().join(' · ');
       final rows = jsonRows(preview['counts']);
-      final counts = await showDialog<List<Json>>(
+      final showClosingAmounts =
+          controller.config['show_cash_float_closing_amount'] != false;
+      final result = await showDialog<ShiftClosingInput>(
         context: context,
         builder: (_) => CloseShiftDialogWidget(
           rows: rows,
           subtitle: subtitle,
           pendingBills: _pendingBills(preview).length,
+          onViewOrders: () => viewOrders(_pendingBills(preview)),
           initial: entered,
           changed: changed,
+          showClosingAmounts: showClosingAmounts,
+          initialNotes: closingNotes,
         ),
       );
-      if (counts == null || !mounted) return;
+      if (result == null || !isCurrent()) return;
+      if (result.openBillId case final String billId) {
+        await controller.sales.openPendingOrder(billId);
+        return;
+      }
+      final counts = result.counts;
+      closingNotes = {
+        for (final row in result.counts)
+          shiftCountKey(row): row['note'] as String,
+      };
       entered = {
         for (final row in counts)
           shiftCountKey(row): row['declared_minor'] as int,
@@ -412,18 +441,29 @@ class _ShiftViewState extends State<ShiftView> {
       }
       if (!mounted) return;
       final pending = _pendingBills({...preview, ...review});
-      final confirmed = await showDialog<bool>(
+      final confirmed = await showDialog<ShiftClosingInput>(
         context: context,
         barrierDismissible: false,
         builder: (_) => CloseShiftDialogWidget(
           rows: jsonRows(review['counts']),
           subtitle: subtitle,
           pendingBills: pending.length,
+          onViewOrders: () => viewOrders(pending),
           review: true,
+          showClosingAmounts: showClosingAmounts,
+          initialNotes: closingNotes,
         ),
       );
-      if (!mounted || confirmed == null) return;
-      if (!confirmed) {
+      if (!isCurrent() || confirmed == null) return;
+      if (confirmed.openBillId case final String billId) {
+        await controller.sales.openPendingOrder(billId);
+        return;
+      }
+      closingNotes = {
+        for (final row in confirmed.counts)
+          shiftCountKey(row): row['note'] as String,
+      };
+      if (!confirmed.confirmed) {
         changed = false;
         continue;
       }
@@ -437,7 +477,11 @@ class _ShiftViewState extends State<ShiftView> {
       }
       final saved = await controller.operation(
         ApiEndpoint.closeCashierShiftFor(id),
-        {...input, 'acknowledged_pending_bill_ids': pending.toList()},
+        {
+          ...input,
+          'counts': confirmed.counts,
+          'acknowledged_pending_bill_ids': pending.toList(),
+        },
       );
       if (!mounted) return;
       if (saved) {
@@ -452,8 +496,9 @@ class _ShiftViewState extends State<ShiftView> {
       if (!const {
         'RECONCILIATION_CHANGED',
         'SHIFT_PENDING_BILLS_CHANGED',
-      }.contains(controller.message.value))
+      }.contains(controller.message.value)) {
         return;
+      }
       await controller.refreshRegister();
       changed = true;
     }

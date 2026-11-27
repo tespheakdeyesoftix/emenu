@@ -54,6 +54,11 @@
                   t("selling.workingDay")
                 }}</label
               >
+              <label class="flex items-center gap-2">
+                <Checkbox v-model="config.show_cash_float_closing_amount"
+                  :aria-label="t('selling.showCashFloatClosingAmount')" />
+                {{ t("selling.showCashFloatClosingAmount") }}
+              </label>
             </div>
 
             <Alert v-if="quotaReached" theme="amber" :title="t('selling.profileQuotaReached')" />
@@ -98,6 +103,33 @@
                 @click="Object.assign(tableStatusColors, posTableStatusColors)"
               />
             </fieldset>
+          </TabPanel>
+
+          <TabPanel as="section" :force-mount="true" value="users" data-profile-tab="users"
+            class="space-y-4 data-[state=inactive]:hidden">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3 class="text-base font-semibold">{{ t("selling.profileUsers.title") }}</h3>
+                <p class="mt-1 text-sm text-ink-gray-6">{{ t("selling.profileUsers.help") }}</p>
+              </div>
+              <span class="text-sm text-ink-gray-6">{{ t("selling.profileUsers.selected", { count: selectedStaffCount }) }}</span>
+            </div>
+            <LoadingText v-if="usersLoading" :text="t('common.loading')" role="status" />
+            <Alert v-else-if="usersError" theme="red" :title="usersError"
+              :primary-action="{ label: t('common.tryAgain'), onClick: loadProfileUsers }" />
+            <template v-else>
+              <TextInput v-model="userSearch" size="lg" variant="outline" type="search"
+                :aria-label="t('selling.profileUsers.search')" :placeholder="t('selling.profileUsers.search')" />
+              <p v-if="!matchingUsers.length" class="text-sm text-ink-gray-6">{{ t("selling.profileUsers.noMatches") }}</p>
+              <div v-else class="grid max-h-80 gap-3 overflow-y-auto sm:grid-cols-2">
+                <Checkbox v-for="user in matchingUsers" :key="user.id" class="!flex rounded-lg border border-outline-gray-2 p-3"
+                  :label="user.name" :description="userDescription(user)"
+                  :model-value="user.role !== 'editor' || selectedUserIds.includes(user.id)"
+                  :disabled="saving || user.role !== 'editor'"
+                  @update:model-value="toggleUser(user, $event === true)" />
+              </div>
+              <p class="text-sm text-ink-gray-6">{{ t("selling.profileUsers.automaticAccess") }}</p>
+            </template>
           </TabPanel>
 
           <TabPanel
@@ -221,6 +253,14 @@
                     />
                     {{ t("selling.allowCashFloat") }}
                   </label>
+                  <label class="flex cursor-pointer items-center gap-2">
+                    <Checkbox
+                      :model-value="requiresCustomer(payment)"
+                      :aria-label="t('selling.requireCustomerForPayment', { name: payment.name })"
+                      @update:model-value="setRequireCustomer(payment.id, $event === true)"
+                    />
+                    {{ t("selling.requireCustomer") }}
+                  </label>
                   <div class="flex shrink-0 items-center gap-1">
                     <Button
                       variant="ghost"
@@ -275,15 +315,6 @@
             />
           </TabPanel>
 
-          <TabPanel
-            as="section"
-            :force-mount="true"
-            value="receipt"
-            data-profile-tab="receipt"
-            class="space-y-4 data-[state=inactive]:hidden"
-          >
-            <PosReceiptTemplatesEditor :profile-id="currentProfile?.id" />
-          </TabPanel>
         </SettingsTabs>
       </fieldset>
       <Alert v-if="error" theme="red" :title="error" />
@@ -301,7 +332,7 @@
           type="submit"
           form="pos-profile-form"
           :disabled="
-            saving || store.isReadOnly || !options.payment_types.length || quotaReached
+            saving || store.isReadOnly || !usersReady || !options.payment_types.length || quotaReached
           "
         >
           {{ t(saving ? "common.saving" : "common.save") }}
@@ -313,22 +344,21 @@
 
 <script setup lang="ts">
 import { List, ListRow } from "frappe-ui/list";
-import { Alert, Button, Checkbox, Select, TabPanel, TextInput } from "frappe-ui";
-import { computed, nextTick, ref } from "vue";
+import { Alert, Button, Checkbox, LoadingText, Select, TabPanel, TextInput } from "frappe-ui";
+import { computed, nextTick, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { ArrowDown, ArrowUp } from "lucide-vue-next";
-import { emptyPosReceiptDefaults } from "../../../../shared/posReceipts";
-import { posTableStatusColors, posTableStatuses, type ProfileConfig, type PosProfileQuota, type PosTableStatusColors } from "../../../../shared/posProfile";
+import { defaultPaymentRequiresCustomer, posTableStatusColors, posTableStatuses, type ProfileConfig, type PosProfileQuota, type PosTableStatusColors } from "../../../../shared/posProfile";
 import { ControlRequestError, useAdminStore } from "../stores/admin";
 import type {
   PosPaymentOption,
   PosProfile,
   PosProfileOptions,
+  PosProfileUser,
 } from "../types/posProfile";
 import ColorField from "./ColorField.vue";
 import ModalPanel from "./ModalPanel.vue";
 import PosCatalogPicker from "./PosCatalogPicker.vue";
-import PosReceiptTemplatesEditor from "./PosReceiptTemplatesEditor.vue";
 import PosTableGroupPicker from "./PosTableGroupPicker.vue";
 import PosTaxRulesEditor from "./PosTaxRulesEditor.vue";
 import SettingsTabs from "./SettingsTabs.vue";
@@ -338,18 +368,18 @@ const props = defineProps<{
   options: PosProfileOptions;
   quota?: PosProfileQuota;
 }>();
-const emit = defineEmits<{ close: []; saved: [profile: PosProfile]; quota: [quota: PosProfileQuota] }>();
-const { t } = useI18n();
+const emit = defineEmits<{ close: []; saved: [profile: PosProfile]; quota: [quota: PosProfileQuota]; refresh: [] }>();
+const { t, locale } = useI18n();
 const store = useAdminStore();
 const currentProfile = ref(props.profile);
 const profileTab = ref("general");
 const profileTabs = computed(() => [
   { id: "general", label: t("selling.profileTabs.general") },
+  { id: "users", label: t("nav.users") },
   { id: "catalog", label: t("selling.profileTabs.catalog") },
   { id: "tables", label: t("selling.profileTabs.tables") },
   { id: "payments", label: t("selling.profileTabs.payments") },
   { id: "tax", label: t("selling.profileTabs.tax") },
-  { id: "receipt", label: t("selling.profileTabs.receipt") },
 ]);
 const tableModes = ["disabled", "optional", "required"] as const;
 const walkInId = `walkin_${store.business.id}`;
@@ -361,6 +391,7 @@ const config = ref<ProfileConfig>(
     : {
         working_day_enabled: false,
         cashier_shift_enabled: false,
+        show_cash_float_closing_amount: true,
         table_mode: "disabled",
         catalog_mode: "category",
         selected_ids: null,
@@ -369,10 +400,6 @@ const config = ref<ProfileConfig>(
         payment_types: [],
         default_payment_type_id: "",
         default_customer_id: walkInId,
-        receipt_template: { title: "", footer: "", show_tax: true },
-        print_copies: 1,
-        receipt_templates: [],
-        default_receipt_templates: { ...emptyPosReceiptDefaults },
         tax_mode: "disabled",
         tax_rate_bps: 0,
         tax_rules: [],
@@ -400,6 +427,46 @@ const tableStatusColors = ref<PosTableStatusColors>({ ...posTableStatusColors, .
 const tableGroupIds = ref([...(config.value.table_group_ids ?? [])]);
 const saving = ref(false);
 const error = ref("");
+const users = ref<PosProfileUser[]>([]);
+const selectedUserIds = ref<string[]>([]);
+let originalUserIds: string[] = [];
+const userSearch = ref("");
+const usersLoading = ref(true);
+const usersReady = ref(false);
+const usersError = ref("");
+const selectedStaffCount = computed(() => users.value.filter(user => user.role === "editor" && selectedUserIds.value.includes(user.id)).length);
+const matchingUsers = computed(() => {
+  const search = userSearch.value.trim().toLowerCase();
+  return users.value.filter(user => !search || `${user.name} ${user.email}`.toLowerCase().includes(search));
+});
+function userDescription(user: PosProfileUser) {
+  return `${t('staff.roles.' + user.role)} · ${user.email}`;
+}
+function toggleUser(user: PosProfileUser, checked: boolean) {
+  if (user.role !== "editor" || saving.value) return;
+  selectedUserIds.value = checked ? [...new Set([...selectedUserIds.value,user.id])]
+    : selectedUserIds.value.filter(id => id !== user.id);
+}
+async function loadProfileUsers() {
+  usersLoading.value = true;
+  usersReady.value = false;
+  usersError.value = "";
+  try {
+    const [choices, grants] = await Promise.all([
+      store.request("/api/admin/pos/profile-users"),
+      currentProfile.value ? store.request(`/api/admin/pos/profiles/${encodeURIComponent(currentProfile.value.id)}/grants`)
+        : Promise.resolve({ user_ids: [] }),
+    ]);
+    users.value = choices.users;
+    selectedUserIds.value = [...grants.user_ids];
+    originalUserIds = [...grants.user_ids];
+    usersReady.value = true;
+  } catch {
+    usersError.value = t("selling.profileUsers.loadFailed");
+    profileTab.value = "users";
+  } finally { usersLoading.value = false; }
+}
+onMounted(loadProfileUsers);
 
 const paymentTypesById = computed(
   () => new Map(config.value.payment_types.map((type) => [type.id, type])),
@@ -453,7 +520,7 @@ const branchTableGroups = computed(() =>
 );
 
 function editableConfig({ default_tax_rule, ...config }: PosProfile["config"]): ProfileConfig {
-  return config;
+  return { ...config, show_cash_float_closing_amount: config.show_cash_float_closing_amount ?? true };
 }
 
 function selectCatalogNodes(ids: string[]) {
@@ -495,6 +562,7 @@ function togglePayment(payment: PosPaymentOption, accepted: boolean) {
     allow_cash_float:
       originalConfig?.payment_types.find(({ id }) => id === payment.id)
         ?.allow_cash_float ?? allowsCashFloat(payment),
+    require_customer: originalConfig?.payment_types.find(({ id }) => id === payment.id)?.require_customer ?? defaultPaymentRequiresCustomer(payment.payment_type_group),
   });
   if (!config.value.default_payment_type_id)
     config.value.default_payment_type_id = payment.id;
@@ -526,13 +594,28 @@ function setCashFloat(id: string, enabled: boolean) {
   if (type) type.allow_cash_float = enabled;
 }
 
+function requiresCustomer(payment: PosPaymentOption) {
+  return paymentTypesById.value.get(payment.id)?.require_customer ??
+    defaultPaymentRequiresCustomer(payment.payment_type_group);
+}
+
+function setRequireCustomer(id: string, enabled: boolean) {
+  const type = paymentTypesById.value.get(id);
+  if (type) type.require_customer = enabled;
+}
+
 function close() {
   if (!saving.value) emit("close");
 }
 
 async function save(event: SubmitEvent) {
-  if (saving.value || store.isReadOnly) return;
+  if (saving.value || store.isReadOnly || !usersReady.value) return;
   error.value = "";
+  if (selectedUserIds.value.length > 100) {
+    profileTab.value = "users";
+    error.value = t("selling.profileUsers.tooMany");
+    return;
+  }
   const form = event.currentTarget as HTMLFormElement;
   if (!form.checkValidity()) {
     const control = form.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
@@ -550,8 +633,22 @@ async function save(event: SubmitEvent) {
     profileTab.value = "general";
     return;
   }
+  const cashByCurrency = new Map<string, string>();
+  for (const payment of acceptedPayments.value.filter(payment => payment.kind === "cash")) {
+    const currency = paymentCurrency(payment);
+    const first = cashByCurrency.get(currency);
+    if (first) {
+      profileTab.value = "payments";
+      error.value = t("selling.duplicateCashPayments", { currency, first, second: payment.name });
+      return;
+    }
+    cashByCurrency.set(currency, payment.name);
+  }
   const updated: ProfileConfig = {
     ...config.value,
+    payment_types: config.value.payment_types.map(type => ({ ...type,
+      require_customer: type.require_customer ?? defaultPaymentRequiresCustomer(paymentOptionsById.value.get(type.id)?.payment_type_group),
+    })),
     prompt_guest_cover: config.value.prompt_guest_cover ?? false,
     table_status_colors: { ...tableStatusColors.value },
     selected_ids: selectedIds.value.length ? selectedIds.value : null,
@@ -588,6 +685,8 @@ async function save(event: SubmitEvent) {
     return;
   }
   saving.value = true;
+  let profileWritten = false;
+  let savingUserAccess = false;
   try {
     if (active.value && !currentProfile.value?.is_active) {
       await refreshQuota();
@@ -610,6 +709,7 @@ async function save(event: SubmitEvent) {
       body: JSON.stringify(body),
     });
     currentProfile.value = saved;
+    profileWritten = true;
     originalConfig = editableConfig(saved.pending_config ?? saved.config);
     config.value = JSON.parse(JSON.stringify(originalConfig));
     name.value = saved.name;
@@ -618,15 +718,31 @@ async function save(event: SubmitEvent) {
     selectedIds.value = [...(config.value.selected_ids ?? [])];
     tableGroupIds.value = [...(config.value.table_group_ids ?? [])];
     tableStatusColors.value = { ...posTableStatusColors, ...config.value.table_status_colors };
+    if (JSON.stringify([...selectedUserIds.value].sort()) !== JSON.stringify([...originalUserIds].sort())) {
+      savingUserAccess = true;
+      await store.request(`/api/admin/pos/profiles/${encodeURIComponent(saved.id)}/grants`, {
+        method: "PUT", body: JSON.stringify({ user_ids: selectedUserIds.value }),
+      });
+      originalUserIds = [...selectedUserIds.value];
+      savingUserAccess = false;
+    }
     emit("saved", saved);
   } catch (cause) {
+    if (profileWritten && savingUserAccess) {
+      error.value = t("selling.profileUsers.saveFailed");
+      profileTab.value = "users";
+      emit("refresh");
+      return;
+    }
     if (cause instanceof ControlRequestError && cause.serverCode === "PLAN_POS_PROFILE_LIMIT") {
       error.value = t("selling.profileQuotaReached");
       profileTab.value = "general";
       await refreshQuota().catch(() => undefined);
       if (quotaReached.value) error.value = "";
     } else {
-      error.value = cause instanceof Error ? cause.message : t("selling.saveFailed");
+      error.value = cause instanceof ControlRequestError && cause.status < 500 && locale.value === "en" && cause.serverMessage
+        ? cause.serverMessage
+        : cause instanceof Error ? cause.message : t("selling.saveFailed");
     }
   } finally {
     saving.value = false;

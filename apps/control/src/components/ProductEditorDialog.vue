@@ -289,6 +289,40 @@
           :label="t('pages.catalog.posOptions.allowFree')"
           :disabled="saving"
         />
+        <Checkbox
+          v-model="newProduct.allowAppendQuantity"
+          :label="t('pages.catalog.posOptions.allowAppendQuantity')"
+          :disabled="saving"
+        />
+        <Checkbox
+          v-model="newProduct.isOpenQuantity"
+          :label="t('pages.catalog.posOptions.isOpenQuantity')"
+          :disabled="saving"
+        />
+        <Checkbox
+          v-model="newProduct.isOpenPrice"
+          :label="t('pages.catalog.posOptions.isOpenPrice')"
+          :disabled="saving"
+        />
+        <Checkbox
+          v-model="newProduct.allowSendToKitchen"
+          :label="t('pages.catalog.posOptions.allowSendToKitchen')"
+          :disabled="saving"
+        />
+        <fieldset v-if="newProduct.allowSendToKitchen" class="sm:col-span-2 rounded-lg border border-outline-gray-2 p-4"
+          :aria-busy="printerOptionsLoading">
+          <legend class="px-1 text-sm font-semibold">{{ t("pages.catalog.posOptions.kitchenPrinters") }}</legend>
+          <p class="mb-4 text-sm text-ink-gray-6">{{ t("pages.catalog.posOptions.chooseKitchenPrinters") }}</p>
+          <LoadingText v-if="printerOptionsLoading" :text="t('common.loading')" role="status" />
+          <Alert v-else-if="printerOptionsError" theme="red" :title="printerOptionsError"
+            :primary-action="{ label: t('common.tryAgain'), onClick: loadKitchenPrinters }" />
+          <Alert v-else-if="!kitchenPrinters.length" theme="amber" :title="t('pages.catalog.posOptions.noKitchenPrinters')" />
+          <div v-else class="grid max-h-64 gap-3 overflow-y-auto">
+            <Checkbox v-for="printer in kitchenPrinters" :key="printer.id" :label="printer.printer_name"
+              :model-value="newProduct.printerIds.includes(printer.id)" :disabled="saving"
+              @update:model-value="checked => toggleKitchenPrinter(printer.id, Boolean(checked))" />
+          </div>
+        </fieldset>
       </TabPanel>
       </SettingsTabs>
     </form>
@@ -367,10 +401,11 @@
 
 <script setup lang="ts">
 import { List, ListCell, ListHeader, ListHeaderCell, ListRow } from "frappe-ui/list";
-import { Alert, Button, Checkbox, TabPanel, TextInput, Textarea } from "frappe-ui";
+import { Alert, Button, Checkbox, LoadingText, TabPanel, TextInput, Textarea } from "frappe-ui";
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Check, ChevronDown } from "lucide-vue-next";
+import type { Printer } from "../../../../shared/printers";
 import { descriptionText } from "../../../../shared/descriptionText";
 import {
   useAdminStore,
@@ -443,10 +478,47 @@ const newProduct = reactive({
   allowChangePrice: true,
   isOpenProduct: false,
   allowFree: true,
+  allowAppendQuantity: true,
+  isOpenQuantity: false,
+  isOpenPrice: false,
+  allowSendToKitchen: false,
+  printerIds: [] as string[],
   mediaIds: [] as string[],
   imageUrl: "",
   sortOrder: 0,
 });
+const kitchenPrinters = ref<Array<Pick<Printer, "id" | "printer_name" | "group_item_by">>>([]);
+const printerOptionsLoading = ref(false);
+const printerOptionsError = ref("");
+let printerOptionsRequest = 0;
+watch([productOpen, () => newProduct.allowSendToKitchen], ([open, enabled]) => {
+  if (open && enabled) void loadKitchenPrinters();
+  else {
+    printerOptionsRequest++;
+    printerOptionsLoading.value = false;
+    printerOptionsError.value = "";
+  }
+});
+async function loadKitchenPrinters() {
+  const request = ++printerOptionsRequest;
+  printerOptionsLoading.value = true;
+  printerOptionsError.value = "";
+  try {
+    const result = await store.request("/api/admin/products/printer-options");
+    if (request !== printerOptionsRequest) return;
+    kitchenPrinters.value = result.printers;
+    const available = new Set(kitchenPrinters.value.map(printer => printer.id));
+    newProduct.printerIds = newProduct.printerIds.filter(id => available.has(id));
+  } catch {
+    if (request === printerOptionsRequest) printerOptionsError.value = t("pages.catalog.posOptions.printerLoadFailed");
+  } finally {
+    if (request === printerOptionsRequest) printerOptionsLoading.value = false;
+  }
+}
+function toggleKitchenPrinter(id: string, checked: boolean) {
+  newProduct.printerIds = checked ? [...new Set([...newProduct.printerIds,id])]
+    : newProduct.printerIds.filter(value => value !== id);
+}
 const categoryPickerOpen = ref(false);
 const categorySearch = ref("");
 const categoryButton = ref<InstanceType<typeof Button>>();
@@ -666,6 +738,11 @@ function resetProduct(useRememberedFields = false) {
     allowChangePrice: true,
     isOpenProduct: false,
     allowFree: true,
+    allowAppendQuantity: true,
+    isOpenQuantity: false,
+    isOpenPrice: false,
+    allowSendToKitchen: false,
+    printerIds: [] as string[],
     mediaIds: [],
     imageUrl: "",
     sortOrder: 0,
@@ -733,6 +810,11 @@ function openEditProduct(item: Product, priceEntries: ProductPriceEntry[]) {
     allowChangePrice: item.allowChangePrice !== 0 && item.allowChangePrice !== false,
     isOpenProduct: Boolean(item.isOpenProduct),
     allowFree: item.allowFree !== 0 && item.allowFree !== false,
+    allowAppendQuantity: item.allowAppendQuantity !== 0 && item.allowAppendQuantity !== false,
+    isOpenQuantity: Boolean(item.isOpenQuantity),
+    isOpenPrice: Boolean(item.isOpenPrice),
+    allowSendToKitchen: Boolean(item.allowSendToKitchen),
+    printerIds: [...(item.printerIds ?? [])],
     mediaIds: images.map((image) => image.id),
     imageUrl: item.imageUrl || "",
     sortOrder: Number(item.sortOrder ?? 0),
@@ -781,6 +863,12 @@ async function submitProduct(event: SubmitEvent) {
 }
 
 async function saveProduct(saveAndNew = false) {
+  if (newProduct.allowSendToKitchen && (printerOptionsLoading.value || printerOptionsError.value || !newProduct.printerIds.length)) {
+    productTab.value = "pos";
+    formError.value = printerOptionsLoading.value ? t("common.loading") :
+      printerOptionsError.value || t("pages.catalog.posOptions.chooseKitchenPrinters");
+    return;
+  }
   const rating =
     newProduct.rating === "" || newProduct.rating == null
       ? null
@@ -845,6 +933,7 @@ async function saveProduct(saveAndNew = false) {
     );
     const payload = {
       ...newProduct,
+      printerIds: newProduct.allowSendToKitchen ? [...newProduct.printerIds] : [],
       description: newProduct.description === descriptionText(storedDescription.value)
         ? storedDescription.value
         : newProduct.description,

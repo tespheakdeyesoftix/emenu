@@ -1173,6 +1173,7 @@ class RegisterAuthority {
     }
     final quoteContext = {
       ...savedQuote,
+      'payment_types': context['payment_types'] ?? savedQuote['payment_types'],
       'profile': {...quoteProfile, 'config': config},
     };
     final business = jsonObject(quoteContext['business']);
@@ -1269,6 +1270,7 @@ class RegisterAuthority {
       'unit_price_minor','subtotal_minor','total_minor','tax_minor',
       'base_price_override_minor','price_change_reason','is_free','free_reason',
       'discount_minor','discount_bps','discount_note','note',
+      'product_name',
     ];
     Json project(Json line, List<String> fields) => {for (final field in fields) field: line[field]};
     if (locked && (
@@ -1503,14 +1505,12 @@ class RegisterAuthority {
       'cancel_print_reason': ?cancelPrintReason,
       'table_label': tableLabel,
       'guest_cover': cover,
-      'template': config['receipt_template'],
-      'copies': config['print_copies'] ?? 1,
       'payment_type_names': {
         for (final type in types) type['id'] as String: type['name'],
       },
     };
     Json productDetails(CartLine line) => {
-      'product_name': line.product['name'],
+      'product_name': line.saleProductName,
       'portion_name': [
         for (final key in ['label', 'label_km', 'label_en', 'label_zh'])
           line.portion?[key],
@@ -1640,6 +1640,16 @@ class RegisterAuthority {
     }
 
     final payments = jsonRows(input['payments']).map(_payment).toList();
+    if (!isNamedPaymentCustomer(customer) &&
+        payments.any((entry) =>
+            entry['entry_type'] != 'change' &&
+            (entry['amount_minor'] as int) > 0 &&
+            types.any((type) =>
+                type['id'] == entry['payment_type_id'] &&
+                paymentCurrencies(type).contains(entry['currency']) &&
+                paymentTypeRequiresCustomer(type)))) {
+      throw const FormatException('PAYMENT_CUSTOMER_REQUIRED');
+    }
     final tip = input['tip_minor'] ?? 0;
     if (tip is! int) throw const FormatException('INVALID_TIP');
     if (tip != 0 && (context['capabilities'] as Map?)?['sale_tips'] != true) {
@@ -1761,6 +1771,9 @@ class RegisterAuthority {
         }
       }
       final line = CartLine.fromCatalog(product, row, selected);
+      if (line.isOpenProduct && (line.openProductName == null || line.basePriceOverride == null)) {
+        throw const FormatException('INVALID_OPEN_PRODUCT');
+      }
       return line.withQuantity(line.quantity, order: existing?.order);
     }).toList();
   }

@@ -699,8 +699,6 @@ export async function saveSale(
       business_name: identity.business_name,
       profile_name: profile.name,
       branch_name: profile.branch_name,
-      template: config.receipt_template,
-      copies: config.print_copies,
     });
     writes.push(
       sql(
@@ -898,6 +896,23 @@ function salePayments(
   return entries;
 }
 
+async function requirePaymentCustomer(
+  context: PosContext,
+  types: PaymentType[],
+  entries: ReturnType<typeof salePayments>,
+  customerId: string,
+  allowNewCustomer = false,
+) {
+  const required = entries.find(entry => entry.entry_type === "tender" && entry.amount_minor > 0 &&
+    types.some(type => type.id === entry.payment_type_id && type.currency === entry.currency && type.require_customer));
+  if (!required) return;
+  const customer = await sql(context.db,
+    "SELECT is_walk_in FROM pos_customers WHERE business_id=? AND id=?",
+    context.identity.business_id, customerId).first<{ is_walk_in: number }>();
+  if (customer?.is_walk_in || customerId === `walkin_${context.identity.business_id}` || (!customer && !allowNewCustomer))
+    invalid(`Select a customer before using ${required.payment_type_name}`);
+}
+
 function insertSalePayments(
   db: D1Database,
   id: string,
@@ -943,12 +958,14 @@ async function checkout(
   if ((day?.id ?? null) !== sale.working_day_id)
     conflict("The bill belongs to a different working day", "BILL_WORKING_DAY_CHANGED");
   const tip = integer(command.body.tip_minor ?? 0, "tip_minor", 0, MAX_AMOUNT - sale.total_minor);
+  const types = await paymentTypes(context);
   const entries = salePayments(
     command.body.payments,
-    await paymentTypes(context),
+    types,
     sale,
     tip,
   );
+  await requirePaymentCustomer(context, types, entries, sale.customer_id);
   const guard = openSaleGuard(openGuard(day, shift), sale, revision);
   return command.commit(
     200,
@@ -1140,6 +1157,7 @@ export async function importStoreSale(
   }
   const cover = inputGuestCover(body.guest_cover, table, context.config.prompt_guest_cover === true);
   const customer = recordId(body.customer_id, "customer_id");
+  if (status === "paid") await requirePaymentCustomer(context, types, entries, customer, true);
   const note = optionalText(body.note, "sale note", 500);
   const receipt = object(body.receipt);
   const template = object(receipt.template);
@@ -1172,7 +1190,7 @@ export async function importStoreSale(
       }
       return false;
     };
-    const columns = ["product_id","portion_id","price_list_id","quantity","unit_price_minor",
+    const columns = ["product_id","product_name","portion_id","price_list_id","quantity","unit_price_minor",
       "subtotal_minor","discount_minor","discount_bps","tax_minor","total_minor","note",
       "base_price_override_minor","price_change_reason","free_reason","discount_note"];
     const unchanged = lines.length === savedLines.length && lines.every((line,i) => {

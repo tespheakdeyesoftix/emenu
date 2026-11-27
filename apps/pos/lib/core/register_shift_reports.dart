@@ -11,6 +11,14 @@ bool shiftManager(String role) => role == 'owner' || role == 'manager';
 String shiftCountKey(Json row) =>
     '${row['payment_type_id']}:${row['currency']}';
 
+String? shiftCountNote(Object? value) {
+  if (value == null) return null;
+  if (value is! String || value.trim().length > 500) {
+    throw const FormatException('cart_note_too_long');
+  }
+  return value.trim().isEmpty ? null : value.trim();
+}
+
 Json shiftDayBillFields(HeldBill bill) {
   final payload = jsonObjectFromString(bill.payload);
   return {
@@ -47,7 +55,7 @@ Json reviewRegisterShift(Json shift, Json input) {
   final rows = jsonRows(shift['counts']);
   final counts = jsonRows(input['counts']);
   final declared = {
-    for (final row in counts) shiftCountKey(row): row['declared_minor'],
+    for (final row in counts) shiftCountKey(row): row,
   };
   if (counts.length != rows.length || declared.length != rows.length) {
     throw const FormatException('INVALID_AMOUNT');
@@ -56,12 +64,17 @@ Json reviewRegisterShift(Json shift, Json input) {
     'shift_id': shift['id'],
     'activity_revision': shift['activity_revision'],
     'counts': [
-      for (final row in rows) _variance(row, declared[shiftCountKey(row)]),
+      for (final row in rows)
+        _variance(
+          row,
+          declared[shiftCountKey(row)]?['declared_minor'],
+          declared[shiftCountKey(row)]?['note'],
+        ),
     ],
   };
 }
 
-Json _variance(Json row, Object? amount) {
+Json _variance(Json row, Object? amount, Object? note) {
   if (amount is! int ||
       amount.abs() > maxPosAmount ||
       (row['payment_kind'] == 'cash' && amount < 0)) {
@@ -71,6 +84,7 @@ Json _variance(Json row, Object? amount) {
     ...row,
     'declared_minor': amount,
     'variance_minor': amount - (row['expected_minor'] as int),
+    'note': shiftCountNote(note),
   };
 }
 
@@ -127,13 +141,19 @@ class RegisterShiftReports {
       if (current == null || current['id'] != id) throw _unavailable;
       final pending = await database.pendingShiftBillIds(profileId);
       final snapshot = {...current};
-      if (manager || kind == 'review') {
+      final cached = await database.readSnapshot(profileId);
+      final config = jsonObject(
+        jsonObject(jsonObject(cached?['context'])['profile'])['config'],
+      );
+      final showClosingAmounts =
+          config['show_cash_float_closing_amount'] != false;
+      if (manager || showClosingAmounts || kind == 'review') {
         snapshot['counts'] = await _closingBreakdown(store.epoch, current);
       }
       return {
         ... (kind == 'review'
             ? reviewRegisterShift(snapshot, jsonObject(input['count']))
-            : cashierShiftMetadata(snapshot, manager)),
+            : cashierShiftMetadata(snapshot, manager || showClosingAmounts)),
         'pending_bill_ids': pending,
       };
     }

@@ -15,10 +15,13 @@ Use an existing eMenu Control owner or manager session for setup. Send its beare
 | `GET /profiles`, `GET /profiles/{id}`                    | Read profile settings and any queued configuration                    |
 | `POST /profiles`, `PATCH /profiles/{id}`                 | Create, update, or deactivate a profile                               |
 | `GET /profiles/{id}/grants`, `PUT /profiles/{id}/grants` | Read or replace explicit staff grants with `{"user_ids":["user-id"]}` |
+| `GET /profile-users` | List this business's user IDs, names, emails and roles for profile selection |
 | `GET /payment-types`, `POST /payment-types`              | List or create business payment types                                 |
 | `GET /payment-types/{id}`, `PATCH /payment-types/{id}`   | Read a payment type or rename it                                      |
 | `GET /customers`, `POST /customers`                      | List or create customers by name and optional `external_reference`    |
 | `GET /customers/{id}`, `PATCH /customers/{id}`           | Read or edit a customer                                               |
+
+In Admin Control, the POS profile editor has a **Users** tab when creating or editing a profile. Select staff from the current business; owners and managers retain automatic access. The tab uses the existing `pos_profile_grants` links, so changes also appear under **Users → POS profile access**. The editor saves the profile before replacing changed grants. If the grant request fails, it retains the saved profile ID and selections so retrying Save updates the same profile.
 
 Create payment types first, for example `{"name":"Cash USD","kind":"cash","currency":"USD"}` and `{"name":"Cash Riel","kind":"cash","currency":"KHR"}`. Use their returned IDs in the profile. Valid kinds are `cash`, `card`, `qr`, and `other`. Each profile entry requires a single `currency` of `USD` or `KHR`. If the payment type has its own currency, the profile must use that currency. Use two payment types to accept both currencies. For existing entries that accepted both, the migration uses the business's primary currency.
 
@@ -40,12 +43,6 @@ Create payment types first, for example `{"name":"Cash USD","kind":"cash","curre
     ],
     "default_payment_type_id": "replace-with-cash-usd-id",
     "default_customer_id": null,
-    "receipt_template": {
-      "title": "Patio",
-      "footer": "Thank you",
-      "show_tax": true
-    },
-    "print_copies": 2,
     "tax_mode": "inclusive",
     "tax_rate_bps": 1000
   }
@@ -66,77 +63,19 @@ The setup API and `GET /context` return the array in `config.tax_rules`. Send an
 
 Save `config.default_tax_rule_id` with the ID of a rule in this profile, or `null` to clear the selection. Profile responses include that ID and the full selected rule as `config.default_tax_rule`. Removing the selected rule clears the default. An omitted array on a profile update retains the saved rules. Registers use the latest saved tax settings while editing a bill, including when the profile has a pending update. Bill writes with lines recalculate with the same rule. Paid sales retain their recorded tax amounts.
 
-### Receipt designs
-
-The authoring guide lists every version 1 YAML option, its scope and limits, and complete templates for POS receipts, kitchen tickets and stickers. Open it from **Field reference** or **Edit YAML → Layout reference**. The field picker lists supported placeholders with their meanings and sample values. [Receipt template guide and examples](../apps/control/public/receipt-template-guide.html)
-
-In Admin Control, open a POS profile’s **Receipt templates**. Technical support sessions and owners or managers with an explicit receipt-design editing grant for that business can create, enable, and save designs. Other owners and managers can preview them. Every profile starts with a POS receipt, a kitchen order ticket, and a label sticker. Initially only the POS receipt is enabled. Use **Add template** to pick a preset or **Clone** to make an inactive copy. Multiple designs of a type may be active. At most one active design per type may be the default. Choosing another default keeps the previous design active. Deactivating a default clears its default flag.
-
-`GET /context` returns `profile.config.receipt_designs` with `version`, `revision`, `business`, and `templates`. Each entry contains `id`, `name`, `type` (`pos_receipt`, `kot`, or `label_sticker`), `enabled`, `is_default`, `print_copies`, and a compiled JSON `layout`. For `pos_receipt`, use `request_bill_copies` when printing a requested bill (`bill_requested`) and `close_sale_copies` when printing the receipt for a closed sale (`paid`). For example, `{"request_bill_copies":1,"close_sale_copies":2}` means one requested bill and two paid receipts. Each count accepts 1–10 and defaults to 1 for new designs. Old single-count receipts inherit `print_copies` for both events. POS receipt responses also expose `print_copies` equal to the closed-sale count for older clients. KOTs and stickers use `print_copies`. For stickers, apply that count to each unit label and keep its original index and total on each copy. Offer active designs for manual selection and select the active default for automatic printing. If no default is selected, skip automatic selection. Existing saved lists inherit their previously enabled design as the default. Technical saves take effect on the next context fetch.
-
-| Layout element | Rendering contract for version 1 |
-| --- | --- |
-| Paper and font | `paper_mm` and sticker `height_mm` use millimetres. `size_pt` uses points. Fonts are Noto Sans Khmer, Battambang, or sans-serif. A thermal client needs locally available Khmer fonts, text shaping, and a graphics-capable print path for Khmer output. |
-| Blocks | Render `blocks` in sequence. A block contains `text`, `logo_mm`, `columns`, `divider: true`, `items`, `payments`, or `each` with nested `blocks`. Optional styles are `align`, `size_pt`, `bold`, and `font`. Skip a block when its optional `when_present` field resolves to empty. |
-| Headers | `columns` contains a block list per column, with relative `widths`. Place a logo in the first column and business text in the next, or stack them as separate blocks. Resolve `logo_mm` from `profile.config.assets.print_logo_url`, falling back to `receipt_designs.business.logo_url` when no print logo is set. Apply optional per-template `layout.business` overrides for `name_km`, `name_en`, `contact`, or `vattin` before expanding text. The envelope supplies the configured business name and branch contact details. The technical user can enter the second name and VAT number in the YAML. |
-| Bill and summary text | Expand double-brace placeholders using business fields, `bill.number`, `bill.table`, `bill.cashier`, `bill.date`, and formatted `sale.subtotal`, `sale.discount`, `sale.tax`, or `sale.total`. Use `printer.name` for the destination kitchen printer. Missing values render as empty strings. |
-| Product table | `items` defines column order, labels, and relative widths for `description`, `quantity`, `price`, and `amount`. Compose the description from ordered `code`, `name`, `modifiers`, `portion`, and `note` entries. Skip empty entries and values matching `hide_if` after trimming and case folding. Each entry can add a `prefix`. Consecutive `inline: true` entries share a line separated by spaces. |
-| Table headers | In an `items` or `payments` block, `header: { underline: true, background: "#000000", color: "#ffffff" }` draws a solid black line below the header row, a black background, and white text. Each property is optional. Quote six-digit hex colors in YAML. Body cells keep their own style. |
-| Sticker count | `repeat: order_quantity` represents one label per ordered unit in line order. Each label shows its current unit. `label.index` is one-based and `label.total` is the sum of order quantities. An order with quantities 2 and 1 yields 1/3, 2/3, and 3/3. Remove the counter text to hide numbering. |
-
-Under **Edit YAML**, **Upload print logo** stages a shared asset and the copy selectors set the counts for this template. Save applies these settings. The design PUT accepts an optional `print_logo_media_id` from the business media upload. Send `null` to clear the shared logo, or omit the field to keep it. The design GET returns `assets.print_logo_url`.
-
-Open **Field reference** on the template list or in the editor for searchable field names, meanings, examples and YAML snippets. In `text` or `when_present`, bind `sale.*` to the saved sale, and bind `business`, `profile`, `operator`, `working_day`, and `cashier_shift` to register context. Overlay receipt business values on the business context. Missing data resolves to empty. Fields ending in `_minor` use the source currency’s minor units. The formatted amount aliases use the document or tender currency.
-
-Use `product.*` in an `items` column or description, and `payment.*` in a `payments` column. For free-form rows, a block with `each: products`, `each: voided_products`, or `each: payments` renders its nested blocks once per record in the sale’s `lines`, `voided_lines`, or `payments`, respectively. Within that row use double-brace placeholders or `when_present` with the matching prefix. A sticker’s products are scoped to the current unit. For raw database JSON fields, serialize the parsed API snapshot (`sale.receipt`, `sale.tax_rule`, `sale.bill_discount`, or the current line’s `modifiers`). The reference also lists individual fields for tax rules, discounts and receipt snapshots.
-
-To label free items, put `{ text: "FREE", when: is_free, inline: true, bold: true }` immediately after the inline name entry in `description`. Render this literal label only when the current sale line’s boolean `is_free` is true. Omit the entire entry, including its spacing, for other lines.
-
-Use a numeric `when` on any layout block to control visibility. For example, these summary rows display the formatted amounts only when the underlying minor-unit amounts are positive.
-
-```yaml
-  - { text: "Tax {{sale.tax}}", when: "sale.tax_minor > 0", align: right }
-  - { text: "Discount {{sale.discount}}", when: "sale.discount_minor > 0", align: right }
-```
-
-The compiled block in `GET /context` carries a comparison such as `"when": {"field":"sale.tax_minor","operator":">","value":0}`. Resolve the field in the block’s current scope and compare its raw value before formatting. Numeric operands support `>`, `>=`, `<`, `<=`, `==`, and `!=`. Missing, blank, and nonnumeric values make numeric comparisons false. Omit the entire block when the comparison fails. When both `when` and `when_present` are set, both must pass.
-
-For text, compare with a single- or double-quoted literal using `==` or `!=`. Equality also accepts `=` in YAML and compiles to `==`. Compare strings exactly, including case. A missing or non-string field fails both text operators. The compiled `value` is a JSON string. Use the sale status `bill_requested` for a requested bill and `paid` for a closed, settled sale.
-
-```yaml
-  - { text: "INVOICE", align: center, when: 'sale.status == "bill_requested"' }
-  - { text: "RECEIPT", align: center, when: 'sale.status == "paid"' }
-```
-
-**Date and currency formats.** In the editor, choose **Date and currency formats → Apply to YAML**, or add either top-level setting directly. Quote currency masks because YAML treats a space followed by `#` as a comment.
-
-```yaml
-date_format: "DD/MM/YYYY hh:mm A"
-currency_format: "#,###,##0 ៛"
-```
-
-`date_format` formats bill dates, posting dates and timestamp fields. Use `YYYY` or `YY` for year, `M`, `MM`, `MMM` or `MMMM` for month, `D` or `DD` for day, `d` through `dddd` for weekday, `H` or `HH` for 24-hour time, `h` or `hh` for 12-hour time, `m/mm` and `s/ss` for minutes and seconds, `SSS` for milliseconds, `A/a` for AM/PM, and `Z/ZZ` for the timezone offset. Enclose literal words in square brackets. Render timestamps in the business timezone. Calendar dates retain their day and use midnight when time tokens are present. For `bill.date`, use the settlement time, then the latest update or creation time.
-
-`currency_format` formats sale and line monetary fields, price and amount columns, and tender or change amounts for display. USD minor units are cents and KHR minor units are whole riel. The `USD` preset uses `$#,##0.00`; `KHR` uses `#,##0 ៛`. A custom mask can place the currency before or after the number, set grouping with commas, and mix required `0` and optional `#` fractional digits. For example, `"$ #,###,##0.##"` renders 1234.50 USD as `$ 1,234.5`. A plain numeric mask keeps each amount’s own currency. A currency code or symbol selects that output currency. For conversion, multiply base-currency major units by the sale’s recorded secondary exchange rate, or divide in the reverse direction. Read each payment’s own currency. A missing conversion rate produces an empty value. Apply formatting at display time only. Omitted or null settings retain previous display behavior.
-
-The Admin Control endpoint `/api/admin/pos/profiles/{id}/receipt-designs` returns YAML, the current revision, and the caller’s `can_edit` flag on GET. Authorized editors save the complete list with PUT and the revision they read. An outdated revision returns HTTP 409. Existing register clients can continue reading the older fields below.
-
-### Legacy receipt settings
-
-The older `config.receipt_templates` list contains templates of type `receipt`, `kitchen_receipt`, or `qr_label`. It includes the language, paper width, copy count, title, footer, text size, heading alignment, and printable fields. QR labels also specify label height, QR size, link target, and caption.
-
-Set `config.default_receipt_templates` with the template ID for each type. The IDs must belong to matching templates in the profile. Send `null` for a default to clear it. Removing a template clears its default. `GET /context` returns the template list and defaults. Current POS checkout uses the profile’s `receipt_template` and `print_copies` values.
-
-A profile belongs to one branch. A `PATCH` with `config` replaces the full configuration. The API returns `pending_config` while a shift or unpaid bill is open, and promotes it after the last such activity closes. The register uses the latest saved tax settings during bill edits. For a profile already using menus, newly selected menus and a valid default menu take effect in `GET /context`, the catalog, and sale pricing while the update is pending. Menu removals and catalog mode changes take effect when the pending profile is promoted. An owner or manager can deactivate an idle profile. Paid bills keep the receipt and amounts captured with them.
+A profile belongs to one branch. A `PATCH` with `config` replaces the full configuration. The API returns `pending_config` while a shift or unpaid bill is open, and promotes it after the last such activity closes. The register uses the latest saved tax settings during bill edits. Accepted payment methods, their order, customer requirements, and the default payment method also take effect immediately from the latest saved configuration, including for existing unpaid bills. This does not promote unrelated pending settings, reprice requested bills, or rewrite opening floats and recorded tenders; shift reconciliation retains its captured payment configuration. For a profile already using menus, newly selected menus and a valid default menu take effect in `GET /context`, the catalog, and sale pricing while the update is pending. Menu removals and catalog mode changes take effect when the pending profile is promoted. An owner or manager can deactivate an idle profile. Paid bills keep the receipt and amounts captured with them.
 
 ## Sign in and start a register
 
 All routes in this section and below use `/api/integrations/pos/v1`.
 
 1. Send `POST /auth/login` with `business_slug`, `email`, `auth_version`, and `password_proof`. The discovery token is valid for 15 minutes.
-2. Send `GET /profiles` with the discovery token. Owners and managers can select active profiles in their business. Other staff need a profile grant.
+2. Send `GET /profiles` with the discovery token (or a valid existing profile token). Owners and managers can select active profiles in their business. Other staff need a profile grant.
 3. Send `POST /sessions` with the discovery token and `{"profile_id":"..."}`. Use the returned profile token for register requests. It expires after 12 hours.
-4. Call `GET /context` to read the selected profile, effective settings, operator, business currency, local date, current working day, and current shift. Read copy counts from `profile.config.receipt_templates` and tax modes from `profile.config.tax_rules`. Call `DELETE /sessions/current` to revoke the bearer token used for that request.
+4. Call `GET /context` to read the selected profile, effective settings, operator, business currency, local date, current working day, and current shift. Read tax modes from `profile.config.tax_rules`. Call `DELETE /sessions/current` to revoke the bearer token used for that request.
+
+To switch profiles while signed in, refresh `GET /profiles`, then call `POST /sessions` with the selected ID and the current password-authorized profile token. Only profiles in the same branch can be selected this way, and source and destination grants are rechecked. The new session cannot outlive the source session. A device-renewed token returns `PASSWORD_SESSION_REQUIRED`; authenticate the current user again to obtain a discovery token. Keep old profile credentials for queued sync, preserve drafts per profile, and reload context, catalog, tables, permissions, and the destination profile's local draft before rendering its screen. Paired tills remain bound to their store profile.
+
 
 `operator.permissions.allow_change_tax_rule` is the boolean **Allow Change Tax Rule** setting managed under Users in Admin Control. It defaults to `false` for staff and managers unless explicitly enabled; owners always receive `true`. Changes appear on the next `GET /context`, including for existing POS sessions. Older Admin Control clients that omit this flag preserve the stored choice.
 
@@ -217,6 +156,13 @@ To release an assignment, close operating activity and drain the register’s jo
 For a menu-based profile, send `GET /catalog?menu_id=<menu-or-submenu-id>&page=1&page_size=100` to read one menu and all of its descendants. `nodes` includes the chosen menu with `parent_id: null` and its subtree on each page. `products` includes products assigned anywhere under that menu, including directly to it, and `menu_ids` contains only assignments within that subtree. Omit `menu_id` to load the full profile catalog, or use `profile.config.default_menu_id` from `GET /context` to open the default menu. A menu outside the active profile scope returns `404`. Category-based profiles return `400` if you pass `menu_id`.
 
 Each catalog product includes the boolean fields `allow_discount`, `allow_change_price`, `is_open_product`, and `allow_free`. Configure them in the product editor's **POS Option** tab. Discount, price changes, and free items default to enabled. Open product defaults to disabled. These fields require migration `0090_product_pos_options.sql` and the updated Worker.
+
+Catalog products also include `allow_append_quantity` (default `true`), `is_open_quantity` (default `false`), and `is_open_price` (default `false`), configured independently in the same tab. These additional fields require migration `0109_product_quantity_price_options.sql`. They are product metadata exposed by the catalog API; this update does not change POS app behavior or sale/order processing.
+
+The product editor also provides **Allow send to kitchen order** (default off). When enabled, select at least one KOT Printer. Admin product requests use `allowSendToKitchen` and `printerIds`; omitting both preserves saved routing, while disabling clears the links. Links are stored in the tenant-scoped `product_printers` table, not JSON on `products`. The catalog returns `allow_send_to_kitchen` and `printers` (each with `id`, `printer_name`, `group_item_by`), or an empty printer array when disabled. Receipt Printers and another business's printers cannot be assigned. Assigned printers must be unlinked before deletion or changing to Receipt type. This requires migration `0110_product_kitchen_printers.sql` and does not add POS app printing behavior.
+
+From **Selling → Printers**, **Assign products** is available for KOT printers. Select products across pages and category filters, or select multiple categories (including descendants). Admin Control uses `GET /api/admin/pos/printers/{id}/products` with optional `category_id`, `query`, `page`, `page_size`, and `POST` to the same URL with `product_ids` and/or `category_ids`. All IDs must belong to the current business. The write atomically enables kitchen orders and adds links with `ON CONFLICT(business_id,product_id,printer_id) DO NOTHING`; it preserves other printer links. Overlapping selections and retries cannot duplicate links. The response reports `matched`, `added`, and `already_assigned`. Category selection applies to existing products at assignment time.
+
 4. Send `POST /sales` with one or more lines. Each line has a `product_id` and `quantity`, plus a `portion_id` or `modifier_ids` when applicable. Supply a `table_id` when using a table and a `customer_id` to override the profile default. The response is the server-priced bill with a revision, line snapshots, and receipt configuration.
 5. Use `PATCH /sales/{id}` with the current `revision` to edit a bill. Supplying `lines` replaces and reprices the entire set. Omit `lines` to keep the saved quote while changing fields such as the note or table. To cancel an unpaid bill, send `POST /sales/{id}/cancel` with `revision` and `reason`.
 6. Send `POST /sales/{id}/checkout` with the saved `revision`, `expected_total_minor`, and all payments. Use the returned sale and its `receipt` object to print the configured number of copies. Store the sale ID and track printing separately so an HTTP retry does not print another copy.
@@ -335,3 +281,14 @@ Remove-Item Env:POS_PASSWORD
 The second phase records simulated split cash and QR payments, renders the receipt to stdout, and closes the shift with simulated declared amounts before closing the working day. For the two-profile staging check, sign in on a second profile at the branch while the first day is open. Confirm both profiles see the same working day and have independent shifts, bills, and counts. Resolve the second profile’s activity before the manager closes the day.
 
 Apply the additive D1 migration before deploying the Worker candidate. Run the staging flow against a separate staging Worker and D1 database, then follow the [existing production rollout](production-deployment.md#6-staged-rollout-for-active-businesses) for pilot provisioning.
+
+
+### POS receipt printer assignments
+
+`GET /api/integrations/pos/v1/printers` requires an authorized profile session. It returns `{printers: [{id, printer_name, printer_type, group_item_by}], has_more: false}` for the session's business; callers cannot override the business. `GET /context` includes the same `printers` directory for offline use. Apply the existing printer-directory/type migrations (0107 and 0108) before deploying this API.
+
+In **Settings → POS receipt settings**, the register previews its built-in Classic thermal receipt. Owners and managers save it with `PUT /api/integrations/pos/v1/settings/pos-receipt`. The request contains `template_id` (`pos_receipt`), `paper_mm` (58 or 80), `header_font` (`noto_khmer` or `kh_muol`), `heading` (up to 100 characters), `footer` (up to 160), and the integer fields `request_bill_copies` and `close_sale_copies` (1–10). Optional header fields are `business_name_km` and `business_name_en` (100 characters each), `khmer_size_pt` (8–30, null for automatic), `show_logo` (boolean), `logo_position` (top or left), `address` (300 characters), `phone` (80), and `vatin` (64). The optional `bill_info.cells` is a rectangular grid of 1–8 rows and 1–3 columns. Each entry is null (empty) or a field with a literal label, independent `label_align` and `value_align` (left, center, right), a `stacked` flag, and a field-compatible `format`. Date formats use the business timezone. Amount formats use the bill currency and configured precision. Omitting the grid preserves the saved grid. The optional `items` object holds relative column `widths` (integers 5–60 keyed by `number`, `description`, `quantity`, `price`, `discount`, or `amount`), `hidden_columns` (a list drawn from `number` and `discount`), and `hidden_details` (a list drawn from `code`, `modifiers`, `note`, and `free`). Product table styling uses the booleans `header_background` (default false), `header_border_top` and `header_border_bottom` (both default true). The independent `header_font` and `item_font` accept `noto_khmer` (default), `battambang`, or `kh_muol`. Each of `header_size_pt` and `item_size_pt` accepts an integer from 6 to 18, or null to restore automatic sizing for the paper width. Widths are normalized across visible columns. Empty lists show all options. Omitted header and item preferences are preserved on update. The optional `logo_png` is a base64 PNG of at most 192 × 192 pixels and 160 KiB. Omitting it retains the uploaded receipt logo. Sending null clears the upload and restores the business logo. Without an upload the register reads the current business logo from `profile.config.receipt_logo_url` in the context response. The response to the settings update wraps the saved settings in `pos_receipt`. Other registers receive them in `GET /context` under `profile.config.pos_receipt`.
+
+The POS Settings rail opens Printer settings. Each logical printer can map to multiple physical devices. These mappings are stored locally, scoped by API origin, business and POS profile, and never uploaded to Control. Request Bill, Close Sale and explicit receipt reprints use every assigned device under `Receipt Printer`; `KOT Printer` entries do not receive receipts. Duplicate device endpoints are sent once per bill. Template selection and event copy counts still apply. Each target is attempted independently; failed destinations are reported while the remaining targets continue. Automatic retries do not resend an already attempted spool job. Check the output before explicitly reprinting after a partial failure.
+
+Discovery lists installed Windows printer queues (including USB, paired Bluetooth and network queues) and present serial ports for paired Bluetooth SPP/USB serial printers. Pair Bluetooth and install USB drivers in Windows first. LAN discovery probes one selected local IPv4 /24 at a time on TCP 9100, 9101 and 9102 without sending print data; a known address and custom raw ESC/POS port may also be added. IPP (631) and LPR (515) must use an installed Windows queue. Raw network/serial printers use raster ESC/POS, retaining shaped Khmer text. Per-device options include print-head width, DPI, margin and serial baud rate. Microsoft Print to PDF remains available as a Windows device; PDFs are saved in the application's receipt-printing folder.

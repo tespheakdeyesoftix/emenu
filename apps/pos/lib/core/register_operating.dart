@@ -5,6 +5,7 @@ import 'package:timezone/timezone.dart' as tz;
 import 'pos_api.dart';
 import 'pricing.dart';
 import 'register_database.dart';
+import 'register_shift_reports.dart' show shiftCountNote;
 
 enum RegisterAction {
   hold,
@@ -345,6 +346,9 @@ class RegisterOperating {
         final amounts = {
           for (final row in declared) _key(row): row['declared_minor'],
         };
+        final notes = {
+          for (final row in declared) _key(row): shiftCountNote(row['note']),
+        };
         if (declared.length != counts.length ||
             amounts.length != counts.length) {
           throw _invalidCount;
@@ -357,8 +361,14 @@ class RegisterOperating {
                 amounts[_key(row)],
                 row['payment_kind'] == 'cash' ? 0 : -maxPosAmount,
               ),
+              'note': notes[_key(row)],
             },
         ];
+        if (closing.any((row) =>
+            row['declared_minor'] != row['expected_minor'] &&
+            row['note'] == null)) {
+          throw const FormatException('shift_variance_note_required');
+        }
         kind = 'close_shift';
         resource = shift['id'] as String;
         payload = {'activity_revision': revision, 'counts': closing};

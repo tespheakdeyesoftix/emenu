@@ -332,6 +332,10 @@ extension TableMethods on SaleService {
       }
       // Close the local cart for the saved bill before switching tables.
       if (!await discardCart()) return;
+    } else if (activeBill != null && !hasUnsavedBillChanges) {
+      // The held bill already contains this revision. Switching tables only
+      // needs to release the local cart, even if the bill can't be edited now.
+      if (!await discardCart()) return;
     } else if (activeBill != null && cart.isEmpty) {
       message.value = 'EMPTY_CART';
       tab.value = SaleService.sellTab;

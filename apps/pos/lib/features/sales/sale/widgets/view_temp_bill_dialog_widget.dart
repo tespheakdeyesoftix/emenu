@@ -308,6 +308,7 @@ class _BillInfoGroup extends StatelessWidget {
 
 typedef _BillItemKey = ({
   Object? productId,
+  String? openProductName,
   String? unit,
   int price,
   Object? portionId,
@@ -327,6 +328,7 @@ List<_BillItem> _groupBillItems(
           ..sort();
     final key = (
       productId: line.product['id'],
+      openProductName: line.openProductName,
       unit: line.product['unit']?.toString().trim(),
       price: line.unit,
       portionId: line.portion?['id'],

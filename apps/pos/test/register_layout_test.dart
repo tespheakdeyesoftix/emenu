@@ -6,6 +6,7 @@ import 'package:emenu_pos/core/pos_api.dart';
 import 'package:emenu_pos/core/register_authority.dart';
 import 'package:emenu_pos/core/register_database.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
+import 'package:emenu_pos/features/sales/sale_controller.dart';
 import 'package:emenu_pos/auths/login_binding.dart';
 import 'package:emenu_pos/auths/login_screen.dart';
 import 'package:emenu_pos/auths/login_service.dart';
@@ -24,6 +25,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:get/get.dart';
 
 class _StaffRegister extends RegisterController {
@@ -284,6 +286,7 @@ void main() {
 
     final controller = RegisterController(database);
     final login = _PinLoginService(controller);
+    FlutterSecureStorage.setMockInitialValues({});
     Get.put<LoginService>(login);
     controller.stage.value = RegisterStage.locked;
     controller.installation.value = const RegisterInstallation(
@@ -320,7 +323,7 @@ void main() {
     final signIn = find.widgetWithText(FilledButton, 'Sign in');
     final pin = tester.widget<TextField>(field).controller!;
     expect(tester.widget<TextField>(field).obscureText, isTrue);
-    expect(tester.widget<FilledButton>(signIn).onPressed, isNull);
+    expect(signIn, findsNothing);
     Future<void> tap(Finder button) async {
       await tester.ensureVisible(button);
       await tester.tap(button);
@@ -331,16 +334,16 @@ void main() {
     await tap(find.byTooltip('Clear PIN entry'));
     expect(pin.text, isEmpty);
 
-    for (final digit in '012349'.split('')) {
+    for (final digit in '01239'.split('')) {
       await tap(find.widgetWithText(OutlinedButton, digit));
     }
-    final extraDigit = find.widgetWithText(OutlinedButton, '7');
-    expect(tester.widget<OutlinedButton>(extraDigit).onPressed, isNull);
+    expect(login.attempts, isEmpty);
     await tap(find.byTooltip('Delete PIN digit'));
+    expect(pin.text, '0123');
+    await tap(find.widgetWithText(OutlinedButton, '4'));
     expect(pin.text, '01234');
-    expect(tester.widget<FilledButton>(signIn).onPressed, isNull);
+    expect(login.attempts, isEmpty);
     await tap(find.widgetWithText(OutlinedButton, '5'));
-    await tap(signIn);
     expect(login.attempts, [('cashier', '012345')]);
     expect(pin.text, isEmpty);
     expect(find.text('Incorrect PIN'), findsOneWidget);
@@ -348,15 +351,17 @@ void main() {
     await tester.ensureVisible(field);
     await tester.enterText(field, '12x3456');
     await tester.pumpAndSettle();
-    expect(pin.text, '123456');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await tester.pumpAndSettle();
+    expect(pin.text, isEmpty);
     expect(login.attempts.last, ('cashier', '123456'));
+    expect(login.attempts, hasLength(2));
 
     await tap(find.widgetWithText(TextButton, 'Sign in with password'));
     final password = find.widgetWithText(TextField, 'Password');
     expect(tester.widget<TextField>(password).controller!.text, isEmpty);
     expect(find.widgetWithText(OutlinedButton, '1'), findsNothing);
+    expect(find.text('Log in using PIN'), findsOneWidget);
+    await tap(find.text('Log in using PIN'));
+    expect(find.widgetWithText(TextField, '6-digit PIN'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -683,6 +688,12 @@ void main() {
     await tester.tap(find.byTooltip('Profile'));
     await tester.pumpAndSettle();
     expect(find.text('cashier@example.test'), findsOneWidget);
+    expect(find.text('Language'), findsOneWidget);
+    tester.view.physicalSize = const Size(430, 800);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextButton, 'ខ្មែរ').hitTestable(), findsOneWidget);
+    tester.view.physicalSize = const Size(1220, 780);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('PIN is off'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(OutlinedButton, '1'), findsOneWidget);
@@ -861,6 +872,39 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getCenter(pay), payPosition);
     expect(pay.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('tables still open after the register loading dialog closes', (tester) async {
+    final database = RegisterDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    addTearDown(Get.reset);
+    final register = RegisterController(database);
+    register.snapshot.value = _tableSnapshot('required', prompt: false);
+    register.tab.value = register.landingTab;
+    final ready = false.obs;
+    await tester.pumpWidget(GetMaterialApp(
+      translations: PosTranslations(),
+      locale: const Locale('en'),
+      home: Obx(() => ready.value ? RegisterShell(register) : const SizedBox()),
+    ));
+    await tester.pumpAndSettle();
+    final dialog = Get.dialog<void>(const AlertDialog(content: Text('Loading register')));
+    await tester.pumpAndSettle();
+    ready.value = true;
+    await tester.pump();
+    Get.back<void>();
+    await tester.pumpAndSettle();
+    await dialog;
+    await tester.tap(find.text('Bar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Bar table'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SellView), findsOneWidget);
+    expect(register.tableId.value, 'b1');
+    final sales = Get.find<SaleController>();
+    await tester.pumpWidget(const SizedBox());
+    expect(sales.isClosed, isTrue);
     expect(tester.takeException(), isNull);
   });
 

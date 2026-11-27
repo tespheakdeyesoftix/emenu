@@ -1,18 +1,25 @@
+import { receiptBillFields } from "../../../shared/posProfile";
+import { registerPrinters } from "./posApiPrinters";
 import { userPermissions } from "../../../shared/userPermissions";
-import { registerReceiptDesigns } from "./posReceiptDesigns";
 import { branchNumbering, reserveDocumentNumbers } from "./posDocumentNumbers";
 import type { Env } from "./index";
 import { getCatalog } from "./posApiCatalog";
 import { readRegisterCustomerPhoto, registerCustomerDirectory } from "./posApiCustomers";
 import {
   activeDeviceSession,
+  requireManager,
+  integer,
+  choice,
+  invalid,
   allowsCashFloat,
   bodyOf,
+  boolean,
   Command,
   conflict,
   digest,
   errorResponse,
   missing,
+  object,
   pageOf,
   pagination,
   paymentTypes,
@@ -31,6 +38,7 @@ import {
   type PosIdentity,
   type PosProfile,
   registerTaxSettings,
+  registerPaymentSettings,
   type ProfileConfig,
 } from "./posApiCore";
 import {
@@ -67,6 +75,84 @@ import { posPlanEnabled } from "./subscriptionPlans";
 
 function unauthenticated(): never {
   throw new PosError(401, "INVALID_POS_SESSION", "Sign in to the POS API");
+}
+
+function receiptBillInfo(value: unknown) {
+  const rows = object(value).cells;
+  if (!Array.isArray(rows) || !rows.length || rows.length > 8) invalid("Choose 1–8 bill information rows");
+  const width = Array.isArray(rows[0]) ? rows[0].length : 0;
+  if (width < 1 || width > 3) invalid("Choose 1–3 bill information columns");
+  const alignments = ["left", "center", "right"] as const;
+  const segmenter = new Intl.Segmenter(undefined, {granularity:"grapheme"});
+  return {cells: rows.map(row => {
+    if (!Array.isArray(row) || row.length !== width) invalid("Bill information rows must have equal widths");
+    return row.map(entry => {
+      if (entry === null) return null;
+      const cell = object(entry);
+      const field = choice(cell.field, "field", receiptBillFields);
+      const label = cell.label;
+      if (typeof label !== "string" || Array.from(segmenter.segment(label)).length > 60) invalid("Invalid cell label");
+      const formats = field === "date" ? ["standard","dateTime","date","isoDate","time24","time12"]
+        : ["subtotal","discount","tax","tip","total"].includes(field) ? ["standard","amountOnly","currencyCode"]
+        : field === "guests" ? ["standard","grouped"] : ["standard"];
+      return {field, label:label.trim(), label_align:choice(cell.label_align,"label_align",alignments),
+        value_align:choice(cell.value_align,"value_align",alignments), stacked:boolean(cell.stacked,"stacked"),
+        format:choice(cell.format,"format",formats)};
+    });
+  })};
+}
+
+// The register resizes uploads before saving them with the profile's offline receipt settings.
+function receiptLogoPng(value: unknown): string | null {
+  if (value === null) return null;
+  if (typeof value !== "string" || value.length > 218456) invalid("Receipt logo exceeds 160 KiB");
+  let bytes: Uint8Array;
+  try {
+    bytes = Uint8Array.from(atob(value), c => c.charCodeAt(0));
+  } catch {
+    invalid("Invalid receipt logo encoding");
+  }
+  if (bytes.length < 57 || bytes.length > 163840) invalid("Invalid receipt logo size");
+  const png = new DataView(bytes.buffer);
+  if (png.getUint32(0) !== 0x89504e47 || png.getUint32(4) !== 0x0d0a1a0a ||
+      png.getUint32(8) !== 13 || png.getUint32(12) !== 0x49484452 ||
+      png.getUint32(bytes.length - 8) !== 0x49454e44 ||
+      [png.getUint32(16), png.getUint32(20)].some(edge => edge < 1 || edge > 192))
+    invalid("Choose a PNG receipt logo up to 192 pixels per side");
+  return value;
+}
+
+function receiptItemSettings(value: unknown) {
+  const items = object(value);
+  const result: Record<string, unknown> = {};
+  if ("widths" in items) {
+    const widths = object(items.widths);
+    const allowed = ["number", "description", "quantity", "price", "discount", "amount"];
+    result.widths = Object.fromEntries(Object.entries(widths).map(([key, width]) => {
+      if (!allowed.includes(key)) invalid("Unknown receipt column");
+      return [key, integer(width, key, 5, 60)];
+    }));
+  }
+  for (const [key, allowed] of Object.entries({
+    hidden_columns: ["number", "discount"], hidden_details: ["code", "modifiers", "note", "free"],
+  })) {
+    if (!(key in items)) continue;
+    const list = items[key];
+    if (!Array.isArray(list) || list.length > allowed.length ||
+        list.some(item => typeof item !== "string" || !allowed.includes(item)) ||
+        new Set(list).size !== list.length) invalid("Invalid " + key);
+    result[key] = list;
+  }
+  for (const key of ["header_background", "header_border_top", "header_border_bottom"]) {
+    if (key in items) result[key] = boolean(items[key], key);
+  }
+  for (const key of ["header_font", "item_font"]) {
+    if (key in items) result[key] = choice(items[key], key, ["noto_khmer", "battambang", "kh_muol"] as const);
+  }
+  for (const key of ["header_size_pt", "item_size_pt"]) {
+    if (key in items) result[key] = items[key] === null ? null : integer(items[key], key, 6, 18);
+  }
+  return result;
 }
 
 function methodNotAllowed() {
@@ -174,7 +260,7 @@ async function authenticate(request: Request, db: D1Database) {
   if (!token) unauthenticated();
   const identity = await sql(
     db,
-    `SELECT s.business_id,b.name AS business_name,s.user_id,u.display_name,u.permissions,m.role,s.profile_id,
+    `SELECT s.business_id,b.name AS business_name,b.logo_url AS business_logo_url,s.user_id,u.display_name,u.permissions,m.role,s.profile_id,
     b.timezone,b.currency,b.secondary_exchange_rate,b.menu_cache_version AS catalog_version,b.pricing_mode,
     b.default_price_list_id,s.credential_version,s.token_hash,sub.status AS subscriptionStatus,
     sub.current_period_end_at AS currentPeriodEndAt,
@@ -196,15 +282,21 @@ async function startSession(
   db: D1Database,
   identity: PosIdentity,
 ) {
-  if (identity.profile_id)
-    throw new PosError(
-      403,
-      "DISCOVERY_SESSION_REQUIRED",
-      "Sign in to select a POS profile",
-    );
+  const source = identity.profile_id ? await activeProfile(db, identity) : null;
+  const caller = await sql(db,
+    "SELECT issued_by_device,expires_at FROM pos_sessions WHERE token_hash=?",
+    identity.token_hash,
+  ).first<{ issued_by_device: number; expires_at: number }>();
+  if (!caller) unauthenticated();
+  // A renewed device session must not become a password-authorized session
+  // capable of enrolling another device/profile. Ask for the password again.
+  if (source && caller.issued_by_device)
+    throw new PosError(403, "PASSWORD_SESSION_REQUIRED", "Sign in with a password to switch POS profiles");
   const body = await bodyOf(request);
   const profileId = recordId(body.profile_id, "profile_id");
-  const { token, expiresAt } = issuePosToken(accessLifetime);
+  const issued = issuePosToken(accessLifetime);
+  const token = issued.token;
+  const expiresAt = source ? Math.min(issued.expiresAt, caller.expires_at) : issued.expiresAt;
   const result = await sql(
     db,
     `INSERT INTO pos_sessions
@@ -213,10 +305,19 @@ async function startSession(
     JOIN branches b ON b.id=p.branch_id AND b.is_active=1
     JOIN businesses business ON business.id=p.business_id AND business.is_active=1
     JOIN pos_sessions discovery ON discovery.business_id=p.business_id AND discovery.token_hash=?
-      AND discovery.profile_id IS NULL AND discovery.expires_at>unixepoch()
+      AND discovery.expires_at>unixepoch() AND discovery.issued_by_device=0
+      AND ${activeDeviceSession.replaceAll("s.", "discovery.")}
     JOIN memberships m ON m.business_id=p.business_id AND m.user_id=discovery.user_id
     JOIN users u ON u.id=m.user_id AND u.password_salt=discovery.credential_version
     WHERE p.business_id=? AND p.id=? AND p.is_active=1
+      AND (discovery.profile_id IS NULL OR EXISTS (
+        SELECT 1 FROM pos_profiles source WHERE source.id=discovery.profile_id
+          AND source.business_id=p.business_id AND source.branch_id=p.branch_id AND source.is_active=1
+          AND (m.role IN ('owner','manager') OR EXISTS (
+            SELECT 1 FROM pos_profile_grants g WHERE g.business_id=m.business_id
+              AND g.profile_id=source.id AND g.user_id=m.user_id
+          ))
+      ))
       AND ${posPlanEnabled("p.business_id")}
       AND (m.role IN ('owner','manager') OR EXISTS (
         SELECT 1 FROM pos_profile_grants g WHERE g.business_id=m.business_id AND g.profile_id=p.id AND g.user_id=m.user_id
@@ -328,7 +429,7 @@ async function tables(context: PosContext, url: URL) {
 
 function posProfileView(profile: PosProfile) {
   const settings = profileView(profile);
-  const { print_copies, tax_mode: _mode, tax_rate_bps: _rate, ...config } = settings.config;
+  const { tax_mode: _mode, tax_rate_bps: _rate, ...config } = settings.config;
   const pending: ProfileConfig | null = profile.pending_config_json
     ? JSON.parse(profile.pending_config_json)
     : null;
@@ -338,6 +439,7 @@ function posProfileView(profile: PosProfile) {
     config: {
       ...config,
       ...taxSettings,
+      ...registerPaymentSettings(profile),
       table_status_colors: { ...config.table_status_colors, ...pending?.table_status_colors },
       ...(!taxSettings.default_tax_rule && tax_mode !== "disabled" && tax_rate_bps > 0
         ? { legacy_tax: { tax_mode, tax_rate_bps } }
@@ -421,12 +523,7 @@ export async function handlePosApi(
         : methodNotAllowed();
     if (path === "/profiles") {
       if (request.method !== "GET") return methodNotAllowed();
-      if (identity.profile_id)
-        throw new PosError(
-          403,
-          "DISCOVERY_SESSION_REQUIRED",
-          "Sign in to list available POS profiles",
-        );
+      if (identity.profile_id) await activeProfile(db, identity);
       const page = await pageOf(
         db,
         url,
@@ -497,23 +594,69 @@ export async function handlePosApi(
       if (readOnly) throw new PosError(402, "READ_ONLY", "The profile is read only.");
       return request.method === "POST" ? await reserveDocumentNumbers(context, request) : methodNotAllowed();
     }
+    if (path === "/settings/pos-receipt") {
+      if (request.method !== "PUT") return methodNotAllowed();
+      requireManager(identity.role);
+      if (readOnly) throw new PosError(402, "READ_ONLY", "The profile is read only.");
+      const body = await bodyOf(request, 256 * 1024);
+      if (body.template_id !== "pos_receipt" || (body.paper_mm !== 58 && body.paper_mm !== 80))
+        invalid("Choose a thermal receipt and a supported paper width");
+      if (typeof body.heading !== "string" || body.heading.length > 100 ||
+          typeof body.footer !== "string" || body.footer.length > 160)
+        invalid("Invalid receipt heading or footer");
+      // Merge optional header fields so older registers can still save their copy counts.
+      const header: Record<string, string | number | boolean | null> = {};
+      for (const [field, limit] of Object.entries({
+        business_name_km: 100, business_name_en: 100, address: 300, phone: 80, vatin: 64,
+      })) {
+        if (!(field in body)) continue;
+        const value = body[field];
+        if (typeof value !== "string" || value.length > limit) invalid("Invalid " + field);
+        header[field] = value.trim();
+      }
+      if ("khmer_size_pt" in body) header.khmer_size_pt = body.khmer_size_pt === null
+        ? null : integer(body.khmer_size_pt, "khmer_size_pt", 8, 30);
+      if ("logo_png" in body) header.logo_png = receiptLogoPng(body.logo_png);
+      if ("show_logo" in body) header.show_logo = boolean(body.show_logo, "show_logo");
+      if ("logo_position" in body) header.logo_position = choice(body.logo_position, "logo_position", ["top", "left"] as const);
+      const receipt = {
+        template_id: "pos_receipt", paper_mm: body.paper_mm,
+        header_font: choice(body.header_font, "header_font", ["noto_khmer", "kh_muol"] as const),
+        heading: body.heading.trim(), footer: body.footer.trim(), ...header,
+        ...("items" in body ? { items: receiptItemSettings(body.items) } : {}),
+        ...("bill_info" in body ? { bill_info: receiptBillInfo(body.bill_info) } : {}),
+        request_bill_copies: integer(body.request_bill_copies, "request_bill_copies", 1, 10),
+        close_sale_copies: integer(body.close_sale_copies, "close_sale_copies", 1, 10),
+      };
+      const saved = await sql(db, `UPDATE pos_profiles SET config_json=json_patch(config_json,?1),
+        pending_config_json=CASE WHEN pending_config_json IS NULL THEN NULL ELSE json_patch(pending_config_json,?1) END,
+        version=version+1 WHERE business_id=?2 AND id=?3 AND is_active=1
+        RETURNING json_extract(config_json,'$.pos_receipt') AS receipt`,
+        JSON.stringify({pos_receipt:receipt}), identity.business_id, profile.id).first<string>("receipt");
+      if (!saved) conflict("The profile is no longer active");
+      return respond({ pos_receipt: JSON.parse(saved) });
+    }
+    if (path === "/printers") {
+      if (request.method !== "GET") return methodNotAllowed();
+      return respond({ printers: await registerPrinters(db, identity.business_id), has_more: false });
+    }
     if (path === "/context") {
       if (request.method !== "GET") return methodNotAllowed();
       const settings = posProfileView(profile);
-      const [current, accepted, authority, defaultMenu, numbering, receiptDesigns] = await Promise.all([
+      const [current, accepted, authority, defaultMenu, numbering, printers] = await Promise.all([
         currentOperations(context),
         paymentTypes(context),
         storeAuthority(context),
         registerDefaultMenu(context),
         branchNumbering(db, profile.branch_id),
-        registerReceiptDesigns(db, profile.id),
+        registerPrinters(db, identity.business_id),
       ]);
       return respond({
         profile: {
           ...settings,
           config: {
             ...settings.config,
-            receipt_designs: receiptDesigns,
+            receipt_logo_url: identity.business_logo_url,
             selected_ids: context.config.selected_ids ?? null,
             default_menu_id: defaultMenu,
             payment_types: accepted.map((type) => ({
@@ -521,6 +664,7 @@ export async function handlePosApi(
               payment_type: type.name,
               currency: type.currency,
               allow_cash_float: allowsCashFloat(type),
+              require_customer: type.require_customer ?? false,
             })),
           },
         },
@@ -541,6 +685,7 @@ export async function handlePosApi(
           secondary_exchange_rate: String(identity.secondary_exchange_rate),
         },
         payment_types: accepted,
+        printers,
         local_date: context.localDate,
         document_numbering: numbering,
         read_only: readOnly,
@@ -560,6 +705,7 @@ export async function handlePosApi(
           reversal_context_guard: true,
           staff_usernames: true,
           cart_line_edits: true,
+          open_products: true,
           price_list_rules: true,
           bill_information: true,
           submit_orders: true,

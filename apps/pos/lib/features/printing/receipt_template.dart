@@ -24,28 +24,4 @@ class ReceiptTemplate {
     }
     return count;
   }
-
-  static List<ReceiptTemplate> active(Json config) => [
-    for (final row in jsonRows(
-      (config['receipt_designs'] as Map?)?['templates'],
-    ))
-      if (row['type'] == 'pos_receipt' && row['enabled'] == true)
-        ReceiptTemplate(row),
-  ];
-}
-
-typedef ChooseReceiptTemplate = Future<ReceiptTemplate?> Function(
-  List<ReceiptTemplate>,
-);
-
-Future<ReceiptTemplate?> selectReceiptTemplate(
-  Json config,
-  ChooseReceiptTemplate choose, {
-  bool automatic = true,
-}) async {
-  final templates = ReceiptTemplate.active(config);
-  if (templates.length > 1) return choose(templates);
-  if (templates.isEmpty) return null;
-  final only = templates.single;
-  return !automatic || only.isDefault ? only : null;
 }

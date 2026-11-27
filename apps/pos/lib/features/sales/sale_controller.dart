@@ -17,7 +17,7 @@ import '../../ui/shared_widgets.dart';
 import 'sale/cart_line.dart';
 import 'sale/split_bill.dart';
 import 'sale/sale_service.dart';
-import 'sale/sale_detail_dialog_widget.dart';
+import '../sale_list/widgets/sale_detail_dialog_widget.dart';
 import 'sale/sale_history_entry.dart' show SaleHistoryEntry, SaleHistoryStatus;
 import 'sale/cart_action.dart';
 import 'sale/catalog_navigation.dart';
@@ -33,6 +33,7 @@ import 'sale/widgets/change_tax_rule_dialog_widget.dart';
 import 'sale/widgets/free_item_dialog.dart';
 import 'sale/widgets/item_discount_dialog.dart';
 import 'sale/widgets/product_options_dialog.dart';
+import 'sale/widgets/open_product_dialog_widget.dart';
 import 'sale/widgets/select_customer_dialog_widget.dart';
 import 'sale/widgets/scan_memeber_card_dialog_widget.dart';
 import 'sale/widgets/switch_menu_dialog_widget.dart';
@@ -50,7 +51,6 @@ class SaleController extends GetxController {
   SaleController(this.service);
 
   final SaleService service;
-  bool? salesHistoryCards;
   final productCardLayout = ProductCardLayout.imageTop.obs;
   final favoritesOnly = false.obs;
   final search = TextEditingController();
@@ -63,6 +63,7 @@ class SaleController extends GetxController {
   Timer? _searchDebounce;
   Worker? _navigation;
   Worker? _catalogUpdates;
+  Worker? _profileUpdates;
   String? _lastDefaultSection;
   bool _confirmingSubmit = false;
 
@@ -214,6 +215,14 @@ class SaleController extends GetxController {
   void onInit() {
     super.onInit();
     resetCatalog();
+    var profileId = service.installation.value?.profileId;
+    _profileUpdates = ever(service.installation, (setup) {
+      if (profileId == setup?.profileId) return;
+      profileId = setup?.profileId;
+      favoritesOnly.value = false;
+      selectedLine.value = null;
+      resetCatalog();
+    });
     _catalogUpdates = ever(service.register.snapshot, (_) {
       final navigation = catalogNavigation;
       expandedSections.removeWhere((id) => !navigation.byId.containsKey(id));
@@ -282,6 +291,7 @@ class SaleController extends GetxController {
   @override
   void onClose() {
     _catalogUpdates?.dispose();
+    _profileUpdates?.dispose();
     _navigation?.dispose();
     _searchDebounce?.cancel();
     search.dispose();

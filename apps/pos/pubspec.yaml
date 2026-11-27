@@ -87,6 +87,8 @@ flutter:
     - assets/fonts/NotoSans-Regular.ttf
     - assets/fonts/NotoSans-Bold.ttf
     - assets/fonts/NotoSansKhmer.ttf
+    - assets/fonts/Moul-Regular.ttf
+    - assets/fonts/Moul-OFL.txt
     - assets/fonts/NotoSansKhmer-OFL.txt
     - assets/fonts/Battambang-OFL.txt
   fonts:

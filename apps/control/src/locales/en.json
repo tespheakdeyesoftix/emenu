@@ -1,63 +1,4 @@
 {
-  "receiptDesign": {
-    "requestBillCopies": "Request bill copies",
-    "closeSaleCopies": "Closed sale receipt copies",
-    "completeGuide": "Receipt template guide and examples (English)",
-    "printLogo": "Profile print logo",
-    "tableHeaders": "Table headers",
-    "headerUnderline": "Line below header",
-    "headerBackground": "Background color",
-    "headerText": "Text color",
-    "printLogoHint": "Shared by all templates in this POS profile. Save to apply.",
-    "uploadLogo": "Upload print logo",
-    "removeLogo": "Remove print logo",
-    "headerHelp": "To style a table header, place header alongside items or payments. Use underline for a line below the headings. Quote the six-digit background and text colors.",
-    "formats": "Date and currency formats",
-    "dateFormat": "Date format",
-    "currencyFormat": "Currency format",
-    "originalFormat": "Use original format",
-    "customFormat": "Custom pattern…",
-    "applyFormats": "Apply to YAML",
-    "fixYaml": "Fix the YAML syntax before applying formats.",
-    "formatHint": "Use HH for 24-hour time or hh with A for AM/PM. USD or $ selects dollars. KHR or ៛ selects riel using the sale’s exchange rate. Use 0 for required digits and # for optional digits.",
-    "fields": "Field reference",
-    "clone": "Clone",
-    "copyOf": "Copy of {name}",
-    "default": "Default",
-    "search": "Find a field in this source",
-    "source": "Data source",
-    "field": "Field",
-    "meaning": "Meaning",
-    "example": "Sample value",
-    "noFields": "No matching fields.",
-    "sale": "Sale",
-    "product": "Sale product",
-    "payment": "Sale payment",
-    "context": "Related context",
-    "saleHelp": "Under blocks, put a sale field inside double braces in a text block. Use when_present to hide a whole block when a value is empty. The sale fields refer to the selected bill.",
-    "productHelp": "Use description, quantity, price, amount or a product field as an items column. Inside description, use code, name, portion, modifiers, note or a product field. Use each: products for a custom block per ordered line, or each: voided_products for cancelled lines. Inside those blocks, wrap product fields in double braces.",
-    "paymentHelp": "Use a payments table for one row per tender, change or reversal. Use each: payments with text or columns for a custom payment layout. Use payment.amount to display the signed value in its tender currency.",
-    "contextHelp": "Business, bill, operator, profile, printer and sale snapshot fields can appear anywhere. Label counters are available on stickers. Fields starting with sale.receipt refer to the saved bill snapshot. An optional value can be blank, for example before settlement.",
-    "units": "Names ending in _minor, plus tax-level and calculated amount columns, are raw currency minor units. Fields ending in _bps use basis points (100 = 1%). Preview values are sample data.",
-    "title": "Receipt templates",
-    "type": "Template type",
-    "pos_receipt": "POS receipt",
-    "kot": "Kitchen order ticket (KOT)",
-    "label_sticker": "Label sticker",
-    "edit": "Edit receipt template",
-    "editYaml": "Edit YAML",
-    "openYaml": "Open YAML file",
-    "downloadYaml": "Download YAML",
-    "fileTooLarge": "Choose a YAML file with at most {limit} characters.",
-    "fileReadError": "Could not read the YAML file. Try opening it again.",
-    "use": "Use this template",
-    "fullscreen": "Full screen",
-    "restore": "Exit full screen",
-    "guide": "Layout reference",
-    "help": "Arrange blocks in print order. Use columns for a side-by-side header. Reorder or remove product description fields and use hide_if to skip a matching value. Insert a field inside double braces. Several templates of the same type can be active. Select Default for the one to use automatically.",
-    "sample": "Preview with sample order",
-    "saved": "Receipt template saved"
-  },
   "language": {
     "label": "Language",
     "english": "English",
@@ -171,7 +112,8 @@
       "service": "Service",
       "design": "Design",
       "business": "Business"
-    }
+    },
+    "printers": "Printers"
   },
   "customers": {
     "searchPlaceholder": "Search by name, phone number, or customer code",
@@ -303,6 +245,21 @@
   }
 },
   "selling": {
+    "profileUsers": {
+      "title": "POS profile access",
+      "help": "Select the staff who can use this POS profile.",
+      "selected": "{count} staff selected",
+      "search": "Search users by name or email",
+      "noMatches": "No matching users.",
+      "automaticAccess": "Owners and managers automatically have access to all POS profiles. Staff access applies as soon as you save.",
+      "loadFailed": "Could not load users and profile access. Please try again.",
+      "saveFailed": "The profile was saved, but user access could not be saved. Retry Save to finish; this will update the same profile.",
+      "tooMany": "Select no more than 100 users for this profile."
+    },
+    "duplicateCashPayments": "Only one Cash payment type can use {currency}. {first} and {second} are both in the Cash group. Check their payment type groups.",
+    "requireCustomer": "Require customer",
+    "requireCustomerForPayment": "Require customer for {name}",
+    "showCashFloatClosingAmount": "Show cash float closing amount",
     "businessPricingHelp": "Follows the business pricing settings, including any active schedule.",
     "defaultPriceRule": "Default price rule",
     "useBusinessPricing": "Use business pricing",
@@ -350,8 +307,7 @@
       "catalog": "Category and Menu",
       "tables": "Table and Table Group",
       "payments": "Payment Type",
-      "tax": "Tax Rule",
-      "receipt": "Receipt templates"
+      "tax": "Tax Rule"
     },
     "active": "Active",
     "inactive": "Inactive",
@@ -407,89 +363,6 @@
     },
     "taxMode": "Tax mode",
     "taxRate": "Tax rate (%)",
-    "receipts": {
-      "template": "Receipt template",
-      "addTemplate": "Add template",
-      "templateName": "Template name",
-      "removeTemplate": "Remove template",
-      "noTemplates": "No templates yet",
-      "noDefault": "None",
-      "defaults": "Default templates",
-      "preview": "Preview",
-      "empty": "Add a template to preview it here.",
-      "currentReceipt": "Current register receipt",
-      "language": "Language",
-      "paperWidth": "Paper width (mm)",
-      "textSize": "Text size",
-      "headingAlignment": "Heading alignment",
-      "qrSettings": "QR label settings",
-      "labelHeight": "Label height (mm)",
-      "qrSize": "QR size (mm)",
-      "qrTarget": "QR links to",
-      "customUrl": "Custom URL",
-      "qrCaption": "QR caption",
-      "fieldsTitle": "Fields to print",
-      "qrPreview": "Sample QR code",
-      "qrUnavailable": "This URL could not be encoded as a QR code.",
-      "types": {
-        "receipt": "Receipt",
-        "kitchen_receipt": "Kitchen Receipt",
-        "qr_label": "QR Label"
-      },
-      "defaultNames": {
-        "receipt": "Close-order receipt",
-        "kitchen_receipt": "Kitchen order ticket (KOT)",
-        "qr_label": "QR label"
-      },
-      "languages": {
-        "en": "English",
-        "km": "Khmer",
-        "bilingual": "English and Khmer"
-      },
-      "sizes": {
-        "small": "Small",
-        "normal": "Normal",
-        "large": "Large"
-      },
-      "alignments": {
-        "left": "Left",
-        "center": "Center",
-        "right": "Right"
-      },
-      "targets": {
-        "table_menu": "Table menu",
-        "business_menu": "Business menu",
-        "custom_url": "Custom URL"
-      },
-      "fields": {
-        "logo": "Logo",
-        "business_details": "Business address and phone",
-        "branch": "Branch",
-        "order_number": "Order number",
-        "date_time": "Date and time",
-        "cashier": "Cashier",
-        "customer": "Customer",
-        "table": "Table",
-        "service_type": "Service type",
-        "station": "Kitchen station",
-        "item_codes": "Item codes",
-        "modifiers": "Modifiers",
-        "item_notes": "Item notes",
-        "unit_prices": "Unit prices",
-        "discount": "Discount",
-        "tax": "Tax breakdown",
-        "payments": "Payments",
-        "change": "Change",
-        "order_notes": "Order notes",
-        "signature": "Signature line",
-        "highlight_notes": "Highlight preparation notes",
-        "show_link": "Print URL"
-      }
-    },
-    "receiptTitle": "Receipt title",
-    "receiptFooter": "Receipt footer",
-    "showReceiptTax": "Show tax on receipt",
-    "printCopies": "Print copies",
     "modes": {
       "disabled": "Disabled",
       "optional": "Optional",
@@ -498,6 +371,8 @@
       "exclusive": "Add tax"
     },
     "paymentTypeGroups": {
+      "on_account": "On Account",
+      "foc": "FOC",
       "cash": "Cash",
       "credit_card": "Credit Card",
       "bank": "Bank",
@@ -877,7 +752,15 @@
         "allowDiscount": "Allow discount",
         "allowChangePrice": "Allow change price",
         "isOpenProduct": "Is open product",
-        "allowFree": "Allow free"
+        "allowFree": "Allow free",
+        "allowAppendQuantity": "Allow append quantity",
+        "isOpenQuantity": "Is open quantity",
+        "isOpenPrice": "Is open price",
+        "allowSendToKitchen": "Allow send to kitchen order",
+        "kitchenPrinters": "Kitchen printers",
+        "chooseKitchenPrinters": "Select at least one KOT Printer for kitchen orders.",
+        "noKitchenPrinters": "No KOT Printers available. Add a KOT Printer under Selling → Printers.",
+        "printerLoadFailed": "Could not load kitchen printers. Please try again."
       },
       "productRatingHelp": "Leave empty to hide the rating badge.",
       "invalidProductRating": "Guest rating must be between 0 and 5.",
@@ -1081,6 +964,53 @@
         "social": "Social links",
         "wifi": "Wi-Fi details"
       }
+    }
+  },
+  "printers": {
+    "add": "Add printer",
+    "edit": "Edit printer",
+    "name": "Printer name",
+    "namePlaceholder": "e.g. Kitchen printer",
+    "groupBy": "Group item by",
+    "empty": "No printers yet",
+    "saved": "Printer saved",
+    "deleted": "Printer deleted",
+    "delete": "Delete printer",
+    "deleteMessage": "Delete \"{name}\"?",
+    "failed": "Could not load or save printer settings. Please try again.",
+    "groups": {
+      "order": "Order",
+      "line_item": "Line Item",
+      "quantity": "Quantity",
+      "none": "None"
+    },
+    "type": "Printer type",
+    "types": {
+      "receipt": "Receipt Printer",
+      "kot": "KOT Printer"
+    },
+    "chooseGrouping": "Choose a grouping",
+    "kotGroupingRequired": "KOT Printers require Order, Line Item or Quantity.",
+    "assignment": {
+      "title": "Assign products · {name}",
+      "assign": "Assign products",
+      "method": "Assignment method",
+      "help": "Add products to this KOT printer. Kitchen orders will be enabled for the selected products. Existing printer assignments are kept.",
+      "products": "Select products",
+      "categories": "By categories",
+      "categoryHelp": "Select one or more categories. Products in child categories are included. This assigns current products only.",
+      "search": "Search products by name or code",
+      "filterCategory": "Filter by category",
+      "allCategories": "All categories",
+      "matching": "{count} matching products",
+      "selectPage": "Select this page",
+      "alreadyAssigned": "Already assigned",
+      "noProducts": "No products match these filters.",
+      "noCategories": "No categories available.",
+      "selected": "{count} products selected",
+      "clear": "Clear selection",
+      "failed": "Could not load or assign products. Please try again.",
+      "saved": "Assigned {count} products: {added} new links, {existing} already assigned."
     }
   }
 }

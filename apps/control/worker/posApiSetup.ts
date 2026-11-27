@@ -1,4 +1,4 @@
-import { defaultPaymentGroup, paymentKindByGroup, paymentTypeGroups, posTableStatusColors, posTableStatuses, posTaxModes, type PaymentTypeGroup, type PosProfileQuota, type PosTableStatusColors } from "../../../shared/posProfile";
+import { defaultPaymentRequiresCustomer, defaultPaymentGroup, paymentKindByGroup, paymentTypeGroups, posTableStatusColors, posTableStatuses, posTaxModes, type PaymentTypeGroup, type PosProfileQuota, type PosTableStatusColors } from "../../../shared/posProfile";
 import {
   boolean,
   bodyOf,
@@ -28,11 +28,11 @@ import {
   type PosProfile,
   type ProfileConfig,
 } from "./posApiCore";
+import { managePrinterProducts } from "./posApiPrinterProducts";
+import { managePrinters } from "./posApiPrinters";
 import { posPlanEnabled } from "./subscriptionPlans";
 import { activeCatalogNodes } from "./posApiCatalog";
 import { readTaxRules } from "./posApiTaxRules";
-import { readReceiptSettings } from "./posApiReceiptTemplates";
-import { adminReceiptDesigns } from "./posReceiptDesigns";
 import { readBusinessSales, readSellingOverview } from "./posApiSales";
 import { readShiftAudit } from "./posApiShiftReports";
 import { manageCustomerDirectory, readCustomerPhoto } from "./posApiCustomers";
@@ -144,7 +144,11 @@ async function readConfig(
   const types = list(input.payment_types, "payment_types", 20).map((value) => {
     const type = object(value);
     if ("currencies" in type) invalid("Use a single currency for each payment type");
+    const requireCustomer = type.require_customer === undefined
+      ? saved?.payment_types.find(entry => entry.id === type.id)?.require_customer
+      : boolean(type.require_customer, "require_customer");
     return {
+      ...(requireCustomer === undefined ? {} : { require_customer: requireCustomer }),
       id: recordId(type.id, "payment type ID"),
       currency: currencyOf(type.currency),
       ...(type.allow_cash_float === undefined
@@ -169,15 +173,17 @@ async function readConfig(
     invalid("The default payment type must be accepted");
   const { results: storedTypes } = await sql(
     db,
-    `SELECT id,kind,currency FROM pos_payment_types
+    `SELECT id,kind,currency,payment_type_group FROM pos_payment_types
     WHERE business_id=? AND id IN (SELECT value FROM json_each(?))`,
     businessId,
     JSON.stringify(types.map((type) => type.id)),
-  ).all<{ id: string; kind: string; currency: PosCurrency | null }>();
+  ).all<{ id: string; kind: string; currency: PosCurrency | null; payment_type_group: PaymentTypeGroup | null }>();
   const paymentTypesById = new Map(storedTypes.map((type) => [type.id, type]));
   const cashCurrencies = types.flatMap((type) => {
     const stored = paymentTypesById.get(type.id);
     if (!stored) invalid("Choose payment types from this business");
+    if (type.require_customer === undefined && defaultPaymentRequiresCustomer(stored.payment_type_group))
+      type.require_customer = true;
     if (stored.currency && type.currency !== stored.currency)
       invalid(`This payment type accepts only ${stored.currency}`);
     return stored.kind === "cash" ? [type.currency] : [];
@@ -199,8 +205,6 @@ async function readConfig(
     ).first())
   )
     invalid("Choose a customer from this business");
-  const template =
-    input.receipt_template == null ? {} : object(input.receipt_template);
   const taxMode = choice(input.tax_mode ?? "disabled", "tax_mode", posTaxModes);
   const taxRate = integer(input.tax_rate_bps ?? 0, "tax_rate_bps", 0, 10_000);
   if (taxMode === "disabled" && taxRate)
@@ -222,6 +226,12 @@ async function readConfig(
       "working_day_enabled",
     ),
     cashier_shift_enabled: cashierShiftEnabled || types.some((type) => type.allow_cash_float === true),
+    show_cash_float_closing_amount: boolean(
+      input.show_cash_float_closing_amount === undefined
+        ? saved?.show_cash_float_closing_amount ?? true
+        : input.show_cash_float_closing_amount,
+      "show_cash_float_closing_amount",
+    ),
     table_mode: tableMode,
     table_group_ids: tableGroups,
     prompt_guest_cover: promptGuestCover,
@@ -233,13 +243,6 @@ async function readConfig(
     payment_types: types,
     default_payment_type_id: defaultType,
     default_customer_id: customerId,
-    receipt_template: {
-      title: optionalText(template.title, "receipt title", 120) ?? "",
-      footer: optionalText(template.footer, "receipt footer", 500) ?? "",
-      show_tax: boolean(template.show_tax ?? true, "show_tax"),
-    },
-    print_copies: integer(input.print_copies ?? 1, "print_copies", 1, 10),
-    ...readReceiptSettings(input, saved),
     tax_mode: taxMode,
     tax_rate_bps: taxRate,
     tax_rules: taxRules,
@@ -467,9 +470,9 @@ async function profileSetup(
     ]);
     if (!result.meta.changes) conflict("A payment type, default customer or price list changed. Refresh and retry.");
   } else {
-    // Receipt assets are edited independently. Preserve the latest value inside the write.
-    const withAssets = `CASE WHEN json_type(config_json,'$.assets')='object'
-      THEN json_set(?3,'$.assets',json_extract(config_json,'$.assets')) ELSE ?3 END`;
+    // Receipt settings are owned by the register. Preserve the latest value
+    // even if the profile editor opened before a register saved its settings.
+    const editedConfig = "json_patch(?3, json_object('pos_receipt', json_extract(config_json,'$.pos_receipt')))";
     const canDeactivate = `${idleProfile} AND NOT EXISTS (
       SELECT 1 FROM pos_store_authorities a
       WHERE a.business_id=pos_profiles.business_id AND a.branch_id=pos_profiles.branch_id
@@ -485,9 +488,9 @@ async function profileSetup(
         db,
         `UPDATE pos_profiles SET
       name=?1,is_active=?2,
-      config_json=CASE WHEN ?3 IS NOT NULL AND ${idleProfile} THEN ${withAssets} ELSE config_json END,
+      config_json=CASE WHEN ?3 IS NOT NULL AND ${idleProfile} THEN ${editedConfig} ELSE config_json END,
       pending_config_json=CASE WHEN ?3 IS NULL THEN pending_config_json
-        WHEN ${idleProfile} THEN NULL ELSE ${withAssets} END,
+        WHEN ${idleProfile} THEN NULL ELSE ${editedConfig} END,
       version=version+CASE WHEN (?3 IS NOT NULL AND ${idleProfile}) OR is_active<>?2 THEN 1 ELSE 0 END
       WHERE business_id=?4 AND id=?5 AND (?2=1 OR (${canDeactivate}))
         AND NOT (${incompatiblePaymentConfig("?3", "?4")})
@@ -668,13 +671,11 @@ export async function handlePosSetup(
   auth: { userId: string; businessId: string; role: string; sessionType: string },
   path: string,
   businessDate: () => string,
-  mediaUrl: (objectKey: string, id: string) => string,
 ) {
   try {
     requireManager(auth.role);
-    const designs = path.match(/^\/profiles\/([a-zA-Z0-9_-]{1,80})\/receipt-designs$/);
     const support = auth.sessionType === "support";
-    if (auth.sessionType !== "customer" && !(support && (designs || (path === "/profiles" && request.method === "GET")))) {
+    if (auth.sessionType !== "customer" && !(support && path === "/profiles" && request.method === "GET")) {
       return respond(
         { error: "Use a business staff session", code: "FORBIDDEN" },
         403,
@@ -683,18 +684,26 @@ export async function handlePosSetup(
     const enabled = await sql(db, `SELECT ${posPlanEnabled("?")} AS enabled`, auth.businessId)
       .first<number>("enabled");
     requirePosPlan(enabled ?? 0);
-    if (designs) return await adminReceiptDesigns(request, db, auth, designs[1], mediaUrl);
     if (request.method === "GET") {
       if (path === "/overview") return await readSellingOverview(db, auth.businessId, businessDate());
       if (path === "/sales") return await readBusinessSales(db, url, auth.businessId);
       if (path === "/shift-audit") return await readShiftAudit(db, url, auth.businessId);
       if (path === "/profile-options") return await profileOptions(db, auth.businessId);
+      if (path === "/profile-users") {
+        const { results } = await sql(db, `SELECT u.id,u.display_name AS name,u.email,m.role
+          FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.business_id=?
+          ORDER BY CASE m.role WHEN 'editor' THEN 0 ELSE 1 END,u.display_name COLLATE NOCASE,u.id`,
+          auth.businessId).all();
+        return respond({ users: results });
+      }
       if (path === "/profile-quota") return respond(await readProfileQuota(db, auth.businessId));
       const photo = path.match(/^\/customers\/([a-zA-Z0-9_-]{1,80})\/photo$/);
       if (photo) return await readCustomerPhoto(db, auth.businessId, photo[1]);
     }
+    const printerProducts = path.match(/^\/printers\/([a-zA-Z0-9_-]{1,80})\/products$/);
+    if (printerProducts) return await managePrinterProducts(request,url,db,auth.businessId,printerProducts[1]);
     const match = path.match(
-      /^\/(profiles|payment-types|customers|customer-groups)(?:\/([a-zA-Z0-9_-]{1,80})(\/grants)?)?$/,
+      /^\/(profiles|payment-types|printers|customers|customer-groups)(?:\/([a-zA-Z0-9_-]{1,80})(\/grants)?)?$/,
     );
     if (!match) missing("Endpoint");
     const [, resource, id, grantPath] = match;
@@ -704,6 +713,7 @@ export async function handlePosSetup(
         : profileSetup(request, url, db, auth.businessId, id));
     }
     if (grantPath) missing("Endpoint");
+    if (resource === "printers") return await managePrinters(request, url, db, auth.businessId, id);
     if (resource === "customers" || resource === "customer-groups")
       return await manageCustomerDirectory(request, url, db, auth.businessId, resource, id);
     return await paymentDirectory(request, url, db, auth.businessId, id);

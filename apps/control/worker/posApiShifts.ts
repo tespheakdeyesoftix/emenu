@@ -129,7 +129,7 @@ const dayResult = (id: string) => ({
   params: [id],
 });
 const closingCounts = `SELECT payment_type_id,payment_type_name,currency,
-  expected_minor,declared_minor,variance_minor FROM cashier_shift_closing_counts`;
+  expected_minor,declared_minor,variance_minor,note FROM cashier_shift_closing_counts`;
 const shiftResult = (id: string) => ({
   query: `SELECT ${jsonRow("s", shiftColumns, {
     business_date: "coalesce(d.business_date,s.business_date,date(s.opened_at))",
@@ -138,7 +138,7 @@ const shiftResult = (id: string) => ({
     profile_name: "p.name",
     closing_counts: `json((SELECT json_group_array(json_object('payment_type_id',payment_type_id,
       'payment_type_name',payment_type_name,'currency',currency,'expected_minor',expected_minor,
-      'declared_minor',declared_minor,'variance_minor',variance_minor) ORDER BY payment_type_id,currency)
+      'declared_minor',declared_minor,'variance_minor',variance_minor,'note',note) ORDER BY payment_type_id,currency)
       FROM cashier_shift_closing_counts WHERE shift_id=s.id))`,
   })} AS value FROM cashier_shifts s JOIN pos_profiles p ON p.id=s.profile_id
     LEFT JOIN working_days d ON d.id=s.working_day_id WHERE s.id=?`,
@@ -313,7 +313,7 @@ export async function readOperations(
       shift_id: id,
       activity_revision: revision.activity_revision,
       pending_bill_ids: pendingBillIds,
-      counts: manager ? rows : rows.map(({ payment_type_id, payment_type_name, currency, payment_kind }) =>
+      counts: manager || context.config.show_cash_float_closing_amount !== false ? rows : rows.map(({ payment_type_id, payment_type_name, currency, payment_kind }) =>
         ({ payment_type_id, payment_type_name, currency, payment_kind })),
     });
   }
@@ -461,7 +461,7 @@ async function reconciliationSnapshot(db: D1Database, id: string) {
   };
 }
 
-function declaredCounts(body: Record<string, unknown>, rows: Count[]) {
+function declaredCounts(body: Record<string, unknown>, rows: Count[], requireVarianceNotes = false, fallbackNote: string | null = null) {
   const input = list(body.counts, "counts", 1_000).map((raw) => {
     const count = object(raw);
     return {
@@ -469,6 +469,7 @@ function declaredCounts(body: Record<string, unknown>, rows: Count[]) {
       currency: currencyOf(count.currency),
       declared_minor: integer(count.declared_minor, "declared_minor", -MAX_AMOUNT),
       expected_minor: count.expected_minor,
+      note: optionalText(typeof count.note === "string" ? count.note.trim() : count.note, "closing count note", 500),
     };
   });
   const declared = new Map(input.map((entry) => [countKey(entry), entry]));
@@ -477,6 +478,20 @@ function declaredCounts(body: Record<string, unknown>, rows: Count[]) {
     invalid("Send one declared amount for every payment type and currency in the reconciliation");
   if (rows.some((row) => row.payment_kind === "cash" && declared.get(countKey(row))!.declared_minor < 0))
     invalid("Declared cash amounts must be zero or positive");
+  if (requireVarianceNotes) {
+    // An explicit shift-level reason can explain counts without a more specific row note.
+    for (const row of rows) {
+      const entry = declared.get(countKey(row))!;
+      if (entry.declared_minor !== row.expected_minor && !entry.note && fallbackNote)
+        entry.note = fallbackNote;
+    }
+    const unexplained = rows.find((row) => {
+      const entry = declared.get(countKey(row))!;
+      return entry.declared_minor !== row.expected_minor && !entry.note;
+    });
+    if (unexplained)
+      invalid(`A note explaining the variance is required for ${unexplained.payment_type_name} (${unexplained.currency})`);
+  }
   return declared;
 }
 
@@ -492,8 +507,8 @@ export async function reviewShift(context: PosContext, id: string, body: Record<
     activity_revision: revision.activity_revision,
     pending_bill_ids: pendingBillIds,
     counts: rows.map((row) => {
-      const amount = declared.get(countKey(row))!.declared_minor;
-      return { ...row, declared_minor: amount, variance_minor: amount - row.expected_minor };
+      const { declared_minor: amount, note } = declared.get(countKey(row))!;
+      return { ...row, declared_minor: amount, variance_minor: amount - row.expected_minor, note };
     }),
   });
 }
@@ -630,7 +645,7 @@ export async function writeShift(
         (id,shift_id,reopened_at,reopened_by,reason,previous_closed_at,previous_closed_by,previous_counts_json)
         SELECT ?,s.id,?,?,?,s.closed_at,s.closed_by,
           (SELECT json_group_array(json_object('payment_type_id',payment_type_id,'payment_type_name',payment_type_name,
-            'currency',currency,'expected_minor',expected_minor,'declared_minor',declared_minor,'variance_minor',variance_minor))
+            'currency',currency,'expected_minor',expected_minor,'declared_minor',declared_minor,'variance_minor',variance_minor,'note',note))
             FROM cashier_shift_closing_counts WHERE shift_id=s.id)
         FROM cashier_shifts s WHERE s.id=?`, newId("posr"), now, actor, reason, id),
       sql(db, "DELETE FROM cashier_shift_closing_counts WHERE shift_id=?", id),
@@ -699,7 +714,12 @@ export async function writeShift(
     invalid("Invalid pending bills");
   if (Array.isArray(acknowledged) && pendingBillIds.some(bill => !acknowledged.includes(bill)))
     conflict("Review the pending bills before closing.", "SHIFT_PENDING_BILLS_CHANGED");
-  const declared = declaredCounts(command.body, results);
+  const rawClosingNote = command.body.closing_note;
+  const closingNote = optionalText(
+    typeof rawClosingNote === "string" ? rawClosingNote.trim() : rawClosingNote,
+    "closing note", 500,
+  );
+  const declared = declaredCounts(command.body, results, true, closingNote);
   if (context.storeImport) {
     if (results.some((row) => declared.get(countKey(row))!.expected_minor !== row.expected_minor)) {
       conflict(
@@ -727,14 +747,15 @@ export async function writeShift(
       sql(
         db,
         `INSERT INTO cashier_shift_closing_counts
-      (shift_id,payment_type_id,payment_type_name,currency,expected_minor,declared_minor)
+      (shift_id,payment_type_id,payment_type_name,currency,expected_minor,declared_minor,note)
       SELECT ?,json_extract(value,'$.payment_type_id'),json_extract(value,'$.payment_type_name'),json_extract(value,'$.currency'),
-        json_extract(value,'$.expected_minor'),json_extract(value,'$.declared_minor') FROM json_each(?)`,
+        json_extract(value,'$.expected_minor'),json_extract(value,'$.declared_minor'),json_extract(value,'$.note') FROM json_each(?)`,
         id,
         JSON.stringify(
           results.map((row) => ({
             ...row,
             declared_minor: declared.get(countKey(row))!.declared_minor,
+            note: declared.get(countKey(row))!.note,
           })),
         ),
       ),

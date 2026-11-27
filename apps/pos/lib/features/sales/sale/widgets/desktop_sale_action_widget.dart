@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import '../../../printing/receipt_printing.dart';
+import '../../../settings/setting_controller.dart';
+import '../../../settings/widgets/printer_setting.dart';
 
 import '../../sale_controller.dart';
 import '../sale_service.dart';
@@ -269,7 +270,8 @@ class _DockMoreMenu extends GetView<SaleController> {
             label: 'receipt_printer',
             icon: Icons.print_outlined,
             onPressed: () async {
-              try { await ReceiptPrinting.instance.configure(); }
+              try { await showDialog<void>(context: context, builder: (_) =>
+                PrinterSetting(controller: Get.find<SettingController>())); }
               catch (error) { controller.service.register.showError(error); }
             },
           ),

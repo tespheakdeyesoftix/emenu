@@ -12,6 +12,19 @@ class CustomerController extends GetxController {
   final search = TextEditingController();
   final term = ''.obs;
   final refreshing = false.obs;
+  Worker? _profileUpdates;
+
+  @override
+  void onInit() {
+    super.onInit();
+    var profileId = service.register.installation.value?.profileId;
+    _profileUpdates = ever(service.register.installation, (setup) {
+      if (profileId == setup?.profileId) return;
+      profileId = setup?.profileId;
+      search.clear();
+      term.value = '';
+    });
+  }
 
   List<Json> get customers => service.directory.search(term.value);
 
@@ -37,6 +50,7 @@ class CustomerController extends GetxController {
 
   @override
   void onClose() {
+    _profileUpdates?.dispose();
     search.dispose();
     super.onClose();
   }

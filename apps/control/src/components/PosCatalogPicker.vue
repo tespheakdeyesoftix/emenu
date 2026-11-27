@@ -1,10 +1,10 @@
 <template>
   <fieldset class="rounded-xl border border-black/10 p-3">
     <legend class="px-1 text-sm font-semibold">
-      {{ t("selling.catalogSelection") }}
+      {{ label || t("selling.catalogSelection") }}
     </legend>
     <p class="mb-2 text-sm text-black/60">
-      {{ t(flat ? "selling.menuSelectionHelp" : "selling.catalogSelectionHelp") }}
+      {{ help || t(flat ? "selling.menuSelectionHelp" : "selling.catalogSelectionHelp") }}
     </p>
     <p v-if="flat && missingIds.length" class="mb-2 text-sm text-black/60">
       {{ t("selling.savedSubmenuLimits") }}
@@ -24,7 +24,7 @@
         v-model:expanded="expanded"
         :nodes="nodes"
         guides="lines"
-        :aria-label="t('selling.catalogSelection')"
+        :aria-label="label || t('selling.catalogSelection')"
       >
         <template #item-label="{ node }">
           <div @click.stop @keydown.space.stop @keydown.enter.stop>
@@ -59,7 +59,7 @@ import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import type { CatalogOption } from "../types/posProfile";
 
-const props = defineProps<{ items: CatalogOption[]; flat?: boolean }>();
+const props = defineProps<{ items: CatalogOption[]; flat?: boolean; label?: string; help?: string }>();
 const selectedIds = defineModel<string[]>({ required: true });
 const { t } = useI18n();
 const collapsed = ref(new Set<string>());

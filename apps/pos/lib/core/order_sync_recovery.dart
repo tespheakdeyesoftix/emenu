@@ -249,6 +249,9 @@ bool _checkMergedOrder(
 }
 
 bool _sameRecoveredLine(Json a, Json b) {
+  bool open(Json row) => row['is_open_product'] == true ||
+      (row['product'] as Map?)?['is_open_product'] == true;
+  if ((open(a) || open(b)) && a['product_name'] != b['product_name']) return false;
   Object? value(Json row, String field) => switch (field) {
     'product_id' => row[field] ?? (row['product'] as Map?)?['id'],
     'portion_id' => row[field] ?? (row['portion'] as Map?)?['id'],

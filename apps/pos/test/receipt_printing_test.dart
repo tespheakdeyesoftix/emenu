@@ -1,15 +1,15 @@
+import 'package:emenu_pos/features/printing/templates/pos_receipt.dart';
+import 'package:emenu_pos/core/pos_api.dart';
+
 import 'dart:io';
+import 'dart:convert';
+import 'package:emenu_pos/core/image_resize.dart';
 import 'dart:typed_data';
 
-import 'package:emenu_pos/core/pos_api.dart';
 import 'package:emenu_pos/features/printing/receipt_assets.dart';
 import 'package:emenu_pos/features/printing/receipt_data.dart';
 import 'package:emenu_pos/features/printing/receipt_fields.dart';
 import 'package:emenu_pos/features/printing/receipt_print_service.dart';
-import 'package:emenu_pos/features/printing/receipt_printing.dart';
-import 'package:emenu_pos/ui/translations.dart';
-import 'package:flutter/material.dart';
-import 'package:get/get.dart';
 import 'package:emenu_pos/features/printing/receipt_printer.dart';
 import 'package:emenu_pos/features/printing/receipt_renderer.dart';
 import 'package:emenu_pos/features/printing/receipt_template.dart';
@@ -47,50 +47,241 @@ class RecordingPrinter implements ReceiptPrinter {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   tz.initializeTimeZones();
-  testWidgets(
-    'multiple active receipts show a dialog before accessing a printer',
-    (tester) async {
-      await tester.pumpWidget(
-        GetMaterialApp(
-          locale: const Locale('en'),
-          translations: PosTranslations(),
-          home: const Scaffold(),
-        ),
+  test('uploaded logo is resized proportionally and available from the saved profile offline', () async {
+    final dir = await Directory.systemTemp.createTemp('receipt-logo');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/logo.png');
+    await file.writeAsBytes(base64Decode('iVBORw0KGgoAAAANSUhEUgAAAYAAAABgCAYAAAAU9KWJAAAAp0lEQVR4nO3BAQEAAAjDoPUvrUEOVF0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAMefcQBAAK6mEQAAAAASUVORK5CYII='));
+    final png = base64Encode(await resizeToPng(file.path, maxEdge: 192));
+    final config = {'pos_receipt':PosReceiptSettings(logoPng: png).toJson(), 'receipt_logo_url':'https://example.invalid/business-logo'};
+    expect(PosReceiptSettings.fromConfig(config).logoPng, png);
+    final logo = (await receiptLogo(config))!;
+    addTearDown(logo.dispose);
+    expect((logo.width, logo.height), (192,48));
+  });
+  test('built-in receipt ignores legacy layouts and round-trips profile preferences', () {
+    final legacy = {
+      'receipt_designs': {
+        'templates': [receiptTemplate().data],
+      },
+    };
+    expect(PosReceiptSettings.fromConfig(legacy).paperMm, 80);
+    const preferred = PosReceiptSettings(
+      paperMm: 58,
+      headerFont: 'kh_muol',
+      paidCopies: 3,
+      items: ReceiptItemSettings(
+        widths: {ReceiptItemColumn.description: 48},
+        headerBackground: true, headerBorderTop: false, headerBorderBottom: false,
+        headerFont: ReceiptTableFont.khMuol, itemFont: ReceiptTableFont.battambang,
+        headerSizePt: 10, itemSizePt: 8,
+        hiddenColumns: {ReceiptItemColumn.number},
+        hiddenDetails: {ReceiptItemDetail.note},
+      ),
+    );
+    final result = PosReceiptSettings.fromConfig({
+      ...legacy,
+      'pos_receipt': preferred.toJson(),
+    });
+    expect(result.toJson(), preferred.toJson());
+    expect(result.template.copies(ReceiptPrintEvent.closeSale), 3);
+    expect(result.template.layout['paper_mm'], 58);
+  });
+  test('item widths and visibility apply independently to printed rows', () async {
+    final sample = PosReceiptSettings.sample({}, ReceiptPrintEvent.requestBill);
+    Future<RenderedReceipt> render(ReceiptItemSettings items) async {
+      final image = await ReceiptRenderer().render(
+        data: sample,
+        layout: PosReceiptSettings(items: items).template.layout,
+        printer: const PrinterGeometry(dpi: 203, widthDots: 576),
       );
-      final printing = ReceiptPrinting.instance.printBatch(
-        [receiptData()],
-        {
-          'receipt_designs': {
-            'templates': [
-              receiptTemplate().data,
-              {
-                ...receiptTemplate().data,
-                'id': 'english',
-                'name': 'English receipt',
-                'is_default': false,
-              },
-              {
-                ...receiptTemplate().data,
-                'id': 'disabled',
-                'name': 'Disabled receipt',
-                'enabled': false,
-              },
+      addTearDown(image.dispose);
+      return image;
+    }
+    final original = await render(const ReceiptItemSettings());
+    final changed = await render(const ReceiptItemSettings(
+      widths: {ReceiptItemColumn.description: 54},
+      hiddenColumns: {ReceiptItemColumn.number, ReceiptItemColumn.discount},
+      hiddenDetails: {ReceiptItemDetail.code, ReceiptItemDetail.modifiers, ReceiptItemDetail.note, ReceiptItemDetail.free},
+    ));
+    final labels = changed.records.map((r) => r.text);
+    expect(labels, containsAll(['កាហ្វេទឹកដោះគោ\n· Large', 'Butter croissant', 'Tea', '0.00', 'Qty', 'Price', 'Amount', 'Discount', r'$8.25']));
+    expect(labels, isNot(contains('No')));
+    expect(labels, isNot(contains('Disc.')));
+    expect(labels, isNot(contains('0.50')));
+    double width(RenderedReceipt r) => r.records.singleWhere((e) => e.text == 'បរិយាយ').bounds.width;
+    expect(width(changed), greaterThan(width(original)));
+    final freeOnly = await render(const ReceiptItemSettings(hiddenDetails: {ReceiptItemDetail.free}));
+    expect(freeOnly.records.map((r) => r.text), containsAll(['T01 Tea', 'C01 កាហ្វេទឹកដោះគោ\n· Large\n+ Oat milk\n· Less ice', 'No', 'Disc.']));
+  });
+  test('table fonts, background and each header border follow the saved choices', () async {
+    const printer = PrinterGeometry(dpi: 203, widthDots: 576);
+    final data = PosReceiptSettings.sample({}, ReceiptPrintEvent.requestBill);
+    for (final background in [true, false]) {
+      for (final borders in [(true, false), (false, true)]) {
+        final layout = PosReceiptSettings(items: ReceiptItemSettings(
+          headerBackground: background,
+          headerBorderTop: borders.$1, headerBorderBottom: borders.$2,
+          headerFont: ReceiptTableFont.khMuol, itemFont: ReceiptTableFont.battambang,
+          headerSizePt: 11, itemSizePt: 9,
+        )).template.layout;
+        final blocks = jsonRows(layout['blocks']);
+        final table = blocks.indexWhere((block) => block.containsKey('items'));
+        expect(blocks[table - 1]['divider'] == true, borders.$1);
+        final raster = await ReceiptRenderer().render(data: data, layout: layout, printer: printer);
+        try {
+          final heading = raster.records.singleWhere((r) => r.text == 'បរិយាយ');
+          final item = raster.records.firstWhere((r) => r.text.startsWith('C01 '));
+          expect((heading.font, heading.sizePt), ('Kh Muol', 11.0));
+          expect((item.font, item.sizePt), ('Battambang', 9.0));
+          final band = await raster.bands(rows: raster.height).single;
+          // The gap before Description stays clear of glyphs for every font.
+          final x = (heading.bounds.left - printer.points(.75)).round();
+          bool dark(int y) => band.rgba[4 * (y * raster.width + x)] < 128;
+          expect(dark(heading.bounds.center.dy.round()), background);
+          // Body cells begin three points below the header's bottom edge.
+          final edge = (item.bounds.top - printer.points(3)).floor();
+          if (background) {
+            expect(dark(edge - 2), !borders.$2); // White gap before the border.
+          } else {
+            expect(dark(edge), borders.$2);
+          }
+        } finally {
+          raster.dispose();
+        }
+      }
+    }
+  });
+  test('legacy receipt headings are retained in their matching name field', () {
+    PosReceiptSettings read(String heading) => PosReceiptSettings.fromConfig({
+      'pos_receipt': {'template_id': 'pos_receipt', 'heading': heading},
+    });
+    expect(read('ហាងនំប៉័ង').nameKm, 'ហាងនំប៉័ង');
+    expect(read('Bread House').nameEn, 'Bread House');
+  });
+  test('receipt names, logo and contact details share the correct header area at each width', () async {
+    final logo = await receiptTestLogo();
+    addTearDown(logo.dispose);
+    for (final paper in [58, 80]) {
+      for (final placement in ['top', 'left', 'hidden', 'missing']) {
+        final settings = PosReceiptSettings(
+          paperMm: paper,
+          nameKm: 'ហាងនំប៉័ង',
+          nameEn: 'Bread House',
+          headerFont: 'kh_muol',
+          khmerSizePt: 19,
+          showLogo: placement != 'hidden',
+          logoPosition: placement == 'top' ? 'top' : 'left',
+          address: '12 Main Street\nPhnom Penh',
+          phone: '012 345 678',
+          vatin: 'K001-123',
+        );
+        expect(
+          PosReceiptSettings.fromConfig({'pos_receipt': settings.toJson()})
+              .toJson(),
+          settings.toJson(),
+        );
+        final raster = await ReceiptRenderer().render(
+          data: PosReceiptSettings.sample({}, ReceiptPrintEvent.requestBill),
+          layout: settings.template.layout,
+          printer: PrinterGeometry(
+            dpi: 203,
+            widthDots: paper == 58 ? 384 : 576,
+          ),
+          logo: placement == 'missing' ? null : logo,
+        );
+        try {
+          final [km, en, address, phone, vat] = raster.records.take(5).toList();
+          expect(
+            [km.text, en.text, address.text, phone.text, vat.text],
+            [
+              'ហាងនំប៉័ង',
+              'Bread House',
+              '12 Main Street\nPhnom Penh',
+              'Tel: 012 345 678',
+              'VATIN: K001-123',
             ],
-          },
-        },
-        ReceiptPrintEvent.requestBill,
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Khmer receipt'), findsOneWidget);
-      expect(find.text('English receipt'), findsOneWidget);
-      expect(find.text('Disabled receipt'), findsNothing);
-      await tester.tap(find.text('Cancel'));
-      await tester.pumpAndSettle();
-      await printing; // No printer channel or settings-file access after cancellation.
-      expect(find.byType(SimpleDialog), findsNothing);
-      Get.reset();
-    },
-  );
+          );
+          expect(km.font, 'Kh Muol');
+          expect(km.sizePt, 19);
+          expect(en.font, 'Noto Sans Khmer');
+          expect(en.bounds.top, greaterThanOrEqualTo(km.bounds.bottom));
+          expect(address.bounds.top, greaterThanOrEqualTo(en.bounds.bottom));
+          expect([
+            phone.bounds.left,
+            vat.bounds.left,
+          ], everyElement(address.bounds.left));
+          expect(en.bounds.left, km.bounds.left);
+          expect(
+            km.bounds.left,
+            placement == 'left'
+                ? greaterThan(address.bounds.left)
+                : equals(address.bounds.left),
+          );
+          expect(
+            km.bounds.top,
+            placement == 'top' ? greaterThan(50) : lessThan(20),
+          );
+        } finally {
+          raster.dispose();
+        }
+      }
+    }
+  });
+  for (final paper in [58, 80]) {
+    for (final event in ReceiptPrintEvent.values) {
+      test('classic receipt renders $paper mm ${event.name}', () async {
+        final settings = PosReceiptSettings(
+          paperMm: paper,
+          headerFont: 'kh_muol',
+          nameKm: 'ហាងនំប៉័ង',
+          footer: 'អរគុណ!',
+        );
+        final sample = PosReceiptSettings.sample({}, event);
+        final width = paper == 58 ? 384 : 576;
+        final raster = await ReceiptRenderer().render(
+          data: sample,
+          layout: settings.template.layout,
+          printer: PrinterGeometry(dpi: 203, widthDots: width),
+        );
+        addTearDown(raster.dispose);
+        final texts = raster.records.map((r) => r.text).toList();
+        expect(
+          texts,
+          containsAll([
+            'ហាងនំប៉័ង',
+            'C01 កាហ្វេទឹកដោះគោ\n· Large\n+ Oat milk\n· Less ice',
+            'B02 Butter croissant',
+            'T01 Tea\nFree',
+            'No',
+            'Disc.',
+            '0.50',
+            'Price',
+            r'$8.25',
+            'អរគុណ!',
+          ]),
+        );
+        expect(texts.contains('Cash'), event == ReceiptPrintEvent.closeSale);
+        expect(raster.records.first.font, 'Kh Muol');
+        expect(
+          raster.records.every(
+            (r) => r.bounds.right <= width + .01 && r.bounds.left >= 0,
+          ),
+          isTrue,
+        );
+        final qty = raster.records.singleWhere((r) => r.text == 'Qty');
+        final amount = raster.records.singleWhere((r) => r.text == (paper == 58 ? 'Amt' : 'Amount'));
+        expect(qty.bounds.top, amount.bounds.top);
+        expect(qty.bounds.height, closeTo(amount.bounds.height, 1));
+        final preview = await raster.png();
+        expect(preview, isNotEmpty);
+        final dir = await Directory('build/receipt-previews')
+            .create(recursive: true);
+        await File('${dir.path}/classic-$paper-${event.name}.png')
+            .writeAsBytes(preview);
+      });
+    }
+  }
   test(
     'ESC/POS geometry respects both template width and physical print head',
     () async {
@@ -104,47 +295,6 @@ void main() {
       expect((await printer.geometry(settings, 58)).widthDots, 463);
     },
   );
-  test('active/default selection, multiple-choice and cancellation', () async {
-    var prompts = 0;
-    Future<ReceiptTemplate?> choose(List<ReceiptTemplate> options) async {
-      prompts++;
-      return options.last;
-    }
-
-    Json config(List<Json> templates) => {
-      'receipt_designs': {'templates': templates},
-    };
-    final main = receiptTemplate().data;
-    expect(await selectReceiptTemplate(config([]), choose), isNull);
-    expect(
-      await selectReceiptTemplate(
-        config([
-          {...main, 'enabled': false},
-        ]),
-        choose,
-      ),
-      isNull,
-    );
-    expect(
-      await selectReceiptTemplate(
-        config([
-          {...main, 'is_default': false},
-        ]),
-        choose,
-      ),
-      isNull,
-    );
-    expect((await selectReceiptTemplate(config([main]), choose))?.id, 'khmer');
-    expect(prompts, 0);
-    final multiple = config([
-      main,
-      {...main, 'id': 'english', 'is_default': false},
-      {...main, 'type': 'label'},
-    ]);
-    expect((await selectReceiptTemplate(multiple, choose))?.id, 'english');
-    expect(prompts, 1);
-    expect(await selectReceiptTemplate(multiple, (_) async => null), isNull);
-  });
   test('copy fallback and event counts are validated', () {
     expect(receiptTemplate().copies(ReceiptPrintEvent.requestBill), 1);
     expect(receiptTemplate().copies(ReceiptPrintEvent.closeSale), 2);
@@ -244,7 +394,7 @@ void main() {
           'business': {'logo_url': 'fallback'},
         },
       }),
-      'fallback',
+      isNull,
     );
   });
 
@@ -347,10 +497,7 @@ void main() {
       );
       // The removed INVOICE block is the only visible block removed by this filter.
       final heading = hidden.records.singleWhere((r) => r.text == 'INVOICE');
-      expect(
-        hidden.height - removed.height,
-        closeTo(heading.bounds.height, 1),
-      );
+      expect(hidden.height - removed.height, closeTo(heading.bounds.height, 1));
       expect(hidden.records.map((r) => r.text).join(), contains('20,000 ៛'));
       expect(
         hidden.records.any(

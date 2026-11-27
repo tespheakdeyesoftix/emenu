@@ -26,6 +26,7 @@ const pages = {
   sellingOverview: () => import("./views/SellingOverviewView.vue"),
   posProfiles: () => import("./views/PosProfilesView.vue"),
   posPaymentTypes: () => import("./views/PosPaymentTypesView.vue"),
+  printers: () => import("./views/PrintersView.vue"),
   posCustomers: () => import("./views/PosCustomersView.vue"),
   salesList: () => import("./views/SalesListView.vue"),
   orders: () => import("./views/OrdersView.vue"),

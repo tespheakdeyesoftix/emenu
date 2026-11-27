@@ -10,6 +10,8 @@ export type PosProfile = {
   pending_config: ProfileConfigView | null;
 };
 
+export type PosProfileUser = { id: string; name: string; email: string; role: "owner" | "manager" | "editor" };
+
 type NamedOption = { id: string; name: string };
 export type CatalogOption = NamedOption & { parent_id: string | null };
 export type PosTableGroup = NamedOption & { branch_id: string };

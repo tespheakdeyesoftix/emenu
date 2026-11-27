@@ -1,3 +1,4 @@
+import { readProductPrinters } from "./productPrinters";
 import { requireLinePermissions } from "./posPermissions";
 import type { PosTaxRule } from "../../../shared/posProfile";
 import type { Env } from "./index";
@@ -231,6 +232,9 @@ function catalogScope(context: PosContext, menuId?: string) {
       p.price_cents AS priceCents,p.portions_json AS portionsJson,p.modifier_groups_json AS modifierGroupsJson,
       p.allow_discount AS allowDiscount,p.allow_change_price AS allowChangePrice,
       p.is_open_product AS isOpenProduct,p.allow_free AS allowFree,
+      p.allow_append_quantity AS allowAppendQuantity,
+      p.is_open_quantity AS isOpenQuantity,p.is_open_price AS isOpenPrice,
+      p.allow_send_to_kitchen AS allowSendToKitchen,
       ${isMenu ? `(SELECT json_group_array(mp.menu_id) ${assignment})` : "'[]'"} AS menuIds
     FROM products p WHERE p.business_id=?1 AND p.is_available=1
       AND ${isMenu ? `EXISTS (SELECT 1 ${assignment})` : "p.category_id IN (SELECT id FROM selected_nodes)"}
@@ -368,7 +372,11 @@ export async function getCatalog(
   const { currency, catalog_version } = context.identity;
   const publicMediaBase = env.PUBLIC_MEDIA_BASE?.trim().replace(/\/$/, "");
   const publicAssetBase = env.PUBLIC_ASSET_BASE?.trim().replace(/\/$/, "");
-  const priceLists = await registerPriceLists(context);
+  const [priceLists, printersByProduct] = await Promise.all([
+    registerPriceLists(context),
+    readProductPrinters(context.db,context.identity.business_id,
+      productRows.results.slice(0,limit).map(product => String(product.id))),
+  ]);
   const result = await priced(
     env,
     deps,
@@ -417,6 +425,11 @@ export async function getCatalog(
       allow_change_price: Boolean(product.allowChangePrice),
       is_open_product: Boolean(product.isOpenProduct),
       allow_free: Boolean(product.allowFree),
+      allow_append_quantity: Boolean(product.allowAppendQuantity),
+      is_open_quantity: Boolean(product.isOpenQuantity),
+      is_open_price: Boolean(product.isOpenPrice),
+      allow_send_to_kitchen: Boolean(product.allowSendToKitchen),
+      printers: product.allowSendToKitchen ? printersByProduct.get(String(product.id)) ?? [] : [],
       image_url: product.imageUrl,
       category_id: product.categoryId,
       category_name: product.categoryName,
@@ -495,6 +508,7 @@ export async function saleLines(
       invalid("Modifier IDs must be distinct");
     return {
       productId: recordId(line.product_id, "product_id"),
+      productName: line.product_name,
       portionId:
         line.portion_id == null
           ? null
@@ -541,6 +555,13 @@ export async function saleLines(
         "A product is unavailable for this profile",
         "SELECTION_CHANGED",
       );
+    let productName = product.name;
+    if (product.isOpenProduct) {
+      const customName = optionalText(input.productName ?? input.previous?.product_name, "open product name", 250);
+      if (!customName || (input.edits.base_price_override_minor == null && !input.previous))
+        invalid("An open product needs a name and a price");
+      productName = customName;
+    }
     const portion = product.portions.find(
       (entry) => entry.id === input.portionId,
     );
@@ -588,7 +609,7 @@ export async function saleLines(
       line_number: index + 1,
       product_id: input.productId,
       product_code: product.code,
-      product_name: product.name,
+      product_name: productName,
       portion_id: input.portionId,
       portion_name: portion
         ? String(

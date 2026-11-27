@@ -12,6 +12,7 @@ class CartLine {
     this.discountNote,
     this.basePriceOverride,
     this.priceChangeReason,
+    this.openProductName,
     this.isFree = false,
     this.freeReason,
     this.note,
@@ -27,6 +28,10 @@ class CartLine {
   final String? discountNote;
   final int? basePriceOverride;
   final String? priceChangeReason;
+  final String? openProductName;
+  bool get isOpenProduct => product['is_open_product'] == true;
+  String get saleProductName => isOpenProduct && openProductName != null
+      ? openProductName! : product['name'] as String;
   final bool isFree;
   final String? freeReason;
   final String? note;
@@ -39,6 +44,7 @@ class CartLine {
       : 'current';
 
   String name(String language) {
+    if (isOpenProduct && openProductName != null) return openProductName!;
     final translated = (product['name_$language'] as String?)?.trim();
     return translated == null || translated.isEmpty
         ? product['name'] as String
@@ -70,6 +76,7 @@ class CartLine {
     discountNote: discountNote,
     basePriceOverride: basePriceOverride,
     priceChangeReason: priceChangeReason,
+    openProductName: openProductName,
     isFree: isFree,
     freeReason: freeReason,
     note: note,
@@ -93,6 +100,10 @@ class CartLine {
     final discount = data['discount_minor'] ?? 0;
     final discountBps = data['discount_bps'];
     final discountNote = data['discount_note'];
+    final customName = isOpenProduct ? data['product_name'] ?? openProductName : null;
+    if (customName != null && (customName is! String || customName.trim().isEmpty || customName.trim().length > 250)) {
+      throw const FormatException('INVALID_OPEN_PRODUCT');
+    }
     if ((base != null && (base is! int || base < 0 || base > maxPosAmount)) ||
         (free != null && free is! bool) ||
         (freeReason != null &&
@@ -122,6 +133,7 @@ class CartLine {
       discountNote: (discountNote as String?)?.trim(),
       basePriceOverride: base as int?,
       priceChangeReason: reason is String && reason.trim().isNotEmpty ? reason.trim() : null,
+      openProductName: (customName as String?)?.trim(),
       isFree: free == true,
       freeReason: (freeReason as String?)?.trim(),
       note: note == null || note.isEmpty ? null : note,
@@ -130,6 +142,8 @@ class CartLine {
   }
 
   Json get lineEdits => {
+    if (isOpenProduct && openProductName != null) 'is_open_product': true,
+    if (isOpenProduct) 'product_name': ?openProductName,
     if (discount != 0) 'discount_minor': discount,
     'discount_bps': ?discountBps,
     if (hasDiscount) 'discount_note': ?discountNote,

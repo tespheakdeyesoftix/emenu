@@ -54,6 +54,17 @@ class OperatorProfileView extends StatelessWidget {
                   borderRadius: BorderRadius.circular(20),
                   side: BorderSide(color: colors.outlineVariant),
                 ),
+                leading: const Icon(Icons.translate),
+                title: Text('language'.tr),
+                trailing: const LanguageButton(),
+              ),
+              ListTile(
+                contentPadding: const EdgeInsets.all(16),
+                tileColor: colors.surface,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                  side: BorderSide(color: colors.outlineVariant),
+                ),
                 leading: const Icon(Icons.pin_outlined),
                 title: Text('pin'.tr),
                 subtitle: Text((configured ? 'pin_enabled' : 'pin_not_set').tr),

@@ -51,12 +51,12 @@
             {{ t("selling.pendingProfile") }}
           </p>
         </div>
-        <Button variant="subtle" size="lg"
+        <Button v-if="!store.supportSession" variant="subtle" size="lg"
           type="button"
-          :disabled="store.isReadOnly || (!store.supportSession && !options)"
+          :disabled="store.isReadOnly || !options"
           @click="editor = { profile }"
         >
-          {{ t(store.supportSession ? "receiptDesign.title" : "common.edit") }}
+          {{ t("common.edit") }}
         </Button>
       </ListRow>
     </List>
@@ -84,10 +84,6 @@
     </div>
   </section>
 
-  <ModalPanel v-if="editor?.profile && store.supportSession" :open="true" size="large"
-    :title="editor.profile.name" @close="editor = null">
-    <PosReceiptTemplatesEditor :profile-id="editor.profile.id" />
-  </ModalPanel>
   <PosProfileEditor
     v-if="editor && options && !store.supportSession"
     :profile="editor.profile"
@@ -96,6 +92,7 @@
     @quota="profileQuota = $event"
     @close="editor = null"
     @saved="profileSaved"
+    @refresh="load(page)"
   />
 </template>
 
@@ -106,8 +103,6 @@ import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { Plus } from "lucide-vue-next";
 import PageHeader from "../components/PageHeader.vue";
-import ModalPanel from "../components/ModalPanel.vue";
-import PosReceiptTemplatesEditor from "../components/PosReceiptTemplatesEditor.vue";
 import PosProfileEditor from "../components/PosProfileEditor.vue";
 import { useAdminStore } from "../stores/admin";
 import type { PosProfile, PosProfileOptions } from "../types/posProfile";

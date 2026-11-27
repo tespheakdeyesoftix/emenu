@@ -116,6 +116,7 @@ extension HeldBillMethods on SaleService {
     String requests(Iterable<CartLine> lines) =>
         jsonEncode(lines.map((line) => line.request).toList());
     return effectiveCustomerId != (saved['customer_id'] ?? defaultCustomerId) ||
+        _selectedPriceListRule.value != saved['price_list_rule_id'] ||
         guestCover.value != saved['guest_cover'] ||
         saleNote.value != saved['note'] ||
         selectedTaxRuleId != savedTaxRule?['id'] ||
@@ -179,7 +180,7 @@ extension HeldBillMethods on SaleService {
     if (bill == null || !billRequested || busy.value || commandPending.value) return;
     try {
       await ReceiptPrinting.instance.printBatch(
-        [ReceiptData.requested(bill, context)], config, ReceiptPrintEvent.requestBill,
+        [ReceiptData.requested(bill, context)], _printerConfig(config), ReceiptPrintEvent.requestBill,
         automatic: false,
       );
     } catch (error) { register.showError(error); }
@@ -358,18 +359,48 @@ extension HeldBillMethods on SaleService {
     return saved;
   }
 
-  void openHeldBillFromHistory(HeldBill bill) {
-    if (tableMode == 'required' && bill.tableId != null) {
-      final table = tables
-          .where((row) => row['id'] == bill.tableId)
-          .firstOrNull;
-      if (table != null) {
-        tableGroupId.value = table['group_id'] as String?;
-        tab.value = SaleService.tablesTab;
-        return;
+  Future<bool> openHeldBillFromHistory(HeldBill bill) => openPendingOrder(bill.id);
+
+  /// Opens a closing-shift order directly without losing the current draft.
+  Future<bool> openPendingOrder(String id) async {
+    if (busy.value || commandPending.value || operator.value == null) return false;
+    final profile = installation.value?.profileId;
+    final actor = operator.value;
+    bool isCurrent() => installation.value?.profileId == profile &&
+        identical(operator.value, actor);
+    HeldBill? find() => heldBills.where((bill) =>
+        bill.id == id && bill.profileId == profile).firstOrNull;
+    var target = find();
+    if (target == null) {
+      message.value = 'BILL_CHANGED';
+      return false;
+    }
+    if (activeBillId == id) {
+      selectTab(SaleService.sellTab);
+      return true;
+    }
+    if (hasTableMove) {
+      message.value = 'SUBMIT_TABLE_CHANGE_FIRST';
+      return false;
+    }
+    if (hasCartDraft) {
+      if (activeBillId != null && !hasUnsavedBillChanges) {
+        if (!await discardCart()) return false;
+      } else if (activeBillId == null && tableId.value != null) {
+        if (!await _parkTableDraft(tableId.value!)) return false;
+      } else {
+        final status = activeSaleStatus;
+        if (!await holdCart(tableStatus: status == 'new' ? 'hold' : status)) return false;
       }
     }
-    resumeBill(bill);
+    if (!isCurrent()) return false;
+    target = find();
+    if (target == null) {
+      message.value = 'BILL_CHANGED';
+      return false;
+    }
+    resumeBill(target);
+    return activeBillId == id;
   }
 
   void resumeBill(HeldBill bill) {

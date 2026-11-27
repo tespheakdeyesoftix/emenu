@@ -6,7 +6,6 @@ import 'package:emenu_pos/features/printing/receipt_printing.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
 import 'package:emenu_pos/features/sales/sale/sale_service.dart';
 
-import 'receipt_fixture.dart';
 
 /// Real sale service, authority and SQLite; only loading UI/network sync replaced.
 class ReceiptTestRegister extends RegisterController {
@@ -85,13 +84,7 @@ class ReceiptTestRegister extends RegisterController {
             'cashier_shift_enabled': false,
             'tax_mode': 'exclusive',
             'tax_rate_bps': 1000,
-            'receipt_designs': {
-              'business': {
-                'name_km': 'ហាងកាហ្វេអង្គរ',
-                'name_en': 'Angkor Café',
-              },
-              'templates': [receiptTemplate().data],
-            },
+            'pos_receipt': {'template_id': 'pos_receipt', 'close_sale_copies': 2},
           },
         },
         'payment_types': [

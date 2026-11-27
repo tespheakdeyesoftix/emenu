@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 
@@ -13,10 +14,21 @@ class ReceiptPrinterSettings {
     this.widthDots = 576,
     this.leftMarginDots = 0,
     this.bandRows = 256,
+    this.transport = 'windows',
+    this.host,
+    this.port = 9100,
+    this.baudRate = 9600,
   });
   final String name;
   final bool escPos;
   final int dpi, widthDots, leftMarginDots, bandRows;
+  final String transport;
+  final String? host;
+  final int port, baudRate;
+  String get identity => transport == 'network'
+      ? 'network:${host?.toLowerCase()}:$port'
+      : '$transport:${name.toLowerCase()}';
+  bool get raw => escPos || transport != 'windows';
   Json toJson() => {
     'name': name,
     'escPos': escPos,
@@ -24,6 +36,10 @@ class ReceiptPrinterSettings {
     'widthDots': widthDots,
     'leftMarginDots': leftMarginDots,
     'bandRows': bandRows,
+    'transport': transport,
+    'host': host,
+    'port': port,
+    'baudRate': baudRate,
   };
   factory ReceiptPrinterSettings.fromJson(Json data) => ReceiptPrinterSettings(
     name: data['name'] as String,
@@ -32,6 +48,10 @@ class ReceiptPrinterSettings {
     widthDots: data['widthDots'] as int? ?? 576,
     leftMarginDots: data['leftMarginDots'] as int? ?? 0,
     bandRows: data['bandRows'] as int? ?? 256,
+    transport: data['transport'] as String? ?? 'windows',
+    host: data['host'] as String?,
+    port: data['port'] as int? ?? 9100,
+    baudRate: data['baudRate'] as int? ?? 9600,
   );
 }
 
@@ -62,7 +82,7 @@ class WindowsReceiptPrinter implements ReceiptPrinter {
     ReceiptPrinterSettings settings,
     int paperMm,
   ) async {
-    if (settings.escPos) {
+    if (settings.raw) {
       return PrinterGeometry(
         dpi: settings.dpi,
         widthDots: (paperMm * settings.dpi / 25.4).floor().clamp(
@@ -97,7 +117,26 @@ class WindowsReceiptPrinter implements ReceiptPrinter {
       throw const FormatException('receipt_invalid_copies');
     }
     final bands = await raster.bands(rows: settings.bandRows).toList();
-    if (settings.escPos) {
+    if (settings.transport == 'network') {
+      final socket = await Socket.connect(
+        settings.host!,
+        settings.port,
+        timeout: const Duration(seconds: 3),
+      );
+      try {
+        socket.add(encodeEscPos(bands, copies: copies));
+        await socket.flush().timeout(const Duration(seconds: 15));
+        await socket.close().timeout(const Duration(seconds: 3));
+      } finally {
+        socket.destroy();
+      }
+    } else if (settings.transport == 'serial') {
+      await channel.invokeMethod<int>('serial', {
+        'name': settings.name,
+        'baudRate': settings.baudRate,
+        'bytes': encodeEscPos(bands, copies: copies),
+      });
+    } else if (settings.escPos) {
       await channel.invokeMethod<int>('raw', {
         'name': settings.name,
         'title': title,

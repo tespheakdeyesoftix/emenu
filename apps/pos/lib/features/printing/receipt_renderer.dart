@@ -1,33 +1,54 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show FlutterError;
 import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/pos_api.dart';
 import 'receipt_data.dart';
+import 'receipt_bill_info.dart';
 import 'receipt_fields.dart';
 
 class ReceiptFonts {
-  static Future<void>? _loaded;
-  static Future<void> load() => _loaded ??= _load();
+  static Future<void>? _fontRegistration;
+  static Future<void> load() => _fontRegistration ??= _load().catchError((
+    Object error,
+    StackTrace stack,
+  ) {
+    _fontRegistration = null;
+    Error.throwWithStackTrace(error, stack);
+  });
+
+  static Future<ByteData> _fontBytes(String filename) async {
+    final key = 'assets/fonts/$filename';
+    try {
+      return await rootBundle.load(key);
+    } on FlutterError {
+      // A Windows debug session can have a stale asset bundle after hot reload.
+      if (!Platform.isWindows) rethrow;
+      final directory = File(Platform.resolvedExecutable).parent;
+      final packaged = File('${directory.path}/data/flutter_assets/$key');
+      if (!await packaged.exists()) rethrow;
+      return ByteData.sublistView(await packaged.readAsBytes());
+    }
+  }
+
   static Future<void> _load() async {
     for (final entry in {
       'Receipt Latin': 'Arimo.ttf',
       'Receipt Khmer': 'NotoSansKhmer.ttf',
+      'Receipt Moul': 'Moul-Regular.ttf',
       'Receipt Symbols': 'NotoSansSymbols2-Regular.ttf',
+      for (final weight in ['Regular', 'Bold']) ...{
+        'Battambang $weight': 'Battambang-$weight.ttf',
+        'Noto Sans $weight': 'NotoSans-$weight.ttf',
+      },
     }.entries) {
       final loader = FontLoader(entry.key);
-      loader.addFont(rootBundle.load('assets/fonts/${entry.value}'));
+      loader.addFont(_fontBytes(entry.value));
       await loader.load();
-    }
-    for (final family in ['Battambang', 'Noto Sans']) {
-      final base = family.replaceAll(' ', '');
-      for (final weight in ['Regular', 'Bold']) {
-        final loader = FontLoader('$family $weight');
-        loader.addFont(rootBundle.load('assets/fonts/$base-$weight.ttf'));
-        await loader.load();
-      }
     }
   }
 }
@@ -195,15 +216,20 @@ class _Layout {
   final ui.Image? logo;
   final records = <ReceiptPaintRecord>[];
 
-  TextStyle textStyle(_Style style) {
-    final family = style.font == 'Battambang'
-        ? 'Battambang ${style.bold ? 'Bold' : 'Regular'}'
-        : 'Receipt Khmer';
+  TextStyle textStyle(_Style style, {bool useSelectedFace = false}) {
+    final family = switch (style.font) {
+      'Battambang' => 'Battambang ${style.bold ? 'Bold' : 'Regular'}',
+      'Kh Muol' => 'Receipt Moul',
+      _ => 'Receipt Khmer',
+    };
     return TextStyle(
-      // The HTML preview restricts its Khmer face to Khmer Unicode ranges;
-      // Latin uses the browser's Arial-compatible sans-serif metrics.
-      fontFamily: 'Receipt Latin',
-      fontFamilyFallback: [family, 'Receipt Khmer', 'Receipt Symbols'],
+      fontFamily: useSelectedFace ? family : 'Receipt Latin',
+      fontFamilyFallback: [
+        if (!useSelectedFace && style.font == 'Kh Muol') 'Kh Muol',
+        if (useSelectedFace) 'Receipt Latin' else family,
+        'Receipt Khmer',
+        'Receipt Symbols',
+      ],
       fontVariations: [ui.FontVariation('wght', style.bold ? 700 : 400)],
       fontSize: printer.points(style.points),
       fontWeight: style.bold ? FontWeight.w700 : FontWeight.w400,
@@ -235,7 +261,7 @@ class _Layout {
         fontSize: printer.points(style.points),
         height: 1.375,
         leading: 0,
-        forceStrutHeight: true,
+        forceStrutHeight: style.font != 'Kh Muol',
       ),
       textDirection: ui.TextDirection.ltr,
       textScaler: TextScaler.noScaling,
@@ -287,6 +313,32 @@ class _Layout {
     double y,
     double width,
   ) {
+    if (block.containsKey('bill_cell')) {
+      final cell = BillInfoCell.read(block['bill_cell']);
+      if (cell == null) return y;
+      final value = fields.billCellValue(cell, scope);
+      if (value.trim().isEmpty) return y;
+      final label = cell.label.trim();
+      final valueStyle = style.merge({
+        'align': cell.valueAlign.name,
+        'bold': cell.field == BillInfoField.number,
+      });
+      if (label.isEmpty) return text(value, valueStyle, x, y, width);
+      final labelStyle = style.merge({'align': cell.labelAlign.name});
+      if (cell.stacked) {
+        final next = text(label, labelStyle, x, y, width);
+        return text(value, valueStyle, x, next, width);
+      }
+      if (cell.labelAlign == cell.valueAlign) {
+        return text('$label $value', valueStyle, x, y, width);
+      }
+      final gap = printer.points(2);
+      final half = (width - gap) / 2;
+      return math.max(
+        text(label, labelStyle, x, y, half),
+        text(value, valueStyle, x + half + gap, y, half),
+      );
+    }
     if (block['text'] case final String value) {
       // CSS whitespace-pre-line collapses horizontal whitespace, keeping lines.
       return text(
@@ -315,10 +367,34 @@ class _Layout {
     }
     if (block['logo_mm'] case final num mm) {
       final logo = this.logo;
-      if (logo == null) return y;
-      final logoWidth = math.min(width, printer.mm(mm));
+      final beside = jsonRows(block['beside']);
+      if (logo == null) return blocks(beside, scope, style, x, y, width);
+      var logoWidth = math.min(width, printer.mm(mm));
+      if (block['max_height_mm'] case final num limit) {
+        logoWidth = math.min(
+          logoWidth,
+          printer.mm(limit) * logo.width / logo.height,
+        );
+      }
       final height = logoWidth * logo.height / logo.width;
-      final left = style.align == ui.TextAlign.right
+      var bottom = y + height;
+      if (beside.isNotEmpty) {
+        final inset = logoWidth + printer.mm(2);
+        bottom = math.max(
+          bottom,
+          blocks(
+            beside,
+            scope,
+            style.merge({'align': 'left'}),
+            x + inset,
+            y,
+            width - inset,
+          ),
+        );
+      }
+      final left = beside.isNotEmpty
+          ? x
+          : style.align == ui.TextAlign.right
           ? x + width - logoWidth
           : style.align == ui.TextAlign.center
           ? x + (width - logoWidth) / 2
@@ -326,10 +402,15 @@ class _Layout {
       canvas.drawImageRect(
         logo,
         ui.Rect.fromLTWH(0, 0, logo.width.toDouble(), logo.height.toDouble()),
-        ui.Rect.fromLTWH(left, y, logoWidth, height),
+        ui.Rect.fromLTWH(
+          left,
+          y + (bottom - y - height) / 2,
+          logoWidth,
+          height,
+        ),
         ui.Paint()..filterQuality = ui.FilterQuality.high,
       );
-      return y + height;
+      return bottom + printer.mm(block['gap_after_mm'] as num? ?? 0);
     }
     if (block['columns'] case final List columns) {
       final weights =
@@ -367,8 +448,11 @@ class _Layout {
     final columns = jsonRows(block[payment ? 'payments' : 'items']);
     if (columns.isEmpty) throw const FormatException('receipt_invalid_layout');
     final sum = columns.fold<num>(0, (sum, row) => sum + (row['width'] as num));
+    final gap = printer.points(block['column_gap_pt'] as num? ?? 0);
     final padding = printer.points(3); // pb-1 headers; py-1 body; no x padding.
     final header = jsonObject(block['header'] ?? {});
+    final inset = printer.points(header['inset_pt'] as num? ?? 0);
+    final available = width - gap * (columns.length - 1) - inset * 2;
     double row(
       List<String> values,
       double top,
@@ -376,32 +460,40 @@ class _Layout {
       Json? product,
       bool heading = false,
     }) {
-      var left = x, bottom = top;
+      var left = x + inset, bottom = top;
+      final useSelectedFace =
+          block.containsKey('font') || (heading && header.containsKey('font'));
       final painters = <void Function()>[];
       for (var i = 0; i < columns.length; i++) {
         final col = columns[i];
-        final cellWidth = width * (col['width'] as num) / sum;
+        final cellWidth = available * (col['width'] as num) / sum;
         final field = col['field'] as String;
         final align = field == 'description' ? 'left' : 'right';
         final cellStyle = rowStyle.merge({'align': align});
         List<InlineSpan>? description;
         if (!heading && field == 'description' && product != null) {
-          description = describe(jsonRows(block['description']), {
-            ...scope,
-            'product': product,
-          }, cellStyle);
+          description = describe(
+            jsonRows(block['description']),
+            {...scope, 'product': product},
+            cellStyle,
+            useSelectedFace: useSelectedFace,
+          );
         }
         final spans = description ?? [TextSpan(text: values[i])];
         final painter =
             TextPainter(
-              text: TextSpan(style: textStyle(cellStyle), children: spans),
+              text: TextSpan(
+                style: textStyle(cellStyle, useSelectedFace: useSelectedFace),
+                children: spans,
+              ),
               textAlign: cellStyle.align,
               strutStyle: StrutStyle(
                 fontFamily: 'Noto Sans Regular',
                 fontSize: printer.points(cellStyle.points),
                 height: 1.375,
                 leading: 0,
-                forceStrutHeight: true,
+                forceStrutHeight:
+                    !useSelectedFace || cellStyle.font == 'Noto Sans Khmer',
               ),
               textDirection: ui.TextDirection.ltr,
               textScaler: TextScaler.noScaling,
@@ -409,7 +501,15 @@ class _Layout {
               minWidth: math.max(1, cellWidth),
               maxWidth: math.max(1, cellWidth),
             );
-        final point = ui.Offset(left, top + (heading ? 0 : padding));
+        if (block['fit_numeric_cells'] == true &&
+            field != 'description' &&
+            painter.maxIntrinsicWidth > cellWidth) {
+          painter.textScaler = TextScaler.linear(
+            cellWidth / painter.maxIntrinsicWidth,
+          );
+          painter.layout(minWidth: cellWidth, maxWidth: cellWidth);
+        }
+        final point = ui.Offset(left, top + (heading ? inset : padding));
         bottom = math.max(bottom, point.dy + painter.height + padding);
         records.add(
           ReceiptPaintRecord(
@@ -424,7 +524,7 @@ class _Layout {
           painter.paint(canvas, point);
           painter.dispose();
         });
-        left += cellWidth;
+        left += cellWidth + gap;
       }
       if (heading && header['background'] is String) {
         final color = ui.Color(
@@ -442,11 +542,13 @@ class _Layout {
         paint();
       }
       if (heading && header['underline'] == true) {
+        final borderGap = printer.points(header['border_gap_pt'] as num? ?? 0);
+        bottom += borderGap;
         canvas.drawLine(
           ui.Offset(x, bottom),
           ui.Offset(x + width, bottom),
           ui.Paint()
-            ..color = rowStyle.color
+            ..color = borderGap > 0 ? style.color : rowStyle.color
             ..strokeWidth = printer.points(.75),
         );
       }
@@ -479,7 +581,12 @@ class _Layout {
     return bottom;
   }
 
-  List<InlineSpan> describe(List<Json> parts, Json scope, _Style style) {
+  List<InlineSpan> describe(
+    List<Json> parts,
+    Json scope,
+    _Style style, {
+    required bool useSelectedFace,
+  }) {
     if (parts.isEmpty) {
       parts = [
         {'field': 'name'},
@@ -508,7 +615,7 @@ class _Layout {
       spans.add(
         TextSpan(
           text: '$separator${part['prefix'] ?? ''}$value',
-          style: textStyle(style.merge(part)),
+          style: textStyle(style.merge(part), useSelectedFace: useSelectedFace),
         ),
       );
       previousInline = part['inline'] == true;

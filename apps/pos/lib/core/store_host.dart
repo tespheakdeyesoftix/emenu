@@ -374,6 +374,7 @@ class StoreHost {
       if (shift != null)
         'cashier_shift': cashierShiftMetadata(shift, shiftManager(actor.role)),
       'store_cart_line_edits': true,
+      'store_open_products': true,
       'store_price_list_rules': true,
       'store_free_item_reasons': true,
       'store_item_discount_details': true,

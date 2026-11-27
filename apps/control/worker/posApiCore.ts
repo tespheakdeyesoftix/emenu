@@ -1,9 +1,8 @@
 import { permissionSql } from "./posPermissions";
 import type { UserPermission } from "../../../shared/userPermissions";
-import { emptyPosReceiptDefaults } from "../../../shared/posReceipts";
 import type { Env } from "./index";
 import { planLimitError, posPlanEnabled } from "./subscriptionPlans";
-import { posTableStatusColors, type PaymentKind, type PaymentTypeGroup, type PosCurrency, type ProfileConfig, type ProfileConfigView } from "../../../shared/posProfile";
+import { defaultPaymentRequiresCustomer, posTableStatusColors, type PaymentKind, type PaymentTypeGroup, type PosCurrency, type ProfileConfig, type ProfileConfigView } from "../../../shared/posProfile";
 
 export type { PaymentKind, PosCurrency, ProfileConfig };
 
@@ -20,6 +19,7 @@ export type PaymentType = {
   payment_type_group?: PaymentTypeGroup | null;
   currency: PosCurrency;
   allow_cash_float?: boolean;
+  require_customer?: boolean;
 };
 
 export function allowsCashFloat(type: PaymentType) {
@@ -29,6 +29,7 @@ export function allowsCashFloat(type: PaymentType) {
 export type PosIdentity = {
   business_id: string;
   business_name: string;
+  business_logo_url: string | null;
   user_id: string;
   display_name: string;
   permissions?: string;
@@ -344,6 +345,12 @@ export const profileColumns = `p.id,p.branch_id,b.name AS branch_name,p.name,
   p.is_active,p.version,p.config_json,p.pending_config_json`;
 
 function normalizeProfileConfig(config: ProfileConfig): ProfileConfigView {
+  // Older saved profiles may still contain retired receipt settings.
+  const {
+    receipt_template: _template, receipt_templates: _templates,
+    default_receipt_templates: _defaults, receipt_designs: _designs,
+    print_copies: _copies, assets: _assets, ...settings
+  } = config as ProfileConfig & Record<string, unknown>;
   const taxRules = (config.tax_rules ?? []).map((rule, index) => ({
     ...rule,
     id: rule.id ?? "legacy_tax_rule_" + (index + 1),
@@ -351,13 +358,12 @@ function normalizeProfileConfig(config: ProfileConfig): ProfileConfigView {
   } satisfies ProfileConfig["tax_rules"][number]));
   const defaultTaxRule = taxRules.find(({ id }) => id === config.default_tax_rule_id) ?? null;
   return {
-    ...config,
+    ...settings,
+    show_cash_float_closing_amount: config.show_cash_float_closing_amount ?? true,
     default_menu_id: config.default_menu_id ?? null,
     default_price_list_id: config.default_price_list_id ?? null,
     prompt_guest_cover: config.prompt_guest_cover ?? false,
     table_status_colors: { ...posTableStatusColors, ...config.table_status_colors },
-    receipt_templates: config.receipt_templates ?? [],
-    default_receipt_templates: { ...emptyPosReceiptDefaults, ...config.default_receipt_templates },
     tax_rules: taxRules,
     default_tax_rule_id: defaultTaxRule?.id ?? null,
     default_tax_rule: defaultTaxRule,
@@ -374,6 +380,16 @@ export function registerTaxSettings(profile: PosProfile) {
     default_tax_rule: config.default_tax_rule,
     tax_mode: config.tax_mode,
     tax_rate_bps: config.tax_rate_bps,
+  };
+}
+
+// Checkout tenders can change while bills/shifts remain open. Do not promote
+// unrelated pending profile settings or rewrite historical payment snapshots.
+export function registerPaymentSettings(profile: PosProfile) {
+  const config = normalizeProfileConfig(JSON.parse(profile.pending_config_json ?? profile.config_json));
+  return {
+    payment_types: config.payment_types,
+    default_payment_type_id: config.default_payment_type_id,
   };
 }
 
@@ -396,21 +412,23 @@ export function profileView(profile: PosProfile, admin = false) {
 export async function paymentTypes(
   context: PosContext,
 ): Promise<PaymentType[]> {
+  const accepted = registerPaymentSettings(context.profile).payment_types;
   const { results } = await sql(
     context.db,
     `SELECT t.id,t.name,t.kind,t.currency,t.payment_type_group
     FROM pos_payment_types t WHERE t.business_id=? AND t.id IN (SELECT json_extract(value,'$.id') FROM json_each(?))`,
     context.identity.business_id,
-    JSON.stringify(context.config.payment_types),
+    JSON.stringify(accepted),
   ).all<Omit<PaymentType, "currency"> & { currency: PosCurrency | null }>();
   const types = new Map(results.map((row) => [row.id, row]));
-  return context.config.payment_types.flatMap((entry) => {
+  return accepted.flatMap((entry) => {
     const stored = types.get(entry.id);
     if (!stored) return [];
     if (stored.currency && stored.currency !== entry.currency) return [];
     return [{
       ...stored,
       currency: entry.currency,
+      require_customer: entry.require_customer ?? defaultPaymentRequiresCustomer(stored.payment_type_group),
       allow_cash_float: entry.allow_cash_float ??
         (context.config.cashier_shift_enabled && stored.kind === "cash"),
     }];

@@ -42,7 +42,7 @@ class LoginPasswordForm extends GetView<LoginController> {
         if (setup != null && controller.register.staff.isNotEmpty)
           TextButton(
             onPressed: busy ? null : controller.showPinLogin,
-            child: Text('back'.tr),
+            child: Text('pin_login'.tr),
           ),
       ],
     );

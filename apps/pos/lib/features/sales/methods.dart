@@ -5,16 +5,47 @@ extension SaleMethods on SaleController {
     BuildContext context,
     Json product,
     CartLine? initial,
-  ) => showDialog<CartLine>(
-    context: context,
-    builder: (_) => ProductOptionsDialog(product, service.currency, initial),
-  );
+  ) async {
+    var line = initial;
+    final open = product['is_open_product'] == true;
+    final generation = service.billGeneration;
+    final actor = service.operator.value?.id;
+    final setup = service.installation.value;
+    bool current() => !isClosed && generation == service.billGeneration &&
+        actor == service.operator.value?.id && setup?.profileId == service.installation.value?.profileId;
+    if (open) {
+      if (!service.allowsAction('allow_change_product_price')) {
+        service.message.value = 'PERMISSION_DENIED';
+        return null;
+      }
+      if (setup == null) return null;
+      if (service.paired.value && service.context['store_open_products'] != true) {
+        service.message.value = 'OPEN_PRODUCT_UPGRADE_REQUIRED';
+        return null;
+      }
+      final input = await showDialog<OpenProductSelection>(context: context,
+        builder: (_) => OpenProductDialogWidget(database: service.database,
+          businessId: setup.businessId, productId: product['id'] as String,
+          currency: service.currency, initialName: initial?.openProductName,
+          initialPrice: initial?.basePriceOverride, isCurrent: current),
+      );
+      if (!context.mounted || input == null || !current()) return null;
+      line = (initial ?? CartLine(product)).withLineEdits({
+        ...?initial?.lineEdits, 'product_name': input.name, 'base_price_override_minor': input.price,
+      });
+      if (jsonRows(product['portions']).isEmpty && jsonRows(product['modifier_groups']).isEmpty) return line;
+    }
+    final selected = await showDialog<CartLine>(context: context,
+      builder: (_) => ProductOptionsDialog(product, service.currency, line));
+    if (!context.mounted || selected == null || !current()) return null;
+    return open ? selected.withLineEdits(line!.lineEdits) : selected;
+  }
 
   Future<void> addProduct(BuildContext context, Json product) async {
     if (!service.cartEditable) return;
     final generation = service.billGeneration;
     final line =
-        jsonRows(product['portions']).isEmpty &&
+        product['is_open_product'] != true && jsonRows(product['portions']).isEmpty &&
             jsonRows(product['modifier_groups']).isEmpty
         ? CartLine(product)
         : await chooseOptions(context, product, null);
@@ -39,8 +70,9 @@ extension SaleMethods on SaleController {
         currency: service.currency,
         rate: service.exchangeRate,
         types: service.quotePaymentTypes,
-        defaultType: service.quoteConfig['default_payment_type_id'] as String?,
+        defaultType: service.config['default_payment_type_id'] as String?,
         tipsEnabled: service.supportsSaleTips,
+        customer: service.selectedCustomer,
       ),
     );
     if (!context.mounted ||

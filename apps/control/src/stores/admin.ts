@@ -250,6 +250,11 @@ export type Product = {
   allowChangePrice?: number | boolean;
   isOpenProduct?: number | boolean;
   allowFree?: number | boolean;
+  allowAppendQuantity?: number | boolean;
+  isOpenQuantity?: number | boolean;
+  isOpenPrice?: number | boolean;
+  allowSendToKitchen?: number | boolean;
+  printerIds?: string[];
   createdAt?: string;
   updatedAt?: string;
   priceEntries?: ProductPriceDraft[];
@@ -864,6 +869,11 @@ export const useAdminStore = defineStore("admin", {
         allowChangePrice: payload.allowChangePrice === false || payload.allowChangePrice === 0 ? 0 : 1,
         isOpenProduct: payload.isOpenProduct ? 1 : 0,
         allowFree: payload.allowFree === false || payload.allowFree === 0 ? 0 : 1,
+        allowAppendQuantity: payload.allowAppendQuantity === false || payload.allowAppendQuantity === 0 ? 0 : 1,
+        isOpenQuantity: payload.isOpenQuantity ? 1 : 0,
+        isOpenPrice: payload.isOpenPrice ? 1 : 0,
+        allowSendToKitchen: payload.allowSendToKitchen ? 1 : 0,
+        printerIds: payload.allowSendToKitchen ? [...(payload.printerIds ?? [])] : [],
       };
       const response = await this.request("/api/admin/products", {
         method: "POST",

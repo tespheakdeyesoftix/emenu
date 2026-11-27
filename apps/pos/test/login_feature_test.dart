@@ -1,18 +1,31 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/native.dart';
 import 'package:emenu_pos/auths/login_binding.dart';
 import 'package:emenu_pos/auths/login_controller.dart';
 import 'package:emenu_pos/auths/login_service.dart';
+import 'package:emenu_pos/auths/widgets/login_profile_form.dart';
+import 'package:emenu_pos/auths/widgets/profile_switch_button.dart';
+import 'package:emenu_pos/ui/translations.dart';
+import 'package:emenu_pos/ui/register_app.dart';
+import 'package:emenu_pos/features/sales/table/table_plan_view.dart';
+import 'package:emenu_pos/features/sales/sale/sell_view.dart';
+import 'package:timezone/data/latest_all.dart' as timezones;
 import 'package:emenu_pos/core/api_endpoint.dart';
 import 'package:emenu_pos/core/pos_api.dart';
 import 'package:emenu_pos/core/register_database.dart';
+import 'package:emenu_pos/core/register_access.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
+import 'package:emenu_pos/features/sales/sale/sale_service.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+
+import 'register_test.dart' as fixtures;
 
 const _installation = RegisterInstallation(
   id: 1,
@@ -44,8 +57,21 @@ class _LoginClient extends MockClient {
   }
 }
 
+class _DelayedPinService extends LoginService {
+  _DelayedPinService(super.register);
+  final validation = Completer<void>();
+  int attempts = 0;
+  @override
+  Future<void> unlock(String operatorId, String pin) async {
+    attempts++;
+    await validation.future;
+    register.message.value = 'INVALID_PIN';
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(timezones.initializeTimeZones);
 
   late RegisterDatabase database;
   late _LoginRegister register;
@@ -55,6 +81,9 @@ void main() {
   late List<Json> profiles;
   late String businessId;
   late String role;
+  late String selectedProfile;
+  late Map<String, String> tableModes;
+  String? failCatalog;
 
   setUp(() {
     FlutterSecureStorage.setMockInitialValues({});
@@ -72,9 +101,22 @@ void main() {
     ];
     businessId = 'business';
     role = 'owner';
+    selectedProfile = 'profile';
+    tableModes = {};
+    failCatalog = null;
     client = _LoginClient((request) async {
       requests.add(request);
       final path = request.url.path.substring(ApiEndpoint.prefix.length);
+      if (path == ApiEndpoint.sessions) {
+        selectedProfile =
+            jsonObject(jsonDecode(request.body))['profile_id'] as String;
+      }
+      if (path == ApiEndpoint.catalog && selectedProfile == failCatalog) {
+        return http.Response(
+          jsonEncode({'code': 'TEST_UNAVAILABLE', 'error': 'Unavailable'}),
+          503,
+        );
+      }
       final body = switch (path) {
         ApiEndpoint.login => {
           'token': 'discovery-token',
@@ -82,7 +124,7 @@ void main() {
         },
         ApiEndpoint.profiles => {'profiles': profiles, 'has_more': false},
         ApiEndpoint.sessions => {
-          'token': 'profile-token',
+          'token': '$selectedProfile-token',
           'expires_at': DateTime.now()
               .add(const Duration(hours: 1))
               .toIso8601String(),
@@ -95,14 +137,38 @@ void main() {
             'timezone': 'Asia/Phnom_Penh',
           },
           'profile': {
-            'id': 'profile',
+            'id': selectedProfile,
+            'name': selectedProfile == 'food-cart' ? 'Food Cart' : 'Till',
             'branch_id': 'branch',
-            'config': {'table_mode': 'disabled', 'tax_mode': 'disabled'},
+            'config': {
+              'table_mode': tableModes[selectedProfile] ?? 'disabled',
+              'tax_mode': 'disabled',
+            },
           },
           'operator': {'id': 'owner', 'name': 'Owner', 'role': role},
         },
-        ApiEndpoint.catalog => {'products': [], 'has_more': false},
-        ApiEndpoint.tables => {'tables': [], 'has_more': false},
+        ApiEndpoint.catalog => {
+          'products': [
+            {
+              'id': '$selectedProfile-product',
+              'name': '$selectedProfile product',
+              'price_minor': 500,
+            },
+          ],
+          'has_more': false,
+        },
+        ApiEndpoint.tables => {
+          'tables': tableModes[selectedProfile] == 'required'
+              ? [
+                  {
+                    'id': '$selectedProfile-table',
+                    'label': 'Table for $selectedProfile',
+                    'status': 'available',
+                  },
+                ]
+              : [],
+          'has_more': false,
+        },
         ApiEndpoint.customers => {'customers': [], 'has_more': false},
         ApiEndpoint.currentSession => <String, dynamic>{},
         _ => throw StateError('Unexpected request: ${request.method} $path'),
@@ -126,6 +192,273 @@ void main() {
     await database.close();
   });
 
+  Future<void> readyToSwitch() async {
+    await service.signIn(
+      'https://pos.example.test',
+      'shop',
+      'owner@example.test',
+      'secret',
+    );
+    profiles.add({
+      'id': 'food-cart',
+      'branch_id': 'branch',
+      'name': 'Food Cart',
+    });
+    profiles.add({
+      'id': 'other-branch',
+      'branch_id': 'elsewhere',
+      'name': 'Other branch',
+    });
+    await service.refreshSwitchProfiles();
+  }
+
+  test('header switching reloads profile data, remembers selection and preserves each draft', () async {
+    await readyToSwitch();
+    expect(service.availableSwitchProfiles.map((p) => p['id']), [
+      'profile',
+      'food-cart',
+    ]);
+    register.sales.add(
+      const CartLine({'id': 'coffee', 'name': 'Coffee', 'price_minor': 200}),
+    );
+    register.tab.value = RegisterController.shiftTab;
+    await database.holdBill(
+      id: 'old-bill',
+      profileId: 'profile',
+      payload: {'total_minor': 200},
+    );
+    tableModes['food-cart'] = 'required';
+    expect(await service.switchProfile('food-cart'), isTrue);
+    expect(register.installation.value?.profileId, 'food-cart');
+    expect((await database.installation())?.profileId, 'food-cart');
+    expect(register.context['profile']['name'], 'Food Cart');
+    expect(register.tableMode, 'required');
+    expect(register.sales.tables.single['id'], 'food-cart-table');
+    expect(register.sales.products.single['id'], 'food-cart-product');
+    expect(register.sales.cart, isEmpty);
+    expect(register.tab.value, RegisterController.shiftTab);
+    expect(await database.heldBill('profile', 'old-bill'), isNotNull);
+    expect(await database.cartDraft('owner', 'profile'), isNotNull);
+    register.tab.value = RegisterController.tablesTab;
+    expect(await service.switchProfile('profile'), isTrue);
+    expect(register.sales.cart.single.name('en'), 'Coffee');
+    expect(register.sales.tables, isEmpty);
+    expect(register.sales.products.single['id'], 'profile-product');
+    expect(register.tab.value, RegisterController.sellTab);
+    await register.sales.flushCart();
+  });
+
+  test('profile switches recheck grants and leave the old profile intact when preparation fails', () async {
+    await readyToSwitch();
+    register.sales.add(
+      const CartLine({'id': 'coffee', 'name': 'Keep me', 'price_minor': 200}),
+    );
+    profiles.removeWhere((p) => p['id'] == 'food-cart');
+    expect(await service.switchProfile('food-cart'), isFalse);
+    expect(register.message.value, 'NO_PROFILES');
+    expect(register.installation.value?.profileId, 'profile');
+    expect(register.sales.cart.single.name('en'), 'Keep me');
+    profiles.add({
+      'id': 'food-cart',
+      'branch_id': 'branch',
+      'name': 'Food Cart',
+    });
+    failCatalog = 'food-cart';
+    expect(await service.switchProfile('food-cart'), isFalse);
+    expect(register.installation.value?.profileId, 'profile');
+    expect((await database.installation())?.profileId, 'profile');
+    expect(register.stage.value, RegisterStage.ready);
+    expect(register.sales.cart.single.name('en'), 'Keep me');
+    expect(register.context['profile']['id'], 'profile');
+    await register.sales.flushCart();
+  });
+
+  test('expired password session requires authentication without changing the profile', () async {
+    await readyToSwitch();
+    await register.access.vault.write(
+      key: 'emenu.pos.password.session.owner.profile',
+      value: jsonEncode({
+        'token': 'expired',
+        'expires_at': '2000-01-01T00:00:00Z',
+      }),
+    );
+    expect(await service.switchProfile('food-cart'), isFalse);
+    expect(register.message.value, 'PASSWORD_SESSION_REQUIRED');
+    expect(register.installation.value?.profileId, 'profile');
+    expect(
+      await service.switchProfile('food-cart', password: 'secret'),
+      isTrue,
+    );
+    expect(register.installation.value?.profileId, 'food-cart');
+  });
+
+  testWidgets(
+    'profile header shows only allowed choices and hides for one profile or another user',
+    (tester) async {
+      await tester.runAsync(readyToSwitch);
+      await tester.pumpWidget(
+        GetMaterialApp(
+          translations: PosTranslations(),
+          locale: const Locale('en'),
+          home: Scaffold(
+            body: ProfileSwitchButton(service: service, name: 'Till'),
+          ),
+        ),
+      );
+      await tester.runAsync(service.refreshSwitchProfiles);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('profile-switch-button')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('profile-switch-button')));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Food Cart'), findsOneWidget);
+      expect(find.text('Other branch'), findsNothing);
+      expect(find.byIcon(Icons.check), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      profiles.removeWhere((p) => p['id'] == 'food-cart');
+      await tester.runAsync(service.refreshSwitchProfiles);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('profile-switch-button')), findsNothing);
+      register.operator.value = null;
+      await tester.pumpAndSettle();
+      expect(service.availableSwitchProfiles, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'header switch renders the selected table profile and returns to counter sales',
+    (tester) async {
+      await tester.runAsync(readyToSwitch);
+      tableModes['food-cart'] = 'required';
+      register.offerPinSetup = false;
+      Get.put<LoginService>(service);
+      await tester.binding.setSurfaceSize(const Size(1280, 850));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        GetMaterialApp(
+          translations: PosTranslations(),
+          locale: const Locale('en'),
+          home: Obx(
+            () => register.stage.value == RegisterStage.ready
+                ? RegisterShell(register)
+                : const Scaffold(body: SizedBox()),
+          ),
+        ),
+      );
+      await tester.runAsync(service.refreshSwitchProfiles);
+      await tester.pumpAndSettle();
+      expect(find.byType(SellView), findsOneWidget);
+      Future<void> choose(String id) async {
+        await tester.tap(find.byKey(const ValueKey('profile-switch-button')));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 150)),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(ValueKey('switch-profile-$id')));
+        // Native SQLite and the loading overlay both need to advance.
+        for (var i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 100)),
+          );
+        }
+        await tester.pumpAndSettle();
+      }
+
+      await choose('food-cart');
+      expect(register.installation.value?.profileId, 'food-cart');
+      expect(find.byType(TablePlanView), findsOneWidget);
+      expect(find.byType(SellView), findsNothing);
+      expect(find.text('Food Cart'), findsOneWidget);
+      expect(find.text('Table for food-cart'), findsOneWidget);
+      await choose('profile');
+      expect(find.byType(SellView), findsOneWidget);
+      expect(find.byType(TablePlanView), findsNothing);
+      expect(find.text('Till'), findsOneWidget);
+      expect(find.text('Table for food-cart'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+    },
+  );
+
+  test('login method persists across controller recreation and falls back without PIN staff', () async {
+    register.installation.value = _installation.copyWith(
+      apiOrigin: 'http://127.0.0.1:8787',
+      businessSlug: 'pheakdey-backery',
+    );
+    register.stage.value = RegisterStage.locked;
+    register.staff.add(
+      const RegisterOperator(
+        id: 'staff',
+        email: 'staff@example.test',
+        displayName: 'Staff',
+        role: 'editor',
+        failedPins: 0,
+        accessRevoked: false,
+      ),
+    );
+    var controller = Get.put(LoginController(service));
+    await Future<void>.delayed(Duration.zero);
+    controller.showPasswordLogin();
+    expect(await service.prefersPasswordLogin(), isTrue);
+    await Get.delete<LoginController>();
+    controller = Get.put(LoginController(service));
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.showPassword, isTrue);
+    controller.showPinLogin();
+    expect(await service.prefersPasswordLogin(), isFalse);
+    register.stage.value = RegisterStage.ready;
+    register.stage.value = RegisterStage.locked;
+    expect(controller.showPassword, isFalse);
+    await Get.delete<LoginController>();
+    final restartedService = LoginService(register);
+    controller = Get.put(LoginController(restartedService));
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.showPassword, isFalse);
+    register.staff.clear();
+    expect(controller.showPassword, isTrue);
+    expect(await restartedService.prefersPasswordLogin(), isFalse);
+    restartedService.onClose();
+  });
+
+  test('six-digit PIN validates once even with repeated submit and selection changes', () async {
+    register.installation.value = _installation;
+    register.stage.value = RegisterStage.locked;
+    register.staff.add(
+      const RegisterOperator(
+        id: 'staff',
+        email: 'staff@example.test',
+        displayName: 'Staff',
+        role: 'editor',
+        failedPins: 0,
+        accessRevoked: false,
+      ),
+    );
+    final delayed = _DelayedPinService(register);
+    final controller = Get.put(LoginController(delayed));
+    await Future<void>.delayed(Duration.zero);
+    controller.pin.text = '012345';
+    controller.pin.selection = const TextSelection.collapsed(offset: 3);
+    await Future<void>.delayed(Duration.zero);
+    expect(delayed.attempts, 1);
+    await controller.unlock();
+    expect(delayed.attempts, 1);
+    delayed.validation.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.pin.text, isEmpty);
+    expect(delayed.attempts, 1);
+    delayed.onClose();
+  });
+
   test('activation validates required fields and requires an email', () async {
     await service.signIn('https://pos.example.test', '', '', '');
     expect(register.message.value, 'FILL_SIGN_IN');
@@ -141,7 +474,7 @@ void main() {
   });
 
   test(
-    'password activation enrolls the profile and clears form credentials',
+    'first login with one allowed profile skips selection and enrolls it',
     () async {
       Get.put<LoginService>(service);
       LoginBinding(register).dependencies();
@@ -152,14 +485,12 @@ void main() {
       controller.password.text = 'secret';
 
       await controller.signIn();
-      expect(register.stage.value, RegisterStage.selectProfile);
-      expect(service.profiles.single['id'], 'profile');
+      expect(register.stage.value, RegisterStage.ready);
       expect(controller.password.text, isEmpty);
       final loginBody = jsonObject(jsonDecode(requests.first.body));
       expect(loginBody['business_slug'], 'shop');
       expect(loginBody['email'], 'owner@example.test');
 
-      await controller.selectProfile();
       expect(register.stage.value, RegisterStage.ready);
       expect(register.installation.value?.profileId, 'profile');
       expect(register.operator.value?.id, 'owner');
@@ -182,14 +513,159 @@ void main() {
   );
 
   test(
-    'installed register only offers its configured profile and branch',
+    'switching profiles preserves bills, drafts and the original sync session',
+    () async {
+      Future<void> login(String profile) async {
+        // When access changes, the saved profile must not override API grants.
+        profiles = [
+          {'id': profile, 'branch_id': 'branch', 'name': profile},
+        ];
+        await service.signIn(
+          'https://pos.example.test',
+          'shop',
+          'owner@example.test',
+          'secret',
+        );
+        expect(register.message.value, isNull);
+        expect(register.stage.value, RegisterStage.ready);
+        expect(register.installation.value?.profileId, profile);
+      }
+
+      profiles.add({
+        'id': 'food-cart',
+        'branch_id': 'branch',
+        'name': 'Food Cart',
+      });
+      await login('profile');
+      await register.access.configurePin('owner', '123456');
+      final line = const CartLine({
+        'id': 'coffee',
+        'name': 'Coffee',
+        'price_minor': 200,
+      });
+      register.sales.add(line);
+      await register.lock();
+      final originalDraft = (await database.cartDraft(
+        'owner',
+        'profile',
+      ))!.payload;
+      await database.holdBill(
+        id: 'bakery-bill',
+        profileId: 'profile',
+        payload: {'total_minor': 200},
+      );
+      await fixtures.enqueue(database);
+
+      // Upgrade a pre-switching install whose password token was unscoped.
+      final vault = register.access.vault;
+      final oldSecret = jsonObject(
+        jsonDecode((await vault.read(key: 'emenu.pos.operator.owner'))!),
+      )..remove('profile_id');
+      await vault.write(
+        key: 'emenu.pos.operator.owner',
+        value: jsonEncode(oldSecret),
+      );
+      await vault.delete(key: 'emenu.pos.password.session.owner.profile');
+      await vault.delete(key: 'emenu.pos.session.home-profile');
+      final api = PosApi('https://pos.example.test', client: client);
+      final bakerySnapshot = (await database.readSnapshot('profile'))!;
+      await register.access.enroll(
+        api: api,
+        slug: 'shop',
+        email: 'bakery-only@example.test',
+        pin: '654321',
+        session: {
+          'token': 'bakery-only-token',
+          'expires_at': DateTime.now()
+              .add(const Duration(hours: 1))
+              .toIso8601String(),
+        },
+        snapshot: {
+          ...bakerySnapshot,
+          'context': {
+            ...jsonObject(bakerySnapshot['context']),
+            'operator': {
+              'id': 'bakery-only',
+              'name': 'Bakery only',
+              'role': 'staff',
+            },
+          },
+        },
+      );
+
+      await login('food-cart');
+      expect(register.sales.cart, isEmpty);
+      expect(await register.access.hasProfileAccess('owner'), isTrue);
+      expect(
+        await register.access.passwordSessionForOperator('owner'),
+        'food-cart-token',
+      );
+      expect(await register.access.hasProfileAccess('bakery-only'), isFalse);
+      expect(register.staff.any((actor) => actor.id == 'bakery-only'), isFalse);
+      await expectLater(
+        register.access.unlock('bakery-only', '654321'),
+        throwsA(isA<PosApiError>()),
+      );
+      expect(
+        await register.access.tokenForOperator(
+          api,
+          'owner',
+          profileId: 'profile',
+        ),
+        'profile-token',
+      );
+      expect(
+        await register.access.tokenForOperator(
+          api,
+          'owner',
+          profileId: 'food-cart',
+        ),
+        'food-cart-token',
+      );
+      expect(
+        (await database.cartDraft('owner', 'profile'))!.payload,
+        originalDraft,
+      );
+      expect(await database.heldBill('profile', 'bakery-bill'), isNotNull);
+      expect((await database.nextJob())?.saleId, 'local_sale');
+      expect(await database.readSnapshot('profile'), isNotNull);
+      expect(await database.readSnapshot('food-cart'), isNotNull);
+
+      // A new access instance must resolve the same profile-scoped credentials.
+      final restarted = RegisterAccess(database);
+      expect(
+        await restarted.tokenForOperator(api, 'owner', profileId: 'profile'),
+        'profile-token',
+      );
+      expect(
+        await restarted.passwordSessionForOperator('owner'),
+        'food-cart-token',
+      );
+      await register.lock();
+      await login('profile');
+      expect(await register.access.hasProfileAccess('bakery-only'), isTrue);
+      expect(register.sales.cart.single.name('en'), 'Coffee');
+      expect(
+        await register.access.tokenForOperator(
+          api,
+          'owner',
+          profileId: 'food-cart',
+        ),
+        'food-cart-token',
+      );
+      await register.lock();
+    },
+  );
+
+  test(
+    'revoked remembered profile shows authorized choices in its branch',
     () async {
       register.installation.value = _installation;
       register.stage.value = RegisterStage.locked;
       profiles = [
         {'id': 'other-profile', 'branch_id': 'branch'},
         {'id': 'profile', 'branch_id': 'other-branch'},
-        {'id': 'profile', 'branch_id': 'branch'},
+        {'id': 'food-cart', 'branch_id': 'branch'},
       ];
       await service.signIn(
         'https://unused.example.test',
@@ -199,8 +675,16 @@ void main() {
       );
       expect(register.stage.value, RegisterStage.selectProfile);
       expect(service.profiles, [
-        {'id': 'profile', 'branch_id': 'branch'},
+        {'id': 'other-profile', 'branch_id': 'branch'},
+        {'id': 'food-cart', 'branch_id': 'branch'},
       ]);
+      expect(LoginController(service).selectedProfileId, 'other-profile');
+      expect(
+        requests.where(
+          (request) => request.url.path.endsWith(ApiEndpoint.sessions),
+        ),
+        isEmpty,
+      );
       expect(
         requests.every((request) => request.url.host == 'pos.example.test'),
         isTrue,
@@ -212,6 +696,91 @@ void main() {
       expect(client.closed, isTrue);
     },
   );
+
+  test('first multiple-profile selection is saved locally and reused after restart', () async {
+    profiles.add({
+      'id': 'food-cart',
+      'branch_id': 'branch',
+      'name': 'Food Cart',
+    });
+    await service.signIn(
+      'https://pos.example.test',
+      'shop',
+      'owner@example.test',
+      'secret',
+    );
+    expect(register.stage.value, RegisterStage.selectProfile);
+    expect(
+      requests.where(
+        (request) => request.url.path.endsWith(ApiEndpoint.sessions),
+      ),
+      isEmpty,
+    );
+    await service.selectProfile('food-cart');
+    expect(register.stage.value, RegisterStage.ready);
+    expect((await database.installation())!.profileId, 'food-cart');
+    await register.lock();
+
+    final restartedRegister = _LoginRegister(database);
+    restartedRegister.installation.value = await database.installation();
+    restartedRegister.stage.value = RegisterStage.locked;
+    final restarted = LoginService(
+      restartedRegister,
+      apiFactory: (origin) => PosApi(origin, client: client),
+    );
+    addTearDown(restarted.onClose);
+    requests.clear();
+    final stages = <RegisterStage>[];
+    final subscription = restartedRegister.stage.listen(stages.add);
+    addTearDown(subscription.cancel);
+    await restarted.signIn(
+      'https://pos.example.test',
+      'shop',
+      'owner@example.test',
+      'secret',
+    );
+    expect(restartedRegister.stage.value, RegisterStage.ready);
+    expect(stages, isNot(contains(RegisterStage.selectProfile)));
+    expect(selectedProfile, 'food-cart');
+    expect(
+      requests.any(
+        (request) => request.url.path.endsWith(ApiEndpoint.profiles),
+      ),
+      isTrue,
+    );
+    await restartedRegister.lock();
+  });
+
+  testWidgets('profile dropdown shows both authorized registers', (
+    tester,
+  ) async {
+    profiles.add({
+      'id': 'food-cart',
+      'branch_id': 'branch',
+      'name': 'Food Cart',
+      'branch_name': 'HQ',
+    });
+    await tester.runAsync(
+      () => service.signIn(
+        'https://pos.example.test',
+        'shop',
+        'owner@example.test',
+        'secret',
+      ),
+    );
+    Get.put(LoginController(service));
+    await tester.pumpWidget(
+      const GetMaterialApp(home: Scaffold(body: LoginProfileForm())),
+    );
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    expect(find.text('Till · HQ').hitTestable(), findsOneWidget);
+    expect(find.text('Food Cart · HQ').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Food Cart · HQ').hitTestable());
+    await tester.pumpAndSettle();
+    expect(Get.find<LoginController>().selectedProfileId, 'food-cart');
+    await tester.pumpWidget(const SizedBox());
+  });
 
   for (final (failure, wrongBusiness) in [
     ('WRONG_PROFILE', true),
@@ -252,7 +821,6 @@ void main() {
         'owner@example.test',
         'secret',
       );
-      await service.selectProfile('profile');
       expect(register.message.value, 'OWNER_REQUIRED');
       expect(register.stage.value, RegisterStage.selectProfile);
       expect(client.closed, isFalse);

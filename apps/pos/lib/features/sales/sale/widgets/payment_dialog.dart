@@ -25,6 +25,7 @@ class PaymentDialog extends StatefulWidget {
     required this.types,
     required this.defaultType,
     this.tipsEnabled = false,
+    this.customer,
   });
 
   final int total;
@@ -33,6 +34,7 @@ class PaymentDialog extends StatefulWidget {
   final List<Json> types;
   final String? defaultType;
   final bool tipsEnabled;
+  final Json? customer;
 
   @override
   State<PaymentDialog> createState() => _PaymentDialogState();
@@ -193,6 +195,11 @@ class _PaymentDialogState extends State<PaymentDialog> {
   }
 
   void _acceptPayment(_PaymentMethod method, {int? presetAmount}) {
+    if (paymentTypeRequiresCustomer(method.type) &&
+        !isNamedPaymentCustomer(widget.customer)) {
+      setState(() => _error = 'PAYMENT_CUSTOMER_REQUIRED');
+      return;
+    }
     final previous = _netPayment(_entries);
     if (presetAmount != null && (previous == null || previous >= _payable)) {
       return;

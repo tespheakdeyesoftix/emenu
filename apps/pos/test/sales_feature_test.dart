@@ -72,7 +72,7 @@ void main() {
     first.selectLine(service.cart.single);
     first.searchChanged('tea');
 
-    await Get.delete<SaleController>();
+    await Get.delete<SaleController>(force: true);
     SaleBinding(register).dependencies();
     final second = Get.find<SaleController>();
     await tester.pump(const Duration(seconds: 1));

@@ -1,0 +1,182 @@
+import 'package:flutter/material.dart';
+import 'package:get/get.dart';
+
+import '../../printing/receipt_printer.dart';
+import '../setting_controller.dart';
+import 'discover_printer_dialog_widget.dart';
+
+class PrinterSetting extends StatefulWidget {
+  const PrinterSetting({super.key, required this.controller});
+  final SettingController controller;
+  @override
+  State<PrinterSetting> createState() => _PrinterSettingState();
+}
+
+class _PrinterSettingState extends State<PrinterSetting> {
+  SettingController get controller => widget.controller;
+  @override
+  void initState() {
+    super.initState();
+    controller.load(refresh: true);
+  }
+
+  Future<void> assign(String id) async {
+    final scope = controller.service.scope;
+    final selected = await showDialog<List<ReceiptPrinterSettings>>(
+      context: context,
+      builder: (_) =>
+          DiscoverPrinterDialogWidget(initial: controller.mappings[id] ?? []),
+    );
+    if (selected != null && mounted) {
+      await controller.assign(scope, id, selected);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Dialog(
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 900, maxHeight: 700),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 16, 12, 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'printer_settings'.tr,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                ),
+                Obx(
+                  () => IconButton(
+                    tooltip: 'refresh'.tr,
+                    onPressed: controller.busy.value
+                        ? null
+                        : () => controller.load(refresh: true),
+                    icon: const Icon(Icons.refresh),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'close'.tr,
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: Obx(
+              () => controller.busy.value && controller.printers.isEmpty
+                  ? const Center(child: CircularProgressIndicator())
+                  : ListView(
+                      padding: const EdgeInsets.all(20),
+                      children: [
+                        Text('printer_mapping_hint'.tr),
+                        const SizedBox(height: 16),
+                        if (controller.error.value != null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 16),
+                            child: Text(
+                              controller.error.value!.tr,
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                            ),
+                          ),
+                        if (controller.printers.isEmpty)
+                          Text('printer_directory_empty'.tr),
+                        for (final printer in controller.printers)
+                          Card(
+                            child: Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.print_outlined),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              printer['printer_name'] as String,
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .titleMedium,
+                                            ),
+                                            Text(
+                                              printer['printer_type'] as String,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 12),
+                                  for (final device
+                                      in controller.mappings[printer['id']] ??
+                                          <ReceiptPrinterSettings>[])
+                                    ListTile(
+                                      contentPadding: EdgeInsets.zero,
+                                      dense: true,
+                                      leading: Icon(
+                                        device.transport == 'network'
+                                            ? Icons.lan_outlined
+                                            : Icons.print_outlined,
+                                      ),
+                                      title: Text(device.name),
+                                      subtitle: Text(
+                                        device.transport == 'network'
+                                            ? '${device.host}:${device.port}'
+                                            : device.transport == 'serial'
+                                            ? 'Bluetooth / Serial'
+                                            : 'Windows',
+                                      ),
+                                      trailing: IconButton(
+                                        tooltip: 'remove'.tr,
+                                        icon: const Icon(Icons.close),
+                                        onPressed: controller.busy.value
+                                            ? null
+                                            : () => controller.assign(
+                                                controller.service.scope,
+                                                printer['id'] as String,
+                                                (controller.mappings[printer['id']] ??
+                                                        [])
+                                                    .where(
+                                                      (other) =>
+                                                          other.identity !=
+                                                          device.identity,
+                                                    )
+                                                    .toList(),
+                                              ),
+                                      ),
+                                    ),
+                                  if ((controller.mappings[printer['id']] ?? [])
+                                      .isEmpty)
+                                    Text('printer_not_assigned'.tr),
+                                  const SizedBox(height: 12),
+                                  OutlinedButton.icon(
+                                    onPressed: controller.busy.value
+                                        ? null
+                                        : () => assign(printer['id'] as String),
+                                    icon: const Icon(Icons.add),
+                                    label: Text('printer_assign'.tr),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}

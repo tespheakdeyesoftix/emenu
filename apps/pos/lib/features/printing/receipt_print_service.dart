@@ -24,7 +24,9 @@ class ReceiptPrintService {
   }) async {
     data.validateEvent(event);
     final copies = template.copies(event);
-    if (automatic && !_attempted.add(data.jobKey)) return false;
+    if (automatic && !_attempted.add('${data.jobKey}|${settings.identity}')) {
+      return false;
+    }
     // A spool failure may be partial. Do not automatically resend the same action.
     // A deliberate reprint is allowed via automatic:false.
     final layout = template.layout;

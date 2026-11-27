@@ -40,6 +40,9 @@ abstract final class ApiEndpoint {
   /// Query example: `{"page":"1","page_size":"100"}`.
   static const profiles = '/profiles';
 
+  /// PUT the built-in receipt preferences for the current profile.
+  static const posReceiptSettings = '/settings/pos-receipt';
+
   /// POST: Exchange a discovery token for a profile session.
   ///
   /// ```json
@@ -53,6 +56,8 @@ abstract final class ApiEndpoint {
   /// GET: Read business, operator, profile, permissions, and operating context.
   /// Payload: none (no query parameters or request body).
   static const context = '/context';
+  /// GET: Business logical printers. Physical device assignments stay local.
+  static const printers = '/printers';
   static const documentNumberRanges = '/document-number-ranges';
 
   /// GET: Read products and the eligible menu/category hierarchy. No body.

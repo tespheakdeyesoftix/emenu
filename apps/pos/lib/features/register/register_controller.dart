@@ -64,7 +64,8 @@ class RegisterController extends GetxController implements SalesRegister {
       shiftTab = 2,
       tablesTab = SalesRegister.tablesTab,
       profileTab = 4,
-      customersTab = 5;
+      customersTab = 5,
+      settingsTab = 6;
   @override
   final tab = sellTab.obs;
   @override
@@ -108,7 +109,7 @@ class RegisterController extends GetxController implements SalesRegister {
   bool isHeldTable(String id) => sales.isHeldTable(id);
   Future<bool> holdCart({String tableStatus = 'hold'}) =>
       sales.holdCart(tableStatus: tableStatus);
-  void openHeldBillFromHistory(HeldBill bill) =>
+  Future<bool> openHeldBillFromHistory(HeldBill bill) =>
       sales.openHeldBillFromHistory(bill);
   void resumeBill(HeldBill bill) => sales.resumeBill(bill);
   Future<bool> discardBill(HeldBill bill, {required String reason}) =>
@@ -138,6 +139,7 @@ class RegisterController extends GetxController implements SalesRegister {
   StreamSubscription<List<(LocalSale, SaleOutboxData)>>? _sales;
   StreamSubscription<List<HeldBill>>? _heldSales;
   StreamSubscription<Json?>? _profileState;
+  String? _watchedProfileId;
   StreamSubscription<StoreOperatingEvent?>? _storeEvents;
   Timer? _refreshTimer;
   Timer? _storeTimer;
@@ -247,7 +249,7 @@ class RegisterController extends GetxController implements SalesRegister {
     paired.value = network.isTill;
     hosting.value = network.host != null;
     if (!network.isTill) {
-      _watchLocalProfile(installation.value!.profileId);
+      await _watchLocalProfile(installation.value!.profileId);
       _sync ??= SaleSync(
         database,
         api,
@@ -258,18 +260,28 @@ class RegisterController extends GetxController implements SalesRegister {
     }
   }
 
-  void _watchLocalProfile(String profileId) {
+  Future<void> _watchLocalProfile(String profileId) async {
+    if (_watchedProfileId != profileId) {
+      _watchedProfileId = profileId;
+      await _sales?.cancel();
+      await _heldSales?.cancel();
+      await _profileState?.cancel();
+      _sales = null;
+      _heldSales = null;
+      _profileState = null;
+    }
     _sales ??= database.watchSales(profileId: profileId).listen((sales) {
-      if (!paired.value) pending.assignAll(sales);
+      if (!paired.value && installation.value?.profileId == profileId) pending.assignAll(sales);
     }, onError: showError);
     _heldSales ??= database.watchHeldBills(profileId: profileId).listen((
       bills,
     ) {
-      if (!paired.value) heldBills.assignAll(bills);
+      if (!paired.value && installation.value?.profileId == profileId) heldBills.assignAll(bills);
     }, onError: showError);
     _profileState ??= database.watchSnapshot(profileId).listen((state) {
       final existing = snapshot.value;
       if (!paired.value &&
+          installation.value?.profileId == profileId &&
           state != null &&
           existing != null &&
           (jsonEncode(existing['context']) != jsonEncode(state['context']) ||
@@ -458,7 +470,8 @@ class RegisterController extends GetxController implements SalesRegister {
   Future<void> refreshPinStaff() async {
     final eligible = <RegisterOperator>[];
     for (final actor in await database.operators()) {
-      if (!actor.accessRevoked && await access.hasPin(actor.id)) {
+      if (!actor.accessRevoked && await access.hasPin(actor.id) &&
+          await access.hasProfileAccess(actor.id)) {
         eligible.add(actor);
       }
     }

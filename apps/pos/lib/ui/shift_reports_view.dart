@@ -1644,6 +1644,8 @@ List<TicketLine> _ticketLines(
             TicketLine('shift_declared'.tr, shiftAmount(row, 'declared_minor')),
           if (row['variance_minor'] is int)
             TicketLine('shift_variance'.tr, shiftVariance(row)),
+          if (row['note'] case final String note when note.trim().isNotEmpty)
+            TicketLine('${'cart_note'.tr}: $note'),
         ]);
       }
     }

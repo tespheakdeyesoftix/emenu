@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -8,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/pos_api.dart';
+import '../../../core/image_resize.dart';
 import '../../../shared/customer_avatar.dart';
 import '../../../shared/forms/app_selection_field.dart';
 import '../../../shared/forms/app_text_form_field.dart';
@@ -164,7 +164,7 @@ class _AddCustomerDialogState extends State<AddCustomerDialogWidget> {
         requestFullMetadata: false,
       );
       if (file == null || !mounted) return;
-      final photo = await _resizePhoto(file.path);
+      final photo = await resizeToPng(file.path, maxEdge: 240);
       if (mounted) {
         setState(() {
           _pickedPhoto = photo;
@@ -175,31 +175,6 @@ class _AddCustomerDialogState extends State<AddCustomerDialogWidget> {
       if (mounted) setState(() => _photoError = 'customer_photo_unreadable');
     } finally {
       if (mounted) setState(() => _pickingPhoto = false);
-    }
-  }
-
-  Future<Uint8List> _resizePhoto(String path) async {
-    // Fit the avatar within the API's 256 KB limit even for dense PNGs.
-    const edge = 240;
-    final buffer = await ui.ImmutableBuffer.fromFilePath(path);
-    ui.ImageDescriptor? descriptor;
-    ui.Codec? codec;
-    ui.Image? image;
-    try {
-      descriptor = await ui.ImageDescriptor.encoded(buffer);
-      final landscape = descriptor.width >= descriptor.height;
-      codec = await descriptor.instantiateCodec(
-        targetWidth: landscape && descriptor.width > edge ? edge : null,
-        targetHeight: !landscape && descriptor.height > edge ? edge : null,
-      );
-      image = (await codec.getNextFrame()).image;
-      final png = (await image.toByteData(format: ui.ImageByteFormat.png))!;
-      return png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes);
-    } finally {
-      image?.dispose();
-      codec?.dispose();
-      descriptor?.dispose();
-      buffer.dispose();
     }
   }
 

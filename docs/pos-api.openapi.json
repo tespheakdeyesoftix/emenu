@@ -325,7 +325,7 @@
       "get": {
         "tags": ["POS sign-in"],
         "summary": "List profiles available to the operator",
-        "description": "Requires a discovery token.",
+        "description": "Accepts a discovery token or a valid profile token. Returns only active profiles allowed for the current user. A profile token also requires continued access to its current profile.",
         "security": [
           {
             "PosBearer": []
@@ -360,7 +360,7 @@
       "post": {
         "tags": ["POS sign-in"],
         "summary": "Start a profile-bound POS session",
-        "description": "Requires a discovery token. The profile token lasts 12 hours.",
+        "description": "Accepts a discovery token to start a 12-hour profile session, or a valid password-authorized profile token to switch within the same branch. Switching rechecks source and target grants and cannot extend the source token expiry. Device-renewed tokens return PASSWORD_SESSION_REQUIRED; obtain a new discovery token with the current user password. Existing profile sessions remain valid for queued sync.",
         "security": [
           {
             "PosBearer": []
@@ -1221,6 +1221,7 @@
       "post": {
         "tags": ["Working days and shifts"],
         "summary": "Review declared counts without closing the shift",
+        "description": "Returns each count variance and optional note. Notes are optional during review so staff can identify discrepancies before explaining them; final close requires reasons for nonzero variances.",
         "security": [{ "PosBearer": [] }],
         "parameters": [{ "$ref": "#/components/parameters/Id" }],
         "requestBody": {
@@ -1303,6 +1304,7 @@
       "post": {
         "tags": ["Working days and shifts"],
         "summary": "Declare counts and close the shift",
+        "description": "Each count with a nonzero variance must include a nonblank note explaining the discrepancy (maximum 500 characters). The server calculates variance from its ledger, including for offline store-operation imports. Matching counts can omit the note. A supplied closing_note can provide the reason for nonzero-variance counts without their own note.",
         "security": [
           {
             "PosBearer": []
@@ -1987,36 +1989,6 @@
         }
       }
     },
-    "/api/admin/pos/profiles/{id}/receipt-designs": {
-      "parameters": [{ "$ref": "#/components/parameters/Id" }],
-      "get": {
-        "summary": "Read editable receipt template sources for a POS profile",
-        "security": [{ "AdminBearer": [] }],
-        "responses": {
-          "200": { "description": "Design sources, current revision and editing access", "content": { "application/json": {
-            "schema": { "allOf": [
-              { "$ref": "#/components/schemas/ReceiptDesignSources" },
-              { "type": "object", "required": ["can_edit"], "properties": { "can_edit": { "type": "boolean" } } }
-            ] }
-          } } },
-          "default": { "$ref": "#/components/responses/Error" }
-        }
-      },
-      "put": {
-        "summary": "Save receipt designs as technical support or a designated receipt editor",
-        "security": [{ "AdminBearer": [] }],
-        "requestBody": { "required": true, "content": { "application/json": {
-          "schema": { "$ref": "#/components/schemas/ReceiptDesignSources" }
-        } } },
-        "responses": {
-          "200": { "description": "Saved revision", "content": { "application/json": {
-            "schema": { "type": "object", "required": ["revision"], "properties": { "revision": { "type": "integer" } } }
-          } } },
-          "409": { "description": "A newer revision already exists" },
-          "default": { "$ref": "#/components/responses/Error" }
-        }
-      }
-    },
     "/api/admin/pos/profiles/{id}/grants": {
       "get": {
         "tags": ["Owner and manager setup"],
@@ -2388,6 +2360,103 @@
           }
         }
       }
+    },
+    "/api/integrations/pos/v1/settings/pos-receipt": {
+      "put": {
+        "tags": [
+          "POS context and catalog"
+        ],
+        "summary": "Save thermal receipt settings for the current POS profile",
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PosReceiptSettings"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved profile receipt settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "pos_receipt"
+                  ],
+                  "properties": {
+                    "pos_receipt": {
+                      "$ref": "#/components/schemas/PosReceiptSettings"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid receipt settings"
+          },
+          "401": {
+            "description": "Profile session required"
+          },
+          "402": {
+            "description": "Read-only profile"
+          },
+          "403": {
+            "description": "Owner or manager required"
+          }
+        }
+      }
+    },
+    "/api/integrations/pos/v1/printers": {
+      "get": {
+        "summary": "List logical printers for the authorized profile business",
+        "description": "Requires a profile session. Physical-device assignments remain local to each POS device and profile. The same directory is included in GET /context for offline use.",
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Business printer directory",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["printers", "has_more"],
+                  "properties": {
+                    "printers": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PosPrinter"
+                      }
+                    },
+                    "has_more": {
+                      "type": "boolean",
+                      "enum": [false]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Authorized profile session required"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2479,6 +2548,266 @@
       }
     },
     "schemas": {
+      "PosReceiptSettings": {
+        "type": "object",
+        "required": [
+          "template_id",
+          "paper_mm",
+          "header_font",
+          "heading",
+          "footer",
+          "request_bill_copies",
+          "close_sale_copies"
+        ],
+        "properties": {
+          "template_id": {
+            "const": "pos_receipt"
+          },
+          "paper_mm": {
+            "type": "integer",
+            "enum": [
+              58,
+              80
+            ]
+          },
+          "header_font": {
+            "enum": [
+              "noto_khmer",
+              "kh_muol"
+            ]
+          },
+          "heading": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "footer": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "request_bill_copies": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          },
+          "close_sale_copies": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          },
+          "business_name_km": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "business_name_en": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "khmer_size_pt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 8,
+            "maximum": 30
+          },
+          "logo_png": {
+            "type": ["string", "null"],
+            "maxLength": 218456,
+            "description": "Base64 PNG, up to 192 pixels per side and 160 KiB. Null restores the business logo."
+          },
+          "show_logo": {
+            "type": "boolean"
+          },
+          "logo_position": {
+            "enum": [
+              "top",
+              "left"
+            ]
+          },
+          "address": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "vatin": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "bill_info": {
+            "type": "object",
+            "required": [
+              "cells"
+            ],
+            "properties": {
+              "cells": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 8,
+                "description": "All rows have equal width.",
+                "items": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 3,
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "field",
+                          "label",
+                          "label_align",
+                          "value_align",
+                          "stacked",
+                          "format"
+                        ],
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "number",
+                              "date",
+                              "table",
+                              "cashier",
+                              "customer",
+                              "guests",
+                              "note",
+                              "currency",
+                              "subtotal",
+                              "discount",
+                              "tax",
+                              "tip",
+                              "total"
+                            ]
+                          },
+                          "label": {
+                            "type": "string",
+                            "description": "Up to 60 grapheme clusters. An empty label prints only the value."
+                          },
+                          "label_align": {
+                            "enum": [
+                              "left",
+                              "center",
+                              "right"
+                            ]
+                          },
+                          "value_align": {
+                            "enum": [
+                              "left",
+                              "center",
+                              "right"
+                            ]
+                          },
+                          "stacked": {
+                            "type": "boolean"
+                          },
+                          "format": {
+                            "enum": [
+                              "standard",
+                              "dateTime",
+                              "date",
+                              "isoDate",
+                              "time24",
+                              "time12",
+                              "amountOnly",
+                              "currencyCode",
+                              "grouped"
+                            ],
+                            "description": "Date/time formats apply to date, amountOnly and currencyCode to amounts, and grouped to guests."
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "items": {
+            "type": "object",
+            "properties": {
+              "widths": {
+                "type": "object",
+                "properties": {
+                  "number": {
+                    "type": "integer",
+                    "minimum": 5,
+                    "maximum": 60
+                  },
+                  "description": {
+                    "type": "integer",
+                    "minimum": 5,
+                    "maximum": 60
+                  },
+                  "quantity": {
+                    "type": "integer",
+                    "minimum": 5,
+                    "maximum": 60
+                  },
+                  "price": {
+                    "type": "integer",
+                    "minimum": 5,
+                    "maximum": 60
+                  },
+                  "discount": {
+                    "type": "integer",
+                    "minimum": 5,
+                    "maximum": 60
+                  },
+                  "amount": {
+                    "type": "integer",
+                    "minimum": 5,
+                    "maximum": 60
+                  }
+                },
+                "additionalProperties": false
+              },
+              "header_background": {"type":"boolean","default":false},
+              "header_border_top": {"type":"boolean","default":true},
+              "header_border_bottom": {"type":"boolean","default":true},
+              "header_font": {"enum":["noto_khmer","battambang","kh_muol"]},
+              "item_font": {"enum":["noto_khmer","battambang","kh_muol"]},
+              "header_size_pt": {"type":["integer","null"],"minimum":6,"maximum":18},
+              "item_size_pt": {"type":["integer","null"],"minimum":6,"maximum":18},
+              "hidden_columns": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "enum": [
+                    "number",
+                    "discount"
+                  ]
+                }
+              },
+              "hidden_details": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "enum": [
+                    "code",
+                    "modifiers",
+                    "note",
+                    "free"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "ReceiptTemplate": {
+        "type": "object",
+        "description": "Optional template snapshot retained on historical sales and supplied by offline checkout documents; not a POS profile setting.",
+        "properties": {
+          "title": { "type": "string", "maxLength": 120 },
+          "footer": { "type": "string", "maxLength": 500 },
+          "show_tax": { "type": "boolean" }
+        }
+      },
       "DocumentSeries": {
         "type": "object",
         "required": [
@@ -3150,26 +3479,14 @@
           }
         }
       },
-      "ReceiptTemplate": {
-        "type": "object",
-        "properties": {
-          "title": {
-            "type": "string",
-            "maxLength": 120
-          },
-          "footer": {
-            "type": "string",
-            "maxLength": 500
-          },
-          "show_tax": {
-            "type": "boolean"
-          }
-        }
-      },
       "TenderConfig": {
         "type": "object",
         "required": ["id", "currency"],
         "properties": {
+          "require_customer": {
+            "type": "boolean",
+            "description": "Defaults to true for On Account and FOC payment groups, and false for other groups. An explicit false is preserved. Requires a selected non-Walk-in customer when this configured payment method is used as a positive tender. Scoped to this POS profile. Omit on profile edit to preserve the saved value. Returned in the register context; checked for online and offline settlements."
+          },
           "id": {
             "$ref": "#/components/schemas/Id"
           },
@@ -3182,10 +3499,34 @@
           }
         }
       },
+      "PaymentTypeGroup": {
+        "type": "string",
+        "enum": [
+          "Cash",
+          "Credit Card",
+          "Bank",
+          "QR Payment",
+          "On Account",
+          "FOC",
+          "Other"
+        ],
+        "description": "Payment classification. On Account and FOC use the existing other tender kind."
+      },
       "PaymentTypeInput": {
         "type": "object",
-        "required": ["name", "kind"],
+        "required": ["name"],
+        "anyOf": [
+          {
+            "required": ["payment_type_group"]
+          },
+          {
+            "required": ["kind"]
+          }
+        ],
         "properties": {
+          "payment_type_group": {
+            "$ref": "#/components/schemas/PaymentTypeGroup"
+          },
           "name": {
             "type": "string",
             "maxLength": 120
@@ -3203,6 +3544,16 @@
         "type": "object",
         "required": ["id", "name", "kind"],
         "properties": {
+          "payment_type_group": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaymentTypeGroup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "$ref": "#/components/schemas/Id"
           },
@@ -3224,6 +3575,20 @@
         "type": "object",
         "required": ["id", "name", "kind", "currency"],
         "properties": {
+          "require_customer": {
+            "type": "boolean",
+            "description": "Defaults to true for On Account and FOC payment groups, and false for other groups. An explicit false is preserved. Requires a selected non-Walk-in customer when this configured payment method is used as a positive tender. Scoped to this POS profile. Omit on profile edit to preserve the saved value. Returned in the register context; checked for online and offline settlements."
+          },
+          "payment_type_group": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaymentTypeGroup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "$ref": "#/components/schemas/Id"
           },
@@ -3366,173 +3731,6 @@
           { "required": ["id", "tax_mode"] }
         ]
       },
-      "PosReceiptTemplate": {
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "type",
-          "language",
-          "paper_width_mm",
-          "print_copies",
-          "text_size",
-          "heading_alignment",
-          "fields"
-        ],
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/Id"
-          },
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 120
-          },
-          "type": {
-            "enum": [
-              "receipt",
-              "kitchen_receipt",
-              "qr_label"
-            ]
-          },
-          "language": {
-            "enum": [
-              "en",
-              "km",
-              "bilingual"
-            ]
-          },
-          "paper_width_mm": {
-            "type": "integer",
-            "minimum": 30,
-            "maximum": 216
-          },
-          "print_copies": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 10
-          },
-          "title": {
-            "type": "string",
-            "maxLength": 120
-          },
-          "footer": {
-            "type": "string",
-            "maxLength": 500
-          },
-          "text_size": {
-            "enum": [
-              "small",
-              "normal",
-              "large"
-            ]
-          },
-          "heading_alignment": {
-            "enum": [
-              "left",
-              "center",
-              "right"
-            ]
-          },
-          "fields": {
-            "type": "array",
-            "uniqueItems": true
-          },
-          "qr": {
-            "$ref": "#/components/schemas/PosQrLabelSettings"
-          }
-        },
-        "oneOf": [
-          {
-            "properties": {
-              "type": {
-                "const": "receipt"
-              },
-              "fields": {
-                "items": {
-                  "enum": [
-                    "logo",
-                    "business_details",
-                    "branch",
-                    "order_number",
-                    "date_time",
-                    "cashier",
-                    "customer",
-                    "table",
-                    "service_type",
-                    "item_codes",
-                    "modifiers",
-                    "item_notes",
-                    "unit_prices",
-                    "discount",
-                    "tax",
-                    "payments",
-                    "change",
-                    "order_notes",
-                    "signature"
-                  ]
-                }
-              }
-            },
-            "not": {
-              "required": [
-                "qr"
-              ]
-            }
-          },
-          {
-            "properties": {
-              "type": {
-                "const": "kitchen_receipt"
-              },
-              "fields": {
-                "items": {
-                  "enum": [
-                    "logo",
-                    "branch",
-                    "order_number",
-                    "date_time",
-                    "cashier",
-                    "table",
-                    "service_type",
-                    "station",
-                    "item_codes",
-                    "modifiers",
-                    "item_notes",
-                    "order_notes",
-                    "highlight_notes"
-                  ]
-                }
-              }
-            },
-            "not": {
-              "required": [
-                "qr"
-              ]
-            }
-          },
-          {
-            "properties": {
-              "type": {
-                "const": "qr_label"
-              },
-              "fields": {
-                "items": {
-                  "enum": [
-                    "logo",
-                    "branch",
-                    "table",
-                    "show_link"
-                  ]
-                }
-              }
-            },
-            "required": [
-              "qr"
-            ]
-          }
-        ]
-      },
       "PosQrLabelSettings": {
         "type": "object",
         "required": [
@@ -3587,42 +3785,6 @@
           }
         }
       },
-      "PosReceiptDefaults": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "receipt": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Id"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "kitchen_receipt": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Id"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "qr_label": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Id"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        }
-      },
       "TableStatusColors": {
         "type": "object",
         "properties": {
@@ -3642,6 +3804,11 @@
           },
           "cashier_shift_enabled": {
             "type": "boolean"
+          },
+          "show_cash_float_closing_amount": {
+            "type": "boolean",
+            "default": true,
+            "description": "Whether the POS should display the cash float closing amount. Defaults to true for legacy and new profiles. Omit on edit to preserve the saved value. This is a presentation preference and does not change recorded shift amounts or reconciliation permissions."
           },
           "table_mode": {
             "type": "string",
@@ -3695,19 +3862,6 @@
               }
             ]
           },
-          "receipt_template": {
-            "$ref": "#/components/schemas/ReceiptTemplate"
-          },
-          "print_copies": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 10
-          },
-          "receipt_templates": {
-            "type": "array",
-            "items": { "$ref": "#/components/schemas/PosReceiptTemplate" }
-          },
-          "default_receipt_templates": { "$ref": "#/components/schemas/PosReceiptDefaults" },
           "tax_rules": {
             "type": "array",
             "items": { "$ref": "#/components/schemas/PosTaxRuleInput" }
@@ -3729,22 +3883,7 @@
       },
       "ProfileConfigSettings": {
         "type": "object",
-        "required": [
-          "working_day_enabled",
-          "cashier_shift_enabled",
-          "table_mode",
-          "catalog_mode",
-          "selected_ids",
-          "default_menu_id",
-          "default_payment_type_id",
-          "default_customer_id",
-          "receipt_template",
-          "receipt_templates",
-          "default_receipt_templates",
-          "tax_rules",
-          "default_tax_rule_id",
-          "default_tax_rule"
-        ],
+        "required": ["working_day_enabled", "cashier_shift_enabled", "show_cash_float_closing_amount", "table_mode", "catalog_mode", "selected_ids", "default_menu_id", "default_payment_type_id", "default_customer_id", "tax_rules", "default_tax_rule_id", "default_tax_rule"],
         "properties": {
           "default_price_list_id": {
             "type": ["string", "null"],
@@ -3764,6 +3903,11 @@
           },
           "cashier_shift_enabled": {
             "type": "boolean"
+          },
+          "show_cash_float_closing_amount": {
+            "type": "boolean",
+            "default": true,
+            "description": "Whether the POS should display the cash float closing amount. Defaults to true for legacy and new profiles. Omit on edit to preserve the saved value. This is a presentation preference and does not change recorded shift amounts or reconciliation permissions."
           },
           "table_mode": {
             "type": "string",
@@ -3802,31 +3946,6 @@
           "default_customer_id": {
             "$ref": "#/components/schemas/Id"
           },
-          "receipt_template": {
-            "type": "object",
-            "required": ["title", "footer", "show_tax"],
-            "properties": {
-              "title": {
-                "type": "string",
-                "maxLength": 120
-              },
-              "footer": {
-                "type": "string",
-                "maxLength": 500
-              },
-              "show_tax": {
-                "type": "boolean"
-              }
-            }
-          },
-          "receipt_templates": {
-            "type": "array",
-            "items": { "$ref": "#/components/schemas/PosReceiptTemplate" }
-          },
-          "default_receipt_templates": {
-            "$ref": "#/components/schemas/PosReceiptDefaults",
-            "required": ["receipt", "kitchen_receipt", "qr_label"]
-          },
           "tax_rules": {
             "type": "array",
             "items": { "$ref": "#/components/schemas/PosTaxRule" }
@@ -3856,179 +3975,44 @@
           }
         ]
       },
-      "ReceiptDesignSources": {
-        "type": "object",
-        "required": ["revision", "templates"],
-        "properties": {
-          "revision": { "type": "integer", "minimum": 0 },
-          "assets": { "type": "object", "readOnly": true, "properties": { "print_logo_url": { "type": ["string", "null"] } } },
-          "print_logo_media_id": { "type": ["string", "null"], "writeOnly": true, "description": "An uploaded image ID from this business. Omit to preserve the logo or send null to clear it." },
-          "templates": {
-            "type": "array", "minItems": 3, "maxItems": 24,
-            "items": {
-              "type": "object",
-              "required": ["id", "name", "type", "enabled", "yaml"],
-              "properties": {
-                "id": { "$ref": "#/components/schemas/Id" },
-                "name": { "type": "string", "maxLength": 100 },
-                "type": { "enum": ["pos_receipt", "kot", "label_sticker"] },
-                "enabled": { "type": "boolean" },
-                "is_default": { "type": "boolean", "description": "Preferred active template for this type. Older writes that omit the flag inherit enabled." },
-                "print_copies": { "type": "integer", "minimum": 1, "maximum": 10, "default": 1, "description": "KOT or sticker copies. For POS receipts this legacy field mirrors close_sale_copies in responses." },
-                "request_bill_copies": { "type": "integer", "minimum": 1, "maximum": 10, "description": "POS receipts only. Copies for the requested bill. Existing single-count designs inherit print_copies." },
-                "close_sale_copies": { "type": "integer", "minimum": 1, "maximum": 10, "description": "POS receipts only. Copies for the paid receipt. Existing single-count designs inherit print_copies." },
-                "yaml": { "type": "string", "maxLength": 16000 }
-              }
-            }
-          }
-        }
-      },
-      "ReceiptTableColumns": {
-        "type": "array", "minItems": 1, "maxItems": 12,
-        "items": {
-          "type": "object", "required": ["field", "label", "width"],
-          "properties": {
-            "field": { "type": "string", "description": "Unique per table. Use a product field or description, quantity, price, amount for items. Use a payment field for payments." },
-            "label": { "type": "string", "maxLength": 80 },
-            "width": { "type": "number", "minimum": 1, "maximum": 100 }
-          }
-        }
-      },
-      "ReceiptLayoutBlock": {
-        "type": "object",
-        "oneOf": [
-          { "required": ["text"] }, { "required": ["logo_mm"] }, { "required": ["divider"] },
-          { "required": ["columns", "widths"] }, { "required": ["items", "description"] },
-          { "required": ["payments"] }, { "required": ["each", "blocks"] }
-        ],
-        "properties": {
-          "text": { "type": "string", "maxLength": 1000, "example": "Table {{bill.table}}" },
-          "logo_mm": { "type": "number", "minimum": 3, "description": "Maximum equals the layout paper width." },
-          "divider": { "const": true },
-          "align": { "enum": ["left", "center", "right"] },
-          "font": { "enum": ["Noto Sans Khmer", "Battambang", "sans-serif"] },
-          "size_pt": { "type": "number", "minimum": 5, "maximum": 48 },
-          "bold": { "type": "boolean" },
-          "when_present": { "type": "string", "description": "Render only when this in-scope field is present and nonempty." },
-          "when": {
-            "type": "object", "required": ["field", "operator", "value"],
-            "description": "Compare the raw field in this block's scope. Quoted literals compile to strings and support case-sensitive equality and inequality. A YAML equals sign compiles to ==.",
-            "if": { "properties": { "value": { "type": "string" } } },
-            "then": { "properties": { "operator": { "enum": ["==", "!="] } } },
-            "properties": {
-              "field": { "type": "string", "example": "sale.tax_minor" },
-              "operator": { "enum": [">", ">=", "<", "<=", "==", "!="] },
-              "value": { "type": ["number", "string"], "examples": [0, "bill_requested", "paid"] }
-            }
-          },
-          "columns": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "$ref": "#/components/schemas/ReceiptLayoutBlock" } } },
-          "widths": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "type": "number", "minimum": 1, "maximum": 100 }, "description": "One relative width per column. Omitted YAML widths compile to equal weights." },
-          "each": { "enum": ["products", "voided_products", "payments"] },
-          "blocks": { "type": "array", "minItems": 1, "maxItems": 30, "description": "Inside each, render text, columns, logos or dividers once per source row.", "items": { "$ref": "#/components/schemas/ReceiptLayoutBlock" } },
-          "items": { "$ref": "#/components/schemas/ReceiptTableColumns" },
-          "payments": { "$ref": "#/components/schemas/ReceiptTableColumns" },
-          "header": {
-            "type": "object", "description": "Product or payment table header.",
-            "properties": {
-              "underline": { "type": "boolean" },
-              "background": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
-              "color": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" }
-            }
-          },
-          "description": {
-            "type": "array", "maxItems": 12, "items": {
-              "type": "object",
-              "oneOf": [{ "required": ["field"] }, { "required": ["text"] }],
-              "properties": {
-                "field": { "type": "string", "description": "code, name, portion, modifiers, note, or a product field." },
-                "prefix": { "type": "string", "maxLength": 80, "description": "Field parts only." },
-                "hide_if": { "type": "string", "maxLength": 80, "description": "Field parts only. Trim and compare without case sensitivity." },
-                "text": { "type": "string", "maxLength": 1000 },
-                "when": { "const": "is_free", "description": "Text labels only. Show for complimentary lines." },
-                "inline": { "type": "boolean" },
-                "bold": { "type": "boolean" }
-              }
-            }
-          }
-        }
-      },
-      "ReceiptDesigns": {
-        "type": "object",
-        "required": ["version", "revision", "business", "templates"],
-        "properties": {
-          "version": { "const": 1 },
-          "revision": { "type": "integer", "minimum": 0 },
-          "business": {
-            "type": "object",
-            "properties": {
-              "name_km": { "type": "string" },
-              "name_en": { "type": "string" },
-              "contact": { "type": "string" },
-              "vattin": { "type": "string" },
-              "logo_url": { "type": ["string", "null"] }
-            }
-          },
-          "templates": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": ["id", "name", "type", "enabled", "is_default", "print_copies", "layout"],
-              "if": { "properties": { "type": { "const": "pos_receipt" } } },
-              "then": { "required": ["request_bill_copies", "close_sale_copies"] },
-              "properties": {
-                "id": { "$ref": "#/components/schemas/Id" },
-                "name": { "type": "string" },
-                "type": { "enum": ["pos_receipt", "kot", "label_sticker"] },
-                "enabled": { "type": "boolean" },
-                "is_default": { "type": "boolean", "description": "Preferred active design for automatic printing." },
-                "print_copies": { "type": "integer", "minimum": 1, "maximum": 10, "default": 1, "description": "KOT or sticker copies. For POS receipts this legacy field mirrors close_sale_copies in responses." },
-                "request_bill_copies": { "type": "integer", "minimum": 1, "maximum": 10, "description": "POS receipts only. Copies for the requested bill. Existing single-count designs inherit print_copies." },
-                "close_sale_copies": { "type": "integer", "minimum": 1, "maximum": 10, "description": "POS receipts only. Copies for the paid receipt. Existing single-count designs inherit print_copies." },
-                "layout": {
-                  "type": "object",
-                  "description": "Compiled thermal layout. See Receipt designs in pos-api.md for row scopes, product and payment tables, placeholder binding and order-quantity numbering.",
-                  "required": ["version", "paper_mm", "font", "size_pt", "blocks"],
-                  "properties": {
-                    "version": { "const": 1 },
-                    "paper_mm": { "type": "number", "minimum": 30, "maximum": 216 },
-                    "date_format": { "type": "string", "maxLength": 80, "example": "DD/MM/YYYY hh:mm A" },
-                    "currency_format": { "type": "string", "maxLength": 80, "example": "#,###,##0 ៛" },
-                    "height_mm": { "type": "number", "minimum": 20, "maximum": 150 },
-                    "repeat": { "const": "order_quantity" },
-                    "business": { "type": "object", "additionalProperties": false, "properties": {
-                      "name_km": { "type": "string", "maxLength": 500 }, "name_en": { "type": "string", "maxLength": 500 },
-                      "contact": { "type": "string", "maxLength": 500 }, "vattin": { "type": "string", "maxLength": 500 }
-                    } },
-                    "font": { "enum": ["Noto Sans Khmer", "Battambang", "sans-serif"] },
-                    "size_pt": { "type": "number", "minimum": 5, "maximum": 48 },
-                    "blocks": { "type": "array", "minItems": 1, "maxItems": 60, "items": { "$ref": "#/components/schemas/ReceiptLayoutBlock" } }
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
       "ContextProfileConfig": {
         "allOf": [
-          { "$ref": "#/components/schemas/ProfileConfigSettings" },
           {
-            "required": ["payment_types", "receipt_designs"],
+            "$ref": "#/components/schemas/ProfileConfigSettings"
+          },
+          {
+            "required": ["payment_types"],
             "properties": {
-              "receipt_designs": { "$ref": "#/components/schemas/ReceiptDesigns" },
-              "assets": { "type": "object", "properties": { "print_logo_url": { "type": ["string", "null"], "description": "Profile-wide logo for logo_mm blocks. Fall back to the business logo when absent." } } },
               "payment_types": {
                 "type": "array",
                 "description": "Effective settings for each payment type and currency pair.",
                 "items": {
                   "type": "object",
                   "additionalProperties": false,
-                  "required": ["id", "payment_type", "currency", "allow_cash_float"],
+                  "required": [
+                    "id",
+                    "payment_type",
+                    "currency",
+                    "allow_cash_float"
+                  ],
                   "properties": {
-                    "id": { "$ref": "#/components/schemas/Id" },
-                    "payment_type": { "type": "string", "description": "Configured payment type name." },
-                    "currency": { "$ref": "#/components/schemas/Currency" },
-                    "allow_cash_float": { "type": "boolean" }
+                    "id": {
+                      "$ref": "#/components/schemas/Id"
+                    },
+                    "payment_type": {
+                      "type": "string",
+                      "description": "Configured payment type name."
+                    },
+                    "currency": {
+                      "$ref": "#/components/schemas/Currency"
+                    },
+                    "allow_cash_float": {
+                      "type": "boolean"
+                    },
+                    "require_customer": {
+                      "type": "boolean",
+                      "description": "Defaults to true for On Account and FOC; saved true/false overrides the group default."
+                    }
                   }
                 }
               }
@@ -4090,9 +4074,8 @@
         "allOf": [
           { "$ref": "#/components/schemas/ProfileConfig" },
           {
-            "required": ["print_copies", "tax_mode", "tax_rate_bps"],
+            "required": ["tax_mode", "tax_rate_bps"],
             "properties": {
-              "print_copies": { "type": "integer", "minimum": 1, "maximum": 10 },
               "tax_mode": { "type": "string", "enum": ["disabled", "inclusive", "exclusive"] },
               "tax_rate_bps": { "type": "integer", "minimum": 0, "maximum": 10000 }
             }
@@ -4560,6 +4543,11 @@
           "variance_minor"
         ],
         "properties": {
+          "note": {
+            "type": ["string", "null"],
+            "maxLength": 500,
+            "description": "Reason for this payment type and currency's variance. Trimmed; required on final close when declared_minor differs from the server's expected amount. Optional for preview and matching counts. Legacy closing rows can return null."
+          },
           "opening_minor": { "type": "integer" },
           "sales_minor": { "type": "integer" },
           "cash_in_minor": { "type": "integer" },
@@ -4617,6 +4605,11 @@
         "type": "object",
         "required": ["activity_revision", "counts"],
         "properties": {
+          "closing_note": {
+            "type": ["string", "null"],
+            "maxLength": 500,
+            "description": "Optional shared variance reason. Copied into each nonzero-variance closing-count row that does not provide its own note; row-specific notes take precedence."
+          },
           "acknowledged_pending_bill_ids": { "type": "array", "items": { "$ref": "#/components/schemas/Id" }, "uniqueItems": true },
           "activity_revision": {
             "type": "integer",
@@ -4628,6 +4621,11 @@
               "type": "object",
               "required": ["payment_type_id", "currency", "declared_minor"],
               "properties": {
+                "note": {
+                  "type": ["string", "null"],
+                  "maxLength": 500,
+                  "description": "Reason for this payment type and currency's variance. Trimmed; required on final close when declared_minor differs from the server's expected amount. Optional for preview and matching counts. Legacy closing rows can return null."
+                },
                 "payment_type_id": {
                   "$ref": "#/components/schemas/Id"
                 },
@@ -4855,6 +4853,12 @@
                 "type": "null"
               }
             ]
+          },
+          "printers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PosPrinter"
+            }
           }
         }
       },
@@ -5150,6 +5154,11 @@
           "allow_change_price",
           "is_open_product",
           "allow_free",
+          "allow_append_quantity",
+          "is_open_quantity",
+          "is_open_price",
+          "allow_send_to_kitchen",
+          "printers",
           "price_minor",
           "portions",
           "modifier_groups"
@@ -5247,6 +5256,43 @@
           "allow_change_price": { "type": "boolean", "default": true },
           "is_open_product": { "type": "boolean", "default": false },
           "allow_free": { "type": "boolean", "default": true },
+          "allow_append_quantity": {
+            "type": "boolean",
+            "default": true
+          },
+          "is_open_quantity": {
+            "type": "boolean",
+            "default": false
+          },
+          "is_open_price": {
+            "type": "boolean",
+            "default": false
+          },
+          "allow_send_to_kitchen": {
+            "type": "boolean",
+            "default": false
+          },
+          "printers": {
+            "type": "array",
+            "description": "Selected KOT printers for this product. Empty when kitchen orders are disabled.",
+            "items": {
+              "type": "object",
+              "required": ["id", "printer_name", "group_item_by"],
+              "properties": {
+                "id": {
+                  "$ref": "#/components/schemas/Id"
+                },
+                "printer_name": {
+                  "type": "string"
+                },
+                "group_item_by": {
+                  "type": "string",
+                  "enum": ["Order", "Line Item", "Quantity"]
+                }
+              },
+              "additionalProperties": false
+            }
+          },
           "portions": {
             "type": "array",
             "items": {
@@ -5341,6 +5387,12 @@
         "type": "object",
         "required": ["product_id", "quantity"],
         "properties": {
+          "product_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 250,
+            "description": "Required custom name for open products. Normal products always use the catalog name. Open products also require base_price_override_minor on new lines."
+          },
           "line_key": { "$ref": "#/components/schemas/Id" },
           "order_session": { "$ref": "#/components/schemas/Id" },
           "ordered_at": { "type": "string", "format": "date-time" },
@@ -6327,13 +6379,7 @@
           },
           "receipt": {
             "type": "object",
-            "required": [
-              "business_name",
-              "profile_name",
-              "branch_name",
-              "template",
-              "copies"
-            ],
+            "required": ["business_name", "profile_name", "branch_name"],
             "properties": {
               "business_name": {
                 "type": "string"
@@ -6600,6 +6646,26 @@
           },
           "has_more": {
             "type": "boolean"
+          }
+        }
+      },
+      "PosPrinter": {
+        "type": "object",
+        "required": ["id", "printer_name", "printer_type", "group_item_by"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "printer_name": {
+            "type": "string"
+          },
+          "printer_type": {
+            "type": "string",
+            "enum": ["Receipt Printer", "KOT Printer"]
+          },
+          "group_item_by": {
+            "type": "string",
+            "enum": ["None", "Order", "Line Item", "Quantity"]
           }
         }
       }

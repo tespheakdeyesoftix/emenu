@@ -7,17 +7,25 @@ import '../auths/login_binding.dart';
 import '../auths/login_screen.dart';
 import '../auths/login_service.dart';
 import '../auths/widgets/switch_user_dialog_widget.dart';
+import '../auths/widgets/profile_switch_button.dart';
 import '../core/api_endpoint.dart';
 import '../core/pos_api.dart';
 import '../features/customers/customer_binding.dart';
 import '../features/customers/customer_controller.dart';
 import '../features/customers/customer_screen.dart';
+import '../features/settings/setting_binding.dart';
+import '../features/settings/setting_controller.dart';
+import '../features/settings/setting_services.dart';
+import '../features/settings/setting_screen.dart';
 import '../features/register/register_controller.dart';
 import '../features/sales/sale_binding.dart';
 import '../features/sales/sale_controller.dart';
 import '../features/sales/sale_screen.dart';
 import '../features/sales/sale/cart_action.dart';
-import '../features/sales/sale/sales_history_view.dart';
+import '../features/sale_list/sale_list_screen.dart';
+import '../features/sale_list/sale_list_binding.dart';
+import '../features/sale_list/sale_list_controller.dart';
+import '../features/sale_list/sale_list_services.dart';
 import '../features/sales/sale/sale_service.dart';
 import '../features/sales/table/widgets/table_status_label.dart';
 import '../features/sales/sale/widgets/confirm_exit_sale_dialog_widget.dart';
@@ -43,8 +51,9 @@ class PosApp extends GetView<RegisterController> {
   Widget build(BuildContext context) => GetMaterialApp(
     initialBinding: BindingsBuilder(() {
       LoginBinding(controller).dependencies();
-      SaleBinding(controller).dependencies();
+      SaleListBinding(controller).dependencies();
       CustomerBinding(controller).dependencies();
+      SettingBinding(controller).dependencies();
     }),
     title: 'eMenu POS',
     debugShowCheckedModeBanner: false,
@@ -170,7 +179,9 @@ class _RegisterShellState extends State<RegisterShell> {
   void initState() {
     super.initState();
     SaleBinding(controller).dependencies();
+    SaleListBinding(controller).dependencies();
     CustomerBinding(controller).dependencies();
+    SettingBinding(controller).dependencies();
     if (controller.offerPinSetup) {
       controller.offerPinSetup = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -181,8 +192,12 @@ class _RegisterShellState extends State<RegisterShell> {
 
   @override
   void dispose() {
-    Get.delete<SaleController>();
+    Get.delete<SaleController>(force: true);
+    Get.delete<SaleListController>();
+    Get.delete<SaleListService>(force: true);
     Get.delete<CustomerController>();
+    Get.delete<SettingController>();
+    Get.delete<SettingService>(force: true);
     super.dispose();
   }
 
@@ -238,6 +253,7 @@ class _RegisterShellState extends State<RegisterShell> {
           : controller.sales.pendingTableBills([table])[table['id']]?.length ??
                 0;
       final title = switch (selected) {
+        RegisterController.settingsTab => 'settings'.tr,
         RegisterController.profileTab => 'user_profile'.tr,
         RegisterController.customersTab => 'customers'.tr,
         RegisterController.tablesTab => 'table_plan'.tr,
@@ -295,13 +311,11 @@ class _RegisterShellState extends State<RegisterShell> {
               title: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    profileName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelMedium
-                        ?.copyWith(color: colors.onSurfaceVariant),
-                  ),
+                  if (Get.isRegistered<LoginService>())
+                    ProfileSwitchButton(service: Get.find<LoginService>(), name: profileName)
+                  else
+                    Text(profileName, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(color: colors.onSurfaceVariant)),
                   if (selling)
                     _SaleHeading(controller.sales)
                   else
@@ -359,7 +373,7 @@ class _RegisterShellState extends State<RegisterShell> {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                body,
+                KeyedSubtree(key: ValueKey(controller.installation.value?.profileId), child: body),
                 if (showOperatingSetup)
                   Positioned(
                     top: 8,
@@ -410,7 +424,8 @@ class _RegisterShellState extends State<RegisterShell> {
       );
 
       final screen = switch (selected) {
-        RegisterController.historyTab => pane(const SalesHistoryView()),
+        RegisterController.settingsTab => pane(const SettingScreen()),
+        RegisterController.historyTab => pane(const SaleListScreen()),
         RegisterController.shiftTab => pane(ShiftView(controller)),
         RegisterController.profileTab => pane(OperatorProfileView(controller)),
         RegisterController.customersTab => pane(const CustomerScreen()),
@@ -447,10 +462,11 @@ class _RegisterShellState extends State<RegisterShell> {
                           selectDestination(RegisterController.profileTab);
                         },
                       ),
-                      const Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: LanguageButton(),
-                      ),
+                      ListTile(leading: const Icon(Icons.settings_outlined),
+                        title: Text('settings'.tr), onTap: () {
+                          Navigator.pop(context);
+                          selectDestination(RegisterController.settingsTab);
+                        }),
                       if (owner)
                         ListTile(
                           leading: const Icon(Icons.lan_outlined),
@@ -490,7 +506,7 @@ class _RegisterShellState extends State<RegisterShell> {
                 ),
               ),
         bottomNavigationBar:
-            wide || selected == RegisterController.profileTab || showCustomers
+            wide || selected == RegisterController.profileTab || showCustomers || selected == RegisterController.settingsTab
             ? null
             : NavigationBar(
                 selectedIndex: destinations.indexWhere(
@@ -562,13 +578,10 @@ class _RegisterShellState extends State<RegisterShell> {
                             ],
                           ),
                         ),
-                        const Padding(
-                          padding: EdgeInsets.only(bottom: 10),
-                          child: SizedBox(
-                            height: 56,
-                            child: LanguageButton(iconOnly: true),
-                          ),
-                        ),
+                        _RailItem(icon: const Icon(Icons.settings_outlined),
+                          label: 'settings'.tr,
+                          selected: selected == RegisterController.settingsTab,
+                          onTap: () => selectDestination(RegisterController.settingsTab)),
                         MenuAnchor(
                           menuChildren: [
                             MenuItemButton(

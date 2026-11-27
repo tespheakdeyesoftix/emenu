@@ -11,6 +11,17 @@ import '../../../helpers/helper.dart';
 import '../../../shared/forms/app_text_field.dart';
 import '../../../ui/shared_widgets.dart';
 
+class ShiftClosingInput {
+  const ShiftClosingInput({
+    required this.counts,
+    this.confirmed = true,
+    this.openBillId,
+  });
+  final List<Json> counts;
+  final bool confirmed;
+  final String? openBillId;
+}
+
 class CloseShiftDialogWidget extends StatefulWidget {
   const CloseShiftDialogWidget({
     super.key,
@@ -20,13 +31,19 @@ class CloseShiftDialogWidget extends StatefulWidget {
     this.review = false,
     this.initial = const {},
     this.changed = false,
+    this.showClosingAmounts = true,
+    this.initialNotes = const {},
+    this.onViewOrders,
   });
 
   final List<Json> rows;
   final String subtitle;
   final int pendingBills;
   final bool review, changed;
+  final bool showClosingAmounts;
+  final Map<String, String> initialNotes;
   final Map<String, int> initial;
+  final Future<String?> Function()? onViewOrders;
 
   @override
   State<CloseShiftDialogWidget> createState() => _CloseShiftDialogWidgetState();
@@ -34,20 +51,25 @@ class CloseShiftDialogWidget extends StatefulWidget {
 
 class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
   final inputs = <String, TextEditingController>{};
+  final notes = <String, TextEditingController>{};
   bool acknowledged = false;
   bool invalid = false;
+  bool viewingOrders = false;
 
   static const amounts = {
     'opening_minor': 'opening_cash',
-    'sales_minor': 'shift_net_payments',
-    'cash_in_minor': 'cash_in',
-    'cash_out_minor': 'cash_out',
     'expected_minor': 'expected',
   };
 
   @override
   void initState() {
     super.initState();
+    for (final row in widget.rows) {
+      final key = shiftCountKey(row);
+      notes[key] = TextEditingController(
+        text: widget.initialNotes[key] ?? row['note'] as String? ?? '',
+      );
+    }
     if (!widget.review) {
       for (final row in widget.rows) {
         final key = shiftCountKey(row);
@@ -65,6 +87,9 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
   void dispose() {
     for (final input in inputs.values) {
       input.dispose();
+    }
+    for (final note in notes.values) {
+      note.dispose();
     }
     super.dispose();
   }
@@ -109,24 +134,41 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
 
   void proceed() {
     if (widget.review) {
-      if (widget.pendingBills == 0 || acknowledged) {
-        Navigator.pop(context, true);
+      if (widget.rows.any(
+        (row) =>
+            needsNote(row) && notes[shiftCountKey(row)]!.text.trim().isEmpty,
+      )) {
+        setState(() => invalid = true);
+        return;
       }
+      if (widget.pendingBills != 0 && !acknowledged) return;
+      Navigator.pop(context, result());
       return;
     }
     if (widget.rows.any((row) => actual(row) == null)) {
       setState(() => invalid = true);
       return;
     }
-    Navigator.pop(context, [
+    Navigator.pop(context, result());
+  }
+
+  bool needsNote(Json row) =>
+      actual(row) != null &&
+      expected(row) != null &&
+      actual(row) != expected(row);
+
+  ShiftClosingInput result({bool confirmed = true}) => ShiftClosingInput(
+    confirmed: confirmed,
+    counts: [
       for (final row in widget.rows)
         <String, dynamic>{
           'payment_type_id': row['payment_type_id'],
           'currency': row['currency'],
           'declared_minor': actual(row)!,
+          'note': notes[shiftCountKey(row)]!.text.trim(),
         },
-    ]);
-  }
+    ],
+  );
 
   Widget actualField(Json row) {
     final currency = row['currency'] as String;
@@ -189,6 +231,28 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
       );
     }
     if (field == 'actual') return actualField(row);
+    if (field == 'note') {
+      return TextField(
+        controller: notes[shiftCountKey(row)]!,
+        maxLines: 2,
+        maxLength: 500,
+        onChanged: (_) {
+          if (invalid) setState(() => invalid = false);
+        },
+        decoration: InputDecoration(
+          isDense: true,
+          counterText: '',
+          hintText: 'cart_note'.tr,
+          errorText:
+              invalid &&
+                  widget.review &&
+                  needsNote(row) &&
+                  notes[shiftCountKey(row)]!.text.trim().isEmpty
+              ? 'shift_variance_note_required'.tr
+              : null,
+        ),
+      );
+    }
     if (field == 'variance') {
       final counted = actual(row), target = expected(row);
       return _money(
@@ -205,15 +269,15 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
   }
 
   Widget breakdown(double width) {
-    final detailed =
-        widget.review || widget.rows.any((row) => expected(row) != null);
+    final detailed = widget.showClosingAmounts;
     final columns = {
       'tender': 'payment_type',
       if (detailed) ...amounts,
-      'actual': 'shift_declared',
+      'actual': 'shift_closing_amount',
       if (detailed) 'variance': 'shift_variance',
+      'note': 'cart_note',
     };
-    if (width < 860 && detailed) {
+    if (width < 1000 && detailed || width < 600) {
       return Column(
         spacing: 8,
         children: [
@@ -231,12 +295,15 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
                     for (final field in columns.entries.where(
                       (e) => e.key != 'tender',
                     ))
-                      Row(
-                        children: [
-                          Expanded(child: Text(field.value.tr)),
-                          SizedBox(width: 132, child: cell(row, field.key)),
-                        ],
-                      ),
+                      if (field.key == 'note')
+                        cell(row, field.key)
+                      else
+                        Row(
+                          children: [
+                            Expanded(child: Text(field.value.tr)),
+                            SizedBox(width: 132, child: cell(row, field.key)),
+                          ],
+                        ),
                   ],
                 ),
               ),
@@ -251,6 +318,7 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
       ),
       columnWidths: {
         0: const FlexColumnWidth(1.55),
+        columns.keys.toList().indexOf('note'): const FlexColumnWidth(2),
         columns.keys.toList().indexOf('actual'): FixedColumnWidth(
           widget.review ? 96 : 134,
         ),
@@ -294,6 +362,77 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
     );
   }
 
+  Widget pendingWarning(ColorScheme colors) {
+    final message = Row(
+      children: [
+        Icon(Icons.warning_amber_rounded, color: colors.onErrorContainer),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            'shift_unpaid_warning'.trParams({
+              'count': widget.pendingBills.toString(),
+            }),
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              color: colors.onErrorContainer,
+            ),
+          ),
+        ),
+      ],
+    );
+    final button = TextButton.icon(
+      icon: const Icon(Icons.receipt_long_outlined),
+      label: Text('shift_view_orders'.tr),
+      onPressed: viewingOrders
+          ? null
+          : () async {
+              setState(() => viewingOrders = true);
+              try {
+                final id = await widget.onViewOrders!();
+                if (id != null && mounted) {
+                  Navigator.pop(
+                    context,
+                    ShiftClosingInput(
+                      counts: const [],
+                      confirmed: false,
+                      openBillId: id,
+                    ),
+                  );
+                }
+              } finally {
+                if (mounted) setState(() => viewingOrders = false);
+              }
+            },
+    );
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colors.errorContainer,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: LayoutBuilder(
+        builder: (_, constraints) {
+          if (widget.onViewOrders == null) return message;
+          return constraints.maxWidth >= 600
+              ? Row(
+                  children: [
+                    Expanded(child: message),
+                    const SizedBox(width: 16),
+                    button,
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    message,
+                    Align(alignment: Alignment.centerRight, child: button),
+                  ],
+                );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final pending = widget.pendingBills > 0;
@@ -329,34 +468,7 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
                     children: [
                       if (widget.changed)
                         const RegisterNotice('RECONCILIATION_CHANGED'),
-                      if (pending)
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: colors.errorContainer,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.warning_amber_rounded,
-                                color: colors.onErrorContainer,
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  'shift_unpaid_warning'.trParams({
-                                    'count': widget.pendingBills.toString(),
-                                  }),
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                    color: colors.onErrorContainer,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                      if (pending) pendingWarning(colors),
                       if (!widget.review) Text('shift_count_instructions'.tr),
                       LayoutBuilder(
                         builder: (_, constraints) =>
@@ -387,7 +499,8 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
                   ),
                   if (widget.review)
                     OutlinedButton(
-                      onPressed: () => Navigator.pop(context, false),
+                      onPressed: () =>
+                          Navigator.pop(context, result(confirmed: false)),
                       child: Text('shift_recount'.tr),
                     ),
                   FilledButton(

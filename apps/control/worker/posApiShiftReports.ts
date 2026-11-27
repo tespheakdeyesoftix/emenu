@@ -146,8 +146,8 @@ export async function readShiftAudit(db: D1Database, url: URL, businessId: strin
       UNION ALL SELECT id||':open','open_shift',opened_at,opened_by,branch_id,profile_id,id,NULL,NULL,NULL,NULL,NULL,NULL
       FROM cashier_shifts WHERE business_id=?1
       UNION ALL SELECT s.id||':close','close_shift',s.closed_at,s.closed_by,s.branch_id,s.profile_id,s.id,NULL,NULL,NULL,NULL,
-        (SELECT json_group_array(json_object('payment_type_name',payment_type_name,'currency',currency,
-          'expected_minor',expected_minor,'declared_minor',declared_minor,'variance_minor',variance_minor))
+        (SELECT json_group_array(json_object('payment_type_id',payment_type_id,'payment_type_name',payment_type_name,'currency',currency,
+          'expected_minor',expected_minor,'declared_minor',declared_minor,'variance_minor',variance_minor,'note',note))
           FROM cashier_shift_closing_counts WHERE shift_id=s.id),NULL
       FROM cashier_shifts s WHERE s.business_id=?1 AND s.closed_at IS NOT NULL
     ), adjustments AS MATERIALIZED (

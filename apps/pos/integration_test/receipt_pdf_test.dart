@@ -1,3 +1,4 @@
+import 'package:emenu_pos/features/printing/templates/pos_receipt.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -40,7 +41,7 @@ void main() {
       config,
       event,
     ) async {
-      final template = ReceiptTemplate.active(config).single;
+      final template = PosReceiptSettings.fromConfig(config).template;
       for (final bill in bills) {
         if (event == ReceiptPrintEvent.closeSale) settled = bill;
         await service.print(

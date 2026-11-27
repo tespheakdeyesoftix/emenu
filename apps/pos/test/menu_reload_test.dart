@@ -93,10 +93,20 @@ class ReloadAccess extends RegisterAccess {
   }) => request('token');
 
   @override
-  Future<Json> prepareProfile(PosApi api, String token, {Json? context}) async {
+  Future<Json> prepareProfile(
+    PosApi api,
+    String token, {
+    Json? context,
+    bool enablingStore = false,
+  }) async {
     final localApi = PosApi(origin);
     try {
-      return await super.prepareProfile(localApi, token, context: context);
+      return await super.prepareProfile(
+        localApi,
+        token,
+        context: context,
+        enablingStore: enablingStore,
+      );
     } finally {
       localApi.close();
     }

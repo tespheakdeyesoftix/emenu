@@ -1,6 +1,7 @@
 #include "receipt_printer.h"
 #include <windows.h>
 #include <winspool.h>
+#include <setupapi.h>
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
 #include <algorithm>
@@ -74,6 +75,67 @@ List Printers() {
 }
 Value Run(const std::string& method, const Map& args) {
   if (method == "printers") return Value(Printers());
+  if (method == "devices") {
+    List result;
+    for (const auto& name : Printers()) {
+      result.emplace_back(Map{{Value("name"), name},
+        {Value("transport"), Value("windows")},
+        {Value("description"), Value("Windows printer (USB / Bluetooth / network)")}});
+    }
+    // Paired Bluetooth SPP and USB serial printers expose a Windows COM port.
+    const GUID ports = {0x4d36e978, 0xe325, 0x11ce, {0xbf,0xc1,0x08,0x00,0x2b,0xe1,0x03,0x18}};
+    HDEVINFO devices = SetupDiGetClassDevsW(&ports, nullptr, nullptr, DIGCF_PRESENT);
+    if (devices != INVALID_HANDLE_VALUE) {
+      SP_DEVINFO_DATA device{}; device.cbSize = sizeof(device);
+      for (DWORD i = 0; SetupDiEnumDeviceInfo(devices, i, &device); ++i) {
+        HKEY key = SetupDiOpenDevRegKey(devices, &device, DICS_FLAG_GLOBAL, 0, DIREG_DEV, KEY_READ);
+        if (key == INVALID_HANDLE_VALUE) continue;
+        wchar_t port[128]{}; DWORD bytes = sizeof(port);
+        auto status = RegGetValueW(key, nullptr, L"PortName", RRF_RT_REG_SZ, nullptr, port, &bytes);
+        RegCloseKey(key);
+        if (status != ERROR_SUCCESS || wcsncmp(port, L"COM", 3) != 0) continue;
+        wchar_t friendly[512]{};
+        SetupDiGetDeviceRegistryPropertyW(devices, &device, SPDRP_FRIENDLYNAME, nullptr,
+          reinterpret_cast<BYTE*>(friendly), sizeof(friendly), nullptr);
+        result.emplace_back(Map{{Value("name"), Value(Utf8(port))},
+          {Value("transport"), Value("serial")},
+          {Value("description"), Value(Utf8(friendly))}});
+      }
+      SetupDiDestroyDeviceInfoList(devices);
+    }
+    return Value(result);
+  }
+  if (method == "serial") {
+    auto name = std::get<std::string>(Get(args, "name"));
+    if (name.size() < 4 || name.size() > 8 || name.substr(0, 3) != "COM" ||
+        name.find_first_not_of("0123456789", 3) != std::string::npos) {
+      throw std::runtime_error("Invalid serial printer port");
+    }
+    auto path = Wide("\\\\.\\" + name);
+    HANDLE serial = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (serial == INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot open serial printer");
+    DCB state{}; state.DCBlength = sizeof(state);
+    bool success = GetCommState(serial, &state) != 0;
+    state.BaudRate = Number(args, "baudRate"); state.ByteSize = 8;
+    state.Parity = NOPARITY; state.StopBits = ONESTOPBIT;
+    state.fBinary = TRUE; state.fParity = FALSE;
+    state.fOutxCtsFlow = FALSE; state.fOutxDsrFlow = FALSE;
+    state.fDtrControl = DTR_CONTROL_ENABLE; state.fRtsControl = RTS_CONTROL_ENABLE;
+    state.fOutX = FALSE; state.fInX = FALSE; state.fAbortOnError = FALSE;
+    COMMTIMEOUTS timeouts{}; timeouts.WriteTotalTimeoutConstant = 5000;
+    success = success && SetCommState(serial, &state) && SetCommTimeouts(serial, &timeouts);
+    const auto& bytes = std::get<std::vector<uint8_t>>(Get(args, "bytes"));
+    size_t offset = 0;
+    while (success && offset < bytes.size()) {
+      DWORD written = 0;
+      DWORD count = static_cast<DWORD>(std::min<size_t>(4096, bytes.size() - offset));
+      success = WriteFile(serial, bytes.data() + offset, count, &written, nullptr) && written > 0;
+      offset += written;
+    }
+    CloseHandle(serial);
+    if (!success) throw std::runtime_error("Serial print failed; check printer before retrying");
+    return Value(1);
+  }
   if (method == "geometry") {
     Printer printer(args);
     if (GetDeviceCaps(printer.dc, LOGPIXELSX) != GetDeviceCaps(printer.dc, LOGPIXELSY)) throw std::runtime_error("Printer must use square raster pixels");

@@ -57,6 +57,12 @@ class ReceiptData {
       for (final (index, row) in jsonRows(saved['products']).indexed)
         {
           ...row,
+          'product_name':
+              row['product_name'] ??
+              row['name_km'] ??
+              row['name_en'] ??
+              row['product_code'] ??
+              row['product_id'],
           'sale_id': saved['id'],
           'line_number': index + 1,
           'modifiers_json': jsonEncode(row['modifiers'] ?? []),
@@ -83,16 +89,14 @@ class ReceiptData {
       'receipt': receipt,
     };
     sale['total_tax_amount'] = sale['tax_minor'];
+    sale['payable_minor'] =
+        (sale['total_minor'] as int) + (sale['tip_minor'] as int);
     sale['total_amount'] = sale['total_minor'];
     for (final field in ['receipt', 'tax_rule', 'bill_discount']) {
       sale['${field}_json'] = jsonEncode(sale[field]);
     }
     final config = jsonObject((context['profile'] as Map?)?['config'] ?? {});
-    final design = jsonObject(config['receipt_designs'] ?? {});
-    final business = {
-      ...jsonObject(context['business'] ?? {}),
-      ...jsonObject(design['business'] ?? {}),
-    };
+    final business = jsonObject(context['business'] ?? {});
     final names = receipt['payment_type_names'] as Map? ?? {};
     return ReceiptData({
       ...context,
@@ -105,6 +109,7 @@ class ReceiptData {
         for (final row in jsonRows(saved['payments']))
           {
             ...row,
+            'entry_type': row['entry_type'] ?? 'tender',
             'payment_type_name':
                 row['payment_type_name'] ??
                 names[row['payment_type_id']] ??

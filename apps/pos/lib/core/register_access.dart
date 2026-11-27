@@ -22,12 +22,24 @@ class RegisterAccess {
   final _sessionWrites = <String, Future<void>>{};
 
   String _key(String operatorId) => 'emenu.pos.operator.$operatorId';
+  static const _sessionHomeKey = 'emenu.pos.session.home-profile';
+  String _passwordKey(String id, String profile) =>
+      'emenu.pos.password.session.$id.$profile';
+
+  Future<String?> _sessionHome() async =>
+      await vault.read(key: _sessionHomeKey) ??
+      (await database.installation())?.profileId;
   String _deviceSessionKey(String id, [String? otherProfile]) =>
       'emenu.pos.device.session.$id${otherProfile == null ? '' : '.$otherProfile'}';
   String _pairedSessionKey(String id, String? otherProfile) =>
       'emenu.pos.store.session.$id${otherProfile == null ? '' : '.$otherProfile'}';
 
-  Future<Json> prepareProfile(PosApi api, String token, {Json? context, bool enablingStore = false}) async {
+  Future<Json> prepareProfile(
+    PosApi api,
+    String token, {
+    Json? context,
+    bool enablingStore = false,
+  }) async {
     final profileContext =
         context ?? await api.request(ApiEndpoint.context, token: token);
     final profile = jsonObject(profileContext['profile']);
@@ -43,8 +55,14 @@ class RegisterAccess {
       api.pages(ApiEndpoint.customers, 'customers', token),
     ]);
     if ((profileContext['document_numbering'] as Map?)?['series'] != null) {
-      await refreshDocumentRanges(database, api, token, profileContext,
-        storeOperations: enablingStore || await database.storeOperatingState() != null);
+      await refreshDocumentRanges(
+        database,
+        api,
+        token,
+        profileContext,
+        storeOperations:
+            enablingStore || await database.storeOperatingState() != null,
+      );
     }
     return {
       'context': profileContext,
@@ -62,6 +80,7 @@ class RegisterAccess {
     required Json session,
     required Json snapshot,
     bool updateSnapshot = true,
+    bool allowProfileSwitch = false,
   }) async {
     if (pin != null && !RegExp(r'^\d{6}$').hasMatch(pin)) {
       throw const FormatException('Enter a 6-digit PIN.');
@@ -81,7 +100,7 @@ class RegisterAccess {
     }
     if (installation != null &&
         (business['id'] != installation.businessId ||
-            profile['id'] != installation.profileId ||
+            (!allowProfileSwitch && profile['id'] != installation.profileId) ||
             profile['branch_id'] != installation.branchId)) {
       throw const PosApiError(
         403,
@@ -90,13 +109,47 @@ class RegisterAccess {
       );
     }
 
+    final profileId = profile['id'] as String;
+    // Keep legacy credentials tied to their original profile after switching.
+    if (await vault.read(key: _sessionHomeKey) == null) {
+      await vault.write(
+        key: _sessionHomeKey,
+        value: installation?.profileId ?? profileId,
+      );
+    }
+    final otherProfile = await _otherProfile(profileId);
+
     final operatorId = operator['id'] as String;
     if (updateSnapshot && _supportsDeviceSessions(context)) {
-      await _enrollDevice(api, operatorId, session['token'] as String, session);
+      await _enrollDevice(
+        api,
+        operatorId,
+        session['token'] as String,
+        session,
+        otherProfile: otherProfile,
+      );
     }
     final key = _key(operatorId);
     final previous = await vault.read(key: key);
     final existing = previous == null ? null : jsonObject(jsonDecode(previous));
+    final legacyProfile =
+        existing?['profile_id'] as String? ?? await _sessionHome();
+    if (existing != null &&
+        legacyProfile != null &&
+        legacyProfile != profileId) {
+      final legacyKey = _passwordKey(operatorId, legacyProfile);
+      if (await vault.read(key: legacyKey) == null) {
+        await vault.write(
+          key: legacyKey,
+          value: jsonEncode({
+            'token': existing['token'],
+            'expires_at': existing['expires_at'],
+          }),
+        );
+      }
+    }
+    final passwordKey = _passwordKey(operatorId, profileId);
+    final previousPassword = await vault.read(key: passwordKey);
     final pinSecret = pin == null
         ? {
             if (existing?['salt'] case final String salt) 'salt': salt,
@@ -109,9 +162,17 @@ class RegisterAccess {
         ...pinSecret,
         'token': session['token'],
         'expires_at': session['expires_at'],
+        'profile_id': profileId,
       }),
     );
     try {
+      await vault.write(
+        key: passwordKey,
+        value: jsonEncode({
+          'token': session['token'],
+          'expires_at': session['expires_at'],
+        }),
+      );
       await database.transaction(() async {
         if (installation == null) {
           await database
@@ -125,6 +186,30 @@ class RegisterAccess {
                   profileId: profile['id'] as String,
                 ),
               );
+        } else if (installation.profileId != profileId) {
+          // Pin legacy records to the old profile before changing the active one.
+          await (database.update(
+            database.storeDevices,
+          )..where((row) => row.profileId.isNull())).write(
+            StoreDevicesCompanion(profileId: Value(installation.profileId)),
+          );
+          await (database.update(
+            database.registerCommands,
+          )..where((row) => row.profileId.isNull())).write(
+            RegisterCommandsCompanion(profileId: Value(installation.profileId)),
+          );
+          await (database.update(
+            database.storeOperatingEvents,
+          )..where((row) => row.profileId.isNull())).write(
+            StoreOperatingEventsCompanion(
+              profileId: Value(installation.profileId),
+            ),
+          );
+          await (database.update(
+            database.registerInstallations,
+          )..where((row) => row.id.equals(installation.id))).write(
+            RegisterInstallationsCompanion(profileId: Value(profileId)),
+          );
         }
         await database
             .into(database.registerOperators)
@@ -139,7 +224,10 @@ class RegisterAccess {
                 accessRevoked: const Value(false),
               ),
             );
-        await database.saveOperatorPermissions(profile['id'] as String, operator);
+        await database.saveOperatorPermissions(
+          profile['id'] as String,
+          operator,
+        );
         if (updateSnapshot) {
           await database.saveSnapshot(profile['id'] as String, snapshot);
         }
@@ -149,6 +237,11 @@ class RegisterAccess {
         );
       });
     } catch (_) {
+      if (previousPassword == null) {
+        await vault.delete(key: passwordKey);
+      } else {
+        await vault.write(key: passwordKey, value: previousPassword);
+      }
       if (previous == null) {
         await vault.delete(key: key);
       } else {
@@ -214,8 +307,34 @@ class RegisterAccess {
   }
 
   Future<String?> passwordSessionForOperator(String operatorId) async {
-    final data = await _secret(operatorId);
-    return _validToken(data);
+    final profile = (await database.installation())?.profileId;
+    return profile == null
+        ? _validToken(await _secret(operatorId))
+        : _passwordToken(operatorId, profile);
+  }
+
+  Future<String?> _passwordToken(String id, String profile) async {
+    final stored = await vault.read(key: _passwordKey(id, profile));
+    if (stored != null) return _validToken(jsonObject(jsonDecode(stored)));
+    final legacy = await _secret(id);
+    return (legacy?['profile_id'] ?? await _sessionHome()) == profile
+        ? _validToken(legacy)
+        : null;
+  }
+
+  Future<bool> hasProfileAccess(String id) async {
+    final profile = (await database.installation())?.profileId;
+    if (profile == null) return false;
+    final device = await vault.read(
+      key: _deviceSessionKey(id, await _otherProfile(profile)),
+    );
+    if (device != null && jsonObject(jsonDecode(device))['revoked'] == true) {
+      return false;
+    }
+    if (await vault.read(key: _passwordKey(id, profile)) != null) return true;
+    final legacy = await _secret(id);
+    return legacy != null &&
+        (legacy['profile_id'] ?? await _sessionHome()) == profile;
   }
 
   Future<String> resolveStaffEmail(PosApi api, String username) async {
@@ -254,13 +373,22 @@ class RegisterAccess {
     String operatorId,
     Json context,
   ) async {
+    final otherProfile = await _otherProfile(null);
     if (!_supportsDeviceSessions(context) ||
-        await vault.read(key: _deviceSessionKey(operatorId)) != null) {
+        await vault.read(key: _deviceSessionKey(operatorId, otherProfile)) !=
+            null) {
       return;
     }
-    final password = await _secret(operatorId);
-    final token = _validToken(password);
-    if (token != null) await _enrollDevice(api, operatorId, token, password);
+    final token = await passwordSessionForOperator(operatorId);
+    if (token != null) {
+      await _enrollDevice(
+        api,
+        operatorId,
+        token,
+        null,
+        otherProfile: otherProfile,
+      );
+    }
   }
 
   Future<void> rememberPairedSession(
@@ -288,11 +416,10 @@ class RegisterAccess {
     await database.retryAfterSignIn(operatorId, profileId: profileId);
   }
 
-  Future<String?> _otherProfile(String? profileId) async =>
-      profileId == null ||
-          (await database.installation())?.profileId == profileId
-      ? null
-      : profileId;
+  Future<String?> _otherProfile(String? profileId) async {
+    final selected = profileId ?? (await database.installation())?.profileId;
+    return selected == await _sessionHome() ? null : selected;
+  }
 
   Future<String?> tokenForOperator(
     PosApi api,
@@ -306,9 +433,10 @@ class RegisterAccess {
       final stored = await vault.read(key: key);
       if (stored == null) {
         final legacy =
-            (otherProfile == null
-                ? await passwordSessionForOperator(operatorId)
-                : null) ??
+            await _passwordToken(
+              operatorId,
+              (otherProfile ?? await _sessionHome())!,
+            ) ??
             await vault.read(key: _pairedSessionKey(operatorId, otherProfile));
         return legacy == rejectedToken ? null : legacy;
       }
@@ -326,7 +454,7 @@ class RegisterAccess {
         );
         final setup = await database.installation();
         if (setup == null ||
-            response['profile_id'] != (otherProfile ?? setup.profileId) ||
+            response['profile_id'] != (otherProfile ?? await _sessionHome()) ||
             response['user_id'] != operatorId) {
           throw const PosApiError(
             409,
@@ -391,7 +519,10 @@ class RegisterAccess {
     String? otherProfile, [
     Json? session,
   ]) async {
-    await database.revokeOperatorAccess(id, profileId: otherProfile);
+    await database.revokeOperatorAccess(
+      id,
+      profileId: otherProfile ?? await _sessionHome(),
+    );
     await vault.write(
       key: _deviceSessionKey(id, otherProfile),
       value: jsonEncode({...?session, 'revoked': true}),
@@ -478,7 +609,9 @@ class RegisterAccess {
     if (operator == null || !RegExp(r'^\d{6}$').hasMatch(pin)) {
       throw const FormatException('Enter a 6-digit PIN.');
     }
-    if (operator.accessRevoked) throw _signInRequired;
+    if (operator.accessRevoked || !await hasProfileAccess(operatorId)) {
+      throw _signInRequired;
+    }
     if (operator.blockedUntil?.isAfter(DateTime.now()) ?? false) {
       throw const PosApiError(
         403,
