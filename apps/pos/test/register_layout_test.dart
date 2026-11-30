@@ -12,6 +12,7 @@ import 'package:emenu_pos/auths/login_screen.dart';
 import 'package:emenu_pos/auths/login_service.dart';
 import 'package:emenu_pos/features/customers/customer_screen.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/cart_item_row.dart';
+import 'package:emenu_pos/features/sales/sale/widgets/cart_footer.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/bill_table_chip.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/product_card.dart';
 import 'package:emenu_pos/ui/register_app.dart';
@@ -1197,14 +1198,41 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.tab.value, RegisterController.sellTab);
     final rail = find.byKey(const ValueKey('register-navigation-rail'));
-    expect(
-      find.descendant(of: rail, matching: find.byTooltip('Table plan')),
-      findsNothing,
+    final tablePlanDestination = find.descendant(
+      of: rail,
+      matching: find.byTooltip('Table plan'),
     );
-    await tester.tap(find.text('Table plan'));
+    expect(tablePlanDestination, findsOneWidget);
+    await tester.tap(tablePlanDestination);
     await tester.pumpAndSettle();
     expect(find.byType(TablePlanView), findsOneWidget);
     expect(find.byType(SellView), findsNothing);
+
+    tester.view.physicalSize = const Size(430, 800);
+    await tester.pumpAndSettle();
+    final bottomNavigation = find.byType(NavigationBar);
+    final navigation = tester.widget<NavigationBar>(bottomNavigation);
+    expect(
+      navigation.destinations.cast<NavigationDestination>().map(
+        (destination) => destination.label,
+      ),
+      ['Sell', 'Table plan', 'Sales', 'Apps'],
+    );
+    expect(navigation.selectedIndex, 1);
+    await tester.tap(
+      find.descendant(of: bottomNavigation, matching: find.text('Sell')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(SellView), findsOneWidget);
+    await tester.tap(
+      find.descendant(of: bottomNavigation, matching: find.text('Table plan')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(TablePlanView), findsOneWidget);
+    expect(find.byType(SellView), findsNothing);
+
+    tester.view.physicalSize = const Size(1220, 820);
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Back to Sell'));
     await tester.pumpAndSettle();
     expect(find.byType(SellView), findsOneWidget);
@@ -1235,7 +1263,7 @@ void main() {
 
     tester.view.physicalSize = const Size(430, 800);
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(Tab).last);
+    await tester.tap(find.byType(CartFooter));
     await tester.pumpAndSettle();
     await tester.tap(tables);
     await tester.pumpAndSettle();
@@ -1245,6 +1273,8 @@ void main() {
     expect(controller.tableId.value, 'a1');
     expect(controller.guestCover.value, isNull);
     expect(controller.cart.single.quantity, 1);
+    await tester.tap(find.byTooltip('Add products'));
+    await tester.pumpAndSettle();
 
     controller.selectTable('b1', cover: 4);
     final required = _tableSnapshot('required');

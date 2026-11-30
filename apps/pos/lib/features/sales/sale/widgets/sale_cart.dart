@@ -23,11 +23,13 @@ class SaleCart extends GetView<SaleController> {
     this.scrollController,
     this.sheetHeader,
     this.onOrderFinished,
+    this.alwaysPinFooter = false,
   });
 
   final ScrollController? scrollController;
   final Widget? sheetHeader;
   final VoidCallback? onOrderFinished;
+  final bool alwaysPinFooter;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -55,6 +57,7 @@ class SaleCart extends GetView<SaleController> {
           MediaQuery.textScalerOf(context).scale(14) > 18;
       final inSheet = sheetHeader != null;
       final scrollFooter =
+          !alwaysPinFooter &&
           inSheet &&
           layout.maxHeight <
               340 *

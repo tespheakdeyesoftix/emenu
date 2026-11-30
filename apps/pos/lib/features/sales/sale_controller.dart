@@ -62,6 +62,7 @@ class SaleController extends GetxController {
   final productCardLayout = ProductCardLayout.imageTop.obs;
   final favoritesOnly = false.obs;
   final search = TextEditingController();
+  final catalogScroll = ScrollController(keepScrollOffset: false);
   final term = ''.obs;
   final section = RxnString();
   final selectedLine = Rxn<CartLine>();
@@ -111,10 +112,23 @@ class SaleController extends GetxController {
   void openSection(String? id) {
     if (service.restrictToDefaultMenu) id ??= defaultSection;
     if (id != null && !catalogNavigation.byId.containsKey(id)) return;
+    if (id == section.value && !favoritesOnly.value && term.value.isEmpty) {
+      scrollCatalogToTop();
+      return;
+    }
     favoritesOnly.value = false;
     clearSearch();
     section.value = id;
     expandedSections.addAll(sectionPath.map((node) => node['id'] as String));
+  }
+
+  void scrollCatalogToTop() {
+    if (!catalogScroll.hasClients) return;
+    catalogScroll.animateTo(
+      catalogScroll.position.minScrollExtent,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   void toggleSection(String id) {
@@ -307,6 +321,7 @@ class SaleController extends GetxController {
     _navigation?.dispose();
     _searchDebounce?.cancel();
     search.dispose();
+    catalogScroll.dispose();
     super.onClose();
   }
 }

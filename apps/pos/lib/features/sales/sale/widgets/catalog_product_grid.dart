@@ -133,7 +133,7 @@ class _PagedCatalogGrid extends StatefulWidget {
 class _PagedCatalogGridState extends State<_PagedCatalogGrid> {
   static const _pageSize = 50;
   static const _prefetchDistance = 320;
-  final _scroll = ScrollController(keepScrollOffset: false);
+  ScrollController get _scroll => widget.controller.catalogScroll;
   int _limit = _pageSize;
   bool _pageScheduled = false;
   bool _showBackToTop = false;
@@ -170,7 +170,7 @@ class _PagedCatalogGridState extends State<_PagedCatalogGrid> {
 
   @override
   void dispose() {
-    _scroll.dispose();
+    _scroll.removeListener(_onScroll);
     super.dispose();
   }
 
@@ -187,11 +187,7 @@ class _PagedCatalogGridState extends State<_PagedCatalogGrid> {
             child: FloatingActionButton.small(
               heroTag: null,
               tooltip: 'catalog_back_to_top'.tr,
-              onPressed: () => _scroll.animateTo(
-                _scroll.position.minScrollExtent,
-                duration: const Duration(milliseconds: 300),
-                curve: Curves.easeOutCubic,
-              ),
+              onPressed: widget.controller.scrollCatalogToTop,
               child: const Icon(Icons.vertical_align_top_rounded),
             ),
           ),

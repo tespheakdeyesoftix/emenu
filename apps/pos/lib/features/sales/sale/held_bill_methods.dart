@@ -131,7 +131,8 @@ extension HeldBillMethods on SaleService {
         : withCurrentTaxSettings(savedConfig, config));
     String requests(Iterable<CartLine> lines) =>
         jsonEncode(lines.map((line) => line.request).toList());
-    return effectiveCustomerId != (saved['customer_id'] ?? defaultCustomerId) ||
+    return tableId.value != bill.tableId ||
+        effectiveCustomerId != (saved['customer_id'] ?? defaultCustomerId) ||
         saleType != (saved['sale_type'] ?? saleTypes.defaultType) ||
         (saleType == 'delivery' && deliveryCompany != (saved['delivery_company'] ?? saleTypes.defaultCompany)) ||
         _selectedPriceListRule.value != saved['price_list_rule_id'] ||

@@ -397,29 +397,29 @@ class _PaymentDialogState extends State<PaymentDialog> {
             clearLabel: 'payment_clear_amount',
             backspaceLabel: 'delete_digit',
           ),
-        Row(
-          spacing: 8,
-          children: [
-            if (!widget.fullScreen)
+        if (!widget.fullScreen)
+          Row(
+            spacing: 8,
+            children: [
               Expanded(
                 child: OutlinedButton(
                   onPressed: enabled ? () => _editAmount('.') : null,
                   child: const Text('.'),
                 ),
               ),
-            Expanded(
-              child: OutlinedButton(
-                onPressed: enabled && paid != null
-                    ? () => setState(() {
-                        _fillBalance(paid);
-                        _error = null;
-                      })
-                    : null,
-                child: Text('payment_exact_amount'.tr),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: enabled && paid != null
+                      ? () => setState(() {
+                          _fillBalance(paid);
+                          _error = null;
+                        })
+                      : null,
+                  child: Text('payment_exact_amount'.tr),
+                ),
               ),
-            ),
-          ],
-        ),
+            ],
+          ),
         if (enabled)
           for (final cashCurrency in ['USD', 'KHR'])
             if (_methods

@@ -190,6 +190,108 @@ void main() {
     },
   );
 
+  testWidgets('optional table can be removed without clearing the order', (
+    tester,
+  ) async {
+    service.add(const CartLine(product, quantity: 2));
+    service.selectTable('t1', cover: 3);
+    await mount(tester);
+    await tester.tap(find.byTooltip('Remove table'));
+    await tester.pumpAndSettle();
+    expect(service.tableId.value, isNull);
+    expect(service.cart.single.quantity, 2);
+    expect(service.guestCover.value, 3);
+    expect(find.text('Counter'), findsOneWidget);
+    expect(find.byTooltip('Remove table'), findsNothing);
+    expect(find.byType(Dialog), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('required tables and busy sales cannot remove their table', (
+    tester,
+  ) async {
+    register.snapshot.value = fixture(tableMode: 'required');
+    service.selectTable('t1');
+    await mount(tester);
+    expect(find.byTooltip('Remove table'), findsNothing);
+    service.removeTable();
+    expect(service.tableId.value, 't1');
+
+    register.snapshot.value = fixture();
+    register.commandPending.value = true;
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Remove table'), findsNothing);
+    service.removeTable();
+    expect(service.tableId.value, 't1');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('removing a submitted table survives draft restoration and saving', () async {
+    final data = fixture(day: false, shift: false, guests: false);
+    register.snapshot.value = data;
+    await seed(db, data);
+    register.installation.value = await db.installation();
+    final actor = (await db.operatorById('owner'))!;
+    register.operator.value = actor;
+    final authority = RegisterAuthority(
+      db,
+      now: () => DateTime.utc(2026, 11, 18, 10),
+    );
+    final body = <String, dynamic>{
+      'table_id': 't1',
+      'currency': 'USD',
+      'exchange_rate': '4000',
+      'total_minor': 100,
+      'quote': [const CartLine(product).quote(service.quoteConfig)],
+      'table_status': 'occupied',
+      'submit_order': true,
+      'expected_context': {
+        'business_date': '2026-11-18',
+        'working_day_id': null,
+        'shift_id': null,
+      },
+    };
+    await authority.execute(
+      commandId: 'table_order',
+      operatorId: actor.id,
+      action: RegisterAction.hold,
+      body: body,
+    );
+    final bill = (await db.select(db.heldBills).get()).single;
+    service.heldBills.assignAll([bill]);
+    service.resumeBill(bill);
+    expect(service.hasUnsavedBillChanges, isFalse);
+    service.removeTable();
+    expect(service.hasUnsavedBillChanges, isTrue);
+    await service.flushCart();
+    service.clearCart();
+    await service.loadCart(actor);
+    expect(service.tableId.value, isNull);
+    expect(service.activeBillId, bill.id);
+    expect(service.cart.single.submitted, isTrue);
+    expect(service.hasUnsavedBillChanges, isTrue);
+    await authority.execute(
+      commandId: 'remove_order_table',
+      operatorId: actor.id,
+      action: RegisterAction.hold,
+      body: {
+        ...body,
+        'table_id': service.tableId.value,
+        'bill_id': service.activeBillId,
+        'bill_revision': bill.revision,
+        'quote': service.cart.map((line) => line.quote(service.quoteConfig)).toList(),
+      },
+    );
+    final updated = (await db.select(db.heldBills).get()).single;
+    expect(updated.id, bill.id);
+    expect(updated.tableId, isNull);
+    final saved = jsonObject(jsonDecode(updated.payload));
+    expect(saved['table_id'], isNull);
+    expect(saved['status'], 'submitted');
+    expect(jsonRows(saved['lines']).single['product']['id'], 'coffee');
+  });
+
   testWidgets('posting date edits without shifts and is locked with a shift', (
     tester,
   ) async {

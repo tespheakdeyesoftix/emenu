@@ -8,6 +8,8 @@ class BillInfoChip extends StatelessWidget {
     this.trailing,
     this.onTap,
     this.tooltip,
+    this.onRemove,
+    this.removeTooltip,
   });
 
   final IconData icon;
@@ -15,6 +17,8 @@ class BillInfoChip extends StatelessWidget {
   final IconData? trailing;
   final VoidCallback? onTap;
   final String? tooltip;
+  final VoidCallback? onRemove;
+  final String? removeTooltip;
 
   @override
   Widget build(BuildContext context) {
@@ -44,6 +48,17 @@ class BillInfoChip extends StatelessWidget {
                   trailing,
                   size: 14,
                   color: theme.colorScheme.onSurfaceVariant,
+                ),
+              if (onRemove != null)
+                IconButton(
+                  tooltip: removeTooltip,
+                  onPressed: onRemove,
+                  icon: const Icon(Icons.close, size: 16),
+                  constraints: const BoxConstraints(
+                    minWidth: 32,
+                    minHeight: 32,
+                  ),
+                  padding: EdgeInsets.zero,
                 ),
             ],
           ),

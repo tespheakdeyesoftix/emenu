@@ -214,7 +214,8 @@ export function superControlLocalApi() {
     },
   };
   const configureProxy: NonNullable<ProxyOptions["configure"]> = (proxy) => {
-    proxy.prependListener("error", (_error, _request, response) => {
+    // Vite runs configure before registering its own proxy error handler.
+    proxy.on("error", (_error, _request, response) => {
       manager.invalidate();
       if (
         "writeHead" in response &&

@@ -91,6 +91,7 @@ class CartBillInformation extends GetView<SaleController> {
             label: table == null
                 ? (tableMode == 'optional' ? 'counter'.tr : 'table'.tr)
                 : tableLabel(table),
+            onRemove: service.canRemoveTable ? service.removeTable : null,
             onTap: service.supportsTableChanges
                 ? () => controller.changeMergeTable(context)
                 : () => showDialog<void>(

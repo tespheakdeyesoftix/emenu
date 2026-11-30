@@ -23,6 +23,7 @@ import '../features/register/register_controller.dart';
 import '../features/sales/sale_binding.dart';
 import '../features/sales/sale_controller.dart';
 import '../features/sales/sale_screen.dart';
+import '../features/sales/sale/qr_sell_view.dart';
 import '../features/sales/sale/cart_action.dart';
 import '../features/sales/table/pending_orders_button.dart';
 import '../features/sale_list/sale_list_screen.dart';
@@ -218,6 +219,10 @@ class _RegisterShellState extends State<RegisterShell> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, layout) => Obx(() {
       final wide = layout.maxWidth >= 800;
+      final mobile = switch (Theme.of(context).platform) {
+        TargetPlatform.android || TargetPlatform.iOS => true,
+        _ => false,
+      };
       final mode = controller.tableMode;
       final requiredTable = mode == 'required';
       final profileConfig = controller.config;
@@ -237,7 +242,9 @@ class _RegisterShellState extends State<RegisterShell> {
       final tableSale = requiredTable && selected == RegisterController.sellTab;
       final optionalPlan = mode == 'optional' && tablePlan;
       final showCustomers = selected == RegisterController.customersTab;
-      final navSelection = tablePlan ? RegisterController.sellTab : selected;
+      final navSelection = tablePlan && requiredTable
+          ? RegisterController.sellTab
+          : selected;
       final online = controller.online.value;
       final offlineLabel = controller.paired.value ? 'store_disconnected' : 'offline';
       final waiting = controller.pending
@@ -262,6 +269,8 @@ class _RegisterShellState extends State<RegisterShell> {
 
       final primaryDestinations = [
         (RegisterController.sellTab, Icons.point_of_sale_outlined, 'sell'),
+        if (mode == 'optional')
+          (RegisterController.tablesTab, Icons.grid_view_rounded, 'table_plan'),
         (RegisterController.historyTab, Icons.receipt_long_outlined, 'history'),
         if (showShiftManagement)
           (RegisterController.shiftTab, Icons.schedule, 'shift'),
@@ -340,13 +349,6 @@ class _RegisterShellState extends State<RegisterShell> {
                             : RegisterController.sellTab,
                       ),
                     )
-                  : mode == 'optional' && selling
-                  ? TextButton.icon(
-                      icon: const Icon(Icons.grid_view_rounded),
-                      label: Text('table_plan'.tr),
-                      onPressed: () =>
-                          selectDestination(RegisterController.tablesTab),
-                    )
                   : null,
               title: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -375,18 +377,20 @@ class _RegisterShellState extends State<RegisterShell> {
                 ],
               ),
               actions: [
+                if (mobile && selling)
+                  IconButton(
+                    tooltip: 'qr_sell'.tr,
+                    icon: const Icon(Icons.qr_code_scanner_rounded),
+                    onPressed: () => Navigator.of(context, rootNavigator: true)
+                        .push<void>(MaterialPageRoute(
+                          builder: (_) => const QrSellView(),
+                        )),
+                  ),
                 if (!wide && (optionalPlan || showCustomers))
                   IconButton(
                     tooltip: 'back_to_sell'.tr,
                     icon: const BackButtonIcon(),
                     onPressed: () => selectDestination(RegisterController.sellTab),
-                  ),
-                if (mode == 'optional' && selling && !wide && !mobileTableSale)
-                  IconButton(
-                    tooltip: 'table_plan'.tr,
-                    icon: const Icon(Icons.grid_view_rounded),
-                    onPressed: () =>
-                        selectDestination(RegisterController.tablesTab),
                   ),
                 if (wide && !online)
                   ConnectionStatusWidget(

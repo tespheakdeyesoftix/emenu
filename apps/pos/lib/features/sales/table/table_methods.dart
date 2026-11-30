@@ -264,6 +264,14 @@ extension TableMethods on SaleService {
     return loaded;
   }
 
+  bool get canRemoveTable =>
+      tableMode == 'optional' && tableId.value != null && cartEditable;
+
+  void removeTable() {
+    if (!canRemoveTable || !cancelTableMove()) return;
+    selectTable(null);
+  }
+
   void selectTable(String? id, {int? cover}) {
     if (!cartEditable || tableMode == 'disabled') return;
     if (id == null && tableMode == 'required') return;
