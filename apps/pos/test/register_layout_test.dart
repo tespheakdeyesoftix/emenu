@@ -34,19 +34,10 @@ class _StaffRegister extends RegisterController {
   (String, String)? saved;
 
   @override
-  Future<List<Json>?> loadStaffUsernames() async {
-    List<Json>? rows;
-    await run(() async {
-      rows = [
-        {'user_id': 'cashier', 'name': 'Cashier', 'username': 'bakery-cashier'},
-        {'user_id': 'manager', 'name': 'Manager', 'username': 'bakery-manager'},
-      ];
-    });
-    return rows;
-  }
+  Future<String?> loadOwnUsername() async => 'bakery-${operator.value!.id}';
 
   @override
-  Future<Json?> setStaffUsername(String id, String input) async {
+  Future<Json?> saveOwnUsername(String id, String input) async {
     saved = (id, input);
     return {'user_id': id, 'username': input};
   }
@@ -399,7 +390,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final account = tester.widget<TextField>(
-        find.widgetWithText(TextField, 'Username or email'),
+        find.widgetWithText(TextField, 'Username, email or phone'),
       );
       final password = tester.widget<TextField>(
         find.widgetWithText(TextField, 'Password'),
@@ -414,7 +405,7 @@ void main() {
   }
 
   for (final width in [1150.0, 420.0]) {
-    testWidgets('a manager assigns a staff username from Profile at width $width', (
+    testWidgets('operators edit only their own username from Profile at width $width', (
       tester,
     ) async {
       final database = RegisterDatabase(NativeDatabase.memory());
@@ -465,26 +456,27 @@ void main() {
         await tester.tap(find.widgetWithText(ListTile, 'Profile'));
       }
       await tester.pumpAndSettle();
-      final staffSetting = find.widgetWithText(ListTile, 'Staff usernames');
-      await tester.ensureVisible(staffSetting);
-      await tester.tap(staffSetting);
+      expect(find.text('Role: Manager'), findsOneWidget);
+      expect(find.text('Username: bakery-manager'), findsOneWidget);
+      final ownSetting = find.widgetWithText(ListTile, 'Change your username');
+      await tester.ensureVisible(ownSetting);
+      await tester.tap(ownSetting);
       await tester.pumpAndSettle();
-      expect(find.text('Cashier'), findsOneWidget);
+      expect(find.text('Cashier'), findsNothing);
       await tester.enterText(
         find.widgetWithText(TextField, 'Username'),
         'front-till',
       );
       await tester.tap(find.widgetWithText(FilledButton, 'Save'));
       await tester.pumpAndSettle();
-      expect(controller.saved, ('cashier', 'front-till'));
-      await tester.tap(find.widgetWithText(TextButton, 'Back'));
-      await tester.pumpAndSettle();
+      expect(controller.saved, ('manager', 'front-till'));
+      expect(find.text('Username: front-till'), findsOneWidget);
       controller.operator.value = controller.operator.value!.copyWith(
         id: 'cashier', displayName: 'Cashier', role: 'editor',
       );
       await tester.pumpAndSettle();
-      expect(staffSetting, findsNothing);
-      final ownSetting = find.widgetWithText(ListTile, 'My POS username');
+      expect(find.text('Role: Staff'), findsOneWidget);
+      expect(find.text('Username: bakery-cashier'), findsOneWidget);
       await tester.ensureVisible(ownSetting);
       await tester.tap(ownSetting);
       await tester.pumpAndSettle();
@@ -1028,7 +1020,7 @@ void main() {
       final labels = navigation.destinations.cast<NavigationDestination>().map(
         (destination) => destination.label,
       );
-      expect(labels, ['Sell', 'Sales', 'Shift']);
+      expect(labels, ['Sell', 'Sales', 'Apps']);
       expect(navigation.selectedIndex, 0);
       await tester.tap(find.byTooltip('Back to table plan'));
       await tester.pumpAndSettle();

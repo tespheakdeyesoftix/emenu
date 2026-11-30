@@ -1,0 +1,5 @@
+dist/
+dist-worker/
+.wrangler/
+node_modules/
+.env.local

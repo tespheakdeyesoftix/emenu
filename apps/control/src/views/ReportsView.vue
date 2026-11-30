@@ -272,6 +272,7 @@
 </template>
 
 <script setup lang="ts">
+import { controlTokenStorage } from "../utils/controlToken";
 import { Alert, Button, Select, TabButtons, Spinner } from "frappe-ui";
 import {
   computed,
@@ -549,7 +550,7 @@ async function exportCsv() {
         promotions: "promotions",
       } as Row
     )[tab.value];
-    const token = localStorage.getItem("mf_token");
+    const token = controlTokenStorage().getItem("mf_token");
     const api = import.meta.env.VITE_API_BASE_URL || "http://localhost:8787";
     const query = params();
     query.set("dataset", dataset);

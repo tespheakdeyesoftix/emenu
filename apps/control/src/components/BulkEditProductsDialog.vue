@@ -2,11 +2,12 @@
   <ModalPanel
     :open="open"
     :title="t('pages.catalog.bulkEdit.title')"
-    size="large"
+    size="wide"
     mobile-fullscreen
     :close-on-backdrop="false"
     @close="requestClose"
   >
+    <div class="w-full min-w-0 max-w-full overflow-x-clip">
     <p class="mb-5 mt-0 text-sm leading-6 text-black/50">
       {{ t("pages.catalog.bulkEdit.description") }}
     </p>
@@ -23,9 +24,11 @@
       </div>
     </div>
 
+    <Alert v-else-if="loadError" theme="red" :title="t('pages.catalog.bulkEdit.loadFailed')"
+      :description="loadError" :primary-action="{label:t('common.tryAgain'),onClick:()=>emit('retry')}" />
     <template v-else>
       <div
-        class="sticky top-0 z-10 -mx-2 mb-4 grid gap-3 bg-white/95 px-2 pb-3 backdrop-blur md:grid-cols-[minmax(220px,1fr)_minmax(190px,260px)_auto] md:items-center"
+        class="sticky top-0 z-10 mb-4 grid min-w-0 gap-3 bg-white/95 pb-3 backdrop-blur md:grid-cols-[minmax(0,1fr)_minmax(0,220px)] md:items-center xl:grid-cols-[minmax(0,1fr)_minmax(0,220px)_auto]"
       >
         <label class="relative block">
           <TextInput size="lg" variant="outline"
@@ -52,7 +55,7 @@
             ]"
           />
         </label>
-        <div class="flex items-center gap-2 text-xs font-bold">
+        <div class="flex flex-wrap items-center gap-2 text-xs font-bold md:col-span-2 xl:col-span-1">
           <span class="rounded-full bg-cream px-3 py-2 text-black/45">
             {{ filteredRows.length }} / {{ rows.length }} មុខ
           </span>
@@ -70,10 +73,11 @@
       </div>
 
       <div
-        class="hidden overflow-x-auto rounded-2xl border border-black/[.07] md:block"
+        class="bulk-product-table hidden w-full min-w-0 max-w-full overflow-auto rounded-2xl border border-black/[.07] md:block"
+        role="region" :aria-label="t('pages.catalog.bulkEdit.title')" tabindex="0"
       >
         <List class="w-full [--list-gap:0px]" :columns="productColumns" :style="{ minWidth: (42 + (Number(enableEn) + Number(enableZh)) * 12) + 'rem' }">
-          <ListHeader class="!h-auto min-h-9 bg-surface-gray-1 py-2 text-ink-gray-7">
+          <ListHeader class="sticky top-0 z-10 !h-auto min-h-9 bg-surface-gray-1 py-2 text-ink-gray-7">
 
               <ListHeaderCell class="px-2">មុខម្ហូប</ListHeaderCell>
               <ListHeaderCell class="px-2">
@@ -199,6 +203,7 @@
       <Alert v-if="validationError" theme="red" :title="validationError" class="mb-0 mt-4" />
       <Alert v-if="error" theme="red" :title="error" class="mb-0 mt-4" />
     </template>
+    </div>
 
     <template v-if="!loading" #footer>
       <div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
@@ -211,7 +216,7 @@
         </Button>
         <Button variant="solid" size="lg"
           type="button"
-          :disabled="saving || !changedRows.length || Boolean(validationError)"
+          :disabled="saving || Boolean(loadError) || !changedRows.length || Boolean(validationError)"
           @click="save"
         >
           <template #prefix><Spinner v-if="saving" />
@@ -273,10 +278,12 @@ const props = defineProps<{
   loading: boolean;
   saving: boolean;
   error?: string;
+  loadError?: string;
 }>();
 
 const emit = defineEmits<{
   close: [];
+  retry: [];
   save: [items: BulkProductInfoUpdate[]];
   dirtyChange: [dirty: boolean];
 }>();
@@ -471,3 +478,9 @@ watch(
   { immediate: true },
 );
 </script>
+
+<style scoped>
+.bulk-product-table {
+  max-height: max(12rem, calc(100dvh - 24rem));
+}
+</style>

@@ -2387,6 +2387,98 @@ test("Super Control can correct a business slug and keep old public QR links res
   ]);
 });
 
+test("public registration and login accept email or a normalized phone number", async () => {
+  const bundle = await build({
+    entryPoints: [resolve(root, "apps/site/src/utils/passwordProof.ts")],
+    bundle: true, write: false, format: "esm", platform: "neutral",
+  });
+  const { AUTH_VERSION, createPasswordProof } = await import(
+    "data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].contents).toString("base64")
+  );
+  const password = "Account-test-Password123";
+  const signup = async (email, slug) => request("/api/auth/register", {
+    email, slug, businessName: "Account Test", displayName: "Phone Owner",
+    authVersion: AUTH_VERSION, passwordProof: await createPasswordProof(email, password),
+  }, null);
+  const phone = await expectStatus(await signup("012 345 678", "phone-account"), 201);
+  assert.equal(phone.user.email, "+85512345678");
+  assert.equal((await expectStatus(await signup("+855 12 345 678", "duplicate-phone"), 409)).code, "PHONE_IN_USE");
+  for (const email of ["+855 (12) 345-678", "០១២ ៣៤៥ ៦៧៨", "00855 12 345 678"]) {
+    const login = await expectStatus(await request("/api/auth/login", {
+      email, authVersion: AUTH_VERSION, passwordProof: await createPasswordProof(email, password),
+    }, null), 200);
+    assert.equal(login.user.id, phone.user.id);
+    const session = await expectStatus(await request("/api/auth/session", undefined, login.token, "GET"), 200);
+    assert.equal(session.user.displayName, "Phone Owner");
+  }
+  await expectStatus(await request("/api/auth/login", {
+    email: "012 345 678", authVersion: AUTH_VERSION,
+    passwordProof: await createPasswordProof("012 345 678", "wrong-password"),
+  }, null), 401);
+  const normalizedEmail = "email-login@example.test";
+  assert.equal(
+    await createPasswordProof(" Email-Login@Example.Test ", password),
+    pbkdf2Sync(password, "angkor-emenu:" + AUTH_VERSION + ":" + normalizedEmail, 120000, 32, "sha256").toString("hex"),
+  );
+  const emailAccount = await expectStatus(await signup(" Email-Login@Example.Test ", "email-account"), 201);
+  assert.equal(emailAccount.user.email, normalizedEmail);
+  const login = await expectStatus(await request("/api/auth/login", {
+    email: "EMAIL-LOGIN@EXAMPLE.TEST", authVersion: AUTH_VERSION,
+    passwordProof: await createPasswordProof(normalizedEmail, password),
+  }, null), 200);
+  assert.equal(login.user.id, emailAccount.user.id);
+  for (const email of ["invalid", "0123", "name@invalid", "01abc2345678"]) {
+    await expectStatus(await signup(email, "invalid-account"), 400);
+  }
+});
+
+test("the website session handoff only answers its configured parent origin", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const bundle = await build({
+    entryPoints: [resolve(root, "apps/control/src/authSession.ts")],
+    bundle: true, write: false, format: "iife",
+    define: { "import.meta.env.VITE_SITE_URL": JSON.stringify("https://site.example.test"), "import.meta.env.DEV": "false" },
+  });
+  const storage = new Map([["mf_token", "private-session-token"]]);
+  const responses = [];
+  let receive;
+  const parent = { postMessage: (message, origin) => responses.push({ message, origin }) };
+  runInNewContext(bundle.outputFiles[0].text, {
+    URL,
+    window: { parent, addEventListener: (_, handler) => { receive = handler; } },
+    localStorage: { getItem: key => storage.get(key), removeItem: key => storage.delete(key) },
+  });
+  const request = { type: "emenu-session-request", id: "request-1", action: "read" };
+  receive({ source: parent, origin: "https://untrusted.example.test", data: request });
+  receive({ source: {}, origin: "https://site.example.test", data: request });
+  assert.equal(responses.length, 0);
+  receive({ source: parent, origin: "https://site.example.test", data: request });
+  assert.equal(responses.length, 1);
+  assert.equal(responses[0].message.token, "private-session-token");
+  assert.equal(responses[0].origin, "https://site.example.test");
+  receive({ source: parent, origin: "https://site.example.test", data: { ...request, action: "clear", token: "another-session" } });
+  assert.equal(storage.get("mf_token"), "private-session-token");
+  receive({ source: parent, origin: "https://site.example.test", data: { ...request, action: "clear", token: "private-session-token" } });
+  assert.equal(storage.has("mf_token"), false);
+});
+
+test("website session lookup validates bearer or cookie sessions and logout revokes them", async () => {
+  const get = (token, headers = {}) => request("/api/auth/session", undefined, token, "GET", headers);
+  const response = await get("owner-a");
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await expectStatus(response, 200), {
+    user: { id: "user_a", email: "a@example.test", displayName: "A" },
+  });
+  await expectStatus(await get(null, { cookie: "mf_session=owner-a" }), 200);
+  await expectStatus(await get(null), 401);
+  await expectStatus(await get("invalid-token"), 401);
+  await db.prepare("UPDATE sessions SET expires_at=datetime('now','-1 second') WHERE id='session-user_b'").run();
+  await expectStatus(await get("owner-b"), 401);
+  await expectStatus(await request("/api/auth/logout", {}, "owner-a"), 200);
+  await expectStatus(await get("owner-a"), 401);
+  await expectStatus(await get(null, { cookie: "mf_session=owner-a" }), 401);
+});
+
 test("menu themes publish only the business's uploaded product placeholder", async () => {
   const menu = async () => (
     await expectStatus(await request("/api/public/businesses/test-a/menu", undefined, null, "GET"), 200)

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:io';
 
@@ -9,6 +10,8 @@ import 'receipt_renderer.dart';
 class ReceiptPrinterSettings {
   const ReceiptPrinterSettings({
     required this.name,
+    this.alias,
+    this.labelHeightMm,
     this.escPos = false,
     this.dpi = 203,
     this.widthDots = 576,
@@ -20,6 +23,10 @@ class ReceiptPrinterSettings {
     this.baudRate = 9600,
   });
   final String name;
+  final int? labelHeightMm;
+  final String? alias;
+  String get displayName =>
+      alias?.trim().isNotEmpty == true ? alias!.trim() : name;
   final bool escPos;
   final int dpi, widthDots, leftMarginDots, bandRows;
   final String transport;
@@ -28,9 +35,19 @@ class ReceiptPrinterSettings {
   String get identity => transport == 'network'
       ? 'network:${host?.toLowerCase()}:$port'
       : '$transport:${name.toLowerCase()}';
-  bool get raw => escPos || transport != 'windows';
+  // Windows label jobs need the driver's media size and label command language.
+  bool get raw => transport != 'windows' || (escPos && labelHeightMm == null);
+  ReceiptPrinterSettings withPaperHeight(int? heightMm) =>
+      labelHeightMm == heightMm
+      ? this
+      : ReceiptPrinterSettings.fromJson({
+          ...toJson(),
+          'labelHeightMm': heightMm,
+        });
   Json toJson() => {
     'name': name,
+    'labelHeightMm': ?labelHeightMm,
+    'alias': ?alias,
     'escPos': escPos,
     'dpi': dpi,
     'widthDots': widthDots,
@@ -43,6 +60,8 @@ class ReceiptPrinterSettings {
   };
   factory ReceiptPrinterSettings.fromJson(Json data) => ReceiptPrinterSettings(
     name: data['name'] as String,
+    labelHeightMm: data['labelHeightMm'] as int?,
+    alias: data['alias'] as String?,
     escPos: data['escPos'] == true,
     dpi: data['dpi'] as int? ?? 203,
     widthDots: data['widthDots'] as int? ?? 576,
@@ -65,11 +84,56 @@ abstract interface class ReceiptPrinter {
     ReceiptPrinterSettings settings,
     RenderedReceipt raster, {
     required int paperMm,
-    required int dpi,
+    required PrinterGeometry geometry,
     required int copies,
     required String title,
     String? outputPath,
   });
+}
+
+/// Binds media, layout geometry and spool settings for one ticket destination.
+class TicketPrintTarget {
+  TicketPrintTarget._(this.printer, this.device, this.widthMm, this.geometry);
+  final ReceiptPrinter printer;
+  final ReceiptPrinterSettings device;
+  final int widthMm;
+  final PrinterGeometry geometry;
+
+  static Future<TicketPrintTarget> open(
+    ReceiptPrinter printer,
+    ReceiptPrinterSettings target,
+    int widthMm, {
+    int? heightMm,
+  }) async {
+    final device = target.withPaperHeight(heightMm);
+    return TicketPrintTarget._(
+      printer,
+      device,
+      widthMm,
+      await printer.geometry(device, widthMm),
+    );
+  }
+
+  Future<void> printPage(
+    Future<RenderedReceipt> Function(PrinterGeometry) render, {
+    required String title,
+    String? outputPath,
+  }) async {
+    final raster = await render(geometry);
+    try {
+      await printer.send(
+        device,
+        raster,
+        paperMm: widthMm,
+        geometry: geometry,
+        copies: 1,
+        title: title,
+        outputPath: outputPath,
+      );
+    } finally {
+      raster.dispose();
+    }
+  }
 }
 
 class WindowsReceiptPrinter implements ReceiptPrinter {
@@ -95,10 +159,15 @@ class WindowsReceiptPrinter implements ReceiptPrinter {
     final caps = await channel.invokeMapMethod<String, dynamic>('geometry', {
       'name': settings.name,
       'paperMm': paperMm,
+      'labelHeightMm': ?settings.labelHeightMm,
     });
     return PrinterGeometry(
       dpi: caps!['dpi'] as int,
       widthDots: caps['widthDots'] as int,
+      labelTspl: caps['labelTspl'] == true,
+      maxHeightDots: caps['heightDots'] as int?,
+      hardwareLeftDots: caps['hardwareLeftDots'] as int? ?? 0,
+      hardwareTopDots: caps['hardwareTopDots'] as int? ?? 0,
       leftMarginDots: settings.leftMarginDots,
     );
   }
@@ -108,7 +177,7 @@ class WindowsReceiptPrinter implements ReceiptPrinter {
     ReceiptPrinterSettings settings,
     RenderedReceipt raster, {
     required int paperMm,
-    required int dpi,
+    required PrinterGeometry geometry,
     required int copies,
     required String title,
     String? outputPath,
@@ -117,7 +186,22 @@ class WindowsReceiptPrinter implements ReceiptPrinter {
       throw const FormatException('receipt_invalid_copies');
     }
     final bands = await raster.bands(rows: settings.bandRows).toList();
-    if (settings.transport == 'network') {
+    if (geometry.labelTspl) {
+      final heightMm = settings.labelHeightMm;
+      if (heightMm == null || settings.transport != 'windows') {
+        throw const FormatException('receipt_invalid_printer');
+      }
+      await channel.invokeMethod<int>('labelTspl', {
+        'name': settings.name,
+        'title': title,
+        'bytes': encodeTsplLabel(
+          bands,
+          widthMm: paperMm,
+          heightMm: heightMm,
+          copies: copies,
+        ),
+      });
+    } else if (settings.transport == 'network') {
       final socket = await Socket.connect(
         settings.host!,
         settings.port,
@@ -136,7 +220,7 @@ class WindowsReceiptPrinter implements ReceiptPrinter {
         'baudRate': settings.baudRate,
         'bytes': encodeEscPos(bands, copies: copies),
       });
-    } else if (settings.escPos) {
+    } else if (settings.raw) {
       await channel.invokeMethod<int>('raw', {
         'name': settings.name,
         'title': title,
@@ -147,7 +231,8 @@ class WindowsReceiptPrinter implements ReceiptPrinter {
         'name': settings.name,
         'title': title,
         'paperMm': paperMm,
-        'dpi': dpi,
+        'labelHeightMm': ?settings.labelHeightMm,
+        'dpi': geometry.dpi,
         'width': raster.width,
         'height': raster.height,
         'copies': copies,
@@ -189,23 +274,79 @@ Uint8List encodeEscPos(List<ReceiptRasterBand> bands, {required int copies}) {
         band.height & 255,
         band.height >> 8,
       ]);
-      final pixels = Uint8List(rowBytes * band.height);
-      for (var y = 0; y < band.height; y++) {
-        for (var x = 0; x < band.width; x++) {
-          final p = (y * band.width + x) * 4;
-          final luminance =
-              (band.rgba[p] * 299 +
-                  band.rgba[p + 1] * 587 +
-                  band.rgba[p + 2] * 114) ~/
-              1000;
-          if (luminance < 160 && band.rgba[p + 3] > 127) {
-            pixels[y * rowBytes + x ~/ 8] |= 128 >> (x % 8);
-          }
-        }
-      }
-      output.add(pixels);
+      output.add(_blackDots(band));
     }
     output.add([0x1b, 0x64, 3, 0x1d, 0x56, 1]);
   }
   return output.takeBytes();
+}
+
+/// The XP-420B keeps media and coordinate settings between jobs. Set the
+/// page and origin with the image, leaving the calibrated gap sensor alone.
+Uint8List encodeTsplLabel(
+  List<ReceiptRasterBand> bands, {
+  required int widthMm,
+  required int heightMm,
+  required int copies,
+}) {
+  if (widthMm < 1 ||
+      widthMm > 108 ||
+      heightMm < 1 ||
+      heightMm > 300 ||
+      copies < 1 ||
+      copies > 10 ||
+      bands.isEmpty) {
+    throw ArgumentError('Invalid label job');
+  }
+  final output = BytesBuilder(copy: false);
+  void command(String text) => output.add(ascii.encode('$text\r\n'));
+  command('SIZE $widthMm mm,$heightMm mm');
+  command('DIRECTION 1');
+  command('REFERENCE 0,0');
+  command('CLS');
+  final totalRows = bands.fold<int>(0, (sum, band) => sum + band.height);
+  var top = 0;
+  for (final band in bands) {
+    if (band.top != top ||
+        band.width != bands.first.width ||
+        band.width < 1 ||
+        band.height < 1 ||
+        band.rgba.length != band.width * band.height * 4) {
+      throw ArgumentError('Invalid label raster band');
+    }
+    final stride = (band.width + 7) ~/ 8;
+    // Rotate the entire drawable area, including margins, for front-feed stock.
+    final rotatedTop = totalRows - top - band.height;
+    output.add(ascii.encode('BITMAP 0,$rotatedTop,$stride,${band.height},0,'));
+    final pixels = _blackDots(band, rotate180: true);
+    // TSPL uses zero for black and one for white, including right-edge padding.
+    for (var i = 0; i < pixels.length; i++) {
+      pixels[i] ^= 0xff;
+    }
+    output.add(pixels);
+    command('');
+    top += band.height;
+  }
+  command('PRINT 1,$copies');
+  return output.takeBytes();
+}
+
+Uint8List _blackDots(ReceiptRasterBand band, {bool rotate180 = false}) {
+  final rowBytes = (band.width + 7) ~/ 8;
+  final pixels = Uint8List(rowBytes * band.height);
+  for (var y = 0; y < band.height; y++) {
+    for (var x = 0; x < band.width; x++) {
+      final offset = (y * band.width + x) * 4;
+      final p = rotate180 ? band.rgba.length - offset - 4 : offset;
+      final luminance =
+          (band.rgba[p] * 299 +
+              band.rgba[p + 1] * 587 +
+              band.rgba[p + 2] * 114) ~/
+          1000;
+      if (luminance < 160 && band.rgba[p + 3] > 127) {
+        pixels[y * rowBytes + x ~/ 8] |= 128 >> (x % 8);
+      }
+    }
+  }
+  return pixels;
 }

@@ -40,14 +40,16 @@
           {{ t("auth.subtitle") }}
         </p>
         <label
-          ><span class="label">{{ t("auth.email") }}</span
+          ><span class="label">{{ t("auth.identifier") }}</span
           ><TextInput size="lg" variant="outline"
             v-model="email"
             class="mb-4"
-            type="email"
+            type="text"
             required
-            autocomplete="email"
-            placeholder="you@restaurant.com" /></label
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
+            placeholder="you@restaurant.com / 012 345 678" /></label
         ><label
           ><span class="label">{{ t("auth.password") }}</span
           ><Password size="lg" variant="outline"
@@ -75,6 +77,7 @@
   </main>
 </template>
 <script setup lang="ts">
+import { controlTokenStorage } from "../utils/controlToken";
 import { Password, Alert, Button, Checkbox, TextInput } from "frappe-ui";
 import { ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -83,6 +86,7 @@ import { ArrowRight } from "lucide-vue-next";
 import BrandMark from "../components/BrandMark.vue";
 import LanguageSwitcher from "../components/LanguageSwitcher.vue";
 import { AUTH_VERSION, createPasswordProof } from "../utils/passwordProof";
+import { normalizeAccountIdentifier } from "../../../../shared/accountIdentifier";
 import { khmerError } from "../utils/khmer";
 import { telegramOrderQuery } from "../utils/telegramOrderLink";
 const API = import.meta.env.VITE_API_BASE_URL || "http://localhost:8787";
@@ -106,7 +110,7 @@ async function login() {
       headers: { "content-type": "application/json" },
       credentials: "include",
       body: JSON.stringify({
-        email: email.value.trim().toLowerCase(),
+        email: normalizeAccountIdentifier(email.value),
         passwordProof,
         authVersion: AUTH_VERSION,
       }),
@@ -118,9 +122,11 @@ async function login() {
           ? khmerError(data.error, t("auth.failed"))
           : data.error || t("auth.failed"),
       );
-    localStorage.setItem("mf_token", data.token);
+    controlTokenStorage().setItem("mf_token", data.token);
     const orderAlert = telegramOrderQuery(route.query);
-    void router.push(orderAlert ? { name: "orders", query: orderAlert } : "/");
+    const destination = route.query.next === "posProfiles" ? { name: "posProfiles" }
+      : orderAlert ? { name: "orders", query: orderAlert } : "/";
+    void router.replace(destination);
   } catch (caught) {
     error.value =
       caught instanceof Error

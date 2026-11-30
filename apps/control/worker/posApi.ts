@@ -1,5 +1,9 @@
+import { isAccountIdentifier, normalizeAccountIdentifier } from "../../../shared/accountIdentifier";
+import { handlePosMiniApps } from "./miniApps";
+import { migrateProfileReceiptImages, normalizeReceiptImages, receiptImagePng, receiptImageUrls, uploadReceiptImage } from "./posReceiptImages";
 import { receiptBillFields } from "../../../shared/posProfile";
 import { enabledProfileSaleTypes } from "../../../shared/saleTypes";
+import { businessDeliveryCompanies } from "./posDeliveryCompanies";
 import { businessSaleTypes } from "./posSaleTypes";
 import { registerPrinters } from "./posApiPrinters";
 import { userPermissions } from "../../../shared/userPermissions";
@@ -51,7 +55,7 @@ import {
   renewDeviceSession,
   revokeDevice,
 } from "./posApiDevices";
-import { readSales, saleAction, saveSale } from "./posApiSales";
+import { readSales, saleAction, appendOrderItems, saveSale } from "./posApiSales";
 import { splitSale } from "./posApiSplit";
 import {
   listStaffUsernames,
@@ -73,6 +77,7 @@ import {
   writeDay,
   writeShift,
 } from "./posApiShifts";
+import { openOperatorAdmin, openSetupAdmin } from "./posSetupAdmin";
 import { posPlanEnabled } from "./subscriptionPlans";
 
 function unauthenticated(): never {
@@ -112,26 +117,6 @@ function receiptBillInfo(value: unknown) {
   })};
 }
 
-// The register resizes uploads before saving them with the profile's offline receipt settings.
-function receiptImagePng(value: unknown, maxEdge: number): string | null {
-  if (value === null) return null;
-  if (typeof value !== "string" || value.length > 218456) invalid("Receipt image exceeds 160 KiB");
-  let bytes: Uint8Array;
-  try {
-    bytes = Uint8Array.from(atob(value), c => c.charCodeAt(0));
-  } catch {
-    invalid("Invalid receipt image encoding");
-  }
-  if (bytes.length < 57 || bytes.length > 163840) invalid("Invalid receipt image size");
-  const png = new DataView(bytes.buffer);
-  if (png.getUint32(0) !== 0x89504e47 || png.getUint32(4) !== 0x0d0a1a0a ||
-      png.getUint32(8) !== 13 || png.getUint32(12) !== 0x49484452 ||
-      png.getUint32(bytes.length - 8) !== 0x49454e44 ||
-      [png.getUint32(16), png.getUint32(20)].some(edge => edge < 1 || edge > maxEdge))
-    invalid(`Choose a PNG receipt image up to ${maxEdge} pixels per side`);
-  return value;
-}
-
 function receiptSettings(body: Record<string, unknown>) {
   if (body.template_id !== "pos_receipt" || (body.paper_mm !== 58 && body.paper_mm !== 80))
     invalid("Choose a thermal receipt and a supported paper width");
@@ -159,8 +144,11 @@ function receiptSettings(body: Record<string, unknown>) {
   }
   if ("title_font" in body) header.title_font = choice(body.title_font, "title_font", ["noto_khmer", "battambang", "kh_muol"] as const);
   if ("title_size_pt" in body) header.title_size_pt = body.title_size_pt === null ? null : integer(body.title_size_pt, "title_size_pt", 6, 30);
-  if ("logo_png" in body) header.logo_png = receiptImagePng(body.logo_png, 192);
-  if ("bank_qr_png" in body) header.bank_qr_png = receiptImagePng(body.bank_qr_png, 512);
+  for(const [legacy,url,maxEdge] of [['logo_png','logo_url',192],['bank_qr_png','bank_qr_url',512]] as const){
+    if(body[legacy]!=null&&body[url]!=null)invalid('Send a receipt image URL or a legacy PNG, not both');
+    if(legacy in body){header[legacy]=receiptImagePng(body[legacy],maxEdge);header[url]=null;}
+    if(url in body){if(body[url]!==null&&typeof body[url]!=="string")invalid('Invalid '+url);header[url]=body[url] as string|null;header[legacy]=null;}
+  }
   if ("summary_margin_percent" in body) header.summary_margin_percent = integer(body.summary_margin_percent, "summary_margin_percent", 0, 50);
   for (const key of ["show_secondary_total", "show_exchange_rate", "rate_in_secondary_currency", "total_divider_top", "total_divider_bottom"] as const) {
     if (key in body) header[key] = boolean(body[key], key);
@@ -276,10 +264,13 @@ async function throttle(db: D1Database, request: Request, email: string) {
   }
 }
 
-async function login(request: Request, env: Env, deps: PosDependencies) {
+async function login(request: Request, env: Env, deps: PosDependencies, activating = false) {
   const body = await bodyOf(request);
-  const email = string(body.email, "email", 254).toLowerCase();
-  const slug = string(body.business_slug, "business_slug", 100).toLowerCase();
+  const email = normalizeAccountIdentifier(string(body.email, "email", 254));
+  let slug = activating && body.business_slug === undefined
+    ? null : string(body.business_slug, "business_slug", 100).toLowerCase();
+  if (activating && (!isAccountIdentifier(email) || body.username !== undefined))
+    throw new PosError(400, "OWNER_REQUIRED", "Use the registered owner email or phone number.");
   const proof = string(body.password_proof, "password_proof", 64).toLowerCase();
   const version = string(body.auth_version, "auth_version", 80);
   const username =
@@ -292,33 +283,45 @@ async function login(request: Request, env: Env, deps: PosDependencies) {
       "INVALID_CREDENTIALS",
       "Invalid email, password, or business",
     );
+  if (activating && slug === null) {
+    const { results } = await sql(env.DB,
+      `SELECT b.slug,b.name FROM businesses b JOIN memberships m ON m.business_id=b.id
+       WHERE m.user_id=? AND m.role='owner' AND b.is_active=1 ORDER BY b.name,b.slug`,
+      account.id,
+    ).all<{ slug: string; name: string }>();
+    if (!results.length) throw new PosError(403, "OWNER_REQUIRED", "The owner must activate this register.");
+    if (results.length > 1) return respond({ businesses: results });
+    slug = results[0].slug;
+  }
   const membership = await sql(
     env.DB,
-    `SELECT b.id, ${posPlanEnabled("b.id")} AS pos_enabled FROM businesses b
+    `SELECT b.id,b.slug, ${posPlanEnabled("b.id")} AS pos_enabled FROM businesses b
     JOIN memberships m ON m.business_id=b.id AND m.user_id=?
     WHERE b.is_active=1 AND (b.slug=? OR b.id=(SELECT business_id FROM business_slug_aliases WHERE slug=?))
-      AND (? IS NULL OR (m.role<>'owner' AND m.pos_username=?))`,
-    account.id, slug, slug, username, username,
-  ).first<{ id: string; pos_enabled: number }>();
+      AND (? IS NULL OR m.pos_username=?) AND (?=0 OR m.role='owner')`,
+    account.id, slug, slug, username, username, Number(activating),
+  ).first<{ id: string; slug: string; pos_enabled: number }>();
   if (membership) requirePosPlan(membership.pos_enabled);
   const { token, expiresAt } = issuePosToken(900);
   const result = membership && await sql(
     env.DB,
     `INSERT INTO pos_sessions
-    (token_hash,business_id,user_id,credential_version,expires_at)
-    SELECT ?,b.id,m.user_id,u.password_salt,? FROM businesses b
+    (token_hash,business_id,user_id,credential_version,expires_at,owner_activation)
+    SELECT ?,b.id,m.user_id,u.password_salt,?,? FROM businesses b
     JOIN memberships m ON m.business_id=b.id AND m.user_id=?
     JOIN users u ON u.id=m.user_id AND u.password_salt=?
     WHERE b.is_active=1 AND b.id=? AND ${posPlanEnabled("b.id")}
-      AND (? IS NULL OR (m.role<>'owner' AND m.pos_username=?))
+      AND (? IS NULL OR m.pos_username=?) AND (?=0 OR m.role='owner')
     RETURNING business_id,user_id`,
     await digest(token),
     expiresAt,
+    Number(activating),
     account.id,
     account.passwordSalt,
     membership.id,
     username,
     username,
+    Number(activating),
   ).first<{ business_id: string; user_id: string }>();
   if (!result)
     throw new PosError(
@@ -330,6 +333,7 @@ async function login(request: Request, env: Env, deps: PosDependencies) {
     token,
     expires_at: new Date(expiresAt * 1000).toISOString(),
     ...result,
+    ...(activating ? { business_slug: membership!.slug } : {}),
   });
 }
 
@@ -507,8 +511,13 @@ async function tables(context: PosContext, url: URL) {
   });
 }
 
-function posProfileView(profile: PosProfile) {
+function saleNumberTiming(active: ProfileConfig, pending: ProfileConfig | null) {
+  return pending?.sale_document_number_on ?? active.sale_document_number_on ?? "print_bill";
+}
+
+function posProfileView(profile: PosProfile, origin: string) {
   const settings = profileView(profile);
+  if(settings.config.pos_receipt)settings.config.pos_receipt=receiptImageUrls(settings.config.pos_receipt,origin);
   const { tax_mode: _mode, tax_rate_bps: _rate, ...config } = settings.config;
   const pending: ProfileConfig | null = profile.pending_config_json
     ? JSON.parse(profile.pending_config_json)
@@ -518,6 +527,8 @@ function posProfileView(profile: PosProfile) {
     ...settings,
     config: {
       ...config,
+      sale_document_number_on: saleNumberTiming(settings.config, pending),
+      prompt_guest_cover: pending?.prompt_guest_cover ?? config.prompt_guest_cover,
       ...taxSettings,
       ...registerPaymentSettings(profile),
       table_status_colors: { ...config.table_status_colors, ...pending?.table_status_colors },
@@ -530,11 +541,11 @@ function posProfileView(profile: PosProfile) {
 
 function registerConfig(profile: PosProfile): ProfileConfig {
   const active: ProfileConfig = JSON.parse(profile.config_json);
-  if (active.catalog_mode !== "menu" || !profile.pending_config_json)
-    return active;
-
+  if (!profile.pending_config_json) return active;
   const pending: ProfileConfig = JSON.parse(profile.pending_config_json);
-  if (pending.catalog_mode !== "menu") return active;
+  active.sale_document_number_on = saleNumberTiming(active, pending);
+  active.prompt_guest_cover = pending.prompt_guest_cover ?? active.prompt_guest_cover;
+  if (active.catalog_mode !== "menu" || pending.catalog_mode !== "menu") return active;
 
   // Add newly selected menus now. Keep existing menus available until any
   // open bills and shifts finish and the pending profile is promoted.
@@ -577,11 +588,25 @@ export async function handlePosApi(
   try {
     const url = new URL(request.url);
     const path = url.pathname.slice(posApiPath.length);
-    if (path === "/auth/login")
+    if (path === "/auth/login" || path === "/auth/activate")
       return request.method === "POST"
-        ? await login(request, env, deps)
+        ? await login(request, env, deps, path === "/auth/activate")
         : methodNotAllowed();
     const db = env.DB;
+    if (path === "/auth/business") {
+      if (request.method !== "GET") return methodNotAllowed();
+      const slug = (url.searchParams.get("slug") ?? "").trim().toLowerCase();
+      if (!/^[a-z0-9-]{1,100}$/.test(slug))
+        throw new PosError(400, "INVALID_BUSINESS_SLUG", "Enter a valid business slug.");
+      const business = await sql(
+        db,
+        `SELECT b.slug,b.name FROM businesses b WHERE b.is_active=1 AND
+         (b.slug=? OR b.id=(SELECT business_id FROM business_slug_aliases WHERE slug=?))`,
+        slug, slug,
+      ).first<{ slug: string; name: string }>();
+      if (!business) throw new PosError(404, "BUSINESS_NOT_FOUND", "Business not found.");
+      return respond({ business });
+    }
     if (path === "/auth/device-session")
       return request.method === "POST"
         ? await renewDeviceSession(db, request)
@@ -597,6 +622,13 @@ export async function handlePosApi(
       return respond({ ok: true });
     }
     requirePosPlan(identity.pos_enabled);
+    if (path === "/auth/admin-control") {
+      if (request.method !== "POST" && request.method !== "DELETE") return methodNotAllowed();
+      if (request.method === "POST") await activeProfile(db, identity);
+      return await openOperatorAdmin(request, env, identity);
+    }
+    if (path === "/auth/setup-admin")
+      return ["POST", "DELETE"].includes(request.method) ? await openSetupAdmin(request, env, identity) : methodNotAllowed();
     if (path === "/sessions")
       return request.method === "POST"
         ? await startSession(request, db, identity)
@@ -616,7 +648,7 @@ export async function handlePosApi(
       return respond({
         ...page,
         profiles: (page.profiles as PosProfile[]).map((profile) =>
-          posProfileView(profile),
+          posProfileView(profile,url.origin),
         ),
       });
     }
@@ -632,6 +664,7 @@ export async function handlePosApi(
       localDate: deps.localDate(now, identity.timezone),
     };
     const { readOnly } = deps.subscription(identity);
+    if(path === "/mini-apps" || path.startsWith("/mini-apps/")) return await handlePosMiniApps(context,request,path,env);
     const pendingCommand = path.match(/^\/commands\/([a-zA-Z0-9_-]{8,128})$/);
     if (pendingCommand && request.method === "GET") {
       const row = await sql(db, `SELECT response_json,response_status FROM pos_commands
@@ -645,6 +678,14 @@ export async function handlePosApi(
       return request.method === "POST"
         ? await resolveStaffUsername(context, request)
         : methodNotAllowed();
+    if (path === "/operator/username") {
+      if (request.method === "PUT") return await setStaffUsername(context, request, identity.user_id);
+      if (request.method !== "GET") return methodNotAllowed();
+      const row = await sql(db, "SELECT user_id,pos_username AS username FROM memberships WHERE business_id=? AND user_id=?",
+        identity.business_id, identity.user_id).first();
+      if (!row) missing("Operator");
+      return respond(row);
+    }
     if (path === "/staff")
       return request.method === "GET"
         ? await listStaffUsernames(context, url)
@@ -674,7 +715,13 @@ export async function handlePosApi(
       if (readOnly) throw new PosError(402, "READ_ONLY", "The profile is read only.");
       return request.method === "POST" ? await reserveDocumentNumbers(context, request) : methodNotAllowed();
     }
+    if(path==="/settings/pos-receipt/images"||path==="/settings/pos-receipt/migrate-images") {
+      if(request.method!=="POST")return methodNotAllowed();requireManager(identity.role);
+      if(readOnly)throw new PosError(402,"READ_ONLY","The profile is read only.");
+      return path.endsWith('/images')?await uploadReceiptImage(request,env,identity.business_id):respond(await migrateProfileReceiptImages(env,identity.business_id,profile.id));
+    }
     if (path === "/settings/pos-receipt") {
+      if(request.method==="GET"){const receipt=JSON.parse(profile.config_json).pos_receipt;return respond({pos_receipt:receipt?receiptImageUrls(receipt,url.origin):null});}
       if (request.method !== "PUT") return methodNotAllowed();
       requireManager(identity.role);
       if (readOnly) throw new PosError(402, "READ_ONLY", "The profile is read only.");
@@ -695,14 +742,17 @@ export async function handlePosApi(
           return receiptSettings(variant);
         });
       }
-      const saved = await sql(db, `UPDATE pos_profiles SET config_json=json_patch(config_json,?1),
-        pending_config_json=CASE WHEN pending_config_json IS NULL THEN NULL ELSE json_patch(pending_config_json,?1) END,
+      const previous=JSON.parse(profile.config_json).pos_receipt??{};
+      const merged=await sql(db,"SELECT json_patch(?1,?2) AS receipt",JSON.stringify(previous),JSON.stringify(receipt)).first<string>('receipt');
+      const canonical=await normalizeReceiptImages(env,identity.business_id,JSON.parse(merged!));
+      const saved = await sql(db, `UPDATE pos_profiles SET config_json=json_set(config_json,'$.pos_receipt',json(?1)),
+        pending_config_json=CASE WHEN pending_config_json IS NULL THEN NULL ELSE json_set(pending_config_json,'$.pos_receipt',json(?1)) END,
         version=version+1 WHERE business_id=?2 AND id=?3 AND is_active=1
-          AND (?4 IS NULL OR coalesce(json_extract(config_json,'$.pos_receipt.variants_version'),0)=?4)
+          AND version=?5 AND (?4 IS NULL OR coalesce(json_extract(config_json,'$.pos_receipt.variants_version'),0)=?4)
         RETURNING json_extract(config_json,'$.pos_receipt') AS receipt`,
-        JSON.stringify({pos_receipt:receipt}), identity.business_id, profile.id, expectedVersion).first<string>("receipt");
+        JSON.stringify(canonical), identity.business_id, profile.id, expectedVersion, profile.version).first<string>("receipt");
       if (!saved) conflict("Refresh the profile and reopen receipt settings before saving.");
-      return respond({ pos_receipt: JSON.parse(saved) });
+      return respond({ pos_receipt: receiptImageUrls(JSON.parse(saved),url.origin) });
     }
     if (path === "/printers") {
       if (request.method !== "GET") return methodNotAllowed();
@@ -710,8 +760,8 @@ export async function handlePosApi(
     }
     if (path === "/context") {
       if (request.method !== "GET") return methodNotAllowed();
-      const settings = posProfileView(profile);
-      const [current, accepted, authority, defaultMenu, numbering, printers, saleTypes] = await Promise.all([
+      const settings = posProfileView(profile,url.origin);
+      const [current, accepted, authority, defaultMenu, numbering, printers, saleTypes, deliveryCompanies] = await Promise.all([
         currentOperations(context),
         paymentTypes(context),
         storeAuthority(context),
@@ -719,6 +769,7 @@ export async function handlePosApi(
         profileNumbering(context),
         registerPrinters(db, identity.business_id),
         businessSaleTypes(db,identity.business_id),
+        businessDeliveryCompanies(db,identity.business_id,url.origin),
       ]);
       return respond({
         profile: {
@@ -747,6 +798,7 @@ export async function handlePosApi(
           id: identity.business_id,
           name: identity.business_name,
           sale_types: saleTypes.types,
+          delivery_companies: deliveryCompanies.companies,
           timezone: identity.timezone,
           currency: identity.currency,
           secondary_currency: identity.currency === "USD" ? "KHR" : "USD",
@@ -754,6 +806,7 @@ export async function handlePosApi(
           currency_precision: { USD: 2, KHR: 0 },
           secondary_exchange_rate: String(identity.secondary_exchange_rate),
         },
+        delivery_companies: deliveryCompanies.companies.filter(company=>company.enabled),
         allowed_sale_types: enabledProfileSaleTypes(saleTypes.types,context.config.allowed_sale_types),
         payment_types: accepted,
         printers,
@@ -762,6 +815,7 @@ export async function handlePosApi(
         read_only: readOnly,
         store_authority_required: authority !== null,
         capabilities: {
+          mini_apps: true,
           additional_table_bills: true,
           table_bill_changes: true,
           split_bill: true,
@@ -770,6 +824,8 @@ export async function handlePosApi(
           user_permissions: true,
           bill_request_lock: true,
           sale_context_guard: true,
+          append_order_items: true,
+          edit_order_items: true,
           device_sessions: true,
           store_operations: true,
           store_recovery: true,
@@ -831,7 +887,7 @@ export async function handlePosApi(
     if (!match) missing("Endpoint");
     const [, resource, id, action] = match;
     if (resource === "sales") {
-      if (action && !["checkout", "cancel", "reverse", "submit", "request-bill", "cancel-print-bill", "split"].includes(action))
+      if (action && !["checkout", "cancel", "reverse", "submit", "append-items", "edit-items", "request-bill", "cancel-print-bill", "split"].includes(action))
         missing("Endpoint");
       if (request.method === "GET" && !action) {
         if (!id && url.searchParams.get("history") === "active" &&
@@ -882,6 +938,7 @@ export async function handlePosApi(
         return await writeDay(context, command, id);
       if (resource === "cashier-shifts")
         return await writeShift(context, command, id, action);
+      if (action === "append-items" || action === "edit-items") return await appendOrderItems(env, deps, context, command, id, action === "edit-items");
       if (action === "submit") return await saveSale(env, deps, context, command, id, true);
       if (action === "split") return await splitSale(context, command, id);
       if (action) return await saleAction(context, command, id, action);

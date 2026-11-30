@@ -30,6 +30,8 @@ enum BillInfoField {
   cashier('bill.cashier'),
   closedBy('bill.closed_by'),
   customer('sale.customer_name'),
+  saleType('sale.sale_type_name'),
+  deliveryCompany('sale.delivery_company_name'),
   guests('sale.guest_cover'),
   note('sale.note'),
   currency('sale.currency'),

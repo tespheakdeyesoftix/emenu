@@ -82,6 +82,15 @@
             {{ t("menus.choose") }} · {{ t("menus.selected", { count: productMenuIds.length }) }}
           </Button>
         </div>
+        <div class="sm:col-span-2">
+          <Select v-model="newProduct.revenueGroup" size="lg" variant="outline"
+            :label="t('revenueGroups.label')" :placeholder="t('revenueGroups.choose')"
+            :options="revenueGroupOptions" required :disabled="saving || revenueGroupsLoading || Boolean(revenueGroupsError)" />
+          <LoadingText v-if="revenueGroupsLoading" :text="t('common.loading')" role="status" class="mt-2" />
+          <Alert v-else-if="revenueGroupsError" theme="red" :description="revenueGroupsError"
+            :primary-action="{label:t('common.tryAgain'),onClick:loadRevenueGroups}" class="mt-2" />
+          <p v-else-if="!revenueGroupOptions.length" class="m-0 mt-2 text-sm text-ink-gray-6">{{ t('revenueGroups.noActive') }}</p>
+        </div>
         <label
           ><span class="label">ឯកតា </span
           ><TextInput size="lg" variant="outline"
@@ -323,6 +332,18 @@
               @update:model-value="checked => toggleKitchenPrinter(printer.id, Boolean(checked))" />
           </div>
         </fieldset>
+        <fieldset class="sm:col-span-2 rounded-lg border border-outline-gray-2 p-4" :aria-busy="printerOptionsLoading">
+          <legend class="px-1 text-sm font-semibold">{{ t('pages.catalog.posOptions.labelPrinters') }}</legend>
+          <p class="mb-4 text-sm text-ink-gray-6">{{ t('pages.catalog.posOptions.labelPrintersHelp') }}</p>
+          <LoadingText v-if="printerOptionsLoading" :text="t('common.loading')" role="status" />
+          <Alert v-else-if="printerOptionsError" theme="red" :title="printerOptionsError" :primary-action="{label:t('common.tryAgain'),onClick:loadKitchenPrinters}" />
+          <Alert v-else-if="!labelPrinters.length" theme="amber" :description="t('pages.catalog.posOptions.noLabelPrinters')" />
+          <div v-else class="grid max-h-64 gap-3 overflow-y-auto">
+            <Checkbox v-for="printer in labelPrinters" :key="printer.id" :label="printer.printer_name"
+              :description="t('printers.groups.quantity')" :model-value="newProduct.labelPrinterIds.includes(printer.id)" :disabled="saving"
+              @update:model-value="checked=>toggleLabelPrinter(printer.id,Boolean(checked))" />
+          </div>
+        </fieldset>
       </TabPanel>
       </SettingsTabs>
     </form>
@@ -401,10 +422,11 @@
 
 <script setup lang="ts">
 import { List, ListCell, ListHeader, ListHeaderCell, ListRow } from "frappe-ui/list";
-import { Alert, Button, Checkbox, LoadingText, TabPanel, TextInput, Textarea } from "frappe-ui";
+import { Alert, Button, Checkbox, LoadingText, Select, TabPanel, TextInput, Textarea } from "frappe-ui";
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Check, ChevronDown } from "lucide-vue-next";
+import type { RevenueGroup } from "../../../../shared/revenueGroups";
 import type { Printer } from "../../../../shared/printers";
 import { descriptionText } from "../../../../shared/descriptionText";
 import {
@@ -465,6 +487,7 @@ const newProduct = reactive({
   nameEn: "",
   nameZh: "",
   categoryId: "",
+  revenueGroup: "",
   priceCents: 25000,
   unit: "",
   portions: [] as ProductPortion[],
@@ -483,16 +506,38 @@ const newProduct = reactive({
   isOpenPrice: false,
   allowSendToKitchen: false,
   printerIds: [] as string[],
+  labelPrinterIds: [] as string[],
   mediaIds: [] as string[],
   imageUrl: "",
   sortOrder: 0,
 });
-const kitchenPrinters = ref<Array<Pick<Printer, "id" | "printer_name" | "group_item_by">>>([]);
+const originalRevenueGroup = ref("");
+const revenueGroups = ref<RevenueGroup[]>([]), revenueGroupsLoading = ref(false), revenueGroupsError = ref("");
+let revenueGroupsRequest = 0;
+const revenueGroupOptions = computed(() => revenueGroups.value
+  .filter(group => group.enabled || group.id === originalRevenueGroup.value)
+  .map(group => ({value:group.id,label:group.name + (group.enabled?"":" ("+t("revenueGroups.inactive")+")")})));
+watch(productOpen, open => {
+  if(open) void loadRevenueGroups();
+  else { revenueGroupsRequest++; revenueGroupsLoading.value=false; revenueGroupsError.value=""; }
+});
+async function loadRevenueGroups(){
+  const request=++revenueGroupsRequest;
+  revenueGroupsLoading.value=true;revenueGroupsError.value="";
+  try{
+    const result=await store.request("/api/admin/products/revenue-groups");
+    if(request===revenueGroupsRequest)revenueGroups.value=result.revenue_groups;
+  }catch{
+    if(request===revenueGroupsRequest)revenueGroupsError.value=t("revenueGroups.loadFailed");
+  }finally{if(request===revenueGroupsRequest)revenueGroupsLoading.value=false;}
+}
+const kitchenPrinters = ref<Array<Pick<Printer, "id" | "printer_name" | "printer_type" | "group_item_by">>>([]);
+const labelPrinters = ref<Array<Pick<Printer,"id"|"printer_name"|"printer_type"|"group_item_by">>>([]);
 const printerOptionsLoading = ref(false);
 const printerOptionsError = ref("");
 let printerOptionsRequest = 0;
-watch([productOpen, () => newProduct.allowSendToKitchen], ([open, enabled]) => {
-  if (open && enabled) void loadKitchenPrinters();
+watch([productOpen, () => newProduct.allowSendToKitchen], ([open]) => {
+  if (open) void loadKitchenPrinters();
   else {
     printerOptionsRequest++;
     printerOptionsLoading.value = false;
@@ -506,7 +551,10 @@ async function loadKitchenPrinters() {
   try {
     const result = await store.request("/api/admin/products/printer-options");
     if (request !== printerOptionsRequest) return;
-    kitchenPrinters.value = result.printers;
+    kitchenPrinters.value = result.printers.filter((printer:Printer)=>printer.printer_type!=="Label Printer");
+    labelPrinters.value=result.printers.filter((printer:Printer)=>printer.printer_type==="Label Printer");
+    const labels=new Set(labelPrinters.value.map(printer=>printer.id));
+    newProduct.labelPrinterIds=newProduct.labelPrinterIds.filter(id=>labels.has(id));
     const available = new Set(kitchenPrinters.value.map(printer => printer.id));
     newProduct.printerIds = newProduct.printerIds.filter(id => available.has(id));
   } catch {
@@ -514,6 +562,9 @@ async function loadKitchenPrinters() {
   } finally {
     if (request === printerOptionsRequest) printerOptionsLoading.value = false;
   }
+}
+function toggleLabelPrinter(id:string,checked:boolean){
+  newProduct.labelPrinterIds=checked?[...new Set([...newProduct.labelPrinterIds,id])]:newProduct.labelPrinterIds.filter(value=>value!==id);
 }
 function toggleKitchenPrinter(id: string, checked: boolean) {
   newProduct.printerIds = checked ? [...new Set([...newProduct.printerIds,id])]
@@ -715,6 +766,7 @@ watch(
 function resetProduct(useRememberedFields = false) {
   productTab.value = "details";
   editingProductId.value = "";
+  originalRevenueGroup.value = "";
   storedDescription.value = "";
   productMenuIds.value = [];
   localMenuDraft.value = undefined;
@@ -725,6 +777,7 @@ function resetProduct(useRememberedFields = false) {
     nameEn: "",
     nameZh: "",
     categoryId: "",
+  revenueGroup: "",
     priceCents: 25000,
     unit: "",
     portions: [],
@@ -743,6 +796,7 @@ function resetProduct(useRememberedFields = false) {
     isOpenPrice: false,
     allowSendToKitchen: false,
     printerIds: [] as string[],
+  labelPrinterIds: [] as string[],
     mediaIds: [],
     imageUrl: "",
     sortOrder: 0,
@@ -778,6 +832,7 @@ function openNewProduct() {
 function openEditProduct(item: Product, priceEntries: ProductPriceEntry[]) {
   productTab.value = "details";
   editingProductId.value = item.id;
+  originalRevenueGroup.value = item.revenueGroup ?? "general";
   storedDescription.value = item.description || "";
   productMenuIds.value = [...(item.menuIds ?? [])];
   localMenuDraft.value = undefined;
@@ -793,6 +848,7 @@ function openEditProduct(item: Product, priceEntries: ProductPriceEntry[]) {
     nameEn: item.nameEn || "",
     nameZh: item.nameZh || "",
     categoryId: item.categoryId,
+    revenueGroup: item.revenueGroup ?? "general",
     priceCents: item.priceCents,
     unit: item.unit || "",
     portions: (item.portions || []).map((portion) => ({ ...portion })),
@@ -815,6 +871,7 @@ function openEditProduct(item: Product, priceEntries: ProductPriceEntry[]) {
     isOpenPrice: Boolean(item.isOpenPrice),
     allowSendToKitchen: Boolean(item.allowSendToKitchen),
     printerIds: [...(item.printerIds ?? [])],
+    labelPrinterIds: [...(item.labelPrinterIds ?? [])],
     mediaIds: images.map((image) => image.id),
     imageUrl: item.imageUrl || "",
     sortOrder: Number(item.sortOrder ?? 0),
@@ -863,6 +920,12 @@ async function submitProduct(event: SubmitEvent) {
 }
 
 async function saveProduct(saveAndNew = false) {
+  if(revenueGroupsLoading.value || revenueGroupsError.value || !revenueGroups.value.some(group =>
+    group.id===newProduct.revenueGroup && (group.enabled || group.id===originalRevenueGroup.value))){
+    productTab.value="details";
+    formError.value=revenueGroupsLoading.value?t("common.loading"):revenueGroupsError.value || t("revenueGroups.required");
+    return;
+  }
   if (newProduct.allowSendToKitchen && (printerOptionsLoading.value || printerOptionsError.value || !newProduct.printerIds.length)) {
     productTab.value = "pos";
     formError.value = printerOptionsLoading.value ? t("common.loading") :
@@ -934,6 +997,7 @@ async function saveProduct(saveAndNew = false) {
     const payload = {
       ...newProduct,
       printerIds: newProduct.allowSendToKitchen ? [...newProduct.printerIds] : [],
+      labelPrinterIds: [...newProduct.labelPrinterIds],
       description: newProduct.description === descriptionText(storedDescription.value)
         ? storedDescription.value
         : newProduct.description,

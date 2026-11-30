@@ -6,12 +6,14 @@ import 'package:drift/drift.dart' show Value;
 import 'package:uuid/uuid.dart';
 
 import '../features/sales/sale/cart_line.dart';
+import '../features/printing/kitchen_order_store.dart';
 import '../features/sales/sale/split_bill.dart';
 import 'catalog_prices.dart';
 import 'document_numbers.dart';
 import 'pos_api.dart';
 import 'bill_information.dart';
 import 'pricing.dart';
+import 'sale_types.dart';
 import 'register_database.dart';
 import 'register_operating.dart';
 import '../features/sales/sale/sale_reversal.dart';
@@ -50,6 +52,7 @@ class RegisterAuthority {
           ? null
           : (
               profileId: null,
+              stationName: await database.stationName(),
               actor: (
                 id: operator.id,
                 displayName: operator.displayName,
@@ -67,13 +70,17 @@ class RegisterAuthority {
   }) => _execute(
     commandId: commandId,
     action: action,
-    body: body,
+    // The station is print metadata. Keep replay fingerprints compatible
+    // with commands saved before tills included their station name.
+    body: {...body}..remove('station_name'),
     authenticate: () async {
       final staff = await database.storeStaff(credentialHash);
       return staff == null
           ? null
           : (
               profileId: staff.profileId,
+              stationName: RegisterDatabase.validStationName(body['station_name'])
+                  ? (body['station_name'] as String).trim() : staff.deviceName,
               actor: (
                 id: staff.grant.operatorId,
                 displayName: staff.grant.displayName,
@@ -87,7 +94,7 @@ class RegisterAuthority {
     required String commandId,
     required RegisterAction action,
     required Json body,
-    required Future<({String? profileId, RegisterActor actor})?> Function()
+    required Future<({String? profileId, RegisterActor actor, String stationName})?> Function()
     authenticate,
     bool consumeLocalCart = false,
   }) async {
@@ -149,7 +156,7 @@ class RegisterAuthority {
           _ => null,
         };
         if (actionPermission != null) requireUserAction(jsonObject(snapshot['context']), actor.role, actionPermission);
-        final actorContext = jsonObject(snapshot['context']);
+        final actorContext = {...jsonObject(snapshot['context']), 'station_name': session.stationName};
 
         if (context['read_only'] == true &&
             !const [
@@ -1083,6 +1090,8 @@ class RegisterAuthority {
     }
     final saved = held == null ? null : jsonObject(jsonDecode(held.payload));
     final oldBillDiscount = readBillDiscount(saved?['bill_discount']);
+    final saleTypes = ProfileSaleTypes(context);
+    final saleTypeFields = saleTypes.forBill(input, saved);
     final billDiscount = input.containsKey('bill_discount')
         ? readBillDiscount(input['bill_discount'])
         : oldBillDiscount;
@@ -1185,7 +1194,9 @@ class RegisterAuthority {
       throw const FormatException('SERVER_UPGRADE_REQUIRED');
     }
     final allowOccupiedTable = sameHeldTable || additionalTableBill;
-    final cover = input['guest_cover'];
+    final existingCounterCover = saved != null && saved['table_id'] == null && tableId == null
+        ? saved['guest_cover'] : null;
+    final cover = input.containsKey('guest_cover') ? input['guest_cover'] : existingCounterCover;
     if ((postingOverride != null || (tableId == null && cover != null)) &&
         (context['capabilities'] as Map?)?['bill_information'] != true) {
       throw const PosApiError(
@@ -1198,7 +1209,7 @@ class RegisterAuthority {
         (cover is! int ||
             cover < 1 ||
             cover > 1000 ||
-            (tableId == null && activeConfig['prompt_guest_cover'] != true))) {
+            (tableId == null && activeConfig['prompt_guest_cover'] != true && cover != existingCounterCover))) {
       throw const FormatException('INVALID_GUEST_COVER');
     }
     final tableStatus = input['table_status'] ?? 'hold';
@@ -1218,7 +1229,8 @@ class RegisterAuthority {
         .where((row) => row['id'] == tableId)
         .firstOrNull;
     final tableMode = activeConfig['table_mode'];
-    if (tableMode == 'required' && tableId == null) {
+    if (tableMode == 'required' && tableId == null &&
+        !allowsTablelessSale(saleTypeFields['sale_type'])) {
       throw const FormatException('TABLE_REQUIRED');
     }
     if (tableId != null &&
@@ -1381,7 +1393,7 @@ class RegisterAuthority {
         'discount_note': change['discount_note'],
       });
       removed.totals(config);
-      voidedLines.add(removed.heldSnapshot);
+      voidedLines.add({...removed.heldSnapshot, 'kitchen_pending': true});
       knownKeys.add(key);
     }
     voidedLines.addAll([
@@ -1389,7 +1401,7 @@ class RegisterAuthority {
         if (old.submitted &&
             !activeKeys.contains(old.order['line_key']) &&
             !knownKeys.contains(old.order['line_key']))
-          {...old.heldSnapshot, 'status': 'void'},
+          {...old.heldSnapshot, 'status': 'void', 'kitchen_pending': true},
     ]);
     final deletions = [
       for (final row in voidedLines)
@@ -1459,6 +1471,7 @@ class RegisterAuthority {
             ? await issueDocumentNumber(database, context, 'sale', operating['business_date'] as String)
             : <String, dynamic>{};
     final draft = {
+      ...saleTypeFields,
       'register_command_id': ?queueParentCommandId,
       if (config['sale_tax_rule'] is Map)
         'tax_rule_id': defaultTaxRule(config)?['id'],
@@ -1482,6 +1495,10 @@ class RegisterAuthority {
     final creatorId = held == null ? actor.id : saved?['created_by'];
     final creatorName = saved == null ? actor.displayName : billCreatorName(saved);
     final receipt = {
+      if (saleTypeFields['sale_type'] case final String code)
+        'sale_type_name': saleTypes.typeName(code),
+      if (saleTypeFields['delivery_company'] case final String id)
+        'delivery_company_name': saleTypes.findCompanyName(id),
       'business_id': business['id'],
       'branch_id': quotedProfile['branch_id'],
       'table_code': tableCode,
@@ -1513,8 +1530,28 @@ class RegisterAuthority {
         for (final key in ['label', 'label_km', 'label_en', 'label_zh'])
           line.portion?[key],
       ].whereType<String>().where((label) => label.trim().isNotEmpty).firstOrNull,
-      'modifiers': line.modifiers,
+      'modifiers': line.ticketModifiers,
     };
+    if (submit || action == RegisterAction.checkout) {
+      final pendingVoids = voidedLines.where((row) => row['kitchen_pending'] == true).toList();
+      await KitchenOrderStore(database).enqueue(
+        context: context,
+        billId: id,
+        table: (tableLabel ?? tableCode) as String?,
+        tableNumber: tableCode as String?,
+        saleNumber: document['document_number'] as String?,
+        submitter: actor.displayName,
+        date: time,
+        changes: [
+          for (final line in lines)
+            if (line.order['order_session'] == commandId) line,
+          ...pendingVoids.map(CartLine.fromHeldSnapshot),
+        ],
+      );
+      for (final row in pendingVoids) {
+        row.remove('kitchen_pending');
+      }
+    }
     final printVoids = [for (final row in voidedLines) {
       ...CartLine.fromHeldSnapshot(row).quote(config),
       ...productDetails(CartLine.fromHeldSnapshot(row)),
@@ -1525,6 +1562,7 @@ class RegisterAuthority {
       final legacyTax = legacyTaxSettings(config);
       final taxRule = defaultTaxRule(config);
       return {
+        ...saleTypeFields,
         if (postingOverride != null) 'posting_date': postingDate,
         ...document,
         'expected_context': operating,
@@ -1580,6 +1618,7 @@ class RegisterAuthority {
         payload: {
           ...document,
           'requested_template_name': ?(requested ? input['requested_template_name'] : saved?['requested_template_name']),
+          ...saleTypeFields,
           'operating_context': operating,
           if (additionalTableBill) 'additional_table_bill': true,
           'operator_name': actor.displayName,
@@ -1594,6 +1633,7 @@ class RegisterAuthority {
           'bill_totals': summary.totals.amounts,
           'print_lines': [for (final (index, line) in lines.indexed) {
             ...prices[index], ...productDetails(line),
+            'unit': ?line.product['unit'],
             'product_code': line.product['code'],
           }],
           'print_voided_lines': printVoids,
@@ -1677,6 +1717,7 @@ class RegisterAuthority {
       request: {
         ...document,
         'draft': draft,
+        ...saleTypeFields,
         'note': ?note,
         'register_command_id': commandId,
         'created_at': heldBillOpenedAt(saved ?? {}, held?.updatedAt ?? time).toUtc().toIso8601String(),
@@ -1691,6 +1732,7 @@ class RegisterAuthority {
             {
               ...prices[index],
               ...productDetails(line),
+              'unit': ?line.product['unit'],
               'product_code': line.product['code'],
               'category_id': line.product['category_id'],
               'category_name': line.product['category_name'],
@@ -1751,7 +1793,14 @@ class RegisterAuthority {
           .firstOrNull;
       if (existing != null) usedKeys.add(existing.order['line_key'] as String);
       if (existing != null && existing.matchesSelection(row, selected)) {
-        return existing.withQuantity(row['quantity'] as num).withLineEdits(row);
+        final current = products[row['product_id']];
+        // Keep the quoted price, but pick up a routing change made before submission.
+        final product = !existing.submitted && current != null
+            ? {...existing.product,
+                for (final field in ['allow_send_to_kitchen', 'printers', 'label_printers'])
+                  if (current.containsKey(field)) field: current[field]}
+            : existing.product;
+        return existing.withQuantity(row['quantity'] as num, product: product).withLineEdits(row);
       }
       final raw = products[row['product_id']];
       if (raw == null) throw CartLine.unavailable;

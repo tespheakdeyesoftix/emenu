@@ -23,12 +23,14 @@ export function staffUsername(value: unknown) {
   return username.toLowerCase();
 }
 
-const eligibleStaff = `m.business_id=? AND m.role<>'owner' AND (
-  m.role='manager' OR EXISTS (
+const eligibleMember = `m.business_id=? AND (
+  m.role IN ('owner','manager') OR EXISTS (
     SELECT 1 FROM pos_profile_grants g
     WHERE g.business_id=m.business_id AND g.profile_id=? AND g.user_id=m.user_id
   )
 )`;
+
+const eligibleStaff = `${eligibleMember} AND m.role<>'owner'`;
 
 export async function resolveStaffUsername(
   context: PosContext,
@@ -39,7 +41,7 @@ export async function resolveStaffUsername(
   const member = await sql(
     context.db,
     `SELECT u.email FROM memberships m JOIN users u ON u.id=m.user_id
-    WHERE ${eligibleStaff} AND m.pos_username=?`,
+    WHERE ${eligibleMember} AND m.pos_username=?`,
     context.identity.business_id,
     context.profile.id,
     staffUsername(username),
@@ -77,8 +79,12 @@ export async function setStaffUsername(
       ? null
       : staffUsername(command.body.username);
   const { db, identity, profile } = context;
-  const matching = `FROM memberships m WHERE ${eligibleStaff} AND m.user_id=?`;
-  const params = [identity.business_id, profile.id, userId];
+  const matching = editingOther
+    ? `FROM memberships m WHERE ${eligibleStaff} AND m.user_id=?`
+    : "FROM memberships m WHERE m.business_id=? AND m.user_id=?";
+  const params = editingOther
+    ? [identity.business_id, profile.id, userId]
+    : [identity.business_id, identity.user_id];
   if (!(await sql(db, `SELECT 1 ${matching}`, ...params).first()))
     missing("Staff member");
   try {

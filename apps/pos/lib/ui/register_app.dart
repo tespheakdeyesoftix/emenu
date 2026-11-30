@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:get/get.dart';
 
+import '../features/mini_apps/mini_apps_screen.dart';
+import '../features/sales/table/order_desk.dart';
 import '../auths/login_binding.dart';
 import '../auths/login_screen.dart';
 import '../auths/login_service.dart';
@@ -43,20 +45,35 @@ import 'shift_view.dart';
 import 'store_view.dart';
 import 'translations.dart';
 
-class PosApp extends GetView<RegisterController> {
-  const PosApp({super.key});
+class PosApp extends StatefulWidget {
+  const PosApp({super.key, this.initialLocale = const Locale('km')});
+
+  final Locale initialLocale;
+
+  @override
+  State<PosApp> createState() => _PosAppState();
+}
+
+class _PosAppState extends State<PosApp> {
+  RegisterController get controller => Get.find<RegisterController>();
+
+  @override
+  void reassemble() {
+    super.reassemble();
+    // GetMaterialApp registers translations on startup. Refresh them on hot reload too.
+    Get.addTranslations(PosTranslations().keys);
+  }
 
   @override
   Widget build(BuildContext context) => GetMaterialApp(
     initialBinding: BindingsBuilder(() {
       LoginBinding(controller).dependencies();
       SaleListBinding(controller).dependencies();
-      CustomerBinding(controller).dependencies();
       SettingBinding(controller).dependencies();
     }),
     title: 'eMenu POS',
     debugShowCheckedModeBanner: false,
-    locale: const Locale('km'),
+    locale: widget.initialLocale,
     fallbackLocale: const Locale('en'),
     supportedLocales: const [Locale('km'), Locale('en')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -194,7 +211,7 @@ class _RegisterShellState extends State<RegisterShell> {
     Get.delete<SaleController>(force: true);
     Get.delete<SaleListController>();
     Get.delete<SaleListService>(force: true);
-    Get.delete<CustomerController>();
+    Get.delete<CustomerController>(force: true);
     Get.delete<SettingController>();
     Get.delete<SettingService>(force: true);
     super.dispose();
@@ -206,11 +223,16 @@ class _RegisterShellState extends State<RegisterShell> {
       final wide = layout.maxWidth >= 800;
       final mode = controller.tableMode;
       final requiredTable = mode == 'required';
+      final profileConfig = controller.config;
+      final showShiftManagement = profileConfig['working_day_enabled'] == true ||
+          profileConfig['cashier_shift_enabled'] == true;
       final selected = switch (controller.tab.value) {
+        RegisterController.shiftTab when !showShiftManagement =>
+          controller.landingTab,
         RegisterController.tablesTab when mode == 'disabled' =>
           RegisterController.sellTab,
         RegisterController.sellTab
-            when requiredTable && controller.tableId.value == null =>
+            when controller.sales.needsTableSelection =>
           RegisterController.tablesTab,
         final tab => tab,
       };
@@ -243,7 +265,9 @@ class _RegisterShellState extends State<RegisterShell> {
       final destinations = [
         (RegisterController.sellTab, Icons.point_of_sale_outlined, 'sell'),
         (RegisterController.historyTab, Icons.receipt_long_outlined, 'history'),
-        (RegisterController.shiftTab, Icons.schedule, 'shift'),
+        if (showShiftManagement)
+          (RegisterController.shiftTab, Icons.schedule, 'shift'),
+        (RegisterController.miniAppsTab, Icons.apps_outlined, 'mini_apps'),
       ];
       final table = selling ? controller.sales.selectedTable : null;
       final billCount = table == null
@@ -276,6 +300,7 @@ class _RegisterShellState extends State<RegisterShell> {
             ),
             child: RegisterAppBar(
               search: search,
+              center: tablePlan ? OrderDeskTabs(controller: Get.find<SaleController>()) : null,
               leading: tableSale || optionalPlan || (!wide && showCustomers)
                   ? IconButton(
                       tooltip:
@@ -415,7 +440,8 @@ class _RegisterShellState extends State<RegisterShell> {
       );
 
       final screen = switch (selected) {
-        RegisterController.settingsTab => pane(const SettingScreen()),
+        RegisterController.miniAppsTab => pane(MiniAppsScreen(controller)),
+        RegisterController.settingsTab => pane(SettingScreen(key: ValueKey(actor?.id))),
         RegisterController.historyTab => pane(const SaleListScreen()),
         RegisterController.shiftTab => pane(ShiftView(controller)),
         RegisterController.profileTab => pane(OperatorProfileView(controller)),

@@ -322,6 +322,7 @@ extension TableMethods on SaleService {
       return;
     }
 
+    if (emptyCounterSelection) clearCart();
     final activeBill = _activeBill.value;
     var keptLocally = false;
     if (activeBill != null && billRequested) {
@@ -344,7 +345,7 @@ extension TableMethods on SaleService {
       return;
     } else if ((cart.isNotEmpty || saleNote.value != null) &&
         (previousTable != null || held != null || parked || startNew)) {
-      if (previousTable == null && tableMode == 'required') {
+      if (needsTableSelection) {
         message.value = 'TABLE_REQUIRED';
         return;
       }

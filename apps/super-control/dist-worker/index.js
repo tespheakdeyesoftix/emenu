@@ -869,6 +869,21 @@ async function handleApi(request, env, actorEmail) {
     return fromRpc(
       await env.CONTROL_ADMIN.dashboard(actorEmail)
     );
+  const miniMatch = path.match(/^\/api\/super\/mini-apps(?:\/([a-z][a-z0-9-]{1,49}))?$/);
+  const branchMiniMatch = path.match(/^\/api\/super\/businesses\/([a-zA-Z0-9_-]+)\/branches\/([a-zA-Z0-9_-]+)\/mini-apps(?:\/([a-z][a-z0-9-]{1,49}))?$/);
+  if (miniMatch || branchMiniMatch) {
+    const input = request.method === "GET" ? {} : await bodyJson(request).catch(() => null);
+    if (!input) return responseJson({ error: "Expected a JSON object" }, 400);
+    return fromRpc(await env.CONTROL_ADMIN.miniApps(
+      actorEmail,
+      request.method,
+      branchMiniMatch?.[3] ?? miniMatch?.[1] ?? null,
+      branchMiniMatch?.[1] ?? null,
+      branchMiniMatch?.[2] ?? null,
+      input,
+      ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+    ));
+  }
   const planMatch = path.match(/^\/api\/super\/subscription-plans(?:\/([a-zA-Z0-9_-]+))?$/);
   if (planMatch) {
     const planId = planMatch[1];
@@ -1175,6 +1190,15 @@ var index_default = {
         message: message2
       });
       const accessFailure = message2.includes("JWT") || message2.includes("signature") || message2.includes("claim");
+      const controlUnavailable = /Worker "angkor-emenu-api" not found|service binding.*(?:unavailable|not connected)/i.test(message2);
+      if (controlUnavailable) {
+        const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+        return responseJson({
+          error: local ? "Control API is unavailable. Start npm run dev:api and npm run dev:super-worker, then try again." : "Business management is temporarily unavailable. Please try again.",
+          code: "CONTROL_API_UNAVAILABLE",
+          requestId
+        }, 503);
+      }
       return responseJson(
         {
           error: accessFailure ? "Cloudflare Access session is invalid or expired" : "Request could not be completed",

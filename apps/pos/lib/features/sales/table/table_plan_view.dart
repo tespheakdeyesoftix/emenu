@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../../core/pos_api.dart';
+import '../../../core/sale_types.dart';
 import '../../../shared/empty_state_widget.dart';
 import '../sale_controller.dart';
 import '../sale/sale_service.dart';
 import 'widgets/table_card.dart';
+import 'order_desk.dart';
 import 'widgets/table_elapsed_clock.dart';
 import 'widgets/table_status_label.dart';
 
@@ -16,16 +18,23 @@ class TablePlanView extends GetView<SaleController> {
   Widget build(BuildContext context) => Obx(() {
     final service = controller.service;
     final tables = service.tables;
-    return GroupedTableCards(
-      tables: tables,
-      totals: service.tableSaleTotals(tables),
-      pendingBills: service.pendingTableBills(tables),
-      currency: service.currency,
-      configuredColors: service.config['table_status_colors'],
-      initialGroupId: service.tableGroupId.value,
-      onGroupChanged: (id) => service.tableGroupId.value = id,
-      tableStatus: service.tableStatus,
-      onTableTap: service.canOpenTable ? controller.openTable : null,
+    return OrderDesk(
+      controller: controller,
+      tables: GroupedTableCards(
+        bottomInset:
+            service.saleTypes.types.any((t) => allowsTablelessSale(t['code']))
+            ? 80
+            : 0,
+        tables: tables,
+        totals: service.tableSaleTotals(tables),
+        pendingBills: service.pendingTableBills(tables),
+        currency: service.currency,
+        configuredColors: service.config['table_status_colors'],
+        initialGroupId: service.tableGroupId.value,
+        onGroupChanged: (id) => service.tableGroupId.value = id,
+        tableStatus: service.tableStatus,
+        onTableTap: service.canOpenTable ? controller.openTable : null,
+      ),
     );
   });
 }
@@ -43,9 +52,11 @@ class GroupedTableCards extends StatelessWidget {
     this.onGroupChanged,
     this.selectedTableId,
     this.onTableTap,
+    this.bottomInset = 0,
   });
 
   final List<Json> tables;
+  final double bottomInset;
   final Map<String, TableSaleTotals> totals;
   final Map<String, List<TablePendingBill>> pendingBills;
   final String currency;
@@ -185,6 +196,7 @@ class GroupedTableCards extends StatelessWidget {
     final tap = onTableTap;
     return GridView.builder(
       key: PageStorageKey(group),
+      padding: EdgeInsets.only(bottom: bottomInset),
       gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
         maxCrossAxisExtent: 210,
         mainAxisExtent:

@@ -42,6 +42,7 @@ abstract interface class SalesRegister {
   Future<bool> reloadMenu();
   Future<Json> sendCommand(RegisterAction action, Json body);
   Future<void> refreshAfterStoreOperation();
+  Future<void> refreshRegister();
   void wakeSaleSync();
   void showError(Object error);
   void selectTab(int destination);

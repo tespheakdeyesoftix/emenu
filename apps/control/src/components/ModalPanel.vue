@@ -3,7 +3,7 @@
     v-if="open"
     :open="true"
     :title="title"
-    :size="size === 'large' ? '5xl' : 'lg'"
+    :size="size === 'wide' ? '7xl' : size === 'large' ? '5xl' : 'lg'"
     :dismissible="closeOnBackdrop"
     :show-close-button="false"
     @close="$emit('close')"
@@ -44,7 +44,7 @@ withDefaults(
     open: boolean;
     title: string;
     closeOnBackdrop?: boolean;
-    size?: "default" | "large";
+    size?: "default" | "large" | "wide";
     mobileFullscreen?: boolean;
     fixedHeight?: boolean;
     fullscreen?: boolean;

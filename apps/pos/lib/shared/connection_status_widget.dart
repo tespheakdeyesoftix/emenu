@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'app_theme.dart';
+
 class ConnectionStatusWidget extends StatelessWidget {
   const ConnectionStatusWidget({
     super.key,
@@ -12,28 +14,17 @@ class ConnectionStatusWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final color = connected
-        ? colors.onSecondaryContainer
-        : colors.onSurfaceVariant;
+    final color = connected ? AppColors.success : AppColors.warning;
     return Tooltip(
       message: label,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
-        decoration: BoxDecoration(
-          color: colors.surface,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: colors.outlineVariant),
-        ),
+      excludeFromSemantics: true,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
         child: Row(
           mainAxisSize: MainAxisSize.min,
-          spacing: 7,
+          spacing: 5,
           children: [
-            Container(
-              width: 7,
-              height: 7,
-              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-            ),
+            Icon(connected ? Icons.wifi : Icons.wifi_off, size: 16, color: color),
             Flexible(
               child: Text(
                 label,

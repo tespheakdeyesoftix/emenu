@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from "vue-router";
+import MiniAppsView from "./views/MiniAppsView.vue";
 import AppShell from "./components/AppShell.vue";
 import DashboardView from "./views/DashboardView.vue";
 import BusinessesView from "./views/BusinessesView.vue";
@@ -18,6 +19,7 @@ export default createRouter({
         { path: "businesses/new", component: RegisterBusinessView },
         { path: "businesses/:id", component: BusinessDetailView },
         { path: "subscription-plans", component: SubscriptionPlansView },
+        { path: "mini-apps", component: MiniAppsView },
       ],
     },
   ],

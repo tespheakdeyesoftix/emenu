@@ -2,10 +2,18 @@ import 'dart:convert';
 
 import '../../core/bill_information.dart';
 import '../../core/sale_reference.dart';
+import '../../core/sale_types.dart';
 import '../../core/pos_api.dart';
 import '../../core/pricing.dart' show displayDiscountPercent;
 import '../../core/register_database.dart';
 import 'receipt_template.dart';
+export '../../core/sale_item_grouping.dart' show ticketModifierText;
+
+String ticketPortionName(String? name) {
+  final label = name?.trim() ?? '';
+  return const {'normal', 'unit'}.contains(label.toLowerCase()) ? '' : label;
+}
+
 
 /// Immutable completed-action data. Never reads the live cart while printing.
 class ReceiptData {
@@ -87,6 +95,12 @@ class ReceiptData {
   String get jobKey =>
       '$id:$status:${sale['revision'] ?? sale['register_command_id'] ?? sale['settled_at']}';
 
+  factory ReceiptData.serverPaid(Json sale, Json context) => ReceiptData._build({
+    ...sale,
+    'products': sale['lines'],
+    'print_voided_lines': sale['voided_lines'],
+  }, context);
+
   factory ReceiptData.completed(LocalSale sale, Json context) {
     final request = jsonObjectFromString(sale.request);
     final draft = jsonObject(request['draft'] ?? {});
@@ -97,6 +111,10 @@ class ReceiptData {
     return ReceiptData._build({
       ...draft,
       ...request,
+      'sale_type': request['sale_type'] ?? draft['sale_type'] ?? settlement?['sale_type'],
+      'delivery_company': request['delivery_company'] ?? draft['delivery_company'] ?? settlement?['delivery_company'],
+      'sale_type_name': receipt?['sale_type_name'] ?? request['sale_type_name'] ?? settlement?['sale_type_name'],
+      'delivery_company_name': receipt?['delivery_company_name'] ?? request['delivery_company_name'] ?? settlement?['delivery_company_name'],
       'document_number': settlement?['document_number'] ?? request['document_number'] ?? draft['document_number'],
       'id': sale.id,
       'profile_id': sale.profileId,
@@ -179,6 +197,13 @@ class ReceiptData {
         key: totals[key] ?? saved[key] ?? sum(key),
       'receipt': receipt,
     };
+    final choices = ProfileSaleTypes(context);
+    final type = sale['sale_type'] as String?;
+    final company = sale['delivery_company'] as String?;
+    if (type != null) sale['sale_type_name'] ??= choices.typeName(type);
+    sale['delivery_company_name'] = type == 'delivery'
+        ? sale['delivery_company_name'] ?? (company == null ? null : choices.findCompanyName(company))
+        : null;
     sale['total_tax_amount'] = sale['tax_minor'];
     sale['payable_minor'] =
         (sale['total_minor'] as int) + (sale['tip_minor'] as int);

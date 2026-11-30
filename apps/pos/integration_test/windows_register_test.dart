@@ -58,6 +58,7 @@ void main() {
       ),
     );
     final scenario = _RegisterUi(tester, controller);
+    Get.put(LoginService(controller, activationOrigin: origin.origin));
     final screen = GlobalKey();
     var keepFixture = false;
     try {
@@ -99,9 +100,9 @@ void main() {
         );
       } else {
         expect(find.text('Set up register'), findsOneWidget);
-        await scenario.enter('API address', origin.origin);
-        await scenario.enter('Business slug', slug);
-        await scenario.enter('Account email', env['POS_NATIVE_OWNER_EMAIL']!);
+        expect(find.text('API address'), findsNothing);
+        expect(find.text('Business slug'), findsNothing);
+        await scenario.enter('Registered email or phone', env['POS_NATIVE_OWNER_EMAIL']!);
         await scenario.enter('Password', env['POS_NATIVE_PASSWORD']!);
         await scenario.press('Sign in');
         await scenario.enrollPin(_ownerPin);
@@ -144,7 +145,7 @@ void main() {
         await scenario.tap(
           find.widgetWithText(TextButton, 'Sign in with password'),
         );
-        await scenario.enter('Username or email', 'counter-cashier');
+        await scenario.enter('Username, email or phone', 'counter-cashier');
         await scenario.enter('Password', env['POS_NATIVE_PASSWORD']!);
         await scenario.press('Sign in');
         await scenario.enrollPin(_staffPin);
@@ -296,6 +297,7 @@ void _testSubscriptionQuota(String fixture) {
         ),
       );
       final scenario = _RegisterUi(tester, controller);
+      Get.put(LoginService(controller, activationOrigin: origin.origin));
       try {
         await tester.pumpWidget(const PosApp());
         await scenario.waitFor(
@@ -305,9 +307,9 @@ void _testSubscriptionQuota(String fixture) {
         if (Get.locale?.languageCode != 'en') {
           await scenario.tap(find.widgetWithText(TextButton, 'EN'));
         }
-        await scenario.enter('API address', origin.origin);
-        await scenario.enter('Business slug', slug);
-        await scenario.enter('Account email', business['email'] as String);
+        expect(find.text('API address'), findsNothing);
+        expect(find.text('Business slug'), findsNothing);
+        await scenario.enter('Registered email or phone', business['email'] as String);
         await scenario.enter('Password', input['password'] as String);
         await scenario.press('Sign in');
         await scenario.waitFor(

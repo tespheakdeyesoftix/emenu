@@ -135,12 +135,17 @@
           <input
             v-model="register.email"
             class="field"
-            type="email"
-            autocomplete="email"
-            aria-label="អ៊ីមែល"
-            placeholder="អ៊ីមែល"
+            type="text"
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
+            aria-label="អ៊ីមែល ឬលេខទូរសព្ទ"
+            placeholder="អ៊ីមែល ឬលេខទូរសព្ទ"
             required
           />
+          <p class="mb-0 mt-1 text-[11px] leading-5 text-black/45">
+            ប្រើលេខទូរសព្ទកម្ពុជា ឬលេខអន្តរជាតិដែលចាប់ផ្ដើមដោយ +។
+          </p>
           <input
             v-model="register.password"
             class="field"
@@ -171,10 +176,12 @@
           <input
             v-model="login.email"
             class="field"
-            type="email"
-            autocomplete="email"
-            aria-label="អ៊ីមែល"
-            placeholder="អ៊ីមែល"
+            type="text"
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
+            aria-label="អ៊ីមែល ឬលេខទូរសព្ទ"
+            placeholder="អ៊ីមែល ឬលេខទូរសព្ទ"
             required
           />
           <input
@@ -208,7 +215,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { ArrowRight, X } from "lucide-vue-next";
 import { useAuthStore } from "../stores/auth";
 import { publicPlanPrice } from "../utils/subscriptionPlans";
@@ -217,6 +224,8 @@ const auth = useAuthStore();
 const menuBaseUrl = import.meta.env.VITE_MENU_URL || "http://localhost:5174";
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const slugTouched = ref(false);
+const slugManuallyEdited = ref(false);
+let fallbackSlug = "";
 const register = reactive({
   displayName: "",
   businessName: "",
@@ -226,6 +235,24 @@ const register = reactive({
   confirmPassword: "",
 });
 const login = reactive({ email: "", password: "" });
+
+watch(() => register.businessName, (businessName) => {
+  if (slugManuallyEdited.value) return;
+  if (!businessName.trim()) {
+    register.slug = "";
+    return;
+  }
+  const generated = normalizeSlug(
+    businessName.normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^a-zA-Z0-9]+/g, "-"),
+    true,
+  ).slice(0, 48).replace(/-+$/, "");
+  if (!generated) {
+    fallbackSlug ||= "menu-" + crypto.randomUUID().slice(0, 8);
+    register.slug = fallbackSlug;
+  } else {
+    register.slug = generated.length >= 3 ? generated : "menu-" + generated;
+  }
+});
 
 const menuUrlPrefix = computed(
   () => `${menuBaseUrl.replace(/^https?:\/\//, "").replace(/\/$/, "")}/`,
@@ -253,6 +280,7 @@ function normalizeSlug(value: string, trimEnd = false) {
 }
 
 function updateSlug(event: Event) {
+  slugManuallyEdited.value = true;
   register.slug = normalizeSlug((event.target as HTMLInputElement).value);
 }
 

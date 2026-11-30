@@ -121,6 +121,7 @@ import {
   PlusCircle,
   ShieldCheck,
   Tags,
+  Blocks,
 } from "lucide-vue-next";
 import { useSuperStore } from "../stores/super";
 const store = useSuperStore();
@@ -130,6 +131,7 @@ const navigation = [
   { to: "/businesses", label: "Businesses", icon: Building2 },
   { to: "/businesses/new", label: "Register business", icon: PlusCircle },
   { to: "/subscription-plans", label: "Subscription plans", icon: Tags },
+  { to: "/mini-apps", label: "Mini apps", icon: Blocks },
 ];
 onMounted(() => store.loadIdentity());
 </script>

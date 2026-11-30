@@ -477,6 +477,19 @@ void main() {
     );
   });
 
+  test('dock pins persist in order, enforce the limit, and can be removed', () async {
+    for (var i = 0; i < 11; i++) {
+      await service.toggleDockPin('action_$i');
+    }
+    expect(service.pinnedDockActions, List.generate(10, (i) => 'action_$i'));
+    await service.toggleDockPin('action_0');
+    await service.toggleDockPin('action_10');
+    await service.saveScreenSettings(const SaleScreenSettings());
+    final restored = SaleService(RegisterController(database));
+    await restored.loadScreenSettings();
+    expect(restored.pinnedDockActions, List.generate(10, (i) => 'action_${i + 1}'));
+  });
+
   test(
     'preferences survive a new service and invalid saved values use defaults',
     () async {
@@ -537,7 +550,7 @@ void main() {
       final file = File('${folder.path}/register.sqlite');
       final old = RegisterDatabase(NativeDatabase(file));
       await old.saveUiPreferences('menu_left', 480);
-      for (final column in ['product_name_size', 'product_price_size', 'product_price_color']) {
+      for (final column in ['product_name_size', 'product_price_size', 'product_price_color', 'show_submitted_deletions', 'pinned_dock_actions']) {
         await old.customStatement('ALTER TABLE register_ui_preferences DROP COLUMN $column');
       }
       await old.customStatement('ALTER TABLE register_ui_preferences DROP COLUMN product_language');
@@ -553,6 +566,8 @@ void main() {
         'order_product_list_width': 480,
         'catalog_width': 200,
         'product_language': 'auto',
+        'show_submitted_deletions': true,
+        'pinned_dock_actions': [],
         'product_name_size': 14, 'product_price_size': 16, 'product_price_color': null,
       });
       await upgraded.saveUiPreferences('menu_left', 480, catalogWidth: 300);

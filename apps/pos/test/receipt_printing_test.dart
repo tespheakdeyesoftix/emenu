@@ -34,7 +34,7 @@ class RecordingPrinter implements ReceiptPrinter {
     ReceiptPrinterSettings settings,
     RenderedReceipt raster, {
     required int paperMm,
-    required int dpi,
+    required PrinterGeometry geometry,
     required int copies,
     required String title,
     String? outputPath,
@@ -47,6 +47,54 @@ class RecordingPrinter implements ReceiptPrinter {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   tz.initializeTimeZones();
+  test('POS bill and paid receipt group matching items in first-seen order', () async {
+    const mods = [
+      {'id': 'milk', 'label': 'Milk'},
+      {'id': 'ice', 'label': 'Ice'},
+    ];
+    final coffee = <String, dynamic>{
+      'product_name': 'Coffee', 'unit': 'cup', 'portion_name': 'Small',
+      'quantity': 1.25, 'unit_price_minor': 201, 'discount_bps': 1000,
+      'discount_minor': 25, 'total_minor': 226, 'modifiers': mods, 'note': 'Hot',
+    };
+    for (final event in ReceiptPrintEvent.values) {
+      final sample = PosReceiptSettings.sample({}, event);
+      final receipt = ReceiptData({
+        ...sample.value,
+        'products': [
+          coffee,
+          {...coffee, 'product_name': 'Tea'},
+          {...coffee, 'modifiers': mods.reversed.toList(), 'quantity': 0.5,
+            'discount_minor': 10, 'total_minor': 91, 'note': 'Cold'},
+          {...coffee, 'unit': 'bottle'},
+          {...coffee, 'portion_name': 'Large'},
+          {...coffee, 'unit_price_minor': 301},
+          {...coffee, 'discount_bps': 2000},
+          {...coffee, 'discount_bps': null},
+          {...coffee, 'discount_bps': null, 'discount_minor': 26},
+          {...coffee, 'is_free': true},
+          {...coffee, 'modifiers': [mods.first]},
+        ],
+      });
+      final layout = PosReceiptSettings().template.layout;
+      final rows = ReceiptFields(receipt, layout).groupedProducts();
+      expect(rows, hasLength(10));
+      expect(rows.map((row) => row['line_number']), List.generate(10, (i) => i + 1));
+      expect(rows[1]['product_name'], 'Tea');
+      expect(rows.first['quantity'], 1.75);
+      expect(rows.first['discount_minor'], 35);
+      expect(rows.first['total_minor'], 317);
+      expect(rows.first['note'], '1.25 × Hot\n0.5 × Cold');
+      expect(receipt.value['products'], hasLength(11));
+      final image = await ReceiptRenderer().render(data: receipt, layout: layout,
+        printer: const PrinterGeometry(dpi: 203, widthDots: 576));
+      try {
+        expect(image.records.map((r) => r.text), containsAll(['1.75', '3.17', '10%']));
+      } finally {
+        image.dispose();
+      }
+    }
+  });
   test('grand total dividers frame the visible currency rows independently', () {
     for (final secondary in [false, true]) {
       for (final top in [false, true]) {
@@ -265,10 +313,14 @@ void main() {
     addTearDown(() => dir.delete(recursive: true));
     final file = File('${dir.path}/logo.png');
     await file.writeAsBytes(base64Decode('iVBORw0KGgoAAAANSUhEUgAAAYAAAABgCAYAAAAU9KWJAAAAp0lEQVR4nO3BAQEAAAjDoPUvrUEOVF0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAMefcQBAAK6mEQAAAAASUVORK5CYII='));
-    final png = base64Encode(await resizeToPng(file.path, maxEdge: 192));
-    final config = {'pos_receipt':PosReceiptSettings(logoPng: png).toJson(), 'receipt_logo_url':'https://example.invalid/business-logo'};
-    expect(PosReceiptSettings.fromConfig(config).logoPng, png);
-    final logo = (await receiptLogo(config))!;
+    final png = await resizeToPng(file.path, maxEdge: 192);
+    final assets = ReceiptAssets(directory: () async => dir);
+    final scope = {'_api_origin':'https://bakery.test','_business_id':'bakery'};
+    const url='/media/receipt-logo';
+    await assets.store(scope,url,png);
+    final config = {'pos_receipt':PosReceiptSettings(logoUrl: url).toJson(), 'receipt_logo_url':'https://example.invalid/business-logo'};
+    expect(PosReceiptSettings.fromConfig(config).logoUrl, url);
+    final logo = (await assets.image(scope,PosReceiptSettings.fromConfig(config).logoUrl))!;
     addTearDown(logo.dispose);
     expect((logo.width, logo.height), (192,48));
   });
@@ -320,14 +372,14 @@ void main() {
       hiddenDetails: {ReceiptItemDetail.code, ReceiptItemDetail.modifiers, ReceiptItemDetail.note, ReceiptItemDetail.free},
     ));
     final labels = changed.records.map((r) => r.text);
-    expect(labels, containsAll(['កាហ្វេទឹកដោះគោ\n· Large\ndiscount: \$0.25', 'Butter croissant', 'Tea', '0.00', 'Qty', 'Price', 'Amount', 'Product Discount', 'Bill Discount', r'$8.25']));
+    expect(labels, containsAll(['កាហ្វេទឹកដោះគោ - Large\ndiscount: \$0.25', 'Butter croissant', 'Tea', '0.00', 'Qty', 'Price', 'Amount', 'Product Discount', 'Bill Discount', r'$8.25']));
     expect(labels, isNot(contains('No')));
     expect(labels, isNot(contains('Disc.')));
     expect(labels, isNot(contains('0.25')));
     double width(RenderedReceipt r) => r.records.singleWhere((e) => e.text == 'បរិយាយ').bounds.width;
     expect(width(changed), greaterThan(width(original)));
     final freeOnly = await render(const ReceiptItemSettings(hiddenDetails: {ReceiptItemDetail.free}));
-    expect(freeOnly.records.map((r) => r.text), containsAll(['T01 Tea', 'C01 កាហ្វេទឹកដោះគោ\n· Large\n+ Oat milk\n· Less ice', 'No', 'Disc.']));
+    expect(freeOnly.records.map((r) => r.text), containsAll(['T01 Tea', 'C01 កាហ្វេទឹកដោះគោ - Large\nAdd Oat milk\n· Less ice', 'No', 'Disc.']));
   });
   test('hidden discount column prints the saved item discount after the note', () async {
     for (final event in ReceiptPrintEvent.values) {
@@ -355,7 +407,7 @@ void main() {
         addTearDown(raster.dispose);
         final text = raster.records.map((record) => record.text);
         expect(text, containsAll([
-          'C01 កាហ្វេទឹកដោះគោ\n· Large\n+ Oat milk\n· Less ice\n$label(50%): $amount',
+          'C01 កាហ្វេទឹកដោះគោ - Large\nAdd Oat milk\n· Less ice\n$label(50%): $amount',
           'B02 Butter croissant\n$label: $amount',
           'T01 Tea - FREE',
         ]));
@@ -413,13 +465,15 @@ void main() {
       final paid = PosReceiptSettings.sample({}, ReceiptPrintEvent.closeSale);
       Future<RenderedReceipt> render(ReceiptData data, PosReceiptSettings settings) async {
         final stored = PosReceiptSettings.fromConfig({'pos_receipt': settings.toJson()});
-        final raster = await ReceiptRenderer().render(data: data, layout: stored.template.layout, printer: printer);
+        final qr = stored.bankQrUrl == null ? null : await decodeReceiptBytes(base64Decode(png));
+        final raster = await ReceiptRenderer().render(data: data, layout: stored.template.layout, printer: printer,bankQr:qr);
+        qr?.dispose();
         addTearDown(raster.dispose);
         return raster;
       }
       final base = await render(invoice, PosReceiptSettings(paperMm: paper));
       final configured = PosReceiptSettings(paperMm: paper, summaryMarginPercent: 35,
-          showBillNote: true, bankQrPng: png, bankQrWidthMm: 24, bankQrHeightMm: 8);
+          showBillNote: true, bankQrUrl: '/media/qr', bankQrWidthMm: 24, bankQrHeightMm: 8);
       final changed = await render(invoice, configured);
       ReceiptPaintRecord at(RenderedReceipt r, String s) => r.records.firstWhere((v) => v.text == s);
       expect(base.records.any((r) => r.text == 'Birthday table'), isFalse);
@@ -620,7 +674,7 @@ void main() {
           texts,
           containsAll([
             'ហាងនំប៉័ង',
-            'C01 កាហ្វេទឹកដោះគោ\n· Large\n+ Oat milk\n· Less ice',
+            'C01 កាហ្វេទឹកដោះគោ - Large\nAdd Oat milk\n· Less ice',
             'B02 Butter croissant',
             'T01 Tea - FREE',
             'No',

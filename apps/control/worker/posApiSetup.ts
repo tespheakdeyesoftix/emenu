@@ -29,6 +29,10 @@ import {
   type ProfileConfig,
 } from "./posApiCore";
 import { documentSeriesOptions, manageDocumentSeries, readProfileSeries, unavailableDocumentSeries } from "./posDocumentSeries";
+import type { Env } from "./index";
+import { migrateProfileReceiptImages } from "./posReceiptImages";
+import { manageRevenueGroups } from "./posRevenueGroups";
+import { businessDeliveryCompanies, manageDeliveryCompanies, readDefaultDeliveryCompany, unavailableDefaultDeliveryCompany } from "./posDeliveryCompanies";
 import { businessSaleTypes, readProfileSaleTypes, manageSaleTypes, unavailableDefaultSaleType } from "./posSaleTypes";
 import { managePrinterProducts } from "./posApiPrinterProducts";
 import { managePrinters } from "./posApiPrinters";
@@ -247,6 +251,7 @@ async function readConfig(
     default_menu_id: defaultMenu,
     default_price_list_id: defaultPriceList,
     ...await readProfileSaleTypes(db,businessId,input,saved),
+    default_delivery_company: await readDefaultDeliveryCompany(db,businessId,input,saved),
     payment_types: types,
     default_payment_type_id: defaultType,
     default_customer_id: customerId,
@@ -472,6 +477,7 @@ async function profileSetup(
         AND NOT (${missingDefaultCustomer("?6", "?2")})
         AND NOT (${missingDefaultPriceList("?6", "?2")})
         AND NOT (${unavailableDefaultSaleType("?6", "?2")})
+        AND NOT (${unavailableDefaultDeliveryCompany("?6", "?2")})
         AND NOT (${unavailableDocumentSeries("?6", "?2")})`,
         profileId,
         businessId,
@@ -510,6 +516,7 @@ async function profileSetup(
         AND NOT (${missingDefaultCustomer("?3", "?4")})
         AND NOT (${missingDefaultPriceList("?3", "?4")})
         AND NOT (${unavailableDefaultSaleType("?3", "?4")})
+        AND NOT (${unavailableDefaultDeliveryCompany("?3", "?4")})
         AND NOT (${unavailableDocumentSeries("?3", "?4")})`,
         name,
         active,
@@ -527,6 +534,8 @@ async function profileSetup(
         conflict("The default price list changed. Refresh and retry.");
       if (config && await sql(db,"SELECT "+unavailableDefaultSaleType("?1","?2")+" AS missing",config,businessId).first<number>("missing"))
         conflict("The default or allowed sale types changed. Refresh and retry.");
+      if(config&&await sql(db,"SELECT "+unavailableDefaultDeliveryCompany("?1","?2")+" AS missing",config,businessId).first<number>("missing"))
+        conflict("The default delivery company changed. Refresh and retry.");
       if(config&&await sql(db,"SELECT "+unavailableDocumentSeries("?1","?2")+" AS missing",config,businessId).first<number>("missing"))
         conflict("The document series changed. Refresh and retry.");
       if (active) conflict("The payment type changed. Refresh and retry.");
@@ -657,8 +666,8 @@ async function paymentDirectory(
   );
 }
 
-async function profileOptions(db: D1Database, businessId: string) {
-  const [branches, tableGroups, categories, menus, payments, customers, priceLists, saleTypes, documentSeries] = await Promise.all([
+async function profileOptions(db: D1Database, businessId: string, origin: string) {
+  const [branches, tableGroups, categories, menus, payments, customers, priceLists, saleTypes, documentSeries, deliveryCompanies] = await Promise.all([
     sql(db, `SELECT id,name FROM branches WHERE business_id=? AND is_active=1 ORDER BY is_default DESC,name,id`, businessId).all(),
     sql(db, `SELECT id,name,branch_id FROM table_groups WHERE business_id=? AND is_active=1 ORDER BY sort_order,name,id`, businessId).all(),
     sql(db, `${activeCatalogNodes("category")}
@@ -673,6 +682,7 @@ async function profileOptions(db: D1Database, businessId: string) {
     sql(db, "SELECT id,name FROM price_lists WHERE business_id=? AND is_archived=0 ORDER BY is_normal DESC,name,id", businessId).all(),
     businessSaleTypes(db,businessId),
     documentSeriesOptions(db,businessId),
+    businessDeliveryCompanies(db,businessId,origin),
   ]);
   return respond({
     branches: branches.results,
@@ -684,6 +694,7 @@ async function profileOptions(db: D1Database, businessId: string) {
     price_lists: priceLists.results,
     sale_types: saleTypes.types,
     document_series: documentSeries,
+    delivery_companies: deliveryCompanies.companies,
   });
 }
 
@@ -694,6 +705,7 @@ export async function handlePosSetup(
   auth: { userId: string; businessId: string; role: string; sessionType: string },
   path: string,
   businessDate: () => string,
+  env: Env,
 ) {
   try {
     requireManager(auth.role);
@@ -707,14 +719,20 @@ export async function handlePosSetup(
     const enabled = await sql(db, `SELECT ${posPlanEnabled("?")} AS enabled`, auth.businessId)
       .first<number>("enabled");
     requirePosPlan(enabled ?? 0);
+    const receiptMigration=path.match(/^\/profiles\/([a-zA-Z0-9_-]{1,80})\/receipt-images\/migrate$/);
+    if(receiptMigration){if(request.method!=="POST")return respond({error:"Method not allowed",code:"METHOD_NOT_ALLOWED"},405);return respond(await migrateProfileReceiptImages(env,auth.businessId,receiptMigration[1]));}
     const documentSeriesPath=path.match(/^\/document-series(?:\/([a-zA-Z0-9_-]{1,80})(?:\/(reset))?)?$/);
     if(documentSeriesPath)return await manageDocumentSeries(request,db,auth.businessId,businessDate(),documentSeriesPath[1],documentSeriesPath[2]);
+    const revenuePath=path.match(/^\/revenue-groups(?:\/([a-zA-Z0-9_-]{1,80}))?$/);
+    if(revenuePath)return await manageRevenueGroups(request,db,auth.businessId,revenuePath[1]);
+    const deliveryPath=path.match(/^\/delivery-companies(?:\/([a-zA-Z0-9_-]{1,80}))?$/);
+    if(deliveryPath)return await manageDeliveryCompanies(request,db,auth.businessId,deliveryPath[1]);
     if (path === "/sale-types") return await manageSaleTypes(request,db,auth.businessId);
     if (request.method === "GET") {
       if (path === "/overview") return await readSellingOverview(db, auth.businessId, businessDate());
       if (path === "/sales") return await readBusinessSales(db, url, auth.businessId);
       if (path === "/shift-audit") return await readShiftAudit(db, url, auth.businessId);
-      if (path === "/profile-options") return await profileOptions(db, auth.businessId);
+      if (path === "/profile-options") return await profileOptions(db, auth.businessId, url.origin);
       if (path === "/profile-users") {
         const { results } = await sql(db, `SELECT u.id,u.display_name AS name,u.email,m.role
           FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.business_id=?

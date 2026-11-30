@@ -22,7 +22,7 @@ export async function managePrinterProducts(request: Request, url: URL, db: D1Da
   const printer = await sql(db,"SELECT id,printer_type FROM printers WHERE business_id=? AND id=?",businessId,printerId)
     .first<{ id: string; printer_type: string }>();
   if (!printer) missing("Printer");
-  if (printer.printer_type !== "KOT Printer") invalid("Products can only be assigned to a KOT Printer");
+  if (printer.printer_type === "Receipt Printer") invalid("Choose a kitchen or label printer");
   if (request.method === "GET") {
     const categoryId = url.searchParams.has("category_id") ? recordId(url.searchParams.get("category_id"),"category_id") : null;
     if (categoryId && !await sql(db,"SELECT id FROM categories WHERE business_id=? AND id=?",businessId,categoryId).first())
@@ -70,8 +70,8 @@ export async function managePrinterProducts(request: Request, url: URL, db: D1Da
     sql(db,`${targets} INSERT INTO product_printers(business_id,product_id,printer_id)
       SELECT ?1,id,?4 FROM target_products WHERE 1
       ON CONFLICT(business_id,product_id,printer_id) DO NOTHING`,...bindings),
-    sql(db,`${targets} UPDATE products SET allow_send_to_kitchen=1,updated_at=CURRENT_TIMESTAMP
-      WHERE business_id=?1 AND id IN (SELECT id FROM target_products)`,...bindings.slice(0,3)),
+    sql(db,`${targets} UPDATE products SET allow_send_to_kitchen=CASE WHEN ?4 THEN 1 ELSE allow_send_to_kitchen END,updated_at=CURRENT_TIMESTAMP
+      WHERE business_id=?1 AND id IN (SELECT id FROM target_products)`,...bindings.slice(0,3), Number(printer.printer_type === "KOT Printer")),
     sql(db,`${targets} UPDATE businesses SET menu_cache_version=menu_cache_version+1,updated_at=CURRENT_TIMESTAMP
       WHERE id=?1 AND EXISTS (SELECT 1 FROM target_products)`,...bindings.slice(0,3)),
   ]);

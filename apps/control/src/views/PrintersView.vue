@@ -25,7 +25,7 @@
           <span v-else-if="column.key === 'printer_type'">{{ typeLabel(row.printer_type) }}</span>
           <span v-else-if="column.key === 'group_item_by'">{{ groupLabel(row.group_item_by) }}</span>
           <div v-else class="flex w-full items-center justify-end gap-2 p-1">
-            <Button v-if="row.printer_type === 'KOT Printer'" variant="ghost" icon-left="lucide-list-plus" :disabled="store.isReadOnly"
+            <Button v-if="canAssignProducts(row.printer_type)" variant="ghost" icon-left="lucide-list-plus" :disabled="store.isReadOnly"
               :aria-label="t('printers.assignment.title', { name: row.printer_name })" @click.stop="openAssignment(row)">
               {{ t("printers.assignment.assign") }}
             </Button>
@@ -58,10 +58,11 @@
         :label="t('printers.type')" :disabled="saving"
         :options="printerTypes.map(value => ({ label: typeLabel(value), value }))" />
       <Select v-model="draft.group_item_by" size="lg" variant="outline" required
-        :label="t('printers.groupBy')" :disabled="saving"
+        :label="t('printers.groupBy')" :disabled="saving || draft.printer_type === 'Label Printer'"
         :placeholder="t('printers.chooseGrouping')"
         :options="printerGroupingForType(draft.printer_type).map(value => ({ label: groupLabel(value), value }))" />
       <p v-if="draft.printer_type === 'KOT Printer'" class="-mt-3 text-sm text-ink-gray-6">{{ t("printers.kotGroupingRequired") }}</p>
+      <p v-if="draft.printer_type === 'Label Printer'" class="-mt-3 text-sm text-ink-gray-6">{{ t("printers.labelGroupingRequired") }}</p>
       <Alert v-if="saveError" theme="red" :title="saveError" />
     </form>
     <template #footer>
@@ -89,7 +90,7 @@ import { ListView } from "frappe-ui/experimental";
 import { Printer as PrinterIcon } from "lucide-vue-next";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { printerGroupingForType, printerTypes, type Printer, type PrinterGrouping, type PrinterType } from "../../../../shared/printers";
+import { canAssignProducts, printerGroupingForType, printerTypes, type Printer, type PrinterGrouping, type PrinterType } from "../../../../shared/printers";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
 import ModalPanel from "../components/ModalPanel.vue";
 import PrinterProductAssignmentDialog from "../components/PrinterProductAssignmentDialog.vue";
@@ -109,6 +110,7 @@ const draft = ref<PrinterDraft | null>(null);
 const validDraft = computed(() => Boolean(draft.value?.printer_name.trim() &&
   printerGroupingForType(draft.value.printer_type).includes(draft.value.group_item_by as PrinterGrouping)));
 watch(() => draft.value?.printer_type, (type) => {
+  if (type === "Label Printer" && draft.value) draft.value.group_item_by = "Quantity";
   if (type === "KOT Printer" && draft.value?.group_item_by === "None") draft.value.group_item_by = "";
 });
 const saving = ref(false);
@@ -116,7 +118,7 @@ const saveError = ref("");
 const removeTarget = ref<Printer | null>(null);
 const assignmentTarget = ref<Printer | null>(null);
 function openAssignment(printer: Printer) {
-  if (!store.isReadOnly && printer.printer_type === "KOT Printer") assignmentTarget.value = printer;
+  if (!store.isReadOnly && canAssignProducts(printer.printer_type)) assignmentTarget.value = printer;
 }
 const removing = ref(false);
 const removeError = ref("");
@@ -127,7 +129,7 @@ const columns = computed(() => [
   { key: "actions", label: "", width: "210px", align: "end" },
 ]);
 function typeLabel(type: PrinterType) {
-  return t(type === "KOT Printer" ? "printers.types.kot" : "printers.types.receipt");
+  return t(type === "Label Printer" ? "printers.types.label" : type === "KOT Printer" ? "printers.types.kot" : "printers.types.receipt");
 }
 function groupLabel(group: PrinterGrouping) {
   return t("printers.groups." + group.toLowerCase().replaceAll(" ", "_"));

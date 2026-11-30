@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
+import '../core/pos_api.dart';
 import '../features/register/register_controller.dart';
 import '../shared/forms/app_text_field.dart';
 import '../shared/forms/number_pad.dart';
@@ -16,65 +17,75 @@ class OperatorProfileView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Obx(() {
-    final actor = controller.operator.value!;
-    final configured = controller.pinConfigured.value;
-    final colors = Theme.of(context).colorScheme;
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
-      child: Align(
-        alignment: AlignmentDirectional.topStart,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 540),
-          child: Column(
-            spacing: 16,
-            children: [
-              ListTile(
-                contentPadding: const EdgeInsets.all(16),
-                tileColor: colors.surface,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(20),
-                  side: BorderSide(color: colors.outlineVariant),
-                ),
-                leading: CircleAvatar(
-                  backgroundColor: colors.primaryContainer,
-                  child: Icon(
-                    Icons.person_outline,
-                    color: colors.onPrimaryContainer,
-                  ),
-                ),
-                title: Text(
-                  actor.displayName,
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                subtitle: Text(actor.email),
-              ),
-              ListTile(
-                contentPadding: const EdgeInsets.all(16),
-                tileColor: colors.surface,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(20),
-                  side: BorderSide(color: colors.outlineVariant),
-                ),
-                leading: const Icon(Icons.translate),
-                title: Text('language'.tr),
-                trailing: const LanguageButton(),
-              ),
-              ListTile(
-                contentPadding: const EdgeInsets.all(16),
-                tileColor: colors.surface,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(20),
-                  side: BorderSide(color: colors.outlineVariant),
-                ),
-                leading: const Icon(Icons.pin_outlined),
-                title: Text('pin'.tr),
-                subtitle: Text((configured ? 'pin_enabled' : 'pin_not_set').tr),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: controller.busy.value
-                    ? null
-                    : () => showPinEditor(context, controller),
-              ),
-              if (controller.canEditPosUsername)
+    final actor = controller.operator.value;
+    if (actor == null) return const SizedBox.shrink();
+    return _ProfileDetails(
+      key: ValueKey((
+        controller.installation.value?.profileId,
+        actor.id,
+        controller.canEditPosUsername,
+      )),
+      controller: controller,
+      canEdit: controller.canEditPosUsername,
+    );
+  });
+}
+
+class _ProfileDetails extends StatefulWidget {
+  const _ProfileDetails({
+    super.key,
+    required this.controller,
+    required this.canEdit,
+  });
+  final RegisterController controller;
+  final bool canEdit;
+
+  @override
+  State<_ProfileDetails> createState() => _ProfileDetailsState();
+}
+
+class _ProfileDetailsState extends State<_ProfileDetails> {
+  RegisterController get controller => widget.controller;
+  late Future<String?> _username = widget.canEdit
+      ? controller.loadOwnUsername()
+      : Future.value(null);
+
+  Future<void> _edit(String id, String? username) async {
+    controller.message.value = null;
+    final saved = await showDialog<Json>(
+      context: context,
+      builder: (_) =>
+          StaffUsernameView(controller, operatorId: id, username: username),
+    );
+    if (mounted && saved != null && controller.operator.value?.id == id) {
+      setState(() => _username = Future.value(saved['username'] as String?));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<String?>(
+    future: _username,
+    builder: (context, username) => Obx(() {
+      final actor = controller.operator.value;
+      if (actor == null) return const SizedBox.shrink();
+      final loaded = username.connectionState == ConnectionState.done;
+      final role = switch (actor.role) {
+        'owner' => 'profile_owner'.tr,
+        'manager' => 'profile_manager'.tr,
+        'editor' => 'staff'.tr,
+        _ => actor.role,
+      };
+      final configured = controller.pinConfigured.value;
+      final colors = Theme.of(context).colorScheme;
+      return SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Align(
+          alignment: AlignmentDirectional.topStart,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 540),
+            child: Column(
+              spacing: 16,
+              children: [
                 ListTile(
                   contentPadding: const EdgeInsets.all(16),
                   tileColor: colors.surface,
@@ -82,30 +93,97 @@ class OperatorProfileView extends StatelessWidget {
                     borderRadius: BorderRadius.circular(20),
                     side: BorderSide(color: colors.outlineVariant),
                   ),
-                  leading: const Icon(Icons.badge_outlined),
-                  title: Text((controller.canManageStaffUsernames
-                      ? 'staff_usernames' : 'my_pos_username').tr),
-                  trailing: const Icon(Icons.chevron_right),
-                  enabled: !controller.busy.value,
-                  onTap: () => showDialog<void>(
-                    context: context,
-                    builder: (_) => StaffUsernameView(controller),
+                  leading: CircleAvatar(
+                    backgroundColor: colors.primaryContainer,
+                    child: Icon(
+                      Icons.person_outline,
+                      color: colors.onPrimaryContainer,
+                    ),
+                  ),
+                  title: Text(
+                    actor.displayName,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 4,
+                    children: [
+                      Text(actor.email),
+                      Text('${'profile_role'.tr}: $role'),
+                      if (username.hasError)
+                        TextButton.icon(
+                          icon: const Icon(Icons.refresh, size: 16),
+                          label: Text('retry_profile_username'.tr),
+                          onPressed: () => setState(
+                            () => _username = controller.loadOwnUsername(),
+                          ),
+                        )
+                      else
+                        Text(
+                          '${'username'.tr}: ${!loaded ? 'loading'.tr : username.data ?? 'profile_username_unset'.tr}',
+                        ),
+                    ],
                   ),
                 ),
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: OutlinedButton.icon(
-                  onPressed: controller.busy.value ? null : controller.lock,
-                  icon: const Icon(Icons.lock_outline),
-                  label: Text('lock'.tr),
+                ListTile(
+                  contentPadding: const EdgeInsets.all(16),
+                  tileColor: colors.surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20),
+                    side: BorderSide(color: colors.outlineVariant),
+                  ),
+                  leading: const Icon(Icons.translate),
+                  title: Text('language'.tr),
+                  trailing: const LanguageButton(),
                 ),
-              ),
-            ],
+                ListTile(
+                  contentPadding: const EdgeInsets.all(16),
+                  tileColor: colors.surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20),
+                    side: BorderSide(color: colors.outlineVariant),
+                  ),
+                  leading: const Icon(Icons.pin_outlined),
+                  title: Text('pin'.tr),
+                  subtitle: Text(
+                    (configured ? 'pin_enabled' : 'pin_not_set').tr,
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: controller.busy.value
+                      ? null
+                      : () => showPinEditor(context, controller),
+                ),
+                if (controller.canEditPosUsername)
+                  ListTile(
+                    contentPadding: const EdgeInsets.all(16),
+                    tileColor: colors.surface,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(20),
+                      side: BorderSide(color: colors.outlineVariant),
+                    ),
+                    leading: const Icon(Icons.badge_outlined),
+                    title: Text('change_your_username'.tr),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: !loaded || username.hasError || controller.busy.value
+                        ? null
+                        : () => _edit(actor.id, username.data),
+                  ),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: OutlinedButton.icon(
+                    onPressed: controller.busy.value ? null : controller.lock,
+                    icon: const Icon(Icons.lock_outline),
+                    label: Text('lock'.tr),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
-      ),
-    );
-  });
+      );
+    }),
+  );
 }
 
 Future<void> showPinOffer(

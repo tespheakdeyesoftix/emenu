@@ -19,6 +19,7 @@ class ReceiptPrintService {
     required ReceiptPrintEvent event,
     required ReceiptPrinterSettings settings,
     ui.Image? logo,
+    ui.Image? bankQr,
     String? outputPath,
     bool automatic = true,
   }) async {
@@ -41,13 +42,14 @@ class ReceiptPrintService {
       layout: layout,
       printer: geometry,
       logo: logo,
+      bankQr: bankQr,
     );
     try {
       await printer.send(
         settings,
         raster,
         paperMm: paper,
-        dpi: geometry.dpi,
+        geometry: geometry,
         copies: copies,
         title: 'eMenu ${data.id} ${data.status}',
         outputPath: outputPath,

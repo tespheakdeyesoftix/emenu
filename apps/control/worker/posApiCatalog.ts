@@ -225,7 +225,7 @@ function catalogScope(context: PosContext, menuId?: string) {
       AND NOT EXISTS (SELECT 1 FROM menu_product_exclusions x
         WHERE x.business_id=mp.business_id AND x.menu_id=mp.menu_id AND x.product_id=mp.product_id)`;
   const products = `${scope}
-    SELECT p.id,p.code,p.category_id AS categoryId,
+    SELECT p.id,p.code,p.category_id AS categoryId,p.revenue_group AS revenueGroup,
       (SELECT COALESCE(NULLIF(c.name_km,''),c.name) FROM categories c WHERE c.id=p.category_id AND c.business_id=p.business_id) AS categoryName,
       COALESCE(NULLIF(p.name_km,''),p.name) AS name,
       p.name_km AS nameKm,p.name_en AS nameEn,p.name_zh AS nameZh,p.description,p.unit,p.image_url AS imageUrl,
@@ -372,10 +372,12 @@ export async function getCatalog(
   const { currency, catalog_version } = context.identity;
   const publicMediaBase = env.PUBLIC_MEDIA_BASE?.trim().replace(/\/$/, "");
   const publicAssetBase = env.PUBLIC_ASSET_BASE?.trim().replace(/\/$/, "");
-  const [priceLists, printersByProduct] = await Promise.all([
+  const [priceLists, printersByProduct, labelsByProduct] = await Promise.all([
     registerPriceLists(context),
     readProductPrinters(context.db,context.identity.business_id,
       productRows.results.slice(0,limit).map(product => String(product.id))),
+    readProductPrinters(context.db,context.identity.business_id,
+      productRows.results.slice(0,limit).map(product => String(product.id)), "Label Printer"),
   ]);
   const result = await priced(
     env,
@@ -429,9 +431,11 @@ export async function getCatalog(
       is_open_quantity: Boolean(product.isOpenQuantity),
       is_open_price: Boolean(product.isOpenPrice),
       allow_send_to_kitchen: Boolean(product.allowSendToKitchen),
+      label_printers: labelsByProduct.get(String(product.id)) ?? [],
       printers: product.allowSendToKitchen ? printersByProduct.get(String(product.id)) ?? [] : [],
       image_url: product.imageUrl,
       category_id: product.categoryId,
+      revenue_group: product.revenueGroup,
       category_name: product.categoryName,
       menu_ids: JSON.parse(String(product.menuIds)),
       price_minor: priceMinor(product.priceCents, currency),

@@ -28,24 +28,31 @@ class SaleListController extends GetxController {
     _scopeWorker = null;
   }
 
-  void open(BuildContext context, SaleHistoryEntry entry, tz.Location zone) {
+  Future<void> open(
+    BuildContext context,
+    SaleHistoryEntry entry,
+    tz.Location zone, {
+    bool fromDesk = false,
+  }) async {
     final actor = service.operatorId;
     if (actor == null) return;
     final generation = service.generation;
-    showDialog<void>(
-      context: context,
-      builder: (_) => SaleDetailDialogWidget(
-        entry: entry,
-        service: service.sales,
-        operatorId: actor,
-        timeZone: zone,
-        isCurrent: () => service.isCurrent(generation),
-        afterChange: service.refresh,
-        loadServer: entry.serverOnly
-            ? () => service.loadDetail(entry, generation)
-            : null,
-      ),
+    final detail = SaleDetailDialogWidget(
+      entry: entry,
+      service: service.sales,
+      operatorId: actor,
+      timeZone: zone,
+      isCurrent: () => service.isCurrent(generation),
+      afterChange: service.refresh,
+      loadServer: entry.serverOnly
+          ? () => service.loadDetail(entry, generation)
+          : null,
     );
+    if (fromDesk && entry.serverOnly) {
+      await detail.openFromDesk(context);
+    } else {
+      await showDialog<void>(context: context, builder: (_) => detail);
+    }
   }
 
   @override

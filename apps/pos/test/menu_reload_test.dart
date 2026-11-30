@@ -29,12 +29,14 @@ Json menuSnapshot(String menu) => {
       'config': {
         'catalog_mode': 'menu',
         'default_menu_id': menu,
+        'prompt_guest_cover': menu == 'old',
         'table_mode': 'disabled',
         'tax_mode': 'disabled',
       },
     },
     'operator': {'id': 'owner', 'name': 'Owner', 'role': 'owner'},
     'payment_types': [],
+    'printers': [{'id': '$menu-kitchen', 'printer_type': 'KOT Printer', 'group_item_by': 'Quantity', 'printer_name': 'Kitchen'}],
   },
   'catalog': {
     'mode': 'menu',
@@ -47,6 +49,8 @@ Json menuSnapshot(String menu) => {
         'name': '$menu product',
         'price_minor': 100,
         'menu_ids': [menu],
+        'allow_send_to_kitchen': true,
+        'printers': [{'id': '$menu-kitchen'}],
       },
     ],
   },
@@ -205,6 +209,7 @@ void main() {
           final success = scenario != 'failure';
           expect(await reload, success);
           expect(register.config['default_menu_id'], success ? 'new' : 'old');
+          expect(register.sales.promptGuestCover, !success);
           expect(register.message.value, success ? 'MENU_RELOADED' : 'OFFLINE');
           expect(register.busy.value, isFalse);
           expect(register.cart.single, same(cartLine));
@@ -213,6 +218,11 @@ void main() {
             draft,
           );
           final saved = (await database.readSnapshot('profile'))!;
+          final cachedMenu = success ? 'new' : 'old';
+          expect(saved['context']['printers'].single['id'], '$cachedMenu-kitchen');
+          final cachedProduct = saved['catalog']['products'].single;
+          expect(cachedProduct['allow_send_to_kitchen'], true);
+          expect(cachedProduct['printers'].single['id'], '$cachedMenu-kitchen');
           expect(
             jsonObject(
               jsonObject(saved['context'])['profile'],
@@ -237,7 +247,7 @@ void main() {
   }
 
   test(
-    'offline shift keeps checkout settings and adopts the latest default menu',
+    'reload applies the effective profile while preserving the local shift',
     () async {
       final database = RegisterDatabase(NativeDatabase.memory());
       addTearDown(database.close);
@@ -277,8 +287,9 @@ void main() {
         jsonObject(jsonObject(effective['context'])['profile'])['config'],
       );
       expect(config['default_menu_id'], 'new');
-      expect(config['tax_mode'], 'exclusive');
-      expect(config['tax_rate_bps'], 1000);
+      expect(config['prompt_guest_cover'], false);
+      expect(config['tax_mode'], 'disabled');
+      expect(config['tax_rate_bps'], isNull);
       expect(jsonObject(effective['context'])['cashier_shift']['id'], 'shift');
     },
   );

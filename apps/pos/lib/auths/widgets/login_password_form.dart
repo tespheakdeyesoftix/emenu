@@ -2,10 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../shared/forms/app_text_field.dart';
+import '../../shared/forms/app_selection_field.dart';
 import '../../ui/shared_widgets.dart';
 import '../login_controller.dart';
-
-import 'login_activation_fields.dart';
 
 class LoginPasswordForm extends GetView<LoginController> {
   const LoginPasswordForm({super.key});
@@ -14,19 +13,22 @@ class LoginPasswordForm extends GetView<LoginController> {
   Widget build(BuildContext context) => Obx(() {
     final setup = controller.register.installation.value;
     final busy = controller.busy;
+    final choices = controller.service.activationBusinesses;
+    final canSubmit =
+        !busy &&
+        (choices.isEmpty || controller.activationBusiness.value != null);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 14,
       children: [
-        if (setup == null)
-          LoginActivationFields(
-            origin: controller.origin,
-            slug: controller.slug,
-            enabled: !busy,
-          ),
         AppTextField(
           controller: controller.account,
-          label: setup == null ? 'email' : 'username_or_email',
+          autocorrect: false,
+          enableSuggestions: false,
+          onChanged: setup == null
+              ? (_) => controller.resetBusinessSelection()
+              : null,
+          label: setup == null ? 'activation_identifier' : 'username_or_email',
           enabled: !busy,
         ),
         AppTextField(
@@ -36,9 +38,28 @@ class LoginPasswordForm extends GetView<LoginController> {
           autocorrect: false,
           enableSuggestions: false,
           enabled: !busy,
-          onSubmitted: busy ? null : (_) => controller.signIn(),
+          onSubmitted: !canSubmit ? null : (_) => controller.signIn(),
         ),
-        RegisterButton('sign_in', onPressed: busy ? null : controller.signIn),
+        if (setup == null && choices.isNotEmpty)
+          AppSelectionField<String>(
+            label: 'activation_business',
+            initialValue: controller.activationBusiness.value,
+            isExpanded: true,
+            items: [
+              for (final item in choices)
+                DropdownMenuItem(
+                  value: item['slug'] as String,
+                  child: Text('${item['name']} · ${item['slug']}'),
+                ),
+            ],
+            onChanged: busy
+                ? null
+                : (slug) => controller.activationBusiness.value = slug,
+          ),
+        RegisterButton(
+          'sign_in',
+          onPressed: canSubmit ? controller.signIn : null,
+        ),
         if (setup != null && controller.register.staff.isNotEmpty)
           TextButton(
             onPressed: busy ? null : controller.showPinLogin,

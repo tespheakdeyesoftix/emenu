@@ -1,3 +1,4 @@
+import { controlTokenStorage } from "./utils/controlToken";
 import { createRouter, createWebHistory } from "vue-router";
 import AppShell from "./components/AppShell.vue";
 import OverviewView from "./views/OverviewView.vue";
@@ -25,6 +26,8 @@ const pages = {
   sellingOverview: () => import("./views/SellingOverviewView.vue"),
   posProfiles: () => import("./views/PosProfilesView.vue"),
   documentSeries: () => import("./views/DocumentSeriesView.vue"),
+  revenueGroups: () => import("./views/RevenueGroupsView.vue"),
+  deliveryCompanies: () => import("./views/DeliveryCompaniesView.vue"),
   posSaleTypes: () => import("./views/PosSaleTypesView.vue"),
   posPaymentTypes: () => import("./views/PosPaymentTypesView.vue"),
   printers: () => import("./views/PrintersView.vue"),
@@ -60,9 +63,11 @@ const router = createRouter({
 });
 
 router.beforeEach(async (to) => {
-  const hasToken = Boolean(localStorage.getItem("mf_token"));
+  const hasToken = Boolean(controlTokenStorage().getItem("mf_token"));
   const orderAlert = to.name === "orders" || to.path === "/login" ? telegramOrderQuery(to.query) : undefined;
-  if (to.path !== "/login" && !hasToken) return { path: "/login", query: orderAlert };
+  const loginQuery = to.name === "posProfiles" ? { next: "posProfiles" } : orderAlert;
+  if (to.path !== "/login" && !hasToken) return { path: "/login", query: loginQuery };
+  if (to.path === "/login" && hasToken && to.query.next === "posProfiles") return { name: "posProfiles" };
   if (to.path === "/login" && hasToken) return orderAlert ? { name: "orders", query: orderAlert } : "/";
 
   const page = controlPageIds.find((id) => id === to.name);
@@ -73,7 +78,7 @@ router.beforeEach(async (to) => {
     if (page === "overview" && accessible.length)
       return { name: accessible[0], replace: true };
   } catch {
-    if (!localStorage.getItem("mf_token")) return { path: "/login", query: orderAlert };
+    if (!controlTokenStorage().getItem("mf_token")) return { path: "/login", query: loginQuery };
     return { name: "workspace-unavailable", query: { reason: "connection", retry: to.fullPath }, replace: true };
   }
   return { name: "workspace-unavailable", replace: true };

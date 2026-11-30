@@ -10,6 +10,17 @@ class DiscoveredPrinter {
   const DiscoveredPrinter(this.settings, this.description);
   final ReceiptPrinterSettings settings;
   final String description;
+
+  factory DiscoveredPrinter.fromNative(Object? row) {
+    final data = jsonObject(row);
+    return DiscoveredPrinter(
+      ReceiptPrinterSettings(
+        name: data['name'] as String,
+        transport: data['transport'] as String? ?? 'windows',
+      ),
+      data['description'] as String? ?? '',
+    );
+  }
 }
 
 class PrinterDiscovery {
@@ -19,7 +30,9 @@ class PrinterDiscovery {
   Future<List<DiscoveredPrinter>> installed() async {
     List<dynamic>? rows;
     try {
-      rows = await WindowsReceiptPrinter.channel.invokeListMethod<dynamic>('devices');
+      rows = await WindowsReceiptPrinter.channel.invokeListMethod<dynamic>(
+        'devices',
+      );
     } on MissingPluginException {
       // Older Windows runners expose only the printer queue list.
     } on PlatformException {
@@ -31,16 +44,24 @@ class PrinterDiscovery {
           DiscoveredPrinter(ReceiptPrinterSettings(name: name), 'Windows'),
       ];
     }
-    return rows.map((row) {
-      final data = jsonObject(row);
-      return DiscoveredPrinter(
-        ReceiptPrinterSettings(
-          name: data['name'] as String,
-          transport: data['transport'] as String? ?? 'windows',
-        ),
-        data['description'] as String? ?? '',
-      );
-    }).toList();
+    return rows.map(DiscoveredPrinter.fromNative).toList();
+  }
+
+  Future<({List<DiscoveredPrinter> endpoints, List<String> nearby})>
+  bluetooth() async {
+    final result = await WindowsReceiptPrinter.channel
+        .invokeMapMethod<String, dynamic>('bluetoothPrinters');
+    if (result == null) throw const FormatException('printer_discovery_failed');
+    return (
+      endpoints: (result['endpoints'] as List)
+          .map(DiscoveredPrinter.fromNative)
+          .toList(),
+      nearby: (result['nearby'] as List).cast<String>(),
+    );
+  }
+
+  Future<void> openBluetoothSettings() async {
+    await WindowsReceiptPrinter.channel.invokeMethod<bool>('bluetoothSettings');
   }
 
   Future<bool> probe(String host, int port) async {

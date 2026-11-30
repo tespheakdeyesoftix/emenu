@@ -22,6 +22,21 @@ class CartLine {
   final Json product;
   final Json? portion;
   final List<Json> modifiers;
+
+  List<Json> get ticketModifiers {
+    final groups = {for (final g in jsonRows(product['modifier_groups'])) g['id']: g};
+    return [
+      for (final option in modifiers)
+        {
+          ...option,
+          if (groups[option['group_id']] case final Json group)
+            'section': {
+              for (final key in ['label', 'label_km', 'label_en', 'label_zh'])
+                if (group[key] is String) key: group[key],
+            },
+        },
+    ];
+  }
   final num quantity;
   final int discount;
   final int? discountBps;
@@ -68,8 +83,8 @@ class CartLine {
       product['allow_discount'] != false && !hasDiscount && !isFree && !voided;
   bool get canMerge => !submitted && !hasLineEdits && !hasDiscount;
 
-  CartLine withQuantity(num next, {int? discount, Json? order}) => CartLine(
-    product,
+  CartLine withQuantity(num next, {int? discount, Json? order, Json? product}) => CartLine(
+    product ?? this.product,
     portion: portion,
     modifiers: modifiers,
     quantity: next,

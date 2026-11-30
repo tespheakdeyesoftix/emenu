@@ -9,6 +9,10 @@
 abstract final class ApiEndpoint {
   /// Base path prepended by PosApi; the API origin is configured per register.
   static const prefix = '/api/integrations/pos/v1';
+  static const activate = '/auth/activate';
+  static const lookupBusiness = '/auth/business';
+  static const setupAdmin = '/auth/setup-admin';
+  static const adminControl = '/auth/admin-control';
 
   /// POST: Sign in with an email or a previously resolved staff username.
   /// `username` is optional; the proof is 64 lowercase hexadecimal characters.
@@ -85,20 +89,8 @@ abstract final class ApiEndpoint {
   /// GET: List customer groups available to the register.
   static const customerGroups = '/customer-groups';
 
-  /// GET: Staff see their own POS username. Managers see eligible profile staff.
-  /// Query example: `{"page":"1","page_size":"100"}`.
-  static const staff = '/staff';
-
-  /// PUT: Set a staff POS username; send null to clear it. Uses idempotency.
-  /// Path example: `/staff/staff-id/username`.
-  ///
-  /// ```json
-  /// {"username":"cashier"}
-  /// ```
-  static const staffUsername = '$staff/{id}/username';
-
-  static String staffUsernameFor(String id) =>
-      staffUsername.replaceFirst('{id}', id);
+  /// GET or PUT the authenticated operator's POS username.
+  static const ownUsername = '/operator/username';
 
   /// POST: Enroll this installation's Ed25519 public key with a password session.
   /// `public_key` is the 32-byte public key encoded as 64 hex characters.
@@ -166,6 +158,8 @@ abstract final class ApiEndpoint {
   static String saleById(String id) => sale.replaceFirst('{id}', id);
 
   static String submitSaleFor(String id) => '${saleById(id)}/submit';
+  static String appendSaleItemsFor(String id) => '${saleById(id)}/append-items';
+  static String editSaleItemsFor(String id) => '${saleById(id)}/edit-items';
 
   static String cancelSaleFor(String id) => '${saleById(id)}/cancel';
   static String splitSaleFor(String id) => '${saleById(id)}/split';

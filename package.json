@@ -15,7 +15,7 @@
     "dev:menu": "npm run dev -w @menuflow/menu",
     "dev:menu:lan": "npm run dev:lan -w @menuflow/menu",
     "dev:site": "npm run dev -w @menuflow/site",
-    "build": "npm run build -w @menuflow/control && npm run build -w @menuflow/menu && npm run build -w @menuflow/site && npm run build -w @menuflow/super-control",
+    "build": "npm run build -w @menuflow/control && npm run build -w @menuflow/menu && npm run build -w @menuflow/site && npm run build -w @menuflow/super-control && npm run build -w @menuflow/mini-apps",
     "typecheck": "npm run typecheck -ws --if-present",
     "test:pos-sync": "node --test --test-concurrency=1 tests/pos-sync.test.mjs",
     "test:pos-api": "node --test --test-concurrency=1 tests/pos-api.test.mjs",
@@ -24,7 +24,10 @@
     "deploy:control": "node scripts/deploy-control.mjs",
     "deploy:menu": "node scripts/deploy-menu.mjs",
     "deploy:site": "node scripts/deploy-site.mjs",
-    "deploy:all": "node scripts/deploy-all.mjs"
+    "deploy:all": "node scripts/deploy-all.mjs",
+    "dev:mini-apps": "npm run dev -w @menuflow/mini-apps",
+    "dev:mini-dashboard": "npm run dev:dashboard -w @menuflow/mini-apps",
+    "test:mini-apps": "node --test --test-concurrency=1 tests/mini-apps.test.mjs"
   },
   "engines": {
     "node": ">=20"

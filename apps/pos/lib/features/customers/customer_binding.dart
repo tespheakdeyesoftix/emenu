@@ -15,7 +15,11 @@ class CustomerBinding extends Bindings {
       Get.put(CustomerService(register));
     }
     if (!Get.isRegistered<CustomerController>()) {
-      Get.lazyPut(() => CustomerController(Get.find<CustomerService>()));
+      // The directory and the sale cart share this controller for the register session.
+      Get.put<CustomerController>(
+        CustomerController(Get.find<CustomerService>()),
+        permanent: true,
+      );
     }
   }
 }

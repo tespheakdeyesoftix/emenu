@@ -10,6 +10,7 @@ import '../../../core/catalog_prices.dart';
 import '../../../core/register_operating.dart' show registerLocalDate;
 import '../../../core/pos_api.dart';
 import '../../../core/pricing.dart';
+import '../../../core/sale_types.dart';
 import '../../../core/register_authority.dart';
 import '../../../core/register_database.dart';
 import '../sales_register.dart';
@@ -21,12 +22,14 @@ import '../../printing/printer_mapping_store.dart';
 import 'sale_screen_settings.dart';
 import '../../printing/receipt_data.dart';
 import '../../printing/receipt_printing.dart';
+import '../../printing/kitchen_order_store.dart';
 import '../../printing/receipt_template.dart';
 import '../../printing/receipt_template_picker.dart';
 import '../../printing/templates/pos_receipt.dart';
 
 part 'draft_methods.dart';
 part 'held_bill_methods.dart';
+part 'server_bill_checkout.dart';
 part 'reversal_methods.dart';
 part 'bill_information_methods.dart';
 part '../table/table_methods.dart';
@@ -79,6 +82,8 @@ class SaleService extends GetxService {
 
   Json _printerConfig(Json settings) => {
     ...settings,
+    '_api_origin': installation.value?.apiOrigin,
+    '_business_id': installation.value?.businessId,
     '_printer_scope': installation.value == null ? null : PrinterMappingStore.scope(
       installation.value!.apiOrigin, installation.value!.businessId, installation.value!.profileId),
     '_printer_directory': context['printers'],
@@ -110,7 +115,7 @@ class SaleService extends GetxService {
       if (automatic) {
         await printReceipts([data], settings, ReceiptPrintEvent.closeSale);
       } else {
-        await ReceiptPrinting.instance.printBatch([data], _printerConfig(settings), ReceiptPrintEvent.closeSale, automatic: false, onPrinted: _recordPrinted);
+        await ReceiptPrinting.instance.reprint(data, _printerConfig(settings), ReceiptPrintEvent.closeSale, onPrinted: _recordPrinted);
       }
     } catch (error) {
       register.showError(error);
@@ -124,6 +129,56 @@ class SaleService extends GetxService {
   final tableId = RxnString();
   final tableGroupId = RxnString();
   final guestCover = RxnInt();
+  final _saleType = RxnString();
+  final _deliveryCompany = RxnString();
+  ProfileSaleTypes get saleTypes => ProfileSaleTypes(register.snapshot.value == null ? const {} : context);
+  String? get saleType => _saleType.value ?? saleTypes.defaultType;
+  // A default type alone must not bypass the table plan at login.
+  bool get needsTableSelection => tableMode == 'required' &&
+      tableId.value == null && !allowsTablelessSale(_saleType.value);
+
+  Future<bool> startCounterOrder(String code, {String? company}) async {
+    if (operator.value == null || busy.value || commandPending.value ||
+        !allowsTablelessSale(code) || !saleTypes.types.any((r) => r['code'] == code) ||
+        (code == 'delivery' && !saleTypes.companies.any((r) => r['id'] == company))) return false;
+    final actor = operator.value;
+    final profile = installation.value?.profileId;
+    if (activeBillId != null && !hasUnsavedBillChanges) {
+      if (!await discardCart()) return false;
+    } else if (activeBillId == null && tableId.value != null && !hasTableMove) {
+      if (!await _parkTableDraft(tableId.value!)) return false;
+    } else if (hasCartDraft && !emptyCounterSelection) {
+      message.value = 'FINISH_CURRENT_ORDER';
+      selectTab(SaleService.sellTab);
+      return false;
+    }
+    if (!identical(operator.value, actor) || installation.value?.profileId != profile) return false;
+    if (!setSaleType(code, company)) return false;
+    message.value = null;
+    selectTab(SaleService.sellTab);
+    return true;
+  }
+
+  String? get deliveryCompany =>
+      saleType == 'delivery' ? _deliveryCompany.value ?? saleTypes.defaultCompany : null;
+  Json get _cartSaleFields {
+    // Older saved bills may already have a server-assigned type. An omitted
+    // selection lets the server keep it on the next submit or payment.
+    if (_activeBill.value != null && _saleType.value == null) return {};
+    return {
+      'sale_type': ?saleType,
+      if (saleType == 'delivery') 'delivery_company': deliveryCompany,
+    };
+  }
+  bool setSaleType(String code, String? company) {
+    if (!cartEditable) return false;
+    if (!saleTypes.types.any((r) => r['code'] == code) && code != _saleType.value) return false;
+    if (code == 'delivery' && !saleTypes.companies.any((r) => r['id'] == company)) return false;
+    _saleType.value = code;
+    _deliveryCompany.value = code == 'delivery' ? company : null;
+    _saveCart();
+    return true;
+  }
   final selectedPostingDate = RxnString();
   int billGeneration = 0;
   final customerId = RxnString();
@@ -361,9 +416,34 @@ class SaleService extends GetxService {
     }
   }
 
+  static const maxDockPins = 10;
+  final pinnedDockActions = <String>[].obs;
+  bool _savingDockPins = false;
+
+  Future<void> toggleDockPin(String action) async {
+    if (_savingDockPins) return;
+    final next = pinnedDockActions.toList();
+    if (!next.remove(action)) {
+      if (next.length >= maxDockPins) return;
+      next.add(action);
+    }
+    _savingDockPins = true;
+    try {
+      await database.savePinnedDockActions(next);
+      pinnedDockActions.assignAll(next);
+    } catch (error) {
+      register.showError(error);
+    } finally {
+      _savingDockPins = false;
+    }
+  }
+
   Future<void> loadScreenSettings() async {
-    screenSettings.value = SaleScreenSettings.fromJson(
-      await database.readUiPreferences(),
+    final preferences = await database.readUiPreferences();
+    screenSettings.value = SaleScreenSettings.fromJson(preferences);
+    final pins = preferences?['pinned_dock_actions'] as List? ?? const [];
+    pinnedDockActions.assignAll(
+      pins.whereType<String>().where((id) => id != 'receipt_printer').toSet().take(maxDockPins),
     );
   }
 
@@ -382,6 +462,7 @@ class SaleService extends GetxService {
         catalogWidth: settings.catalogWidth,
         productLanguage: settings.productLanguage.name,
         productPriceColor: settings.productPriceColor,
+        showSubmittedDeletions: settings.showSubmittedDeletions,
         productPriceSize: settings.productPriceSize,
         productNameSize: settings.productNameSize,
       );
@@ -482,7 +563,7 @@ class SaleService extends GetxService {
           ? 'WORKING_DAY_REQUIRED'
           : 'CASHIER_SHIFT_REQUIRED';
     }
-    if (tableMode == 'required' && tableId.value == null) {
+    if (needsTableSelection) {
       return 'TABLE_REQUIRED';
     }
     if (storeAuthorityPending) return 'STORE_AUTHORITY_PENDING';
@@ -496,7 +577,7 @@ class SaleService extends GetxService {
       canOpenSaleCommand &&
       !needsDiscountReview &&
       !register.needsOperatingSetup &&
-      (tableMode != 'required' || tableId.value != null) &&
+      !needsTableSelection &&
       !storeAuthorityPending &&
       (!paired.value || online.value);
 
@@ -522,6 +603,8 @@ class SaleService extends GetxService {
   }
 
   void clearCart({bool keepTable = false}) {
+    _saleType.value = null;
+    _deliveryCompany.value = null;
     cart.clear();
     voidedLines.clear();
     if (!keepTable) tableId.value = null;
@@ -603,9 +686,16 @@ class SaleService extends GetxService {
     return false;
   }
 
+  bool get emptyCounterSelection => allowsTablelessSale(_saleType.value) &&
+      activeBillId == null && tableId.value == null && cart.isEmpty && voidedLines.isEmpty &&
+      !hasTableMove && customerId.value == null && saleNote.value == null &&
+      guestCover.value == null && selectedPostingDate.value == null &&
+      _selectedTaxRule.value == null && _selectedPriceListRule.value == null;
+
   bool get hasCartDraft => cart.isNotEmpty || _hasBillDetails;
 
   bool get _hasBillDetails =>
+      _saleType.value != null ||
       _selectedTaxRule.value != null ||
       _activeBill.value != null ||
       tableId.value != null ||
@@ -995,6 +1085,7 @@ class SaleService extends GetxService {
   }
 
   Json _cartCommand() => {
+    ..._cartSaleFields,
     if (supportsCartLineEdits) 'cart_line_edits_version': 1,
     'bill_id': _activeBill.value?.id,
     'bill_revision': _activeBill.value?.revision,

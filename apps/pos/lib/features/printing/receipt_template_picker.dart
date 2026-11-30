@@ -41,6 +41,8 @@ Future<PosReceiptSettings?> chooseReceiptTemplate(
   BuildContext context,
   List<PosReceiptSettings> templates, {
   String? confirmation,
+  String? confirmationTitle,
+  String? confirmationAction,
   String? preferredName,
 }) {
   if (confirmation == null) {
@@ -51,7 +53,7 @@ Future<PosReceiptSettings?> chooseReceiptTemplate(
         title: Text('receipt_template_name'.tr),
         content: SizedBox(
           width: 360,
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
+          child: Column(mainAxisSize: MainAxisSize.min, spacing: 8, children: [
             for (final template in templates)
               Card(
                 child: ListTile(
@@ -73,19 +75,21 @@ Future<PosReceiptSettings?> chooseReceiptTemplate(
     context: context,
     builder: (ctx) => AlertDialog(
       scrollable: true,
-      title: Text('payment_pay_and_print'.tr),
+      title: Text(confirmationTitle ?? 'payment_pay_and_print'.tr),
       content: SizedBox(
         width: 360,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(confirmation),
-            const SizedBox(height: 16),
-            ReceiptTemplatePicker(
+            if (templates.length > 1) ...[
+              const SizedBox(height: 16),
+              ReceiptTemplatePicker(
               templates: templates,
               initialSelection: selected,
               onChanged: (value) => selected = value,
-            ),
+              ),
+            ],
           ],
         ),
       ),
@@ -96,7 +100,7 @@ Future<PosReceiptSettings?> chooseReceiptTemplate(
         ),
         FilledButton(
           onPressed: () => Navigator.pop(ctx, selected),
-          child: Text('confirm'.tr),
+          child: Text(confirmationAction ?? 'confirm'.tr),
         ),
       ],
     ),

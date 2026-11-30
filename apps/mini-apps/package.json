@@ -1,0 +1,23 @@
+{
+  "name": "@menuflow/mini-apps",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5177 --strictPort",
+    "dev:dashboard": "vite --host 127.0.0.1 --port 5178 --strictPort",
+    "build": "vue-tsc --noEmit && vite build && wrangler deploy --dry-run --outdir dist-worker",
+    "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.worker.json --noEmit"
+  },
+  "dependencies": {
+    "@vitejs/plugin-vue": "^5.2.4",
+    "vite": "^6.1.0",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "latest",
+    "typescript": "^5.8.3",
+    "vue-tsc": "^2.2.12",
+    "wrangler": "^4.0.0"
+  }
+}

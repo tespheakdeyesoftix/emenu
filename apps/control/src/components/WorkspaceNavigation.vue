@@ -26,6 +26,7 @@
         :route="controlPages.telegramNotifications.path"
         :label="t('nav.telegramNotifications')"
         icon="lucide-bell"
+        :active="activeRailItem === 'telegramNotifications'"
         variant="ghost"
         class="mt-2 !h-9 !w-full"
       />
@@ -37,6 +38,7 @@
           v-if="store.canAccessPage('overview')"
           :route="controlPages.overview.path"
           :label="t('nav.overview')"
+          :active="activeRailItem === 'overview'"
           variant="ghost"
           class="!h-12 !w-full flex-col gap-1"
           @click="closeOnPageSelect"
@@ -52,7 +54,7 @@
           :key="group.id"
           :label="t(`nav.groups.${group.id}`)"
           variant="ghost"
-          :active="activeGroupId === group.id || openGroupId === group.id"
+          :active="activeRailItem === group.id"
           class="!h-12 !w-full flex-col gap-1"
           :aria-expanded="openGroupId === group.id"
           :aria-controls="
@@ -303,6 +305,7 @@ import {
   SlidersHorizontal,
   Store,
   Tags,
+  Truck,
   Users,
   Utensils,
   type LucideIcon,
@@ -346,6 +349,8 @@ const pageNavigation = {
   sellingOverview: { group: "selling", icon: LayoutDashboard },
   posProfiles: { group: "selling", icon: SlidersHorizontal },
   documentSeries: { group: "selling", icon: Receipt },
+  revenueGroups: { group: "menu", icon: Tags },
+  deliveryCompanies: { group: "selling", icon: Truck },
   posSaleTypes: { group: "selling", icon: Tags },
   posPaymentTypes: { group: "selling", icon: CreditCard },
   printers: { group: "selling", icon: Printer },
@@ -395,6 +400,13 @@ try {
 const openGroup = computed(() =>
   visibleGroups.value.find((group) => group.id === openGroupId.value),
 );
+// Opening a group and visiting a page share one rail selection.
+const activeRailItem = computed(() => {
+  if (openGroup.value) return openGroup.value.id;
+  if (route.name === "overview" || route.name === "telegramNotifications")
+    return route.name;
+  return activeGroupId.value;
+});
 const submenu = ref<HTMLElement>();
 const mobileGroupId = ref<GroupId | null>(null);
 

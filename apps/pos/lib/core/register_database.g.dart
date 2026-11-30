@@ -102,6 +102,34 @@ class $RegisterUiPreferencesTable extends RegisterUiPreferences
     requiredDuringInsert: false,
     defaultValue: const Constant(16),
   );
+  static const VerificationMeta _pinnedDockActionsMeta = const VerificationMeta(
+    'pinnedDockActions',
+  );
+  @override
+  late final GeneratedColumn<String> pinnedDockActions =
+      GeneratedColumn<String>(
+        'pinned_dock_actions',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant('[]'),
+      );
+  static const VerificationMeta _showSubmittedDeletionsMeta =
+      const VerificationMeta('showSubmittedDeletions');
+  @override
+  late final GeneratedColumn<bool> showSubmittedDeletions =
+      GeneratedColumn<bool>(
+        'show_submitted_deletions',
+        aliasedName,
+        false,
+        type: DriftSqlType.bool,
+        requiredDuringInsert: false,
+        defaultConstraints: GeneratedColumn.constraintIsAlways(
+          'CHECK ("show_submitted_deletions" IN (0, 1))',
+        ),
+        defaultValue: const Constant(true),
+      );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -112,6 +140,8 @@ class $RegisterUiPreferencesTable extends RegisterUiPreferences
     productPriceColor,
     productNameSize,
     productPriceSize,
+    pinnedDockActions,
+    showSubmittedDeletions,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -191,6 +221,24 @@ class $RegisterUiPreferencesTable extends RegisterUiPreferences
         ),
       );
     }
+    if (data.containsKey('pinned_dock_actions')) {
+      context.handle(
+        _pinnedDockActionsMeta,
+        pinnedDockActions.isAcceptableOrUnknown(
+          data['pinned_dock_actions']!,
+          _pinnedDockActionsMeta,
+        ),
+      );
+    }
+    if (data.containsKey('show_submitted_deletions')) {
+      context.handle(
+        _showSubmittedDeletionsMeta,
+        showSubmittedDeletions.isAcceptableOrUnknown(
+          data['show_submitted_deletions']!,
+          _showSubmittedDeletionsMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -232,6 +280,14 @@ class $RegisterUiPreferencesTable extends RegisterUiPreferences
         DriftSqlType.int,
         data['${effectivePrefix}product_price_size'],
       )!,
+      pinnedDockActions: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}pinned_dock_actions'],
+      )!,
+      showSubmittedDeletions: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}show_submitted_deletions'],
+      )!,
     );
   }
 
@@ -251,6 +307,8 @@ class RegisterUiPreference extends DataClass
   final String? productPriceColor;
   final int productNameSize;
   final int productPriceSize;
+  final String pinnedDockActions;
+  final bool showSubmittedDeletions;
   const RegisterUiPreference({
     required this.id,
     required this.sellScreenLayout,
@@ -260,6 +318,8 @@ class RegisterUiPreference extends DataClass
     this.productPriceColor,
     required this.productNameSize,
     required this.productPriceSize,
+    required this.pinnedDockActions,
+    required this.showSubmittedDeletions,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -274,6 +334,8 @@ class RegisterUiPreference extends DataClass
     }
     map['product_name_size'] = Variable<int>(productNameSize);
     map['product_price_size'] = Variable<int>(productPriceSize);
+    map['pinned_dock_actions'] = Variable<String>(pinnedDockActions);
+    map['show_submitted_deletions'] = Variable<bool>(showSubmittedDeletions);
     return map;
   }
 
@@ -289,6 +351,8 @@ class RegisterUiPreference extends DataClass
           : Value(productPriceColor),
       productNameSize: Value(productNameSize),
       productPriceSize: Value(productPriceSize),
+      pinnedDockActions: Value(pinnedDockActions),
+      showSubmittedDeletions: Value(showSubmittedDeletions),
     );
   }
 
@@ -310,6 +374,10 @@ class RegisterUiPreference extends DataClass
       ),
       productNameSize: serializer.fromJson<int>(json['productNameSize']),
       productPriceSize: serializer.fromJson<int>(json['productPriceSize']),
+      pinnedDockActions: serializer.fromJson<String>(json['pinnedDockActions']),
+      showSubmittedDeletions: serializer.fromJson<bool>(
+        json['showSubmittedDeletions'],
+      ),
     );
   }
   @override
@@ -324,6 +392,8 @@ class RegisterUiPreference extends DataClass
       'productPriceColor': serializer.toJson<String?>(productPriceColor),
       'productNameSize': serializer.toJson<int>(productNameSize),
       'productPriceSize': serializer.toJson<int>(productPriceSize),
+      'pinnedDockActions': serializer.toJson<String>(pinnedDockActions),
+      'showSubmittedDeletions': serializer.toJson<bool>(showSubmittedDeletions),
     };
   }
 
@@ -336,6 +406,8 @@ class RegisterUiPreference extends DataClass
     Value<String?> productPriceColor = const Value.absent(),
     int? productNameSize,
     int? productPriceSize,
+    String? pinnedDockActions,
+    bool? showSubmittedDeletions,
   }) => RegisterUiPreference(
     id: id ?? this.id,
     sellScreenLayout: sellScreenLayout ?? this.sellScreenLayout,
@@ -347,6 +419,9 @@ class RegisterUiPreference extends DataClass
         : this.productPriceColor,
     productNameSize: productNameSize ?? this.productNameSize,
     productPriceSize: productPriceSize ?? this.productPriceSize,
+    pinnedDockActions: pinnedDockActions ?? this.pinnedDockActions,
+    showSubmittedDeletions:
+        showSubmittedDeletions ?? this.showSubmittedDeletions,
   );
   RegisterUiPreference copyWithCompanion(RegisterUiPreferencesCompanion data) {
     return RegisterUiPreference(
@@ -372,6 +447,12 @@ class RegisterUiPreference extends DataClass
       productPriceSize: data.productPriceSize.present
           ? data.productPriceSize.value
           : this.productPriceSize,
+      pinnedDockActions: data.pinnedDockActions.present
+          ? data.pinnedDockActions.value
+          : this.pinnedDockActions,
+      showSubmittedDeletions: data.showSubmittedDeletions.present
+          ? data.showSubmittedDeletions.value
+          : this.showSubmittedDeletions,
     );
   }
 
@@ -385,7 +466,9 @@ class RegisterUiPreference extends DataClass
           ..write('productLanguage: $productLanguage, ')
           ..write('productPriceColor: $productPriceColor, ')
           ..write('productNameSize: $productNameSize, ')
-          ..write('productPriceSize: $productPriceSize')
+          ..write('productPriceSize: $productPriceSize, ')
+          ..write('pinnedDockActions: $pinnedDockActions, ')
+          ..write('showSubmittedDeletions: $showSubmittedDeletions')
           ..write(')'))
         .toString();
   }
@@ -400,6 +483,8 @@ class RegisterUiPreference extends DataClass
     productPriceColor,
     productNameSize,
     productPriceSize,
+    pinnedDockActions,
+    showSubmittedDeletions,
   );
   @override
   bool operator ==(Object other) =>
@@ -412,7 +497,9 @@ class RegisterUiPreference extends DataClass
           other.productLanguage == this.productLanguage &&
           other.productPriceColor == this.productPriceColor &&
           other.productNameSize == this.productNameSize &&
-          other.productPriceSize == this.productPriceSize);
+          other.productPriceSize == this.productPriceSize &&
+          other.pinnedDockActions == this.pinnedDockActions &&
+          other.showSubmittedDeletions == this.showSubmittedDeletions);
 }
 
 class RegisterUiPreferencesCompanion
@@ -425,6 +512,8 @@ class RegisterUiPreferencesCompanion
   final Value<String?> productPriceColor;
   final Value<int> productNameSize;
   final Value<int> productPriceSize;
+  final Value<String> pinnedDockActions;
+  final Value<bool> showSubmittedDeletions;
   const RegisterUiPreferencesCompanion({
     this.id = const Value.absent(),
     this.sellScreenLayout = const Value.absent(),
@@ -434,6 +523,8 @@ class RegisterUiPreferencesCompanion
     this.productPriceColor = const Value.absent(),
     this.productNameSize = const Value.absent(),
     this.productPriceSize = const Value.absent(),
+    this.pinnedDockActions = const Value.absent(),
+    this.showSubmittedDeletions = const Value.absent(),
   });
   RegisterUiPreferencesCompanion.insert({
     this.id = const Value.absent(),
@@ -444,6 +535,8 @@ class RegisterUiPreferencesCompanion
     this.productPriceColor = const Value.absent(),
     this.productNameSize = const Value.absent(),
     this.productPriceSize = const Value.absent(),
+    this.pinnedDockActions = const Value.absent(),
+    this.showSubmittedDeletions = const Value.absent(),
   });
   static Insertable<RegisterUiPreference> custom({
     Expression<int>? id,
@@ -454,6 +547,8 @@ class RegisterUiPreferencesCompanion
     Expression<String>? productPriceColor,
     Expression<int>? productNameSize,
     Expression<int>? productPriceSize,
+    Expression<String>? pinnedDockActions,
+    Expression<bool>? showSubmittedDeletions,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -465,6 +560,9 @@ class RegisterUiPreferencesCompanion
       if (productPriceColor != null) 'product_price_color': productPriceColor,
       if (productNameSize != null) 'product_name_size': productNameSize,
       if (productPriceSize != null) 'product_price_size': productPriceSize,
+      if (pinnedDockActions != null) 'pinned_dock_actions': pinnedDockActions,
+      if (showSubmittedDeletions != null)
+        'show_submitted_deletions': showSubmittedDeletions,
     });
   }
 
@@ -477,6 +575,8 @@ class RegisterUiPreferencesCompanion
     Value<String?>? productPriceColor,
     Value<int>? productNameSize,
     Value<int>? productPriceSize,
+    Value<String>? pinnedDockActions,
+    Value<bool>? showSubmittedDeletions,
   }) {
     return RegisterUiPreferencesCompanion(
       id: id ?? this.id,
@@ -488,6 +588,9 @@ class RegisterUiPreferencesCompanion
       productPriceColor: productPriceColor ?? this.productPriceColor,
       productNameSize: productNameSize ?? this.productNameSize,
       productPriceSize: productPriceSize ?? this.productPriceSize,
+      pinnedDockActions: pinnedDockActions ?? this.pinnedDockActions,
+      showSubmittedDeletions:
+          showSubmittedDeletions ?? this.showSubmittedDeletions,
     );
   }
 
@@ -520,6 +623,14 @@ class RegisterUiPreferencesCompanion
     if (productPriceSize.present) {
       map['product_price_size'] = Variable<int>(productPriceSize.value);
     }
+    if (pinnedDockActions.present) {
+      map['pinned_dock_actions'] = Variable<String>(pinnedDockActions.value);
+    }
+    if (showSubmittedDeletions.present) {
+      map['show_submitted_deletions'] = Variable<bool>(
+        showSubmittedDeletions.value,
+      );
+    }
     return map;
   }
 
@@ -533,7 +644,9 @@ class RegisterUiPreferencesCompanion
           ..write('productLanguage: $productLanguage, ')
           ..write('productPriceColor: $productPriceColor, ')
           ..write('productNameSize: $productNameSize, ')
-          ..write('productPriceSize: $productPriceSize')
+          ..write('productPriceSize: $productPriceSize, ')
+          ..write('pinnedDockActions: $pinnedDockActions, ')
+          ..write('showSubmittedDeletions: $showSubmittedDeletions')
           ..write(')'))
         .toString();
   }
@@ -4849,6 +4962,714 @@ class RegisterCommandsCompanion extends UpdateCompanion<RegisterCommand> {
   }
 }
 
+class $KitchenTemplatesTable extends KitchenTemplates
+    with TableInfo<$KitchenTemplatesTable, KitchenTemplate> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $KitchenTemplatesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _scopeMeta = const VerificationMeta('scope');
+  @override
+  late final GeneratedColumn<String> scope = GeneratedColumn<String>(
+    'scope',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _settingsMeta = const VerificationMeta(
+    'settings',
+  );
+  @override
+  late final GeneratedColumn<String> settings = GeneratedColumn<String>(
+    'settings',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [scope, settings];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'kitchen_templates';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<KitchenTemplate> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('scope')) {
+      context.handle(
+        _scopeMeta,
+        scope.isAcceptableOrUnknown(data['scope']!, _scopeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_scopeMeta);
+    }
+    if (data.containsKey('settings')) {
+      context.handle(
+        _settingsMeta,
+        settings.isAcceptableOrUnknown(data['settings']!, _settingsMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_settingsMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {scope};
+  @override
+  KitchenTemplate map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return KitchenTemplate(
+      scope: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}scope'],
+      )!,
+      settings: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}settings'],
+      )!,
+    );
+  }
+
+  @override
+  $KitchenTemplatesTable createAlias(String alias) {
+    return $KitchenTemplatesTable(attachedDatabase, alias);
+  }
+}
+
+class KitchenTemplate extends DataClass implements Insertable<KitchenTemplate> {
+  final String scope;
+  final String settings;
+  const KitchenTemplate({required this.scope, required this.settings});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['scope'] = Variable<String>(scope);
+    map['settings'] = Variable<String>(settings);
+    return map;
+  }
+
+  KitchenTemplatesCompanion toCompanion(bool nullToAbsent) {
+    return KitchenTemplatesCompanion(
+      scope: Value(scope),
+      settings: Value(settings),
+    );
+  }
+
+  factory KitchenTemplate.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return KitchenTemplate(
+      scope: serializer.fromJson<String>(json['scope']),
+      settings: serializer.fromJson<String>(json['settings']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'scope': serializer.toJson<String>(scope),
+      'settings': serializer.toJson<String>(settings),
+    };
+  }
+
+  KitchenTemplate copyWith({String? scope, String? settings}) =>
+      KitchenTemplate(
+        scope: scope ?? this.scope,
+        settings: settings ?? this.settings,
+      );
+  KitchenTemplate copyWithCompanion(KitchenTemplatesCompanion data) {
+    return KitchenTemplate(
+      scope: data.scope.present ? data.scope.value : this.scope,
+      settings: data.settings.present ? data.settings.value : this.settings,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('KitchenTemplate(')
+          ..write('scope: $scope, ')
+          ..write('settings: $settings')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(scope, settings);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is KitchenTemplate &&
+          other.scope == this.scope &&
+          other.settings == this.settings);
+}
+
+class KitchenTemplatesCompanion extends UpdateCompanion<KitchenTemplate> {
+  final Value<String> scope;
+  final Value<String> settings;
+  final Value<int> rowid;
+  const KitchenTemplatesCompanion({
+    this.scope = const Value.absent(),
+    this.settings = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  KitchenTemplatesCompanion.insert({
+    required String scope,
+    required String settings,
+    this.rowid = const Value.absent(),
+  }) : scope = Value(scope),
+       settings = Value(settings);
+  static Insertable<KitchenTemplate> custom({
+    Expression<String>? scope,
+    Expression<String>? settings,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (scope != null) 'scope': scope,
+      if (settings != null) 'settings': settings,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  KitchenTemplatesCompanion copyWith({
+    Value<String>? scope,
+    Value<String>? settings,
+    Value<int>? rowid,
+  }) {
+    return KitchenTemplatesCompanion(
+      scope: scope ?? this.scope,
+      settings: settings ?? this.settings,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (scope.present) {
+      map['scope'] = Variable<String>(scope.value);
+    }
+    if (settings.present) {
+      map['settings'] = Variable<String>(settings.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('KitchenTemplatesCompanion(')
+          ..write('scope: $scope, ')
+          ..write('settings: $settings, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $KitchenPrintJobsTable extends KitchenPrintJobs
+    with TableInfo<$KitchenPrintJobsTable, KitchenPrintJob> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $KitchenPrintJobsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _scopeMeta = const VerificationMeta('scope');
+  @override
+  late final GeneratedColumn<String> scope = GeneratedColumn<String>(
+    'scope',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _printerIdMeta = const VerificationMeta(
+    'printerId',
+  );
+  @override
+  late final GeneratedColumn<String> printerId = GeneratedColumn<String>(
+    'printer_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _payloadMeta = const VerificationMeta(
+    'payload',
+  );
+  @override
+  late final GeneratedColumn<String> payload = GeneratedColumn<String>(
+    'payload',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _deviceMeta = const VerificationMeta('device');
+  @override
+  late final GeneratedColumn<String> device = GeneratedColumn<String>(
+    'device',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _printedMeta = const VerificationMeta(
+    'printed',
+  );
+  @override
+  late final GeneratedColumn<int> printed = GeneratedColumn<int>(
+    'printed',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('pending'),
+  );
+  static const VerificationMeta _errorMeta = const VerificationMeta('error');
+  @override
+  late final GeneratedColumn<String> error = GeneratedColumn<String>(
+    'error',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    scope,
+    printerId,
+    payload,
+    device,
+    printed,
+    status,
+    error,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'kitchen_print_jobs';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<KitchenPrintJob> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('scope')) {
+      context.handle(
+        _scopeMeta,
+        scope.isAcceptableOrUnknown(data['scope']!, _scopeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_scopeMeta);
+    }
+    if (data.containsKey('printer_id')) {
+      context.handle(
+        _printerIdMeta,
+        printerId.isAcceptableOrUnknown(data['printer_id']!, _printerIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_printerIdMeta);
+    }
+    if (data.containsKey('payload')) {
+      context.handle(
+        _payloadMeta,
+        payload.isAcceptableOrUnknown(data['payload']!, _payloadMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_payloadMeta);
+    }
+    if (data.containsKey('device')) {
+      context.handle(
+        _deviceMeta,
+        device.isAcceptableOrUnknown(data['device']!, _deviceMeta),
+      );
+    }
+    if (data.containsKey('printed')) {
+      context.handle(
+        _printedMeta,
+        printed.isAcceptableOrUnknown(data['printed']!, _printedMeta),
+      );
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
+    if (data.containsKey('error')) {
+      context.handle(
+        _errorMeta,
+        error.isAcceptableOrUnknown(data['error']!, _errorMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  KitchenPrintJob map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return KitchenPrintJob(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      scope: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}scope'],
+      )!,
+      printerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}printer_id'],
+      )!,
+      payload: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}payload'],
+      )!,
+      device: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}device'],
+      ),
+      printed: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}printed'],
+      )!,
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      error: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}error'],
+      ),
+    );
+  }
+
+  @override
+  $KitchenPrintJobsTable createAlias(String alias) {
+    return $KitchenPrintJobsTable(attachedDatabase, alias);
+  }
+}
+
+class KitchenPrintJob extends DataClass implements Insertable<KitchenPrintJob> {
+  final int id;
+  final String scope;
+  final String printerId;
+  final String payload;
+  final String? device;
+  final int printed;
+  final String status;
+  final String? error;
+  const KitchenPrintJob({
+    required this.id,
+    required this.scope,
+    required this.printerId,
+    required this.payload,
+    this.device,
+    required this.printed,
+    required this.status,
+    this.error,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['scope'] = Variable<String>(scope);
+    map['printer_id'] = Variable<String>(printerId);
+    map['payload'] = Variable<String>(payload);
+    if (!nullToAbsent || device != null) {
+      map['device'] = Variable<String>(device);
+    }
+    map['printed'] = Variable<int>(printed);
+    map['status'] = Variable<String>(status);
+    if (!nullToAbsent || error != null) {
+      map['error'] = Variable<String>(error);
+    }
+    return map;
+  }
+
+  KitchenPrintJobsCompanion toCompanion(bool nullToAbsent) {
+    return KitchenPrintJobsCompanion(
+      id: Value(id),
+      scope: Value(scope),
+      printerId: Value(printerId),
+      payload: Value(payload),
+      device: device == null && nullToAbsent
+          ? const Value.absent()
+          : Value(device),
+      printed: Value(printed),
+      status: Value(status),
+      error: error == null && nullToAbsent
+          ? const Value.absent()
+          : Value(error),
+    );
+  }
+
+  factory KitchenPrintJob.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return KitchenPrintJob(
+      id: serializer.fromJson<int>(json['id']),
+      scope: serializer.fromJson<String>(json['scope']),
+      printerId: serializer.fromJson<String>(json['printerId']),
+      payload: serializer.fromJson<String>(json['payload']),
+      device: serializer.fromJson<String?>(json['device']),
+      printed: serializer.fromJson<int>(json['printed']),
+      status: serializer.fromJson<String>(json['status']),
+      error: serializer.fromJson<String?>(json['error']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'scope': serializer.toJson<String>(scope),
+      'printerId': serializer.toJson<String>(printerId),
+      'payload': serializer.toJson<String>(payload),
+      'device': serializer.toJson<String?>(device),
+      'printed': serializer.toJson<int>(printed),
+      'status': serializer.toJson<String>(status),
+      'error': serializer.toJson<String?>(error),
+    };
+  }
+
+  KitchenPrintJob copyWith({
+    int? id,
+    String? scope,
+    String? printerId,
+    String? payload,
+    Value<String?> device = const Value.absent(),
+    int? printed,
+    String? status,
+    Value<String?> error = const Value.absent(),
+  }) => KitchenPrintJob(
+    id: id ?? this.id,
+    scope: scope ?? this.scope,
+    printerId: printerId ?? this.printerId,
+    payload: payload ?? this.payload,
+    device: device.present ? device.value : this.device,
+    printed: printed ?? this.printed,
+    status: status ?? this.status,
+    error: error.present ? error.value : this.error,
+  );
+  KitchenPrintJob copyWithCompanion(KitchenPrintJobsCompanion data) {
+    return KitchenPrintJob(
+      id: data.id.present ? data.id.value : this.id,
+      scope: data.scope.present ? data.scope.value : this.scope,
+      printerId: data.printerId.present ? data.printerId.value : this.printerId,
+      payload: data.payload.present ? data.payload.value : this.payload,
+      device: data.device.present ? data.device.value : this.device,
+      printed: data.printed.present ? data.printed.value : this.printed,
+      status: data.status.present ? data.status.value : this.status,
+      error: data.error.present ? data.error.value : this.error,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('KitchenPrintJob(')
+          ..write('id: $id, ')
+          ..write('scope: $scope, ')
+          ..write('printerId: $printerId, ')
+          ..write('payload: $payload, ')
+          ..write('device: $device, ')
+          ..write('printed: $printed, ')
+          ..write('status: $status, ')
+          ..write('error: $error')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    scope,
+    printerId,
+    payload,
+    device,
+    printed,
+    status,
+    error,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is KitchenPrintJob &&
+          other.id == this.id &&
+          other.scope == this.scope &&
+          other.printerId == this.printerId &&
+          other.payload == this.payload &&
+          other.device == this.device &&
+          other.printed == this.printed &&
+          other.status == this.status &&
+          other.error == this.error);
+}
+
+class KitchenPrintJobsCompanion extends UpdateCompanion<KitchenPrintJob> {
+  final Value<int> id;
+  final Value<String> scope;
+  final Value<String> printerId;
+  final Value<String> payload;
+  final Value<String?> device;
+  final Value<int> printed;
+  final Value<String> status;
+  final Value<String?> error;
+  const KitchenPrintJobsCompanion({
+    this.id = const Value.absent(),
+    this.scope = const Value.absent(),
+    this.printerId = const Value.absent(),
+    this.payload = const Value.absent(),
+    this.device = const Value.absent(),
+    this.printed = const Value.absent(),
+    this.status = const Value.absent(),
+    this.error = const Value.absent(),
+  });
+  KitchenPrintJobsCompanion.insert({
+    this.id = const Value.absent(),
+    required String scope,
+    required String printerId,
+    required String payload,
+    this.device = const Value.absent(),
+    this.printed = const Value.absent(),
+    this.status = const Value.absent(),
+    this.error = const Value.absent(),
+  }) : scope = Value(scope),
+       printerId = Value(printerId),
+       payload = Value(payload);
+  static Insertable<KitchenPrintJob> custom({
+    Expression<int>? id,
+    Expression<String>? scope,
+    Expression<String>? printerId,
+    Expression<String>? payload,
+    Expression<String>? device,
+    Expression<int>? printed,
+    Expression<String>? status,
+    Expression<String>? error,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (scope != null) 'scope': scope,
+      if (printerId != null) 'printer_id': printerId,
+      if (payload != null) 'payload': payload,
+      if (device != null) 'device': device,
+      if (printed != null) 'printed': printed,
+      if (status != null) 'status': status,
+      if (error != null) 'error': error,
+    });
+  }
+
+  KitchenPrintJobsCompanion copyWith({
+    Value<int>? id,
+    Value<String>? scope,
+    Value<String>? printerId,
+    Value<String>? payload,
+    Value<String?>? device,
+    Value<int>? printed,
+    Value<String>? status,
+    Value<String?>? error,
+  }) {
+    return KitchenPrintJobsCompanion(
+      id: id ?? this.id,
+      scope: scope ?? this.scope,
+      printerId: printerId ?? this.printerId,
+      payload: payload ?? this.payload,
+      device: device ?? this.device,
+      printed: printed ?? this.printed,
+      status: status ?? this.status,
+      error: error ?? this.error,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (scope.present) {
+      map['scope'] = Variable<String>(scope.value);
+    }
+    if (printerId.present) {
+      map['printer_id'] = Variable<String>(printerId.value);
+    }
+    if (payload.present) {
+      map['payload'] = Variable<String>(payload.value);
+    }
+    if (device.present) {
+      map['device'] = Variable<String>(device.value);
+    }
+    if (printed.present) {
+      map['printed'] = Variable<int>(printed.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (error.present) {
+      map['error'] = Variable<String>(error.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('KitchenPrintJobsCompanion(')
+          ..write('id: $id, ')
+          ..write('scope: $scope, ')
+          ..write('printerId: $printerId, ')
+          ..write('payload: $payload, ')
+          ..write('device: $device, ')
+          ..write('printed: $printed, ')
+          ..write('status: $status, ')
+          ..write('error: $error')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $StoreNetworkSettingsTable extends StoreNetworkSettings
     with TableInfo<$StoreNetworkSettingsTable, StoreNetworkSetting> {
   @override
@@ -8611,6 +9432,12 @@ abstract class _$RegisterDatabase extends GeneratedDatabase {
   late final $RegisterCommandsTable registerCommands = $RegisterCommandsTable(
     this,
   );
+  late final $KitchenTemplatesTable kitchenTemplates = $KitchenTemplatesTable(
+    this,
+  );
+  late final $KitchenPrintJobsTable kitchenPrintJobs = $KitchenPrintJobsTable(
+    this,
+  );
   late final $StoreNetworkSettingsTable storeNetworkSettings =
       $StoreNetworkSettingsTable(this);
   late final $StoreDevicesTable storeDevices = $StoreDevicesTable(this);
@@ -8649,6 +9476,8 @@ abstract class _$RegisterDatabase extends GeneratedDatabase {
     registerCartDrafts,
     parkedTableDrafts,
     registerCommands,
+    kitchenTemplates,
+    kitchenPrintJobs,
     storeNetworkSettings,
     storeDevices,
     storeStaffGrants,
@@ -8672,6 +9501,8 @@ typedef $$RegisterUiPreferencesTableCreateCompanionBuilder =
       Value<String?> productPriceColor,
       Value<int> productNameSize,
       Value<int> productPriceSize,
+      Value<String> pinnedDockActions,
+      Value<bool> showSubmittedDeletions,
     });
 typedef $$RegisterUiPreferencesTableUpdateCompanionBuilder =
     RegisterUiPreferencesCompanion Function({
@@ -8683,6 +9514,8 @@ typedef $$RegisterUiPreferencesTableUpdateCompanionBuilder =
       Value<String?> productPriceColor,
       Value<int> productNameSize,
       Value<int> productPriceSize,
+      Value<String> pinnedDockActions,
+      Value<bool> showSubmittedDeletions,
     });
 
 class $$RegisterUiPreferencesTableFilterComposer
@@ -8731,6 +9564,16 @@ class $$RegisterUiPreferencesTableFilterComposer
 
   ColumnFilters<int> get productPriceSize => $composableBuilder(
     column: $table.productPriceSize,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get pinnedDockActions => $composableBuilder(
+    column: $table.pinnedDockActions,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get showSubmittedDeletions => $composableBuilder(
+    column: $table.showSubmittedDeletions,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -8783,6 +9626,16 @@ class $$RegisterUiPreferencesTableOrderingComposer
     column: $table.productPriceSize,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get pinnedDockActions => $composableBuilder(
+    column: $table.pinnedDockActions,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get showSubmittedDeletions => $composableBuilder(
+    column: $table.showSubmittedDeletions,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$RegisterUiPreferencesTableAnnotationComposer
@@ -8829,6 +9682,16 @@ class $$RegisterUiPreferencesTableAnnotationComposer
 
   GeneratedColumn<int> get productPriceSize => $composableBuilder(
     column: $table.productPriceSize,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get pinnedDockActions => $composableBuilder(
+    column: $table.pinnedDockActions,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get showSubmittedDeletions => $composableBuilder(
+    column: $table.showSubmittedDeletions,
     builder: (column) => column,
   );
 }
@@ -8887,6 +9750,8 @@ class $$RegisterUiPreferencesTableTableManager
                 Value<String?> productPriceColor = const Value.absent(),
                 Value<int> productNameSize = const Value.absent(),
                 Value<int> productPriceSize = const Value.absent(),
+                Value<String> pinnedDockActions = const Value.absent(),
+                Value<bool> showSubmittedDeletions = const Value.absent(),
               }) => RegisterUiPreferencesCompanion(
                 id: id,
                 sellScreenLayout: sellScreenLayout,
@@ -8896,6 +9761,8 @@ class $$RegisterUiPreferencesTableTableManager
                 productPriceColor: productPriceColor,
                 productNameSize: productNameSize,
                 productPriceSize: productPriceSize,
+                pinnedDockActions: pinnedDockActions,
+                showSubmittedDeletions: showSubmittedDeletions,
               ),
           createCompanionCallback:
               ({
@@ -8907,6 +9774,8 @@ class $$RegisterUiPreferencesTableTableManager
                 Value<String?> productPriceColor = const Value.absent(),
                 Value<int> productNameSize = const Value.absent(),
                 Value<int> productPriceSize = const Value.absent(),
+                Value<String> pinnedDockActions = const Value.absent(),
+                Value<bool> showSubmittedDeletions = const Value.absent(),
               }) => RegisterUiPreferencesCompanion.insert(
                 id: id,
                 sellScreenLayout: sellScreenLayout,
@@ -8916,6 +9785,8 @@ class $$RegisterUiPreferencesTableTableManager
                 productPriceColor: productPriceColor,
                 productNameSize: productNameSize,
                 productPriceSize: productPriceSize,
+                pinnedDockActions: pinnedDockActions,
+                showSubmittedDeletions: showSubmittedDeletions,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -12103,6 +12974,438 @@ typedef $$RegisterCommandsTableProcessedTableManager =
       RegisterCommand,
       PrefetchHooks Function()
     >;
+typedef $$KitchenTemplatesTableCreateCompanionBuilder =
+    KitchenTemplatesCompanion Function({
+      required String scope,
+      required String settings,
+      Value<int> rowid,
+    });
+typedef $$KitchenTemplatesTableUpdateCompanionBuilder =
+    KitchenTemplatesCompanion Function({
+      Value<String> scope,
+      Value<String> settings,
+      Value<int> rowid,
+    });
+
+class $$KitchenTemplatesTableFilterComposer
+    extends Composer<_$RegisterDatabase, $KitchenTemplatesTable> {
+  $$KitchenTemplatesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get scope => $composableBuilder(
+    column: $table.scope,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get settings => $composableBuilder(
+    column: $table.settings,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$KitchenTemplatesTableOrderingComposer
+    extends Composer<_$RegisterDatabase, $KitchenTemplatesTable> {
+  $$KitchenTemplatesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get scope => $composableBuilder(
+    column: $table.scope,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get settings => $composableBuilder(
+    column: $table.settings,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$KitchenTemplatesTableAnnotationComposer
+    extends Composer<_$RegisterDatabase, $KitchenTemplatesTable> {
+  $$KitchenTemplatesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get scope =>
+      $composableBuilder(column: $table.scope, builder: (column) => column);
+
+  GeneratedColumn<String> get settings =>
+      $composableBuilder(column: $table.settings, builder: (column) => column);
+}
+
+class $$KitchenTemplatesTableTableManager
+    extends
+        RootTableManager<
+          _$RegisterDatabase,
+          $KitchenTemplatesTable,
+          KitchenTemplate,
+          $$KitchenTemplatesTableFilterComposer,
+          $$KitchenTemplatesTableOrderingComposer,
+          $$KitchenTemplatesTableAnnotationComposer,
+          $$KitchenTemplatesTableCreateCompanionBuilder,
+          $$KitchenTemplatesTableUpdateCompanionBuilder,
+          (
+            KitchenTemplate,
+            BaseReferences<
+              _$RegisterDatabase,
+              $KitchenTemplatesTable,
+              KitchenTemplate
+            >,
+          ),
+          KitchenTemplate,
+          PrefetchHooks Function()
+        > {
+  $$KitchenTemplatesTableTableManager(
+    _$RegisterDatabase db,
+    $KitchenTemplatesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$KitchenTemplatesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$KitchenTemplatesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$KitchenTemplatesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> scope = const Value.absent(),
+                Value<String> settings = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => KitchenTemplatesCompanion(
+                scope: scope,
+                settings: settings,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String scope,
+                required String settings,
+                Value<int> rowid = const Value.absent(),
+              }) => KitchenTemplatesCompanion.insert(
+                scope: scope,
+                settings: settings,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$KitchenTemplatesTable, KitchenTemplate>(table),
+                  BaseReferences<
+                    _$RegisterDatabase,
+                    $KitchenTemplatesTable,
+                    KitchenTemplate
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$KitchenTemplatesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$RegisterDatabase,
+      $KitchenTemplatesTable,
+      KitchenTemplate,
+      $$KitchenTemplatesTableFilterComposer,
+      $$KitchenTemplatesTableOrderingComposer,
+      $$KitchenTemplatesTableAnnotationComposer,
+      $$KitchenTemplatesTableCreateCompanionBuilder,
+      $$KitchenTemplatesTableUpdateCompanionBuilder,
+      (
+        KitchenTemplate,
+        BaseReferences<
+          _$RegisterDatabase,
+          $KitchenTemplatesTable,
+          KitchenTemplate
+        >,
+      ),
+      KitchenTemplate,
+      PrefetchHooks Function()
+    >;
+typedef $$KitchenPrintJobsTableCreateCompanionBuilder =
+    KitchenPrintJobsCompanion Function({
+      Value<int> id,
+      required String scope,
+      required String printerId,
+      required String payload,
+      Value<String?> device,
+      Value<int> printed,
+      Value<String> status,
+      Value<String?> error,
+    });
+typedef $$KitchenPrintJobsTableUpdateCompanionBuilder =
+    KitchenPrintJobsCompanion Function({
+      Value<int> id,
+      Value<String> scope,
+      Value<String> printerId,
+      Value<String> payload,
+      Value<String?> device,
+      Value<int> printed,
+      Value<String> status,
+      Value<String?> error,
+    });
+
+class $$KitchenPrintJobsTableFilterComposer
+    extends Composer<_$RegisterDatabase, $KitchenPrintJobsTable> {
+  $$KitchenPrintJobsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get scope => $composableBuilder(
+    column: $table.scope,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get printerId => $composableBuilder(
+    column: $table.printerId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get payload => $composableBuilder(
+    column: $table.payload,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get device => $composableBuilder(
+    column: $table.device,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get printed => $composableBuilder(
+    column: $table.printed,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get error => $composableBuilder(
+    column: $table.error,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$KitchenPrintJobsTableOrderingComposer
+    extends Composer<_$RegisterDatabase, $KitchenPrintJobsTable> {
+  $$KitchenPrintJobsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get scope => $composableBuilder(
+    column: $table.scope,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get printerId => $composableBuilder(
+    column: $table.printerId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get payload => $composableBuilder(
+    column: $table.payload,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get device => $composableBuilder(
+    column: $table.device,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get printed => $composableBuilder(
+    column: $table.printed,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get error => $composableBuilder(
+    column: $table.error,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$KitchenPrintJobsTableAnnotationComposer
+    extends Composer<_$RegisterDatabase, $KitchenPrintJobsTable> {
+  $$KitchenPrintJobsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get scope =>
+      $composableBuilder(column: $table.scope, builder: (column) => column);
+
+  GeneratedColumn<String> get printerId =>
+      $composableBuilder(column: $table.printerId, builder: (column) => column);
+
+  GeneratedColumn<String> get payload =>
+      $composableBuilder(column: $table.payload, builder: (column) => column);
+
+  GeneratedColumn<String> get device =>
+      $composableBuilder(column: $table.device, builder: (column) => column);
+
+  GeneratedColumn<int> get printed =>
+      $composableBuilder(column: $table.printed, builder: (column) => column);
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<String> get error =>
+      $composableBuilder(column: $table.error, builder: (column) => column);
+}
+
+class $$KitchenPrintJobsTableTableManager
+    extends
+        RootTableManager<
+          _$RegisterDatabase,
+          $KitchenPrintJobsTable,
+          KitchenPrintJob,
+          $$KitchenPrintJobsTableFilterComposer,
+          $$KitchenPrintJobsTableOrderingComposer,
+          $$KitchenPrintJobsTableAnnotationComposer,
+          $$KitchenPrintJobsTableCreateCompanionBuilder,
+          $$KitchenPrintJobsTableUpdateCompanionBuilder,
+          (
+            KitchenPrintJob,
+            BaseReferences<
+              _$RegisterDatabase,
+              $KitchenPrintJobsTable,
+              KitchenPrintJob
+            >,
+          ),
+          KitchenPrintJob,
+          PrefetchHooks Function()
+        > {
+  $$KitchenPrintJobsTableTableManager(
+    _$RegisterDatabase db,
+    $KitchenPrintJobsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$KitchenPrintJobsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$KitchenPrintJobsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$KitchenPrintJobsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<String> scope = const Value.absent(),
+                Value<String> printerId = const Value.absent(),
+                Value<String> payload = const Value.absent(),
+                Value<String?> device = const Value.absent(),
+                Value<int> printed = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<String?> error = const Value.absent(),
+              }) => KitchenPrintJobsCompanion(
+                id: id,
+                scope: scope,
+                printerId: printerId,
+                payload: payload,
+                device: device,
+                printed: printed,
+                status: status,
+                error: error,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required String scope,
+                required String printerId,
+                required String payload,
+                Value<String?> device = const Value.absent(),
+                Value<int> printed = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<String?> error = const Value.absent(),
+              }) => KitchenPrintJobsCompanion.insert(
+                id: id,
+                scope: scope,
+                printerId: printerId,
+                payload: payload,
+                device: device,
+                printed: printed,
+                status: status,
+                error: error,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$KitchenPrintJobsTable, KitchenPrintJob>(table),
+                  BaseReferences<
+                    _$RegisterDatabase,
+                    $KitchenPrintJobsTable,
+                    KitchenPrintJob
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$KitchenPrintJobsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$RegisterDatabase,
+      $KitchenPrintJobsTable,
+      KitchenPrintJob,
+      $$KitchenPrintJobsTableFilterComposer,
+      $$KitchenPrintJobsTableOrderingComposer,
+      $$KitchenPrintJobsTableAnnotationComposer,
+      $$KitchenPrintJobsTableCreateCompanionBuilder,
+      $$KitchenPrintJobsTableUpdateCompanionBuilder,
+      (
+        KitchenPrintJob,
+        BaseReferences<
+          _$RegisterDatabase,
+          $KitchenPrintJobsTable,
+          KitchenPrintJob
+        >,
+      ),
+      KitchenPrintJob,
+      PrefetchHooks Function()
+    >;
 typedef $$StoreNetworkSettingsTableCreateCompanionBuilder =
     StoreNetworkSettingsCompanion Function({
       Value<int> id,
@@ -14424,6 +15727,10 @@ class $RegisterDatabaseManager {
       $$ParkedTableDraftsTableTableManager(_db, _db.parkedTableDrafts);
   $$RegisterCommandsTableTableManager get registerCommands =>
       $$RegisterCommandsTableTableManager(_db, _db.registerCommands);
+  $$KitchenTemplatesTableTableManager get kitchenTemplates =>
+      $$KitchenTemplatesTableTableManager(_db, _db.kitchenTemplates);
+  $$KitchenPrintJobsTableTableManager get kitchenPrintJobs =>
+      $$KitchenPrintJobsTableTableManager(_db, _db.kitchenPrintJobs);
   $$StoreNetworkSettingsTableTableManager get storeNetworkSettings =>
       $$StoreNetworkSettingsTableTableManager(_db, _db.storeNetworkSettings);
   $$StoreDevicesTableTableManager get storeDevices =>

@@ -39,6 +39,7 @@ dependencies:
   get: ^4.7.3
   drift: ^2.35.4
   sqlite3: ^3.9.1
+  collection: ^1.19.1
   http: ^1.6.0
   cryptography: ^2.9.0
   flutter_secure_storage: ^11.2.0
@@ -53,6 +54,8 @@ dependencies:
   cached_network_image: ^3.4.1
   mobile_scanner: ^7.5.0
   image_picker: ^1.2.3
+  flutter_inappwebview: 6.2.0-beta.3
+  url_launcher: ^6.3.2
 
 dev_dependencies:
   flutter_test:

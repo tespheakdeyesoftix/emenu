@@ -1,13 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
-import '../../core/register_database.dart';
-
 class LoginHeader extends StatelessWidget {
-  const LoginHeader({super.key, required this.title, this.installation});
+  const LoginHeader({super.key, required this.title, this.businessSlug});
 
   final String title;
-  final RegisterInstallation? installation;
+  final String? businessSlug;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -15,13 +13,7 @@ class LoginHeader extends StatelessWidget {
     spacing: 14,
     children: [
       Text(title.tr, style: Theme.of(context).textTheme.headlineSmall),
-      if (installation case final setup?) ...[
-        Text('${'business'.tr}: ${setup.businessSlug}'),
-        Text(
-          '${'api'.tr}: ${setup.apiOrigin}',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-      ],
+      if (businessSlug case final slug?) Text('${'business'.tr}: $slug'),
     ],
   );
 }

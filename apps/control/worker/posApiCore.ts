@@ -368,6 +368,7 @@ function normalizeProfileConfig(config: ProfileConfig): ProfileConfigView {
     show_cash_float_closing_amount: config.show_cash_float_closing_amount ?? true,
     default_menu_id: config.default_menu_id ?? null,
     default_sale_type: config.default_sale_type ?? "dine_in",
+    default_delivery_company: config.default_delivery_company ?? null,
     allowed_sale_types: config.allowed_sale_types ?? null,
     working_day_series_id: config.working_day_series_id ?? null,
     cashier_shift_series_id: config.cashier_shift_series_id ?? null,
@@ -408,17 +409,12 @@ export function registerPaymentSettings(profile: PosProfile) {
 
 export function profileView(profile: PosProfile, admin = false) {
   const { config_json, pending_config_json, is_active, ...fields } = profile;
+  const adminConfig=(json:string)=>{const config=normalizeProfileConfig(JSON.parse(json));if(admin)delete config.pos_receipt;return config;};
   return {
     ...fields,
     is_active: Boolean(is_active),
-    config: normalizeProfileConfig(JSON.parse(config_json)),
-    ...(admin
-      ? {
-          pending_config: pending_config_json
-            ? normalizeProfileConfig(JSON.parse(pending_config_json))
-            : null,
-        }
-      : {}),
+    config: adminConfig(config_json),
+    ...(admin ? {pending_config:pending_config_json?adminConfig(pending_config_json):null}:{}),
   };
 }
 
@@ -515,7 +511,7 @@ function canonical(value: unknown): string {
 export class Command {
   private constructor(
     private readonly context: PosContext,
-    private readonly key: string,
+    readonly key: string,
     private readonly hash: string,
     readonly body: Record<string, unknown>,
   ) {}

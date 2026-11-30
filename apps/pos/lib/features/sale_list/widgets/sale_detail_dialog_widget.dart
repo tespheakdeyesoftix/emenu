@@ -5,9 +5,12 @@ import 'package:timezone/timezone.dart' as tz;
 import '../../../core/currency_format.dart';
 import '../../../core/pos_api.dart';
 import '../../../core/pricing.dart';
+import '../../../core/sale_item_grouping.dart';
+import '../../../helpers/helper.dart' show catalogLabel;
 import '../../sales/sale/cart_line.dart';
 import '../../sales/sale/sale_history_entry.dart';
 import '../../sales/sale/sale_service.dart';
+import '../../sales/sale/server_bill_sale_screen.dart';
 import '../../sales/sale/widgets/receipt_dialog.dart' show ReversalDialog;
 import '../../sales/sale/widgets/void_bill_note.dart';
 
@@ -32,6 +35,8 @@ class SaleDetailDialogWidget extends StatefulWidget {
     required this.isCurrent,
     required this.afterChange,
     this.loadServer,
+    this.initialBill,
+    this.openInSales = false,
   });
 
   final SaleHistoryEntry entry;
@@ -41,16 +46,99 @@ class SaleDetailDialogWidget extends StatefulWidget {
   final bool Function() isCurrent;
   final VoidCallback afterChange;
   final Future<Json> Function()? loadServer;
+  final Json? initialBill;
+  final bool openInSales;
+
+  Future<void> openFromDesk(BuildContext context) async {
+    final load = loadServer!;
+    final route = ModalRoute.of(context);
+    bool current() =>
+        context.mounted && isCurrent() && (route == null || route.isCurrent);
+    try {
+      final bill = await load();
+      if (!context.mounted || !current()) return;
+      if (service.heldBills.any((local) => local.id == entry.id)) {
+        await service.openPendingOrder(entry.id);
+        return;
+      }
+      final resume =
+          bill['id'] == entry.id && service.canContinueServerOrder(bill);
+      final view = SaleDetailDialogWidget(
+        entry: entry,
+        service: service,
+        operatorId: operatorId,
+        timeZone: timeZone,
+        isCurrent: isCurrent,
+        afterChange: afterChange,
+        loadServer: load,
+        initialBill: bill,
+        openInSales: resume,
+      );
+      if (resume) {
+        final paid = await Navigator.of(context)
+            .push<bool>(MaterialPageRoute(builder: (_) => view));
+        if (paid == true && isCurrent()) {
+          afterChange();
+          await service.register.refreshRegister();
+        }
+      } else {
+        await showDialog<void>(context: context, builder: (_) => view);
+      }
+    } catch (error) {
+      if (current()) service.register.showError(error);
+    }
+  }
 
   @override
   State<SaleDetailDialogWidget> createState() => _SaleDetailDialogWidgetState();
 }
 
 class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
-  late Future<Json>? _server = widget.loadServer?.call();
+  late Future<Json>? _server = widget.initialBill == null
+      ? widget.loadServer?.call()
+      : Future.value(widget.initialBill!);
+  bool _opening = false;
 
   SaleHistoryEntry get _entry => widget.entry;
   SaleService get _service => widget.service;
+
+  Future<void> _openServerSale() async {
+    final load = widget.loadServer;
+    if (_opening || load == null || !widget.isCurrent()) return;
+    setState(() => _opening = true);
+    final sales = _service;
+    try {
+      if (sales.heldBills.any((bill) => bill.id == _entry.id)) {
+        if (await sales.openPendingOrder(_entry.id) && mounted) {
+          Navigator.pop(context);
+        }
+        return;
+      }
+      final paid = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => ServerBillSaleScreen(
+            sales: sales,
+            id: _entry.id,
+            operatorId: widget.operatorId,
+            isCurrent: widget.isCurrent,
+            load: load,
+
+            onOrderUpdated: widget.afterChange,
+          ),
+        ),
+      );
+      if (!mounted || !widget.isCurrent()) return;
+      if (paid == true) {
+        widget.afterChange();
+        Navigator.pop(context);
+        await sales.register.refreshRegister();
+      } else {
+        setState(() => _server = load());
+      }
+    } finally {
+      if (mounted) setState(() => _opening = false);
+    }
+  }
 
   void _resume() {
     if (!widget.isCurrent()) return;
@@ -91,6 +179,18 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.openInSales) {
+      return ServerBillSaleScreen(
+        sales: _service,
+        id: _entry.id,
+        operatorId: widget.operatorId,
+        isCurrent: widget.isCurrent,
+        load: widget.loadServer!,
+        initialBill: widget.initialBill,
+
+        onOrderUpdated: widget.afterChange,
+      );
+    }
     final sale = _entry.sale;
     final colors = Theme.of(context).colorScheme;
     final content = _server == null
@@ -119,7 +219,7 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
                   ],
                 );
               }
-              return _details(snapshot.data!);
+              return _details(snapshot.requireData);
             },
           );
     return Dialog(
@@ -150,6 +250,7 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
               ),
             ),
             const Divider(height: 1),
+            if (_entry.serverOnly) _pendingBillControl(banner: true),
             Flexible(
               child: ColoredBox(
                 color: colors.surfaceContainerHigh,
@@ -178,6 +279,7 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
+                  if (_entry.serverOnly) _pendingBillControl(banner: false),
                   if (_entry.bill != null) ...[
                     Obx(
                       () => TextButton(
@@ -203,7 +305,7 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
                     FilledButton.icon(
                       onPressed: _receipt,
                       icon: const Icon(Icons.receipt_long_outlined),
-                      label: Text('receipt'.tr),
+                      label: Text('receipt_reprint'.tr),
                     ),
                   ],
                   TextButton(
@@ -219,11 +321,73 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
     );
   }
 
+  Widget _pendingBillControl({required bool banner}) => FutureBuilder<Json>(
+    future: _server,
+    builder: (_, result) {
+      final bill = result.data;
+      if (result.connectionState != ConnectionState.done ||
+          bill == null ||
+          bill['id'] != _entry.id ||
+          !const {
+            'open',
+            'submitted',
+            'bill_requested',
+          }.contains(bill['status'])) {
+        return const SizedBox.shrink();
+      }
+      if (!banner) {
+        return FilledButton.icon(
+          onPressed: _opening || !widget.isCurrent() ? null : _openServerSale,
+          icon: const Icon(Icons.point_of_sale_outlined),
+          label: Text('open_bill_in_sales'.tr),
+        );
+      }
+      final colors = ColorScheme.fromSeed(
+        seedColor: const Color(0xff2459ab),
+        brightness: Theme.of(context).brightness,
+      );
+      return Semantics(
+        liveRegion: true,
+        child: Container(
+          margin: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: colors.primaryContainer,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: colors.primary.withValues(alpha: .45)),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                Icons.info_outline_rounded,
+                size: 22,
+                color: colors.onPrimaryContainer,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  _service.serverOrderDetailsReason(bill).tr,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: colors.onPrimaryContainer,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
   Widget _header(Json data) {
     final tender = historyObject(data['receipt']);
     final status = !_entry.serverOnly
         ? _entry.status
         : switch (data['status']) {
+            'open' => SaleHistoryStatus.hold,
+            'submitted' => SaleHistoryStatus.submitted,
+            'bill_requested' => SaleHistoryStatus.billRequested,
             'cancelled' => SaleHistoryStatus.voided,
             'paid' =>
               data['reverses_sale_id'] == null
@@ -324,97 +488,93 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
     final reversedBy = data['reversed_by_sale_id'] as String?;
 
     final itemRows = <Widget>[];
-    var itemNumber = 0;
-    final groups = <Object?, List<Json>>{};
-    for (final line in [...lines, ...jsonRows(data['voided_lines'])]) {
-      (groups[line['order_session']] ??= []).add(line);
+    final catalogUnits = {
+      for (final product in jsonRows(_service.catalog['products']))
+        product['id']: product['unit'],
+    };
+    Json detailLine(Json saved) {
+      if (saved['product'] is! Map) {
+        return {
+          ...saved,
+          'unit': saved['unit'] ?? catalogUnits[saved['product_id']],
+        };
+      }
+      final cart = CartLine.fromHeldSnapshot(saved);
+      return {
+        ...cart.quote(historyObject(config)),
+        'product_name': cart.saleProductName,
+        'unit': cart.product['unit'],
+        'portion_name': cart.portion == null
+            ? null
+            : catalogLabel(cart.portion!, language: language),
+        'modifiers': cart.ticketModifiers,
+      };
     }
-    for (final group in groups.values) {
-      final first = group.first;
-      final time = DateTime.tryParse(first['ordered_at'] as String? ?? '');
-      if (time != null) {
-        itemRows.add(
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              [
-                salesActivityLabel(context, time, widget.timeZone),
-                ?first['ordered_by_name'],
-              ].join(' · '),
-              style: Theme.of(context).textTheme.labelMedium,
-            ),
+
+    final items = groupSaleItems([
+      for (final saved in lines) detailLine(saved),
+      for (final saved in jsonRows(data['voided_lines']))
+        {...detailLine(saved), 'status': 'void'},
+    ], language: language);
+    for (final line in items) {
+      final voided = line['status'] == 'void';
+      final name = saleItemDisplayName(line, language) ?? '—';
+      final details = {
+        for (final field in ['unit', 'portion_name'])
+          if (line[field] is String &&
+              (line[field] as String).trim().isNotEmpty)
+            (line[field] as String).trim(),
+      };
+      final note = line['note'] as String?;
+      final freeReason = line['free_reason'] as String?;
+      final discountDetails = [
+        if (line['discount_bps'] case final int rate)
+          displayDiscount(
+            -(line['discount_minor'] as int? ?? 0),
+            currency,
+            rateBps: rate,
           ),
-        );
-      }
-      for (final saved in group) {
-        final voided = saved['status'] == 'void';
-        final line = isHeldSnapshot || saved['product'] is Map
-            ? CartLine.fromHeldSnapshot(saved).quote(historyObject(config))
-            : saved;
-        final name =
-            line['name_$language'] ??
-            line['product_name'] ??
-            line['product_id'];
-        final portion =
-            line['portion_name'] ?? historyObject(saved['portion'])['label'];
-        final note = line['note'] as String?;
-        final freeReason = line['free_reason'] as String?;
-        final discountDetails = [
-          if (line['discount_bps'] case final int rate)
-            displayDiscount(
-              -(line['discount_minor'] as int? ?? 0),
-              currency,
-              rateBps: rate,
-            ),
-          if (line['discount_note'] case final String note) note,
-        ];
-        final voidReason = line['void_reason'] as String?;
-        final modifiers = jsonRows(saved['modifiers'])
-            .map(
-              (modifier) =>
-                  modifier['name_$language'] ??
-                  modifier['label_$language'] ??
-                  modifier['name'] ??
-                  modifier['label'] ??
-                  '',
-            )
-            .where((name) => name.toString().isNotEmpty)
-            .join(', ');
-        for (final field in const [
-          'subtotal_minor',
-          'discount_minor',
-          'tax_minor',
-        ]) {
-          if (line[field] case final int amount when !voided) {
-            totals.update(field, (sum) => sum + amount, ifAbsent: () => amount);
-          }
+        if (line['discount_note'] case final String note) note,
+      ];
+      final voidReason = line['void_reason'] as String?;
+      final modifiers = ticketModifierText(line['modifiers'], language);
+      for (final field in const [
+        'subtotal_minor',
+        'discount_minor',
+        'tax_minor',
+      ]) {
+        if (line[field] case final int amount when !voided) {
+          totals.update(field, (sum) => sum + amount, ifAbsent: () => amount);
         }
-        itemRows.add(
-          _SaleItemRow(
-            number: '${++itemNumber}',
-            description:
-                '$name${portion == null ? '' : ' · $portion'}'
-                '${modifiers.isEmpty ? '' : '\n+ $modifiers'}'
-                '${note == null || note.isEmpty ? '' : '\n$note'}'
-                '${freeReason == null ? '' : '\n${'cart_free'.tr} · $freeReason'}'
-                '${discountDetails.isEmpty ? '' : '\n${'cart_discount'.tr} · ${discountDetails.join(' · ')}'}'
-                '${voidReason == null ? '' : '\n$voidReason'}',
-            quantity: '${line['quantity'] ?? '—'}',
-            price: line['unit_price_minor'] is int
-                ? (line['unit_price_minor'] as int).toMinorCurrency(currency)
-                : '—',
-            discount: line['discount_minor'] is int
-                ? (line['discount_minor'] as int).toMinorCurrency(currency)
-                : '—',
-            voided: voided,
-            amount: voided
-                ? 'sales_void'.tr
-                : line['total_minor'] is int
-                ? (line['total_minor'] as int).toMinorCurrency(currency)
-                : '—',
-          ),
-        );
       }
+      itemRows.add(
+        _SaleItemRow(
+          number: '${line['line_number']}',
+          description: [
+            [name, ...details].join(' · '),
+            if (modifiers.isNotEmpty) modifiers,
+            if (note != null && note.isNotEmpty) note,
+            if (line['is_free'] == true || freeReason != null)
+              ['cart_free'.tr, ?freeReason].join(' · '),
+            if (discountDetails.isNotEmpty)
+              ['cart_discount'.tr, ...discountDetails].join(' · '),
+            if (voidReason != null) voidReason,
+          ].join('\n'),
+          quantity: '${line['quantity'] ?? '—'}',
+          price: line['unit_price_minor'] is int
+              ? (line['unit_price_minor'] as int).toMinorCurrency(currency)
+              : '—',
+          discount: line['discount_minor'] is int
+              ? (line['discount_minor'] as int).toMinorCurrency(currency)
+              : '—',
+          voided: voided,
+          amount: voided
+              ? 'sales_void'.tr
+              : line['total_minor'] is int
+              ? (line['total_minor'] as int).toMinorCurrency(currency)
+              : '—',
+        ),
+      );
     }
     final savedBillTotals = historyObject(data['bill_totals']);
     final savedTax = savedBillTotals['tax_minor'] ?? data['tax_minor'];

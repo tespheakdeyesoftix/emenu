@@ -13,11 +13,29 @@ import 'pos_api.dart';
 import 'pos_device_key.dart';
 import 'register_database.dart';
 
+class RegisterVault {
+  const RegisterVault(this.storage, this.prefix);
+
+  final FlutterSecureStorage storage;
+  final String prefix;
+
+  Future<String?> read({required String key}) =>
+      storage.read(key: '$prefix$key');
+  Future<void> write({required String key, required String? value}) =>
+      storage.write(key: '$prefix$key', value: value);
+  Future<void> delete({required String key}) =>
+      storage.delete(key: '$prefix$key');
+}
+
 class RegisterAccess {
-  RegisterAccess(this.database, {this.vault = const FlutterSecureStorage()});
+  RegisterAccess(
+    this.database, {
+    FlutterSecureStorage vault = const FlutterSecureStorage(),
+    String vaultPrefix = '',
+  }) : vault = RegisterVault(vault, vaultPrefix);
 
   final RegisterDatabase database;
-  final FlutterSecureStorage vault;
+  final RegisterVault vault;
   Future<PosDeviceKey>? _deviceKey;
   final _sessionWrites = <String, Future<void>>{};
 
@@ -40,8 +58,24 @@ class RegisterAccess {
     Json? context,
     bool enablingStore = false,
   }) async {
-    final profileContext =
-        context ?? await api.request(ApiEndpoint.context, token: token);
+    var profileContext = context ?? await api.request(ApiEndpoint.context, token: token);
+    final receipt = (profileContext['profile'] as Map?)?['config']?['pos_receipt'];
+    if (receipt is Map && profileContext['read_only'] != true &&
+        {'owner','manager'}.contains(profileContext['operator']?['role']) &&
+        [receipt,...jsonRows(receipt['variants'])].any((row) =>
+            row['logo_png'] is String || row['bank_qr_png'] is String)) {
+      // Keep the fetched legacy snapshot usable offline if migration is interrupted.
+      try {
+        await api.request('${ApiEndpoint.posReceiptSettings}/migrate-images', method:'POST',token:token);
+        profileContext = await api.request(ApiEndpoint.context,token:token);
+      } on PosApiError catch (error) {
+        if (error.status == 409) {
+          profileContext = await api.request(ApiEndpoint.context, token: token);
+        } else if (!error.transient && error.status != 404 && error.status != 403) {
+          rethrow;
+        }
+      }
+    }
     final profile = jsonObject(profileContext['profile']);
     final config = jsonObject(profile['config'] ?? {});
     final selectedIds = config['selected_ids'] as List?;
@@ -64,12 +98,12 @@ class RegisterAccess {
             enablingStore || await database.storeOperatingState() != null,
       );
     }
-    return {
+    return database.normalizeReceiptSnapshot({
       'context': profileContext,
       'catalog': responses[0],
       'tables': responses[1],
       'customers': responses[2],
-    };
+    },assetScope:{'_api_origin':api.origin.origin,'_business_id':profileContext['business']?['id']});
   }
 
   Future<void> enroll({
@@ -186,6 +220,7 @@ class RegisterAccess {
                   profileId: profile['id'] as String,
                 ),
               );
+          await database.clearPendingBusiness();
         } else if (installation.profileId != profileId) {
           // Pin legacy records to the old profile before changing the active one.
           await (database.update(

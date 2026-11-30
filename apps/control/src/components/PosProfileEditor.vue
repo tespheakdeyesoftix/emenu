@@ -102,6 +102,12 @@
                   :aria-label="t('saleTypes.default')" :options="saleTypeChoices" />
                 <p class="mb-0 mt-2 text-sm text-ink-gray-5">{{ t("saleTypes.profileHelp") }}</p>
               </label>
+              <label class="block sm:max-w-md">
+                <span class="label">{{ t('deliveryCompanies.default') }}</span>
+                <Select v-model="defaultDeliveryCompany" size="lg" variant="outline"
+                  :aria-label="t('deliveryCompanies.default')" :options="deliveryCompanyChoices" />
+                <p class="mb-0 mt-2 text-sm text-ink-gray-5">{{ t('deliveryCompanies.defaultHelp') }}</p>
+              </label>
             </fieldset>
 
             <fieldset v-if="config.table_mode !== 'disabled'" class="space-y-3 rounded-xl border border-outline-gray-2 p-4">
@@ -444,6 +450,7 @@ const config = ref<ProfileConfig>(
         default_menu_id: null,
         default_price_list_id: null,
         allowed_sale_types: null,
+        default_delivery_company: null,
         default_sale_type: (props.options.sale_types ?? defaultSaleTypes).find(type=>type.enabled)?.code ?? "dine_in",
         payment_types: [],
         default_payment_type_id: "",
@@ -456,6 +463,9 @@ const config = ref<ProfileConfig>(
 );
 const seriesChoices=(table:string)=>[{value:"",label:t('documentSeries.choose')},...(props.options.document_series??[]).filter(row=>row.table_name===table).map(row=>({value:row.id,label:row.name+" · "+row.template}))];
 const requiresShiftSeries=computed(()=>config.value.working_day_enabled||config.value.cashier_shift_enabled||acceptedPayments.value.some(allowsCashFloat));
+const deliveryCompanyChoices=computed(()=>[{label:t('deliveryCompanies.noDefault'),value:''},
+  ...(props.options.delivery_companies??[]).filter(company=>company.enabled).map(company=>({label:company.name,value:company.id}))]);
+const defaultDeliveryCompany=computed({get:()=>config.value.default_delivery_company??'',set:(value:string)=>{config.value.default_delivery_company=value||null;}});
 const enabledSaleTypes = computed(()=>(props.options.sale_types ?? defaultSaleTypes).filter(type=>type.enabled));
 const saleTypeChoices = computed(()=>enabledProfileSaleTypes(props.options.sale_types ?? defaultSaleTypes,config.value.allowed_sale_types)
   .map(type=>({label:type.name,value:type.code})));
@@ -586,8 +596,8 @@ const branchTableGroups = computed(() =>
   ),
 );
 
-function editableConfig({ default_tax_rule, ...config }: PosProfile["config"]): ProfileConfig {
-  return { ...config, allowed_sale_types:config.allowed_sale_types??null,allow_close_working_day:config.allow_close_working_day??true,sale_document_number_on:config.sale_document_number_on??"print_bill",show_cash_float_closing_amount: config.show_cash_float_closing_amount ?? true };
+function editableConfig({ default_tax_rule, pos_receipt: _receipt, ...config }: PosProfile["config"]): ProfileConfig {
+  return { ...config, default_delivery_company:config.default_delivery_company??null,allowed_sale_types:config.allowed_sale_types??null,allow_close_working_day:config.allow_close_working_day??true,sale_document_number_on:config.sale_document_number_on??"print_bill",show_cash_float_closing_amount: config.show_cash_float_closing_amount ?? true };
 }
 
 function selectCatalogNodes(ids: string[]) {

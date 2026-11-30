@@ -1,0 +1,185 @@
+:root {
+  font-family: Inter, "Segoe UI", sans-serif;
+  color: #142520;
+  background: #f3f5f0;
+  font-synthesis: none;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+main {
+  max-width: 1200px;
+  margin: auto;
+  padding: 24px;
+}
+.top,
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.top {
+  margin-bottom: 24px;
+}
+.eyebrow {
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-weight: 700;
+  color: #587063;
+}
+h1 {
+  margin: 6px 0;
+  font-size: 30px;
+  letter-spacing: -0.03em;
+}
+h2 {
+  margin: 8px 0;
+  font-size: 23px;
+}
+.muted {
+  font-size: 13px;
+  color: #62766d;
+  line-height: 1.6;
+}
+.card {
+  background: white;
+  border: 1px solid #dfe7de;
+  border-radius: 18px;
+  padding: 20px;
+  margin-bottom: 16px;
+  box-shadow: 0 8px 24px #182e1605;
+}
+button {
+  font: inherit;
+  cursor: pointer;
+  background: #173b2d;
+  color: white;
+  border: 0;
+  border-radius: 12px;
+  padding: 12px 18px;
+  font-weight: 600;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 3px solid #93cb44;
+  outline-offset: 3px;
+}
+label {
+  font-size: 12px;
+  display: grid;
+  gap: 7px;
+  color: #53685b;
+}
+input,
+select {
+  font: inherit;
+  background: white;
+  border: 1px solid #ccd6ce;
+  border-radius: 10px;
+  padding: 11px;
+  color: #142520;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+}
+.metrics h2 {
+  font-size: 32px;
+}
+.error {
+  color: #ab241f;
+}
+.booking {
+  color: #142520;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  font-weight: 400;
+}
+.badge {
+  display: inline-block;
+  padding: 6px 12px;
+  background: #ecf3de;
+  border-radius: 30px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.booking span {
+  font-size: 13px;
+}
+.calendar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 15px;
+}
+.calendar .booking {
+  align-items: start;
+  flex-direction: column;
+}
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: #0d251b80;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 18px;
+  z-index: 10;
+}
+.dialog {
+  width: 620px;
+  max-height: 90vh;
+  overflow: auto;
+}
+.dialog form {
+  display: flex;
+  gap: 12px;
+  align-items: end;
+  margin-top: 18px;
+}
+.dialog label {
+  flex: 1;
+}
+a {
+  color: #275b3b;
+}
+@media (max-width: 650px) {
+  main {
+    padding: 16px;
+  }
+  .metrics {
+    grid-template-columns: 1fr;
+  }
+  .top h1 {
+    font-size: 26px;
+  }
+  .toolbar label {
+    flex: 1;
+    min-width: 120px;
+  }
+  .booking {
+    align-items: start;
+    flex-direction: column;
+  }
+  .card {
+    padding: 16px;
+  }
+  .dialog form {
+    flex-wrap: wrap;
+  }
+}

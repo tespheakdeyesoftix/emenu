@@ -24,8 +24,9 @@ class SaleCart extends GetView<SaleController> {
     builder: (context, layout) => Obx(() {
       final service = controller.service;
       final summary = service.cartPreview;
+      final note = service.saleNote.value?.trim() ?? '';
       final groups = <String, List<CartLine>>{};
-      for (final line in [...service.cart, ...service.voidedLines]) {
+      for (final line in [...service.cart, ...service.visibleDeletedItems]) {
         (groups[line.session] ??= []).add(line);
       }
       final sessions = groups.values.toList()
@@ -80,15 +81,40 @@ class SaleCart extends GetView<SaleController> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       items,
-                      if (service.cart.isNotEmpty)
-                        CartSummary(
-                          amounts: summary.totals,
-                          billDiscount: service.billDiscount,
-                          billDiscountAmount: summary.billDiscount,
-                          taxRule: defaultTaxRule(service.quoteConfig),
-                          currency: service.currency,
-                          needsDiscountReview: service.needsDiscountReview,
-                        ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: 6,
+                        children: [
+                          if (note.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                              child: Text.rich(
+                                TextSpan(
+                                  children: [
+                                    TextSpan(
+                                      text: '${'sale_summary_note'.tr}: ',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    TextSpan(text: note),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          if (service.cart.isNotEmpty)
+                            CartSummary(
+                              amounts: summary.totals,
+                              billDiscount: service.billDiscount,
+                              billDiscountAmount: summary.billDiscount,
+                              taxRule: defaultTaxRule(service.quoteConfig),
+                              currency: service.currency,
+                              needsDiscountReview: service.needsDiscountReview,
+                            ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
@@ -219,7 +245,9 @@ class _CartGroupState extends State<_CartGroup> {
     final amounts = controller.service.previewTotalOf(line);
     final card = CartItemRow(
       line: line,
-      productLanguage: controller.screenSettings.languageCode(Get.locale?.languageCode ?? 'km'),
+      productLanguage: controller.screenSettings.languageCode(
+        Get.locale?.languageCode ?? 'km',
+      ),
       statusColor: line.voided
           ? Theme.of(context).colorScheme.error
           : line.submitted

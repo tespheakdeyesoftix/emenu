@@ -1,3 +1,4 @@
+import { controlTokenStorage } from "../utils/controlToken";
 import { defineStore } from "pinia";
 import type { QrDesign, RestaurantTable, TableGroup } from "../types/qrDesign";
 import type { BranchOption, MenuNode } from "../types/menu";
@@ -6,7 +7,7 @@ import { khmerError } from "../utils/khmer";
 const API = import.meta.env.VITE_API_BASE_URL || "http://localhost:8787";
 
 async function request(path: string, init?: RequestInit) {
-  const token = localStorage.getItem("mf_token");
+  const token = controlTokenStorage().getItem("mf_token");
   const response = await fetch(`${API}${path}`, {
     ...init,
     credentials: "include",

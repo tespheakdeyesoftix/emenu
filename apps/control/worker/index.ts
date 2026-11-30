@@ -1,4 +1,5 @@
-import { productPrinterAssignments, readProductPrinters } from "./productPrinters";
+import { businessRevenueGroups, productRevenueGroup } from "./posRevenueGroups";
+import { labelPrinterAssignments, productPrinterAssignments, readProductPrinters } from "./productPrinters";
 import { adminUsers } from "./adminUsers";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import {
@@ -9,6 +10,7 @@ import {
   type ControlPage,
 } from "../../../shared/controlPages";
 import { distanceMeters } from "../../../shared/distanceMeters";
+import { isAccountIdentifier, normalizeAccountIdentifier } from "../../../shared/accountIdentifier";
 import { defaultMenuKhmerFont, menuKhmerFonts } from "../../../shared/menuFonts";
 import {
   defaultQrFooterText,
@@ -23,8 +25,10 @@ import {
 import { isOrderStatus, isOrderStatusUpdate, updateOrderStatus } from "./orderStatus";
 import { connectPosOrderEvents, OrderEvents } from "./orderEvents";
 import { handlePosOrders } from "./posOrders";
+import { manageMiniApps, handleMiniAppApi, cleanupMiniApps } from "./miniApps";
 import { handlePosApi } from "./posApi";
-import { isPosAdminPath, isPosApiPath, posAdminPath } from "./posApiCore";
+import { liveControlParent, redeemSetupAdmin } from "./posSetupAdmin";
+import { PosError, isPosAdminPath, isPosApiPath, posAdminPath } from "./posApiCore";
 import { handlePosSetup } from "./posApiSetup";
 import { adminBookings, publicBookings } from "./bookings";
 import { resetBusinessData } from "./businessReset";
@@ -48,6 +52,7 @@ import {
 } from "./posSync";
 
 export interface Env {
+  MINI_APP_ALLOWED_ORIGINS?: string;
   DB: D1Database;
   MEDIA: R2Bucket;
   ALLOWED_ORIGINS: string;
@@ -1916,6 +1921,7 @@ async function sessionFrom(
     LEFT JOIN subscription_plans sp ON sp.id = bs.plan_id
     WHERE s.token_hash = ? AND s.expires_at > datetime('now')
       AND (b.is_active = 1 OR s.session_type = 'support')
+      AND (s.session_type <> 'pos_control' OR ${liveControlParent})
     ORDER BY CASE m.role WHEN 'owner' THEN 1 WHEN 'manager' THEN 2 ELSE 3 END
     LIMIT 1
   `,
@@ -1960,6 +1966,8 @@ function controlPagesForResource(
       if (path.startsWith("/api/admin/pos/document-series")) return ["documentSeries"];
       if (path === `${posAdminPath}/overview`) return ["sellingOverview"];
       if (path === `${posAdminPath}/sales` || path === `${posAdminPath}/shift-audit`) return ["salesList"];
+      if (/^\/api\/admin\/pos\/revenue-groups(?:\/|$)/.test(path)) return ["revenueGroups"];
+      if (/^\/api\/admin\/pos\/delivery-companies(?:\/|$)/.test(path)) return ["deliveryCompanies"];
       if (path === `${posAdminPath}/sale-types`) return ["posSaleTypes"];
       if (path === `${posAdminPath}/payment-types` || path.startsWith(`${posAdminPath}/payment-types/`))
         return ["posPaymentTypes"];
@@ -1977,7 +1985,7 @@ function controlPagesForResource(
     case "qr-designs":
       return ["qrDesigns"];
     case "media":
-      return ["business", "appearance", "catalog", "banners", "qrDesigns", "menus"];
+      return ["business", "appearance", "catalog", "banners", "qrDesigns", "menus", "deliveryCompanies"];
   }
 }
 
@@ -3497,6 +3505,8 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   if (path === "/health")
     return json({ ok: true, service: "angkor-emenu-api" });
 
+  if (path.startsWith("/api/mini-apps/")) return handleMiniAppApi(request,env,execution);
+
   if (isPosApiPath(path)) return handlePosApi(request, env, {
     verifyCredentials: async (email, proof, version, bindings) => {
       if (version !== AUTH_SCHEME || !PASSWORD_PROOF_PATTERN.test(proof)) return null;
@@ -3832,16 +3842,14 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
 
   if (request.method === "POST" && path === "/api/auth/register") {
     const body = await readJson(request);
-    const email = String(body.email ?? "")
-      .toLowerCase()
-      .trim();
+    const email = normalizeAccountIdentifier(String(body.identifier ?? body.email ?? body.phone ?? ""));
     const passwordProof = String(body.passwordProof ?? "").toLowerCase();
     const authVersion = String(body.authVersion ?? "");
     const businessName = String(body.businessName ?? "").trim();
     const displayName = String(body.displayName ?? "").trim();
     const businessSlug = String(body.slug ?? "");
     if (
-      !email.includes("@") ||
+      !isAccountIdentifier(email) ||
       authVersion !== AUTH_SCHEME ||
       !PASSWORD_PROOF_PATTERN.test(passwordProof) ||
       businessName.length < 2
@@ -3868,7 +3876,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     ]);
     if (existingUser)
       return json(
-        { code: "EMAIL_IN_USE", error: "Email is already in use" },
+        { code: email.includes("@") ? "EMAIL_IN_USE" : "PHONE_IN_USE", error: "Email or phone number is already in use" },
         409,
       );
     if (existingBusiness)
@@ -3973,11 +3981,17 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     return json({ ok: true });
   }
 
+  if (request.method === "POST" && (path === "/api/auth/pos-setup" || path === "/api/auth/pos-control")) {
+    try { return await redeemSetupAdmin(request, env, path === "/api/auth/pos-control"); }
+    catch (error) {
+      if (error instanceof PosError) return json({ error: error.message }, error.status, { "cache-control": "no-store" });
+      throw error;
+    }
+  }
+
   if (request.method === "POST" && path === "/api/auth/login") {
     const body = await readJson(request);
-    const email = String(body.email ?? "")
-      .toLowerCase()
-      .trim();
+    const email = normalizeAccountIdentifier(String(body.identifier ?? body.email ?? body.phone ?? ""));
     const passwordProof = String(body.passwordProof ?? "").toLowerCase();
     const authVersion = String(body.authVersion ?? "");
     if (
@@ -4010,6 +4024,15 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   if (!auth) return json(isPosAdminPath(path)
     ? { error: "Authentication required", code: "AUTHENTICATION_REQUIRED" }
     : { error: "Authentication required" }, 401);
+
+  if (request.method === "GET" && path === "/api/auth/session") {
+    const user = await env.DB.prepare(
+      "SELECT id,email,display_name AS displayName FROM users WHERE id=?",
+    ).bind(auth.userId).first();
+    return user
+      ? json({ user }, 200, { "cache-control": "private, no-store" })
+      : json({ error: "Authentication required" }, 401, { "cache-control": "private, no-store" });
+  }
 
   if (request.method === "POST" && path === "/api/auth/logout") {
     const token = sessionTokenFrom(request);
@@ -4152,7 +4175,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   if (isPosAdminPath(path))
     return handlePosSetup(
       request, url, env.DB, auth, path.slice(posAdminPath.length),
-      () => localDateKey(new Date(), auth.timezone || "UTC"),
+      () => localDateKey(new Date(), auth.timezone || "UTC"), env,
     );
 
   if (request.method === "GET" && path === "/api/admin/branches") {
@@ -5842,6 +5865,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       .trim()
       .toLowerCase();
     const categoryId = String(url.searchParams.get("categoryId") || "").trim();
+    const revenueGroup = (url.searchParams.get("revenueGroup") ?? "").trim();
     const productId = (url.searchParams.get("productId") ?? "").trim();
     const filter = String(url.searchParams.get("filter") || "all");
     const requestedSort = String(
@@ -5873,6 +5897,10 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     const filterCteBindings = [auth.businessId, auth.businessId];
     const where = ["product.business_id = ?"];
     const whereBindings: unknown[] = [auth.businessId];
+    if (revenueGroup) {
+      where.push("product.revenue_group = ?");
+      whereBindings.push(revenueGroup);
+    }
     if (productId) {
       where.push("product.id = ?");
       whereBindings.push(productId);
@@ -5927,7 +5955,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       env.DB.prepare(
         `${filterCte}
            SELECT product.id, product.code, product.rating,
-            product.category_id AS categoryId,
+            product.category_id AS categoryId,product.revenue_group AS revenueGroup,
             (SELECT json_group_array(assignment.menu_id) FROM menu_products assignment
               JOIN menus section ON section.business_id=assignment.business_id AND section.id=assignment.menu_id
               WHERE assignment.business_id=product.business_id AND assignment.product_id=product.id
@@ -5964,27 +5992,27 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     let productImages: { results: unknown[] } = { results: [] };
     let productPrices: { results: unknown[] } = { results: [] };
     if (productIds.length) {
-      const placeholders = productIds.map(() => "?").join(",");
+      const productIdsJson = JSON.stringify(productIds);
       [productImages, productPrices] = await env.DB.batch([
         env.DB.prepare(
           `SELECT pi.product_id AS productId, m.id, (? || '/' || m.id) AS url,
            m.filename, pi.sort_order AS sortOrder, pi.is_primary AS isPrimary
            FROM product_images pi JOIN media m ON m.id = pi.media_id
-           WHERE pi.business_id=? AND pi.product_id IN (${placeholders})
+           WHERE pi.business_id=? AND pi.product_id IN (SELECT value FROM json_each(?))
            ORDER BY pi.product_id, pi.sort_order`,
         ).bind(
           env.PUBLIC_ASSET_BASE.replace(/\/$/, ""),
           auth.businessId,
-          ...productIds,
+          productIdsJson,
         ),
         env.DB.prepare(
           `SELECT product_id AS productId, price_list_id AS priceListId,
            CASE WHEN target_key='base' THEN NULL ELSE target_key END AS portionId,
            price_amount AS priceCents
            FROM product_prices WHERE business_id=?
-             AND product_id IN (${placeholders})
+             AND product_id IN (SELECT value FROM json_each(?))
            ORDER BY product_id,price_list_id,target_key`,
-        ).bind(auth.businessId, ...productIds),
+        ).bind(auth.businessId, productIdsJson),
       ]);
     }
     const imagesByProduct = new Map<string, unknown[]>();
@@ -5997,13 +6025,15 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         image,
       ]);
     }
-    const printersByProduct = await readProductPrinters(env.DB,auth.businessId,productIds);
+    const [printersByProduct,labelsByProduct] = await Promise.all([readProductPrinters(env.DB,auth.businessId,productIds),readProductPrinters(env.DB,auth.businessId,productIds,"Label Printer")]);
     return json({
       categories: categories.results,
+      revenueGroups: (await businessRevenueGroups(env.DB, auth.businessId)).groups,
       products: pageProducts.map(({ assignedMenuIdsJson, ...product }) => ({
         ...hydrateProduct(product),
         menuIds: jsonArray(assignedMenuIdsJson),
         printerIds: (printersByProduct.get(String(product.id)) ?? []).map(printer => printer.id),
+        labelPrinterIds: (labelsByProduct.get(String(product.id)) ?? []).map(printer => printer.id),
         images: imagesByProduct.get(String(product.id)) ?? [],
       })),
       banners: banners.results,
@@ -6096,9 +6126,13 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     return json({ id: categoryId }, 201);
   }
 
+  if(request.method==="GET"&&path==="/api/admin/products/revenue-groups"){
+    const {groups}=await businessRevenueGroups(env.DB,auth.businessId);return json({revenue_groups:groups});
+  }
+
   if (request.method === "GET" && path === "/api/admin/products/printer-options") {
-    const { results } = await env.DB.prepare(`SELECT id,printer_name,group_item_by FROM printers
-      WHERE business_id=? AND printer_type='KOT Printer' ORDER BY printer_name COLLATE NOCASE,id`)
+    const { results } = await env.DB.prepare(`SELECT id,printer_name,printer_type,group_item_by FROM printers
+      WHERE business_id=? AND printer_type IN ('KOT Printer','Label Printer') ORDER BY printer_name COLLATE NOCASE,id`)
       .bind(auth.businessId).all();
     return json({ printers: results });
   }
@@ -6208,9 +6242,13 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       return json({ error: "The Menus module is disabled" },403);
     const assignments = await localMenuAssignments(env.DB,auth.businessId,productId,body.menuIds);
     if (!assignments) return json({ error: "Choose submenus managed by this business" },400);
+    const revenueGroup = await productRevenueGroup(env.DB, auth.businessId,
+      body.revenueGroup === undefined ? body.revenue_group : body.revenueGroup);
     const printerAssignments = await productPrinterAssignments(env.DB,auth.businessId,productId,
       options.posOptions.allowSendToKitchen,body.printerIds);
     if ("error" in printerAssignments) return json({ error: printerAssignments.error },400);
+    const labelAssignments=await labelPrinterAssignments(env.DB,auth.businessId,productId,body.labelPrinterIds);
+    if("error" in labelAssignments)return json({error:labelAssignments.error},400);
     const pricing = await productPriceStatements(
       env,
       auth.businessId,
@@ -6223,15 +6261,16 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     await env.DB.batch([
       env.DB.prepare(
         `INSERT INTO products
-         (id,business_id,category_id,code,rating,name,name_km,name_en,name_zh,slug,description,
+         (id,business_id,category_id,revenue_group,code,rating,name,name_km,name_en,name_zh,slug,description,
           price_cents,max_price,unit,portions_json,modifier_groups_json,image_url,primary_media_id,
           is_featured,is_available,sort_order,allow_discount,allow_change_price,is_open_product,allow_free,
           allow_append_quantity,is_open_quantity,is_open_price,allow_send_to_kitchen)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       ).bind(
         productId,
         auth.businessId,
         categoryId,
+        revenueGroup,
         code,
         rating,
         nameKm,
@@ -6279,6 +6318,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       ...pricing.statements,
       ...assignments,
       ...printerAssignments.statements,
+      ...labelAssignments.statements,
       publicMenuVersionStatement(env.DB,auth.businessId),
     ]);
     return json({ id: productId }, 201);
@@ -6698,9 +6738,16 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       return json({ error: "The Menus module is disabled" },403);
     const assignments = await localMenuAssignments(env.DB,auth.businessId,productId,body.menuIds);
     if (!assignments) return json({ error: "Choose submenus managed by this business" },400);
+    const previousRevenueGroup = await env.DB.prepare(
+      "SELECT revenue_group FROM products WHERE business_id=? AND id=?",
+    ).bind(auth.businessId, productId).first<string>("revenue_group");
+    const revenueGroup = await productRevenueGroup(env.DB, auth.businessId,
+      body.revenueGroup === undefined ? body.revenue_group : body.revenueGroup, previousRevenueGroup ?? undefined);
     const printerAssignments = await productPrinterAssignments(env.DB,auth.businessId,productId,
       options.posOptions.allowSendToKitchen,body.printerIds);
     if ("error" in printerAssignments) return json({ error: printerAssignments.error },400);
+    const labelAssignments=await labelPrinterAssignments(env.DB,auth.businessId,productId,body.labelPrinterIds);
+    if("error" in labelAssignments)return json({error:labelAssignments.error},400);
     const pricing = await productPriceStatements(
       env,
       auth.businessId,
@@ -6712,7 +6759,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     if ("error" in pricing) return json({ error: pricing.error }, 400);
     await env.DB.batch([
       env.DB.prepare(
-        `UPDATE products SET code=?, rating=?, category_id=?, name=?, name_km=?, name_en=?, name_zh=?,
+        `UPDATE products SET code=?, rating=?, category_id=?, revenue_group=?, name=?, name_km=?, name_en=?, name_zh=?,
           slug=?, description=?, price_cents=?, max_price=?, unit=?, portions_json=?, modifier_groups_json=?,
          image_url=?, primary_media_id=?,
          is_featured=?, is_available=?, sort_order=?,
@@ -6727,6 +6774,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         code,
         rating,
         categoryId,
+        revenueGroup,
         nameKm,
         nameKm,
         nameEn || null,
@@ -6777,6 +6825,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       ...pricing.statements,
       ...assignments,
       ...printerAssignments.statements,
+      ...labelAssignments.statements,
       publicMenuVersionStatement(env.DB,auth.businessId),
     ]);
     return json({ ok: true });
@@ -7854,6 +7903,12 @@ async function executeBusinessClone(
 }
 
 export class SuperAdminService extends WorkerEntrypoint<Env> {
+  async miniApps(actorEmail: string,method: string,id: string|null,business: string|null,branch: string|null,input: Json,allowLocal=false) {
+    const actor=normalizedAdminEmail(actorEmail);
+    if(!validAccountEmail(actor)) return rpcFailure(403,"Super-admin identity is invalid");
+    return manageMiniApps(this.env.DB,actor,method,id,business,branch,input,allowLocal,this.env.MINI_APP_ALLOWED_ORIGINS);
+  }
+
   async listSubscriptionPlans(actorEmail: string): Promise<RpcResult<unknown>> {
     if (!validAccountEmail(normalizedAdminEmail(actorEmail)))
       return rpcFailure(403, "Super-admin identity is invalid");
@@ -9185,6 +9240,10 @@ export default {
       headers.set("referrer-policy", "strict-origin-when-cross-origin");
       return new Response(response.body, { status: response.status, headers });
     } catch (error) {
+      if (error instanceof PosError) return json({error:error.message,code:error.code},error.status,{...cors(request,env),"cache-control":"private, no-store"});
+      if (String(error).includes("PRODUCT_REVENUE_GROUP_CHANGED")) return json({
+        error: "The revenue group changed. Refresh and select an active group.", code: "REVENUE_GROUP_CHANGED",
+      },409,{ ...cors(request,env), "cache-control": "private, no-store" });
       if (String(error).includes("PRODUCT_PRINTER_REQUIRES_KOT")) return json({
         error: "A selected kitchen printer changed. Refresh the printer list and try again.", code: "PRODUCT_PRINTER_CHANGED",
       },409,{ ...cors(request,env), "cache-control": "private, no-store" });
@@ -9221,7 +9280,7 @@ export default {
     if (controller.cron === "* * * * *") {
       await Promise.all([
         retryTelegramOrders(env), retryBookingAlerts(env), deliverTelegramNotifications(env),
-        runBranchWebhookScheduler(env),
+        runBranchWebhookScheduler(env), cleanupMiniApps(env.DB),
       ]);
       return;
     }

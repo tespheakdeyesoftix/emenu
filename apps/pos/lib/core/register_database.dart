@@ -6,12 +6,15 @@ import 'package:drift/extensions/json1.dart';
 import 'package:drift/native.dart';
 
 import 'pos_api.dart';
+import '../features/printing/receipt_assets.dart';
 import 'pricing.dart';
 import 'register_history_scope.dart';
 
 part 'register_database.g.dart';
 part 'shift_sync_queue.dart';
 part 'order_sync_recovery.dart';
+
+typedef PendingBusiness = ({String id, String slug, String apiOrigin});
 
 class RegisterUiPreferences extends Table {
   IntColumn get id => integer().withDefault(const Constant(1))();
@@ -24,6 +27,8 @@ class RegisterUiPreferences extends Table {
   TextColumn get productPriceColor => text().nullable()();
   IntColumn get productNameSize => integer().withDefault(const Constant(14))();
   IntColumn get productPriceSize => integer().withDefault(const Constant(16))();
+  TextColumn get pinnedDockActions => text().withDefault(const Constant('[]'))();
+  BoolColumn get showSubmittedDeletions => boolean().withDefault(const Constant(true))();
 
   @override
   Set<Column> get primaryKey => {id};
@@ -142,6 +147,24 @@ class SaleOutbox extends Table {
   DateTimeColumn get retryAt => dateTime()();
   TextColumn get serverDraft => text().nullable()();
   TextColumn get lastError => text().nullable()();
+}
+
+class KitchenTemplates extends Table {
+  TextColumn get scope => text()();
+  TextColumn get settings => text()();
+  @override
+  Set<Column> get primaryKey => {scope};
+}
+
+class KitchenPrintJobs extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get scope => text()();
+  TextColumn get printerId => text()();
+  TextColumn get payload => text()();
+  TextColumn get device => text().nullable()();
+  IntColumn get printed => integer().withDefault(const Constant(0))();
+  TextColumn get status => text().withDefault(const Constant('pending'))();
+  TextColumn get error => text().nullable()();
 }
 
 class RegisterCommands extends Table {
@@ -268,6 +291,8 @@ class StoreOperatingEvents extends Table {
     RegisterCartDrafts,
     ParkedTableDrafts,
     RegisterCommands,
+    KitchenTemplates,
+    KitchenPrintJobs,
     StoreNetworkSettings,
     StoreDevices,
     StoreStaffGrants,
@@ -279,13 +304,60 @@ class StoreOperatingEvents extends Table {
   ],
 )
 class RegisterDatabase extends _$RegisterDatabase {
-  RegisterDatabase(super.executor);
+  RegisterDatabase(super.executor, {ReceiptAssets? receiptAssets}) : _receiptAssets = receiptAssets ?? ReceiptAssets.instance;
+  final ReceiptAssets _receiptAssets;
 
   factory RegisterDatabase.open(File file) =>
       RegisterDatabase(NativeDatabase.createInBackground(file));
 
   @override
-  int get schemaVersion => 29;
+  int get schemaVersion => 34;
+
+  Future<void> _createPendingBusiness() => customStatement('''
+    CREATE TABLE IF NOT EXISTS pending_register_business (
+      id INTEGER PRIMARY KEY CHECK(id = 1), business_id TEXT NOT NULL,
+      slug TEXT NOT NULL, api_origin TEXT NOT NULL
+    )
+  ''');
+
+  Future<PendingBusiness?> readPendingBusiness() async {
+    final row = await customSelect(
+      'SELECT business_id, slug, api_origin FROM pending_register_business WHERE id = 1',
+    ).getSingleOrNull();
+    if (row == null) return null;
+    return (
+      id: row.read<String>('business_id'),
+      slug: row.read<String>('slug'),
+      apiOrigin: row.read<String>('api_origin'),
+    );
+  }
+
+  Future<void> savePendingBusiness(PendingBusiness business) => customStatement(
+    'INSERT OR REPLACE INTO pending_register_business(id, business_id, slug, api_origin) VALUES(1, ?, ?, ?)',
+    [business.id, business.slug, business.apiOrigin],
+  );
+
+  Future<void> clearPendingBusiness() =>
+      customStatement('DELETE FROM pending_register_business WHERE id = 1');
+
+  Future<void> _createStationSettings() => customStatement(
+    'CREATE TABLE IF NOT EXISTS pos_station (id INTEGER PRIMARY KEY CHECK(id = 1), name TEXT NOT NULL)',
+  );
+
+  Future<String> stationName() async {
+    final row = await customSelect('SELECT name FROM pos_station WHERE id = 1').getSingleOrNull();
+    return row?.read<String>('name') ?? Platform.localHostname;
+  }
+
+  Future<void> saveStationName(String value) async {
+    final name = value.trim();
+    if (!validStationName(name)) throw const FormatException('invalid_station_name');
+    await customStatement('INSERT OR REPLACE INTO pos_station(id, name) VALUES(1, ?)', [name]);
+  }
+
+  static bool validStationName(Object? name) => name is String &&
+      name.trim().isNotEmpty && name.runes.length <= 80 &&
+      !RegExp(r'[\x00-\x1f\x7f]').hasMatch(name);
 
   Future<void> _createOpenProductPresets() => customStatement('''
     CREATE TABLE IF NOT EXISTS open_product_presets (
@@ -491,6 +563,8 @@ class RegisterDatabase extends _$RegisterDatabase {
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (migrator) async {
       await migrator.createAll();
+      await _createPendingBusiness();
+      await _createStationSettings();
       await _createDeletionTables();
       await _createPriceReasons();
       await _createFreeItemReasons();
@@ -502,6 +576,18 @@ class RegisterDatabase extends _$RegisterDatabase {
       await _createOpenProductPresets();
     },
     onUpgrade: (migrator, from, to) async {
+      if (from < 34) await _createPendingBusiness();
+      if (from >= 13 && from < 33) {
+        await migrator.addColumn(registerUiPreferences, registerUiPreferences.pinnedDockActions);
+      }
+      if (from >= 13 && from < 32) {
+        await migrator.addColumn(registerUiPreferences, registerUiPreferences.showSubmittedDeletions);
+      }
+      if (from < 31) await _createStationSettings();
+      if (from < 30) {
+        await migrator.createTable(kitchenTemplates);
+        await migrator.createTable(kitchenPrintJobs);
+      }
       if (from >= 13 && from < 29) {
         await migrator.addColumn(registerUiPreferences, registerUiPreferences.productPriceColor);
         await migrator.addColumn(registerUiPreferences, registerUiPreferences.productNameSize);
@@ -606,6 +692,7 @@ class RegisterDatabase extends _$RegisterDatabase {
     return row == null
         ? null
         : {
+            'pinned_dock_actions': jsonDecode(row.pinnedDockActions),
             'sell_screen_layout': row.sellScreenLayout,
             'order_product_list_width': row.orderProductListWidth,
             'catalog_width': row.catalogWidth,
@@ -613,8 +700,17 @@ class RegisterDatabase extends _$RegisterDatabase {
             'product_price_color': row.productPriceColor,
             'product_name_size': row.productNameSize,
             'product_price_size': row.productPriceSize,
+            'show_submitted_deletions': row.showSubmittedDeletions,
           };
   }
+
+  Future<void> savePinnedDockActions(List<String> actions) =>
+      into(registerUiPreferences).insertOnConflictUpdate(
+        RegisterUiPreferencesCompanion.insert(
+          id: const Value(1),
+          pinnedDockActions: Value(jsonEncode(actions)),
+        ),
+      );
 
   Future<void> saveUiPreferences(
     String layout,
@@ -624,6 +720,7 @@ class RegisterDatabase extends _$RegisterDatabase {
     String? productPriceColor,
     int productNameSize = 14,
     int productPriceSize = 16,
+    bool showSubmittedDeletions = true,
   }) => into(registerUiPreferences).insertOnConflictUpdate(
     RegisterUiPreferencesCompanion.insert(
       id: const Value(1),
@@ -634,6 +731,7 @@ class RegisterDatabase extends _$RegisterDatabase {
       productPriceColor: Value(productPriceColor),
       productNameSize: Value(productNameSize),
       productPriceSize: Value(productPriceSize),
+      showSubmittedDeletions: Value(showSubmittedDeletions),
     ),
   );
 
@@ -663,7 +761,12 @@ class RegisterDatabase extends _$RegisterDatabase {
 
   Future<Json> effectiveSnapshot(ProfileSnapshot row) async {
     final snapshot = jsonObject(jsonDecode(row.payload));
-    return _effectiveProfile(row.profileId, snapshot);
+    final normalized = await normalizeReceiptSnapshot(snapshot);
+    if (!identical(snapshot,normalized)) {
+      await customUpdate('UPDATE profile_snapshots SET payload=? WHERE profile_id=? AND payload=?',
+        variables:[Variable.withString(jsonEncode(normalized)),Variable.withString(row.profileId),Variable.withString(row.payload)]);
+    }
+    return _effectiveProfile(row.profileId, normalized);
   }
 
   Future<void> saveOperatorPermissions(String profileId, Json actor) async {
@@ -698,7 +801,24 @@ class RegisterDatabase extends _$RegisterDatabase {
     );
   }
 
+  Future<Json> normalizeReceiptSnapshot(Json snapshot, {Json? assetScope}) async {
+    final context = snapshot['context'] as Map?;
+    final profile = context?['profile'] as Map?;
+    final config = profile?['config'] as Map?;
+    final value = config?['pos_receipt'];
+    if (value is! Map) return snapshot;
+    if (!ReceiptAssets.needsExtraction(value)) return snapshot;
+    if (assetScope == null) {
+      final setup = await installation();
+      if (setup == null) throw const FormatException('SIGN_IN_REQUIRED');
+      assetScope = {'_api_origin': setup.apiOrigin, '_business_id': setup.businessId};
+    }
+    final settings = await _receiptAssets.extractLegacy(assetScope,jsonObject(value));
+    return {...snapshot,'context':{...context!,'profile':{...profile!,'config':{...config!,'pos_receipt':settings}}}};
+  }
+
   Future<Json> saveSnapshot(String profileId, Json snapshot) async {
+    snapshot = await normalizeReceiptSnapshot(snapshot);
     await saveOperatorPermissions(profileId, jsonObject(jsonObject(snapshot["context"])["operator"] ?? const {}));
     await into(profileSnapshots).insertOnConflictUpdate(
       ProfileSnapshotsCompanion.insert(
@@ -799,9 +919,8 @@ class RegisterDatabase extends _$RegisterDatabase {
     final operating = jsonObject(
       (activity['profiles'] as Map)[profileId] ?? {},
     );
-    // An API refresh can see a changed profile before the offline shift syncs.
-    // Keep the operating shift stable, but use current checkout payment options.
-    // Opening floats and historical tender details stay in the activity journal.
+    // Keep open accounting sessions from the journal. The API supplies the
+    // effective register configuration, including any staged profile changes.
     final held = operating['profile'] == null
         ? await (select(heldBills)
                 ..where((row) => row.profileId.equals(profileId))
@@ -817,7 +936,7 @@ class RegisterDatabase extends _$RegisterDatabase {
     );
     final config = jsonObject(profile['config']);
     final latestConfig = jsonObject(jsonObject(context['profile'])['config']);
-    final day = config['working_day_enabled'] == true
+    final day = config['working_day_enabled'] == true || latestConfig['working_day_enabled'] == true
         ? activity['working_day']
         : null;
     final shift = operating['cashier_shift'];
@@ -844,20 +963,11 @@ class RegisterDatabase extends _$RegisterDatabase {
           'timezone': store.timezone,
         },
         'profile': {
-          ...profile,
+          ...jsonObject(context['profile']),
           'config': {
-            ...withCurrentTaxSettings(config, latestConfig),
-            // A held bill's tax choice must not become the profile default.
+            ...latestConfig,
             'sale_tax_rule': null,
-            for (final key in [
-              'catalog_mode',
-              'selected_ids',
-              'default_menu_id',
-              'table_status_colors',
-              'payment_types',
-              'default_payment_type_id',
-            ])
-              if (latestConfig.containsKey(key)) key: latestConfig[key],
+            if (day != null) 'working_day_enabled': true,
             if (shift != null) 'cashier_shift_enabled': true,
           },
         },
@@ -1598,7 +1708,7 @@ class RegisterDatabase extends _$RegisterDatabase {
     ),
   );
 
-  Future<({StoreStaffGrant grant, String? profileId})?> storeStaff(
+  Future<({StoreStaffGrant grant, String? profileId, String deviceName})?> storeStaff(
     String credentialHash,
   ) async {
     final row =
@@ -1616,6 +1726,7 @@ class RegisterDatabase extends _$RegisterDatabase {
         ? null
         : (
             grant: row.readTable(storeStaffGrants),
+            deviceName: row.readTable(storeDevices).name,
             profileId: row.readTable(storeDevices).profileId,
           );
   }

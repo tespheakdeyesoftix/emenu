@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -10,7 +11,9 @@ import '../../printing/receipt_renderer.dart';
 import '../../printing/receipt_template.dart';
 import '../../printing/templates/pos_receipt.dart';
 import '../setting_controller.dart';
+import '../setting_services.dart';
 import 'receipt_bill_info_editor.dart';
+import 'template_profile_button.dart';
 
 class PosReceiptSetting extends StatefulWidget {
   const PosReceiptSetting({super.key, required this.controller});
@@ -23,15 +26,32 @@ class _PosReceiptSettingState extends State<PosReceiptSetting> {
   late final drafts = PosReceiptSettings.templates(widget.controller.service.register.config);
   late final scope = widget.controller.service.scope;
   late final variantsVersion = (widget.controller.service.register.config['pos_receipt'] as Map?)?['variants_version'] as int? ?? 0;
+  late final baseline = Map<String,dynamic>.from(widget.controller.service.register.config['pos_receipt'] as Map? ?? {});
   int index = 0;
+  TemplateProfileTargets targets = const TemplateProfileTargets();
+  // Clones are appended after the templates loaded from the profile.
+  late int savedTemplateCount = 1 + jsonRows(baseline['variants']).length;
+  bool removedSavedTemplate = false;
   int generation = 0;
 
   @override
   Widget build(BuildContext context) => _ReceiptEditor(
     key: ValueKey(generation),
     scope: scope,
-    variantsVersion: variantsVersion,
+    variantsVersion: variantsVersion, baseline:baseline,
     controller: widget.controller,
+    targets: targets,
+    removedSavedTemplate: removedSavedTemplate,
+    onRemove: () => setState(() {
+      if (index < savedTemplateCount) {
+        savedTemplateCount--;
+        removedSavedTemplate = true;
+      }
+      drafts.removeAt(index);
+      if (index == drafts.length) index--;
+      generation++;
+    }),
+    changeTargets: (next) => setState(() => targets = next),
     drafts: drafts,
     index: index,
     select: (next) => setState(() { index = next; generation++; }),
@@ -39,11 +59,17 @@ class _PosReceiptSettingState extends State<PosReceiptSetting> {
 }
 
 class _ReceiptEditor extends StatefulWidget {
-  const _ReceiptEditor({super.key, required this.controller, required this.drafts, required this.scope, required this.variantsVersion,
-    required this.index, required this.select});
+  const _ReceiptEditor({super.key, required this.controller, required this.drafts, required this.scope, required this.variantsVersion, required this.baseline,
+    required this.index, required this.select, required this.targets, required this.changeTargets,
+    required this.onRemove, required this.removedSavedTemplate});
+  final VoidCallback onRemove;
+  final bool removedSavedTemplate;
+  final TemplateProfileTargets targets;
+  final ValueChanged<TemplateProfileTargets> changeTargets;
   final SettingController controller;
   final String scope;
   final int variantsVersion;
+  final Json baseline;
   final List<PosReceiptSettings> drafts;
   final int index;
   final ValueChanged<int> select;
@@ -54,7 +80,7 @@ class _ReceiptEditor extends StatefulWidget {
 class _ReceiptEditorState extends State<_ReceiptEditor> {
   late final service = widget.controller.service;
   String get scope => widget.scope;
-  late final config = service.register.config;
+  late final config = {...service.register.config, ...service.assetScope};
   late final profileContext = service.register.context;
   late final initial = widget.drafts[widget.index];
   late String templateName = initial.templateName, productLanguage = initial.productLanguage;
@@ -69,7 +95,7 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
   late var titleFont = initial.titleFont;
   late int? titleSize = initial.titleSizePt;
   late bool showLogo = initial.showLogo;
-  late String? logoPng = initial.logoPng;
+  late String? logoUrl = initial.logoUrl;
   late String logoPosition = initial.logoPosition;
   late int? logoWidthMm = initial.logoWidthMm;
   late int? logoHeightMm = initial.logoHeightMm;
@@ -85,7 +111,7 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
   late bool rateInSecondaryCurrency = initial.rateInSecondaryCurrency;
   late bool showBillNote = initial.showBillNote;
   late ReceiptNumberCode receiptNumberCode = initial.receiptNumberCode;
-  late String? bankQrPng = initial.bankQrPng;
+  late String? bankQrUrl = initial.bankQrUrl;
   late int? bankQrWidthMm = initial.bankQrWidthMm,
       bankQrHeightMm = initial.bankQrHeightMm;
   late int? khmerSizePt = initial.khmerSizePt;
@@ -111,13 +137,27 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
   late String font = initial.headerFont;
   late PosReceiptDesign design = initial.design;
   ReceiptPrintEvent event = ReceiptPrintEvent.requestBill;
-  late Future<({Uint8List image, bool logoUnavailable})> preview;
+  late Future<Uint8List> preview;
+  late final transferKey = [scope, service.register.operator.value?.id ?? '', widget.index.toString(), initial.templateName];
+  PendingReceiptUpload? pending;
+  Future<void> restoreTransfer() async {
+    if (service.register.installation.value == null || !service.canSaveReceipt) return;
+    for(final kind in ['logo','bank_qr']) {
+      final ref = await service.assets.pendingTransfer(transferKey,kind);
+      if (mounted && !working && ref != null) {
+        setState(() { pending = PendingReceiptUpload(ref,kind,''); feedback='receipt_upload_failed'.tr; failed=true; });
+        return;
+      }
+    }
+  }
+  bool conflict = false;
   bool working = false;
   String? feedback;
   bool failed = false;
   Timer? debounce;
 
   PosReceiptSettings get settings => PosReceiptSettings(
+    original: initial.original,
     design: design,
     templateName: templateName,
     productLanguage: productLanguage,
@@ -134,7 +174,7 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
     titleFont: titleFont,
     titleSizePt: titleSize,
     showLogo: showLogo,
-    logoPng: logoPng,
+    logoUrl: logoUrl,
     logoPosition: logoPosition,
     logoWidthMm: logoWidthMm,
     logoHeightMm: logoHeightMm,
@@ -149,7 +189,7 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
     rateInSecondaryCurrency: rateInSecondaryCurrency,
     showBillNote: showBillNote,
     receiptNumberCode: receiptNumberCode,
-    bankQrPng: bankQrPng,
+    bankQrUrl: bankQrUrl,
     bankQrWidthMm: bankQrWidthMm,
     bankQrHeightMm: bankQrHeightMm,
     khmerSizePt: khmerSizePt,
@@ -179,10 +219,13 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
   @override
   void initState() {
     super.initState();
-    preview = renderPreview(settings, event);
+    unawaited(restoreTransfer().catchError((Object _) {
+      if (mounted) setState(() { failed=true; feedback='receipt_upload_failed'.tr; });
+    }));
+    preview = renderPreview(settings, event)..ignore();
   }
 
-  Future<({Uint8List image, bool logoUnavailable})> renderPreview(
+  Future<Uint8List> renderPreview(
     PosReceiptSettings draft,
     ReceiptPrintEvent kind,
   ) async {
@@ -190,32 +233,30 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
     final logo = draft.showLogo
         ? await receiptLogo({
             ...config,
-            'pos_receipt': {'logo_png': draft.logoPng},
-          })
+            'pos_receipt': {'logo_url': draft.logoUrl},
+          }, cache:service.assets)
         : null;
+    ui.Image? qr;
     try {
+      if (kind == ReceiptPrintEvent.requestBill) qr = await receiptBankQr({...config,'pos_receipt':draft.toJson()},cache:service.assets);
       final image = await ReceiptRenderer().render(
         data: sample,
         layout: draft.template.layout,
         logo: logo,
+        bankQr: qr,
         printer: PrinterGeometry(
           dpi: 203,
           widthDots: draft.paperMm == 58 ? 384 : 576,
         ),
       );
       try {
-        return (
-          image: await image.png(),
-          logoUnavailable:
-              draft.showLogo &&
-              (draft.logoPng != null || receiptLogoUrl(config) != null) &&
-              logo == null,
-        );
+        return await image.png();
       } finally {
         image.dispose();
       }
     } finally {
       logo?.dispose();
+      qr?.dispose();
     }
   }
 
@@ -223,7 +264,7 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
     debounce?.cancel();
     setState(() {
       feedback = null;
-      preview = renderPreview(settings, event);
+      preview = renderPreview(settings, event)..ignore();
     });
   }
 
@@ -232,25 +273,32 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
     debounce = Timer(const Duration(milliseconds: 220), updatePreview);
   }
 
-  Future<void> pickImage({bool bankQr = false}) async {
+  Future<void> pickImage({bool bankQr = false, bool retry = false}) async {
     if (working) return;
+    if (service.scope != scope) {
+      setState(() { failed = true; feedback = 'SELECTION_CHANGED'.tr; });
+      return;
+    }
     setState(() {
       working = true;
       feedback = null;
     });
     try {
-      final selected = bankQr
-          ? await service.pickBankQr()
-          : await service.pickReceiptLogo();
+      final selected = retry ? await service.retryTransfer(transferKey,pending!.kind,pending!.ref) : bankQr
+          ? await service.pickBankQr(transferKey)
+          : await service.pickReceiptLogo(transferKey);
       if (selected != null && mounted) {
+        pending = null;
         if (bankQr) {
-          bankQrPng = selected;
+          bankQrUrl = selected;
         } else {
-          logoPng = selected;
+          logoUrl = selected;
           showLogo = true;
         }
         updatePreview();
       }
+    } on PendingReceiptUpload catch (e) {
+      if (mounted) setState(() { pending=e; failed=true; feedback=e.cause is PosApiError ? (e.cause as PosApiError).message : 'receipt_upload_failed'.tr; });
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -264,7 +312,7 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
     }
   }
 
-  Future<void> submit({required bool print}) async {
+  Future<void> submit({required bool print,bool overwriteConflict=false}) async {
     if (working) return;
     setState(() {
       working = true;
@@ -280,23 +328,44 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
           });
         }
       } else {
-        widget.drafts[widget.index] = settings;
-        if (widget.drafts.length == 1) {
-          await service.saveReceipt(scope, settings);
-        } else {
-          await service.saveReceiptVariants(scope, widget.drafts.first, widget.drafts.skip(1).toList(), expectedVersion: widget.variantsVersion);
+        if (widget.removedSavedTemplate && !widget.targets.all &&
+            widget.targets.ids.isNotEmpty &&
+            !widget.targets.ids.contains(service.register.installation.value?.profileId)) {
+          throw const FormatException('receipt_delete_include_current');
         }
+        widget.drafts[widget.index] = settings;
+        await service.saveScopedReceipt(scope, widget.drafts, expectedVersion: widget.variantsVersion,baseline:widget.baseline, preferDraft:overwriteConflict,
+          targets: widget.targets, selectedTemplate: widget.index, requestPassword: () async {
+            if (!mounted) return null;
+            var password = '';
+            return showDialog<String>(context: context, builder: (ctx) => AlertDialog(
+              title: Text('template_apply_profiles'.tr),
+              content: TextField(autofocus: true, obscureText: true,
+                decoration: InputDecoration(labelText: 'password'.tr, helperText: service.register.operator.value?.email),
+                onChanged: (value) => password = value,
+                onSubmitted: (value) { if (value.isNotEmpty) Navigator.pop(ctx, value); }),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(ctx), child: Text('cancel'.tr)),
+                FilledButton(onPressed: () { if (password.isNotEmpty) Navigator.pop(ctx, password); }, child: Text('confirm'.tr)),
+              ],
+            ));
+          });
         if (mounted) Navigator.of(context).pop();
       }
     } catch (error) {
       if (mounted) {
         setState(() {
           failed = true;
-          feedback = switch (error) {
+          final cause = error is PartialReceiptSave ? error.cause : error;
+          conflict = cause is FormatException && cause.message == 'receipt_conflict_review';
+          feedback = switch (cause) {
             FormatException(:final message) => message.tr,
             PosApiError(:final message) => message,
             _ => 'receipt_settings_failed'.tr,
           };
+          if (error is PartialReceiptSave) {
+            feedback = "${'template_saved_profiles'.trParams({'profiles': error.profiles.join(', ')})}\n$feedback";
+          }
         });
       }
     } finally {
@@ -677,6 +746,32 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
     }
   }
 
+  Future<void> removeTemplate() async {
+    if (working || !service.canSaveReceipt || widget.drafts.length < 2) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('receipt_delete_template'.tr),
+        content: Text('receipt_delete_confirm'.trParams({
+          'template': displayName(settings),
+          'profile': (profileContext['profile'] as Map?)?['name'] as String? ?? 'POS',
+        })),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('cancel'.tr)),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Theme.of(ctx).colorScheme.error,
+                foregroundColor: Theme.of(ctx).colorScheme.onError),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text('cart_delete'.tr),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted && service.canSaveReceipt && service.scope == scope) {
+      widget.onRemove();
+    }
+  }
+
   Widget controls() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
@@ -686,7 +781,7 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
           decoration: InputDecoration(labelText: 'receipt_template_name'.tr),
           items: [for (final (i, draft) in widget.drafts.indexed)
             DropdownMenuItem(value: i, child: Text(displayName(draft)))],
-          onChanged: (i) {
+          onChanged: working ? null : (i) {
             if (i == null || i == widget.index) return;
             widget.drafts[widget.index] = settings;
             widget.select(i);
@@ -694,9 +789,14 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
         )),
         if (service.canSaveReceipt) ...[
           IconButton(tooltip: 'receipt_rename'.tr, icon: const Icon(Icons.edit_outlined),
-            onPressed: () => nameTemplate(clone: false)),
+            onPressed: working ? null : () => nameTemplate(clone: false)),
           IconButton(tooltip: 'receipt_clone'.tr, icon: const Icon(Icons.copy),
-            onPressed: () => nameTemplate(clone: true)),
+            onPressed: working ? null : () => nameTemplate(clone: true)),
+          IconButton(
+            tooltip: (widget.drafts.length == 1 ? 'receipt_keep_one' : 'receipt_delete_template').tr,
+            icon: const Icon(Icons.delete_outline),
+            onPressed: working || widget.drafts.length == 1 ? null : removeTemplate,
+          ),
         ],
       ]),
       const SizedBox(height: 16),
@@ -764,17 +864,17 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
           OutlinedButton.icon(
             icon: const Icon(Icons.file_upload_outlined),
             label: Text(
-              (logoPng == null ? 'receipt_upload_logo' : 'receipt_replace_logo')
+              (logoUrl == null ? 'receipt_upload_logo' : 'receipt_replace_logo')
                   .tr,
             ),
             onPressed: working ? null : () => pickImage(),
           ),
-          if (logoPng != null)
+          if (logoUrl != null)
             TextButton(
               onPressed: working
                   ? null
                   : () {
-                      logoPng = null;
+                      logoUrl = null;
                       updatePreview();
                     },
               child: Text('receipt_remove_upload'.tr),
@@ -959,26 +1059,26 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
               OutlinedButton.icon(
                 icon: const Icon(Icons.qr_code),
                 label: Text(
-                  (bankQrPng == null
+                  (bankQrUrl == null
                           ? 'receipt_upload_qr'
                           : 'receipt_replace_qr')
                       .tr,
                 ),
                 onPressed: working ? null : () => pickImage(bankQr: true),
               ),
-              if (bankQrPng != null)
+              if (bankQrUrl != null)
                 TextButton(
                   onPressed: working
                       ? null
                       : () {
-                          bankQrPng = null;
+                          bankQrUrl = null;
                           updatePreview();
                         },
                   child: Text('receipt_remove_qr'.tr),
                 ),
             ],
           ),
-          if (bankQrPng != null) ...[
+          if (bankQrUrl != null) ...[
             const SizedBox(height: 12),
             Row(
               children: [
@@ -1071,10 +1171,10 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
         padding: const EdgeInsets.all(12),
         color: Theme.of(context).colorScheme.surfaceContainerHigh,
         child: Center(
-          child: FutureBuilder<({Uint8List image, bool logoUnavailable})>(
+          child: FutureBuilder<Uint8List>(
             future: preview,
             builder: (_, snap) {
-              if (snap.hasError) return Text('receipt_preview_failed'.tr);
+              if (snap.hasError) return TextButton(onPressed: updatePreview, child: Text((snap.error is FormatException ? (snap.error as FormatException).message : 'receipt_preview_failed').tr));
               if (!snap.hasData) {
                 return const Padding(
                   padding: EdgeInsets.all(24),
@@ -1085,13 +1185,11 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (result.logoUnavailable)
-                    Text('receipt_logo_unavailable'.tr),
                   Material(
                     elevation: 2,
                     color: Colors.white,
                     child: Image.memory(
-                      result.image,
+                      result,
                       width: paper * 3.78,
                       fit: BoxFit.contain,
                       gaplessPlayback: true,
@@ -1173,6 +1271,7 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (working) const LinearProgressIndicator(),
                 if (feedback != null)
                   Text(
                     feedback!,
@@ -1182,10 +1281,17 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
                           : null,
                     ),
                   ),
+                if (pending != null) TextButton(onPressed:working ? null : ()=>pickImage(bankQr:pending!.kind=='bank_qr',retry:true), child:Text('retry'.tr)),
+                if (pending != null) TextButton(onPressed: working ? null : () async {
+                  await service.assets.forgetTransfer(transferKey,pending!.kind);
+                  if(mounted) setState(() { pending=null; feedback=null; });
+                },child: Text('cancel'.tr)),
+                if (conflict) TextButton(onPressed:working ? null : ()=>submit(print:false,overwriteConflict:true), child:Text('receipt_use_draft'.tr)),
                 if (!service.canSaveReceipt) Text('receipt_manager_save'.tr),
-                OverflowBar(
-                  alignment: MainAxisAlignment.end,
-                  spacing: 10,
+                TemplateActionBar(
+                  selector: service.canSaveReceipt ? TemplateProfileButton(
+                    service: service, scope: scope, targets: widget.targets,
+                    onChanged: working ? null : widget.changeTargets) : null,
                   children: [
                     OutlinedButton.icon(
                       icon: const Icon(Icons.print_outlined),
@@ -1193,7 +1299,7 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
                       onPressed: working ? null : () => submit(print: true),
                     ),
                     FilledButton(
-                      onPressed: working || !service.canSaveReceipt
+                      onPressed: working || pending != null || !service.canSaveReceipt
                           ? null
                           : () => submit(print: false),
                       child: Text('save'.tr),

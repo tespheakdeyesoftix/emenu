@@ -46,6 +46,8 @@ extension SaleDraftMethods on SaleService {
     _parkedTableIds.assignAll(parked);
     if (draft == null) return;
     final saved = jsonObject(jsonDecode(draft.payload));
+    _saleType.value = saved['sale_type'] as String?;
+    _deliveryCompany.value = saved['delivery_company'] as String?;
     _selectedPriceListRule.value = saved['price_list_rule_id'] as String?;
     final quote = saved['quote_context'];
     _quoteContext.value = quote == null ? null : jsonObject(quote);
@@ -104,6 +106,7 @@ extension SaleDraftMethods on SaleService {
             _additionalTableBill.value ||
             cart.isNotEmpty ||
             guestCover.value != null ||
+            _saleType.value != null ||
             saleNote.value != null)) {
       return;
     }
@@ -125,6 +128,7 @@ extension SaleDraftMethods on SaleService {
     final payload = (items.isNotEmpty || _hasBillDetails)
         ? jsonEncode({
             'bill_revision': bill?.revision,
+            ..._cartSaleFields,
             'price_list_rule_id': ?selectedPriceListRule,
             'tax_rule': ?_selectedTaxRule.value,
             'quote_context': items.isEmpty && bill == null

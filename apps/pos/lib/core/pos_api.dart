@@ -69,9 +69,27 @@ class PosApi {
     return uri.replace(path: '');
   }
 
+  // Match the identifier used as the password-proof salt at SaaS registration.
+  static String normalizeAccount(String input) {
+    final value = input.trim().toLowerCase();
+    if (value.contains('@')) return value;
+    var phone = value.replaceAllMapped(
+      RegExp(r'[០-៩]'),
+      (m) => (m[0]!.codeUnitAt(0) - 0x17e0).toString(),
+    );
+    if (!RegExp(r'^(?:\+|00)?[\d\s().-]+$').hasMatch(phone)) return value;
+    phone = phone.replaceAll(RegExp(r'[\s().-]'), '');
+    if (phone.startsWith('00')) return '+${phone.substring(2)}';
+    if (phone.startsWith('0')) return '+855${phone.substring(1)}';
+    return phone.startsWith('855') ? '+$phone' : phone;
+  }
+
+  static bool isRegisteredIdentifier(String value) =>
+      RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$|^\+[1-9]\d{7,14}$').hasMatch(value);
+
   static Future<String> passwordProof(String email, String password) async {
     final salt = utf8.encode(
-      'angkor-emenu:$authVersion:${email.trim().toLowerCase()}',
+      'angkor-emenu:$authVersion:${normalizeAccount(email)}',
     );
     final key = await Pbkdf2(
       macAlgorithm: Hmac.sha256(),
@@ -88,13 +106,14 @@ class PosApi {
     String email,
     String password, {
     String? username,
+    bool activating = false,
   }) async {
-    final normalizedEmail = email.trim().toLowerCase();
+    final normalizedEmail = normalizeAccount(email);
     return request(
-      ApiEndpoint.login,
+      activating ? ApiEndpoint.activate : ApiEndpoint.login,
       method: 'POST',
       body: {
-        'business_slug': slug,
+        if (!activating || slug.isNotEmpty) 'business_slug': slug,
         'email': normalizedEmail,
         'username': ?username,
         'password_proof': await passwordProof(normalizedEmail, password),
@@ -176,6 +195,36 @@ class PosApi {
       request.headers['Content-Type'] = 'application/json';
       request.bodyBytes = utf8.encode(jsonEncode(body));
     }
+
+    return _send(request);
+  }
+
+  Future<Json> uploadReceiptImage(String token, String kind, List<int> bytes) {
+    if (!{'logo', 'bank_qr'}.contains(kind) || bytes.length > 160 * 1024) {
+      throw const FormatException('receipt_image_invalid');
+    }
+    final request =
+        http.MultipartRequest(
+            'POST',
+            origin.resolve(
+              '${ApiEndpoint.prefix}${ApiEndpoint.posReceiptSettings}/images',
+            ),
+          )
+          ..followRedirects = false
+          ..headers['Authorization'] = 'Bearer $token'
+          ..fields['kind'] = kind
+          ..files.add(
+            http.MultipartFile.fromBytes(
+              'file',
+              bytes,
+              filename: '$kind.png',
+              contentType: http.MediaType('image', 'png'),
+            ),
+          );
+    return _send(request, expectedStatus: 201);
+  }
+
+  Future<Json> _send(http.BaseRequest request, {int? expectedStatus}) async {
     final http.Response response;
     try {
       response = await (() async {
@@ -200,6 +249,7 @@ class PosApi {
     }
     if (response.statusCode >= 200 &&
         response.statusCode < 300 &&
+        (expectedStatus == null || response.statusCode == expectedStatus) &&
         data != null) {
       return data;
     }

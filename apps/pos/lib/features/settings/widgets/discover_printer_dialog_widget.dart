@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -28,6 +30,9 @@ class _DiscoverPrinterDialogState extends State<DiscoverPrinterDialogWidget> {
   List<String> ranges = [];
   String? range, error;
   bool loading = true, scanning = false, probing = false;
+  bool findingBluetooth = false;
+  Set<String>? bluetoothIds;
+  List<String> nearby = [];
   double progress = 0;
 
   @override
@@ -45,6 +50,7 @@ class _DiscoverPrinterDialogState extends State<DiscoverPrinterDialogWidget> {
   Future<void> load() async {
     setState(() {
       loading = true;
+      bluetoothIds = null;
       error = null;
     });
     try {
@@ -75,10 +81,47 @@ class _DiscoverPrinterDialogState extends State<DiscoverPrinterDialogWidget> {
     if (mounted) setState(() => loading = false);
   }
 
+  Future<void> findBluetooth() async {
+    setState(() {
+      findingBluetooth = true;
+      bluetoothIds = {};
+      nearby = [];
+      error = null;
+    });
+    try {
+      final found = await discovery.bluetooth();
+      if (!mounted) return;
+      setState(() {
+        nearby = found.nearby;
+        for (final device in found.endpoints) {
+          final id = device.settings.identity;
+          devices[id] = DiscoveredPrinter(
+            selected[id] ?? devices[id]?.settings ?? device.settings,
+            device.description,
+          );
+          bluetoothIds!.add(id);
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => error = 'printer_discovery_failed');
+    } finally {
+      if (mounted) setState(() => findingBluetooth = false);
+    }
+  }
+
+  Future<void> pairBluetooth() async {
+    try {
+      await discovery.openBluetoothSettings();
+    } catch (_) {
+      if (mounted) setState(() => error = 'printer_bluetooth_settings_failed');
+    }
+  }
+
   Future<void> scan() async {
     if (range == null || scanning) return;
     setState(() {
       scanning = true;
+      bluetoothIds = null;
       progress = 0;
       error = null;
     });
@@ -119,6 +162,7 @@ class _DiscoverPrinterDialogState extends State<DiscoverPrinterDialogWidget> {
     }
     setState(() {
       probing = true;
+      bluetoothIds = null;
       error = null;
     });
     final available = await discovery.probe(address, number);
@@ -204,10 +248,21 @@ class _DiscoverPrinterDialogState extends State<DiscoverPrinterDialogWidget> {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     OutlinedButton.icon(
-                      onPressed: loading || scanning ? null : load,
+                      onPressed: loading || scanning || findingBluetooth
+                          ? null
+                          : load,
                       icon: const Icon(Icons.usb),
                       label: Text('printer_refresh_devices'.tr),
                     ),
+                    if (Platform.isWindows)
+                      OutlinedButton.icon(
+                        onPressed:
+                            loading || scanning || probing || findingBluetooth
+                            ? null
+                            : findBluetooth,
+                        icon: const Icon(Icons.bluetooth_searching),
+                        label: Text('printer_find_bluetooth'.tr),
+                      ),
                     if (ranges.isNotEmpty)
                       DropdownButton<String>(
                         value: range,
@@ -225,7 +280,7 @@ class _DiscoverPrinterDialogState extends State<DiscoverPrinterDialogWidget> {
                     OutlinedButton.icon(
                       onPressed: scanning
                           ? discovery.cancel
-                          : range == null
+                          : range == null || findingBluetooth
                           ? null
                           : scan,
                       icon: Icon(scanning ? Icons.stop : Icons.wifi_find),
@@ -238,7 +293,7 @@ class _DiscoverPrinterDialogState extends State<DiscoverPrinterDialogWidget> {
                     ),
                   ],
                 ),
-                if (loading || scanning)
+                if (loading || scanning || findingBluetooth)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     child: LinearProgressIndicator(
@@ -246,38 +301,42 @@ class _DiscoverPrinterDialogState extends State<DiscoverPrinterDialogWidget> {
                     ),
                   ),
                 const SizedBox(height: 16),
-                Text('printer_network_hint'.tr),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    SizedBox(
-                      width: 230,
-                      child: TextField(
-                        controller: host,
-                        decoration: InputDecoration(
-                          labelText: 'printer_host'.tr,
+                if (bluetoothIds == null) ...[
+                  Text('printer_network_hint'.tr),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      SizedBox(
+                        width: 230,
+                        child: TextField(
+                          controller: host,
+                          decoration: InputDecoration(
+                            labelText: 'printer_host'.tr,
+                          ),
                         ),
                       ),
-                    ),
-                    SizedBox(
-                      width: 100,
-                      child: TextField(
-                        controller: port,
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(
-                          labelText: 'printer_port'.tr,
+                      SizedBox(
+                        width: 100,
+                        child: TextField(
+                          controller: port,
+                          keyboardType: TextInputType.number,
+                          decoration: InputDecoration(
+                            labelText: 'printer_port'.tr,
+                          ),
                         ),
                       ),
-                    ),
-                    OutlinedButton(
-                      onPressed: probing ? null : addNetwork,
-                      child: Text('printer_add_network'.tr),
-                    ),
-                  ],
-                ),
+                      OutlinedButton(
+                        onPressed: probing || findingBluetooth
+                            ? null
+                            : addNetwork,
+                        child: Text('printer_add_network'.tr),
+                      ),
+                    ],
+                  ),
+                ],
                 if (error != null)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
@@ -289,8 +348,30 @@ class _DiscoverPrinterDialogState extends State<DiscoverPrinterDialogWidget> {
                     ),
                   ),
                 const SizedBox(height: 16),
-                if (!loading && devices.isEmpty) Text('receipt_no_printers'.tr),
-                for (final device in devices.values)
+                if (bluetoothIds != null && !findingBluetooth) ...[
+                  if (bluetoothIds!.isEmpty && error == null)
+                    Text('printer_no_bluetooth'.tr),
+                  for (final name in nearby)
+                    ListTile(
+                      leading: const Icon(Icons.bluetooth),
+                      title: Text(name),
+                      subtitle: Text('printer_bluetooth_needs_pairing'.tr),
+                    ),
+                  Text('printer_bluetooth_pair_hint'.tr),
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TextButton.icon(
+                      onPressed: pairBluetooth,
+                      icon: const Icon(Icons.bluetooth),
+                      label: Text('printer_bluetooth_settings'.tr),
+                    ),
+                  ),
+                ],
+                if (bluetoothIds == null && !loading && devices.isEmpty)
+                  Text('receipt_no_printers'.tr),
+                for (final device in devices.values.where(
+                  (d) => bluetoothIds?.contains(d.settings.identity) ?? true,
+                ))
                   Card(
                     child: Row(
                       children: [
@@ -439,6 +520,7 @@ class _DeviceOptionsState extends State<_DeviceOptions> {
             context,
             ReceiptPrinterSettings(
               name: old.name,
+              alias: old.alias,
               transport: old.transport,
               host: old.host,
               port: old.port,

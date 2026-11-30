@@ -11,7 +11,6 @@ import '../../core/pos_api.dart';
 import 'receipt_data.dart';
 import 'receipt_bill_info.dart';
 import 'receipt_fields.dart';
-import 'receipt_assets.dart';
 
 class ReceiptFonts {
   static Future<void>? _fontRegistration;
@@ -59,18 +58,26 @@ class PrinterGeometry {
   const PrinterGeometry({
     required this.dpi,
     required this.widthDots,
+    this.labelTspl = false,
     this.leftMarginDots = 0,
+    this.hardwareLeftDots = 0,
+    this.hardwareTopDots = 0,
+    this.maxHeightDots,
   });
   final int dpi, widthDots, leftMarginDots;
+  final bool labelTspl;
+  /// Location of the drawable raster's origin on the physical page.
+  final int hardwareLeftDots, hardwareTopDots;
+  final int? maxHeightDots;
   double points(num value) => value * dpi / 72;
   double mm(num value) => value * dpi / 25.4;
-  void validate() {
+  void validate({bool label = false}) {
     if (dpi < 72 ||
         dpi > 1200 ||
-        widthDots < 128 ||
+        widthDots < (label ? 1 : 128) ||
         widthDots > 5000 ||
         leftMarginDots < 0 ||
-        leftMarginDots >= widthDots - 64) {
+        leftMarginDots >= widthDots - (label ? mm(4).ceil() : 64)) {
       throw const FormatException('receipt_invalid_printer');
     }
   }
@@ -172,21 +179,14 @@ class ReceiptRenderer {
     required Json layout,
     required PrinterGeometry printer,
     ui.Image? logo,
+    ui.Image? bankQr,
   }) async {
-    printer.validate();
+    printer.validate(label: data.status == 'label');
     if (layout['version'] != 1 || layout['blocks'] is! List) {
       throw const FormatException('receipt_invalid_layout');
     }
     await ReceiptFonts.load();
-    final encoded = layout['bank_qr_png'] as String?;
-    final bankQr = encoded != null && data.status == 'bill_requested'
-        ? await decodeReceiptPng(encoded)
-        : null;
-    try {
-      return _paint(data, layout, printer, logo, bankQr);
-    } finally {
-      bankQr?.dispose();
-    }
+    return _paint(data, layout, printer, logo, data.status == 'bill_requested' ? bankQr : null);
   }
 
   RenderedReceipt _paint(
@@ -213,13 +213,14 @@ class ReceiptRenderer {
       ui.TextAlign.left,
       ui.Color(0xff000000),
     ).merge(layout);
+    final inset = printer.mm((layout['inset_mm'] as num?) ?? 2);
     final bottom = engine.blocks(
       jsonRows(layout['blocks']),
       {},
       root,
-      printer.leftMarginDots + printer.mm(2),
-      printer.mm(2),
-      printer.widthDots - printer.leftMarginDots - printer.mm(4),
+      printer.leftMarginDots + inset,
+      inset,
+      printer.widthDots - printer.leftMarginDots - 2 * inset,
     );
     if (bottom > 200000) {
       recorder.endRecording().dispose();
@@ -228,7 +229,7 @@ class ReceiptRenderer {
     return RenderedReceipt(
       recorder.endRecording(),
       printer.widthDots,
-      math.max(1, (bottom + printer.mm(2)).ceil()),
+      math.max(1, (bottom + inset).ceil()),
       engine.records,
     );
   }
@@ -274,12 +275,15 @@ class _Layout {
     List<InlineSpan>? spans,
     bool useSelectedFace = false,
     bool fitWidth = false,
+    bool strikeThrough = false,
   }) {
     if (value.isEmpty && spans == null) return y;
     final painter = TextPainter(
       text: TextSpan(
         text: spans == null ? value : null,
-        style: textStyle(style, useSelectedFace: useSelectedFace),
+        style: textStyle(style, useSelectedFace: useSelectedFace).copyWith(
+          decoration: strikeThrough ? ui.TextDecoration.lineThrough : null,
+        ),
         children: spans,
       ),
       textAlign: style.align,
@@ -490,6 +494,9 @@ class _Layout {
         y,
         width,
         useSelectedFace: block['use_selected_face'] == true,
+        fitWidth: block['fit_width'] == true,
+        strikeThrough: block['strike_when'] is String &&
+            fields.raw(block['strike_when'] as String, scope) == true,
       );
     }
     if (block['divider'] == true) {
@@ -777,9 +784,10 @@ class _Layout {
       style.merge({'bold': true, ...header}),
       heading: true,
     );
-    for (final (index, value) in jsonRows(
-      fields.data.value[payment ? 'payments' : 'products'],
-    ).indexed) {
+    final rows = !payment && block['group_products'] == true
+        ? fields.groupedProducts()
+        : jsonRows(fields.data.value[payment ? 'payments' : 'products']);
+    for (final (index, value) in rows.indexed) {
       if (index > 0 && block['item_divider'] == true) {
         canvas.drawLine(
           ui.Offset(x, bottom),

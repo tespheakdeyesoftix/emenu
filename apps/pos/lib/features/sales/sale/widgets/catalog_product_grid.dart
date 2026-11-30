@@ -26,11 +26,20 @@ String _cardPrice(Json product, String currency) {
     highest = max(highest, price);
   }
   final from = lowest.toMinorCurrency(currency);
-  return lowest == highest ? from : '$from – ${highest.toMinorCurrency(currency)}';
+  return lowest == highest
+      ? from
+      : '$from – ${highest.toMinorCurrency(currency)}';
 }
 
 class CatalogProductGrid extends GetView<SaleController> {
-  const CatalogProductGrid({super.key, this.bottomPadding = 0});
+  const CatalogProductGrid({
+    super.key,
+    this.bottomPadding = 0,
+    this.onProductSelected,
+    this.orderQuantities = const {},
+  });
+  final ValueChanged<Json>? onProductSelected;
+  final Map<String, num> orderQuantities;
 
   final double bottomPadding;
 
@@ -100,6 +109,8 @@ class CatalogProductGrid extends GetView<SaleController> {
       products: products,
       emptyProducts: emptyProducts,
       bottomPadding: bottomPadding,
+      onProductSelected: onProductSelected,
+      orderQuantities: orderQuantities,
     );
   });
 }
@@ -114,9 +125,13 @@ class _PagedCatalogGrid extends StatefulWidget {
     required this.products,
     required this.emptyProducts,
     required this.bottomPadding,
+    required this.onProductSelected,
+    required this.orderQuantities,
   });
 
   final SaleController controller;
+  final ValueChanged<Json>? onProductSelected;
+  final Map<String, num> orderQuantities;
   final ProductCardLayout layout;
   final SaleScreenSettings settings;
   final List<Json> folders;
@@ -202,7 +217,11 @@ class _PagedCatalogGridState extends State<_PagedCatalogGrid> {
     final products = widget.products;
     final controller = widget.controller;
     const gap = 8.0;
-    final extent = ProductCard.gridExtent(context, widget.layout, widget.settings);
+    final extent = ProductCard.gridExtent(
+      context,
+      widget.layout,
+      widget.settings,
+    );
     final delegate = switch (widget.layout) {
       ProductCardLayout.imageTop => SliverGridDelegateWithMaxCrossAxisExtent(
         maxCrossAxisExtent: 208,
@@ -255,13 +274,19 @@ class _PagedCatalogGridState extends State<_PagedCatalogGrid> {
           if (products.isNotEmpty)
             Obx(() {
               final quantities = <String, num>{};
-              for (final line in controller.service.cart) {
-                if (line.voided) continue;
-                final id = line.product['id'] as String;
-                quantities[id] = (quantities[id] ?? 0) + line.quantity;
+              if (widget.onProductSelected != null) {
+                quantities.addAll(widget.orderQuantities);
+              } else {
+                for (final line in controller.service.cart) {
+                  if (line.voided) continue;
+                  final id = line.product['id'] as String;
+                  quantities[id] = (quantities[id] ?? 0) + line.quantity;
+                }
               }
               final currency = controller.service.currency;
-              final language = controller.screenSettings.languageCode(Get.locale?.languageCode ?? 'km');
+              final language = controller.screenSettings.languageCode(
+                Get.locale?.languageCode ?? 'km',
+              );
               final favorites = controller.service.favoriteProductIds;
               return SliverGrid.builder(
                 gridDelegate: delegate,
@@ -280,7 +305,13 @@ class _PagedCatalogGridState extends State<_PagedCatalogGrid> {
                     orderedQuantity: normalizedQuantity(
                       quantities[product['id']] ?? 0,
                     ),
-                    onTap: () => controller.addProduct(context, product),
+                    onTap: () {
+                      if (widget.onProductSelected case final select?) {
+                        select(product);
+                      } else {
+                        controller.addProduct(context, product);
+                      }
+                    },
                     isFavorite: favorites.contains(id),
                     onFavoriteTap: () =>
                         controller.service.toggleProductFavorite(id),

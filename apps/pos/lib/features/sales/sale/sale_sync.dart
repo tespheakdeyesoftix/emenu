@@ -593,6 +593,8 @@ class SaleSync {
       commandId: '${sale.id}_checkout',
       body: {
         'revision': draft['revision'],
+        if (savedDraft.containsKey('sale_type')) 'sale_type': savedDraft['sale_type'],
+        if (savedDraft.containsKey('delivery_company')) 'delivery_company': savedDraft['delivery_company'],
         'document_claim': ?request['document_claim'],
         'expected_total_minor': sale.total,
         'expected_context': jsonObject(request['draft'])['expected_context'],

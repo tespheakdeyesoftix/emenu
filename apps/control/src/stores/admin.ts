@@ -1,4 +1,6 @@
+import { controlTokenStorage } from "../utils/controlToken";
 import { defineStore } from "pinia";
+import type { RevenueGroup } from "../../../../shared/revenueGroups";
 import { AUTH_VERSION, createPasswordProof } from "../utils/passwordProof";
 import { compressImageForUpload } from "../utils/imageCompression";
 import { khmerError } from "../utils/khmer";
@@ -145,6 +147,7 @@ export type CatalogQuery = {
   pageSize?: number;
   query?: string;
   categoryId?: string;
+  revenueGroup?: string;
   filter?: CatalogFilter;
   sortBy?: CatalogSort;
   sortDirection?: CatalogSortDirection;
@@ -154,6 +157,7 @@ function catalogFilterParams(options: CatalogQuery) {
   const params = new URLSearchParams();
   if (options.query?.trim()) params.set("query", options.query.trim());
   if (options.categoryId) params.set("categoryId", options.categoryId);
+  if (options.revenueGroup) params.set("revenueGroup", options.revenueGroup);
   if (options.filter && options.filter !== "all") params.set("filter", options.filter);
   return params;
 }
@@ -229,6 +233,7 @@ export type Product = {
   code?: string;
   rating?: number | null;
   categoryId: string;
+  revenueGroup?: string;
   name: string;
   nameKm?: string;
   nameEn?: string;
@@ -255,6 +260,7 @@ export type Product = {
   isOpenPrice?: number | boolean;
   allowSendToKitchen?: number | boolean;
   printerIds?: string[];
+  labelPrinterIds?: string[];
   createdAt?: string;
   updatedAt?: string;
   priceEntries?: ProductPriceDraft[];
@@ -361,6 +367,7 @@ export const useAdminStore = defineStore("admin", {
     } as ReadinessState,
     dashboardCounts: { products: 0, categories: 0, banners: 0 },
     catalogCounts: emptyCatalogCounts(),
+    catalogRevenueGroups: [] as RevenueGroup[],
     catalogPagination: { page: 1, pageSize: 50, total: 0 },
     catalogLoading: false,
     catalogRequestId: 0,
@@ -407,7 +414,7 @@ export const useAdminStore = defineStore("admin", {
       try {
         await this.request("/api/auth/logout", { method: "POST" });
       } finally {
-        localStorage.removeItem("mf_token");
+        controlTokenStorage().removeItem("mf_token");
         if (wasSupportSession) window.close();
         location.assign("/login");
       }
@@ -432,11 +439,11 @@ export const useAdminStore = defineStore("admin", {
           authVersion: AUTH_VERSION,
         }),
       });
-      localStorage.setItem("mf_token", result.token);
+      controlTokenStorage().setItem("mf_token", result.token);
       this.notify("បានប្តូរពាក្យសម្ងាត់ដោយជោគជ័យ។");
     },
     async request(path: string, init?: RequestInit, responseType: "json" | "blob" = "json") {
-      const token = localStorage.getItem("mf_token");
+      const token = controlTokenStorage().getItem("mf_token");
       const response = await fetch(`${API}${path}`, {
         ...init,
         credentials: "include",
@@ -449,12 +456,12 @@ export const useAdminStore = defineStore("admin", {
         },
       });
       if (response.status === 401) {
-        localStorage.removeItem("mf_token");
+        controlTokenStorage().removeItem("mf_token");
         if (location.pathname !== "/login") {
           const orderAlert = location.pathname === "/orders"
             ? telegramOrderQuery(Object.fromEntries(new URLSearchParams(location.search)))
             : undefined;
-          location.assign(orderAlert ? `/login?${new URLSearchParams(Object.entries(orderAlert))}` : "/login");
+          location.assign(location.pathname === "/selling/pos-profiles" ? "/login?next=posProfiles" : orderAlert ? `/login?${new URLSearchParams(Object.entries(orderAlert))}` : "/login");
         }
         throw new Error(
           "សម័យប្រើប្រាស់របស់អ្នកបានផុតកំណត់។ សូមចូលគណនីម្តងទៀត។",
@@ -514,6 +521,7 @@ export const useAdminStore = defineStore("admin", {
       };
       this.dashboardCounts = { products: 0, categories: 0, banners: 0 };
       this.catalogCounts = emptyCatalogCounts();
+      this.catalogRevenueGroups = [];
       this.catalogPagination = { page: 1, pageSize: 50, total: 0 };
       this.categories = [];
       this.products = [];
@@ -597,6 +605,7 @@ export const useAdminStore = defineStore("admin", {
           total: this.products.length,
         };
         this.catalogCounts = catalog?.counts || emptyCatalogCounts();
+        this.catalogRevenueGroups = catalog?.revenueGroups || [];
         this.priceLists = pricing?.priceLists || [];
         this.activePriceListId = pricing?.activePriceListId || this.business.activePriceListId;
         this.business.activePriceListId = this.activePriceListId;
@@ -662,6 +671,7 @@ export const useAdminStore = defineStore("admin", {
           total: this.products.length,
         };
         this.catalogCounts = catalog.counts || emptyCatalogCounts();
+        this.catalogRevenueGroups = catalog.revenueGroups || [];
       } finally {
         if (requestId === this.catalogRequestId) this.catalogLoading = false;
       }
@@ -849,6 +859,7 @@ export const useAdminStore = defineStore("admin", {
         code: payload.code,
         rating: payload.rating ?? null,
         categoryId: payload.categoryId || this.categories[0]?.id,
+        revenueGroup: payload.revenueGroup,
         name: payload.nameKm || "មុខម្ហូបគ្មានឈ្មោះ",
         nameKm: payload.nameKm,
         nameEn: payload.nameEn,
@@ -874,6 +885,7 @@ export const useAdminStore = defineStore("admin", {
         isOpenPrice: payload.isOpenPrice ? 1 : 0,
         allowSendToKitchen: payload.allowSendToKitchen ? 1 : 0,
         printerIds: payload.allowSendToKitchen ? [...(payload.printerIds ?? [])] : [],
+        labelPrinterIds: [...(payload.labelPrinterIds ?? [])],
       };
       const response = await this.request("/api/admin/products", {
         method: "POST",

@@ -296,7 +296,9 @@
     },
     "/api/integrations/pos/v1/auth/login": {
       "post": {
-        "tags": ["POS sign-in"],
+        "tags": [
+          "POS sign-in"
+        ],
         "summary": "Sign in for profile discovery",
         "description": "Use the business slug and existing eMenu PBKDF2 password proof. For a staff username, include it together with the resolved email and proof. The discovery token lasts 15 minutes.",
         "security": [],
@@ -329,19 +331,29 @@
     },
     "/api/integrations/pos/v1/auth/resolve-username": {
       "post": {
-        "tags": ["POS sign-in"],
+        "tags": [
+          "POS sign-in"
+        ],
         "summary": "Resolve a staff username for password proof derivation",
         "description": "Requires a profile token for an owner or manager. The staff member needs access to the active profile.",
-        "security": [{ "PosBearer": [] }],
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": ["username"],
+                "required": [
+                  "username"
+                ],
                 "properties": {
-                  "username": { "$ref": "#/components/schemas/StaffUsername" }
+                  "username": {
+                    "$ref": "#/components/schemas/StaffUsername"
+                  }
                 }
               }
             }
@@ -354,54 +366,85 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["email"],
+                  "required": [
+                    "email"
+                  ],
                   "properties": {
-                    "email": { "type": "string", "format": "email" }
+                    "email": {
+                      "type": "string",
+                      "format": "email"
+                    }
                   }
                 }
               }
             }
           },
-          "default": { "$ref": "#/components/responses/Error" }
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       }
     },
     "/api/integrations/pos/v1/staff": {
       "get": {
-        "tags": ["Owner and manager setup"],
+        "tags": [
+          "Owner and manager setup"
+        ],
         "summary": "Get the caller's username or list eligible staff as an owner or manager",
-        "security": [{ "PosBearer": [] }],
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
         "parameters": [
-          { "$ref": "#/components/parameters/Page" },
-          { "$ref": "#/components/parameters/PageSize" }
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
         ],
         "responses": {
           "200": {
             "description": "Staff and their current POS usernames",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/StaffUsernamePage" }
+                "schema": {
+                  "$ref": "#/components/schemas/StaffUsernamePage"
+                }
               }
             }
           },
-          "default": { "$ref": "#/components/responses/Error" }
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       }
     },
     "/api/integrations/pos/v1/staff/{user_id}/username": {
       "put": {
-        "tags": ["Owner and manager setup"],
+        "tags": [
+          "Owner and manager setup"
+        ],
         "summary": "Assign or remove a POS username",
         "description": "Requires a profile token. Staff can update their own username. Owners and managers can also update eligible staff for the active profile. Usernames are unique per business.",
-        "security": [{ "PosBearer": [] }],
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "user_id",
             "in": "path",
             "required": true,
-            "schema": { "$ref": "#/components/schemas/Id" }
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
           },
-          { "$ref": "#/components/parameters/IdempotencyKey" }
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
         ],
         "requestBody": {
           "required": true,
@@ -409,7 +452,9 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": ["username"],
+                "required": [
+                  "username"
+                ],
                 "properties": {
                   "username": {
                     "$ref": "#/components/schemas/NullableStaffUsername"
@@ -430,13 +475,17 @@
               }
             }
           },
-          "default": { "$ref": "#/components/responses/Error" }
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       }
     },
     "/api/integrations/pos/v1/profiles": {
       "get": {
-        "tags": ["POS sign-in"],
+        "tags": [
+          "POS sign-in"
+        ],
         "summary": "List profiles available to the operator",
         "description": "Accepts a discovery token or a valid profile token. Returns only active profiles allowed for the current user. A profile token also requires continued access to its current profile.",
         "security": [
@@ -471,7 +520,9 @@
     },
     "/api/integrations/pos/v1/sessions": {
       "post": {
-        "tags": ["POS sign-in"],
+        "tags": [
+          "POS sign-in"
+        ],
         "summary": "Start a profile-bound POS session",
         "description": "Accepts a discovery token to start a 12-hour profile session, or a valid password-authorized profile token to switch within the same branch. Switching rechecks source and target grants and cannot extend the source token expiry. Device-renewed tokens return PASSWORD_SESSION_REQUIRED; obtain a new discovery token with the current user password. Existing profile sessions remain valid for queued sync.",
         "security": [
@@ -508,7 +559,9 @@
     },
     "/api/integrations/pos/v1/sessions/current": {
       "delete": {
-        "tags": ["POS sign-in"],
+        "tags": [
+          "POS sign-in"
+        ],
         "summary": "Revoke the bearer token used for this request",
         "security": [
           {
@@ -534,15 +587,23 @@
     },
     "/api/integrations/pos/v1/devices": {
       "post": {
-        "tags": ["POS sign-in"],
+        "tags": [
+          "POS sign-in"
+        ],
         "summary": "Enroll a device signing key",
         "description": "Use the profile token from a password sign-in. Repeat the same request with the enrolled public key to recover a lost response.",
-        "security": [{ "PosBearer": [] }],
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/DeviceEnrollment" }
+              "schema": {
+                "$ref": "#/components/schemas/DeviceEnrollment"
+              }
             }
           }
         },
@@ -551,21 +612,35 @@
             "description": "Enrolled",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/DeviceCredential" }
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceCredential"
+                }
               }
             }
           },
-          "default": { "$ref": "#/components/responses/Error" }
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       },
       "get": {
-        "tags": ["POS sign-in"],
+        "tags": [
+          "POS sign-in"
+        ],
         "summary": "List credentials for the selected profile",
         "description": "Owners and managers see the profile's credentials. Staff see their own credentials.",
-        "security": [{ "PosBearer": [] }],
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
         "parameters": [
-          { "$ref": "#/components/parameters/Page" },
-          { "$ref": "#/components/parameters/PageSize" }
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
         ],
         "responses": {
           "200": {
@@ -574,7 +649,12 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["devices", "page", "page_size", "has_more"],
+                  "required": [
+                    "devices",
+                    "page",
+                    "page_size",
+                    "has_more"
+                  ],
                   "properties": {
                     "devices": {
                       "type": "array",
@@ -582,29 +662,45 @@
                         "$ref": "#/components/schemas/DeviceCredential"
                       }
                     },
-                    "page": { "type": "integer" },
-                    "page_size": { "type": "integer" },
-                    "has_more": { "type": "boolean" }
+                    "page": {
+                      "type": "integer"
+                    },
+                    "page_size": {
+                      "type": "integer"
+                    },
+                    "has_more": {
+                      "type": "boolean"
+                    }
                   }
                 }
               }
             }
           },
-          "default": { "$ref": "#/components/responses/Error" }
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       }
     },
     "/api/integrations/pos/v1/devices/{credential_id}": {
       "delete": {
-        "tags": ["POS sign-in"],
+        "tags": [
+          "POS sign-in"
+        ],
         "summary": "Revoke a device credential and its bearer tokens",
-        "security": [{ "PosBearer": [] }],
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "credential_id",
             "in": "path",
             "required": true,
-            "schema": { "$ref": "#/components/schemas/Id" }
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
           }
         ],
         "responses": {
@@ -612,17 +708,23 @@
             "description": "Revoked",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Ok" }
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
               }
             }
           },
-          "default": { "$ref": "#/components/responses/Error" }
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       }
     },
     "/api/integrations/pos/v1/auth/device-session": {
       "post": {
-        "tags": ["POS sign-in"],
+        "tags": [
+          "POS sign-in"
+        ],
         "summary": "Renew a profile-bound POS session with a signed proof",
         "description": "Sign the credential ID, Unix timestamp, and a fresh nonce with the enrolled Ed25519 private key. The returned bearer lasts 12 hours.",
         "security": [],
@@ -630,7 +732,9 @@
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/DeviceProof" }
+              "schema": {
+                "$ref": "#/components/schemas/DeviceProof"
+              }
             }
           }
         },
@@ -641,12 +745,18 @@
               "application/json": {
                 "schema": {
                   "allOf": [
-                    { "$ref": "#/components/schemas/ProfileSession" },
+                    {
+                      "$ref": "#/components/schemas/ProfileSession"
+                    },
                     {
                       "type": "object",
-                      "required": ["user_id"],
+                      "required": [
+                        "user_id"
+                      ],
                       "properties": {
-                        "user_id": { "$ref": "#/components/schemas/Id" }
+                        "user_id": {
+                          "$ref": "#/components/schemas/Id"
+                        }
                       }
                     }
                   ]
@@ -654,15 +764,23 @@
               }
             }
           },
-          "default": { "$ref": "#/components/responses/Error" }
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       }
     },
     "/api/integrations/pos/v1/store-authority": {
       "get": {
-        "tags": ["POS sign-in"],
+        "tags": [
+          "POS sign-in"
+        ],
         "summary": "Read the branch's offline store assignment",
-        "security": [{ "PosBearer": [] }],
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "Current assignment or null",
@@ -670,12 +788,18 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["authority"],
+                  "required": [
+                    "authority"
+                  ],
                   "properties": {
                     "authority": {
                       "anyOf": [
-                        { "$ref": "#/components/schemas/StoreAssignment" },
-                        { "type": "null" }
+                        {
+                          "$ref": "#/components/schemas/StoreAssignment"
+                        },
+                        {
+                          "type": "null"
+                        }
                       ]
                     }
                   }
@@ -683,34 +807,62 @@
               }
             }
           },
-          "default": { "$ref": "#/components/responses/Error" }
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       },
       "post": {
-        "tags": ["POS sign-in"],
+        "tags": [
+          "POS sign-in"
+        ],
         "summary": "Assign an idle branch to the owner's enrolled device",
         "description": "The same device can repeat the claim to recover a lost response. An assigned branch accepts operating writes from its designated device through the store journal.",
-        "security": [{ "PosBearer": [] }],
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
         "responses": {
-          "200": { "$ref": "#/components/responses/StoreClaim" },
-          "201": { "$ref": "#/components/responses/StoreClaim" },
-          "default": { "$ref": "#/components/responses/Error" }
+          "200": {
+            "$ref": "#/components/responses/StoreClaim"
+          },
+          "201": {
+            "$ref": "#/components/responses/StoreClaim"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       },
       "delete": {
-        "tags": ["POS sign-in"],
+        "tags": [
+          "POS sign-in"
+        ],
         "summary": "Release an idle branch after its journal is acknowledged",
-        "security": [{ "PosBearer": [] }],
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": ["epoch", "last_sequence"],
+                "required": [
+                  "epoch",
+                  "last_sequence"
+                ],
                 "properties": {
-                  "epoch": { "$ref": "#/components/schemas/Id" },
-                  "last_sequence": { "type": "integer", "minimum": 0 }
+                  "epoch": {
+                    "$ref": "#/components/schemas/Id"
+                  },
+                  "last_sequence": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
                 }
               }
             }
@@ -721,43 +873,76 @@
             "description": "Released",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Ok" }
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
               }
             }
           },
-          "default": { "$ref": "#/components/responses/Error" }
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       }
     },
     "/api/integrations/pos/v1/store-operations": {
       "post": {
-        "tags": ["Working days and shifts", "POS sales"],
+        "tags": [
+          "Working days and shifts",
+          "POS sales"
+        ],
         "summary": "Import one saved store operation",
         "description": "Use an operator's bearer on the designated device. The next sequence and the complete operation commit together. Repeat the exact body and idempotency key after an interrupted response. The body limit is 1,000,000 bytes.",
-        "security": [{ "PosBearer": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/StoreOperation" }
+              "schema": {
+                "$ref": "#/components/schemas/StoreOperation"
+              }
             }
           }
         },
         "responses": {
-          "200": { "$ref": "#/components/responses/StoreOperationResult" },
-          "201": { "$ref": "#/components/responses/StoreOperationResult" },
-          "default": { "$ref": "#/components/responses/Error" }
+          "200": {
+            "$ref": "#/components/responses/StoreOperationResult"
+          },
+          "201": {
+            "$ref": "#/components/responses/StoreOperationResult"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       }
     },
     "/api/integrations/pos/v1/store-operations/recover": {
       "post": {
-        "tags": ["Owner and manager setup"],
+        "tags": [
+          "Owner and manager setup"
+        ],
         "summary": "Approve a saved store operation after operator access is removed",
         "description": "Use an enrolled owner session from the designated register. Send the complete original envelope and its original idempotency key. The approving profile must be in the same branch.",
-        "security": [{ "PosBearer": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -771,34 +956,56 @@
                   "operation"
                 ],
                 "properties": {
-                  "profile_id": { "$ref": "#/components/schemas/Id" },
-                  "operator_id": { "$ref": "#/components/schemas/Id" },
+                  "profile_id": {
+                    "$ref": "#/components/schemas/Id"
+                  },
+                  "operator_id": {
+                    "$ref": "#/components/schemas/Id"
+                  },
                   "reason": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 500
                   },
-                  "operation": { "$ref": "#/components/schemas/StoreOperation" }
+                  "operation": {
+                    "$ref": "#/components/schemas/StoreOperation"
+                  }
                 }
               }
             }
           }
         },
         "responses": {
-          "200": { "$ref": "#/components/responses/StoreOperationResult" },
-          "201": { "$ref": "#/components/responses/StoreOperationResult" },
-          "default": { "$ref": "#/components/responses/Error" }
+          "200": {
+            "$ref": "#/components/responses/StoreOperationResult"
+          },
+          "201": {
+            "$ref": "#/components/responses/StoreOperationResult"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       }
     },
     "/api/integrations/pos/v1/store-operations/recoveries": {
       "get": {
-        "tags": ["Owner and manager setup"],
+        "tags": [
+          "Owner and manager setup"
+        ],
         "summary": "List approvals recorded for the selected branch",
-        "security": [{ "PosBearer": [] }],
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
         "parameters": [
-          { "$ref": "#/components/parameters/Page" },
-          { "$ref": "#/components/parameters/PageSize" }
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
         ],
         "responses": {
           "200": {
@@ -807,7 +1014,12 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["recoveries", "page", "page_size", "has_more"],
+                  "required": [
+                    "recoveries",
+                    "page",
+                    "page_size",
+                    "has_more"
+                  ],
                   "properties": {
                     "recoveries": {
                       "type": "array",
@@ -815,25 +1027,34 @@
                         "$ref": "#/components/schemas/StoreRecoveryApproval"
                       }
                     },
-                    "page": { "type": "integer", "minimum": 1 },
+                    "page": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
                     "page_size": {
                       "type": "integer",
                       "minimum": 1,
                       "maximum": 100
                     },
-                    "has_more": { "type": "boolean" }
+                    "has_more": {
+                      "type": "boolean"
+                    }
                   }
                 }
               }
             }
           },
-          "default": { "$ref": "#/components/responses/Error" }
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       }
     },
     "/api/integrations/pos/v1/context": {
       "get": {
-        "tags": ["POS context and catalog"],
+        "tags": [
+          "POS context and catalog"
+        ],
         "summary": "Read profile settings and current operating state",
         "security": [
           {
@@ -859,7 +1080,9 @@
     },
     "/api/integrations/pos/v1/catalog": {
       "get": {
-        "tags": ["POS context and catalog"],
+        "tags": [
+          "POS context and catalog"
+        ],
         "summary": "Read priced products and the configured catalog hierarchy",
         "description": "The page applies to products. The eligible hierarchy and selectable price lists are included on each page. Product and portion prices use the profile default, or the business pricing rules when the profile inherits them.",
         "security": [
@@ -872,7 +1095,9 @@
             "name": "menu_id",
             "in": "query",
             "description": "For menu-based profiles, return the selected menu or submenu and its descendants. The chosen menu must be inside the active profile catalog.",
-            "schema": { "$ref": "#/components/schemas/Id" }
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
           },
           {
             "$ref": "#/components/parameters/Page"
@@ -900,7 +1125,9 @@
     },
     "/api/integrations/pos/v1/tables": {
       "get": {
-        "tags": ["POS context and catalog"],
+        "tags": [
+          "POS context and catalog"
+        ],
         "summary": "List branch tables and this profile’s open bills",
         "security": [
           {
@@ -934,7 +1161,9 @@
     },
     "/api/integrations/pos/v1/customers": {
       "get": {
-        "tags": ["POS context and catalog"],
+        "tags": [
+          "POS context and catalog"
+        ],
         "summary": "List customers in the business directory",
         "security": [
           {
@@ -968,7 +1197,9 @@
     },
     "/api/integrations/pos/v1/working-days": {
       "get": {
-        "tags": ["Working days and shifts"],
+        "tags": [
+          "Working days and shifts"
+        ],
         "summary": "List working days for the profile’s branch",
         "security": [
           {
@@ -1000,7 +1231,9 @@
         }
       },
       "post": {
-        "tags": ["Working days and shifts"],
+        "tags": [
+          "Working days and shifts"
+        ],
         "summary": "Open a working day for the branch",
         "description": "Requires the operator's allow_start_working_day permission and a profile that uses working days.",
         "security": [
@@ -1042,7 +1275,9 @@
     },
     "/api/integrations/pos/v1/working-days/{id}": {
       "get": {
-        "tags": ["Working days and shifts"],
+        "tags": [
+          "Working days and shifts"
+        ],
         "summary": "Get a branch working day",
         "security": [
           {
@@ -1073,7 +1308,9 @@
     },
     "/api/integrations/pos/v1/working-days/{id}/close": {
       "post": {
-        "tags": ["Working days and shifts"],
+        "tags": [
+          "Working days and shifts"
+        ],
         "summary": "Close the working day",
         "description": "Requires an owner or manager. Resolve linked shifts and open bills first.",
         "security": [
@@ -1118,7 +1355,9 @@
     },
     "/api/integrations/pos/v1/cashier-shifts": {
       "get": {
-        "tags": ["Working days and shifts"],
+        "tags": [
+          "Working days and shifts"
+        ],
         "summary": "List cashier shifts for the selected profile",
         "security": [
           {
@@ -1150,7 +1389,9 @@
         }
       },
       "post": {
-        "tags": ["Working days and shifts"],
+        "tags": [
+          "Working days and shifts"
+        ],
         "summary": "Open a cashier shift for the profile",
         "description": "Requires the operator's allow_start_cashier_shift permission and a profile that uses cashier shifts. If working days are enabled, the working day must be open.",
         "security": [
@@ -1192,7 +1433,9 @@
     },
     "/api/integrations/pos/v1/cashier-shifts/{id}": {
       "get": {
-        "tags": ["Working days and shifts"],
+        "tags": [
+          "Working days and shifts"
+        ],
         "summary": "Get a cashier shift and its recorded closing counts",
         "security": [
           {
@@ -1223,7 +1466,9 @@
     },
     "/api/integrations/pos/v1/cashier-shifts/{id}/cash-floats": {
       "get": {
-        "tags": ["Working days and shifts"],
+        "tags": [
+          "Working days and shifts"
+        ],
         "summary": "List opening cash and cash movements",
         "security": [
           {
@@ -1258,7 +1503,9 @@
         }
       },
       "post": {
-        "tags": ["Working days and shifts"],
+        "tags": [
+          "Working days and shifts"
+        ],
         "summary": "Record a cash in or cash out movement",
         "security": [
           {
@@ -1302,7 +1549,9 @@
     },
     "/api/integrations/pos/v1/cashier-shifts/{id}/reconciliation": {
       "get": {
-        "tags": ["Working days and shifts"],
+        "tags": [
+          "Working days and shifts"
+        ],
         "summary": "Read payment rows and the reconciliation revision",
         "description": "Open-shift expected amounts are returned to managers and owners. Completed shifts include the final reconciliation.",
         "security": [
@@ -1332,90 +1581,191 @@
         }
       },
       "post": {
-        "tags": ["Working days and shifts"],
+        "tags": [
+          "Working days and shifts"
+        ],
         "summary": "Review declared counts without closing the shift",
         "description": "Returns each count variance and optional note. Notes are optional during review so staff can identify discrepancies before explaining them; final close requires reasons for nonzero variances.",
-        "security": [{ "PosBearer": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
         "requestBody": {
           "required": true,
-          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CloseShift" } } }
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseShift"
+              }
+            }
+          }
         },
         "responses": {
-          "200": { "description": "Shift ID, activity revision, and count rows with declared_minor and variance_minor." },
-          "default": { "$ref": "#/components/responses/Error" }
+          "200": {
+            "description": "Shift ID, activity revision, and count rows with declared_minor and variance_minor."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       }
     },
     "/api/integrations/pos/v1/commands/{id}": {
       "get": {
-        "tags": ["Working days and shifts"],
+        "tags": [
+          "Working days and shifts"
+        ],
         "summary": "Check whether an operation committed",
-        "security": [{ "PosBearer": [] }],
-        "parameters": [{
-          "name": "id", "in": "path", "required": true,
-          "schema": { "type": "string", "minLength": 8, "maxLength": 128 },
-          "description": "Original idempotency key for the signed-in operator and register."
-        }],
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            },
+            "description": "Original idempotency key for the signed-in operator and register."
+          }
+        ],
         "responses": {
-          "200": { "description": "Saved HTTP status and operation result." },
-          "default": { "$ref": "#/components/responses/Error" }
+          "200": {
+            "description": "Saved HTTP status and operation result."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       }
     },
     "/api/integrations/pos/v1/cashier-shifts/{id}/summary": {
       "get": {
-        "tags": ["Working days and shifts"],
+        "tags": [
+          "Working days and shifts"
+        ],
         "summary": "Read shift sales, tenders, cash activity, and completed counts",
-        "security": [{ "PosBearer": [] }],
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
         "parameters": [
-          { "$ref": "#/components/parameters/Id" },
-          { "name": "scope", "in": "query", "schema": { "enum": ["branch"] },
-            "description": "Manager access to a completed shift within the current branch." }
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "branch"
+              ]
+            },
+            "description": "Manager access to a completed shift within the current branch."
+          }
         ],
         "responses": {
-          "200": { "description": "Shift with sales, payments, cash, movements, tenders, closing_counts, drawer_counts, and can_reopen." },
-          "default": { "$ref": "#/components/responses/Error" }
+          "200": {
+            "description": "Shift with sales, payments, cash, movements, tenders, closing_counts, drawer_counts, and can_reopen."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       }
     },
     "/api/integrations/pos/v1/working-days/{id}/summary": {
       "get": {
-        "tags": ["Working days and shifts"],
+        "tags": [
+          "Working days and shifts"
+        ],
         "summary": "Read branch-day totals and closing blockers as a manager",
-        "security": [{ "PosBearer": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
         "responses": {
-          "200": { "description": "Working day with sales, shifts, open_bills, register_count, and discrepancies." },
-          "default": { "$ref": "#/components/responses/Error" }
+          "200": {
+            "description": "Working day with sales, shifts, open_bills, register_count, and discrepancies."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       }
     },
     "/api/integrations/pos/v1/cashier-shifts/{id}/reopen": {
       "post": {
-        "tags": ["Working days and shifts"],
+        "tags": [
+          "Working days and shifts"
+        ],
         "summary": "Reopen the latest eligible shift as a manager",
-        "security": [{ "PosBearer": [] }],
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
         "parameters": [
-          { "$ref": "#/components/parameters/Id" },
-          { "$ref": "#/components/parameters/IdempotencyKey" }
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
         ],
         "requestBody": {
           "required": true,
-          "content": { "application/json": { "schema": {
-            "type": "object", "required": ["reason"],
-            "properties": { "reason": { "type": "string", "minLength": 1, "maxLength": 500 } }
-          } } }
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "reason"
+                ],
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  }
+                }
+              }
+            }
+          }
         },
         "responses": {
-          "200": { "description": "Reopened shift with a new activity revision." },
-          "default": { "$ref": "#/components/responses/Error" }
+          "200": {
+            "description": "Reopened shift with a new activity revision."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       }
     },
     "/api/integrations/pos/v1/cashier-shifts/{id}/close": {
       "post": {
-        "tags": ["Working days and shifts"],
+        "tags": [
+          "Working days and shifts"
+        ],
         "summary": "Declare counts and close the shift",
         "description": "Each count with a nonzero variance must include a nonblank note explaining the discrepancy (maximum 500 characters). The server calculates variance from its ledger, including for offline store-operation imports. Matching counts can omit the note. A supplied closing_note can provide the reason for nonzero-variance counts without their own note.",
         "security": [
@@ -1460,7 +1810,9 @@
     },
     "/api/integrations/pos/v1/sales": {
       "get": {
-        "tags": ["POS sales"],
+        "tags": [
+          "POS sales"
+        ],
         "summary": "List sales in the profile",
         "security": [
           {
@@ -1468,77 +1820,77 @@
           }
         ],
         "parameters": [
-  {
-    "name": "history",
-    "in": "query",
-    "description": "Active operating-period history plus open bills. Use without other sales filters.",
-    "schema": {
-      "type": "string",
-      "enum": [
-        "active"
-      ]
-    }
-  },
-  {
-    "$ref": "#/components/parameters/Page"
-  },
-  {
-    "$ref": "#/components/parameters/PageSize"
-  },
-  {
-    "name": "status",
-    "in": "query",
-    "schema": {
-      "type": "string",
-      "enum": [
-        "open",
-        "submitted",
-        "bill_requested",
-        "paid",
-        "cancelled"
-      ]
-    }
-  },
-  {
-    "name": "business_date",
-    "in": "query",
-    "schema": {
-      "type": "string",
-      "format": "date"
-    }
-  },
-  {
-    "name": "table_id",
-    "in": "query",
-    "schema": {
-      "$ref": "#/components/schemas/Id"
-    }
-  },
-  {
-    "name": "shift_id",
-    "in": "query",
-    "schema": {
-      "$ref": "#/components/schemas/Id"
-    }
-  },
-  {
-    "name": "working_day_id",
-    "in": "query",
-    "schema": {
-      "$ref": "#/components/schemas/Id"
-    }
-  },
-  {
-    "name": "sale_type",
-    "in": "query",
-    "schema": {
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9_]{0,39}$",
-      "description": "Stable code from this business shared sale-type list, for example dine_in, take_away, delivery or pickup."
-    },
-    "description": "Filter by a stable sale-type code. Not combined with history=active."
-  }
-],
+          {
+            "name": "history",
+            "in": "query",
+            "description": "Active operating-period history plus open bills. Use without other sales filters.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "active"
+              ]
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "submitted",
+                "bill_requested",
+                "paid",
+                "cancelled"
+              ]
+            }
+          },
+          {
+            "name": "business_date",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "table_id",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "name": "shift_id",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "name": "working_day_id",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "name": "sale_type",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,39}$",
+              "description": "Stable code from this business shared sale-type list, for example dine_in, take_away, delivery or pickup."
+            },
+            "description": "Filter by a stable sale-type code. Not combined with history=active."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -1556,7 +1908,9 @@
         }
       },
       "post": {
-        "tags": ["POS sales"],
+        "tags": [
+          "POS sales"
+        ],
         "summary": "Create a priced open bill",
         "security": [
           {
@@ -1606,7 +1960,9 @@
     },
     "/api/integrations/pos/v1/sales/{id}": {
       "get": {
-        "tags": ["POS sales"],
+        "tags": [
+          "POS sales"
+        ],
         "summary": "Read a sale, line snapshots and payment entries",
         "security": [
           {
@@ -1635,7 +1991,9 @@
         }
       },
       "patch": {
-        "tags": ["POS sales"],
+        "tags": [
+          "POS sales"
+        ],
         "summary": "Edit an open bill at its current revision",
         "description": "Supplying lines replaces the bill’s lines and refreshes the quote. Omit lines to keep the current quote.",
         "security": [
@@ -1680,18 +2038,30 @@
     },
     "/api/integrations/pos/v1/sales/{id}/submit": {
       "post": {
-        "tags": ["POS sales"],
+        "tags": [
+          "POS sales"
+        ],
         "summary": "Save an unpaid submitted order with a register-generated ID",
-        "security": [{ "PosBearer": [] }],
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
         "parameters": [
-          { "$ref": "#/components/parameters/Id" },
-          { "$ref": "#/components/parameters/IdempotencyKey" }
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
         ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/BillCreate" }
+              "schema": {
+                "$ref": "#/components/schemas/BillCreate"
+              }
             }
           }
         },
@@ -1700,7 +2070,9 @@
             "description": "Updated submitted order",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Sale" }
+                "schema": {
+                  "$ref": "#/components/schemas/Sale"
+                }
               }
             }
           },
@@ -1708,11 +2080,15 @@
             "description": "Created submitted order",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Sale" }
+                "schema": {
+                  "$ref": "#/components/schemas/Sale"
+                }
               }
             }
           },
-          "default": { "$ref": "#/components/responses/Error" }
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       }
     },
@@ -1835,7 +2211,9 @@
     },
     "/api/integrations/pos/v1/sales/{id}/checkout": {
       "post": {
-        "tags": ["POS sales"],
+        "tags": [
+          "POS sales"
+        ],
         "summary": "Complete a bill with all tenders and change",
         "security": [
           {
@@ -1896,7 +2274,9 @@
     },
     "/api/integrations/pos/v1/sales/{id}/cancel": {
       "post": {
-        "tags": ["POS sales"],
+        "tags": [
+          "POS sales"
+        ],
         "summary": "Void an unpaid bill",
         "description": "Requires allow_void_bill. Retains the bill and its items, sets the sale status to cancelled, and records the supplied reason.",
         "security": [
@@ -1941,7 +2321,9 @@
     },
     "/api/integrations/pos/v1/sales/{id}/reverse": {
       "post": {
-        "tags": ["POS sales"],
+        "tags": [
+          "POS sales"
+        ],
         "summary": "Record a full reversal of a paid sale",
         "description": "Requires an owner or manager. The API records the reversal after external refunds have been handled.",
         "security": [
@@ -1986,7 +2368,9 @@
     },
     "/api/admin/pos/profiles": {
       "get": {
-        "tags": ["Owner and manager setup"],
+        "tags": [
+          "Owner and manager setup"
+        ],
         "summary": "List profiles and queued settings",
         "security": [
           {
@@ -2018,7 +2402,9 @@
         }
       },
       "post": {
-        "tags": ["Owner and manager setup"],
+        "tags": [
+          "Owner and manager setup"
+        ],
         "summary": "Create a branch POS profile",
         "security": [
           {
@@ -2054,7 +2440,9 @@
     },
     "/api/admin/pos/profiles/{id}": {
       "get": {
-        "tags": ["Owner and manager setup"],
+        "tags": [
+          "Owner and manager setup"
+        ],
         "summary": "Read a profile and its queued settings",
         "security": [
           {
@@ -2083,7 +2471,9 @@
         }
       },
       "patch": {
-        "tags": ["Owner and manager setup"],
+        "tags": [
+          "Owner and manager setup"
+        ],
         "summary": "Update a profile or queue new settings",
         "description": "A supplied config replaces the previous config. Settings are queued while the profile has a shift or open bill.",
         "security": [
@@ -2125,7 +2515,9 @@
     },
     "/api/admin/pos/profiles/{id}/grants": {
       "get": {
-        "tags": ["Owner and manager setup"],
+        "tags": [
+          "Owner and manager setup"
+        ],
         "summary": "List explicit profile grants",
         "security": [
           {
@@ -2154,7 +2546,9 @@
         }
       },
       "put": {
-        "tags": ["Owner and manager setup"],
+        "tags": [
+          "Owner and manager setup"
+        ],
         "summary": "Replace the profile’s explicit staff grants",
         "security": [
           {
@@ -2195,7 +2589,9 @@
     },
     "/api/admin/pos/payment-types": {
       "get": {
-        "tags": ["Owner and manager setup"],
+        "tags": [
+          "Owner and manager setup"
+        ],
         "summary": "List business payment types",
         "security": [
           {
@@ -2227,7 +2623,9 @@
         }
       },
       "post": {
-        "tags": ["Owner and manager setup"],
+        "tags": [
+          "Owner and manager setup"
+        ],
         "summary": "Create a payment type",
         "security": [
           {
@@ -2263,7 +2661,9 @@
     },
     "/api/admin/pos/payment-types/{id}": {
       "get": {
-        "tags": ["Owner and manager setup"],
+        "tags": [
+          "Owner and manager setup"
+        ],
         "summary": "Read a payment type",
         "security": [
           {
@@ -2292,7 +2692,9 @@
         }
       },
       "patch": {
-        "tags": ["Owner and manager setup"],
+        "tags": [
+          "Owner and manager setup"
+        ],
         "summary": "Update a payment type",
         "security": [
           {
@@ -2339,7 +2741,9 @@
     },
     "/api/admin/pos/customers": {
       "get": {
-        "tags": ["Owner and manager setup"],
+        "tags": [
+          "Owner and manager setup"
+        ],
         "summary": "List business customers",
         "security": [
           {
@@ -2371,7 +2775,9 @@
         }
       },
       "post": {
-        "tags": ["Owner and manager setup"],
+        "tags": [
+          "Owner and manager setup"
+        ],
         "summary": "Create a customer",
         "security": [
           {
@@ -2407,7 +2813,9 @@
     },
     "/api/admin/pos/customers/{id}": {
       "get": {
-        "tags": ["Owner and manager setup"],
+        "tags": [
+          "Owner and manager setup"
+        ],
         "summary": "Read a customer",
         "security": [
           {
@@ -2436,7 +2844,9 @@
         }
       },
       "patch": {
-        "tags": ["Owner and manager setup"],
+        "tags": [
+          "Owner and manager setup"
+        ],
         "summary": "Update a customer",
         "security": [
           {
@@ -2495,6 +2905,124 @@
         }
       }
     },
+    "/api/integrations/pos/v1/settings/pos-receipt/images": {
+      "post": {
+        "tags": [
+          "POS context and catalog"
+        ],
+        "summary": "Upload an owned receipt logo or bank QR PNG",
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Receipt image or settings response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "file"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "logo",
+                      "bank_qr"
+                    ]
+                  },
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "description": "Owner/manager only; current business ownership is enforced. Existing settings and other profiles are preserved."
+      }
+    },
+    "/api/integrations/pos/v1/settings/pos-receipt/migrate-images": {
+      "post": {
+        "tags": [
+          "POS context and catalog"
+        ],
+        "summary": "Convert saved embedded receipt images to server media URLs",
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Receipt image or settings response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "description": "Owner/manager only; current business ownership is enforced. Existing settings and other profiles are preserved."
+      }
+    },
+    "/api/admin/pos/profiles/{id}/receipt-images/migrate": {
+      "post": {
+        "tags": [
+          "POS context and catalog"
+        ],
+        "summary": "Convert active and pending receipt images to server media URLs",
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Receipt image or settings response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "description": "Owner/manager only; current business ownership is enforced. Existing settings and other profiles are preserved."
+      }
+    },
     "/api/integrations/pos/v1/settings/pos-receipt": {
       "put": {
         "tags": [
@@ -2548,6 +3076,32 @@
             "description": "Owner or manager required"
           }
         }
+      },
+      "get": {
+        "tags": [
+          "POS context and catalog"
+        ],
+        "summary": "Read current receipt settings with resolved image URLs",
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Receipt image or settings response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/api/integrations/pos/v1/printers": {
@@ -2566,7 +3120,10 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["printers", "has_more"],
+                  "required": [
+                    "printers",
+                    "has_more"
+                  ],
                   "properties": {
                     "printers": {
                       "type": "array",
@@ -2576,7 +3133,9 @@
                     },
                     "has_more": {
                       "type": "boolean",
-                      "enum": [false]
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 }
@@ -2588,6 +3147,201 @@
           },
           "403": {
             "description": "Authorized profile session required"
+          }
+        }
+      }
+    },
+    "/api/admin/pos/delivery-companies": {
+      "get": {
+        "tags": [
+          "Owner and manager setup"
+        ],
+        "summary": "List business delivery companies",
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Delivery company directory or item with revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryCompanyDirectory"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Owner and manager setup"
+        ],
+        "summary": "Create a delivery company in business JSON",
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Delivery company directory or item with revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryCompanyDirectory"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliveryCompanyInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/pos/delivery-companies/{id}": {
+      "get": {
+        "tags": [
+          "Owner and manager setup"
+        ],
+        "summary": "Read a delivery company",
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Delivery company directory or item with revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "delivery_company": {
+                      "$ref": "#/components/schemas/DeliveryCompany"
+                    },
+                    "revision": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Owner and manager setup"
+        ],
+        "summary": "Edit or disable a delivery company",
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Delivery company directory or item with revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryCompanyDirectory"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliveryCompanyPatch"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Owner and manager setup"
+        ],
+        "summary": "Delete an unused delivery company",
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Delivery company directory or item with revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryCompanyDirectory"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "revision"
+                ],
+                "properties": {
+                  "revision": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -2647,6 +3401,241 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BusinessSaleTypes"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/admin/pos/revenue-groups": {
+      "get": {
+        "tags": [
+          "Owner and manager setup"
+        ],
+        "summary": "List business revenue groups",
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revenue group directory or item with revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevenueGroupDirectory"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Owner and manager setup"
+        ],
+        "summary": "Create a revenue group in business JSON",
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Revenue group directory or item with revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevenueGroupDirectory"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevenueGroupInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/pos/revenue-groups/{id}": {
+      "get": {
+        "tags": [
+          "Owner and manager setup"
+        ],
+        "summary": "Read a revenue group",
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revenue group directory or item with revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "revenue_group": {
+                      "$ref": "#/components/schemas/RevenueGroup"
+                    },
+                    "revision": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Owner and manager setup"
+        ],
+        "summary": "Edit or disable a revenue group",
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revenue group directory or item with revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevenueGroupDirectory"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevenueGroupPatch"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Owner and manager setup"
+        ],
+        "summary": "Delete an unused revenue group",
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revenue group directory or item with revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevenueGroupDirectory"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "revision"
+                ],
+                "properties": {
+                  "revision": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/products/revenue-groups": {
+      "get": {
+        "tags": [
+          "Owner and manager setup"
+        ],
+        "summary": "Read revenue group choices for product editors",
+        "description": "Available to users with catalog access, including editors. Returns active and inactive groups for the current business so existing assignments can be preserved.",
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Business revenue group choices",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "revenue_groups"
+                  ],
+                  "properties": {
+                    "revenue_groups": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/RevenueGroup"
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -2716,7 +3705,9 @@
         "description": "The device's branch assignment",
         "content": {
           "application/json": {
-            "schema": { "$ref": "#/components/schemas/StoreAssignment" }
+            "schema": {
+              "$ref": "#/components/schemas/StoreAssignment"
+            }
           }
         }
       },
@@ -2726,10 +3717,18 @@
           "application/json": {
             "schema": {
               "anyOf": [
-                { "$ref": "#/components/schemas/WorkingDay" },
-                { "$ref": "#/components/schemas/Shift" },
-                { "$ref": "#/components/schemas/CashMovement" },
-                { "$ref": "#/components/schemas/Sale" }
+                {
+                  "$ref": "#/components/schemas/WorkingDay"
+                },
+                {
+                  "$ref": "#/components/schemas/Shift"
+                },
+                {
+                  "$ref": "#/components/schemas/CashMovement"
+                },
+                {
+                  "$ref": "#/components/schemas/Sale"
+                }
               ]
             }
           }
@@ -3037,10 +4036,29 @@
             "type": "string",
             "maxLength": 100
           },
-          "draft_title": { "type": "string", "description": "Requested bill heading, up to 100 graphemes." },
-          "paid_title": { "type": "string", "description": "Paid receipt heading, up to 100 graphemes." },
-          "title_font": { "enum": ["noto_khmer", "battambang", "kh_muol"] },
-          "title_size_pt": { "type": ["integer", "null"], "minimum": 6, "maximum": 30 },
+          "draft_title": {
+            "type": "string",
+            "description": "Requested bill heading, up to 100 graphemes."
+          },
+          "paid_title": {
+            "type": "string",
+            "description": "Paid receipt heading, up to 100 graphemes."
+          },
+          "title_font": {
+            "enum": [
+              "noto_khmer",
+              "battambang",
+              "kh_muol"
+            ]
+          },
+          "title_size_pt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 6,
+            "maximum": 30
+          },
           "khmer_size_pt": {
             "type": [
               "integer",
@@ -3049,33 +4067,149 @@
             "minimum": 8,
             "maximum": 30
           },
-          "summary_labels": {"type":"object","propertyNames":{"enum":["subtotal", "discount", "billDiscount", "tip", "total", "secondaryTotal", "payment", "change", "exchangeRate"]},"additionalProperties":{"type":"string","maxLength":60},"description":"Blank labels restore defaults. The discount key labels product discounts and billDiscount labels bill-level discounts. Tax labels come from the bill."},
-          "total_divider_top": {"type":"boolean","default":false},
-          "total_divider_bottom": {"type":"boolean","default":false},
-          "show_secondary_total": {"type":"boolean","default":false},
-          "show_exchange_rate": {"type":"boolean","default":false},
-          "rate_in_secondary_currency": {"type":"boolean","default":true},
-          "summary_margin_percent": {"type":"integer","minimum":0,"maximum":50,"default":0},
-          "template_name": {"type":"string","maxLength":80},
-          "product_language": {"enum":["default","en","km"]},
-          "expected_variants_version": {"type":"integer","minimum":0,"writeOnly":true},
-          "variants_version": {"type":"integer","minimum":0,"readOnly":true},
-          "variants": {"type":"array","items":{"$ref":"#/components/schemas/PosReceiptSettings"},"description":"Additional named receipt layouts. Nested variants are not allowed."},
-          "receipt_number_code": {"type":"string","enum":["none","barcode","qr"],"default":"none"},
-          "show_bill_note": {"type":"boolean","default":false},
-          "bank_qr_png": {"type":["string","null"],"maxLength":218456,"description":"Base64 PNG up to 512 pixels per side and 160 KiB. Null removes the bank QR image."},
-          "bank_qr_width_mm": {"type":["integer","null"],"minimum":1,"maximum":60},
-          "bank_qr_height_mm": {"type":["integer","null"],"minimum":1,"maximum":60},
-          "logo_png": {
-            "type": ["string", "null"],
+          "summary_labels": {
+            "type": "object",
+            "propertyNames": {
+              "enum": [
+                "subtotal",
+                "discount",
+                "billDiscount",
+                "tip",
+                "total",
+                "secondaryTotal",
+                "payment",
+                "change",
+                "exchangeRate"
+              ]
+            },
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 60
+            },
+            "description": "Blank labels restore defaults. The discount key labels product discounts and billDiscount labels bill-level discounts. Tax labels come from the bill."
+          },
+          "total_divider_top": {
+            "type": "boolean",
+            "default": false
+          },
+          "total_divider_bottom": {
+            "type": "boolean",
+            "default": false
+          },
+          "show_secondary_total": {
+            "type": "boolean",
+            "default": false
+          },
+          "show_exchange_rate": {
+            "type": "boolean",
+            "default": false
+          },
+          "rate_in_secondary_currency": {
+            "type": "boolean",
+            "default": true
+          },
+          "summary_margin_percent": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 50,
+            "default": 0
+          },
+          "template_name": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "product_language": {
+            "enum": [
+              "default",
+              "en",
+              "km"
+            ]
+          },
+          "expected_variants_version": {
+            "type": "integer",
+            "minimum": 0,
+            "writeOnly": true
+          },
+          "variants_version": {
+            "type": "integer",
+            "minimum": 0,
+            "readOnly": true
+          },
+          "variants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PosReceiptSettings"
+            },
+            "description": "Additional named receipt layouts. Nested variants are not allowed."
+          },
+          "receipt_number_code": {
+            "type": "string",
+            "enum": [
+              "none",
+              "barcode",
+              "qr"
+            ],
+            "default": "none"
+          },
+          "show_bill_note": {
+            "type": "boolean",
+            "default": false
+          },
+          "bank_qr_png": {
+            "type": [
+              "string",
+              "null"
+            ],
             "maxLength": 218456,
-            "description": "Base64 PNG, up to 192 pixels per side and 160 KiB. Null restores the business logo."
+            "description": "Legacy base64 PNG input only. Uploaded and converted to bank_qr_url; never stored or returned after conversion. Prefer the receipt image upload endpoint.",
+            "deprecated": true,
+            "writeOnly": true
+          },
+          "bank_qr_width_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 60
+          },
+          "bank_qr_height_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 60
+          },
+          "logo_png": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 218456,
+            "description": "Legacy base64 PNG input only. Uploaded and converted to logo_url; never stored or returned after conversion. Prefer the receipt image upload endpoint.",
+            "deprecated": true,
+            "writeOnly": true
           },
           "show_logo": {
             "type": "boolean"
           },
-          "logo_width_mm": { "type": ["integer", "null"], "minimum": 1, "maximum": 60 },
-          "logo_height_mm": { "type": ["integer", "null"], "minimum": 1, "maximum": 60 },
+          "logo_width_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 60
+          },
+          "logo_height_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 60
+          },
           "logo_position": {
             "enum": [
               "top",
@@ -3100,10 +4234,19 @@
               "cells"
             ],
             "properties": {
-              "equal_label_widths": { "type": "boolean", "default": false },
+              "equal_label_widths": {
+                "type": "boolean",
+                "default": false
+              },
               "column_widths": {
-                "type": "array", "minItems": 3, "maxItems": 3,
-                "items": {"type": "integer", "minimum": 10, "maximum": 60}
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "integer",
+                  "minimum": 10,
+                  "maximum": 60
+                }
               },
               "cells": {
                 "type": "array",
@@ -3234,17 +4377,68 @@
               },
               "titles": {
                 "type": "object",
-                "propertyNames": {"enum":["number","description","quantity","price","discount","amount"]},
-                "additionalProperties": {"type":"string","description":"Up to 40 graphemes. An empty string restores the paper default."}
+                "propertyNames": {
+                  "enum": [
+                    "number",
+                    "description",
+                    "quantity",
+                    "price",
+                    "discount",
+                    "amount"
+                  ]
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "description": "Up to 40 graphemes. An empty string restores the paper default."
+                }
               },
-              "header_background": {"type":"boolean","default":false},
-              "header_border_top": {"type":"boolean","default":true},
-              "header_border_bottom": {"type":"boolean","default":true},
-              "item_divider": {"type":"boolean","default":false,"description":"Print a horizontal line between consecutive products."},
-              "header_font": {"enum":["noto_khmer","battambang","kh_muol"]},
-              "item_font": {"enum":["noto_khmer","battambang","kh_muol"]},
-              "header_size_pt": {"type":["integer","null"],"minimum":6,"maximum":18},
-              "item_size_pt": {"type":["integer","null"],"minimum":6,"maximum":18},
+              "header_background": {
+                "type": "boolean",
+                "default": false
+              },
+              "header_border_top": {
+                "type": "boolean",
+                "default": true
+              },
+              "header_border_bottom": {
+                "type": "boolean",
+                "default": true
+              },
+              "item_divider": {
+                "type": "boolean",
+                "default": false,
+                "description": "Print a horizontal line between consecutive products."
+              },
+              "header_font": {
+                "enum": [
+                  "noto_khmer",
+                  "battambang",
+                  "kh_muol"
+                ]
+              },
+              "item_font": {
+                "enum": [
+                  "noto_khmer",
+                  "battambang",
+                  "kh_muol"
+                ]
+              },
+              "header_size_pt": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 6,
+                "maximum": 18
+              },
+              "item_size_pt": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 6,
+                "maximum": 18
+              },
               "hidden_columns": {
                 "type": "array",
                 "uniqueItems": true,
@@ -3268,6 +4462,22 @@
                 }
               }
             }
+          },
+          "logo_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2048,
+            "description": "Owned receipt PNG media URL from the image upload endpoint, up to 192 pixels per side. Omit to retain; null clears. Stored as /media/id and resolved to an absolute URL in receipt responses."
+          },
+          "bank_qr_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2048,
+            "description": "Owned receipt PNG media URL from the image upload endpoint, up to 512 pixels per side. Omit to retain; null clears. Stored as /media/id and resolved to an absolute URL in receipt responses."
           }
         }
       },
@@ -3275,9 +4485,17 @@
         "type": "object",
         "description": "Optional template snapshot retained on historical sales and supplied by offline checkout documents; not a POS profile setting.",
         "properties": {
-          "title": { "type": "string", "maxLength": 120 },
-          "footer": { "type": "string", "maxLength": 500 },
-          "show_tax": { "type": "boolean" }
+          "title": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "footer": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "show_tax": {
+            "type": "boolean"
+          }
         }
       },
       "DocumentSeries": {
@@ -3479,7 +4697,10 @@
       },
       "Currency": {
         "type": "string",
-        "enum": ["USD", "KHR"]
+        "enum": [
+          "USD",
+          "KHR"
+        ]
       },
       "Amount": {
         "type": "integer",
@@ -3488,11 +4709,19 @@
       },
       "PaymentKind": {
         "type": "string",
-        "enum": ["cash", "card", "qr", "other"]
+        "enum": [
+          "cash",
+          "card",
+          "qr",
+          "other"
+        ]
       },
       "Error": {
         "type": "object",
-        "required": ["error", "code"],
+        "required": [
+          "error",
+          "code"
+        ],
         "properties": {
           "error": {
             "type": "string"
@@ -3507,7 +4736,9 @@
       },
       "Ok": {
         "type": "object",
-        "required": ["ok"],
+        "required": [
+          "ok"
+        ],
         "properties": {
           "ok": {
             "type": "boolean"
@@ -3530,7 +4761,9 @@
             "type": "string",
             "format": "email"
           },
-          "username": { "$ref": "#/components/schemas/StaffUsername" },
+          "username": {
+            "$ref": "#/components/schemas/StaffUsername"
+          },
           "password_proof": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$"
@@ -3547,45 +4780,87 @@
       },
       "NullableStaffUsername": {
         "anyOf": [
-          { "$ref": "#/components/schemas/StaffUsername" },
-          { "type": "null" }
+          {
+            "$ref": "#/components/schemas/StaffUsername"
+          },
+          {
+            "type": "null"
+          }
         ]
       },
       "StaffUsernameAssignment": {
         "type": "object",
-        "required": ["user_id", "username"],
+        "required": [
+          "user_id",
+          "username"
+        ],
         "properties": {
-          "user_id": { "$ref": "#/components/schemas/Id" },
-          "username": { "$ref": "#/components/schemas/NullableStaffUsername" }
+          "user_id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "username": {
+            "$ref": "#/components/schemas/NullableStaffUsername"
+          }
         }
       },
       "StaffUsernamePage": {
         "type": "object",
-        "required": ["staff", "page", "page_size", "has_more"],
+        "required": [
+          "staff",
+          "page",
+          "page_size",
+          "has_more"
+        ],
         "properties": {
           "staff": {
             "type": "array",
             "items": {
               "allOf": [
-                { "$ref": "#/components/schemas/StaffUsernameAssignment" },
                 {
-                  "required": ["name", "role"],
+                  "$ref": "#/components/schemas/StaffUsernameAssignment"
+                },
+                {
+                  "required": [
+                    "name",
+                    "role"
+                  ],
                   "properties": {
-                    "name": { "type": "string" },
-                    "role": { "enum": ["manager", "editor"] }
+                    "name": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "enum": [
+                        "manager",
+                        "editor"
+                      ]
+                    }
                   }
                 }
               ]
             }
           },
-          "page": { "type": "integer", "minimum": 1 },
-          "page_size": { "type": "integer", "minimum": 1, "maximum": 100 },
-          "has_more": { "type": "boolean" }
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "has_more": {
+            "type": "boolean"
+          }
         }
       },
       "DiscoverySession": {
         "type": "object",
-        "required": ["token", "expires_at", "business_id", "user_id"],
+        "required": [
+          "token",
+          "expires_at",
+          "business_id",
+          "user_id"
+        ],
         "properties": {
           "token": {
             "type": "string"
@@ -3604,7 +4879,11 @@
       },
       "ProfileSession": {
         "type": "object",
-        "required": ["token", "expires_at", "profile_id"],
+        "required": [
+          "token",
+          "expires_at",
+          "profile_id"
+        ],
         "properties": {
           "token": {
             "type": "string"
@@ -3620,15 +4899,29 @@
       },
       "StoreAssignment": {
         "type": "object",
-        "required": ["epoch", "last_sequence", "timezone"],
+        "required": [
+          "epoch",
+          "last_sequence",
+          "timezone"
+        ],
         "properties": {
           "epoch": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "description": "Visible to the designated device"
           },
-          "last_sequence": { "type": "integer", "minimum": 0 },
-          "timezone": { "type": "string" },
-          "owned_by_device": { "type": "boolean" }
+          "last_sequence": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "owned_by_device": {
+            "type": "boolean"
+          }
         }
       },
       "StoreRecoveryApproval": {
@@ -3644,17 +4937,35 @@
           "approved_at"
         ],
         "properties": {
-          "epoch": { "$ref": "#/components/schemas/Id" },
-          "sequence": { "type": "integer", "minimum": 1 },
-          "profile_id": { "$ref": "#/components/schemas/Id" },
+          "epoch": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "profile_id": {
+            "$ref": "#/components/schemas/Id"
+          },
           "command_id": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_-]{8,128}$"
           },
-          "operator_id": { "$ref": "#/components/schemas/Id" },
-          "approved_by": { "$ref": "#/components/schemas/Id" },
-          "reason": { "type": "string", "minLength": 1, "maxLength": 500 },
-          "approved_at": { "type": "string", "format": "date-time" }
+          "operator_id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "approved_by": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "approved_at": {
+            "type": "string",
+            "format": "date-time"
+          }
         }
       },
       "StoreOperation": {
@@ -3669,8 +4980,13 @@
           "payload"
         ],
         "properties": {
-          "epoch": { "$ref": "#/components/schemas/Id" },
-          "sequence": { "type": "integer", "minimum": 1 },
+          "epoch": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 1
+          },
           "profile_id": {
             "$ref": "#/components/schemas/Id",
             "description": "Profile that recorded the operation. When supplied, it must match the bearer session."
@@ -3690,7 +5006,9 @@
               "reversal"
             ]
           },
-          "resource_id": { "$ref": "#/components/schemas/Id" },
+          "resource_id": {
+            "$ref": "#/components/schemas/Id"
+          },
           "occurred_at": {
             "type": "string",
             "format": "date-time",
@@ -3698,24 +5016,43 @@
           },
           "settings": {
             "type": "object",
-            "required": ["working_day_enabled", "cashier_shift_enabled"],
+            "required": [
+              "working_day_enabled",
+              "cashier_shift_enabled"
+            ],
             "properties": {
-              "working_day_enabled": { "type": "boolean" },
-              "cashier_shift_enabled": { "type": "boolean" }
+              "working_day_enabled": {
+                "type": "boolean"
+              },
+              "cashier_shift_enabled": {
+                "type": "boolean"
+              }
             }
           },
-          "payload": { "type": "object" }
+          "payload": {
+            "type": "object"
+          }
         },
         "allOf": [
           {
-            "if": { "properties": { "kind": { "const": "open_shift" } } },
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "open_shift"
+                }
+              }
+            },
             "then": {
               "properties": {
                 "payload": {
                   "allOf": [
-                    { "$ref": "#/components/schemas/ShiftOpen" },
                     {
-                      "required": ["payment_types"],
+                      "$ref": "#/components/schemas/ShiftOpen"
+                    },
+                    {
+                      "required": [
+                        "payment_types"
+                      ],
                       "properties": {
                         "payment_types": {
                           "type": "array",
@@ -3731,16 +5068,28 @@
             }
           },
           {
-            "if": { "properties": { "kind": { "const": "cash_movement" } } },
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "cash_movement"
+                }
+              }
+            },
             "then": {
               "properties": {
                 "payload": {
                   "allOf": [
-                    { "$ref": "#/components/schemas/CashMovementInput" },
                     {
-                      "required": ["shift_id"],
+                      "$ref": "#/components/schemas/CashMovementInput"
+                    },
+                    {
+                      "required": [
+                        "shift_id"
+                      ],
                       "properties": {
-                        "shift_id": { "$ref": "#/components/schemas/Id" }
+                        "shift_id": {
+                          "$ref": "#/components/schemas/Id"
+                        }
                       }
                     }
                   ]
@@ -3749,19 +5098,31 @@
             }
           },
           {
-            "if": { "properties": { "kind": { "const": "close_shift" } } },
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "close_shift"
+                }
+              }
+            },
             "then": {
               "properties": {
                 "payload": {
                   "allOf": [
-                    { "$ref": "#/components/schemas/CloseShift" },
+                    {
+                      "$ref": "#/components/schemas/CloseShift"
+                    },
                     {
                       "properties": {
                         "counts": {
                           "items": {
-                            "required": ["expected_minor"],
+                            "required": [
+                              "expected_minor"
+                            ],
                             "properties": {
-                              "expected_minor": { "type": "integer" }
+                              "expected_minor": {
+                                "type": "integer"
+                              }
                             }
                           }
                         }
@@ -3773,20 +5134,36 @@
             }
           },
           {
-            "if": { "properties": { "kind": { "const": "checkout" } } },
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "checkout"
+                }
+              }
+            },
             "then": {
               "properties": {
-                "payload": { "$ref": "#/components/schemas/StoreCheckout" }
+                "payload": {
+                  "$ref": "#/components/schemas/StoreCheckout"
+                }
               }
             }
           },
           {
-            "if": { "properties": { "kind": { "const": "reversal" } } },
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "reversal"
+                }
+              }
+            },
             "then": {
               "properties": {
                 "payload": {
                   "allOf": [
-                    { "$ref": "#/components/schemas/Reverse" },
+                    {
+                      "$ref": "#/components/schemas/Reverse"
+                    },
                     {
                       "required": [
                         "original_sale_id",
@@ -3830,20 +5207,78 @@
           "expected_context": {
             "$ref": "#/components/schemas/ExpectedSaleContext"
           },
-          "currency": { "$ref": "#/components/schemas/Currency" },
-          "exchange_rate": { "type": "string" },
-          "tip_minor": { "$ref": "#/components/schemas/CheckoutTip" },
-          "tax_mode": { "enum": ["disabled", "inclusive", "exclusive"] },
-          "tax_rate_bps": { "type": "integer", "minimum": 0, "maximum": 10000 },
-          "tax_rule": { "anyOf": [{ "$ref": "#/components/schemas/PosTaxRule" }, { "type": "null" }] },
-          "table_mode": { "enum": ["disabled", "optional", "required"] },
-          "table_id": { "type": ["string", "null"] },
-          "table_code": { "type": ["string", "null"] },
-          "table_label": { "type": ["string", "null"] },
-          "customer_id": { "$ref": "#/components/schemas/Id" },
-          "customer_name": { "type": "string" },
-          "note": { "type": ["string", "null"], "maxLength": 500 },
-          "bill_discount": { "$ref": "#/components/schemas/BillDiscount" },
+          "currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "exchange_rate": {
+            "type": "string"
+          },
+          "tip_minor": {
+            "$ref": "#/components/schemas/CheckoutTip"
+          },
+          "tax_mode": {
+            "enum": [
+              "disabled",
+              "inclusive",
+              "exclusive"
+            ]
+          },
+          "tax_rate_bps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "tax_rule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PosTaxRule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "table_mode": {
+            "enum": [
+              "disabled",
+              "optional",
+              "required"
+            ]
+          },
+          "table_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "table_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "table_label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "customer_id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "customer_name": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500
+          },
+          "bill_discount": {
+            "$ref": "#/components/schemas/BillDiscount"
+          },
           "lines": {
             "type": "array",
             "minItems": 1,
@@ -3861,86 +5296,231 @@
                 "total_minor"
               ],
               "properties": {
-                "product_id": { "$ref": "#/components/schemas/Id" },
-                "product_name": { "type": "string" },
-                "product_code": { "type": ["string", "null"] },
-                "portion_id": { "type": ["string", "null"] },
-                "portion_name": { "type": ["string", "null"] },
+                "product_id": {
+                  "$ref": "#/components/schemas/Id"
+                },
+                "product_name": {
+                  "type": "string"
+                },
+                "product_code": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "portion_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "portion_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "price_list_id": {
                   "type": "string",
                   "description": "Empty for the base product price"
                 },
-                "quantity": { "type": "number", "minimum": 0.001, "maximum": 999, "multipleOf": 0.001 },
-                "unit_price_minor": { "$ref": "#/components/schemas/Amount" },
-                "base_price_override_minor": { "anyOf": [{ "$ref": "#/components/schemas/Amount" }, { "type": "null" }] },
-                "price_change_reason": { "type": ["string", "null"], "maxLength": 250 },
-                "free_reason": { "type": ["string", "null"], "maxLength": 250 },
-                "is_free": { "type": "boolean" },
-                "discount_minor": { "$ref": "#/components/schemas/Amount" },
-                "discount_bps": { "type": ["integer", "null"], "minimum": 1, "maximum": 10000 },
-                "discount_note": { "type": ["string", "null"], "maxLength": 250 },
-                "tax_1_amount": { "$ref": "#/components/schemas/Amount" },
-                "tax_2_amount": { "$ref": "#/components/schemas/Amount" },
-                "tax_3_amount": { "$ref": "#/components/schemas/Amount" },
-                "total_tax_amount": { "$ref": "#/components/schemas/Amount" },
-                "total_amount": { "$ref": "#/components/schemas/Amount" },
-                "subtotal_minor": { "$ref": "#/components/schemas/Amount" },
-                "tax_minor": { "$ref": "#/components/schemas/Amount" },
-                "total_minor": { "$ref": "#/components/schemas/Amount" },
+                "quantity": {
+                  "type": "number",
+                  "minimum": 0.001,
+                  "maximum": 999,
+                  "multipleOf": 0.001
+                },
+                "unit_price_minor": {
+                  "$ref": "#/components/schemas/Amount"
+                },
+                "base_price_override_minor": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Amount"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "price_change_reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 250
+                },
+                "free_reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 250
+                },
+                "is_free": {
+                  "type": "boolean"
+                },
+                "discount_minor": {
+                  "$ref": "#/components/schemas/Amount"
+                },
+                "discount_bps": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                "discount_note": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 250
+                },
+                "tax_1_amount": {
+                  "$ref": "#/components/schemas/Amount"
+                },
+                "tax_2_amount": {
+                  "$ref": "#/components/schemas/Amount"
+                },
+                "tax_3_amount": {
+                  "$ref": "#/components/schemas/Amount"
+                },
+                "total_tax_amount": {
+                  "$ref": "#/components/schemas/Amount"
+                },
+                "total_amount": {
+                  "$ref": "#/components/schemas/Amount"
+                },
+                "subtotal_minor": {
+                  "$ref": "#/components/schemas/Amount"
+                },
+                "tax_minor": {
+                  "$ref": "#/components/schemas/Amount"
+                },
+                "total_minor": {
+                  "$ref": "#/components/schemas/Amount"
+                },
                 "modifiers": {
                   "type": "array",
                   "maxItems": 120,
                   "items": {
                     "type": "object",
-                    "required": ["id", "group_id", "price_minor"],
+                    "required": [
+                      "id",
+                      "group_id",
+                      "price_minor"
+                    ],
                     "properties": {
-                      "id": { "$ref": "#/components/schemas/Id" },
-                      "group_id": { "$ref": "#/components/schemas/Id" },
-                      "price_minor": { "type": "integer" },
-                      "label_km": { "type": "string" },
-                      "label_en": { "type": "string" },
-                      "label_zh": { "type": "string" }
+                      "id": {
+                        "$ref": "#/components/schemas/Id"
+                      },
+                      "group_id": {
+                        "$ref": "#/components/schemas/Id"
+                      },
+                      "price_minor": {
+                        "type": "integer"
+                      },
+                      "label_km": {
+                        "type": "string"
+                      },
+                      "label_en": {
+                        "type": "string"
+                      },
+                      "label_zh": {
+                        "type": "string"
+                      }
                     }
                   }
                 }
               }
             }
           },
-          "total_minor": { "$ref": "#/components/schemas/Amount" },
+          "total_minor": {
+            "$ref": "#/components/schemas/Amount"
+          },
           "payment_types": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/PaymentType" }
+            "items": {
+              "$ref": "#/components/schemas/PaymentType"
+            }
           },
           "payments": {
             "type": "array",
             "maxItems": 60,
-            "items": { "$ref": "#/components/schemas/PaymentInput" }
+            "items": {
+              "$ref": "#/components/schemas/PaymentInput"
+            }
           },
           "receipt": {
             "type": "object",
-            "required": ["business_name", "template", "copies"],
+            "required": [
+              "business_name",
+              "template",
+              "copies"
+            ],
             "properties": {
-              "business_name": { "type": "string" },
-              "profile_name": { "type": ["string", "null"] },
-              "branch_name": { "type": ["string", "null"] },
-              "template": { "$ref": "#/components/schemas/ReceiptTemplate" },
-              "copies": { "type": "integer", "minimum": 1, "maximum": 10 }
+              "business_name": {
+                "type": "string"
+              },
+              "profile_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "branch_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "template": {
+                "$ref": "#/components/schemas/ReceiptTemplate"
+              },
+              "copies": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10
+              }
             }
           },
           "sale_type": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,39}$",
             "description": "Stable code from this business shared sale-type list, for example dine_in, take_away, delivery or pickup."
+          },
+          "delivery_company": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-zA-Z0-9_-]{1,80}$",
+            "description": "Business-owned delivery company ID. Required for effective sale_type delivery; omission preserves the saved company or uses the active profile default. Other sale types clear it."
           }
         }
       },
       "DeviceEnrollment": {
         "type": "object",
-        "required": ["device_id", "device_name", "public_key"],
+        "required": [
+          "device_id",
+          "device_name",
+          "public_key"
+        ],
         "properties": {
-          "device_id": { "$ref": "#/components/schemas/Id" },
-          "device_name": { "type": "string", "minLength": 1, "maxLength": 80 },
-          "public_key": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+          "device_id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "device_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "public_key": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
         }
       },
       "DeviceCredential": {
@@ -3955,35 +5535,67 @@
           "revoked_at"
         ],
         "properties": {
-          "id": { "$ref": "#/components/schemas/Id" },
-          "device_id": { "$ref": "#/components/schemas/Id" },
-          "device_name": { "type": "string" },
-          "user_id": { "$ref": "#/components/schemas/Id" },
-          "created_at": { "type": "integer", "description": "Unix seconds" },
-          "last_used_at": { "type": "integer", "description": "Unix seconds" },
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "device_id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "device_name": {
+            "type": "string"
+          },
+          "user_id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "created_at": {
+            "type": "integer",
+            "description": "Unix seconds"
+          },
+          "last_used_at": {
+            "type": "integer",
+            "description": "Unix seconds"
+          },
           "revoked_at": {
-            "type": ["integer", "null"],
+            "type": [
+              "integer",
+              "null"
+            ],
             "description": "Unix seconds when revoked"
           }
         }
       },
       "DeviceProof": {
         "type": "object",
-        "required": ["credential_id", "issued_at", "nonce", "signature"],
+        "required": [
+          "credential_id",
+          "issued_at",
+          "nonce",
+          "signature"
+        ],
         "properties": {
-          "credential_id": { "$ref": "#/components/schemas/Id" },
+          "credential_id": {
+            "$ref": "#/components/schemas/Id"
+          },
           "issued_at": {
             "type": "integer",
             "minimum": 0,
             "description": "Unix seconds within 120 seconds of Worker time"
           },
-          "nonce": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
-          "signature": { "type": "string", "pattern": "^[a-f0-9]{128}$" }
+          "nonce": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "signature": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{128}$"
+          }
         }
       },
       "ProfileSelection": {
         "type": "object",
-        "required": ["profile_id"],
+        "required": [
+          "profile_id"
+        ],
         "properties": {
           "profile_id": {
             "$ref": "#/components/schemas/Id"
@@ -3992,7 +5604,10 @@
       },
       "TenderConfig": {
         "type": "object",
-        "required": ["id", "currency"],
+        "required": [
+          "id",
+          "currency"
+        ],
         "properties": {
           "require_customer": {
             "type": "boolean",
@@ -4025,13 +5640,19 @@
       },
       "PaymentTypeInput": {
         "type": "object",
-        "required": ["name"],
+        "required": [
+          "name"
+        ],
         "anyOf": [
           {
-            "required": ["payment_type_group"]
+            "required": [
+              "payment_type_group"
+            ]
           },
           {
-            "required": ["kind"]
+            "required": [
+              "kind"
+            ]
           }
         ],
         "properties": {
@@ -4053,7 +5674,11 @@
       },
       "PaymentType": {
         "type": "object",
-        "required": ["id", "name", "kind"],
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
         "properties": {
           "payment_type_group": {
             "anyOf": [
@@ -4076,15 +5701,24 @@
           },
           "currency": {
             "anyOf": [
-              { "$ref": "#/components/schemas/Currency" },
-              { "type": "null" }
+              {
+                "$ref": "#/components/schemas/Currency"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         }
       },
       "AcceptedPaymentType": {
         "type": "object",
-        "required": ["id", "name", "kind", "currency"],
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "currency"
+        ],
         "properties": {
           "require_customer": {
             "type": "boolean",
@@ -4120,7 +5754,13 @@
       },
       "Customer": {
         "type": "object",
-        "required": ["id", "name", "external_reference", "is_walk_in", "allow_credit"],
+        "required": [
+          "id",
+          "name",
+          "external_reference",
+          "is_walk_in",
+          "allow_credit"
+        ],
         "properties": {
           "id": {
             "$ref": "#/components/schemas/Id"
@@ -4140,18 +5780,26 @@
           },
           "is_walk_in": {
             "type": "integer",
-            "enum": [0, 1]
+            "enum": [
+              0,
+              1
+            ]
           },
           "allow_credit": {
             "type": "integer",
-            "enum": [0, 1],
+            "enum": [
+              0,
+              1
+            ],
             "default": 0
           }
         }
       },
       "CustomerInput": {
         "type": "object",
-        "required": ["name"],
+        "required": [
+          "name"
+        ],
         "properties": {
           "name": {
             "type": "string",
@@ -4176,7 +5824,9 @@
       },
       "GrantList": {
         "type": "object",
-        "required": ["user_ids"],
+        "required": [
+          "user_ids"
+        ],
         "properties": {
           "user_ids": {
             "type": "array",
@@ -4193,12 +5843,16 @@
         "anyOf": [
           {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/Id" },
+            "items": {
+              "$ref": "#/components/schemas/Id"
+            },
             "minItems": 1,
             "maxItems": 500,
             "uniqueItems": true
           },
-          { "type": "null" }
+          {
+            "type": "null"
+          }
         ]
       },
       "PosTaxRuleInput": {
@@ -4219,27 +5873,80 @@
           "calculate_tax_3_after_discount"
         ],
         "properties": {
-          "id": { "$ref": "#/components/schemas/Id" },
-          "tax_mode": { "enum": ["disabled", "inclusive", "exclusive"], "default": "disabled" },
-          "tax_name": {"type": "string", "minLength": 1, "maxLength": 120},
-          "tax_1_name": {"type": "string", "maxLength": 120},
-          "tax_1_rate": {"type": "number", "minimum": 0, "maximum": 100},
-          "calculate_tax_1_after_discount": {"type": "boolean"},
-          "tax_2_name": {"type": "string", "maxLength": 120},
-          "tax_2_rate": {"type": "number", "minimum": 0, "maximum": 100},
-          "calculate_tax_2_after_adding_tax_1": {"type": "boolean"},
-          "calculate_tax_2_after_discount": {"type": "boolean"},
-          "tax_3_name": {"type": "string", "maxLength": 120},
-          "tax_3_rate": {"type": "number", "minimum": 0, "maximum": 100},
-          "calculate_tax_3_after_adding_tax_1": {"type": "boolean"},
-          "calculate_tax_3_after_adding_tax_2": {"type": "boolean"},
-          "calculate_tax_3_after_discount": {"type": "boolean"}
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "tax_mode": {
+            "enum": [
+              "disabled",
+              "inclusive",
+              "exclusive"
+            ],
+            "default": "disabled"
+          },
+          "tax_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "tax_1_name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "tax_1_rate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "calculate_tax_1_after_discount": {
+            "type": "boolean"
+          },
+          "tax_2_name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "tax_2_rate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "calculate_tax_2_after_adding_tax_1": {
+            "type": "boolean"
+          },
+          "calculate_tax_2_after_discount": {
+            "type": "boolean"
+          },
+          "tax_3_name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "tax_3_rate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "calculate_tax_3_after_adding_tax_1": {
+            "type": "boolean"
+          },
+          "calculate_tax_3_after_adding_tax_2": {
+            "type": "boolean"
+          },
+          "calculate_tax_3_after_discount": {
+            "type": "boolean"
+          }
         }
       },
       "PosTaxRule": {
         "allOf": [
-          { "$ref": "#/components/schemas/PosTaxRuleInput" },
-          { "required": ["id", "tax_mode"] }
+          {
+            "$ref": "#/components/schemas/PosTaxRuleInput"
+          },
+          {
+            "required": [
+              "id",
+              "tax_mode"
+            ]
+          }
         ]
       },
       "PosQrLabelSettings": {
@@ -4299,11 +6006,26 @@
       "TableStatusColors": {
         "type": "object",
         "properties": {
-          "vacant": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
-          "occupied": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
-          "bill_requested": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
-          "hold": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
-          "booked": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" }
+          "vacant": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          },
+          "occupied": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          },
+          "bill_requested": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          },
+          "hold": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          },
+          "booked": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          }
         }
       },
       "ProfileConfigInput": {
@@ -4481,6 +6203,14 @@
             "uniqueItems": true,
             "default": null,
             "description": "Allowed shared business sale-type codes for this profile. Missing/null allows all enabled business types, including future additions. An explicit list must be nonempty, distinct, known to the business, and include the enabled default. Known disabled codes can remain in saved selections but are not offered for new sales. Omit on edit to preserve the saved list."
+          },
+          "default_delivery_company": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null,
+            "description": "Optional enabled company ID from this business; used for new Delivery sales when a company is omitted. Omitted profile edits preserve the saved default."
           }
         }
       },
@@ -4685,18 +6415,32 @@
             "uniqueItems": true,
             "default": null,
             "description": "Allowed shared business sale-type codes for this profile. Missing/null allows all enabled business types, including future additions. An explicit list must be nonempty, distinct, known to the business, and include the enabled default. Known disabled codes can remain in saved selections but are not offered for new sales. Omit on edit to preserve the saved list."
+          },
+          "default_delivery_company": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null,
+            "description": "Optional enabled company ID from this business; used for new Delivery sales when a company is omitted. Omitted profile edits preserve the saved default."
           }
         }
       },
       "ProfileConfig": {
         "allOf": [
-          { "$ref": "#/components/schemas/ProfileConfigSettings" },
           {
-            "required": ["payment_types"],
+            "$ref": "#/components/schemas/ProfileConfigSettings"
+          },
+          {
+            "required": [
+              "payment_types"
+            ],
             "properties": {
               "payment_types": {
                 "type": "array",
-                "items": { "$ref": "#/components/schemas/TenderConfig" },
+                "items": {
+                  "$ref": "#/components/schemas/TenderConfig"
+                },
                 "minItems": 1,
                 "maxItems": 20
               }
@@ -4710,7 +6454,9 @@
             "$ref": "#/components/schemas/ProfileConfigSettings"
           },
           {
-            "required": ["payment_types"],
+            "required": [
+              "payment_types"
+            ],
             "properties": {
               "payment_types": {
                 "type": "array",
@@ -4783,33 +6529,66 @@
       },
       "Profile": {
         "allOf": [
-          { "$ref": "#/components/schemas/ProfileDetails" },
           {
-            "required": ["config"],
-            "properties": { "config": { "$ref": "#/components/schemas/ProfileConfig" } }
+            "$ref": "#/components/schemas/ProfileDetails"
+          },
+          {
+            "required": [
+              "config"
+            ],
+            "properties": {
+              "config": {
+                "$ref": "#/components/schemas/ProfileConfig"
+              }
+            }
           }
         ]
       },
       "ContextProfile": {
         "allOf": [
-          { "$ref": "#/components/schemas/ProfileDetails" },
           {
-            "required": ["config"],
-            "properties": { "config": { "$ref": "#/components/schemas/ContextProfileConfig" } }
+            "$ref": "#/components/schemas/ProfileDetails"
+          },
+          {
+            "required": [
+              "config"
+            ],
+            "properties": {
+              "config": {
+                "$ref": "#/components/schemas/ContextProfileConfig"
+              }
+            }
           }
         ]
       },
       "AdminProfileConfig": {
         "allOf": [
-          { "$ref": "#/components/schemas/ProfileConfig" },
           {
-            "required": ["tax_mode", "tax_rate_bps"],
+            "$ref": "#/components/schemas/ProfileConfig"
+          },
+          {
+            "required": [
+              "tax_mode",
+              "tax_rate_bps"
+            ],
             "properties": {
-              "tax_mode": { "type": "string", "enum": ["disabled", "inclusive", "exclusive"] },
-              "tax_rate_bps": { "type": "integer", "minimum": 0, "maximum": 10000 }
+              "tax_mode": {
+                "type": "string",
+                "enum": [
+                  "disabled",
+                  "inclusive",
+                  "exclusive"
+                ]
+              },
+              "tax_rate_bps": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000
+              }
             }
           }
-        ]
+        ],
+        "description": "Admin-editable profile configuration. pos_receipt is excluded from Admin profile responses and should be omitted from profile writes; the API preserves existing receipt settings."
       },
       "AdminProfile": {
         "type": "object",
@@ -4860,7 +6639,11 @@
       },
       "ProfileCreate": {
         "type": "object",
-        "required": ["name", "branch_id", "config"],
+        "required": [
+          "name",
+          "branch_id",
+          "config"
+        ],
         "properties": {
           "name": {
             "type": "string"
@@ -5124,7 +6907,11 @@
       },
       "OpeningCash": {
         "type": "object",
-        "required": ["payment_type_id", "currency", "amount_minor"],
+        "required": [
+          "payment_type_id",
+          "currency",
+          "amount_minor"
+        ],
         "properties": {
           "payment_type_id": {
             "$ref": "#/components/schemas/Id"
@@ -5144,7 +6931,10 @@
             "$ref": "#/components/schemas/DocumentClaim"
           },
           "note": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "maxLength": 500
           },
           "opening_cash": {
@@ -5179,7 +6969,10 @@
           },
           "kind": {
             "type": "string",
-            "enum": ["cash_in", "cash_out"]
+            "enum": [
+              "cash_in",
+              "cash_out"
+            ]
           },
           "reason": {
             "type": "string",
@@ -5218,7 +7011,11 @@
           },
           "kind": {
             "type": "string",
-            "enum": ["opening", "cash_in", "cash_out"]
+            "enum": [
+              "opening",
+              "cash_in",
+              "cash_out"
+            ]
           },
           "reason": {
             "anyOf": [
@@ -5248,10 +7045,18 @@
           "payment_kind"
         ],
         "properties": {
-          "opening_minor": { "type": "integer" },
-          "sales_minor": { "type": "integer" },
-          "cash_in_minor": { "type": "integer" },
-          "cash_out_minor": { "type": "integer" },
+          "opening_minor": {
+            "type": "integer"
+          },
+          "sales_minor": {
+            "type": "integer"
+          },
+          "cash_in_minor": {
+            "type": "integer"
+          },
+          "cash_out_minor": {
+            "type": "integer"
+          },
           "payment_type_id": {
             "$ref": "#/components/schemas/Id"
           },
@@ -5282,15 +7087,28 @@
         ],
         "properties": {
           "note": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "maxLength": 500,
             "description": "Reason for this payment type and currency's variance. Trimmed; required on final close when declared_minor differs from the server's expected amount. Optional for preview and matching counts. Legacy closing rows can return null."
           },
-          "opening_minor": { "type": "integer" },
-          "sales_minor": { "type": "integer" },
-          "cash_in_minor": { "type": "integer" },
-          "cash_out_minor": { "type": "integer" },
-          "payment_kind": { "$ref": "#/components/schemas/PaymentKind" },
+          "opening_minor": {
+            "type": "integer"
+          },
+          "sales_minor": {
+            "type": "integer"
+          },
+          "cash_in_minor": {
+            "type": "integer"
+          },
+          "cash_out_minor": {
+            "type": "integer"
+          },
+          "payment_kind": {
+            "$ref": "#/components/schemas/PaymentKind"
+          },
           "payment_type_id": {
             "$ref": "#/components/schemas/Id"
           },
@@ -5314,9 +7132,19 @@
       },
       "Reconciliation": {
         "type": "object",
-        "required": ["shift_id", "activity_revision", "counts"],
+        "required": [
+          "shift_id",
+          "activity_revision",
+          "counts"
+        ],
         "properties": {
-          "pending_bill_ids": { "type": "array", "items": { "$ref": "#/components/schemas/Id" }, "uniqueItems": true },
+          "pending_bill_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "uniqueItems": true
+          },
           "shift_id": {
             "$ref": "#/components/schemas/Id"
           },
@@ -5341,14 +7169,26 @@
       },
       "CloseShift": {
         "type": "object",
-        "required": ["activity_revision", "counts"],
+        "required": [
+          "activity_revision",
+          "counts"
+        ],
         "properties": {
           "closing_note": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "maxLength": 500,
             "description": "Optional shared variance reason. Copied into each nonzero-variance closing-count row that does not provide its own note; row-specific notes take precedence."
           },
-          "acknowledged_pending_bill_ids": { "type": "array", "items": { "$ref": "#/components/schemas/Id" }, "uniqueItems": true },
+          "acknowledged_pending_bill_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "uniqueItems": true
+          },
           "activity_revision": {
             "type": "integer",
             "minimum": 1
@@ -5357,10 +7197,17 @@
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["payment_type_id", "currency", "declared_minor"],
+              "required": [
+                "payment_type_id",
+                "currency",
+                "declared_minor"
+              ],
               "properties": {
                 "note": {
-                  "type": ["string", "null"],
+                  "type": [
+                    "string",
+                    "null"
+                  ],
                   "maxLength": 500,
                   "description": "Reason for this payment type and currency's variance. Trimmed; required on final close when declared_minor differs from the server's expected amount. Optional for preview and matching counts. Legacy closing rows can return null."
                 },
@@ -5436,9 +7283,15 @@
           "allow_cancel_print_bill": {
             "type": "boolean"
           },
-          "allow_void_bill": { "type": "boolean" },
-          "allow_edit_closed_bill": { "type": "boolean" },
-          "allow_accept_payment": { "type": "boolean" }
+          "allow_void_bill": {
+            "type": "boolean"
+          },
+          "allow_edit_closed_bill": {
+            "type": "boolean"
+          },
+          "allow_accept_payment": {
+            "type": "boolean"
+          }
         }
       },
       "Context": {
@@ -5520,6 +7373,13 @@
                   "$ref": "#/components/schemas/BusinessSaleType"
                 },
                 "description": "Shared business list, including disabled types for historical display. Use enabled types for new online sales."
+              },
+              "delivery_companies": {
+                "type": "array",
+                "maxItems": 200,
+                "items": {
+                  "$ref": "#/components/schemas/DeliveryCompany"
+                }
               }
             }
           },
@@ -5645,6 +7505,14 @@
               "$ref": "#/components/schemas/BusinessSaleType"
             },
             "description": "Enabled sale types permitted by the active profile configuration, in business display order. Use these records as the sale-type selector choices. business.sale_types remains the full shared catalog for names/history."
+          },
+          "delivery_companies": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "$ref": "#/components/schemas/DeliveryCompany"
+            },
+            "description": "Enabled delivery companies for new online selections."
           }
         }
       },
@@ -5664,16 +7532,50 @@
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["id", "status", "customer_name", "currency", "guest_cover", "total_minor", "created_at", "updated_at"],
+              "required": [
+                "id",
+                "status",
+                "customer_name",
+                "currency",
+                "guest_cover",
+                "total_minor",
+                "created_at",
+                "updated_at"
+              ],
               "properties": {
-                "id": { "$ref": "#/components/schemas/Id" },
-                "status": { "enum": ["open", "submitted", "bill_requested"] },
-                "customer_name": { "type": "string" },
-                "currency": { "$ref": "#/components/schemas/Currency" },
-                "guest_cover": { "type": ["integer", "null"] },
-                "total_minor": { "type": "integer" },
-                "created_at": { "type": "string", "format": "date-time" },
-                "updated_at": { "type": "string", "format": "date-time" }
+                "id": {
+                  "$ref": "#/components/schemas/Id"
+                },
+                "status": {
+                  "enum": [
+                    "open",
+                    "submitted",
+                    "bill_requested"
+                  ]
+                },
+                "customer_name": {
+                  "type": "string"
+                },
+                "currency": {
+                  "$ref": "#/components/schemas/Currency"
+                },
+                "guest_cover": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "total_minor": {
+                  "type": "integer"
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updated_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
               }
             }
           },
@@ -5681,17 +7583,49 @@
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["id", "guest_cover", "total_minor"],
+              "required": [
+                "id",
+                "guest_cover",
+                "total_minor"
+              ],
               "properties": {
-                "id": { "$ref": "#/components/schemas/Id" },
-                "guest_cover": { "type": ["integer", "null"] },
-                "total_minor": { "type": "integer" }
+                "id": {
+                  "$ref": "#/components/schemas/Id"
+                },
+                "guest_cover": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "total_minor": {
+                  "type": "integer"
+                }
               }
             }
           },
-          "guest_cover": { "type": ["integer", "null"], "minimum": 1, "maximum": 1000 },
-          "booking_arrival_at": { "type": ["string", "null"], "format": "date-time" },
-          "booking_pax": { "type": ["integer", "null"], "minimum": 1 },
+          "guest_cover": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "booking_arrival_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "booking_pax": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
           "id": {
             "$ref": "#/components/schemas/Id"
           },
@@ -5719,7 +7653,11 @@
           },
           "status": {
             "type": "string",
-            "enum": ["available", "occupied", "booked"]
+            "enum": [
+              "available",
+              "occupied",
+              "booked"
+            ]
           }
         }
       },
@@ -5861,7 +7799,12 @@
       },
       "ModifierGroup": {
         "type": "object",
-        "required": ["id", "required", "multiple", "options"],
+        "required": [
+          "id",
+          "required",
+          "multiple",
+          "options"
+        ],
         "properties": {
           "id": {
             "$ref": "#/components/schemas/Id"
@@ -5891,7 +7834,10 @@
       },
       "Portion": {
         "type": "object",
-        "required": ["id", "price_minor"],
+        "required": [
+          "id",
+          "price_minor"
+        ],
         "properties": {
           "id": {
             "$ref": "#/components/schemas/Id"
@@ -5900,10 +7846,14 @@
             "type": "string",
             "description": "The source price list, or an empty string for the base price"
           },
-          "normal_price_minor": { "$ref": "#/components/schemas/Amount" },
+          "normal_price_minor": {
+            "$ref": "#/components/schemas/Amount"
+          },
           "prices_by_list": {
             "type": "object",
-            "additionalProperties": { "$ref": "#/components/schemas/Amount" }
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Amount"
+            }
           },
           "label": {
             "type": "string"
@@ -6038,10 +7988,22 @@
           "price_minor": {
             "$ref": "#/components/schemas/Amount"
           },
-          "allow_discount": { "type": "boolean", "default": true },
-          "allow_change_price": { "type": "boolean", "default": true },
-          "is_open_product": { "type": "boolean", "default": false },
-          "allow_free": { "type": "boolean", "default": true },
+          "allow_discount": {
+            "type": "boolean",
+            "default": true
+          },
+          "allow_change_price": {
+            "type": "boolean",
+            "default": true
+          },
+          "is_open_product": {
+            "type": "boolean",
+            "default": false
+          },
+          "allow_free": {
+            "type": "boolean",
+            "default": true
+          },
           "allow_append_quantity": {
             "type": "boolean",
             "default": true
@@ -6063,7 +8025,11 @@
             "description": "Selected KOT printers for this product. Empty when kitchen orders are disabled.",
             "items": {
               "type": "object",
-              "required": ["id", "printer_name", "group_item_by"],
+              "required": [
+                "id",
+                "printer_name",
+                "group_item_by"
+              ],
               "properties": {
                 "id": {
                   "$ref": "#/components/schemas/Id"
@@ -6073,7 +8039,11 @@
                 },
                 "group_item_by": {
                   "type": "string",
-                  "enum": ["Order", "Line Item", "Quantity"]
+                  "enum": [
+                    "Order",
+                    "Line Item",
+                    "Quantity"
+                  ]
                 }
               },
               "additionalProperties": false
@@ -6089,16 +8059,51 @@
             "type": "string",
             "description": "The source price list, or an empty string for the base price"
           },
-          "normal_price_minor": { "$ref": "#/components/schemas/Amount" },
+          "normal_price_minor": {
+            "$ref": "#/components/schemas/Amount"
+          },
           "prices_by_list": {
             "type": "object",
-            "additionalProperties": { "$ref": "#/components/schemas/Amount" }
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Amount"
+            }
           },
           "modifier_groups": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ModifierGroup"
             }
+          },
+          "label_printers": {
+            "type": "array",
+            "description": "Selected Label Printers for this product, independent of allow_send_to_kitchen. Labels always group by Quantity.",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "printer_name",
+                "group_item_by"
+              ],
+              "properties": {
+                "id": {
+                  "$ref": "#/components/schemas/Id"
+                },
+                "printer_name": {
+                  "type": "string"
+                },
+                "group_item_by": {
+                  "type": "string",
+                  "enum": [
+                    "Quantity"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "revenue_group": {
+            "type": "string",
+            "description": "Business revenue group ID assigned in Admin Control. General is used for products that existed before migration 0118."
           }
         }
       },
@@ -6126,22 +8131,37 @@
           "price_list_id": {
             "type": "string"
           },
-          "normal_price_list_id": { "type": "string" },
+          "normal_price_list_id": {
+            "type": "string"
+          },
           "price_lists": {
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["id", "name", "is_normal"],
+              "required": [
+                "id",
+                "name",
+                "is_normal"
+              ],
               "properties": {
-                "id": { "$ref": "#/components/schemas/Id" },
-                "name": { "type": "string" },
-                "is_normal": { "type": "boolean" }
+                "id": {
+                  "$ref": "#/components/schemas/Id"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "is_normal": {
+                  "type": "boolean"
+                }
               }
             }
           },
           "mode": {
             "type": "string",
-            "enum": ["category", "menu"]
+            "enum": [
+              "category",
+              "menu"
+            ]
           },
           "nodes": {
             "type": "array",
@@ -6171,7 +8191,10 @@
       },
       "BillLineInput": {
         "type": "object",
-        "required": ["product_id", "quantity"],
+        "required": [
+          "product_id",
+          "quantity"
+        ],
         "properties": {
           "product_name": {
             "type": "string",
@@ -6179,16 +8202,58 @@
             "maxLength": 250,
             "description": "Required custom name for open products. Normal products always use the catalog name. Open products also require base_price_override_minor on new lines."
           },
-          "line_key": { "$ref": "#/components/schemas/Id" },
-          "order_session": { "$ref": "#/components/schemas/Id" },
-          "ordered_at": { "type": "string", "format": "date-time" },
-          "discount_minor": { "$ref": "#/components/schemas/Amount", "description": "Discount from the pretax line subtotal." },
-          "discount_bps": { "type": ["integer", "null"], "minimum": 1, "maximum": 10000, "description": "Percentage discount in basis points, from the pretax line subtotal." },
-          "discount_note": { "type": ["string", "null"], "maxLength": 250 },
-          "base_price_override_minor": { "$ref": "#/components/schemas/Amount", "description": "Replacement base price before adding modifiers." },
-          "price_change_reason": { "type": ["string", "null"], "maxLength": 250 },
-          "free_reason": { "type": ["string", "null"], "maxLength": 250 },
-          "is_free": { "type": "boolean", "description": "Zeroes the line including its modifiers. Requires a zero discount." },
+          "line_key": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "order_session": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "ordered_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "discount_minor": {
+            "$ref": "#/components/schemas/Amount",
+            "description": "Discount from the pretax line subtotal."
+          },
+          "discount_bps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 10000,
+            "description": "Percentage discount in basis points, from the pretax line subtotal."
+          },
+          "discount_note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 250
+          },
+          "base_price_override_minor": {
+            "$ref": "#/components/schemas/Amount",
+            "description": "Replacement base price before adding modifiers."
+          },
+          "price_change_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 250
+          },
+          "free_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 250
+          },
+          "is_free": {
+            "type": "boolean",
+            "description": "Zeroes the line including its modifiers. Requires a zero discount."
+          },
           "product_id": {
             "$ref": "#/components/schemas/Id"
           },
@@ -6233,14 +8298,35 @@
       },
       "ExpectedSaleContext": {
         "type": "object",
-        "required": ["business_date", "working_day_id", "shift_id"],
+        "required": [
+          "business_date",
+          "working_day_id",
+          "shift_id"
+        ],
         "properties": {
-          "business_date": { "type": "string", "format": "date" },
+          "business_date": {
+            "type": "string",
+            "format": "date"
+          },
           "working_day_id": {
-            "anyOf": [{ "$ref": "#/components/schemas/Id" }, { "type": "null" }]
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "shift_id": {
-            "anyOf": [{ "$ref": "#/components/schemas/Id" }, { "type": "null" }]
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -6248,53 +8334,150 @@
         "type": "array",
         "items": {
           "type": "object",
-          "required": ["line_key", "source_line_key", "quantity", "void_reason"],
+          "required": [
+            "line_key",
+            "source_line_key",
+            "quantity",
+            "void_reason"
+          ],
           "properties": {
-            "line_key": { "$ref": "#/components/schemas/Id" },
-            "source_line_key": { "$ref": "#/components/schemas/Id" },
-            "quantity": { "type": "number", "minimum": 0.001, "maximum": 999, "multipleOf": 0.001 },
-            "discount_minor": { "type": "integer", "minimum": 0 },
-            "discount_bps": { "type": ["integer", "null"], "minimum": 1, "maximum": 10000 },
-            "discount_note": { "type": ["string", "null"], "maxLength": 250 },
-            "void_reason": { "type": "string", "minLength": 1, "maxLength": 250 }
+            "line_key": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "source_line_key": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "quantity": {
+              "type": "number",
+              "minimum": 0.001,
+              "maximum": 999,
+              "multipleOf": 0.001
+            },
+            "discount_minor": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "discount_bps": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "maximum": 10000
+            },
+            "discount_note": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 250
+            },
+            "void_reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 250
+            }
           }
         }
       },
       "BillDiscount": {
         "description": "Discount on the pretax subtotal after item discounts. Set null to clear it.",
-        "type": ["object", "null"],
+        "type": [
+          "object",
+          "null"
+        ],
         "properties": {
-          "amount_minor": { "type": "integer", "minimum": 1, "maximum": 100000000000 },
-          "percent_bps": { "type": "integer", "minimum": 1, "maximum": 10000 },
-          "note": { "type": "string", "minLength": 1, "maxLength": 500 }
+          "amount_minor": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000000000
+          },
+          "percent_bps": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
         },
-        "if": { "type": "object" },
+        "if": {
+          "type": "object"
+        },
         "then": {
-          "required": ["note"],
-          "oneOf": [{ "required": ["amount_minor"] }, { "required": ["percent_bps"] }]
+          "required": [
+            "note"
+          ],
+          "oneOf": [
+            {
+              "required": [
+                "amount_minor"
+              ]
+            },
+            {
+              "required": [
+                "percent_bps"
+              ]
+            }
+          ]
         }
       },
       "BillCreate": {
         "type": "object",
-        "required": ["lines"],
+        "required": [
+          "lines"
+        ],
         "properties": {
           "document_claim": {
             "$ref": "#/components/schemas/DocumentClaim"
           },
-          "additional_table_bill": { "type": "boolean", "default": false, "description": "Allow a new or moved bill to share a table with another open bill." },
-          "move_table": { "type": "boolean", "description": "Apply the selected table during order submission." },
-          "merge_bill": { "type": "boolean", "description": "Submit an updated bill containing items merged from another order." },
-          "merge_source_id": { "$ref": "#/components/schemas/Id", "description": "Existing submitted bill to void alongside the merged destination bill." },
+          "additional_table_bill": {
+            "type": "boolean",
+            "default": false,
+            "description": "Allow a new or moved bill to share a table with another open bill."
+          },
+          "move_table": {
+            "type": "boolean",
+            "description": "Apply the selected table during order submission."
+          },
+          "merge_bill": {
+            "type": "boolean",
+            "description": "Submit an updated bill containing items merged from another order."
+          },
+          "merge_source_id": {
+            "$ref": "#/components/schemas/Id",
+            "description": "Existing submitted bill to void alongside the merged destination bill."
+          },
           "merge_line_keys": {
             "type": "object",
-            "additionalProperties": { "$ref": "#/components/schemas/Id" },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Id"
+            },
             "description": "Replacement line keys mapped to original keys when both bills used the same line key."
           },
-          "request_bill": { "type": "boolean", "description": "Set true when submitting to save the sale as Bill Requested and lock editing." },
-          "expected_total_minor": { "$ref": "#/components/schemas/Amount" },
-          "voided_lines": { "$ref": "#/components/schemas/ItemDeletions" },
-          "bill_discount": { "$ref": "#/components/schemas/BillDiscount" },
-          "guest_cover": { "type": ["integer", "null"], "minimum": 1, "maximum": 1000 },
+          "request_bill": {
+            "type": "boolean",
+            "description": "Set true when submitting to save the sale as Bill Requested and lock editing."
+          },
+          "expected_total_minor": {
+            "$ref": "#/components/schemas/Amount"
+          },
+          "voided_lines": {
+            "$ref": "#/components/schemas/ItemDeletions"
+          },
+          "bill_discount": {
+            "$ref": "#/components/schemas/BillDiscount"
+          },
+          "guest_cover": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 1000
+          },
           "expected_context": {
             "$ref": "#/components/schemas/ExpectedSaleContext"
           },
@@ -6340,20 +8523,43 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,39}$",
             "description": "Stable code from this business shared sale-type list, for example dine_in, take_away, delivery or pickup."
+          },
+          "delivery_company": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-zA-Z0-9_-]{1,80}$",
+            "description": "Business-owned delivery company ID. Required for effective sale_type delivery; omission preserves the saved company or uses the active profile default. Other sale types clear it."
           }
         }
       },
       "BillUpdate": {
         "type": "object",
-        "required": ["revision"],
+        "required": [
+          "revision"
+        ],
         "properties": {
           "document_claim": {
             "$ref": "#/components/schemas/DocumentClaim"
           },
-          "expected_total_minor": { "$ref": "#/components/schemas/Amount" },
-          "voided_lines": { "$ref": "#/components/schemas/ItemDeletions" },
-          "bill_discount": { "$ref": "#/components/schemas/BillDiscount" },
-          "guest_cover": { "type": ["integer", "null"], "minimum": 1, "maximum": 1000 },
+          "expected_total_minor": {
+            "$ref": "#/components/schemas/Amount"
+          },
+          "voided_lines": {
+            "$ref": "#/components/schemas/ItemDeletions"
+          },
+          "bill_discount": {
+            "$ref": "#/components/schemas/BillDiscount"
+          },
+          "guest_cover": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 1000
+          },
           "expected_context": {
             "$ref": "#/components/schemas/ExpectedSaleContext"
           },
@@ -6403,12 +8609,24 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,39}$",
             "description": "Stable code from this business shared sale-type list, for example dine_in, take_away, delivery or pickup."
+          },
+          "delivery_company": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-zA-Z0-9_-]{1,80}$",
+            "description": "Business-owned delivery company ID. Required for effective sale_type delivery; omission preserves the saved company or uses the active profile default. Other sale types clear it."
           }
         }
       },
       "PaymentInput": {
         "type": "object",
-        "required": ["payment_type_id", "currency", "amount_minor"],
+        "required": [
+          "payment_type_id",
+          "currency",
+          "amount_minor"
+        ],
         "properties": {
           "payment_type_id": {
             "$ref": "#/components/schemas/Id"
@@ -6418,7 +8636,10 @@
           },
           "entry_type": {
             "type": "string",
-            "enum": ["tender", "change"]
+            "enum": [
+              "tender",
+              "change"
+            ]
           },
           "amount_minor": {
             "type": "integer",
@@ -6447,7 +8668,11 @@
       },
       "Checkout": {
         "type": "object",
-        "required": ["revision", "expected_total_minor", "payments"],
+        "required": [
+          "revision",
+          "expected_total_minor",
+          "payments"
+        ],
         "properties": {
           "document_claim": {
             "$ref": "#/components/schemas/DocumentClaim"
@@ -6462,7 +8687,9 @@
           "expected_total_minor": {
             "$ref": "#/components/schemas/Amount"
           },
-          "tip_minor": { "$ref": "#/components/schemas/CheckoutTip" },
+          "tip_minor": {
+            "$ref": "#/components/schemas/CheckoutTip"
+          },
           "payments": {
             "type": "array",
             "items": {
@@ -6474,12 +8701,23 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,39}$",
             "description": "Stable code from this business shared sale-type list, for example dine_in, take_away, delivery or pickup."
+          },
+          "delivery_company": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-zA-Z0-9_-]{1,80}$",
+            "description": "Business-owned delivery company ID. Required for effective sale_type delivery; omission preserves the saved company or uses the active profile default. Other sale types clear it."
           }
         }
       },
       "Cancel": {
         "type": "object",
-        "required": ["revision", "reason"],
+        "required": [
+          "revision",
+          "reason"
+        ],
         "properties": {
           "revision": {
             "type": "integer",
@@ -6493,7 +8731,9 @@
       },
       "Reverse": {
         "type": "object",
-        "required": ["reason"],
+        "required": [
+          "reason"
+        ],
         "properties": {
           "document_claim": {
             "$ref": "#/components/schemas/DocumentClaim"
@@ -6504,7 +8744,9 @@
           "expected_total_minor": {
             "$ref": "#/components/schemas/Amount"
           },
-          "expected_tip_minor": { "$ref": "#/components/schemas/CheckoutTip" },
+          "expected_tip_minor": {
+            "$ref": "#/components/schemas/CheckoutTip"
+          },
           "reason": {
             "type": "string",
             "maxLength": 500
@@ -6538,26 +8780,114 @@
           "modifiers"
         ],
         "properties": {
-          "sale_id": { "$ref": "#/components/schemas/Id" },
-          "status": { "enum": ["new", "submitted", "void", "paid", "cancelled"] },
-          "line_key": { "type": ["string", "null"] },
-          "void_reason": { "type": ["string", "null"] },
-          "order_session": { "type": ["string", "null"] },
-          "ordered_at": { "type": ["string", "null"] },
-          "ordered_by": { "type": ["string", "null"] },
-          "ordered_by_name": { "type": ["string", "null"] },
-          "discount_minor": { "type": "integer" },
-          "discount_bps": { "type": ["integer", "null"], "minimum": 1, "maximum": 10000 },
-          "discount_note": { "type": ["string", "null"], "maxLength": 250 },
-          "base_price_override_minor": { "anyOf": [{ "$ref": "#/components/schemas/Amount" }, { "type": "null" }] },
-          "price_change_reason": { "type": ["string", "null"], "maxLength": 250 },
-          "free_reason": { "type": ["string", "null"], "maxLength": 250 },
-          "is_free": { "type": "boolean" },
-          "tax_1_amount": { "type": "integer" },
-          "tax_2_amount": { "type": "integer" },
-          "tax_3_amount": { "type": "integer" },
-          "total_tax_amount": { "type": "integer" },
-          "total_amount": { "type": "integer" },
+          "sale_id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "status": {
+            "enum": [
+              "new",
+              "submitted",
+              "void",
+              "paid",
+              "cancelled"
+            ]
+          },
+          "line_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "void_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "order_session": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ordered_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ordered_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ordered_by_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "discount_minor": {
+            "type": "integer"
+          },
+          "discount_bps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "discount_note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 250
+          },
+          "base_price_override_minor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Amount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "price_change_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 250
+          },
+          "free_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 250
+          },
+          "is_free": {
+            "type": "boolean"
+          },
+          "tax_1_amount": {
+            "type": "integer"
+          },
+          "tax_2_amount": {
+            "type": "integer"
+          },
+          "tax_3_amount": {
+            "type": "integer"
+          },
+          "total_tax_amount": {
+            "type": "integer"
+          },
+          "total_amount": {
+            "type": "integer"
+          },
           "id": {
             "$ref": "#/components/schemas/Id"
           },
@@ -6634,6 +8964,11 @@
             "items": {
               "$ref": "#/components/schemas/SelectedModifier"
             }
+          },
+          "revenue_group": {
+            "type": "string",
+            "readOnly": true,
+            "description": "Revenue group ID copied from the tenant-owned product for a new line. Client values are ignored; existing lines retain their saved group through edits, splits and reversals."
           }
         }
       },
@@ -6652,7 +8987,9 @@
           "reverses_payment_id"
         ],
         "properties": {
-          "sale_id": { "$ref": "#/components/schemas/Id" },
+          "sale_id": {
+            "$ref": "#/components/schemas/Id"
+          },
           "id": {
             "$ref": "#/components/schemas/Id"
           },
@@ -6674,7 +9011,11 @@
           },
           "entry_type": {
             "type": "string",
-            "enum": ["tender", "change", "reversal"]
+            "enum": [
+              "tender",
+              "change",
+              "reversal"
+            ]
           },
           "amount_minor": {
             "type": "integer"
@@ -6979,6 +9320,22 @@
           "sale_type_name": {
             "type": "string",
             "description": "Current display name for the saved stable sale-type code."
+          },
+          "delivery_company": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-zA-Z0-9_-]{1,80}$",
+            "description": "Business-owned delivery company ID. Required for effective sale_type delivery; omission preserves the saved company or uses the active profile default. Other sale types clear it."
+          },
+          "delivery_company_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "readOnly": true,
+            "description": "Current name of the company referenced by delivery_company."
           }
         }
       },
@@ -7351,6 +9708,22 @@
           "sale_type_name": {
             "type": "string",
             "description": "Current display name for the saved stable sale-type code."
+          },
+          "delivery_company": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-zA-Z0-9_-]{1,80}$",
+            "description": "Business-owned delivery company ID. Required for effective sale_type delivery; omission preserves the saved company or uses the active profile default. Other sale types clear it."
+          },
+          "delivery_company_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "readOnly": true,
+            "description": "Current name of the company referenced by delivery_company."
           }
         }
       },
@@ -7360,7 +9733,12 @@
       },
       "ProfilePage": {
         "type": "object",
-        "required": ["profiles", "page", "page_size", "has_more"],
+        "required": [
+          "profiles",
+          "page",
+          "page_size",
+          "has_more"
+        ],
         "properties": {
           "profiles": {
             "type": "array",
@@ -7384,7 +9762,12 @@
       },
       "AdminProfilePage": {
         "type": "object",
-        "required": ["profiles", "page", "page_size", "has_more"],
+        "required": [
+          "profiles",
+          "page",
+          "page_size",
+          "has_more"
+        ],
         "properties": {
           "profiles": {
             "type": "array",
@@ -7408,7 +9791,12 @@
       },
       "CustomerPage": {
         "type": "object",
-        "required": ["customers", "page", "page_size", "has_more"],
+        "required": [
+          "customers",
+          "page",
+          "page_size",
+          "has_more"
+        ],
         "properties": {
           "customers": {
             "type": "array",
@@ -7432,7 +9820,12 @@
       },
       "PaymentTypePage": {
         "type": "object",
-        "required": ["payment_types", "page", "page_size", "has_more"],
+        "required": [
+          "payment_types",
+          "page",
+          "page_size",
+          "has_more"
+        ],
         "properties": {
           "payment_types": {
             "type": "array",
@@ -7456,7 +9849,12 @@
       },
       "TablePage": {
         "type": "object",
-        "required": ["tables", "page", "page_size", "has_more"],
+        "required": [
+          "tables",
+          "page",
+          "page_size",
+          "has_more"
+        ],
         "properties": {
           "tables": {
             "type": "array",
@@ -7480,7 +9878,12 @@
       },
       "DayPage": {
         "type": "object",
-        "required": ["working_days", "page", "page_size", "has_more"],
+        "required": [
+          "working_days",
+          "page",
+          "page_size",
+          "has_more"
+        ],
         "properties": {
           "working_days": {
             "type": "array",
@@ -7504,7 +9907,12 @@
       },
       "ShiftPage": {
         "type": "object",
-        "required": ["cashier_shifts", "page", "page_size", "has_more"],
+        "required": [
+          "cashier_shifts",
+          "page",
+          "page_size",
+          "has_more"
+        ],
         "properties": {
           "cashier_shifts": {
             "type": "array",
@@ -7528,7 +9936,12 @@
       },
       "FloatPage": {
         "type": "object",
-        "required": ["cash_floats", "page", "page_size", "has_more"],
+        "required": [
+          "cash_floats",
+          "page",
+          "page_size",
+          "has_more"
+        ],
         "properties": {
           "cash_floats": {
             "type": "array",
@@ -7552,17 +9965,44 @@
       },
       "SalePage": {
         "type": "object",
-        "required": ["sales", "page", "page_size", "has_more"],
+        "required": [
+          "sales",
+          "page",
+          "page_size",
+          "has_more"
+        ],
         "properties": {
           "history_scope": {
-            "type": ["object", "null"],
+            "type": [
+              "object",
+              "null"
+            ],
             "description": "Present in active history mode. Null when a required shift or day is closed.",
-            "required": ["profile_id", "kind", "id", "opened_at"],
+            "required": [
+              "profile_id",
+              "kind",
+              "id",
+              "opened_at"
+            ],
             "properties": {
-              "profile_id": {"type": "string"},
-              "kind": {"type": "string", "enum": ["shift", "working_day", "business_date"]},
-              "id": {"type": "string"},
-              "opened_at": {"type": "string", "format": "date-time"}
+              "profile_id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "shift",
+                  "working_day",
+                  "business_date"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "opened_at": {
+                "type": "string",
+                "format": "date-time"
+              }
             }
           },
           "sales": {
@@ -7587,7 +10027,12 @@
       },
       "PosPrinter": {
         "type": "object",
-        "required": ["id", "printer_name", "printer_type", "group_item_by"],
+        "required": [
+          "id",
+          "printer_name",
+          "printer_type",
+          "group_item_by"
+        ],
         "properties": {
           "id": {
             "type": "string"
@@ -7597,11 +10042,134 @@
           },
           "printer_type": {
             "type": "string",
-            "enum": ["Receipt Printer", "KOT Printer"]
+            "enum": [
+              "Receipt Printer",
+              "KOT Printer",
+              "Label Printer"
+            ]
           },
           "group_item_by": {
             "type": "string",
-            "enum": ["None", "Order", "Line Item", "Quantity"]
+            "enum": [
+              "None",
+              "Order",
+              "Line Item",
+              "Quantity"
+            ],
+            "description": "Label Printer: Quantity only. KOT Printer: Order, Line Item or Quantity. Receipt Printer: any listed grouping."
+          }
+        }
+      },
+      "DeliveryCompany": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "logo_media_id",
+          "logo_url",
+          "enabled"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "logo_media_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "logo_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "readOnly": true
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "DeliveryCompanyInput": {
+        "type": "object",
+        "required": [
+          "revision",
+          "name"
+        ],
+        "properties": {
+          "revision": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "logo_media_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": "boolean",
+            "default": true
+          }
+        }
+      },
+      "DeliveryCompanyPatch": {
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "properties": {
+          "revision": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "logo_media_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "DeliveryCompanyDirectory": {
+        "type": "object",
+        "required": [
+          "delivery_companies",
+          "revision"
+        ],
+        "properties": {
+          "delivery_companies": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "$ref": "#/components/schemas/DeliveryCompany"
+            }
+          },
+          "revision": {
+            "type": "string"
+          },
+          "delivery_company": {
+            "$ref": "#/components/schemas/DeliveryCompany"
+          },
+          "deleted": {
+            "type": "boolean"
           }
         }
       },
@@ -7653,6 +10221,92 @@
             "type": "string",
             "pattern": "^[a-f0-9]{64}$",
             "description": "Optimistic update token. Echo the current revision on PUT."
+          }
+        }
+      },
+      "RevenueGroup": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "enabled"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RevenueGroupInput": {
+        "type": "object",
+        "required": [
+          "revision",
+          "name"
+        ],
+        "properties": {
+          "revision": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "enabled": {
+            "type": "boolean",
+            "default": true
+          }
+        }
+      },
+      "RevenueGroupPatch": {
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "properties": {
+          "revision": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RevenueGroupDirectory": {
+        "type": "object",
+        "required": [
+          "revenue_groups",
+          "revision"
+        ],
+        "properties": {
+          "revenue_groups": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "$ref": "#/components/schemas/RevenueGroup"
+            }
+          },
+          "revision": {
+            "type": "string"
+          },
+          "revenue_group": {
+            "$ref": "#/components/schemas/RevenueGroup"
+          },
+          "deleted": {
+            "type": "boolean"
           }
         }
       }

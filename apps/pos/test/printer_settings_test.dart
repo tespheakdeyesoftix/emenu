@@ -58,7 +58,7 @@ class TestPrinter implements ReceiptPrinter {
     ReceiptPrinterSettings settings,
     RenderedReceipt raster, {
     required int paperMm,
-    required int dpi,
+    required PrinterGeometry geometry,
     required int copies,
     required String title,
     String? outputPath,
@@ -75,13 +75,18 @@ class RecordingReceiptService extends ReceiptPrintService {
   @override
   Future<bool> print({required ReceiptData data, required ReceiptTemplate template,
     required ReceiptPrintEvent event, required ReceiptPrinterSettings settings,
-    ui.Image? logo, String? outputPath, bool automatic = true}) async {
+    ui.Image? logo, ui.Image? bankQr, String? outputPath, bool automatic = true}) async {
     jobs.add((settings.name, template.copies(event)));
     return true;
   }
 }
 
 class FakeDiscovery extends PrinterDiscovery {
+  @override
+  Future<({List<DiscoveredPrinter> endpoints, List<String> nearby})> bluetooth() async => (
+    endpoints: [const DiscoveredPrinter(ReceiptPrinterSettings(name: 'COM8', transport: 'serial'), 'Bluetooth serial port')],
+    nearby: ['Pocket printer'],
+  );
   @override
   Future<List<DiscoveredPrinter>> installed() async => [
     const DiscoveredPrinter(cashier, 'USB'),
@@ -124,17 +129,17 @@ class TestReceiptSettings extends TestSettings {
   PosReceiptSettings? saved;
   List<PosReceiptSettings> clones = [];
   @override
-  Future<void> saveReceiptVariants(String scope, PosReceiptSettings primary, List<PosReceiptSettings> variants, {int? expectedVersion}) async {
+  Future<void> saveReceiptVariants(String scope, PosReceiptSettings primary, List<PosReceiptSettings> variants, {int? expectedVersion, Json? baseline,bool preferDraft=false}) async {
     saved = primary;
     clones = variants;
   }
   ReceiptPrintEvent? sampleEvent;
   String? sampleLogo;
-  static const logo = 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAAFUlEQVR4nGNkYGD4z4AHMOGTpI4CAIIUAQeqcFo1AAAAAElFTkSuQmCC';
+  static const logo = '/media/test-logo';
   @override
-  Future<String?> pickReceiptLogo() async => logo;
+  Future<String?> pickReceiptLogo(List<String> draft) async => logo;
   @override
-  Future<String?> pickBankQr() async => logo;
+  Future<String?> pickBankQr(List<String> draft) async => logo;
   @override
   Future<void> saveReceipt(String expectedScope, PosReceiptSettings settings) async {
     expect(expectedScope, 'bakery');
@@ -143,7 +148,7 @@ class TestReceiptSettings extends TestSettings {
   @override
   Future<void> printSample(String expectedScope, PosReceiptSettings settings, ReceiptPrintEvent event) async {
     sampleEvent = event;
-    sampleLogo = settings.logoPng;
+    sampleLogo = settings.logoUrl;
   }
 }
 
@@ -151,6 +156,26 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   tz.initializeTimeZones();
   tearDown(Get.reset);
+
+  testWidgets('station card edits the local device name', (tester) async {
+    final db = RegisterDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    await tester.runAsync(() => db.saveStationName('Counter'));
+    Get.put(SettingController(TestSettings(RegisterController(db))));
+    await tester.pumpWidget(GetMaterialApp(
+      locale: const Locale('en'), translations: PosTranslations(),
+      home: const Scaffold(body: SettingScreen()),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Counter'), findsOneWidget);
+    await tester.tap(find.text('Change device name'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Patio');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Patio'), findsOneWidget);
+    expect(await db.stationName(), 'Patio');
+  });
   test('receipt cache updates only the selected profile and retains other settings', () async {
     final db = RegisterDatabase(NativeDatabase.memory());
     addTearDown(db.close);
@@ -364,10 +389,10 @@ void main() {
     expect(service.clones.single.templateName, 'Receipt EN');
     expect(service.clones.single.productLanguage, 'en');
     expect(service.clones.single.footer, service.saved!.footer);
-    expect(service.clones.single.logoPng, service.saved!.logoPng);
+    expect(service.clones.single.logoUrl, service.saved!.logoUrl);
     expect(service.saved!.productLanguage, 'default');
     expect(service.saved?.paperMm, 58);
-    expect(service.saved?.logoPng, TestReceiptSettings.logo);
+    expect(service.saved?.logoUrl, TestReceiptSettings.logo);
     expect(service.saved?.nameKm, 'ហាងនំប៉័ង');
     expect(service.saved?.nameEn, 'Bread House');
     expect(service.saved?.logoPosition, 'left');
@@ -379,7 +404,7 @@ void main() {
     expect(service.saved?.summaryLabel(ReceiptSummaryLabel.secondaryTotal), 'សរុបជារៀល');
     expect(service.saved?.showExchangeRate, isTrue);
     expect(service.saved?.rateInSecondaryCurrency, isFalse);
-    expect(service.saved?.bankQrPng, TestReceiptSettings.logo);
+    expect(service.saved?.bankQrUrl, TestReceiptSettings.logo);
     expect(service.saved?.items.titles[ReceiptItemColumn.description], 'Menu item');
     expect(service.saved?.draftTitle, 'Draft copy');
     expect(service.saved?.paidTitle, 'Customer receipt');
@@ -673,12 +698,20 @@ void main() {
       await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();
       expect(find.byType(SettingScreen), findsOneWidget);
+      expect(find.text('Kitchen order ticket'), findsOneWidget);
       await tester.tap(find.text('Printer settings'));
       await tester.pumpAndSettle();
       expect(find.byType(PrinterSetting), findsOneWidget);
       expect(find.text('Cashier USB'), findsOneWidget);
       expect(find.text('Office LAN'), findsOneWidget);
       expect(find.text('Assign printers'), findsNWidgets(2));
+      await tester.tap(find.byTooltip('Printer alias').first);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField), 'Front counter');
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(find.text('Front counter'), findsOneWidget);
+      expect(memory.saved['receipt']!.first.name, cashier.name);
       await tester.tap(find.byTooltip('Remove').first);
       await tester.pumpAndSettle();
       expect(find.text('Cashier USB'), findsNothing);
@@ -725,7 +758,7 @@ void main() {
         settings,
         raster,
         paperMm: 80,
-        dpi: 203,
+        geometry: await printer.geometry(settings, 80),
         copies: 2,
         title: 'Test',
       );
@@ -735,6 +768,31 @@ void main() {
       );
     },
   );
+
+  testWidgets('Bluetooth discovery assigns a serial printer and keeps existing mappings', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1100, 850));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    List<ReceiptPrinterSettings>? saved;
+    await tester.pumpWidget(GetMaterialApp(
+      locale: const Locale('en'), translations: PosTranslations(),
+      home: Builder(builder: (context) => TextButton(onPressed: () async {
+        saved = await showDialog<List<ReceiptPrinterSettings>>(context: context,
+          builder: (_) => DiscoverPrinterDialogWidget(initial: const [cashier], discovery: FakeDiscovery()));
+      }, child: const Text('Open'))),
+    ));
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Find Bluetooth printers'));
+    await tester.pumpAndSettle();
+    expect(find.text(cashier.name), findsNothing);
+    expect(find.text('Pocket printer'), findsOneWidget);
+    expect(find.widgetWithText(CheckboxListTile, 'Pocket printer'), findsNothing);
+    await tester.tap(find.text('COM8'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save (2)'));
+    await tester.pumpAndSettle();
+    expect(saved!.map((p) => p.identity), [cashier.identity, 'serial:com8']);
+  }, skip: !Platform.isWindows);
 
   for (final size in [const Size(1100, 850), const Size(420, 760)]) {
     testWidgets('discovery supports multiple devices at $size', (tester) async {

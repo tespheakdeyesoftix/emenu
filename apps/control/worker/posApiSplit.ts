@@ -30,7 +30,7 @@ type Original = {
   rounding: number;
 };
 const lineColumns = [
-  "id", "sale_id", "line_number", "line_key", "product_id", "product_code",
+  "id", "sale_id", "line_number", "line_key", "product_id", "revenue_group", "product_code",
   "product_name", "category_id", "category_name", "portion_id", "portion_name", "price_list_id", "modifiers_json",
   "quantity", "unit_price_minor", ...amountColumns, "note", "price_change_reason",
   "free_reason", "base_price_override_minor", "is_free", "discount_bps",
@@ -133,7 +133,7 @@ function reply(id: string, ids: string[]) {
 type PricedPart = ReturnType<typeof priceParts>[number];
 
 function insertSplitBills(context: PosContext, template: string, group: string | null, parts: PricedPart[]) {
-  const copy = "sale_type,business_id,branch_id,profile_id,working_day_id,status,business_date,currency,secondary_exchange_rate,tax_mode,tax_rate_bps,tax_rule_json,table_id,table_code,table_label,customer_id,customer_name,receipt_json,note,created_at,created_by".split(",");
+  const copy = "sale_type,delivery_company,business_id,branch_id,profile_id,working_day_id,status,business_date,currency,secondary_exchange_rate,tax_mode,tax_rate_bps,tax_rule_json,table_id,table_code,table_label,customer_id,customer_name,receipt_json,note,created_at,created_by".split(",");
   return sql(context.db, `INSERT INTO sales(id,${copy.join(",")},guest_cover,bill_discount_json,split_root_id,split_rounding_minor,
     updated_at,updated_by,additional_table_bill,${amountColumns.join(",")})
     SELECT ${valueOf("id")},${copy.map(key => `s.${key}`).join(",")},${valueOf("guests")},${valueOf("discount")},

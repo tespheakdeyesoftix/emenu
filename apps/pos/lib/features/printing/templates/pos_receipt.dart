@@ -174,7 +174,8 @@ class PosReceiptSettings {
     this.nameKm = '',
     this.nameEn = '',
     this.showLogo = true,
-    this.logoPng,
+    this.original = const {},
+    this.logoUrl,
     this.logoPosition = 'top',
     this.logoWidthMm,
     this.logoHeightMm,
@@ -187,7 +188,7 @@ class PosReceiptSettings {
     this.rateInSecondaryCurrency = true,
     this.showBillNote = false,
     this.receiptNumberCode = ReceiptNumberCode.none,
-    this.bankQrPng,
+    this.bankQrUrl,
     this.bankQrWidthMm,
     this.bankQrHeightMm,
     this.address = '',
@@ -228,7 +229,8 @@ class PosReceiptSettings {
   final ReceiptTableFont titleFont;
   final int? titleSizePt;
   final bool showLogo;
-  final String? logoPng;
+  final Json original;
+  final String? logoUrl;
   final int? logoWidthMm, logoHeightMm;
   final int summaryMarginPercent;
   final Map<ReceiptSummaryLabel, String> summaryLabels;
@@ -241,7 +243,7 @@ class PosReceiptSettings {
 
   final bool showBillNote;
   final ReceiptNumberCode receiptNumberCode;
-  final String? bankQrPng;
+  final String? bankQrUrl;
   final int? bankQrWidthMm, bankQrHeightMm;
   static const maxSummaryMargin = 50;
   static const defaultQrMm = 32;
@@ -274,6 +276,7 @@ class PosReceiptSettings {
       _ => null,
     };
     return PosReceiptSettings(
+      original: Map<String, dynamic>.from(saved)..remove("variants")..remove("variants_version")..remove("logo_png")..remove("bank_qr_png"),
       templateName: saved['template_name'] as String? ?? '',
       productLanguage: switch (saved['product_language']) { 'en' => 'en', 'km' => 'km', _ => 'default' },
       design: design,
@@ -295,7 +298,7 @@ class PosReceiptSettings {
           ? size
           : null,
       showLogo: saved['show_logo'] != false,
-      logoPng: saved['logo_png'] as String?,
+      logoUrl: saved['logo_url'] as String?,
       logoPosition: saved['logo_position'] == 'left' ? 'left' : 'top',
       logoWidthMm: imageDimension('logo_width_mm'),
       logoHeightMm: imageDimension('logo_height_mm'),
@@ -320,7 +323,7 @@ class PosReceiptSettings {
               .where((code) => code.name == saved['receipt_number_code'])
               .firstOrNull ??
           ReceiptNumberCode.none,
-      bankQrPng: saved['bank_qr_png'] as String?,
+      bankQrUrl: saved['bank_qr_url'] as String?,
       bankQrWidthMm: imageDimension('bank_qr_width_mm'),
       bankQrHeightMm: imageDimension('bank_qr_height_mm'),
       address: saved['address'] as String? ?? '',
@@ -337,6 +340,7 @@ class PosReceiptSettings {
   }
 
   Json toJson() => {
+    ...original,
     'template_id': design.id,
     'template_name': templateName.trim(),
     'product_language': productLanguage,
@@ -351,12 +355,13 @@ class PosReceiptSettings {
     'title_font': titleFont.id,
     'title_size_pt': titleSizePt,
     'show_logo': showLogo,
-    'logo_png': logoPng,
+    'logo_url': logoUrl,
     'logo_position': logoPosition,
     'logo_width_mm': logoWidthMm,
     'logo_height_mm': logoHeightMm,
     'summary_margin_percent': summaryMarginPercent,
     'summary_labels': {
+      ...?original['summary_labels'] as Map?,
       for (final field in ReceiptSummaryLabel.values)
         field.name: summaryLabels[field]?.trim() ?? '',
     },
@@ -367,24 +372,26 @@ class PosReceiptSettings {
     'rate_in_secondary_currency': rateInSecondaryCurrency,
     'show_bill_note': showBillNote,
     'receipt_number_code': receiptNumberCode.name,
-    'bank_qr_png': bankQrPng,
+    'bank_qr_url': bankQrUrl,
     'bank_qr_width_mm': bankQrWidthMm,
     'bank_qr_height_mm': bankQrHeightMm,
     'address': address.trim(),
     'phone': phone.trim(),
     'vatin': vatin.trim(),
-    'items': items.toJson(),
-    'bill_info': billInfo.toJson(),
+    'items': {...?original['items'] as Map?, ...items.toJson()},
+    'bill_info': {...?original['bill_info'] as Map?, ...billInfo.toJson()},
     'footer': footer.trim(),
     'request_bill_copies': requestCopies,
     'close_sale_copies': paidCopies,
   };
 
-  ReceiptTemplate get template => switch (design) {
-    PosReceiptDesign.classic => _classic(),
+  ReceiptTemplate get template => buildTemplate();
+
+  ReceiptTemplate buildTemplate({bool reprint = false}) => switch (design) {
+    PosReceiptDesign.classic => _classic(reprint: reprint),
   };
 
-  ReceiptTemplate _classic() {
+  ReceiptTemplate _classic({required bool reprint}) {
     final wide = paperMm == 80;
     final fallback = nameKm.trim().isEmpty && nameEn.trim().isEmpty;
     final names = [
@@ -424,7 +431,6 @@ class PosReceiptSettings {
         'product_language': productLanguage,
         'version': 1,
         'paper_mm': paperMm,
-        if (bankQrPng != null) 'bank_qr_png': bankQrPng,
         'size_pt': wide ? 9 : 8,
         'business': {
           for (final field in ReceiptSummaryLabel.values)
@@ -435,8 +441,8 @@ class PosReceiptSettings {
           'receipt_phone': phone.trim(),
           'receipt_vatin': vatin.trim(),
           'receipt_footer': footer.trim(),
-          'draft_title': draftHeading,
-          'paid_title': paidHeading,
+          'draft_title': reprint ? '$draftHeading - REPRINT' : draftHeading,
+          'paid_title': reprint ? '$paidHeading - REPRINT' : paidHeading,
         },
         'blocks': [
           if (showLogo)
@@ -490,6 +496,7 @@ class PosReceiptSettings {
             ],
             'column_gap_pt': 1.5,
             'row_padding_pt': 1,
+            'group_products': true,
             'item_divider': items.itemDivider,
             'fit_numeric_cells': true,
             'font': items.itemFont.label,
@@ -510,6 +517,7 @@ class PosReceiptSettings {
               if (!items.hiddenDetails.contains(ReceiptItemDetail.code))
                 {'field': 'code', 'inline': true},
               {'field': 'name', 'inline': true},
+              {'field': 'portion', 'inline': true, 'prefix': '- '},
               if (!items.hiddenDetails.contains(ReceiptItemDetail.free))
                 {
                   'text': '- FREE',
@@ -517,9 +525,8 @@ class PosReceiptSettings {
                   'inline': true,
                   'bold': true,
                 },
-              {'field': 'portion', 'hide_if': 'Normal', 'prefix': '· '},
               if (!items.hiddenDetails.contains(ReceiptItemDetail.modifiers))
-                {'field': 'modifiers', 'prefix': '+ '},
+                {'field': 'product.modifier_details'},
               if (!items.hiddenDetails.contains(ReceiptItemDetail.note))
                 {'field': 'note', 'prefix': '· '},
               if (items.hiddenColumns.contains(ReceiptItemColumn.discount))
@@ -588,7 +595,7 @@ class PosReceiptSettings {
             ),
           if (showBillNote)
             {'text': '{{sale.note}}', 'when_present': 'sale.note'},
-          if (bankQrPng != null)
+          if (bankQrUrl != null)
             {
               'image': 'bank_qr',
               'logo_mm': bankQrWidthMm ?? defaultQrMm,
@@ -630,6 +637,8 @@ class PosReceiptSettings {
       'sale': {
         'id': 'POS-PRINT-TEST',
         'customer_name': 'Walk-in',
+        'sale_type_name': 'Delivery',
+        'delivery_company_name': 'Own Delivery',
         'guest_cover': 2,
         'note': 'Birthday table',
         'tip_minor': 0,
@@ -662,7 +671,7 @@ class PosReceiptSettings {
           'name_en': 'Milk coffee',
           'portion_name': 'Large',
           'modifiers': [
-            {'label_en': 'Oat milk'},
+            {'label_en': 'Oat milk', 'prefix': 'Add'},
           ],
           'note': 'Less ice',
           'quantity': 2,

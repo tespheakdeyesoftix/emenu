@@ -5,6 +5,7 @@ import 'package:get/get.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import '../../core/pos_api.dart';
+import '../../core/sale_types.dart';
 import '../../core/bill_information.dart';
 import '../../shared/forms/posting_date_picker.dart';
 import '../../shared/note_dialog_widget.dart';
@@ -32,6 +33,8 @@ import 'sale/widgets/split_bill_dialog_widget.dart';
 import 'sale/widgets/delete_cart_item_dialog.dart';
 import 'sale/widgets/change_price_dialog.dart';
 import 'sale/widgets/change_tax_rule_dialog_widget.dart';
+import 'sale/widgets/change_sale_type_dialog_widget.dart';
+import 'sale/widgets/select_delivery_company_dialog_widget.dart';
 import 'sale/widgets/free_item_dialog.dart';
 import 'sale/widgets/item_discount_dialog.dart';
 import 'sale/widgets/product_options_dialog.dart';
@@ -43,11 +46,14 @@ import 'sale/widgets/switch_price_list_dialog_widget.dart';
 import 'sale/widgets/select_table_number_widget.dart';
 import 'sales_register.dart';
 import 'table/widgets/table_bills_dialog.dart';
+import 'table/order_desk_history.dart';
 
 part 'methods.dart';
 part 'table/methods.dart';
 part 'sale/customer/customer_methods.dart';
 part 'sale/bill_information_controller_methods.dart';
+
+enum OrderDeskTab { tables, pending, delivery }
 
 class SaleController extends GetxController {
   SaleController(this.service);
@@ -61,6 +67,9 @@ class SaleController extends GetxController {
   final selectedLine = Rxn<CartLine>();
   final tablePickerVersion = 0.obs;
   final openingTable = false.obs;
+  final orderDeskTab = OrderDeskTab.tables.obs;
+  final pendingBillCards = false.obs;
+  final deliveryBillCards = RxnBool();
   final expandedSections = <String>{}.obs;
   Timer? _searchDebounce;
   Worker? _navigation;
@@ -205,7 +214,7 @@ class SaleController extends GetxController {
   bool get showTablePlan =>
       service.tableMode != 'disabled' &&
       (service.tab.value == SalesRegister.tablesTab ||
-          (service.tableMode == 'required' && service.tableId.value == null));
+          service.needsTableSelection);
 
   List<Json> get visibleProducts => service.filterProducts(
     term: term.value,
@@ -221,6 +230,7 @@ class SaleController extends GetxController {
     _profileUpdates = ever(service.installation, (setup) {
       if (profileId == setup?.profileId) return;
       profileId = setup?.profileId;
+      orderDeskTab.value = OrderDeskTab.tables;
       favoritesOnly.value = false;
       selectedLine.value = null;
       resetCatalog();

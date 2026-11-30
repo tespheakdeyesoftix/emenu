@@ -39,14 +39,16 @@ export async function managePrinters(
     ? string(body.printer_name, "printer_name") : existing!.printer_name;
   const type = body.printer_type === undefined ? existing?.printer_type ?? "Receipt Printer"
     : choice(body.printer_type, "printer_type", printerTypes);
-  const groupValue = body.group_item_by === undefined ? existing?.group_item_by ?? "Order" : body.group_item_by;
+  const groupValue = body.group_item_by === undefined ? (type === "Label Printer" ? "Quantity" : existing?.group_item_by ?? "Order") : body.group_item_by;
+  if (type === "Label Printer" && groupValue !== "Quantity")
+    invalid("Label Printers must group items by Quantity");
   if (type === "KOT Printer" && groupValue === "None")
     invalid("Select Order, Line Item or Quantity for a KOT Printer");
   const group = choice(groupValue, "group_item_by", printerGroupingForType(type));
   const record = id ?? newId("printer");
   if (id) {
     const result = await sql(db, `UPDATE printers SET printer_name=?,printer_type=?,group_item_by=? WHERE business_id=? AND id=?
-      AND (?='KOT Printer' OR NOT EXISTS (SELECT 1 FROM product_printers WHERE business_id=? AND printer_id=?))`,
+      AND (?=printer_type OR NOT EXISTS (SELECT 1 FROM product_printers WHERE business_id=? AND printer_id=?))`,
       name,type,group,businessId,id,type,businessId,id).run();
     if (!result.meta.changes) conflict("This printer is assigned to products. Remove those assignments before changing its type.");
   } else {

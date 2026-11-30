@@ -113,6 +113,9 @@
           ...categoryRows.map(({ item, depth }) => ({ label: ['  '.repeat(depth), item.nameKm || item.name, ' / ', item.nameEn].join(''), value: item.id })),
         ]"
       />
+      <Select size="lg" variant="outline" v-model="revenueGroup"
+        class="!w-auto max-w-64" :aria-label="t('revenueGroups.label')"
+        :options="revenueGroupOptions" />
       <span class="px-3 text-sm font-bold text-black/35"
         >{{ store.catalogPagination.total }} មុខ</span
       >
@@ -396,6 +399,10 @@
         />
       </div>
 
+      <div class="mt-7">
+        <Select size="lg" variant="outline" v-model="revenueGroup"
+          :label="t('revenueGroups.label')" :options="revenueGroupOptions" />
+      </div>
       <div class="mt-7 space-y-2">
         <p class="label !mb-2">ស្ថានភាពមុខម្ហូប</p>
         <Button
@@ -605,6 +612,8 @@
       :loading="bulkEditLoading"
       :saving="bulkEditSaving"
       :error="bulkEditError"
+      :load-error="bulkEditLoadError"
+      @retry="loadBulkEditProducts"
       @close="closeBulkEdit"
       @save="saveBulkEdit"
       @dirty-change="bulkEditDirty = $event"
@@ -733,6 +742,14 @@ const relativeNow = ref(Date.now());
 let relativeTimeTimer = 0;
 const query = ref("");
 const category = ref("");
+const revenueGroup = ref("");
+const revenueGroupOptions = computed(() => [
+  { label: t("revenueGroups.all"), value: "" },
+  ...store.catalogRevenueGroups.map(group => ({
+    label: group.name + (group.enabled ? "" : " (" + t("revenueGroups.inactive") + ")"),
+    value: group.id,
+  })),
+]);
 const expandedCategoryIds = reactive(new Set<string>());
 const sortBy = ref<CatalogSort>("sort-order");
 const sortDirection = ref<CatalogSortDirection>("asc");
@@ -800,7 +817,7 @@ const catalogQuickFilters = [
 ] as const;
 
 function isQuickFilterActive(filter: CatalogQuickFilter) {
-  return quickFilter.value === filter && (filter !== "all" || !category.value);
+  return quickFilter.value === filter && (filter !== "all" || (!category.value && !revenueGroup.value));
 }
 const mobileFiltersOpen = ref(false);
 const categoryManagerOpen = ref(false);
@@ -813,6 +830,8 @@ const bulkEditOpen = ref(false);
 const bulkEditLoading = ref(false);
 const bulkEditSaving = ref(false);
 const bulkEditError = ref("");
+const bulkEditLoadError = ref("");
+let bulkEditRequestId = 0;
 const bulkEditProducts = ref<Product[]>([]);
 const bulkEditDirty = ref(false);
 const bulkDeleteSelecting = ref(false);
@@ -882,15 +901,9 @@ const pageEnd = computed(() =>
   ),
 );
 const hasActiveFilter = computed(
-  () => Boolean(category.value) || quickFilter.value !== "all",
+  () => Boolean(category.value) || Boolean(revenueGroup.value) || quickFilter.value !== "all",
 );
 const activeFilterLabel = computed(() => {
-  if (category.value) {
-    const selectedCategory = store.categories.find(
-      (item) => item.id === category.value,
-    );
-    return selectedCategory?.nameKm || selectedCategory?.name || "ប្រភេទ";
-  }
   const labels: Record<CatalogQuickFilter, string> = {
     all: "តម្រង",
     published: "បានផ្សាយ",
@@ -898,7 +911,14 @@ const activeFilterLabel = computed(() => {
     featured: "មុខម្ហូបពិសេស",
     "missing-photos": "គ្មានរូបថត",
   };
-  return labels[quickFilter.value];
+  const parts: string[] = [];
+  if (category.value) {
+    const selected = store.categories.find(item => item.id === category.value);
+    parts.push(selected?.nameKm || selected?.name || "ប្រភេទ");
+  }
+  if (quickFilter.value !== "all") parts.push(labels[quickFilter.value]);
+  if (revenueGroup.value) parts.push(store.catalogRevenueGroups.find(group => group.id === revenueGroup.value)?.name || t("revenueGroups.label"));
+  return parts.join(" · ") || labels.all;
 });
 const editingCategory = computed(() => store.categories.find(({ id }) => id === editingCategoryId.value));
 const availableParentCategories = computed(() => {
@@ -1048,6 +1068,7 @@ function absoluteProductTime(product: Product) {
 function setQuickFilter(filter: CatalogQuickFilter) {
   category.value = "";
   quickFilter.value = filter;
+  if (filter === "all") revenueGroup.value = "";
 }
 
 function showCategory(categoryId: string) {
@@ -1117,26 +1138,33 @@ async function toggleCategoryVisibility(item: Category, isActive: boolean) {
   }
 }
 
-async function openBulkEdit() {
+function openBulkEdit() {
   bulkEditOpen.value = true;
-  bulkEditLoading.value = true;
   bulkEditError.value = "";
   bulkEditProducts.value = [];
+  void loadBulkEditProducts();
+}
+async function loadBulkEditProducts() {
+  const requestId = ++bulkEditRequestId;
+  bulkEditLoading.value = true;
+  bulkEditLoadError.value = "";
   try {
-    bulkEditProducts.value = await store.fetchAllProducts();
+    const products = await store.fetchAllProducts();
+    if (requestId === bulkEditRequestId) bulkEditProducts.value = products;
   } catch (error) {
-    bulkEditError.value =
-      error instanceof Error
-        ? error.message
-        : "មិនអាចផ្ទុកមុខម្ហូបសម្រាប់កែសម្រួលបានទេ។";
+    if (requestId === bulkEditRequestId) bulkEditLoadError.value =
+      error instanceof Error ? error.message : t("pages.catalog.bulkEdit.loadFailed");
   } finally {
-    bulkEditLoading.value = false;
+    if (requestId === bulkEditRequestId) bulkEditLoading.value = false;
   }
 }
 
 function closeBulkEdit() {
   if (bulkEditSaving.value) return;
   bulkEditOpen.value = false;
+  bulkEditRequestId++;
+  bulkEditLoading.value = false;
+  bulkEditLoadError.value = "";
   bulkEditError.value = "";
   bulkEditProducts.value = [];
   bulkEditDirty.value = false;
@@ -1170,6 +1198,7 @@ onBeforeRouteLeave(() => {
 const catalogFilters = computed(() => ({
   query: query.value,
   categoryId: category.value,
+  revenueGroup: revenueGroup.value,
   filter: quickFilter.value,
 }));
 
@@ -1199,7 +1228,7 @@ watch(query, () => {
   window.clearTimeout(searchTimer);
   searchTimer = window.setTimeout(() => void loadPage(1), 300);
 });
-watch([category, quickFilter, sortBy, sortDirection], () => {
+watch([category, revenueGroup, quickFilter, sortBy, sortDirection], () => {
   if (catalogMounted) void loadPage(1);
 });
 watch([sortBy, sortDirection], persistCatalogSort, { flush: "sync" });

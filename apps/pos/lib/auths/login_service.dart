@@ -11,10 +11,20 @@ import '../features/sales/sale/sale_service.dart';
 /// Owns password discovery, profile enrollment, and offline PIN authentication.
 /// Register state stays shared with the sales, shift, and store features.
 class LoginService extends GetxService {
-  LoginService(this.register, {PosApi Function(String)? apiFactory})
-    : _apiFactory = apiFactory ?? PosApi.new;
+  LoginService(
+    this.register, {
+    PosApi Function(String)? apiFactory,
+    this.activationOrigin = const String.fromEnvironment(
+      'POS_API_ORIGIN',
+      defaultValue: 'http://127.0.0.1:8787',
+    ),
+  }) : _apiFactory = apiFactory ?? PosApi.new;
 
   final RegisterController register;
+  final String activationOrigin;
+
+  final activationBusinesses = <Json>[].obs;
+
   static const _loginMethodKey = 'emenu.pos.login.method';
   Future<void> _loginMethodWrites = Future.value();
 
@@ -109,7 +119,7 @@ class LoginService extends GetxService {
             password,
           );
           api = authenticated.$1;
-          discovery = token = authenticated.$2;
+          discovery = token = authenticated.$2['token'] as String;
         } else {
           api = _apiFactory(setup.apiOrigin);
           final saved = await register.access.passwordSessionForOperator(
@@ -173,13 +183,21 @@ class LoginService extends GetxService {
     String password,
   ) => register.run(() async {
     final setup = register.installation.value;
-    final (api, token, email) = await _authenticatePassword(
+    final (api, login, email) = await _authenticatePassword(
       origin,
       slug,
       identifier,
       password,
     );
     try {
+      if (setup == null && login['businesses'] is List) {
+        activationBusinesses.assignAll(jsonRows(login['businesses']));
+        api.close();
+        return;
+      }
+      final token = login['token'] as String;
+      final businessSlug =
+          setup?.businessSlug ?? login['business_slug'] as String;
       final available = await api.pages(
         ApiEndpoint.profiles,
         'profiles',
@@ -191,79 +209,199 @@ class LoginService extends GetxService {
                 setup == null || profile['branch_id'] == setup.branchId,
           )
           .toList();
-      if (eligible.isEmpty) {
+      if (eligible.isEmpty && setup != null) {
         throw const PosApiError(
           403,
           'NO_PROFILES',
           'No available POS profile.',
         );
       }
+      if (eligible.isEmpty) {
+        final business = (
+          id: login['business_id'] as String,
+          slug: businessSlug,
+          apiOrigin: api.origin.toString(),
+        );
+        await register.database.savePendingBusiness(business);
+        register.pendingBusiness = business;
+      }
       _clearDiscovery();
       _discoveryApi = api;
       _discoveryToken = token;
       _email = email;
-      _slug = slug.trim();
-      profiles.assignAll(eligible);
-      // The installation stores the last successfully selected profile. Always
-      // recheck it against this user's fresh API grants before using it.
-      final remembered = setup?.profileId;
-      final automatic = eligible.any((profile) => profile['id'] == remembered)
-          ? remembered
-          : eligible.length == 1
-          ? eligible.single['id'] as String
-          : null;
-      if (automatic == null) {
-        register.stage.value = RegisterStage.selectProfile;
-      } else {
-        try {
-          await _selectProfile(automatic);
-        } catch (_) {
-          // Keep discovery usable so an enrollment failure can be retried.
-          register.stage.value = RegisterStage.selectProfile;
-          rethrow;
-        }
+      _slug = businessSlug;
+      if (eligible.isEmpty) {
+        register.stage.value = RegisterStage.needsPosProfile;
+        return;
       }
+      await _continueWithProfiles(eligible, remembered: setup?.profileId);
     } catch (_) {
       if (!identical(_discoveryApi, api)) api.close();
       rethrow;
     }
   });
 
-  Future<(PosApi, String, String)> _authenticatePassword(
+  Future<void> _continueWithProfiles(
+    List<Json> eligible, {
+    String? remembered,
+  }) async {
+    profiles.assignAll(eligible);
+    final automatic = eligible.any((profile) => profile['id'] == remembered)
+        ? remembered
+        : eligible.length == 1
+        ? eligible.single['id'] as String
+        : null;
+    if (automatic == null) {
+      register.stage.value = RegisterStage.selectProfile;
+    } else {
+      try {
+        await _selectProfile(automatic);
+      } catch (_) {
+        // Keep discovery usable so an enrollment failure can be retried.
+        register.stage.value = RegisterStage.selectProfile;
+        rethrow;
+      }
+    }
+  }
+
+  bool get hasDiscoverySession => _discoveryToken != null;
+
+  Future<void> _closingSetupAdmin = Future.value();
+
+  Future<String?> setupAdminCode(String origin) async {
+    await _closingSetupAdmin;
+    final api = _discoveryApi;
+    final token = _discoveryToken;
+    if (api == null ||
+        token == null ||
+        register.stage.value != RegisterStage.needsPosProfile) {
+      return null;
+    }
+    try {
+      final grant = await api.request(
+        ApiEndpoint.setupAdmin,
+        method: 'POST',
+        token: token,
+        body: {'origin': origin},
+      );
+      final code = grant['code'];
+      if (token == _discoveryToken &&
+          code is String &&
+          RegExp(r'^[a-f0-9]{64}$').hasMatch(code)) {
+        return code;
+      }
+    } on PosApiError {
+      // Expired activation or an older server: use Admin Control's own login.
+    }
+    return null;
+  }
+
+  Future<void> closeSetupAdmin() => _closingSetupAdmin = _revokeSetupAdmin();
+
+  Future<void> _revokeSetupAdmin() async {
+    final api = _discoveryApi;
+    final token = _discoveryToken;
+    if (api == null || token == null) return;
+    try {
+      await api.request(ApiEndpoint.setupAdmin, method: 'DELETE', token: token);
+    } on PosApiError {
+      // The server also bounds this admin session by the activation expiry.
+    }
+  }
+
+  Future<void> checkForProfiles() => register.run(() async {
+    final api = _discoveryApi;
+    final token = _discoveryToken;
+    if (api == null || token == null) {
+      register.stage.value = RegisterStage.activation;
+      return;
+    }
+    try {
+      final available = await api.pages(
+        ApiEndpoint.profiles,
+        'profiles',
+        token,
+      );
+      if (available.isEmpty) {
+        register.message.value = 'setup_profiles_still_empty';
+        return;
+      }
+      await _continueWithProfiles(available);
+    } on PosApiError catch (error) {
+      if (error.status != 401) rethrow;
+      _clearDiscovery();
+      register.stage.value = RegisterStage.activation;
+      register.message.value = 'SIGN_IN_REQUIRED';
+    }
+  });
+
+  Future<void> changeSetupBusiness() => register.run(() async {
+    await register.database.clearPendingBusiness();
+    final api = _discoveryApi;
+    final token = _discoveryToken;
+    try {
+      if (api != null && token != null) await _logout(api, token);
+    } finally {
+      register.pendingBusiness = null;
+      cancelSignIn();
+    }
+  });
+
+  Future<(PosApi, Json, String)> _authenticatePassword(
     String origin,
     String slug,
     String identifier,
     String password,
   ) async {
     final account = identifier.trim();
-    if (slug.trim().isEmpty || account.isEmpty || password.isEmpty) {
+    if (account.isEmpty || password.isEmpty) {
       throw const FormatException('FILL_SIGN_IN');
     }
     final setup = register.installation.value;
-    final username = account.contains('@') ? null : account;
+    final normalized = PosApi.normalizeAccount(account);
+    final username = PosApi.isRegisteredIdentifier(normalized) ? null : account;
     if (setup == null && username != null) {
       throw const FormatException('OWNER_REQUIRED');
     }
     final api = _apiFactory(setup?.apiOrigin ?? origin);
     try {
-      final email = username == null
-          ? account
+      var email = username == null
+          ? normalized
           : await register.access.resolveStaffEmail(api, username);
-      final login = await api.login(
-        slug.trim(),
-        email,
-        password,
-        username: username,
-      );
-      final token = login['token'] as String;
-      if (setup != null && login['business_id'] != setup.businessId) {
+      Json login;
+      try {
+        login = await api.login(
+          slug.trim(),
+          email,
+          password,
+          username: username,
+          activating: setup == null,
+        );
+      } on PosApiError catch (error) {
+        // A staff username on an existing register can also look like a phone.
+        if (setup == null ||
+            username != null ||
+            !normalized.startsWith('+') ||
+            error.code != 'INVALID_CREDENTIALS') {
+          rethrow;
+        }
+        email = await register.access.resolveStaffEmail(api, account);
+        login = await api.login(
+          slug.trim(),
+          email,
+          password,
+          username: account,
+        );
+      }
+      final expectedBusiness = setup?.businessId ?? register.pendingBusiness?.id;
+      if (expectedBusiness != null && login['business_id'] != expectedBusiness) {
         throw const PosApiError(
           403,
           'WRONG_PROFILE',
           'This register belongs to another business.',
         );
       }
-      return (api, token, email);
+      return (api, login, email);
     } catch (_) {
       api.close();
       rethrow;
@@ -354,6 +492,7 @@ class LoginService extends GetxService {
           register.heldBills.clear();
         }
         register.installation.value = nextInstallation;
+        register.pendingBusiness = null;
         register.operator.value = nextOperator;
         register.applyProfileSnapshot(nextSnapshot);
         try {
@@ -372,8 +511,7 @@ class LoginService extends GetxService {
                     register.tableMode == 'disabled'
               ? RegisterController.sellTab
               : destination == RegisterController.sellTab &&
-                    register.tableMode == 'required' &&
-                    register.tableId.value == null
+                    register.sales.needsTableSelection
               ? RegisterController.tablesTab
               : destination;
           register.offerPinSetup = firstSignIn;
@@ -438,12 +576,13 @@ class LoginService extends GetxService {
   Future<bool> switchWithPassword(String identifier, String password) =>
       _switchUser((checkDraft) async {
         final setup = register.installation.value!;
-        final (api, token, email) = await _authenticatePassword(
+        final (api, login, email) = await _authenticatePassword(
           setup.apiOrigin,
           setup.businessSlug,
           identifier,
           password,
         );
+        final token = login['token'] as String;
         try {
           RegisterOperator? next;
           await _withProfileSession(
@@ -495,9 +634,7 @@ class LoginService extends GetxService {
       final sales = register.sales;
       final tab = register.tab.value;
       final destination =
-          tab == RegisterController.sellTab &&
-              register.tableMode == 'required' &&
-              sales.tableId.value == null
+          tab == RegisterController.sellTab && sales.needsTableSelection
           ? RegisterController.tablesTab
           : tab;
       final keepCart =
@@ -573,6 +710,7 @@ class LoginService extends GetxService {
     _email = null;
     _slug = null;
     profiles.clear();
+    activationBusinesses.clear();
   }
 
   @override

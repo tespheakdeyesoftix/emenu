@@ -13,6 +13,7 @@ import 'package:emenu_pos/core/register_shift_reports.dart';
 import 'package:emenu_pos/features/sales/sale/sale_service.dart'
     show HeldBillMethods;
 import 'package:emenu_pos/features/sales/sale/sale_sync.dart';
+import 'package:emenu_pos/features/sales/sale/sale_screen_settings.dart';
 import 'package:emenu_pos/core/store_host.dart';
 import 'package:emenu_pos/core/store_transport.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
@@ -836,6 +837,11 @@ void main() {
       expect(controller.cart.last.quantity, 2);
       controller.quantity(0, 0);
       expect(controller.sales.voidedLines.single.voided, isTrue);
+      await controller.sales.saveScreenSettings(
+        const SaleScreenSettings(showSubmittedDeletions: false),
+      );
+      expect(controller.sales.visibleDeletedItems.single.voided, isTrue);
+      expect((await database.readUiPreferences())!['show_submitted_deletions'], isFalse);
       controller.operator.value = await database.operatorById('owner');
       expect(await controller.sales.submitOrder(), isTrue);
       final revised = jsonObject(
@@ -848,6 +854,13 @@ void main() {
       expect(added['status'], 'submitted');
       expect(added['ordered_by'], 'owner');
       expect(added['order_session'], isNot(removed['order_session']));
+      final updatedBill = (await database.watchHeldBills().first).single;
+      controller.heldBills.value = [updatedBill];
+      controller.resumeBill(updatedBill);
+      expect(controller.sales.visibleDeletedItems, isEmpty);
+      expect(controller.sales.voidedLines.single.voided, isTrue);
+      controller.sales.screenSettings.value = const SaleScreenSettings();
+      expect(controller.sales.visibleDeletedItems.single.voided, isTrue);
       expect(
         revised['total_minor'],
         controller.totalOf(CartLine(coffee, quantity: 2)).total,

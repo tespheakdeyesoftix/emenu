@@ -78,7 +78,25 @@ class HistoryRegister extends RegisterController {
       return {
         ...rows.singleWhere((row) => row['id'] == saleId),
         'lines': [
-          {'quantity': 1, 'product_name': 'Coffee', 'total_minor': 500},
+          for (final session in ['first submission', 'second submission'])
+            {
+              'order_session': session,
+              'ordered_at': secondShift.toIso8601String(),
+              'ordered_by_name': session,
+              'quantity': 1.25,
+              'product_name': 'Coffee',
+              'unit_price_minor': 200,
+              'total_minor': 250,
+            },
+        ],
+        'voided_lines': [
+          {
+            'quantity': 1.25,
+            'product_name': 'Coffee',
+            'unit_price_minor': 200,
+            'total_minor': 250,
+            'void_reason': 'Ordered by mistake',
+          },
         ],
       };
     }
@@ -268,6 +286,9 @@ void main() {
       await tester.tap(find.text('#AAAAAAAA'));
       await tester.pumpAndSettle();
       expect(find.text('Coffee'), findsOneWidget);
+      expect(find.text('2.5'), findsOneWidget);
+      expect(find.text('Coffee\nOrdered by mistake'), findsOneWidget);
+      expect(find.textContaining('submission'), findsNothing);
       expect(find.text('Description'), findsOneWidget);
       expect(find.text('Summary'), findsOneWidget);
       expect(find.text('Reverse sale'), findsNothing);

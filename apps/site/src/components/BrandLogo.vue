@@ -1,6 +1,6 @@
 <template>
   <a
-    href="#"
+    href="/"
     class="inline-flex items-center gap-3 text-inherit no-underline"
     aria-label="អង្គរ អ៊ីមេនុយ"
   >

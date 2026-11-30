@@ -56,7 +56,7 @@ export type PosTableStatus = keyof typeof posTableStatusColors;
 export type PosTableStatusColors = Record<PosTableStatus, string>;
 export const posTableStatuses = Object.keys(posTableStatusColors) as PosTableStatus[];
 
-export const receiptBillFields = ["number","date","timeIn","timeOut","table","cashier","closedBy","customer","guests","note","currency","subtotal","discount","tax","tip","total"] as const;
+export const receiptBillFields = ["number","date","timeIn","timeOut","table","cashier","closedBy","customer","saleType","deliveryCompany","guests","note","currency","subtotal","discount","tax","tip","total"] as const;
 export type ReceiptBillCell = {
   field: typeof receiptBillFields[number];
   label: string;
@@ -81,7 +81,7 @@ export type ReceiptSettings = {
     title_font?: "noto_khmer" | "battambang" | "kh_muol";
     title_size_pt?: number | null;
     show_logo?: boolean;
-    logo_png?: string | null;
+    logo_url?: string | null;
     summary_margin_percent?: number;
     summary_labels?: Partial<Record<"subtotal" | "discount" | "billDiscount" | "tip" | "total" | "secondaryTotal" | "payment" | "change" | "exchangeRate", string>>;
     show_secondary_total?: boolean;
@@ -91,7 +91,7 @@ export type ReceiptSettings = {
     rate_in_secondary_currency?: boolean;
     show_bill_note?: boolean;
     receipt_number_code?: "none" | "barcode" | "qr";
-    bank_qr_png?: string | null;
+    bank_qr_url?: string | null;
     bank_qr_width_mm?: number | null;
     bank_qr_height_mm?: number | null;
     logo_position?: "top" | "left";
@@ -139,6 +139,7 @@ export type ProfileConfig = {
   default_menu_id: string | null;
   default_price_list_id?: string | null;
   default_sale_type?: string;
+  default_delivery_company?: string | null;
   allowed_sale_types?: string[] | null;
   payment_types: {
     id: string;
@@ -156,6 +157,7 @@ export type ProfileConfig = {
 
 export type ProfileConfigView = ProfileConfig & {
   default_sale_type: string;
+  default_delivery_company: string | null;
   allowed_sale_types: string[] | null;
   show_cash_float_closing_amount: boolean;
   default_tax_rule: PosTaxRule | null;

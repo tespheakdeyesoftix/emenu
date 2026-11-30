@@ -26,7 +26,7 @@ class RegisterNetwork {
   StoreHost? host;
   StoreClient? _till;
   Timer? _staffValidation;
-  bool _validatingStaff = false;
+  Completer<void>? _validatingStaff;
   String? _snapshotVersion;
   String? _attemptId;
   String? _attemptCode;
@@ -146,8 +146,8 @@ class RegisterNetwork {
   }
 
   Future<void> _validateStaff(PosApi api) async {
-    if (_validatingStaff) return;
-    _validatingStaff = true;
+    if (_validatingStaff != null) return;
+    final validation = _validatingStaff = Completer<void>();
     try {
       final setup = await _db.installation();
       if (setup == null) return;
@@ -221,7 +221,8 @@ class RegisterNetwork {
     } catch (error) {
       onError?.call(error);
     } finally {
-      _validatingStaff = false;
+      validation.complete();
+      _validatingStaff = null;
     }
   }
 
@@ -460,7 +461,12 @@ class RegisterNetwork {
         operatorId: operatorId,
         commandId: const Uuid().v4(),
         action: action.name,
-        payload: jsonEncode(body),
+        payload: jsonEncode({
+          ...body,
+          if (action == RegisterAction.hold || action == RegisterAction.checkout ||
+              action == RegisterAction.requestTableBills)
+            'station_name': await _db.stationName(),
+        }),
       );
       await _db.into(_db.tillCommands).insert(command);
       return command;
@@ -592,6 +598,7 @@ class RegisterNetwork {
     _staffValidation?.cancel();
     _till?.close();
     await host?.close();
+    await _validatingStaff?.future;
   }
 
   static const _alreadyPaired = PosApiError(

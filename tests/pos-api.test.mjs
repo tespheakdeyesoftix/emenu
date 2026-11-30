@@ -290,6 +290,10 @@ before(async () => {
       await prepare("INSERT INTO pos_document_ranges(id,branch_id,profile_id,kind,period,prefix,digits,first_value,last_value) SELECT 'legacy-number-range',branch_id,id,'sale','202611','OLD-INV-202611-',6,1,256 FROM pos_profiles WHERE id='payment-migration'").run();
       await prepare("UPDATE sales SET document_number='OLD-INV-202611-000001' WHERE id='sale-type-migration'").run();
     }
+    if(name==="0116_label_printer.sql"){
+      await prepare("INSERT INTO printers(id,business_id,printer_name,printer_type,group_item_by) VALUES ('label-migration-kot','cafe','Existing linked kitchen','KOT Printer','Order')").run();
+      await prepare("INSERT INTO product_printers(business_id,product_id,printer_id) VALUES ('cafe','quantity-migration-product','label-migration-kot')").run();
+    }
     const statements = splitSql(
       await readFile(resolve(migrations, name), "utf8"),
     );
@@ -299,6 +303,11 @@ before(async () => {
     id: "printer-migration", business_id: "cafe", printer_name: "Existing kitchen printer",
     printer_type: "Receipt Printer", group_item_by: "Quantity",
   }, "existing printers keep their ID, business, name and grouping after the type migration");
+  assert.deepEqual((await prepare("SELECT business_id,product_id,printer_id FROM product_printers WHERE printer_id='label-migration-kot'").all()).results,[{business_id:"cafe",product_id:"quantity-migration-product",printer_id:"label-migration-kot"}],"label printer migration preserves KOT product links");
+  assert.deepEqual((await prepare("PRAGMA foreign_key_check('product_printers')").all()).results,[]);
+  await assert.rejects(prepare("UPDATE printers SET printer_type='Label Printer',group_item_by='Quantity' WHERE id='label-migration-kot'").run(),/PRODUCT_PRINTER_REQUIRES_KOT/);
+  await prepare("DELETE FROM product_printers WHERE printer_id='label-migration-kot'").run();
+  await prepare("DELETE FROM printers WHERE id='label-migration-kot'").run();
   await prepare("DELETE FROM printers WHERE id='printer-migration'").run();
   assert.deepEqual(await prepare(`SELECT allow_append_quantity,is_open_quantity,is_open_price,allow_send_to_kitchen,
     allow_discount,allow_change_price,is_open_product,allow_free FROM products WHERE id='quantity-migration-product'`).first(), {
@@ -453,7 +462,7 @@ test("POS subscription limits apply across branches and use the paid sale date",
     assert.deepEqual(await checkout(first, 200, checkoutKey), paid);
     assert.deepEqual(
       (await status(await request("/api/admin/workspace-access", admin), 200)).accessibleControlPages,
-      ["users", "sellingOverview", "posProfiles", "documentSeries", "posSaleTypes", "posPaymentTypes", "printers", "posCustomers", "salesList"],
+      ["users", "sellingOverview", "posProfiles", "documentSeries", "revenueGroups", "deliveryCompanies", "posSaleTypes", "posPaymentTypes", "printers", "posCustomers", "salesList"],
     );
     const choices = await adminWrite("/profile-options", "GET", undefined, 200);
     assert.ok(choices.branches.some((branch) => branch.id === main));
@@ -1063,7 +1072,7 @@ test("product POS options round-trip through the editor API and register catalog
   await prepare(`INSERT INTO price_lists(id,business_id,name,is_normal)
     SELECT 'product-pos-options-normal','cafe','Normal Rate',1
     WHERE NOT EXISTS (SELECT 1 FROM price_lists WHERE business_id='cafe' AND is_normal=1)`).run();
-  const body = { nameKm: "Product POS options", categoryId: "coffee-category", priceCents: 3 };
+  const body = { revenueGroup: "general", nameKm: "Product POS options", categoryId: "coffee-category", priceCents: 3 };
   const created = await status(await request("/api/admin/products", admin, "POST", body), 201);
   const createdIds = [created.id];
   const path = `/api/admin/products/${created.id}`;
@@ -1231,7 +1240,9 @@ test("a POS default menu must be a selected top-level menu", async () => {
   assert.equal(pending.pending_config.default_menu_id, "food-menu");
   const current = (await read(token, "/context")).profile.config;
   assert.equal(current.default_menu_id, "food-menu");
-  assert.equal(current.prompt_guest_cover, false);
+  assert.equal(current.prompt_guest_cover, true);
+  await patch({ default_menu_id: "food-menu", prompt_guest_cover: false }, 200);
+  assert.equal((await read(token, "/context")).profile.config.prompt_guest_cover, false);
   await write(token, "/sales/" + bill.id + "/cancel", { revision: bill.revision, reason: "Test" }, 200);
   assert.equal((await read(token, "/context")).profile.config.default_menu_id, "food-menu");
 
@@ -2807,6 +2818,10 @@ test("bill posting dates and counter cover follow profile settings", async () =>
       posting_date: posting, expected_context: expected });
     assert.equal(bill.business_date, posting);
     assert.equal(bill.guest_cover, 3);
+    await adminWrite("/profiles/" + profile.id, "PATCH", { config: profileConfig({
+      table_mode: "disabled", working_day_enabled: workingDay, cashier_shift_enabled: false, prompt_guest_cover: false,
+    }) }, 200);
+    assert.equal((await read(token, "/context")).profile.config.prompt_guest_cover, false);
     const updated = await write(token, `/sales/${bill.id}`, { revision: bill.revision,
       note: "Keep bill information", expected_context: expected }, 200, randomUUID(), "PATCH");
     assert.equal(updated.business_date, posting);
@@ -4150,7 +4165,7 @@ test("product kitchen printers round-trip atomically through editor and both cat
   await prepare(`INSERT INTO price_lists(id,business_id,name,is_normal)
     SELECT 'kitchen-options-normal','cafe','Normal Rate',1
     WHERE NOT EXISTS (SELECT 1 FROM price_lists WHERE business_id='cafe' AND is_normal=1)`).run();
-  const body = { nameKm:"Kitchen option product",categoryId:"coffee-category",priceCents:3 };
+  const body = { revenueGroup:"general", nameKm:"Kitchen option product",categoryId:"coffee-category",priceCents:3 };
   const saved=[];
   const save = async(id,changes,expected=id?200:201) => status(await request(
     "/api/admin/products"+(id?"/"+id:""),admin,id?"PUT":"POST",{...body,...changes}),expected);
@@ -4224,7 +4239,7 @@ test("product kitchen printer lookup is catalog-scoped and shows only this busin
     const choices=await status(await request(endpoint,editor),200);
     assert.ok(choices.printers.some(row=>row.id===kot.id));
     assert.ok(!choices.printers.some(row=>row.id===receipt.id));
-    assert.deepEqual(choices.printers.find(row=>row.id===kot.id),{id:kot.id,printer_name:kot.printer_name,group_item_by:kot.group_item_by});
+    assert.deepEqual(choices.printers.find(row=>row.id===kot.id),{id:kot.id,printer_name:kot.printer_name,printer_type:kot.printer_type,group_item_by:kot.group_item_by});
     const stranger=(await status(await request("/api/auth/login",null,"POST",{
       email:emailFor("stranger"),passwordProof:proofFor(emailFor("stranger")),authVersion:version,
     }),200)).token;
@@ -4516,7 +4531,7 @@ test("register thermal receipt settings round trip and survive profile edits", a
     header_border_top:false,header_border_bottom:true,item_divider:true,header_font:"kh_muol",item_font:"battambang",
     header_size_pt:10,item_size_pt:9};
   const cell = {field:"date",label:"កាលបរិច្ឆេទ",label_align:"left",value_align:"right",stacked:true,format:"date"};
-  const bill_info = {equal_label_widths:true,column_widths:[45,15,30],cells:[[cell,null],[null,{...cell,field:"total",format:"amountOnly"}],[{...cell,field:"timeIn",format:"dateTime"},{...cell,field:"timeOut",format:"time12"}],[{...cell,field:"closedBy",format:"standard"},null]]};
+  const bill_info = {equal_label_widths:true,column_widths:[45,15,30],cells:[[cell,null],[null,{...cell,field:"total",format:"amountOnly"}],[{...cell,field:"timeIn",format:"dateTime"},{...cell,field:"timeOut",format:"time12"}],[{...cell,field:"closedBy",format:"standard"},null],[{...cell,field:"saleType",format:"standard"},{...cell,field:"deliveryCompany",format:"standard"}]]};
   const branded = {...receipt, ...header, items, bill_info};
   const english = {...receipt, template_name:"Receipt EN", product_language:"en"};
   const bilingual = {...branded, template_name:"Receipt KH", product_language:"km", variants:[english]};
@@ -4581,16 +4596,16 @@ test("register thermal receipt settings round trip and survive profile edits", a
   await put({...branded,bank_qr_height_mm:61},400);
   await put({...branded,bank_qr_png:"bad"},400);
   const images = (await put({...branded,bank_qr_png:logo,logo_png:logo},200)).pos_receipt;
-  assert.equal(images.bank_qr_png,logo);
-  assert.equal(images.logo_png,logo);
-  assert.equal((await put(receipt,200)).pos_receipt.bank_qr_png,logo);
+  assert.match(images.bank_qr_url,/^http:\/\/localhost\/media\/rimg_/);assert.equal(images.bank_qr_png,undefined);
+  assert.equal(images.logo_url,images.bank_qr_url);assert.equal(images.logo_png,undefined);
+  assert.equal((await put(receipt,200)).pos_receipt.bank_qr_url,images.bank_qr_url);
   const cleared = (await put({...receipt,bank_qr_png:null},200)).pos_receipt;
-  assert.equal(cleared.bank_qr_png,undefined);
-  assert.equal(cleared.logo_png,logo);
-  assert.equal((await put(receipt,200)).pos_receipt.logo_png,logo);
+  assert.equal(cleared.bank_qr_url,undefined);
+  assert.equal(cleared.logo_url,images.logo_url);
+  assert.equal((await put(receipt,200)).pos_receipt.logo_url,images.logo_url);
   await put({...branded,logo_png:"broken"},400);
-  assert.equal((await read(token,"/context")).profile.config.pos_receipt.logo_png,logo);
-  assert.equal((await put({...branded,logo_png:null},200)).pos_receipt.logo_png,undefined);
+  assert.equal((await read(token,"/context")).profile.config.pos_receipt.logo_url,images.logo_url);
+  assert.equal((await put({...branded,logo_png:null},200)).pos_receipt.logo_url,undefined);
   const reset = await put({...branded,business_name_en:"",khmer_size_pt:null,logo_width_mm:null,logo_height_mm:null},200);
   assert.equal(reset.pos_receipt.logo_width_mm,undefined);
   assert.equal(reset.pos_receipt.logo_height_mm,undefined);
@@ -4618,14 +4633,16 @@ async function saleTypeFixture(business) {
   const manage=async(method="GET",body,expected=200,who=token)=>status(await request(setup+"/sale-types",who,method,body),expected);
   const payment=await adminWrite("/payment-types","POST",{name:"Cash USD",payment_type_group:"Cash",currency:"USD"},201,token);
   const series=Object.fromEntries((await prepare("SELECT id,table_name FROM document_series WHERE business_id=?",business).all()).results.map(row=>[({working_days:"working_day_series_id",cashier_shifts:"cashier_shift_series_id",sales:"sale_series_id"})[row.table_name],row.id]));
-  const settings={...series,table_mode:"disabled",payment_types:[{id:payment.id,currency:"USD",allow_cash_float:false}],default_payment_type_id:payment.id};
+  const deliveryList=await adminWrite("/delivery-companies","GET",undefined,200,token);
+  const deliveryCompany=(await adminWrite("/delivery-companies","POST",{revision:deliveryList.revision,name:"Test delivery"},201,token)).delivery_company;
+  const settings={...series,default_delivery_company:deliveryCompany.id,table_mode:"disabled",payment_types:[{id:payment.id,currency:"USD",allow_cash_float:false}],default_payment_type_id:payment.id};
   const profile=async(name,config={})=>adminWrite("/profiles","POST",{name,branch_id:branch,config:{...settings,...config}},201,token);
   const discovery=await login(owner,business);
   const options=()=>adminWrite("/profile-options","GET",undefined,200,token);
   const patch=async(saved,changes,expected=200)=>adminWrite("/profiles/"+saved.id,"PATCH",{config:{...saved.config,...changes}},expected,token);
   const line={product_id:product,quantity:1};
   const tender=amount=>({payment_type_id:payment.id,currency:"USD",amount_minor:amount});
-  return {business,branch,product,owner,token,manage,profile,discovery,options,patch,line,tender,settings};
+  return {business,branch,product,owner,token,manage,profile,discovery,options,patch,line,tender,settings,deliveryCompany};
 }
 
 test("business JSON sale types are shared across profiles and retain stable codes and unrelated settings",async()=>{
@@ -4772,7 +4789,10 @@ test("offline sale imports retain known disabled types and validate unknown type
   assert.deepEqual(await write(token,"/store-operations",input,201,command),saved);
   const {sale_type:omitted,...legacy}=payload;
   assert.equal((await write(token,"/store-operations",event(2,legacy))).sale_type,"take_away");
-  await write(token,"/store-authority",{epoch,last_sequence:2},200,randomUUID(),"DELETE");
+  const tableless = { ...payload, table_mode: "required", table_id: null };
+  await write(token, "/store-operations", event(3, { ...tableless, sale_type: "dine_in" }), 400);
+  assert.equal((await write(token, "/store-operations", event(3, tableless))).sale_type, "pickup");
+  await write(token,"/store-authority",{epoch,last_sequence:3},200,randomUUID(),"DELETE");
 });
 
 
@@ -4826,6 +4846,21 @@ test("document series profile selections require matching business and table, in
   const saved=await f.patch(profile,{sale_series_id:custom.id});
   assert.equal(saved.pending_config.sale_series_id,custom.id);
   await f.manage("/"+custom.id,"DELETE",undefined,409);
+});
+
+test("changing numbering to close order applies while a bill is open",async()=>{
+  const f=await seriesFixture("live-number-timing");
+  const profile=await f.profile("Register",{sale_document_number_on:"print_bill"});
+  const session=await start(profile,f.discovery);
+  const draft=await write(session,"/sales",{lines:[f.line]});
+  const edited=await f.patch(profile,{sale_document_number_on:"close_order"});
+  assert.equal(edited.pending_config.sale_document_number_on,"close_order");
+  const context=await read(session,"/context");
+  assert.equal(context.profile.config.sale_document_number_on,"close_order");
+  const requested=await write(session,`/sales/${draft.id}/request-bill`,{revision:draft.revision},200);
+  assert.equal(requested.document_number,null);
+  const closed=await write(session,`/sales/${draft.id}/checkout`,{revision:requested.revision,expected_total_minor:requested.total_minor,payments:[f.tender(requested.total_minor)]},200);
+  assert.ok(closed.document_number);
 });
 
 test("sale document numbers follow print or close timing, stay stable, and share a counter across profiles",async()=>{
@@ -5117,4 +5152,434 @@ test("manual reset permits repeated working-day and cashier-shift labels while k
   for(const [table,number] of [["working_days",day.document_number],["cashier_shifts",shift.document_number]]){
     assert.equal(await prepare(`SELECT count(*) AS count FROM ${table} WHERE business_id=? AND document_number=?`,f.business,number).first("count"),2);
   }
+});
+
+
+async function deliveryFixture(name){
+  const f=await saleTypeFixture(name);
+  const directory=(path="",method="GET",body,expected=200,token=f.token)=>adminWrite("/delivery-companies"+path,method,body,expected,token);
+  const create=async(name,extra={},expected=201)=>{const current=await directory();return directory("","POST",{revision:current.revision,name,...extra},expected);};
+  const edit=async(id,extra={},expected=200)=>{const current=await directory();return directory("/"+id,"PATCH",{revision:current.revision,...extra},expected);};
+  const remove=async(id,expected=200)=>{const current=await directory();return directory("/"+id,"DELETE",{revision:current.revision},expected);};
+  return {...f,directory,create,edit,remove};
+}
+
+test("delivery company JSON CRUD preserves business settings and validates owned image logos, revisions and access",async()=>{
+  const f=await deliveryFixture("delivery-directory"),foreign=await deliveryFixture("delivery-directory-foreign");
+  await prepare("UPDATE businesses SET selling_settings_json=json_set(selling_settings_json,'$.future_delivery_setting',17) WHERE id=?",f.business).run();
+  const initial=await f.directory(),saleTypes=(await f.manage()).sale_types;
+  const logo=f.business+"-logo",foreignLogo=foreign.business+"-logo";
+  for(const [id,business,mime] of [[logo,f.business,"image/png"],[foreignLogo,foreign.business,"image/png"],["delivery-not-image",f.business,"application/pdf"]])
+    await prepare("INSERT INTO media(id,business_id,object_key,filename,content_type,size_bytes) VALUES (?,?,?,?,?,10)",id,business,id,"logo",mime).run();
+  let created=await f.create("Fast Delivery",{logo_media_id:logo});const company=created.delivery_company;
+  assert.equal(company.name,"Fast Delivery");assert.equal(company.enabled,true);assert.equal(company.logo_media_id,logo);assert.ok(company.logo_url.endsWith("/media/"+logo));
+  assert.equal((await f.directory("/"+company.id)).delivery_company.id,company.id);
+  await f.directory("/"+company.id,"PATCH",{revision:initial.revision,name:"Stale"},409);
+  await f.create(" FAST Delivery ",{},400);
+  for(const extra of [{name:" "},{enabled:"yes"},{logo_media_id:foreignLogo},{logo_media_id:"delivery-not-image"},{logo_media_id:"not-uploaded"},{business_id:foreign.business}])await f.create("Invalid",extra,400);
+  created=await f.edit(company.id,{name:"Fast Delivery Cambodia",logo_media_id:null,enabled:false});
+  assert.equal(created.delivery_company.logo_url,null);assert.equal(created.delivery_company.enabled,false);
+  assert.equal((await f.options()).delivery_companies.find(row=>row.id===company.id).name,"Fast Delivery Cambodia");
+  await f.directory("/"+company.id,"GET",undefined,404,foreign.token);
+  await f.directory("/"+company.id,"PATCH",{revision:created.revision,name:"Foreign"},404,foreign.token);
+  await f.directory("/"+company.id,"DELETE",{revision:created.revision},404,foreign.token);
+  assert.equal((await f.remove(company.id)).deleted,true);await f.directory("/"+company.id,"GET",undefined,404);
+  assert.deepEqual((await f.manage()).sale_types,saleTypes);
+  assert.equal(JSON.parse(await prepare("SELECT selling_settings_json FROM businesses WHERE id=?",f.business).first("selling_settings_json")).future_delivery_setting,17);
+  await f.directory("","GET",undefined,401,null);await f.directory("","GET",undefined,401,f.discovery);
+  const staff=f.business+"-editor";await account(staff,f.business,"editor");
+  const staffToken=(await status(await request("/api/auth/login",null,"POST",{email:emailFor(staff),passwordProof:proofFor(emailFor(staff)),authVersion:version}),200)).token;
+  await f.directory("","GET",undefined,403,staffToken);
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[\"deliveryCompanies\"]' WHERE id=?",f.business).run();
+  await f.directory("","GET",undefined,403);await f.directory("","POST",{revision:initial.revision,name:"No access"},403);
+});
+
+test("table-required registers submit and close off-premise sales without a table", async () => {
+  const f = await deliveryFixture("off-premise-orders");
+  const profile = await f.profile("Mixed register", { table_mode: "required", default_delivery_company: null });
+  const token = await start(profile, f.discovery);
+  await write(token, "/sales", { lines: [f.line], sale_type: "dine_in" }, 400);
+  await write(token, "/sales", { lines: [f.line], sale_type: "delivery" }, 400);
+  for (const type of ["pickup", "take_away", "delivery"]) {
+    let sale = await write(token, "/sales", {
+      lines: [f.line], sale_type: type,
+      ...(type === "delivery" ? { delivery_company: f.deliveryCompany.id } : {}),
+    });
+    sale = await write(token, "/sales/" + sale.id + "/submit", { revision: sale.revision }, 200);
+    assert.equal(sale.table_id, null);
+    const payment = { revision: sale.revision, expected_total_minor: sale.total_minor, payments: [f.tender(sale.total_minor)] };
+    await write(token, "/sales/" + sale.id + "/checkout", { ...payment, sale_type: "dine_in" }, 400);
+    const paid = await write(token, "/sales/" + sale.id + "/checkout", payment, 200);
+    assert.equal(paid.sale_type, type);
+  }
+});
+
+test("delivery sale validation uses the profile default and preserves, clears and locks the chosen company correctly",async()=>{
+  const f=await deliveryFixture("delivery-sales"),foreign=await deliveryFixture("delivery-sales-foreign");
+  const company=f.deliveryCompany,second=(await f.create("Second company")).delivery_company;
+  const profile=await f.profile("Explicit company",{default_delivery_company:null}),token=await start(profile,f.discovery);
+  assert.equal((await read(token,"/context")).profile.config.default_delivery_company,null);
+  for(const delivery_company of [undefined,null,"",foreign.deliveryCompany.id,"missing-company",123])await write(token,"/sales",{
+    lines:[f.line],sale_type:"delivery",...(delivery_company===undefined?{}:{delivery_company})},400);
+  await write(token,"/sales/"+randomUUID()+"/submit",{lines:[f.line],sale_type:"delivery"},400);
+  let sale=await write(token,"/sales",{lines:[f.line],sale_type:"delivery",delivery_company:company.id});
+  assert.equal(sale.delivery_company,company.id);assert.equal(sale.delivery_company_name,company.name);
+  sale=await write(token,"/sales/"+sale.id,{revision:sale.revision,note:"Keep delivery"},200,randomUUID(),"PATCH");
+  assert.equal(sale.delivery_company,company.id);
+  sale=await write(token,"/sales/"+sale.id,{revision:sale.revision,sale_type:"dine_in"},200,randomUUID(),"PATCH");
+  assert.equal(sale.delivery_company,null);
+  await write(token,"/sales/"+sale.id,{revision:sale.revision,sale_type:"delivery"},400,randomUUID(),"PATCH");
+  sale=await write(token,"/sales/"+sale.id,{revision:sale.revision,sale_type:"delivery",delivery_company:company.id},200,randomUUID(),"PATCH");
+  sale=await write(token,"/sales/"+sale.id+"/submit",{revision:sale.revision},200);
+  sale=await write(token,"/sales/"+sale.id+"/request-bill",{revision:sale.revision},200);
+  const checkout={revision:sale.revision,expected_total_minor:sale.total_minor,payments:[f.tender(sale.total_minor)]};
+  await write(token,"/sales/"+sale.id+"/checkout",{...checkout,delivery_company:second.id},409);
+  const paid=await write(token,"/sales/"+sale.id+"/checkout",checkout,200);assert.equal(paid.delivery_company,company.id);
+  const list=await adminWrite("/sales","GET",undefined,200,f.token);assert.equal(list.sales.find(row=>row.id===sale.id).delivery_company_name,company.name);
+  const regular=await write(token,"/sales",{lines:[f.line]});
+  const convert={revision:regular.revision,sale_type:"delivery",expected_total_minor:regular.total_minor,payments:[f.tender(regular.total_minor)]};
+  await write(token,"/sales/"+regular.id+"/checkout",convert,400);
+  assert.equal((await write(token,"/sales/"+regular.id+"/checkout",{...convert,delivery_company:second.id},200)).delivery_company,second.id);
+  const defaults=await f.profile("Default delivery",{default_sale_type:"delivery",default_delivery_company:second.id}),defaultToken=await start(defaults,f.discovery);
+  const context=await read(defaultToken,"/context");assert.equal(context.business.delivery_companies.length,2);assert.equal(context.delivery_companies.length,2);
+  assert.equal((await write(defaultToken,"/sales",{lines:[f.line]})).delivery_company,second.id);
+  await f.patch(profile,{default_delivery_company:foreign.deliveryCompany.id},400);
+  const {default_delivery_company:omitted,...legacyConfig}=defaults.config;
+  const preserved=await adminWrite("/profiles/"+defaults.id,"PATCH",{config:legacyConfig},200,f.token);
+  assert.equal((preserved.pending_config??preserved.config).default_delivery_company,second.id);
+  await f.edit(second.id,{enabled:false},409);await f.remove(second.id,409);
+  const pendingOnly=(await f.create("Pending delivery company")).delivery_company;
+  const pending=await f.patch(defaults,{default_delivery_company:pendingOnly.id});
+  assert.equal(pending.config.default_delivery_company,second.id);assert.equal(pending.pending_config.default_delivery_company,pendingOnly.id);
+  await f.edit(pendingOnly.id,{enabled:false},409);await f.remove(pendingOnly.id,409);
+
+});
+
+test("delivery companies on existing sales survive retirement, splits and reversals and cannot be deleted",async()=>{
+  const f=await deliveryFixture("delivery-history"),company=f.deliveryCompany;
+  const profile=await f.profile("Delivery history",{default_delivery_company:null}),token=await start(profile,f.discovery);
+  const id=randomUUID(),other=randomUUID();
+  const submitted=await write(token,"/sales/"+id+"/submit",{lines:[{...f.line,quantity:2}],sale_type:"delivery",delivery_company:company.id});
+  await write(token,"/sales/"+id+"/split",{expected_total_minor:submitted.total_minor,line_keys:submitted.lines.map(line=>line.line_key),parts:[
+    {id,quantities:[1000],total_minor:200},{id:other,quantities:[1000],total_minor:200}]},200);
+  for(const saleId of [id,other])assert.equal((await read(token,"/sales/"+saleId)).delivery_company,company.id);
+  await f.edit(company.id,{name:"Renamed delivery",enabled:false});await f.remove(company.id,409);
+  await write(token,"/sales",{lines:[f.line],sale_type:"delivery",delivery_company:company.id},400);
+  await f.patch(profile,{default_delivery_company:company.id},400);
+  const context=await read(token,"/context");assert.equal(context.delivery_companies.length,0);assert.equal(context.business.delivery_companies[0].enabled,false);
+  let sale=await read(token,"/sales/"+id);
+  sale=await write(token,"/sales/"+id+"/checkout",{revision:sale.revision,expected_total_minor:sale.total_minor,payments:[f.tender(sale.total_minor)]},200);
+  assert.equal(sale.delivery_company_name,"Renamed delivery");
+  const reverse=await write(token,"/sales/"+id+"/reverse",{reason:"Keep delivery association"});
+  assert.equal(reverse.delivery_company,company.id);assert.equal(reverse.delivery_company_name,"Renamed delivery");
+  const legacy=await write(token,"/sales",{lines:[f.line]});
+  await prepare("UPDATE sales SET sale_type='delivery' WHERE id=?",legacy.id).run();
+  assert.equal((await read(token,"/sales/"+legacy.id)).delivery_company,null);
+  await write(token,"/sales/"+legacy.id+"/checkout",{revision:legacy.revision,expected_total_minor:legacy.total_minor,payments:[f.tender(legacy.total_minor)]},400);
+});
+
+test("delivery offline imports require a known company, retain retired companies and remain idempotent",async()=>{
+  const f=await deliveryFixture("delivery-offline"),foreign=await deliveryFixture("delivery-offline-foreign");
+  const profile=await f.profile("Offline delivery",{default_delivery_company:null}),token=await start(profile,f.discovery);
+  const key=generateKeyPairSync("ed25519").publicKey.export({format:"jwk"}).x;
+  await write(token,"/devices",{device_id:randomUUID(),device_name:"Delivery import",public_key:Buffer.from(key,"base64url").toString("hex")});
+  const {epoch}=await write(token,"/store-authority",{}),context=await read(token,"/context");
+  const payload={currency:"USD",exchange_rate:"4000",tax_mode:"disabled",tax_rate_bps:0,table_mode:"disabled",customer_id:"walkin_"+f.business,customer_name:"Walk-in",
+    expected_context:{business_date:context.local_date,working_day_id:null,shift_id:null},
+    lines:[{line_key:"import-line",product_id:f.product,product_name:"Coffee",price_list_id:"",quantity:1,unit_price_minor:200,subtotal_minor:200,discount_minor:0,tax_minor:0,total_minor:200}],
+    total_minor:200,payment_types:context.payment_types,payments:[f.tender(200)],receipt:{business_name:f.business,template:{show_tax:false},copies:1},sale_type:"delivery"};
+  const event=body=>({epoch,sequence:1,kind:"checkout",resource_id:randomUUID(),occurred_at:new Date().toISOString(),settings:{working_day_enabled:false,cashier_shift_enabled:false},payload:body});
+  await write(token,"/store-operations",event(payload),400);
+  await write(token,"/store-operations",event({...payload,delivery_company:foreign.deliveryCompany.id}),400);
+  await f.edit(f.deliveryCompany.id,{enabled:false});
+  const input=event({...payload,delivery_company:f.deliveryCompany.id}),command=randomUUID();
+  const imported=await write(token,"/store-operations",input,201,command);assert.equal(imported.delivery_company,f.deliveryCompany.id);
+  assert.deepEqual(await write(token,"/store-operations",input,201,command),imported);
+  assert.equal((await read(token,"/store-authority")).authority.last_sequence,1);
+});
+
+
+const receiptLogoPng=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jKZwAAAAASUVORK5CYII=","base64");
+const receiptSettingsInput={template_id:"pos_receipt",paper_mm:80,header_font:"noto_khmer",heading:"Receipt",footer:"Thank you",request_bill_copies:1,close_sale_copies:1};
+const receiptUpload=async(token,bytes=receiptLogoPng,kind="logo",code=201,mime="image/png")=>{
+  const form=new FormData();form.set("kind",kind);form.set("file",new Blob([bytes],{type:mime}),"receipt.png");
+  const serialized=new Request("http://localhost"+prefix+"/settings/pos-receipt/images",{method:"POST",body:form});
+  return status(await runtime.dispatchFetch(serialized.url,{method:"POST",headers:{authorization:"Bearer "+token,"content-type":serialized.headers.get("content-type")},body:await serialized.arrayBuffer()}),code);
+};
+test("receipt images upload to server storage, deduplicate and save URL-only settings with tenant isolation",async()=>{
+  const f=await saleTypeFixture("receipt-urls"),other=await saleTypeFixture("receipt-urls-other");
+  const profile=await f.profile("Receipt URLs"),token=await start(profile,f.discovery),foreignProfile=await other.profile("Foreign receipt"),foreignToken=await start(foreignProfile,other.discovery);
+  const image=await receiptUpload(token);assert.equal(image.width,1);assert.equal(image.height,1);
+  assert.deepEqual(await receiptUpload(token),image);
+  const foreign=await receiptUpload(foreignToken);assert.notEqual(foreign.id,image.id);
+  const file=await runtime.dispatchFetch(image.url);assert.equal(file.status,200);assert.deepEqual(Buffer.from(await file.arrayBuffer()),receiptLogoPng);
+  await receiptUpload(token,Buffer.from("invalid"),"logo",400);await receiptUpload(token,receiptLogoPng,"unknown",400);await receiptUpload(token,receiptLogoPng,"logo",400,"image/svg+xml");
+  await receiptUpload(token,Buffer.alloc(193*1024),"logo",413);
+  const largeEdge=Buffer.from(receiptLogoPng);largeEdge.writeUInt32BE(193,16);await receiptUpload(token,largeEdge,"logo",400);
+  const put=(body,code=200)=>write(token,"/settings/pos-receipt",body,code,randomUUID(),"PUT");
+  const saved=(await put({...receiptSettingsInput,logo_url:image.url,bank_qr_url:image.url,variants:[{...receiptSettingsInput,template_name:"Copy",logo_url:image.url}]})).pos_receipt;
+  assert.equal(saved.logo_url,image.url);assert.equal(saved.bank_qr_url,image.url);assert.equal(saved.variants[0].logo_url,image.url);
+  const stored=await prepare("SELECT config_json FROM pos_profiles WHERE id=?",profile.id).first("config_json");
+  assert.ok(!stored.includes("logo_png"));assert.ok(!stored.includes(receiptLogoPng.toString("base64")));assert.equal(JSON.parse(stored).pos_receipt.logo_url,"/media/"+image.id);
+  assert.equal((await read(token,"/settings/pos-receipt")).pos_receipt.logo_url,image.url);
+  assert.equal((await read(token,"/context")).profile.config.pos_receipt.variants[0].logo_url,image.url);
+  for(const logo_url of [foreign.url,"data:image/png;base64,"+receiptLogoPng.toString("base64"),"https://bad.example/logo.png","/media/missing"])
+    await put({...receiptSettingsInput,logo_url},400);
+  await put({...receiptSettingsInput,logo_url:image.url,logo_png:receiptLogoPng.toString("base64")},400);
+  const clear=(await put({...receiptSettingsInput,logo_url:null})).pos_receipt;assert.equal(clear.logo_url,undefined);assert.equal(clear.bank_qr_url,image.url);
+  assert.equal(await prepare("SELECT count(*) AS count FROM media WHERE business_id=? AND id LIKE 'rimg_%'",f.business).first("count"),1);
+  const before=JSON.parse(await prepare("SELECT config_json FROM pos_profiles WHERE id=?",profile.id).first("config_json")).pos_receipt;
+  await adminWrite("/profiles/"+profile.id,"PATCH",{config:{...profile.config,pos_receipt:{...receiptSettingsInput,logo_url:foreign.url}}},200,f.token);
+  assert.deepEqual(JSON.parse(await prepare("SELECT config_json FROM pos_profiles WHERE id=?",profile.id).first("config_json")).pos_receipt,before);
+});
+
+test("receipt image migration converts active and pending variants while Admin profile responses stay small",async()=>{
+  const f=await saleTypeFixture("receipt-image-migrate"),foreign=await saleTypeFixture("receipt-image-migrate-foreign");
+  const profile=await f.profile("Embedded receipt"),token=await start(profile,f.discovery);
+  const receipt={...receiptSettingsInput,logo_png:receiptLogoPng.toString("base64"),bank_qr_png:receiptLogoPng.toString("base64"),heading:"Preserve Khmer",variants_version:3,
+    variants:[{...receiptSettingsInput,template_name:"Second",logo_png:receiptLogoPng.toString("base64")}]};
+  const active={...profile.config,pos_receipt:receipt},pending={...active,default_sale_type:"delivery"};
+  await prepare("UPDATE pos_profiles SET config_json=?,pending_config_json=? WHERE id=?",JSON.stringify(active),JSON.stringify(pending),profile.id).run();
+  const list=await adminWrite("/profiles","GET",undefined,200,f.token);assert.ok(list.profiles.every(row=>row.config.pos_receipt===undefined&&row.pending_config?.pos_receipt===undefined));
+  const adminProfile=await adminWrite("/profiles/"+profile.id,"GET",undefined,200,f.token);assert.equal(adminProfile.config.pos_receipt,undefined);assert.equal(adminProfile.pending_config.pos_receipt,undefined);
+  const migrate="/profiles/"+profile.id+"/receipt-images/migrate";
+  await adminWrite(migrate,"POST",{},404,foreign.token);
+  assert.equal((await adminWrite(migrate,"POST",{},200,f.token)).migrated,true);
+  assert.equal((await adminWrite(migrate,"POST",{},200,f.token)).migrated,false);
+  const migrated=await prepare("SELECT config_json,pending_config_json FROM pos_profiles WHERE id=?",profile.id).first();
+  for(const json of [migrated.config_json,migrated.pending_config_json]){
+    assert.ok(!json.includes("logo_png"));assert.ok(!json.includes("bank_qr_png"));const settings=JSON.parse(json).pos_receipt;
+    assert.equal(settings.logo_url,settings.bank_qr_url);assert.equal(settings.logo_url,settings.variants[0].logo_url);assert.equal(settings.variants_version,3);assert.equal(settings.heading,"Preserve Khmer");
+  }
+  const body={config:{...adminProfile.pending_config,default_delivery_company:f.deliveryCompany.id}};
+  assert.ok(Buffer.byteLength(JSON.stringify(body))<8000);
+  await adminWrite("/profiles/"+profile.id,"PATCH",body,200,f.token);
+  assert.equal((await read(token,"/context")).profile.config.pos_receipt.heading,"Preserve Khmer");
+  assert.equal((await write(token,"/settings/pos-receipt/migrate-images",{},200)).migrated,false);
+  const badSaved={...profile.config,pos_receipt:{...receipt,logo_png:"broken"}};
+  await prepare("UPDATE pos_profiles SET config_json=?,pending_config_json=NULL WHERE id=?",JSON.stringify(badSaved),profile.id).run();
+  await adminWrite(migrate,"POST",{},400,f.token);
+  assert.equal(await prepare("SELECT config_json FROM pos_profiles WHERE id=?",profile.id).first("config_json"),JSON.stringify(badSaved));
+});
+
+
+test("Label Printers only group by Quantity on create and edit and appear in the business printer API",async()=>{
+  const f=await saleTypeFixture("label-printers"),foreign=await saleTypeFixture("label-printers-foreign");
+  const directory=(path="",method="GET",body,expected=200,token=f.token)=>adminWrite("/printers"+path,method,body,expected,token);
+  const label=await directory("","POST",{printer_name:"Packing labels",printer_type:"Label Printer"},201);
+  assert.equal(label.printer_type,"Label Printer");assert.equal(label.group_item_by,"Quantity");
+  const explicit=await directory("","POST",{printer_name:"Explicit label",printer_type:"Label Printer",group_item_by:"Quantity"},201);
+  for(const group_item_by of ["None","Order","Line Item","",null,"quantity"]){
+    await directory("","POST",{printer_name:"Invalid label",printer_type:"Label Printer",group_item_by},400);
+    await directory("/"+label.id,"PATCH",{group_item_by},400);
+  }
+  const renamed=await directory("/"+label.id,"PATCH",{printer_name:"Box labels"});assert.equal(renamed.group_item_by,"Quantity");
+  await directory("/"+label.id,"GET",undefined,404,foreign.token);
+  await directory("/"+label.id,"PATCH",{printer_name:"Foreign"},404,foreign.token);
+  const receipt=await directory("","POST",{printer_name:"Switching printer",printer_type:"Receipt Printer",group_item_by:"None"},201);
+  const converted=await directory("/"+receipt.id,"PATCH",{printer_type:"Label Printer"});assert.equal(converted.group_item_by,"Quantity");
+  assert.equal((await directory("/"+receipt.id,"PATCH",{printer_type:"Receipt Printer",group_item_by:"None"})).group_item_by,"None");
+  const profile=await f.profile("Labels API"),token=await start(profile,f.discovery);
+  const printer=(await read(token,"/printers")).printers.find(row=>row.id===label.id);
+  assert.equal(printer.printer_type,"Label Printer");assert.equal(printer.group_item_by,"Quantity");
+  assert.ok((await read(token,"/context")).printers.some(row=>row.id===explicit.id&&row.printer_type==="Label Printer"));
+  for(const group of ["None","Order","Line Item"])
+    await assert.rejects(prepare("UPDATE printers SET group_item_by=? WHERE id=?",group,label.id).run(),/CHECK constraint failed/);
+  await directory("/"+label.id+"/products","POST",{product_ids:[f.product]});
+  const catalog=(await read(token,"/catalog")).products.find(row=>row.id===f.product);
+  assert.deepEqual(catalog.label_printers.map(row=>row.id),[label.id]);
+  assert.equal(catalog.allow_send_to_kitchen,false);
+  await directory("/"+explicit.id,"DELETE");await directory("/"+explicit.id,"GET",undefined,404);
+});
+
+
+test("Label Printer assignment round trips through product editing without clearing separate kitchen routing",async()=>{
+  const f=await saleTypeFixture("label-editor-routing"),foreign=await saleTypeFixture("label-editor-foreign");
+  const create=(name,type)=>adminWrite("/printers","POST",{printer_name:name,printer_type:type},201,f.token);
+  const label=await create("Box labels","Label Printer"),kot=await create("Kitchen ticket","KOT Printer"),receipt=await create("Till","Receipt Printer");
+  const foreignLabel=await adminWrite("/printers","POST",{printer_name:"Other labels",printer_type:"Label Printer"},201,foreign.token);
+  const detail=async()=> (await status(await request("/api/admin/catalog?productId="+f.product,f.token),200)).products[0];
+  const productCategory=await prepare("SELECT category_id FROM products WHERE id=?",f.product).first("category_id");
+  const put=async(body,code=200)=>status(await request("/api/admin/products/"+f.product,f.token,"PUT",{nameKm:"Label product",categoryId:productCategory,priceCents:2,...body}),code);
+  const choices=await status(await request("/api/admin/products/printer-options",f.token),200);
+  assert.ok(choices.printers.some(row=>row.id===label.id&&row.printer_type==="Label Printer"));
+  assert.ok(!choices.printers.some(row=>row.id===receipt.id||row.id===foreignLabel.id));
+  await put({allowSendToKitchen:true,printerIds:[kot.id],labelPrinterIds:[label.id,label.id]});
+  assert.deepEqual((await detail()).printerIds,[kot.id]);assert.deepEqual((await detail()).labelPrinterIds,[label.id]);
+  assert.equal(await prepare("SELECT count(*) AS count FROM product_printers WHERE business_id=? AND product_id=?",f.business,f.product).first("count"),2);
+  await put({nameEn:"Preserve routes"});assert.deepEqual((await detail()).labelPrinterIds,[label.id]);
+  await put({allowSendToKitchen:false});assert.deepEqual((await detail()).labelPrinterIds,[label.id]);assert.deepEqual((await detail()).printerIds,[]);
+  for(const labelPrinterIds of [[foreignLabel.id],[kot.id],[receipt.id],null,[123]])await put({labelPrinterIds},400);
+  const profile=await f.profile("Label routing"),token=await start(profile,f.discovery);
+  const catalog=(await read(token,"/catalog")).products.find(row=>row.id===f.product);
+  assert.equal(catalog.allow_send_to_kitchen,false);assert.deepEqual(catalog.printers,[]);assert.deepEqual(catalog.label_printers.map(row=>row.id),[label.id]);
+  const bulk="/printers/"+label.id+"/products",category=await prepare("SELECT category_id FROM products WHERE id=?",f.product).first("category_id");
+  const assigned=await adminWrite(bulk,"POST",{product_ids:[f.product],category_ids:[category]},200,f.token);assert.equal(assigned.added,0);assert.equal(assigned.already_assigned,1);
+  assert.equal((await adminWrite(bulk,"GET",undefined,200,f.token)).products.find(row=>row.id===f.product).assigned,true);
+  await adminWrite(bulk,"POST",{product_ids:[foreign.product]},400,f.token);await adminWrite(bulk,"GET",undefined,404,foreign.token);
+  await put({allowSendToKitchen:true,printerIds:[kot.id]});await put({labelPrinterIds:[]});
+  assert.deepEqual((await detail()).labelPrinterIds,[]);assert.deepEqual((await detail()).printerIds,[kot.id]);
+  const created=await status(await request("/api/admin/products",f.token,"POST",{revenueGroup:"general",nameKm:"New labelled product",categoryId:productCategory,priceCents:2,labelPrinterIds:[label.id,label.id]}),201);
+  const fresh=(await status(await request("/api/admin/catalog?productId="+created.id,f.token),200)).products[0];
+  assert.deepEqual(fresh.labelPrinterIds,[label.id]);assert.deepEqual(fresh.printerIds,[]);assert.equal(Boolean(fresh.allowSendToKitchen),false);
+
+});
+
+async function revenueFixture(name) {
+  const f=await saleTypeFixture(name);
+  const directory=(path="",method="GET",body,expected=200,token=f.token)=>adminWrite("/revenue-groups"+path,method,body,expected,token);
+  const create=async(name,extra={},expected=201)=>directory("","POST",{revision:(await directory()).revision,name,...extra},expected);
+  const edit=async(id,changes,expected=200)=>directory("/"+id,"PATCH",{revision:(await directory()).revision,...changes},expected);
+  const remove=async(id,expected=200)=>directory("/"+id,"DELETE",{revision:(await directory()).revision},expected);
+  return {...f,directory,create,edit,remove};
+}
+
+test("revenue groups CRUD uses tenant business JSON with revision, access and reference protection",async()=>{
+  const f=await revenueFixture("revenue-directory"),foreign=await revenueFixture("revenue-foreign");
+  await prepare("UPDATE businesses SET selling_settings_json=json_set(selling_settings_json,'$.future_setting',42) WHERE id=?",f.business).run();
+  const initial=await f.directory();assert.deepEqual(initial.revenue_groups,[{id:"general",name:"General",enabled:true}]);
+  const food=(await f.create("Food")).revenue_group;
+  assert.equal((await f.directory("/"+food.id)).revenue_group.name,"Food");
+  await f.directory("/"+food.id,"PATCH",{revision:initial.revision,name:"Stale"},409);
+  await f.create(" FOOD ",{},400);
+  for(const input of [{name:" "},{enabled:null},{enabled:"yes"},{business_id:foreign.business}])await f.create("Invalid",input,400);
+  for(const method of ["GET","PATCH","DELETE"])await f.directory("/"+food.id,method,method==="GET"?undefined:{revision:initial.revision,name:"Foreign"},404,foreign.token);
+  await f.edit(food.id,{name:"Food sales",enabled:false});await f.remove("general",400);
+  await f.edit(food.id,{enabled:true});await f.remove("general",409);
+  assert.equal((await f.remove(food.id)).deleted,true);await f.directory("/"+food.id,"GET",undefined,404);
+  const settings=JSON.parse(await prepare("SELECT selling_settings_json FROM businesses WHERE id=?",f.business).first("selling_settings_json"));
+  assert.equal(settings.future_setting,42);assert.ok(settings.sale_types);assert.ok(settings.delivery_companies);
+  await f.directory("","GET",undefined,401,null);
+  const user=f.business+"-editor";await account(user,f.business,"editor");
+  const staff=(await status(await request("/api/auth/login",null,"POST",{email:emailFor(user),passwordProof:proofFor(emailFor(user)),authVersion:version}),200)).token;
+  await f.directory("","GET",undefined,403,staff);
+  await status(await request("/api/admin/products/revenue-groups",staff),200);
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[\"revenueGroups\"]' WHERE id=?",f.business).run();
+  await f.directory("","GET",undefined,403);
+});
+
+test("revenue group is required for new products and validates business, activity and catalog output",async()=>{
+  const f=await revenueFixture("revenue-products"),foreign=await revenueFixture("revenue-products-foreign");
+  const food=(await f.create("Food")).revenue_group,other=(await foreign.create("Other")).revenue_group;
+  const categoryId=await prepare("SELECT category_id FROM products WHERE id=?",f.product).first("category_id");
+  const body={nameKm:"Revenue product",categoryId,priceCents:2};
+  for(const group of [undefined,null,"",123,other.id])await status(await request("/api/admin/products",f.token,"POST",{...body,revenueGroup:group}),400);
+  const created=await status(await request("/api/admin/products",f.token,"POST",{...body,revenueGroup:food.id}),201);
+  const detail=async()=> (await status(await request("/api/admin/catalog?productId="+created.id,f.token),200)).products[0];
+  assert.equal((await detail()).revenueGroup,food.id);
+  const profile=await f.profile("Revenue catalog"),token=await start(profile,f.discovery);
+  assert.equal((await read(token,"/catalog")).products.find(product=>product.id===created.id).revenue_group,food.id);
+  await f.edit(food.id,{enabled:false});
+  await status(await request("/api/admin/products",f.token,"POST",{...body,revenueGroup:food.id}),400);
+  await status(await request("/api/admin/products/"+created.id,f.token,"PUT",{...body,revenueGroup:food.id}),200);
+  await status(await request("/api/admin/products/"+created.id,f.token,"PUT",{...body,nameKm:"Keep saved group"}),200);
+  for(const revenueGroup of [null,other.id,"missing"])await status(await request("/api/admin/products/"+created.id,f.token,"PUT",{...body,revenueGroup}),400);
+  assert.equal((await detail()).revenueGroup,food.id);await f.remove(food.id,409);
+  const choices=await status(await request("/api/admin/products/revenue-groups",f.token),200);
+  assert.equal(choices.revenue_groups.find(group=>group.id===food.id).enabled,false);assert.ok(!choices.revenue_groups.some(group=>group.id===other.id));
+  await assert.rejects(prepare("UPDATE products SET revenue_group=? WHERE id=?",other.id,f.product).run(),/PRODUCT_REVENUE_GROUP_CHANGED/);
+});
+
+test("revenue group sale snapshots ignore clients and survive edits, splits and reversals",async()=>{
+  const f=await revenueFixture("revenue-sales");
+  const food=(await f.create("Food")).revenue_group,drinks=(await f.create("Drinks")).revenue_group;
+  await prepare("UPDATE products SET revenue_group=? WHERE id=?",food.id,f.product).run();
+  const profile=await f.profile("Revenue sales"),token=await start(profile,f.discovery);
+  let sale=await write(token,"/sales",{lines:[{...f.line,line_key:"first",revenue_group:"spoof"}]});
+  assert.equal(sale.lines[0].revenue_group,food.id);
+  await prepare("UPDATE products SET revenue_group=? WHERE id=?",drinks.id,f.product).run();
+  sale=await write(token,"/sales/"+sale.id,{revision:sale.revision,lines:[{...f.line,line_key:"first"},{...f.line,line_key:"second",revenue_group:food.id}]},200,randomUUID(),"PATCH");
+  assert.deepEqual(sale.lines.map(line=>line.revenue_group),[food.id,drinks.id]);
+  await f.remove(food.id,409);
+  sale=await write(token,"/sales/"+sale.id+"/checkout",{revision:sale.revision,expected_total_minor:sale.total_minor,payments:[f.tender(sale.total_minor)]},200);
+  assert.deepEqual(sale.lines.map(line=>line.revenue_group),[food.id,drinks.id]);
+  const reversed=await write(token,"/sales/"+sale.id+"/reverse",{reason:"Revenue snapshot"});
+  assert.deepEqual(reversed.lines.map(line=>line.revenue_group),[food.id,drinks.id]);
+  const id=randomUUID(),other=randomUUID();
+  const submitted=await write(token,"/sales/"+id+"/submit",{lines:[{...f.line,quantity:2}]});
+  await prepare("UPDATE products SET revenue_group='general' WHERE id=?",f.product).run();
+  await write(token,"/sales/"+id+"/split",{expected_total_minor:submitted.total_minor,line_keys:submitted.lines.map(line=>line.line_key),parts:[
+    {id,quantities:[1000],total_minor:200},{id:other,quantities:[1000],total_minor:200}]},200);
+  for(const saleId of [id,other])assert.equal((await read(token,"/sales/"+saleId)).lines[0].revenue_group,drinks.id);
+});
+
+test("revenue groups are assigned from tenant products during offline sale imports",async()=>{
+  const f=await revenueFixture("revenue-offline"),group=(await f.create("Offline food")).revenue_group;
+  await prepare("UPDATE products SET revenue_group=? WHERE id=?",group.id,f.product).run();
+  const profile=await f.profile("Revenue offline"),token=await start(profile,f.discovery);
+  const key=generateKeyPairSync("ed25519").publicKey.export({format:"jwk"}).x;
+  await write(token,"/devices",{device_id:randomUUID(),device_name:"Revenue import",public_key:Buffer.from(key,"base64url").toString("hex")});
+  const {epoch}=await write(token,"/store-authority",{}),context=await read(token,"/context");
+  const payload={currency:"USD",exchange_rate:"4000",tax_mode:"disabled",tax_rate_bps:0,table_mode:"disabled",customer_id:"walkin_"+f.business,customer_name:"Walk-in",
+    expected_context:{business_date:context.local_date,working_day_id:null,shift_id:null},
+    lines:[{line_key:"import-line",product_id:f.product,product_name:"Coffee",revenue_group:"spoof",price_list_id:"",quantity:1,unit_price_minor:200,subtotal_minor:200,discount_minor:0,tax_minor:0,total_minor:200}],
+    total_minor:200,payment_types:context.payment_types,payments:[f.tender(200)],receipt:{business_name:f.business,template:{show_tax:false},copies:1}};
+  const event={epoch,sequence:1,kind:"checkout",resource_id:randomUUID(),occurred_at:new Date().toISOString(),settings:{working_day_enabled:false,cashier_shift_enabled:false},payload};
+  const saved=await write(token,"/store-operations",event);
+  assert.equal(saved.lines[0].revenue_group,group.id);
+  assert.equal((await read(token,"/sales/"+saved.id)).lines[0].revenue_group,group.id);
+});
+
+test("catalog revenue group filter combines search, category and status across pagination and matching IDs",async()=>{
+  const f=await revenueFixture("revenue-catalog-filter"),foreign=await revenueFixture("revenue-filter-foreign");
+  const food=(await f.create("Food")).revenue_group,drinks=(await f.create("Drinks")).revenue_group;
+  const root=await prepare("SELECT category_id FROM products WHERE id=?",f.product).first("category_id"),child=f.business+"-child";
+  await prepare("INSERT INTO categories(id,business_id,parent_id,name,slug) VALUES (?,?,?,'Child','child')",child,f.business,root).run();
+  const products=[
+    [f.business+"-food-a",root,"Food alpha",food.id,1],
+    [f.business+"-food-b",child,"Food beta",food.id,0],
+    [f.business+"-drink",root,"Drink",drinks.id,1],
+  ];
+  for(const [id,category,name,group,available] of products)await prepare(`INSERT INTO products
+    (id,business_id,category_id,name,name_km,slug,price_cents,revenue_group,is_available)
+    VALUES (?,?,?,?,?,?,2,?,?)`,id,f.business,category,name,name,id,group,available).run();
+  async function requestCatalog(options,token){return request('/api/admin/catalog?'+new URLSearchParams(options),token);}
+  const get=async(options={},token=f.token)=>status(await requestCatalog(options,token),200);
+  const page=await get({revenueGroup:food.id,pageSize:'1',sortBy:'name-en'});
+  assert.equal(page.pagination.total,2);assert.equal(page.products.length,1);
+  assert.equal(page.products[0].id,products[0][0]);
+  assert.equal((await get({revenueGroup:food.id,pageSize:'1',page:'2',sortBy:'name-en'})).products[0].id,products[1][0]);
+  assert.ok(page.revenueGroups.some(group=>group.id===food.id));
+  assert.equal((await get({revenueGroup:food.id,query:'beta',categoryId:root})).products[0].id,products[1][0]);
+  assert.equal((await get({revenueGroup:food.id,categoryId:child,filter:'published'})).pagination.total,0);
+  assert.deepEqual((await get({revenueGroup:food.id,filter:'published'})).products.map(row=>row.id),[products[0][0]]);
+  assert.deepEqual((await get({revenueGroup:food.id,ids:'matches'})).productIds.toSorted(),products.slice(0,2).map(row=>row[0]).toSorted());
+  assert.deepEqual((await get({revenueGroup:food.id,filter:'unpublished',ids:'matches'})).productIds,[products[1][0]]);
+  await f.edit(food.id,{enabled:false});
+  const retired=await get({revenueGroup:food.id});assert.equal(retired.pagination.total,2);
+  assert.equal(retired.revenueGroups.find(group=>group.id===food.id).enabled,false);
+  assert.equal((await get({revenueGroup:food.id},foreign.token)).pagination.total,0);
+  assert.deepEqual((await get({revenueGroup:food.id,ids:'matches'},foreign.token)).productIds,[]);
+  assert.equal((await get({revenueGroup:'missing'})).pagination.total,0);
+  assert.equal((await get()).pagination.total,4);
+});
+
+test("large admin catalogs load bulk edit rows with images and prices and preserve product data on save",async()=>{
+  const f=await revenueFixture("bulk-editor-large");
+  const category=await prepare("SELECT category_id FROM products WHERE id=?",f.product).first("category_id");
+  const products=Array.from({length:314},(_,index)=>({id:f.business+'-'+index,name:'Bulk product '+String(index).padStart(3,'0')}));
+  await prepare(`INSERT INTO products(id,business_id,category_id,name,name_km,slug,price_cents,unit)
+    SELECT json_extract(value,'$.id'),?,?,json_extract(value,'$.name'),json_extract(value,'$.name'),json_extract(value,'$.id'),2,'Unit'
+    FROM json_each(?)`,f.business,category,JSON.stringify(products)).run();
+  const first=products[0].id,last=products.at(-1).id;
+  for(const id of [first,last])await db.batch([
+    prepare("INSERT INTO media(id,business_id,object_key,filename,content_type,size_bytes) VALUES (?,?,?,'photo.png','image/png',10)",id+'-image',f.business,id+'-photo'),
+    prepare("INSERT INTO product_images(product_id,media_id,business_id,sort_order,is_primary) VALUES (?,?,?,0,1)",id,id+'-image',f.business),
+    prepare("INSERT INTO product_prices(business_id,price_list_id,product_id,target_key,price_amount) VALUES (?,?,?,'base',3)",f.business,f.business+'_normal',id),
+  ]);
+  const result=await status(await request('/api/admin/catalog?page=1&pageSize=1000',f.token),200);
+  assert.equal(result.pagination.total,315);assert.equal(result.products.length,315);
+  for(const id of [first,last]){
+    const row=result.products.find(row=>row.id===id);assert.equal(row.images.length,1);assert.equal(row.images[0].id,id+'-image');
+    assert.ok(result.priceEntries.some(row=>row.productId===id&&row.priceCents===3));
+  }
+  const changes=[first,last].map((id,index)=>({id,code:'BULK-'+index,nameKm:'Updated '+index,nameEn:'English '+index,nameZh:'',unit:'Glass'}));
+  assert.equal((await status(await request('/api/admin/products/bulk-info',f.token,'PUT',{items:changes}),200)).updated,2);
+  for(const item of changes){
+    const saved=(await status(await request('/api/admin/catalog?productId='+item.id,f.token),200)).products[0];
+    assert.equal(saved.nameKm,item.nameKm);assert.equal(saved.unit,'Glass');assert.equal(saved.code,item.code);
+    assert.equal(saved.revenueGroup,'general');assert.equal(saved.images[0].id,item.id+'-image');
+  }
+  const page=await status(await request('/api/admin/catalog?page=2&pageSize=50',f.token),200);
+  assert.equal(page.products.length,50);assert.equal(page.pagination.total,315);
 });

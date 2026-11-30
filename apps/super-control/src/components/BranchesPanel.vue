@@ -39,6 +39,7 @@
             {{ branch.id }}
           </p>
         </div>
+        <button class="btn-soft" type="button" :aria-label="`Mini apps for ${branch.name}`" :aria-expanded="miniBranch?.id===branch.id" @click="miniBranch=miniBranch?.id===branch.id?null:branch">Mini apps</button>
         <button
           class="btn-soft"
           type="button"
@@ -172,6 +173,7 @@
     <p v-if="error" class="m-0 mt-3 text-sm text-red-700" role="alert">
       {{ error }}
     </p>
+    <BranchMiniAppsPanel v-if="miniBranch" :key="miniBranch.id" :business-id="businessId" :branch-id="miniBranch.id" :branch-name="miniBranch.name" />
     <BranchWebhooksPanel v-if="webhookBranch" :key="webhookBranch.id" :business-id="businessId"
       :branch-id="webhookBranch.id" :branch-name="webhookBranch.name" />
   </section>
@@ -180,6 +182,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from "vue";
 import { api } from "../api";
+import BranchMiniAppsPanel from "./BranchMiniAppsPanel.vue";
 import BranchWebhooksPanel from "./BranchWebhooksPanel.vue";
 import { currentLocation } from "../utils/currentLocation";
 
@@ -197,6 +200,7 @@ type Branch = {
   orderRadiusMeters: number | null;
   enableSubmitOrder: number | null;
 };
+const miniBranch=ref<Branch|null>(null);
 const props = defineProps<{ businessId: string }>();
 const branches = ref<Branch[]>([]);
 const webhookBranch = ref<Branch | null>(null);

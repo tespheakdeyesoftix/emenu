@@ -9,13 +9,28 @@ Run `emenu_pos.exe` from its Windows release folder with the bundled DLLs and `d
 1. Start the eMenu API from the repository root with `npm run db:migrate:local` and `npm run dev:api`.
 2. Configure a POS profile, payment types, and a catalog on the local API. Use a business owner for the first register setup. Follow the [POS API guide](../../docs/pos-api.md).
 3. In this directory, run `flutter pub get` and `flutter run -d windows`. Windows builds need permission to create plugin links and the Desktop development with C++ workload. Standalone Visual Studio Build Tools 2022 works with MSVC, CMake, the Windows SDK, and C++ ATL (x86 and x64) for the secure storage plugin.
-4. Enter the API origin and business slug, then sign in with the owner's account email and password. Select the POS profile. The first sign-in offers a six-digit PIN. Select **Skip** to continue with password sign-in. An owner or manager can open **Staff usernames** to set a username for a staff member who has profile access. Staff use their username or eMenu email and password. Use **Profile** at the bottom of the desktop rail to set or change a local PIN.
+4. Activate the register with the business owner's registered email or phone number and password. If the account owns several active businesses, select the business to use. Select the POS profile. The first sign-in offers a six-digit PIN. Select **Skip** to continue with password sign-in. An owner or manager can open **Staff usernames** to set a username for a staff member who has profile access. Staff use their username or eMenu email and password. Use **Profile** at the bottom of the desktop rail to set or change a local PIN.
+
+### SaaS deployment URLs
+
+`POS_API_ORIGIN` sets the API origin for new activations. After authenticating the owner, the API returns the business slug. The POS saves it in the local register database when enrollment succeeds. `POS_ADMIN_URL` sets the web address opened by **Settings → Admin Control**. `POS_REGISTER_URL` sets the registration page opened in the device browser from sign-in. For local development use `http://localhost:5175/#register` and start the website with `npm run dev:site` from the repository root. The following PowerShell commands use the endpoints in the [production deployment guide](../../docs/production-deployment.md).
+
+```powershell
+$posUrls = @(
+  '--dart-define=POS_API_ORIGIN=https://angkor-emenu-api.pheakdey-micronet.workers.dev'
+  '--dart-define=POS_ADMIN_URL=https://angkor-emenu-admin.pages.dev'
+  '--dart-define=POS_REGISTER_URL=https://angkor-emenu.pages.dev/#register'
+)
+flutter run -d windows @posUrls
+flutter build windows --release @posUrls
+flutter build appbundle --release @posUrls
+```
 
 The register uses Drift with SQLite and stores its database in the app support directory. Operator PIN verifiers and POS session tokens use the OS credential store. The sales screen uses the cached profile catalog when the internet is unavailable.
 
 ### Sign in to the right local business
 
-An activated register keeps its API address and business slug. The sign-in screen shows both. An account from another business cannot sign in to that register, even with the correct password.
+An activated register keeps its saved API address and displays its business slug at sign-in. An account from another business cannot sign in to that register, even with the correct password.
 
 For local development, use `POS_DATA_PROFILE` to select a separate register database in a named subfolder of the app support directory. This keeps the default register's saved data available. For the existing bakery register, run:
 

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:get/get.dart';
 
 import '../features/register/register_controller.dart';
@@ -11,14 +12,9 @@ class LoginController extends GetxController {
   LoginController(this.service);
 
   static const pinLength = 6;
-  static const defaultOrigin = String.fromEnvironment(
-    'POS_API_ORIGIN',
-    defaultValue: 'http://127.0.0.1:8787',
-  );
 
   final LoginService service;
-  final origin = TextEditingController(text: defaultOrigin);
-  final slug = TextEditingController();
+  final activationBusiness = RxnString();
   final account = TextEditingController();
   final password = TextEditingController();
   final pin = TextEditingController();
@@ -32,13 +28,84 @@ class LoginController extends GetxController {
 
   RegisterController get register => service.register;
   bool get busy => register.busy.value;
+  String? get businessSlug =>
+      register.installation.value?.businessSlug ??
+      register.pendingBusiness?.slug ??
+      register.businessRegisters?.slug;
+
+  bool get canSwitchBusiness =>
+      register.openBusiness != null && businessSlug != null && !choosingProfile;
+
+  Future<void> switchBusiness(
+    String slug, {
+    String? identifier,
+    String? password,
+  }) async {
+    final registers = register.businessRegisters;
+    final current = businessSlug;
+    final open = register.openBusiness;
+    if (busy ||
+        !canSwitchBusiness ||
+        registers == null ||
+        current == null ||
+        open == null) {
+      return;
+    }
+    final origin =
+        register.installation.value?.apiOrigin ??
+        register.pendingBusiness?.apiOrigin ??
+        registers.origin ??
+        service.activationOrigin;
+    register.busy.value = true;
+    register.message.value = null;
+    late final RegisterController target;
+    try {
+      final next = await registers.resolve(slug, current, origin);
+      target = registers.isActive(next.key)
+          ? register
+          : await open(next.key, next.slug, origin);
+    } catch (error) {
+      if (!isClosed) register.showError(error);
+      return;
+    } finally {
+      if (!isClosed) register.busy.value = false;
+    }
+    if (identifier == null ||
+        password == null ||
+        target.isClosed ||
+        target.busy.value) {
+      return;
+    }
+    if (!const {
+      RegisterStage.locked,
+      RegisterStage.activation,
+      RegisterStage.needsPosProfile,
+    }.contains(target.stage.value)) {
+      return;
+    }
+    final login = identical(target, register)
+        ? this
+        : Get.find<LoginController>();
+    if (!identical(login.register, target)) return;
+    login._methodRevision++;
+    login.usePassword.value = true;
+    login.account.text = identifier;
+    login.password.clear();
+    login.resetBusinessSelection();
+    await login._signIn(identifier, password);
+  }
+
   bool get choosingProfile =>
       register.stage.value == RegisterStage.selectProfile;
+  bool get needsPosProfile =>
+      register.stage.value == RegisterStage.needsPosProfile;
   bool get showPassword =>
       register.installation.value == null ||
       usePassword.value ||
       register.staff.isEmpty;
-  String get title => choosingProfile
+  String get title => needsPosProfile
+      ? 'setup_no_profiles'
+      : choosingProfile
       ? 'select_profile'
       : register.installation.value == null
       ? 'activate'
@@ -116,22 +183,90 @@ class LoginController extends GetxController {
     });
   }
 
-  Future<void> signIn() async {
+  void resetBusinessSelection() {
+    activationBusiness.value = null;
+    service.activationBusinesses.clear();
+  }
+
+  static const _registrationPage = 'https://angkor-emenu.pages.dev/#register';
+
+  Future<void> openRegistration() => _openPublicPage(
+    const String.fromEnvironment(
+      'POS_REGISTER_URL',
+      defaultValue: _registrationPage,
+    ),
+  );
+
+  Future<void> openLoginHelp() => _openPublicPage(
+    const String.fromEnvironment(
+      'POS_REGISTER_URL',
+      defaultValue: kDebugMode ? 'http://localhost:5175' : _registrationPage,
+    ),
+    loginHelp: true,
+  );
+
+  Future<void> _openPublicPage(String address, {bool loginHelp = false}) async {
+    final uri = Uri.tryParse(address.trim());
+    final local = const {'localhost', '127.0.0.1', '::1'}.contains(uri?.host);
+    if (uri == null ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        !(uri.scheme == 'https' || (local && uri.scheme == 'http'))) {
+      register.message.value = loginHelp
+          ? 'LOGIN_HELP_UNAVAILABLE'
+          : 'REGISTRATION_URL_INVALID';
+      return;
+    }
+    final destination = loginHelp ? uri.resolve('/help') : uri;
+    final openError = loginHelp
+        ? 'LOGIN_HELP_UNAVAILABLE'
+        : 'REGISTRATION_BROWSER_FAILED';
+    try {
+      final opened = await launchUrl(
+        destination,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!opened && !isClosed) {
+        register.message.value = openError;
+      }
+    } catch (_) {
+      if (!isClosed) register.message.value = openError;
+    }
+  }
+
+  Future<void> signIn() => _signIn(account.text, password.text);
+
+  Future<void> _signIn(String identifier, String secret) async {
     if (busy) return;
     final setup = register.installation.value;
+    final businessSlug =
+        setup?.businessSlug ??
+        activationBusiness.value ??
+        register.pendingBusiness?.slug ??
+        register.businessRegisters?.slug ??
+        '';
+    if (service.activationBusinesses.isNotEmpty && businessSlug.isEmpty) return;
     await service.signIn(
-      setup?.apiOrigin ?? origin.text,
-      setup?.businessSlug ?? slug.text,
-      account.text,
-      password.text,
+      setup?.apiOrigin ??
+          register.pendingBusiness?.apiOrigin ??
+          register.businessRegisters?.origin ??
+          service.activationOrigin,
+      businessSlug,
+      identifier,
+      secret,
     );
-    if (!isClosed) password.clear();
+    if (!isClosed && service.activationBusinesses.isEmpty) password.clear();
   }
 
   Future<void> selectProfile() async {
     final selected = selectedProfileId;
     if (busy || selected == null) return;
     await service.selectProfile(selected);
+  }
+
+  Future<void> changeSetupBusiness() async {
+    await service.changeSetupBusiness();
+    if (!isClosed && register.pendingBusiness == null) _resetForm();
   }
 
   void cancelProfileSelection() {
@@ -200,8 +335,8 @@ class LoginController extends GetxController {
   }
 
   void _resetForm({bool prefill = false}) {
-    origin.text = defaultOrigin;
-    for (final input in [slug, account, password, pin]) {
+    resetBusinessSelection();
+    for (final input in [account, password, pin]) {
       input.clear();
     }
     staffId.value = null;
@@ -220,7 +355,7 @@ class LoginController extends GetxController {
   void onClose() {
     _stageWorker?.dispose();
     pin.removeListener(_pinChanged);
-    for (final input in [origin, slug, account, password, pin]) {
+    for (final input in [account, password, pin]) {
       input.dispose();
     }
     super.onClose();

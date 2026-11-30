@@ -10,6 +10,8 @@ export const controlPages = {
   sellingOverview: { path: "/selling", label: "Selling dashboard" },
   posProfiles: { path: "/selling/pos-profiles", label: "POS profile settings" },
   documentSeries: { path: "/selling/document-series", label: "Document series" },
+  revenueGroups: { path: "/selling/revenue-groups", label: "Revenue groups" },
+  deliveryCompanies: { path: "/selling/delivery-companies", label: "Delivery companies" },
   posSaleTypes: { path: "/selling/sale-types", label: "Sale types" },
   posPaymentTypes: { path: "/selling/payment-types", label: "Payment types" },
   printers: { path: "/selling/printers", label: "Printers" },
@@ -29,7 +31,7 @@ export const controlPageIds = Object.keys(controlPages) as ControlPage[];
 
 // These pages use the plan's POS setting instead of its menu feature list.
 export const sellingControlPages: readonly ControlPage[] = [
-  "sellingOverview", "posProfiles", "posSaleTypes", "posPaymentTypes", "printers", "posCustomers", "salesList", "documentSeries",
+  "sellingOverview", "posProfiles", "posSaleTypes", "deliveryCompanies", "revenueGroups", "posPaymentTypes", "printers", "posCustomers", "salesList", "documentSeries",
 ];
 
 export const catalogReaderPages: ControlPage[] = [

@@ -8,10 +8,11 @@ class RegisterAppBar extends StatelessWidget {
     required this.actions,
     this.leading,
     this.search,
+    this.center,
   });
 
   final Widget title;
-  final Widget? leading, search;
+  final Widget? leading, search, center;
   final List<Widget> actions;
 
   @override
@@ -34,8 +35,13 @@ class RegisterAppBar extends StatelessWidget {
           children: actions,
         ),
       );
-      if (search != null && box.maxWidth >= 600) {
-        final fraction = box.maxWidth < 900 && actions.length >= 3 ? .30 : .40;
+      final middle = center ?? search;
+      if (middle != null && box.maxWidth >= (center == null ? 600 : 900)) {
+        final fraction = center != null
+            ? .52
+            : box.maxWidth < 900 && actions.length >= 3
+            ? .30
+            : .40;
         final width = (box.maxWidth * fraction).clamp(180.0, 640.0);
         return Row(
           key: const ValueKey('register-app-bar-row'),
@@ -43,9 +49,13 @@ class RegisterAppBar extends StatelessWidget {
           children: [
             Expanded(child: heading),
             SizedBox(
-              key: const ValueKey('centered-register-search'),
+              key: ValueKey(
+                center == null
+                    ? 'centered-register-search'
+                    : 'centered-register-tabs',
+              ),
               width: width,
-              child: search,
+              child: middle,
             ),
             Expanded(child: controls),
           ],
@@ -61,7 +71,7 @@ class RegisterAppBar extends StatelessWidget {
               Flexible(child: controls),
             ],
           ),
-          ?search,
+          ?middle,
         ],
       );
     },

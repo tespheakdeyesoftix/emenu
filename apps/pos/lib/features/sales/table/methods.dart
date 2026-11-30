@@ -123,7 +123,10 @@ extension TableViewMethods on SaleController {
             hasDraft: hasDraft,
             canCreateBill: service.canStartTableBill(id),
             activeBillId: current ? service.activeBillId : null,
-            onViewServerBill: service.online.value ? _viewServerBill : null,
+            onViewServerBill: service.online.value
+                ? (_, bill) => Navigator.pop<TableBillChoice>(
+                    dialogContext, (billId: bill.id, startNew: false))
+                : null,
             onRequestBills: service.canRequestSubmittedTableBills(table)
                 ? () {
                     requestBills = true;
@@ -138,6 +141,12 @@ extension TableViewMethods on SaleController {
           return;
         }
         if (choice == null || !context.mounted || isClosed) return;
+        final selectedId = choice.billId;
+        final remote = bills.where((bill) => bill.id == selectedId && !bill.canResume).firstOrNull;
+        if (remote != null) {
+          if (generation == service.billGeneration) await _viewServerBill(context, remote);
+          return;
+        }
       }
       final startNew = choice?.startNew == true;
       int? cover;
@@ -239,10 +248,9 @@ extension TableViewMethods on SaleController {
     final profileId = service.installation.value?.profileId;
     if (operatorId == null) return;
     final timezone = service.business['timezone'] as String?;
+    final desk = context.getInheritedWidgetOfExactType<OrderDeskData>();
     final zone = timezone == null ? tz.local : tz.getLocation(timezone);
-    await showDialog<void>(
-      context: context,
-      builder: (_) => SaleDetailDialogWidget(
+    await SaleDetailDialogWidget(
         entry: SaleHistoryEntry(
           id: bill.id,
           status: switch (bill.status) {
@@ -264,11 +272,10 @@ extension TableViewMethods on SaleController {
             !isClosed &&
             service.operator.value?.id == operatorId &&
             service.installation.value?.profileId == profileId,
-        afterChange: () {},
+        afterChange: () => desk?.history.service.refresh(),
         loadServer: () =>
             service.register.readSalesHistory(operatorId, saleId: bill.id),
-      ),
-    );
+    ).openFromDesk(context);
   }
 
   Future<void> chooseTable(BuildContext context, String? id) async {

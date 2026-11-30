@@ -21,6 +21,7 @@ class SaleScreenSettings {
     this.productPriceColor,
     this.productNameSize = 14,
     this.productPriceSize = 16,
+    this.showSubmittedDeletions = true,
   });
 
   static const minWidth = 280;
@@ -35,6 +36,7 @@ class SaleScreenSettings {
   final int catalogWidth;
   final SaleProductLanguage productLanguage;
   final String? productPriceColor;
+  final bool showSubmittedDeletions;
   final int productNameSize, productPriceSize;
   static const fontSizes = [12, 14, 16, 18, 20, 22, 24];
   static bool validPriceColor(Object? color) =>
@@ -47,6 +49,7 @@ class SaleScreenSettings {
     final width = data?['order_product_list_width'];
     final catalogWidth = data?['catalog_width'];
     return SaleScreenSettings(
+      showSubmittedDeletions: data?['show_submitted_deletions'] != false,
       productPriceColor: validPriceColor(data?['product_price_color']) ? data!['product_price_color'] as String : null,
       productNameSize: fontSizes.contains(data?['product_name_size']) ? data!['product_name_size'] as int : 14,
       productPriceSize: fontSizes.contains(data?['product_price_size']) ? data!['product_price_size'] as int : 16,

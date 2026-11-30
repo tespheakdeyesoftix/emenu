@@ -1,7 +1,8 @@
 <template>
   <div class="overflow-hidden bg-cream">
     <SiteNav />
-    <main>
+    <HelpPage v-if="isHelpPage" />
+    <main v-else>
       <section
         class="relative isolate min-h-[820px] overflow-hidden bg-ink px-4 pb-16 pt-28 text-white sm:pt-36"
       >
@@ -336,9 +337,9 @@
         <div>
           <h3 class="m-0 text-sm font-bold text-sage">ស្វែងយល់</h3>
           <nav class="mt-5 flex flex-col gap-3 text-sm text-white/50">
-            <a href="#features" class="text-inherit no-underline">មុខងារ</a>
-            <a href="#how" class="text-inherit no-underline">របៀបប្រើ</a>
-            <a href="#pricing" class="text-inherit no-underline">តម្លៃ</a>
+            <a href="/#features" class="text-inherit no-underline">មុខងារ</a>
+            <a href="/#how" class="text-inherit no-underline">របៀបប្រើ</a>
+            <a href="/#pricing" class="text-inherit no-underline">តម្លៃ</a>
             <a :href="demoMenuUrl" class="text-inherit no-underline"
               >ម៉ឺនុយគំរូ</a
             >
@@ -360,7 +361,7 @@
           <nav class="mt-5 flex flex-col gap-3 text-sm text-white/50">
             <a href="#" class="text-inherit no-underline">ឯកជនភាព</a>
             <a href="#" class="text-inherit no-underline">លក្ខខណ្ឌ</a>
-            <a href="#" class="text-inherit no-underline">ទំនាក់ទំនង</a>
+            <a href="/help" class="text-inherit no-underline">ជំនួយ និងទំនាក់ទំនង</a>
             <button
               class="w-fit border-0 bg-transparent p-0 text-left text-inherit"
               @click="auth.open('login')"
@@ -383,7 +384,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted } from "vue";
+import { onBeforeUnmount, onMounted, watch } from "vue";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -395,6 +396,7 @@ import {
   Sparkles,
 } from "lucide-vue-next";
 import AuthModal from "./components/AuthModal.vue";
+import HelpPage from "./components/HelpPage.vue";
 import BrandLogo from "./components/BrandLogo.vue";
 import SiteNav from "./components/SiteNav.vue";
 import { useAuthStore } from "./stores/auth";
@@ -402,7 +404,43 @@ import { publicPlanLimits, publicPlanPrice } from "./utils/subscriptionPlans";
 import controlKm from "../../control/src/locales/km.json";
 
 const auth = useAuthStore();
-onMounted(() => auth.loadPlans());
+const isHelpPage = window.location.pathname.replace(/\/+$/, "") === "/help";
+function syncRegistrationHash(event?: HashChangeEvent) {
+  if (window.location.hash === "#register") {
+    if (auth.modal !== "register") auth.open("register");
+  } else if (event && new URL(event.oldURL).hash === "#register" && auth.modal === "register") {
+    auth.close();
+  }
+}
+
+watch(() => auth.modal, (modal) => {
+  if (modal !== "register" && window.location.hash === "#register") {
+    window.history.replaceState(
+      window.history.state,
+      "",
+      window.location.pathname + window.location.search,
+    );
+  }
+});
+
+function refreshSession() {
+  if (!document.hidden) void auth.refreshSession();
+}
+
+onMounted(() => {
+  if (!isHelpPage) void auth.loadPlans();
+  if (isHelpPage) document.title = "ជំនួយ និងទំនាក់ទំនង | Angkor eMenu";
+  refreshSession();
+  document.addEventListener("visibilitychange", refreshSession);
+  window.addEventListener("focus", refreshSession);
+  syncRegistrationHash();
+  window.addEventListener("hashchange", syncRegistrationHash);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("hashchange", syncRegistrationHash);
+  document.removeEventListener("visibilitychange", refreshSession);
+  window.removeEventListener("focus", refreshSession);
+});
 const menuBaseUrl = import.meta.env.VITE_MENU_URL || "http://localhost:5174";
 const demoMenuUrl = `${menuBaseUrl.replace(/\/$/, "")}/emenu`;
 const angkorWatImage =

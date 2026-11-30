@@ -1,3 +1,5 @@
+import { normalizeAccountIdentifier } from "../../../../shared/accountIdentifier";
+
 export const AUTH_VERSION = "client-pbkdf2-sha256-v1";
 
 const bytesToHex = (bytes: ArrayBuffer) =>
@@ -6,7 +8,7 @@ const bytesToHex = (bytes: ArrayBuffer) =>
     .join("");
 
 export async function createPasswordProof(email: string, password: string) {
-  const normalizedEmail = email.trim().toLowerCase();
+  const normalizedEmail = normalizeAccountIdentifier(email);
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey(
     "raw",

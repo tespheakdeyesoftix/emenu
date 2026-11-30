@@ -463,11 +463,14 @@ export async function publicBookings(
   );
 }
 
+export type BookingScope = {branchId:string;guard:string};
+
 async function assignBookingTable(
   db: D1Database,
   businessId: string,
   id: string,
   body: Record<string, unknown> | null,
+  scope?: BookingScope,
 ) {
   const tableId = body?.tableId;
   const expected = body?.expectedTableId;
@@ -476,7 +479,7 @@ async function assignBookingTable(
   if (!valid(tableId) || !valid(expected)) return error(400, "Invalid booking table");
   const assigned = await db.prepare(
     `UPDATE bookings AS bk SET table_id=?1,updated_at=CURRENT_TIMESTAMP
-    WHERE bk.business_id=?2 AND bk.id=?3 AND bk.status='confirmed' AND bk.table_id IS ?4
+    WHERE bk.business_id=?2 AND bk.id=?3 AND (?5 IS NULL OR bk.branch_id=?5) AND (${scope?.guard ?? '1'}) AND bk.status='confirmed' AND bk.table_id IS ?4
       AND EXISTS (
         SELECT 1 FROM businesses b ${bookingPolicyJoins} WHERE b.id=bk.business_id AND (${bookingEnabled})
       )
@@ -496,7 +499,7 @@ async function assignBookingTable(
         )
       ))
     RETURNING table_id AS tableId`,
-  ).bind(tableId, businessId, id, expected).first();
+  ).bind(tableId, businessId, id, expected,scope?.branchId ?? null).first();
   return assigned ? json(assigned) : error(409, "The table is unavailable or the booking changed");
 }
 
@@ -508,12 +511,13 @@ export async function adminBookings(
   businessId: string,
   access: { visible: boolean; canManage: boolean },
   execution: ExecutionContext,
+  scope?: BookingScope,
 ) {
   if (!access.visible) return error(403, "Booking access is required");
   if (path === "/api/admin/bookings" && request.method === "GET") {
     const from = url.searchParams.get("from"),
       to = url.searchParams.get("to"),
-      branchId = url.searchParams.get("branchId");
+      branchId = scope?.branchId ?? url.searchParams.get("branchId");
     const page = Number(url.searchParams.get("page") ?? 1);
     if (
       (from !== null && !validBookingDate(from)) ||
@@ -547,9 +551,9 @@ export async function adminBookings(
         .bind(...bindings, limit + 1, (page - 1) * limit)
         .all<BookingSummary>(),
       env.DB.prepare(
-        "SELECT id,name,slug FROM branches WHERE business_id=? ORDER BY name,id",
+        "SELECT id,name,slug FROM branches WHERE business_id=? AND (? IS NULL OR id=?) ORDER BY name,id",
       )
-        .bind(businessId)
+        .bind(businessId,scope?.branchId ?? null,scope?.branchId ?? null)
         .all<BookingBranch>(),
       env.DB.prepare("SELECT timezone FROM businesses WHERE id=?")
         .bind(businessId)
@@ -575,9 +579,9 @@ export async function adminBookings(
       bk.table_id AS tableId,rt.label AS tableLabel
       ${bookingsJoin}
       LEFT JOIN restaurant_tables rt ON rt.id=bk.table_id AND rt.business_id=bk.business_id AND rt.branch_id=bk.branch_id
-      WHERE bk.business_id=? AND bk.id=?`,
+      WHERE bk.business_id=? AND bk.id=? AND (? IS NULL OR bk.branch_id=?)`,
     )
-      .bind(businessId, id)
+      .bind(businessId, id,scope?.branchId ?? null,scope?.branchId ?? null)
       .first<BookingDetail>();
     if (!booking) return error(404, "Booking not found");
     const tableOptions = access.canManage && booking.status === "confirmed"
@@ -596,17 +600,17 @@ export async function adminBookings(
   if (!access.canManage)
     return error(403, "Booking changes are unavailable");
   const body = await readBody(request);
-  if (action === "/table") return assignBookingTable(env.DB, businessId, id, body);
+  if (action === "/table") return assignBookingTable(env.DB, businessId, id, body,scope);
   const current = bookingStatuses.find(
     (status) => status === body?.expectedStatus,
   );
   const next = bookingStatuses.find((status) => status === body?.status);
   if (!current || !next || !bookingStatusActions(current).includes(next))
     return error(400, "Invalid booking status change");
-  const transition = `r.business_id=?2 AND r.id=?3 AND r.status=?4 AND EXISTS (
+  const transition = `r.business_id=?2 AND r.id=?3 AND r.status=?4 AND (?5 IS NULL OR r.branch_id=?5) AND (${scope?.guard ?? "1"}) AND EXISTS (
     SELECT 1 FROM businesses b ${bookingPolicyJoins} WHERE b.id=r.business_id AND (${bookingEnabled})
   )`;
-  const bindings = [next, businessId, id, current];
+  const bindings = [next, businessId, id, current,scope?.branchId ?? null];
   const [, updated] = await env.DB.batch<{ status: BookingStatus }>([
     captureWebhook(env.DB, "bookings", "updated", transition, bindings, "?1"),
     env.DB.prepare(`UPDATE bookings AS r SET status=?1,updated_at=CURRENT_TIMESTAMP
@@ -618,9 +622,9 @@ export async function adminBookings(
     return json(changed);
   }
   const exists = await env.DB.prepare(
-    "SELECT 1 FROM bookings WHERE business_id=? AND id=?",
+    "SELECT 1 FROM bookings WHERE business_id=? AND id=? AND (? IS NULL OR branch_id=?)",
   )
-    .bind(businessId, id)
+    .bind(businessId, id,scope?.branchId ?? null,scope?.branchId ?? null)
     .first();
   return exists
     ? error(409, "Booking or settings changed. Reload the booking.")

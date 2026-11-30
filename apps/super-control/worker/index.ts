@@ -112,6 +112,14 @@ async function handleApi(request: Request, env: Env, actorEmail: string) {
       (await env.CONTROL_ADMIN.dashboard(actorEmail)) as RpcResult,
     );
 
+  const miniMatch=path.match(/^\/api\/super\/mini-apps(?:\/([a-z][a-z0-9-]{1,49}))?$/);
+  const branchMiniMatch=path.match(/^\/api\/super\/businesses\/([a-zA-Z0-9_-]+)\/branches\/([a-zA-Z0-9_-]+)\/mini-apps(?:\/([a-z][a-z0-9-]{1,49}))?$/);
+  if(miniMatch || branchMiniMatch) {
+    const input=request.method==='GET'?{}:await bodyJson(request).catch(()=>null);
+    if(!input) return responseJson({error:'Expected a JSON object'},400);
+    return fromRpc(await env.CONTROL_ADMIN.miniApps(actorEmail,request.method,branchMiniMatch?.[3] ?? miniMatch?.[1] ?? null,
+      branchMiniMatch?.[1] ?? null,branchMiniMatch?.[2] ?? null,input,['localhost','127.0.0.1','[::1]'].includes(url.hostname)));
+  }
   const planMatch = path.match(/^\/api\/super\/subscription-plans(?:\/([a-zA-Z0-9_-]+))?$/);
   if (planMatch) {
     const planId = planMatch[1];

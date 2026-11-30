@@ -112,7 +112,9 @@
       "business": "Business"
     },
     "printers": "Printers",
-    "documentSeries": "Document series"
+    "documentSeries": "Document series",
+    "deliveryCompanies": "Delivery companies",
+    "revenueGroups": "Revenue groups"
   },
   "customers": {
     "searchPlaceholder": "Search by name, phone number, or customer code",
@@ -613,6 +615,7 @@
     "title": "Sign in to Angkor eMenu",
     "subtitle": "Manage your restaurant and publish updates instantly.",
     "email": "Registered email address",
+    "identifier": "Email or phone number",
     "password": "Password",
     "remember": "Remember me",
     "forgot": "Forgot password?",
@@ -775,7 +778,10 @@
         "kitchenPrinters": "Kitchen printers",
         "chooseKitchenPrinters": "Select at least one KOT Printer for kitchen orders.",
         "noKitchenPrinters": "No KOT Printers available. Add a KOT Printer under Selling → Printers.",
-        "printerLoadFailed": "Could not load kitchen printers. Please try again."
+        "printerLoadFailed": "Could not load kitchen printers. Please try again.",
+        "labelPrinters": "Label printers",
+        "labelPrintersHelp": "Select label printers for this product. Labels are grouped by Quantity. Kitchen printer selections are kept separately.",
+        "noLabelPrinters": "No Label Printers available. Add one under Selling → Printers."
       },
       "productRatingHelp": "Leave empty to hide the rating badge.",
       "invalidProductRating": "Guest rating must be between 0 and 5.",
@@ -821,7 +827,8 @@
         "unsavedMessage": "You have unsaved product changes. If you close now, those changes will be lost.",
         "keepEditing": "Keep editing",
         "discardChanges": "Discard changes",
-        "duplicateCode": "Item code {code} is used more than once."
+        "duplicateCode": "Item code {code} is used more than once.",
+        "loadFailed": "Could not load products"
       }
     },
     "priceLists": {
@@ -1002,7 +1009,8 @@
     "type": "Printer type",
     "types": {
       "receipt": "Receipt Printer",
-      "kot": "KOT Printer"
+      "kot": "KOT Printer",
+      "label": "Label Printer"
     },
     "chooseGrouping": "Choose a grouping",
     "kotGroupingRequired": "KOT Printers require Order, Line Item or Quantity.",
@@ -1010,7 +1018,7 @@
       "title": "Assign products · {name}",
       "assign": "Assign products",
       "method": "Assignment method",
-      "help": "Add products to this KOT printer. Kitchen orders will be enabled for the selected products. Existing printer assignments are kept.",
+      "help": "Assign products to this printer. Existing printer assignments are kept. Label assignments do not change kitchen-order settings.",
       "products": "Select products",
       "categories": "By categories",
       "categoryHelp": "Select one or more categories. Products in child categories are included. This assigns current products only.",
@@ -1026,7 +1034,8 @@
       "clear": "Clear selection",
       "failed": "Could not load or assign products. Please try again.",
       "saved": "Assigned {count} products: {added} new links, {existing} already assigned."
-    }
+    },
+    "labelGroupingRequired": "Label Printers always group items by Quantity."
   },
   "documentSeries": {
     "add": "Add document series",
@@ -1076,5 +1085,50 @@
     "invalidTemplate": "Use a prefix up to 80 characters and only the supported date tokens.",
     "duplicateWarning": "This reset may create duplicate document numbers. You can still save.",
     "duplicateWarningTitle": "Duplicate number warning"
+  },
+  "deliveryCompanies": {
+    "add": "Add delivery company",
+    "edit": "Edit delivery company",
+    "editFor": "Edit {name}",
+    "delete": "Delete delivery company",
+    "name": "Company name",
+    "logo": "Logo",
+    "uploadLogo": "Upload logo",
+    "removeLogo": "Remove logo",
+    "logoHelp": "Optional · JPG, PNG or WebP",
+    "active": "Active",
+    "inactive": "Inactive",
+    "empty": "No delivery companies yet",
+    "help": "Manage delivery companies shared by all POS profiles. Delivery sales require a company.",
+    "activeHelp": "Inactive companies remain on existing sales and cannot be selected for new deliveries.",
+    "default": "Default delivery company",
+    "noDefault": "No default — select on each delivery",
+    "defaultHelp": "Used for Delivery sales when a company is not supplied. Manage the shared list under Selling → Delivery companies.",
+    "saved": "Delivery company saved",
+    "deleted": "Delivery company deleted",
+    "failed": "Could not save the delivery company. Please try again.",
+    "deleteMessage": "Delete {name}? Companies used by sales must be disabled instead. Change profile defaults before disabling or deleting a company."
+  },
+  "revenueGroups": {
+    "add": "Add revenue group",
+    "edit": "Edit revenue group",
+    "editFor": "Edit {name}",
+    "name": "Revenue group name",
+    "active": "Active",
+    "inactive": "Inactive",
+    "activeHelp": "Inactive groups stay on existing products and sale lines, but cannot be assigned to new products. Keep at least one group active.",
+    "delete": "Delete revenue group",
+    "deleteMessage": "Delete “{name}”? Groups used by products or sale lines must be disabled instead.",
+    "failed": "Could not update revenue groups.",
+    "saved": "Revenue group saved",
+    "deleted": "Revenue group deleted",
+    "label": "Revenue group",
+    "choose": "Choose a revenue group",
+    "required": "Select a revenue group before saving the product.",
+    "loadFailed": "Could not load revenue groups. Please try again.",
+    "noActive": "Add an active revenue group before saving this product.",
+    "manage": "Manage revenue groups",
+    "help": "Shared by all products in this business. Sale lines keep their recorded revenue group.",
+    "all": "All revenue groups"
   }
 }

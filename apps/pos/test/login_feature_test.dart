@@ -118,7 +118,8 @@ void main() {
         );
       }
       final body = switch (path) {
-        ApiEndpoint.login => {
+        ApiEndpoint.activate || ApiEndpoint.login => {
+          if (path == ApiEndpoint.activate) 'business_slug': 'shop',
           'token': 'discovery-token',
           'business_id': businessId,
         },
@@ -181,6 +182,7 @@ void main() {
     });
     service = LoginService(
       register,
+      activationOrigin: 'https://pos.example.test',
       apiFactory: (origin) => PosApi(origin, client: client),
     );
   });
@@ -459,7 +461,17 @@ void main() {
     delayed.onClose();
   });
 
-  test('activation validates required fields and requires an email', () async {
+  test('activation sends the registered phone and saves the returned slug', () async {
+    await service.signIn('https://pos.example.test', '', '០១២ ៣៤៥ ៦៧៨', 'secret');
+    final body = jsonObject(jsonDecode(requests.first.body));
+    expect(requests.first.url.path, '${ApiEndpoint.prefix}${ApiEndpoint.activate}');
+    expect(body['email'], '+85512345678');
+    expect(body['password_proof'], await PosApi.passwordProof('+85512345678', 'secret'));
+    expect(body.containsKey('business_slug'), isFalse);
+    expect((await database.installation())?.businessSlug, 'shop');
+  });
+
+  test('activation validates required fields and rejects staff usernames', () async {
     await service.signIn('https://pos.example.test', '', '', '');
     expect(register.message.value, 'FILL_SIGN_IN');
     await service.signIn(
@@ -479,16 +491,16 @@ void main() {
       Get.put<LoginService>(service);
       LoginBinding(register).dependencies();
       final controller = Get.find<LoginController>();
-      controller.origin.text = 'https://pos.example.test';
-      controller.slug.text = ' shop ';
       controller.account.text = ' owner@example.test ';
       controller.password.text = 'secret';
 
       await controller.signIn();
       expect(register.stage.value, RegisterStage.ready);
       expect(controller.password.text, isEmpty);
-      final loginBody = jsonObject(jsonDecode(requests.first.body));
-      expect(loginBody['business_slug'], 'shop');
+      final loginRequest = requests.firstWhere((r) => r.url.path.endsWith(ApiEndpoint.activate));
+      final loginBody = jsonObject(jsonDecode(loginRequest.body));
+      expect(loginBody.containsKey('business_slug'), isFalse);
+      expect(register.installation.value?.businessSlug, 'shop');
       expect(loginBody['email'], 'owner@example.test');
 
       expect(register.stage.value, RegisterStage.ready);
@@ -502,7 +514,6 @@ void main() {
         'profile-token',
       );
       expect(controller.account.text, isEmpty);
-      expect(controller.slug.text, isEmpty);
       expect(client.closed, isTrue);
       expect(service.profiles, isEmpty);
       final logout = requests.singleWhere(

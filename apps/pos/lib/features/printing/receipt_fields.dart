@@ -3,6 +3,7 @@ import 'package:timezone/timezone.dart' as tz;
 import '../../core/currency_format.dart';
 import '../../core/pos_api.dart';
 import '../../core/pricing.dart' show displayDiscountPercent, primaryToSecondary;
+import '../../core/sale_item_grouping.dart' show groupSaleItems;
 import 'receipt_data.dart';
 import 'receipt_bill_info.dart';
 
@@ -10,6 +11,11 @@ class ReceiptFields {
   ReceiptFields(this.data, this.layout);
   final ReceiptData data;
   final Json layout;
+
+  List<Json> groupedProducts() => groupSaleItems(
+    jsonRows(data.value['products']),
+    language: layout['product_language'] as String?,
+  );
   static const aliases = {
     'sale.subtotal': 'sale.subtotal_minor',
     'sale.tax': 'sale.tax_minor',
@@ -140,6 +146,13 @@ class ReceiptFields {
   );
 
   String format(String field, [Json scope = const {}]) {
+    if (field == 'product.modifier_details') {
+      return ticketModifierText(raw('modifiers', scope),
+          layout['product_language'] == 'en' ? 'en' : 'km');
+    }
+    if (field == 'portion') {
+      return ticketPortionName(raw(field, scope)?.toString());
+    }
     if (field == 'discount' || field == 'product.discount_detail') {
       final rate = raw('product.discount_bps', scope);
       final percent = rate is int && rate > 0 && rate <= 10000

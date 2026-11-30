@@ -14,6 +14,32 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   tz.initializeTimeZones();
 
+  test('sale type and delivery company render as optional bill fields', () async {
+    const settings = PosReceiptSettings(billInfo: ReceiptBillInfo([
+      [BillInfoCell(BillInfoField.saleType, label: 'Type')],
+      [BillInfoCell(BillInfoField.deliveryCompany, label: 'Courier')],
+    ]));
+    final layout = PosReceiptSettings.fromConfig({'pos_receipt': settings.toJson()}).template.layout;
+    for (final event in ReceiptPrintEvent.values) {
+      final sample = PosReceiptSettings.sample({}, event);
+      for (final delivery in [true, false]) {
+        if (!delivery) {
+          sample.value['sale']['sale_type_name'] = 'Dine In';
+          sample.value['sale']['delivery_company_name'] = null;
+        }
+        final raster = await ReceiptRenderer().render(data: sample, layout: layout,
+          printer: const PrinterGeometry(dpi: 203, widthDots: 384));
+        try {
+          final texts = raster.records.map((record) => record.text);
+          expect(texts, contains(delivery ? 'Type Delivery' : 'Type Dine In'));
+          expect(texts.where((line) => line.startsWith('Courier')), delivery ? ['Courier Own Delivery'] : isEmpty);
+        } finally {
+          raster.dispose();
+        }
+      }
+    }
+  });
+
   test('narrow bill cells fit Khmer labels and complete bill numbers on one line', () async {
     const label = 'លេខវិក្កយបត្រ';
     const number = 'INV-202611-000003-POS-PRINT-TEST';

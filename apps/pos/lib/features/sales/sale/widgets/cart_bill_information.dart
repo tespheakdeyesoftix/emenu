@@ -8,10 +8,47 @@ import '../sale_service.dart';
 import 'bill_info_chip.dart';
 import 'bill_info_scroll_row.dart';
 import 'bill_table_chip.dart';
+import 'change_sale_type_dialog_widget.dart';
 import 'select_table_number_widget.dart';
 
 class CartBillInformation extends GetView<SaleController> {
   const CartBillInformation({super.key});
+
+  Widget _saleTypeChip(BuildContext context) {
+    final service = controller.service;
+    final choices = service.saleTypes;
+    final type = service.saleType;
+    final company = service.deliveryCompany;
+    final label = [
+      type == null ? 'sale_type'.tr : choices.typeName(type),
+      if (company != null) choices.companyName(company),
+    ].join(' · ');
+    BillInfoChip chip(VoidCallback? onTap) => BillInfoChip(
+      key: const ValueKey('bill-sale-type'),
+      icon: saleTypeIcon(type),
+      label: label,
+      tooltip: (type == 'delivery' ? 'sale_type' : 'change_sale_type').tr,
+      onTap: onTap,
+    );
+
+    if (!service.cartEditable) return chip(null);
+    if (type != 'delivery') return chip(() => controller.changeSaleType(context));
+    return MenuAnchor(
+      builder: (_, menu, _) => chip(menu.isOpen ? menu.close : () => menu.open()),
+      menuChildren: [
+        MenuItemButton(
+          leadingIcon: const Icon(Icons.sell_outlined),
+          onPressed: () => controller.changeSaleType(context),
+          child: Text('change_sale_type'.tr),
+        ),
+        MenuItemButton(
+          leadingIcon: const Icon(Icons.delivery_dining),
+          onPressed: () => controller.changeDeliveryCompany(context),
+          child: Text('change_delivery_company'.tr),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) => Obx(() {
@@ -45,6 +82,7 @@ class CartBillInformation extends GetView<SaleController> {
     return BillInfoScrollRow(
       key: const ValueKey('cart-bill-information'),
       children: [
+        if (service.saleTypes.supported) _saleTypeChip(context),
         if (tableMode != 'disabled')
           BillTableChip(
             key: const ValueKey('bill-table'),

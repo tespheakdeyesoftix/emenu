@@ -90,6 +90,15 @@ void main() {
       events.add(event);
     });
     addTearDown(register.database.close);
+    final snapshot = register.snapshot.value!;
+    snapshot['context']['allowed_sale_types'] = [
+      {'code': 'delivery', 'name': 'Home delivery'},
+    ];
+    snapshot['context']['delivery_companies'] = [
+      {'id': 'partner-01', 'name': 'Bakery Express'},
+    ];
+    await register.database.saveSnapshot('front', snapshot);
+    expect(register.sales.setSaleType('delivery', 'partner-01'), isTrue);
     register.addSampleSale();
     final total = register.sales.cartTotal;
     expect(
@@ -99,6 +108,8 @@ void main() {
     );
     expect(printed.length, 1);
     expect(printed.single.status, 'bill_requested');
+    expect(printed.single.sale['sale_type_name'], 'Home delivery');
+    expect(printed.single.sale['delivery_company_name'], 'Bakery Express');
     expect(printed.single.value['bill']['cashier'], 'Dara');
     expect(printed.single.value['bill']['closed_by'], 'Dara');
     expect(printed.single.sale['total_minor'], total);
@@ -173,6 +184,8 @@ void main() {
       expect(receipt.value['bill']['time_out'], closedAt);
       expect(receipt.sale['created_by'], 'owner');
       expect(receipt.sale['settled_by'], 'closer');
+      expect(receipt.sale['sale_type_name'], 'Home delivery');
+      expect(receipt.sale['delivery_company_name'], 'Bakery Express');
       expect(receipt.sale['created_by_name'], 'Dara');
       expect(receipt.value['bill']['cashier'], 'Sokha');
       expect(receipt.value['bill']['closed_by'], 'Sokha');

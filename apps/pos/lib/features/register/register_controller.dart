@@ -10,6 +10,7 @@ import '../sales/sale/cart_line.dart';
 import '../sales/sale/sale_service.dart';
 import '../sales/sales_register.dart';
 import '../../core/api_endpoint.dart';
+import '../../core/business_registers.dart';
 import '../../core/pos_api.dart';
 import '../../core/pricing.dart';
 import '../../core/register_access.dart';
@@ -20,14 +21,21 @@ import '../../core/register_shift_reports.dart';
 import '../../global.dart';
 import '../sales/sale/sale_sync.dart';
 import '../printing/receipt_assets.dart';
+import '../printing/kitchen_dispatcher.dart';
 
 export '../sales/sale/cart_line.dart' show CartLine;
 
-enum RegisterStage { loading, activation, locked, selectProfile, ready }
+enum RegisterStage {
+  loading, activation, needsPosProfile, locked, selectProfile, ready
+}
 
 class RegisterController extends GetxController implements SalesRegister {
-  RegisterController(this.database, {RegisterAccess? access})
-    : access = access ?? RegisterAccess(database),
+  RegisterController(
+    this.database, {
+    RegisterAccess? access,
+    this.businessRegisters,
+    this.openBusiness,
+  }) : access = access ?? RegisterAccess(database),
       authority = RegisterAuthority(database);
 
   @override
@@ -35,8 +43,12 @@ class RegisterController extends GetxController implements SalesRegister {
   @override
   final RegisterAccess access;
   final RegisterAuthority authority;
+  final BusinessRegisters? businessRegisters;
+  final Future<RegisterController> Function(String key, String slug, String origin)? openBusiness;
+  late final _kitchen = KitchenDispatcher(database);
   late final network = RegisterNetwork(authority, access, onError: showError);
   final stage = RegisterStage.loading.obs;
+  PendingBusiness? pendingBusiness;
   @override
   final busy = false.obs;
   @override
@@ -65,7 +77,8 @@ class RegisterController extends GetxController implements SalesRegister {
       tablesTab = SalesRegister.tablesTab,
       profileTab = 4,
       customersTab = 5,
-      settingsTab = 6;
+      settingsTab = 6,
+      miniAppsTab = 7;
   @override
   final tab = sellTab.obs;
   @override
@@ -203,12 +216,10 @@ class RegisterController extends GetxController implements SalesRegister {
   bool get canEditPosUsername =>
       operator.value != null &&
       (context['capabilities'] as Map?)?['staff_usernames'] == true;
-  bool get canManageStaffUsernames => canEditPosUsername &&
-      (operator.value?.role == 'owner' || operator.value?.role == 'manager');
-
   @override
   void onInit() {
     super.onInit();
+    unawaited(_kitchen.start(showError).catchError((Object e) => showError(e)));
     _storeEvents = database.watchStoreEventHead().listen(
       (event) => storeSyncHead.value = event,
       onError: (Object error) => showError(error),
@@ -228,8 +239,10 @@ class RegisterController extends GetxController implements SalesRegister {
   @override
   void onReady() {
     super.onReady();
-    unawaited(initializeRegister());
+    unawaited(initialLoad);
   }
+
+  late final Future<void> initialLoad = initializeRegister();
 
   Future<void> initializeRegister() => run(() async {
     installation.value = await database.installation();
@@ -237,7 +250,10 @@ class RegisterController extends GetxController implements SalesRegister {
     await refreshPinStaff();
     final setup = installation.value;
     if (setup == null) {
-      stage.value = RegisterStage.activation;
+      pendingBusiness = await database.readPendingBusiness();
+      stage.value = pendingBusiness == null
+          ? RegisterStage.activation
+          : RegisterStage.needsPosProfile;
     } else {
       await connectToApi(setup.apiOrigin);
       stage.value = RegisterStage.locked;
@@ -322,41 +338,61 @@ class RegisterController extends GetxController implements SalesRegister {
     }
   }
 
-  Future<List<Json>?> loadStaffUsernames() async {
-    List<Json>? rows;
-    await run(() async {
+  String _usernameCacheKey(String businessId, String id) =>
+      'emenu.pos.username.$businessId.$id';
+
+  Future<String?> loadOwnUsername() async {
+    final setup = installation.value!;
+    final id = operator.value!.id;
+    final key = _usernameCacheKey(setup.businessId, id);
+    try {
       final api = _api!;
-      rows = await access.withSession(
-        api,
-        operator.value!.id,
-        (token) => api.pages(ApiEndpoint.staff, 'staff', token),
-        profileId: installation.value?.profileId,
+      final row = await access.withSession(
+        api, id, (token) => api.request(ApiEndpoint.ownUsername, token: token),
+        profileId: setup.profileId,
       );
-    });
-    return rows;
+      if (row['user_id'] != id) {
+        throw const FormatException('WRONG_REGISTER_SESSION');
+      }
+      final username = row['username'] as String?;
+      await access.vault.write(key: key, value: username ?? '');
+      return username;
+    } on PosApiError catch (error) {
+      if (!error.transient) rethrow;
+      final cached = await access.vault.read(key: key);
+      if (cached == null) rethrow;
+      return cached.isEmpty ? null : cached;
+    }
   }
 
-  Future<Json?> setStaffUsername(String id, String input) async {
+  Future<Json?> saveOwnUsername(String expectedOperatorId, String input) async {
     Json? saved;
     await run(() async {
-      if (!canEditPosUsername || (!canManageStaffUsernames && id != operator.value?.id)) {
+      final id = operator.value?.id;
+      if (id == null || id != expectedOperatorId || !canEditPosUsername) {
         throw const FormatException('PERMISSION_DENIED');
       }
       final api = _api!;
+      final setup = installation.value!;
       final username = input.trim();
       final commandId = const Uuid().v4();
-      saved = await access.withSession(
-        api,
-        operator.value!.id,
+      final result = await access.withSession(
+        api, id,
         (token) => api.request(
-          ApiEndpoint.staffUsernameFor(id),
+          ApiEndpoint.ownUsername,
           method: 'PUT',
           token: token,
           commandId: commandId,
           body: {'username': username.isEmpty ? null : username},
         ),
-        profileId: installation.value?.profileId,
+        profileId: setup.profileId,
       );
+      if (result['user_id'] != id) {
+        throw const FormatException('WRONG_REGISTER_SESSION');
+      }
+      await access.vault.write(key: _usernameCacheKey(setup.businessId, id),
+          value: result['username'] as String? ?? '');
+      saved = result;
       message.value = 'POS_USERNAME_SAVED';
     });
     return saved;
@@ -372,10 +408,10 @@ class RegisterController extends GetxController implements SalesRegister {
       profileBusiness is Map ? Map<String, dynamic>.from(profileBusiness) : null,
     );
     snapshot.value = state;
-    if (state != null) unawaited(warmReceiptAssets(config));
+    if (state != null) unawaited(warmReceiptAssets({...config, '_api_origin': installation.value?.apiOrigin, '_business_id': installation.value?.businessId}));
     if (state == null || tableMode != 'required') return;
     sales.clearStaleTableSelection(clearEmpty: !wasRequired);
-    if (tab.value == sellTab && (!wasRequired || tableId.value == null)) {
+    if (tab.value == sellTab && (sales.needsTableSelection || (!wasRequired && tableId.value != null))) {
       tab.value = tablesTab;
     }
   }
@@ -387,8 +423,7 @@ class RegisterController extends GetxController implements SalesRegister {
     if (destination != sellTab && !sales.cancelTableMove()) return;
     tab.value =
         destination == sellTab &&
-            tableMode == 'required' &&
-            tableId.value == null
+            sales.needsTableSelection
         ? tablesTab
         : destination;
   }
@@ -1294,14 +1329,25 @@ class RegisterController extends GetxController implements SalesRegister {
 
   @override
   void onClose() {
+    unawaited(stop());
+    super.onClose();
+  }
+
+  Future<void>? _stopping;
+  Future<void> stop() => _stopping ??= _stop();
+
+  Future<void> _stop() async {
     _refreshTimer?.cancel();
     _storeTimer?.cancel();
-    unawaited(_sales?.cancel());
-    unawaited(_heldSales?.cancel());
-    unawaited(_profileState?.cancel());
-    unawaited(_storeEvents?.cancel());
-    unawaited(_disconnect());
-    super.onClose();
+    await Future.wait([
+      _kitchen.close(),
+      if (_sales != null) _sales!.cancel(),
+      if (_heldSales != null) _heldSales!.cancel(),
+      if (_profileState != null) _profileState!.cancel(),
+      if (_storeEvents != null) _storeEvents!.cancel(),
+      if (_refreshFinished != null) _refreshFinished!.future,
+    ]);
+    await _disconnect();
   }
 
   Future<void> _disconnect() async {

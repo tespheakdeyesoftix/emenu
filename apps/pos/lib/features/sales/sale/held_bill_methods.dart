@@ -3,6 +3,19 @@ part of 'sale_service.dart';
 extension HeldBillMethods on SaleService {
   String? get activeBillId => _activeBill.value?.id;
 
+  Iterable<CartLine> get visibleDeletedItems {
+    if (screenSettings.value.showSubmittedDeletions) return voidedLines;
+    final bill = activeHeldBill;
+    if (bill == null || voidedLines.isEmpty) return voidedLines;
+    final saved = jsonObjectFromString(bill.payload);
+    final submittedKeys = {
+      for (final row in jsonRows(saved['voided_lines']))
+        if (row['kitchen_pending'] != true && row['line_key'] is String)
+          row['line_key'],
+    };
+    return voidedLines.where((line) => !submittedKeys.contains(line.order['line_key']));
+  }
+
   String? get activeDocumentNumber {
     final bill = activeHeldBill;
     return bill == null ? null : jsonObjectFromString(bill.payload)['document_number'] as String?;
@@ -119,6 +132,8 @@ extension HeldBillMethods on SaleService {
     String requests(Iterable<CartLine> lines) =>
         jsonEncode(lines.map((line) => line.request).toList());
     return effectiveCustomerId != (saved['customer_id'] ?? defaultCustomerId) ||
+        saleType != (saved['sale_type'] ?? saleTypes.defaultType) ||
+        (saleType == 'delivery' && deliveryCompany != (saved['delivery_company'] ?? saleTypes.defaultCompany)) ||
         _selectedPriceListRule.value != saved['price_list_rule_id'] ||
         guestCover.value != saved['guest_cover'] ||
         saleNote.value != saved['note'] ||
@@ -182,9 +197,8 @@ extension HeldBillMethods on SaleService {
     final bill = activeHeldBill;
     if (bill == null || !billRequested || busy.value || commandPending.value) return;
     try {
-      await ReceiptPrinting.instance.printBatch(
-        [ReceiptData.requested(bill, context, operatorName: operator.value?.displayName)], _printerConfig(config), ReceiptPrintEvent.requestBill,
-        automatic: false,
+      await ReceiptPrinting.instance.reprint(
+        ReceiptData.requested(bill, context, operatorName: operator.value?.displayName), _printerConfig(config), ReceiptPrintEvent.requestBill,
       );
     } catch (error) { register.showError(error); }
   }
@@ -271,7 +285,7 @@ extension HeldBillMethods on SaleService {
       return false;
     }
     final nextTableId = tableMode == 'disabled' ? null : tableId.value;
-    if (tableMode == 'required' && nextTableId == null) {
+    if (needsTableSelection) {
       message.value = 'TABLE_REQUIRED';
       return false;
     }
@@ -390,7 +404,7 @@ extension HeldBillMethods on SaleService {
       return false;
     }
     if (hasCartDraft) {
-      if (activeBillId != null && !hasUnsavedBillChanges) {
+      if (emptyCounterSelection || (activeBillId != null && !hasUnsavedBillChanges)) {
         if (!await discardCart()) return false;
       } else if (activeBillId == null && tableId.value != null) {
         if (!await _parkTableDraft(tableId.value!)) return false;
@@ -417,6 +431,8 @@ extension HeldBillMethods on SaleService {
     }
     final saved = jsonObject(jsonDecode(bill.payload));
     _quoteContext.value = jsonObject(saved['quote_context']);
+    _saleType.value = saved['sale_type'] as String?;
+    _deliveryCompany.value = saved['delivery_company'] as String?;
     final taxRule = _baseQuoteConfig['sale_tax_rule'];
     _selectedTaxRule.value = taxRule is Map ? jsonObject(taxRule) : null;
     _selectedPriceListRule.value = saved['price_list_rule_id'] as String?;
