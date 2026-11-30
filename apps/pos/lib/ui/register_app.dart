@@ -24,6 +24,7 @@ import '../features/sales/sale_binding.dart';
 import '../features/sales/sale_controller.dart';
 import '../features/sales/sale_screen.dart';
 import '../features/sales/sale/cart_action.dart';
+import '../features/sales/table/pending_orders_button.dart';
 import '../features/sale_list/sale_list_screen.dart';
 import '../features/sale_list/sale_list_binding.dart';
 import '../features/sale_list/sale_list_controller.dart';
@@ -37,12 +38,13 @@ import '../helpers/helper.dart';
 import '../shared/app_theme.dart';
 import '../shared/brand_mark.dart';
 import '../shared/connection_status_widget.dart';
+import '../shared/network_cached_image_widget.dart';
 import '../shared/register_toast.dart';
 import '../shared/register_app_bar.dart';
 import 'operator_profile_view.dart';
+import 'pos_splash_screen.dart';
 import 'shared_widgets.dart';
 import 'shift_view.dart';
-import 'store_view.dart';
 import 'translations.dart';
 
 class PosApp extends StatefulWidget {
@@ -71,7 +73,7 @@ class _PosAppState extends State<PosApp> {
       SaleListBinding(controller).dependencies();
       SettingBinding(controller).dependencies();
     }),
-    title: 'eMenu POS',
+    title: 'ePOS',
     debugShowCheckedModeBanner: false,
     locale: widget.initialLocale,
     fallbackLocale: const Locale('en'),
@@ -81,26 +83,21 @@ class _PosAppState extends State<PosApp> {
     theme: AppTheme.light,
     home: Obx(
       () => switch (controller.stage.value) {
-        RegisterStage.loading => Scaffold(
-          body: Center(
-            child: controller.message.value == null
-                ? const SizedBox.shrink()
-                : SizedBox(
-                    width: 360,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      spacing: 12,
-                      children: [
-                        RegisterNotice(controller.message.value),
-                        RegisterButton(
-                          'refresh',
-                          onPressed: controller.initializeRegister,
-                        ),
-                      ],
+        RegisterStage.loading => PosSplashScreen(
+          error: controller.message.value == null
+              ? null
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 12,
+                  children: [
+                    RegisterNotice(controller.message.value),
+                    RegisterButton(
+                      'refresh',
+                      onPressed: controller.initializeRegister,
                     ),
-                  ),
-          ),
+                  ],
+                ),
         ),
         RegisterStage.ready => RegisterShell(controller),
         _ => const LoginScreen(),
@@ -242,18 +239,19 @@ class _RegisterShellState extends State<RegisterShell> {
       final showCustomers = selected == RegisterController.customersTab;
       final navSelection = tablePlan ? RegisterController.sellTab : selected;
       final online = controller.online.value;
-      final status = controller.paired.value
-          ? (online ? 'store_connected' : 'store_disconnected')
-          : (online ? 'connected' : 'offline');
-      final owner = controller.operator.value?.role == 'owner';
+      final offlineLabel = controller.paired.value ? 'store_disconnected' : 'offline';
       final waiting = controller.pending
           .where((row) => row.$2.status != 'synced')
           .length;
       final actor = controller.operator.value;
       final profileName =
           jsonObject(controller.context['profile'])['name'] as String? ??
-          'eMenu POS';
+          'ePOS';
       final selling = selected == RegisterController.sellTab;
+      Widget profileSwitcher() => Get.isRegistered<LoginService>()
+          ? ProfileSwitchButton(service: Get.find<LoginService>(), name: profileName)
+          : Text(profileName, maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelMedium);
       void selectDestination(int id) {
         final target = id == RegisterController.sellTab
             ? controller.landingTab
@@ -262,14 +260,16 @@ class _RegisterShellState extends State<RegisterShell> {
           _leaveSale(selling, () => controller.selectTab(target));
       }
 
-      final destinations = [
+      final primaryDestinations = [
         (RegisterController.sellTab, Icons.point_of_sale_outlined, 'sell'),
         (RegisterController.historyTab, Icons.receipt_long_outlined, 'history'),
         if (showShiftManagement)
           (RegisterController.shiftTab, Icons.schedule, 'shift'),
-        (RegisterController.miniAppsTab, Icons.apps_outlined, 'mini_apps'),
       ];
+      const apps = (RegisterController.miniAppsTab, Icons.apps_outlined, 'mini_apps');
+      final destinations = [...primaryDestinations, apps];
       final table = selling ? controller.sales.selectedTable : null;
+      final mobileTableSale = !wide && selling && (tableSale || table != null);
       final billCount = table == null
           ? 0
           : controller.sales.pendingTableBills([table])[table['id']]?.length ??
@@ -288,7 +288,15 @@ class _RegisterShellState extends State<RegisterShell> {
       final showOperatingSetup =
           controller.needsOperatingSetup && (selling || tablePlan);
 
-      Widget pane(Widget body, {Widget? search, Widget? trailing}) => Column(
+      Widget pane(
+        Widget body, {
+        Widget? search,
+        Widget? trailing,
+        Widget? toolbar,
+        Widget? toolbarBottom,
+        bool? compactSearchOpen,
+        String? scopeLabel,
+      }) => Column(
         children: [
           Padding(
             key: const ValueKey('register-toolbar'),
@@ -300,8 +308,27 @@ class _RegisterShellState extends State<RegisterShell> {
             ),
             child: RegisterAppBar(
               search: search,
+              onCloseProductSearch: !wide && search != null
+                  ? Get.find<SaleController>().clearSearch
+                  : null,
+              toolbar: toolbar,
+              compactSearchOpen: compactSearchOpen,
               center: tablePlan ? OrderDeskTabs(controller: Get.find<SaleController>()) : null,
-              leading: tableSale || optionalPlan || (!wide && showCustomers)
+              leading: mobileTableSale
+                  ? IconButton(
+                      tooltip: 'back_to_table_plan'.tr,
+                      icon: const BackButtonIcon(),
+                      onPressed: () => selectDestination(RegisterController.tablesTab),
+                    )
+                  : !wide
+                  ? Builder(
+                      builder: (context) => IconButton(
+                        tooltip: MaterialLocalizations.of(context).openAppDrawerTooltip,
+                        icon: const Icon(Icons.menu),
+                        onPressed: () => Scaffold.of(context).openDrawer(),
+                      ),
+                    )
+                  : tableSale || optionalPlan
                   ? IconButton(
                       tooltip:
                           (tableSale ? 'back_to_table_plan' : 'back_to_sell')
@@ -311,15 +338,6 @@ class _RegisterShellState extends State<RegisterShell> {
                         tableSale
                             ? RegisterController.tablesTab
                             : RegisterController.sellTab,
-                      ),
-                    )
-                  : !wide
-                  ? Builder(
-                      builder: (context) => IconButton(
-                        tooltip: MaterialLocalizations.of(context)
-                            .openAppDrawerTooltip,
-                        icon: const Icon(Icons.menu),
-                        onPressed: () => Scaffold.of(context).openDrawer(),
                       ),
                     )
                   : mode == 'optional' && selling
@@ -333,13 +351,20 @@ class _RegisterShellState extends State<RegisterShell> {
               title: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (Get.isRegistered<LoginService>())
-                    ProfileSwitchButton(service: Get.find<LoginService>(), name: profileName)
-                  else
-                    Text(profileName, maxLines: 1, overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelMedium?.copyWith(color: colors.onSurfaceVariant)),
+                  if (wide) profileSwitcher(),
                   if (selling)
                     _SaleHeading(controller.sales)
+                  else if (scopeLabel != null)
+                    Wrap(
+                      spacing: 10,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(title, style: Theme.of(context).textTheme.headlineSmall),
+                        Text(scopeLabel, style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        )),
+                      ],
+                    )
                   else
                     Text(
                       title,
@@ -350,14 +375,24 @@ class _RegisterShellState extends State<RegisterShell> {
                 ],
               ),
               actions: [
-                if (mode == 'optional' && selling && !wide)
+                if (!wide && (optionalPlan || showCustomers))
+                  IconButton(
+                    tooltip: 'back_to_sell'.tr,
+                    icon: const BackButtonIcon(),
+                    onPressed: () => selectDestination(RegisterController.sellTab),
+                  ),
+                if (mode == 'optional' && selling && !wide && !mobileTableSale)
                   IconButton(
                     tooltip: 'table_plan'.tr,
                     icon: const Icon(Icons.grid_view_rounded),
                     onPressed: () =>
                         selectDestination(RegisterController.tablesTab),
                   ),
-                ConnectionStatusWidget(connected: online, label: status.tr),
+                if (wide && !online)
+                  ConnectionStatusWidget(
+                    connected: false,
+                    label: offlineLabel.tr,
+                  ),
                 if (table != null && billCount > 1)
                   IconButton(
                     tooltip: '${'table_pending_bills'.tr} · $billCount',
@@ -371,16 +406,16 @@ class _RegisterShellState extends State<RegisterShell> {
                       child: const Icon(Icons.receipt_long_outlined),
                     ),
                   ),
-                if (wide && owner)
-                  IconButton(
-                    onPressed: () => _storeDevices(context),
-                    tooltip: 'store_devices'.tr,
-                    icon: const Icon(Icons.lan_outlined),
-                  ),
+                if (selling && search != null && !requiredTable) const PendingOrdersButton(),
                 ?trailing,
               ],
             ),
           ),
+          if (toolbarBottom != null)
+            Padding(
+              padding: EdgeInsets.fromLTRB(wide ? 16 : 8, 0, wide ? 16 : 8, 8),
+              child: toolbarBottom,
+            ),
           Divider(
             height: 1,
             color: colors.outlineVariant.withValues(alpha: .65),
@@ -442,75 +477,113 @@ class _RegisterShellState extends State<RegisterShell> {
       final screen = switch (selected) {
         RegisterController.miniAppsTab => pane(MiniAppsScreen(controller)),
         RegisterController.settingsTab => pane(SettingScreen(key: ValueKey(actor?.id))),
-        RegisterController.historyTab => pane(const SaleListScreen()),
-        RegisterController.shiftTab => pane(ShiftView(controller)),
+        RegisterController.historyTab => SaleListScreen(layout: pane),
+        RegisterController.shiftTab => pane(ShiftView(controller, showConnection: wide)),
         RegisterController.profileTab => pane(OperatorProfileView(controller)),
         RegisterController.customersTab => pane(const CustomerScreen()),
         _ => SaleScreen(layout: pane),
       };
       final guardBack =
-          selling && (tableSale || controller.sales.hasNewOrderItems);
+          selling && (tableSale || mobileTableSale || controller.sales.hasNewOrderItems);
       final scaffold = Scaffold(
         onDrawerChanged: (open) => setState(() => _drawerOpen = open),
-        drawer: wide
+        drawer: wide || mobileTableSale
             ? null
             : Drawer(
                 child: SafeArea(
-                  child: ListView(
-                    padding: const EdgeInsets.all(12),
-                    children: [
-                      ListTile(
-                        title: Text(profileName),
-                        subtitle: Text(actor?.displayName ?? ''),
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.people_outline),
-                        title: Text('customers'.tr),
-                        onTap: () {
-                          Navigator.pop(context);
-                          selectDestination(RegisterController.customersTab);
-                        },
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.person_outline),
-                        title: Text('user_profile'.tr),
-                        onTap: () {
-                          Navigator.pop(context);
-                          selectDestination(RegisterController.profileTab);
-                        },
-                      ),
-                      ListTile(leading: const Icon(Icons.settings_outlined),
-                        title: Text('settings'.tr), onTap: () {
-                          Navigator.pop(context);
-                          selectDestination(RegisterController.settingsTab);
-                        }),
-                      if (owner)
-                        ListTile(
-                          leading: const Icon(Icons.lan_outlined),
-                          title: Text('store_devices'.tr),
-                          onTap: () {
-                            Navigator.pop(context);
-                            _storeDevices(context);
-                          },
+                  child: CustomScrollView(slivers: [
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(12, 16, 12, 0),
+                      sliver: SliverList.list(children: [
+                        Card.filled(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              spacing: 8,
+                              children: [
+                                Row(children: [
+                                  const Icon(Icons.point_of_sale_outlined, size: 18),
+                                  const SizedBox(width: 8),
+                                  const Expanded(child: Text('POS Profile')),
+                                ]),
+                                profileSwitcher(),
+                                ConnectionStatusWidget(
+                                  connected: online,
+                                  label: (online
+                                      ? (controller.paired.value ? 'store_connected' : 'connected')
+                                      : offlineLabel).tr,
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
-                      ListTile(
-                        leading: const Icon(Icons.switch_account_outlined),
-                        title: Text('switch_user'.tr),
-                        onTap: () {
-                          Navigator.pop(context);
-                          _switchUser();
-                        },
+                        for (final (id, icon, label) in [
+                          ...primaryDestinations,
+                          (RegisterController.settingsTab, Icons.settings_outlined, 'settings'),
+                        ])
+                          ListTile(
+                            selected: navSelection == id,
+                            selectedTileColor: colors.secondaryContainer,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            leading: _navIcon(id, icon, waiting),
+                            title: Text(label.tr),
+                            onTap: () {
+                              Navigator.pop(context);
+                              selectDestination(id);
+                            },
+                          ),
+                      ]),
+                    ),
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(mainAxisSize: MainAxisSize.min, children: [
+                            const Divider(),
+                            Row(children: [
+                              const LanguageButton(withIcon: true),
+                              const Spacer(),
+                              IconButton(
+                                tooltip: 'lock_out'.tr,
+                                icon: const Icon(Icons.lock_outline),
+                                onPressed: () {
+                                  Navigator.pop(context);
+                                  _leaveSale(selling, controller.lock);
+                                },
+                              ),
+                            ]),
+                            if (actor != null)
+                              Card.outlined(
+                                margin: EdgeInsets.zero,
+                                clipBehavior: Clip.antiAlias,
+                                child: ListTile(
+                                  leading: ClipOval(
+                                    child: SizedBox.square(
+                                      dimension: 44,
+                                      child: NetworkCachedImageWidget(
+                                        imageUrl: (controller.context['operator'] as Map?)?['photo'] as String?,
+                                        label: actor.displayName,
+                                      ),
+                                    ),
+                                  ),
+                                  title: Text(actor.displayName),
+                                  subtitle: Text(operatorRoleLabel(actor.role)),
+                                  trailing: const Icon(Icons.chevron_right),
+                                  onTap: () {
+                                    Navigator.pop(context);
+                                    selectDestination(RegisterController.profileTab);
+                                  },
+                                ),
+                              ),
+                          ]),
+                        ),
                       ),
-                      ListTile(
-                        leading: const Icon(Icons.lock_outline),
-                        title: Text('lock_out'.tr),
-                        onTap: () {
-                          Navigator.pop(context);
-                          _leaveSale(selling, controller.lock);
-                        },
-                      ),
-                    ],
-                  ),
+                    ),
+                  ]),
                 ),
               ),
         bottomNavigationBar:
@@ -561,14 +634,14 @@ class _RegisterShellState extends State<RegisterShell> {
                         const Padding(
                           padding: EdgeInsets.only(top: 4, bottom: 32),
                           child: Tooltip(
-                            message: 'eMenu POS',
+                            message: 'ePOS',
                             child: Center(child: BrandMark()),
                           ),
                         ),
                         Expanded(
                           child: ListView(
                             children: [
-                              for (final (id, icon, label) in destinations)
+                              for (final (id, icon, label) in primaryDestinations)
                                 _RailItem(
                                   icon: _navIcon(id, icon, waiting),
                                   label: label.tr,
@@ -620,6 +693,12 @@ class _RegisterShellState extends State<RegisterShell> {
                           onTap: () =>
                               selectDestination(RegisterController.profileTab),
                         ),
+                        _RailItem(
+                          icon: Icon(apps.$2),
+                          label: apps.$3.tr,
+                          selected: selected == apps.$1,
+                          onTap: () => selectDestination(apps.$1),
+                        ),
                       ],
                     ),
                   ),
@@ -633,7 +712,7 @@ class _RegisterShellState extends State<RegisterShell> {
         canPop: !guardBack || _drawerOpen,
         onPopInvokedWithResult: (didPop, _) {
           if (didPop || !guardBack) return;
-          if (tableSale) {
+          if (tableSale || mobileTableSale) {
             selectDestination(RegisterController.tablesTab);
           } else {
             _leaveSale(
@@ -648,11 +727,6 @@ class _RegisterShellState extends State<RegisterShell> {
         child: scaffold,
       );
     }),
-  );
-
-  void _storeDevices(BuildContext context) => showDialog<void>(
-    context: context,
-    builder: (context) => StoreView(controller),
   );
 
   Widget _navIcon(int id, IconData icon, int waiting) =>

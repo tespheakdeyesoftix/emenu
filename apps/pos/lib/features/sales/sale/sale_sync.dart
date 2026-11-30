@@ -115,6 +115,10 @@ class SaleSync {
         }
         _requireOrderSubmission(context);
         final payload = jsonObject(jsonDecode(job.payload));
+        if (payload['hosted_revision'] != null &&
+            await database.hasFailedOrderUpdate(job.saleId, before: job.sequence)) {
+          throw const PosApiError(409, 'BILL_CHANGED', 'Resolve the earlier order update.');
+        }
         if (payload['split_operation'] case final Map split) {
           await _syncSplit(context, token, job.saleId, job.commandId, jsonObject(split));
           return;
@@ -139,12 +143,12 @@ class SaleSync {
             method: 'POST',
             token: token,
             commandId: job.commandId,
-            body: {'reason': payload['reason'], 'revision': saved['revision']},
+            body: {'reason': payload['reason'], 'revision': payload['hosted_revision'] ?? saved['revision']},
           );
         } else {
           if (payload['cancel_print_bill'] == true) {
             final saved = await api.request(ApiEndpoint.saleById(job.saleId), token: token);
-            payload['revision'] = saved['revision'];
+            payload['revision'] = payload['hosted_revision'] ?? saved['revision'];
           }
           result = await api.request(
             ApiEndpoint.submitSaleFor(job.saleId),
@@ -409,6 +413,7 @@ class SaleSync {
           if (result['id'] != event.resourceId ||
               (event.kind == 'submit_sale' &&
                   result['status'] != (payload['request_bill'] == true ? 'bill_requested' : 'submitted')) ||
+              (event.kind == 'reopen_sale' && (result['status'] != 'submitted' || jsonRows(result['payments']).isNotEmpty)) ||
               (event.kind == 'cancel_sale' &&
                   result['status'] != 'cancelled') ||
               (isSale && payload.containsKey('note') &&
@@ -501,6 +506,7 @@ class SaleSync {
           'document_claim': ?request['document_claim'],
           'expected_context': request['expected_context'],
           'expected_total_minor': request['expected_total_minor'],
+          'revision': ?request['revision'],
           if (tip != 0) 'expected_tip_minor': -tip,
         },
       );
@@ -518,6 +524,9 @@ class SaleSync {
       return;
     }
     final savedDraft = jsonObject(request['draft']);
+    if (savedDraft['hosted_revision'] != null && await database.hasFailedOrderUpdate(sale.id)) {
+      throw const PosApiError(409, 'BILL_CHANGED', 'Resolve the earlier order update.');
+    }
     _requireLineDetails(context, savedDraft);
     final submitted = request['submitted_order'] == true;
     if (submitted) _requireOrderSubmission(context);
@@ -531,6 +540,8 @@ class SaleSync {
         'Update the server to save bill dates and counter guest cover.',
       );
     }
+    // Older queued checkouts already used the sale ID as their idempotency key.
+    final checkoutKey = request['checkout_sync_id'] as String? ?? sale.id;
     final draft = job.serverDraft == null
         ? request['bill_requested'] == true
           ? await api.request(ApiEndpoint.saleById(sale.id), token: token)
@@ -538,10 +549,15 @@ class SaleSync {
               submitted ? ApiEndpoint.submitSaleFor(sale.id) : ApiEndpoint.sales,
               method: 'POST',
               token: token,
-              commandId: '${sale.id}_draft',
+              commandId: '${checkoutKey}_draft',
               body: jsonObject(request['draft']),
             )
         : jsonObject(jsonDecode(job.serverDraft!));
+    if (request['bill_requested'] == true &&
+        savedDraft['hosted_revision'] != null &&
+        draft['revision'] != savedDraft['hosted_revision']) {
+      throw const PosApiError(409, 'BILL_CHANGED', 'Reload the bill.');
+    }
     if (job.serverDraft == null) await database.saveServerDraft(sale.id, draft);
     final quoted = jsonRows(request['quote']);
     final actual = jsonRows(draft['lines']);
@@ -590,7 +606,7 @@ class SaleSync {
       ApiEndpoint.checkoutSaleFor(draft['id'] as String),
       method: 'POST',
       token: token,
-      commandId: '${sale.id}_checkout',
+      commandId: '${checkoutKey}_checkout',
       body: {
         'revision': draft['revision'],
         if (savedDraft.containsKey('sale_type')) 'sale_type': savedDraft['sale_type'],

@@ -6,11 +6,11 @@ import '../../../core/currency_format.dart';
 import '../../../core/pos_api.dart';
 import '../../../core/pricing.dart';
 import '../../../core/sale_item_grouping.dart';
+import '../../../shared/note_dialog_widget.dart';
 import '../../../helpers/helper.dart' show catalogLabel;
 import '../../sales/sale/cart_line.dart';
 import '../../sales/sale/sale_history_entry.dart';
 import '../../sales/sale/sale_service.dart';
-import '../../sales/sale/server_bill_sale_screen.dart';
 import '../../sales/sale/widgets/receipt_dialog.dart' show ReversalDialog;
 import '../../sales/sale/widgets/void_bill_note.dart';
 
@@ -35,8 +35,6 @@ class SaleDetailDialogWidget extends StatefulWidget {
     required this.isCurrent,
     required this.afterChange,
     this.loadServer,
-    this.initialBill,
-    this.openInSales = false,
   });
 
   final SaleHistoryEntry entry;
@@ -46,8 +44,6 @@ class SaleDetailDialogWidget extends StatefulWidget {
   final bool Function() isCurrent;
   final VoidCallback afterChange;
   final Future<Json> Function()? loadServer;
-  final Json? initialBill;
-  final bool openInSales;
 
   Future<void> openFromDesk(BuildContext context) async {
     final load = loadServer!;
@@ -55,35 +51,46 @@ class SaleDetailDialogWidget extends StatefulWidget {
     bool current() =>
         context.mounted && isCurrent() && (route == null || route.isCurrent);
     try {
-      final bill = await load();
+      late Json bill;
+      while (true) {
+        if (!current()) return;
+        if (service.heldBills.any((local) => local.id == entry.id)) {
+          await service.openPendingOrder(entry.id);
+          return;
+        }
+        try {
+          bill = await load();
+          break;
+        } on PosApiError catch (error) {
+          if (!context.mounted || !current()) return;
+          if (!error.transient) rethrow;
+          final retry = await showDialog<bool>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              title: Text('${'sales_details'.tr} ${entry.displayReference}'),
+              content: Text('pending_bill_connection_retry'.tr),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: Text('close'.tr),
+                ),
+                FilledButton.icon(
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  icon: const Icon(Icons.refresh),
+                  label: Text('retry'.tr),
+                ),
+              ],
+            ),
+          );
+          if (retry != true) return;
+        }
+      }
       if (!context.mounted || !current()) return;
       if (service.heldBills.any((local) => local.id == entry.id)) {
         await service.openPendingOrder(entry.id);
         return;
       }
-      final resume =
-          bill['id'] == entry.id && service.canContinueServerOrder(bill);
-      final view = SaleDetailDialogWidget(
-        entry: entry,
-        service: service,
-        operatorId: operatorId,
-        timeZone: timeZone,
-        isCurrent: isCurrent,
-        afterChange: afterChange,
-        loadServer: load,
-        initialBill: bill,
-        openInSales: resume,
-      );
-      if (resume) {
-        final paid = await Navigator.of(context)
-            .push<bool>(MaterialPageRoute(builder: (_) => view));
-        if (paid == true && isCurrent()) {
-          afterChange();
-          await service.register.refreshRegister();
-        }
-      } else {
-        await showDialog<void>(context: context, builder: (_) => view);
-      }
+      await service.resumeHostedBill(bill, entry.id, operatorId);
     } catch (error) {
       if (current()) service.register.showError(error);
     }
@@ -94,9 +101,7 @@ class SaleDetailDialogWidget extends StatefulWidget {
 }
 
 class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
-  late Future<Json>? _server = widget.initialBill == null
-      ? widget.loadServer?.call()
-      : Future.value(widget.initialBill!);
+  late Future<Json>? _server = widget.loadServer?.call();
   bool _opening = false;
 
   SaleHistoryEntry get _entry => widget.entry;
@@ -114,36 +119,34 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
         }
         return;
       }
-      final paid = await Navigator.of(context).push<bool>(
-        MaterialPageRoute(
-          builder: (_) => ServerBillSaleScreen(
-            sales: sales,
-            id: _entry.id,
-            operatorId: widget.operatorId,
-            isCurrent: widget.isCurrent,
-            load: load,
-
-            onOrderUpdated: widget.afterChange,
-          ),
-        ),
-      );
+      final bill = await load();
       if (!mounted || !widget.isCurrent()) return;
-      if (paid == true) {
-        widget.afterChange();
-        Navigator.pop(context);
-        await sales.register.refreshRegister();
-      } else {
-        setState(() => _server = load());
-      }
+      final opened = await sales.resumeHostedBill(
+        bill,
+        _entry.id,
+        widget.operatorId,
+      );
+      if (opened && mounted) Navigator.pop(context);
+    } catch (error) {
+      if (mounted && widget.isCurrent()) sales.register.showError(error);
     } finally {
       if (mounted) setState(() => _opening = false);
     }
   }
 
-  void _resume() {
-    if (!widget.isCurrent()) return;
-    Navigator.pop(context);
-    _service.openHeldBillFromHistory(_entry.bill!);
+  Future<void> _resume() async {
+    if (_opening || !widget.isCurrent()) return;
+    setState(() => _opening = true);
+    try {
+      final opened = await _service.openHeldBillFromHistory(_entry.bill!);
+      if (opened && mounted && ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.pop(context);
+      }
+    } catch (error) {
+      if (mounted && widget.isCurrent()) _service.register.showError(error);
+    } finally {
+      if (mounted) setState(() => _opening = false);
+    }
   }
 
   Future<void> _voidBill() async {
@@ -175,22 +178,65 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
     widget.afterChange();
   }
 
+  Future<void> _reopen(Json paid) async {
+    if (_opening || !widget.isCurrent()) return;
+    final expected = _service.operatingContext;
+    final actor = _service.operator.value?.id;
+    setState(() => _opening = true);
+    var reopened = false;
+    try {
+      await NoteDialogWidget.edit(context, database: _service.database,
+        noteKey: 'reopen_order:${paid['profile_id']}', title: 'reopen_order'.tr,
+        initial: null, requireReason: true,
+        description: 'reopen_payment_notice'.tr,
+        apply: (reason) async {
+          if (!mounted || !widget.isCurrent() || _service.operator.value?.id != actor) return false;
+          reopened = await _service.reopenPaidBill(paid, _entry.sale, reason, expected);
+          return reopened;
+        });
+      if (reopened && mounted) {
+        Navigator.pop(context);
+        widget.afterChange();
+      }
+    } catch (error) {
+      if (mounted) _service.register.showError(error);
+    } finally {
+      if (mounted) setState(() => _opening = false);
+    }
+  }
+
+  Widget _reopenButton(Json paid) => _entry.reversalStatus != null ? const SizedBox.shrink() : Obx(() =>
+      _service.canReopenPaidBill(paid, _entry.sale)
+      ? TextButton.icon(onPressed: _opening ? null : () => _reopen(paid),
+          icon: const Icon(Icons.edit_note), label: Text('reopen_order'.tr))
+      : const SizedBox.shrink());
+
+  Widget _hostedCorrectionButtons(Json paid) => Wrap(spacing: 8, children: [
+    Obx(() => _service.mayCorrectPaidBill(paid, 'allow_void_closed_bill') &&
+        !_service.storeOperations && !_service.paired.value && _service.online.value
+        ? TextButton(onPressed: _opening ? null : () async {
+          if (!widget.isCurrent()) return;
+          final expected = _service.operatingContext;
+          await NoteDialogWidget.edit(context, database: _service.database,
+            noteKey: 'reverse_sale:${paid['profile_id']}', title: 'reverse_sale'.tr,
+            description: 'reversal_external'.tr, initial: null, requireReason: true,
+            apply: (reason) async {
+              if (!mounted || !widget.isCurrent()) return false;
+              final saved = await _service.reverseHostedPaidBill(paid, reason, expected);
+              if (saved && mounted) {
+                Navigator.pop(context);
+                widget.afterChange();
+              }
+              return saved;
+            });
+        }, child: Text('reverse_sale'.tr)) : const SizedBox.shrink()),
+    _reopenButton(paid),
+  ]);
+
   Future<void> _receipt() => _service.printCompletedSale(_entry.sale!);
 
   @override
   Widget build(BuildContext context) {
-    if (widget.openInSales) {
-      return ServerBillSaleScreen(
-        sales: _service,
-        id: _entry.id,
-        operatorId: widget.operatorId,
-        isCurrent: widget.isCurrent,
-        load: widget.loadServer!,
-        initialBill: widget.initialBill,
-
-        onOrderUpdated: widget.afterChange,
-      );
-    }
     final sale = _entry.sale;
     final colors = Theme.of(context).colorScheme;
     final content = _server == null
@@ -291,17 +337,20 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
                       ),
                     ),
                     FilledButton(
-                      onPressed: _resume,
+                      onPressed: _opening ? null : _resume,
                       child: Text('sales_resume'.tr),
                     ),
                   ],
+                  if (_service.paidBillForReopen(sale) case final Json paid)
+                    _reopenButton(paid),
+                  if (_entry.serverOnly && _entry.status == SaleHistoryStatus.closed)
+                    FutureBuilder<Json>(future: _server, builder: (_, result) =>
+                        result.hasData ? _hostedCorrectionButtons(result.requireData) : const SizedBox.shrink()),
                   if (sale != null) ...[
-                    if (_entry.reversalStatus == null &&
-                        _service.canReverseSale(sale))
-                      TextButton(
-                        onPressed: _reverse,
-                        child: Text('reverse_sale'.tr),
-                      ),
+                    if (_entry.reversalStatus == null)
+                      Obx(() => _service.canReverseSale(sale)
+                          ? TextButton(onPressed: _reverse, child: Text('reverse_sale'.tr))
+                          : const SizedBox.shrink()),
                     FilledButton.icon(
                       onPressed: _receipt,
                       icon: const Icon(Icons.receipt_long_outlined),
@@ -337,7 +386,12 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
       }
       if (!banner) {
         return FilledButton.icon(
-          onPressed: _opening || !widget.isCurrent() ? null : _openServerSale,
+          onPressed:
+              _opening ||
+                  !widget.isCurrent() ||
+                  _service.hostedBillBlocker(bill) != null
+              ? null
+              : _openServerSale,
           icon: const Icon(Icons.point_of_sale_outlined),
           label: Text('open_bill_in_sales'.tr),
         );
@@ -367,7 +421,11 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  _service.serverOrderDetailsReason(bill).tr,
+                  (_service.hostedBillBlocker(bill) ??
+                          (bill['status'] == 'bill_requested'
+                              ? 'server_bill_printed_notice'
+                              : 'server_bill_resume_reason'))
+                      .tr,
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: colors.onPrimaryContainer,
                     fontWeight: FontWeight.w600,
@@ -415,7 +473,7 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
           (tender['business_name'] ??
                   business['name'] ??
                   _service.business['name'] ??
-                  'eMenu POS')
+                  'ePOS')
               .toString(),
       fields: [
         if (operatorName != null) ('bill_preview_cashier', operatorName),
@@ -542,6 +600,9 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
         'subtotal_minor',
         'discount_minor',
         'tax_minor',
+        'tax_1_amount',
+        'tax_2_amount',
+        'tax_3_amount',
       ]) {
         if (line[field] case final int amount when !voided) {
           totals.update(field, (sum) => sum + amount, ifAbsent: () => amount);
@@ -577,8 +638,34 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
       );
     }
     final savedBillTotals = historyObject(data['bill_totals']);
-    final savedTax = savedBillTotals['tax_minor'] ?? data['tax_minor'];
-    if (savedTax is int) totals['tax_minor'] = savedTax;
+    final settlement = decodeHistoryObject(_entry.sale?.settlement);
+    final savedConfig = historyObject(config);
+    final legacyTax = legacyTaxSettings(savedConfig);
+    final taxLabel = 'receipt_tax'.tr;
+    final taxLines = saleTaxLines(
+      {
+        'tax_rule':
+            data['tax_rule'] ??
+            settlement['tax_rule'] ??
+            defaultTaxRule(savedConfig),
+        for (final key in ['tax_mode', 'tax_rate_bps'])
+          key: data[key] ?? receipt[key] ?? settlement[key] ?? legacyTax[key],
+        for (final key in [
+          'tax_minor',
+          'tax_1_amount',
+          'tax_2_amount',
+          'tax_3_amount',
+        ])
+          key:
+              savedBillTotals[key] ??
+              data[key] ??
+              settlement[key] ??
+              totals[key],
+      },
+      taxLabel: taxLabel,
+      unitemizedLabel: taxLabel,
+      labelWithRate: (label, percent) => '$label ($percent%)',
+    );
     final names = historyObject(receipt['payment_type_names']);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -632,8 +719,11 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
                       rateBps: billDiscount['percent_bps'] as int?,
                     ),
                   ),
-                if (totals['tax_minor'] case final tax? when tax != 0)
-                  _detailRow('receipt_tax'.tr, tax.toMinorCurrency(currency)),
+                for (final tax in taxLines)
+                  _detailRow(
+                    tax['label'] as String,
+                    (tax['amount_minor'] as int).toMinorCurrency(currency),
+                  ),
                 if (tip != 0) ...[
                   _detailRow(
                     'payment_bill_total'.tr,
@@ -677,7 +767,8 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
             ),
           ),
         ),
-        if (_entry.sync?.lastError case final error?)
+        if (_entry.sync?.lastError case final error?
+            when error != 'SELECTION_CHANGED')
           Text(
             error.tr,
             style: TextStyle(color: Theme.of(context).colorScheme.error),

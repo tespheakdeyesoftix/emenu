@@ -92,6 +92,21 @@ List<SaleHistoryEntry> buildSalesHistory(
     return scope.openedAt?.isAfter(time) ?? false;
   }
 
+  Json historyData(Json local, Json? remote) => remote == null
+      ? local
+      : {
+          ...local,
+          for (final key in const [
+            'shift_number',
+            'working_day_number',
+            'table_group_name',
+            'sale_type_name',
+            'delivery_company_name',
+            'document_number',
+          ])
+            if (local[key] == null && remote[key] != null) key: remote[key],
+        };
+
   for (final bill in local.held) {
     final saved = decodeHistoryObject(bill.payload);
     final period = historyObject(
@@ -119,7 +134,7 @@ List<SaleHistoryEntry> buildSalesHistory(
                   : null),
           bill.updatedAt,
         ),
-        data: saved,
+        data: historyData(saved,hosted[bill.id]),
         bill: bill,
         orderSyncStatus: const ['submitted', 'bill_requested'].contains(saved['status'])
             ? local.orderSyncStatuses[bill.id] ?? 'synced'
@@ -174,7 +189,7 @@ List<SaleHistoryEntry> buildSalesHistory(
         table: receipt['table_label'] as String?,
         customer: receipt['customer_name'] as String?,
         operatorName: receipt['operator_name'] as String?,
-        data: request,
+        data: historyData(request, serverSale),
         sale: sale,
         sync: job,
         reversalStatus: reversalStatus,
@@ -197,7 +212,12 @@ List<SaleHistoryEntry> buildSalesHistory(
         table: (saved['table_label'] ?? saved['table_code']) as String?,
         customer: saved['customer_name'] as String?,
         operatorName: bill.operatorName,
-        data: saved,
+        data: {
+          ...saved,
+          'business_date': bill.businessDate,
+          'shift_id': ?bill.shiftId,
+          'working_day_id': ?bill.workingDayId,
+        },
         orderSyncStatus: switch (saved['merged_into_bill_id']) {
           final String target => local.orderSyncStatuses[target] ?? 'synced',
           _ when const ['submitted', 'bill_requested'].contains(

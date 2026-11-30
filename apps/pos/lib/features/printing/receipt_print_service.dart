@@ -51,7 +51,7 @@ class ReceiptPrintService {
         paperMm: paper,
         geometry: geometry,
         copies: copies,
-        title: 'eMenu ${data.id} ${data.status}',
+        title: 'ePOS ${data.id} ${data.status}',
         outputPath: outputPath,
       );
       return true;

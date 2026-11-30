@@ -6,12 +6,22 @@ import '../../../../core/pricing.dart';
 import '../../sale_controller.dart';
 
 class CartFooter extends GetView<SaleController> {
-  const CartFooter({super.key});
+  const CartFooter({
+    super.key,
+    this.onOpenCart,
+    this.onOrderFinished,
+    this.billActions,
+    this.previewTotal,
+  });
+
+  final VoidCallback? onOpenCart, onOrderFinished;
+  final Widget? billActions;
+  final int? previewTotal;
 
   @override
   Widget build(BuildContext context) => Obx(() {
     final service = controller.service;
-    final total = service.cartPreviewTotal;
+    final total = previewTotal ?? service.cartPreviewTotal;
     final quantity = normalizedQuantity(
       service.cart.fold<num>(0, (sum, line) => sum + line.quantity),
     );
@@ -28,36 +38,91 @@ class CartFooter extends GetView<SaleController> {
       )).toMinorCurrency(secondaryCurrency);
       final value = double.parse(rate);
       if (value.isFinite && value > 0) {
-        rateLabel = '1 $currency = ${formatExchangeRate(value)} $secondaryCurrency';
+        rateLabel =
+            '1 $currency = ${formatExchangeRate(value)} $secondaryCurrency';
       }
     } on FormatException {
       // Keep the primary amount available if the alternate currency is invalid.
     }
-    final canSubmit = service.canSubmit;
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.primary,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 8,
-        children: [
-          _CartTotals(
-            total: total.toMinorCurrency(currency),
-            secondary: secondary,
-            quantity: quantity,
-            rateLabel: rateLabel,
-          ),
-          _CartCheckoutActions(
-            onPay: service.canStartPayment
-                ? () => controller.pay(context, total)
-                : null,
-            onSubmit: canSubmit ? () => controller.submitOrder(context) : null,
-          ),
-        ],
-      ),
+    Future<void> checkout({required bool pay}) async {
+      final generation = service.billGeneration;
+      if (pay) {
+        await controller.pay(context, total);
+      } else {
+        await controller.submitOrder(context);
+      }
+      if (context.mounted && generation != service.billGeneration) {
+        onOrderFinished?.call();
+      }
+    }
+
+    final colors = Theme.of(context).colorScheme;
+    final inSheet = billActions != null;
+    final lastAdded = onOpenCart == null ? null : service.lastAddedLine;
+    final totals = _CartTotals(
+      total: total.toMinorCurrency(currency),
+      secondary: secondary,
+      quantity: quantity,
+      rateLabel: rateLabel,
+      compact: inSheet,
+      lastItem: lastAdded == null
+          ? null
+          : (
+              name: lastAdded.name(
+                controller.screenSettings.languageCode(
+                  Get.locale?.languageCode ?? 'km',
+                ),
+              ),
+              quantity: normalizedQuantity(lastAdded.quantity),
+            ),
+    );
+    return Material(
+      color: inSheet ? Colors.black : colors.primary,
+      borderRadius: BorderRadius.circular(inSheet ? 12 : 16),
+      clipBehavior: Clip.antiAlias,
+      elevation: onOpenCart == null ? 0 : 4,
+      child: onOpenCart != null
+          ? InkWell(
+              onTap: onOpenCart,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  children: [
+                    Expanded(child: totals),
+                    const SizedBox(width: 8),
+                    Icon(Icons.expand_less, color: colors.onPrimary),
+                  ],
+                ),
+              ),
+            )
+          : Padding(
+              padding: inSheet
+                  ? const EdgeInsets.fromLTRB(10, 0, 10, 4)
+                  : const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: inSheet ? 2 : 8,
+                children: [
+                  if (billActions != null) ...[
+                    billActions!,
+                    Divider(
+                      height: 1,
+                      color: colors.onPrimary.withValues(alpha: .2),
+                    ),
+                  ],
+                  totals,
+                  _CartCheckoutActions(
+                    compact: inSheet,
+                    onPay: service.canStartPayment
+                        ? () => checkout(pay: true)
+                        : null,
+                    onSubmit: service.canSubmit
+                        ? () => checkout(pay: false)
+                        : null,
+                  ),
+                ],
+              ),
+            ),
     );
   });
 }
@@ -68,42 +133,77 @@ class _CartTotals extends StatelessWidget {
     required this.secondary,
     required this.quantity,
     required this.rateLabel,
+    required this.compact,
+    this.lastItem,
   });
 
   final String total;
   final String? secondary;
   final num quantity;
   final String? rateLabel;
+  final bool compact;
+  final ({String name, num quantity})? lastItem;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final muted = theme.textTheme.bodySmall?.copyWith(
-      color: theme.colorScheme.onPrimary.withValues(alpha: .78),
-      height: 1.4,
+    final foreground = theme.colorScheme.onPrimary;
+    final secondaryStyle = theme.textTheme.bodySmall?.copyWith(
+      color: foreground.withValues(alpha: .78),
+      height: compact ? 1.3 : 1.4,
     );
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
-      spacing: 12,
+      spacing: compact ? 8 : 12,
       children: [
         Expanded(
           flex: 2,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 2,
+            spacing: compact ? 0 : 2,
             children: [
               Text(
                 'total'.tr,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  color: theme.colorScheme.onPrimary,
-                  fontWeight: FontWeight.w700,
-                ),
+                style:
+                    (compact
+                            ? theme.textTheme.titleSmall
+                            : theme.textTheme.titleMedium)
+                        ?.copyWith(
+                          color: foreground,
+                          fontWeight: FontWeight.w700,
+                        ),
               ),
+              if (lastItem case final item?)
+                Row(
+                  spacing: 4,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        item.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: foreground,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '× ${item.quantity}',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: foreground,
+                      ),
+                    ),
+                  ],
+                ),
               Wrap(
-                spacing: 10,
+                spacing: compact ? 6 : 10,
                 children: [
-                  Text('${'cart_total_quantity'.tr} · $quantity', style: muted),
-                  if (rateLabel != null) Text(rateLabel!, style: muted),
+                  Text(
+                    '${'cart_total_quantity'.tr} · $quantity',
+                    style: secondaryStyle,
+                  ),
+                  if (rateLabel != null)
+                    Text(rateLabel!, style: secondaryStyle),
                 ],
               ),
             ],
@@ -112,7 +212,7 @@ class _CartTotals extends StatelessWidget {
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 2,
+            spacing: compact ? 0 : 2,
             children: [
               FittedBox(
                 fit: BoxFit.scaleDown,
@@ -120,10 +220,10 @@ class _CartTotals extends StatelessWidget {
                 child: Text(
                   total,
                   style: theme.textTheme.titleLarge?.copyWith(
-                    fontSize: 26,
+                    fontSize: compact ? 22 : 26,
                     height: 1.2,
                     fontWeight: FontWeight.w700,
-                    color: theme.colorScheme.onPrimary,
+                    color: foreground,
                   ),
                 ),
               ),
@@ -131,7 +231,7 @@ class _CartTotals extends StatelessWidget {
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: AlignmentDirectional.centerEnd,
-                  child: Text(secondary!, style: muted),
+                  child: Text(secondary!, style: secondaryStyle),
                 ),
             ],
           ),
@@ -142,9 +242,14 @@ class _CartTotals extends StatelessWidget {
 }
 
 class _CartCheckoutActions extends StatelessWidget {
-  const _CartCheckoutActions({this.onPay, this.onSubmit});
+  const _CartCheckoutActions({
+    this.onPay,
+    this.onSubmit,
+    required this.compact,
+  });
 
   final VoidCallback? onPay, onSubmit;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -160,9 +265,15 @@ class _CartCheckoutActions extends StatelessWidget {
             ),
       disabledForegroundColor: ink.withValues(alpha: .48),
       disabledBackgroundColor: ink.withValues(alpha: .08),
-      minimumSize: const Size(48, 48),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      minimumSize: Size(48, compact ? 40 : 48),
+      tapTargetSize: compact ? MaterialTapTargetSize.padded : null,
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 10 : 14,
+        vertical: compact ? 6 : 12,
+      ),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(compact ? 10 : 12),
+      ),
     );
     return Row(
       spacing: 8,

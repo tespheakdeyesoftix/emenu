@@ -14,10 +14,20 @@ import 'cart_header.dart';
 import 'cart_item_actions.dart';
 import 'cart_item_row.dart';
 import 'cart_summary.dart';
+import 'desktop_sale_action_widget.dart';
 import '../../../../shared/empty_state_widget.dart';
 
 class SaleCart extends GetView<SaleController> {
-  const SaleCart({super.key});
+  const SaleCart({
+    super.key,
+    this.scrollController,
+    this.sheetHeader,
+    this.onOrderFinished,
+  });
+
+  final ScrollController? scrollController;
+  final Widget? sheetHeader;
+  final VoidCallback? onOrderFinished;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -43,10 +53,44 @@ class SaleCart extends GetView<SaleController> {
       final compact =
           layout.maxHeight < 520 ||
           MediaQuery.textScalerOf(context).scale(14) > 18;
+      final inSheet = sheetHeader != null;
+      final scrollFooter =
+          inSheet &&
+          layout.maxHeight <
+              340 *
+                  (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(1, 2);
+      final footer = CartFooter(
+        previewTotal: summary.totals.total,
+        onOrderFinished: onOrderFinished,
+        billActions: inSheet
+            ? DesktopSaleActionWidget(
+                iconOnly: true,
+                onOrderFinished: onOrderFinished,
+              )
+            : null,
+      );
+      final breakdown = CartSummary(
+        amounts: summary.totals,
+        billDiscount: service.billDiscount,
+        billDiscountAmount: summary.billDiscount,
+        taxRule: defaultTaxRule(service.quoteConfig),
+        currency: service.currency,
+        needsDiscountReview: service.needsDiscountReview,
+      );
+      final cartGroups = [
+        for (final group in sessions)
+          _CartGroup(
+            key: ValueKey((service.billGeneration, group.first.session)),
+            lines: group,
+            selected: group.contains(selected) ? selected : null,
+            controller: controller,
+            asSliver: inSheet,
+          ),
+      ];
       final items = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (compact)
+          if (compact || sheetHeader != null)
             const Padding(
               padding: EdgeInsets.only(bottom: 8),
               child: CartHeader(),
@@ -57,71 +101,100 @@ class SaleCart extends GetView<SaleController> {
               title: 'cart_empty'.tr,
               description: 'cart_empty_detail'.tr,
             ),
-          for (final group in sessions)
-            _CartGroup(
-              key: ValueKey((service.billGeneration, group.first.session)),
-              lines: group,
-              selected: group.contains(selected) ? selected : null,
-              controller: controller,
-            ),
+          if (!inSheet) ...cartGroups,
         ],
       );
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 8,
         children: [
-          if (!compact) const CartHeader(),
+          if (!compact && sheetHeader == null) const CartHeader(),
           Expanded(
-            child: LayoutBuilder(
-              builder: (context, viewport) => SingleChildScrollView(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: viewport.maxHeight),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      items,
-                      Column(
+            child: CustomScrollView(
+              controller: scrollController,
+              physics: inSheet ? const AlwaysScrollableScrollPhysics() : null,
+              slivers: [
+                if (sheetHeader != null)
+                  PinnedHeaderSliver(
+                    child: Material(
+                      color: Theme.of(context).colorScheme.surface,
+                      child: sheetHeader,
+                    ),
+                  ),
+                if (inSheet) ...[
+                  SliverToBoxAdapter(child: items),
+                  ...cartGroups,
+                ],
+                SliverLayoutBuilder(
+                  builder: (context, constraints) => SliverToBoxAdapter(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight:
+                            (constraints.viewportMainAxisExtent -
+                                    constraints.precedingScrollExtent)
+                                .clamp(0.0, double.infinity),
+                      ),
+                      child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
-                        spacing: 6,
+                        mainAxisAlignment: inSheet
+                            ? MainAxisAlignment.end
+                            : MainAxisAlignment.spaceBetween,
                         children: [
-                          if (note.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                              ),
-                              child: Text.rich(
-                                TextSpan(
-                                  children: [
+                          if (!inSheet) items,
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            spacing: 6,
+                            children: [
+                              if (note.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                  child: Text.rich(
                                     TextSpan(
-                                      text: '${'sale_summary_note'.tr}: ',
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                                      children: [
+                                        TextSpan(
+                                          text: '${'sale_summary_note'.tr}: ',
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        TextSpan(text: note),
+                                      ],
                                     ),
-                                    TextSpan(text: note),
-                                  ],
+                                  ),
                                 ),
-                              ),
-                            ),
-                          if (service.cart.isNotEmpty)
-                            CartSummary(
-                              amounts: summary.totals,
-                              billDiscount: service.billDiscount,
-                              billDiscountAmount: summary.billDiscount,
-                              taxRule: defaultTaxRule(service.quoteConfig),
-                              currency: service.currency,
-                              needsDiscountReview: service.needsDiscountReview,
-                            ),
+                              if (service.cart.isNotEmpty)
+                                if (inSheet && !service.needsDiscountReview)
+                                  ExpansionTile(
+                                    key: ValueKey(service.billGeneration),
+                                    tilePadding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                    ),
+                                    shape: const Border(),
+                                    collapsedShape: const Border(),
+                                    title: Text(
+                                      'receipt_summary'.tr,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelLarge,
+                                    ),
+                                    children: [breakdown],
+                                  )
+                                else
+                                  breakdown,
+                              if (scrollFooter) footer,
+                            ],
+                          ),
                         ],
                       ),
-                    ],
+                    ),
                   ),
                 ),
-              ),
+              ],
             ),
           ),
-          const CartFooter(),
+          if (!scrollFooter) footer,
         ],
       );
     }),
@@ -134,11 +207,13 @@ class _CartGroup extends StatefulWidget {
     required this.lines,
     required this.selected,
     required this.controller,
+    required this.asSliver,
   });
 
   final List<CartLine> lines;
   final CartLine? selected;
   final SaleController controller;
+  final bool asSliver;
 
   @override
   State<_CartGroup> createState() => _CartGroupState();
@@ -183,56 +258,69 @@ class _CartGroupState extends State<_CartGroup> {
     ].join(' · ');
     final theme = Theme.of(context);
     final ink = theme.colorScheme.onInverseSurface;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: 4),
-          child: Semantics(
-            button: true,
-            expanded: expanded,
-            child: Material(
-              color: theme.colorScheme.inverseSurface,
-              borderRadius: BorderRadius.circular(8),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: () {
-                  if (expanded && widget.selected != null) {
-                    controller.selectLine(widget.selected!);
-                  }
-                  setState(() => expanded = !expanded);
-                },
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 30),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  child: Row(
-                    spacing: 6,
-                    children: [
-                      Icon(Icons.receipt_long_outlined, color: ink, size: 15),
-                      Expanded(
-                        child: Text(
-                          label,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: ink,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      Icon(
-                        expanded ? Icons.expand_less : Icons.expand_more,
+    final header = Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Semantics(
+        button: true,
+        expanded: expanded,
+        child: Material(
+          color: theme.colorScheme.inverseSurface,
+          borderRadius: BorderRadius.circular(8),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () {
+              if (expanded && widget.selected != null) {
+                controller.selectLine(widget.selected!);
+              }
+              setState(() => expanded = !expanded);
+            },
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 30),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              child: Row(
+                spacing: 6,
+                children: [
+                  Icon(Icons.receipt_long_outlined, color: ink, size: 15),
+                  Expanded(
+                    child: Text(
+                      label,
+                      style: theme.textTheme.labelMedium?.copyWith(
                         color: ink,
-                        size: 18,
+                        fontWeight: FontWeight.w600,
                       ),
-                    ],
+                    ),
                   ),
-                ),
+                  Icon(
+                    expanded ? Icons.expand_less : Icons.expand_more,
+                    color: ink,
+                    size: 18,
+                  ),
+                ],
               ),
             ),
           ),
         ),
+      ),
+    );
+    if (widget.asSliver) {
+      return SliverMainAxisGroup(
+        slivers: [
+          SliverToBoxAdapter(child: header),
+          if (expanded)
+            SliverList.builder(
+              itemCount: widget.lines.length,
+              itemBuilder: (_, index) {
+                final line = widget.lines[index];
+                return Obx(() => _item(controller, line, editable));
+              },
+            ),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        header,
         if (expanded)
           for (final line in widget.lines) _item(controller, line, editable),
       ],
@@ -290,6 +378,9 @@ class _RevealSelectedRowState extends State<_RevealSelectedRow> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      if (ModalRoute.of(context)?.animation?.status == AnimationStatus.forward) {
+        return;
+      }
       final target = context.findRenderObject()!;
       final position = Scrollable.of(context).position;
       final top = RenderAbstractViewport.of(target)

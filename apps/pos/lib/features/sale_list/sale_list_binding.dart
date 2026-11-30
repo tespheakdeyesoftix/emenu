@@ -11,7 +11,9 @@ class SaleListBinding extends Bindings {
   @override
   void dependencies() {
     if (!Get.isRegistered<SaleListService>()) {
-      Get.lazyPut<SaleListService>(() => SaleListService(register.sales));
+      Get.lazyPut<SaleListService>(
+        () => SaleListService(register.sales, paged: true),
+      );
     }
     if (!Get.isRegistered<SaleListController>()) {
       Get.lazyPut<SaleListController>(

@@ -8,6 +8,7 @@ import 'package:crypto/crypto.dart';
 
 import 'api_endpoint.dart';
 import 'pos_api.dart';
+import 'register_history_scope.dart';
 import 'register_authority.dart';
 
 String storeSecret() {
@@ -203,10 +204,19 @@ class StoreClient {
     String staffCredential, {
     int? serverPage,
     String? saleId,
+    List<String>? heldIds,
+    HistorySelection? selection,
+    List<String>? historyIds,
   }) => _request(
     StoreApiEndpoint.salesHistory,
     credential: staffCredential,
-    body: {'server_page': ?serverPage, 'sale_id': ?saleId},
+    body: {
+      'server_page': ?serverPage,
+      'sale_id': ?saleId,
+      'held_ids': ?heldIds,
+      'history_ids': ?historyIds,
+      ...historyParameters(selection),
+    },
   );
 
   Future<Json> command({

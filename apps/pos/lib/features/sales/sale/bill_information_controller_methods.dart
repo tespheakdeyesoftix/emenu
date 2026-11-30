@@ -6,16 +6,20 @@ extension BillInformationMethods on SaleController {
     final generation = service.billGeneration;
     final code = await showDialog<String>(
       context: context,
-      builder: (_) => ChangeSaleTypeDialogWidget(
-        types: service.saleTypes.types,
-        selected: service.saleType,
+      builder: (_) => Obx(
+        () => ChangeSaleTypeDialogWidget(
+          types: service.saleTypes.types,
+          selected: service.saleType,
+        ),
       ),
     );
     if (!context.mounted ||
         isClosed ||
         generation != service.billGeneration ||
-        code == null)
+        code == null ||
+        !service.saleTypes.allows(code)) {
       return;
+    }
     if (code == 'delivery') {
       await _chooseDeliveryCompany(context);
     } else {
@@ -26,7 +30,10 @@ extension BillInformationMethods on SaleController {
           builder: (_) => const SelectTableNumberWidget(selectDestination: true),
         );
         if (target == null || !context.mounted || isClosed ||
-            generation != service.billGeneration || !service.cartEditable) return;
+            generation != service.billGeneration || !service.cartEditable ||
+            !service.saleTypes.allows(code)) {
+          return;
+        }
         final id = target['id'] as String;
         if (!service.canAssignTable(id)) {
           service.message.value = 'TABLE_OCCUPIED';

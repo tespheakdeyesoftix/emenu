@@ -10,7 +10,25 @@ import '../sales/sale/sale_history_entry.dart';
 import '../sales/sale/sale_service.dart';
 
 class SaleListService extends GetxService {
-  SaleListService(this.sales);
+  SaleListService(this.sales, {this.paged = false});
+  final bool paged;
+  // Index rows have the fields needed to filter, total and sort; a visible
+  // batch is hydrated with quantities and financial columns in one request.
+  final _overview = <String, Json>{};
+  bool get readingPages => _readingServer && paged;
+
+  void loadVisible(Iterable<SaleHistoryEntry> entries) {
+    if (_readingServer || _serverUnavailable || _overview.isEmpty || !_active) {
+      return;
+    }
+    final ids = entries
+        .where((e) => e.serverOnly && _overview.containsKey(e.id))
+        .map((e) => e.id)
+        .take(20)
+        .toList();
+    if (ids.isNotEmpty) unawaited(_loadServer(ids: ids));
+  }
+
   final SaleService sales;
   final revision = 0.obs;
   final scopeVersion = 0.obs;
@@ -43,13 +61,22 @@ class SaleListService extends GetxService {
       _updateScope();
       if (register.paired.value) unawaited(_loadPaired());
       final last = _lastServerRead;
-      if (last == null || DateTime.now().difference(last).inSeconds >= 30) {
+      if (last == null ||
+          (historySelection == null &&
+              DateTime.now().difference(last).inSeconds >= 30)) {
         unawaited(_loadServer());
       }
     });
   }
 
-  void _updateScope() {
+  HistorySelection? historySelection;
+  void selectPeriod(HistorySelection? next) {
+    if (historySelection == next) return;
+    historySelection = next;
+    _updateScope(force: true);
+  }
+
+  void _updateScope({bool force = false}) {
     if (!_active) return;
     final actor = register.operator.value?.id;
     final paired = register.paired.value;
@@ -60,16 +87,18 @@ class SaleListService extends GetxService {
             register.operatingContext,
           );
     final selection = (actor, scope?.key, paired);
-    if (_selection == selection) return;
+    if (!force && _selection == selection) return;
+    if (_selection != selection) historySelection = null;
     unawaited(_watch?.cancel());
     _watch = null;
     _change(() {
       _selection = selection;
       _scope = scope;
       _generation = Object();
-      scopeVersion.value++;
+      if (!force) scopeVersion.value++;
       _local = null;
       _server = const [];
+      _overview.clear();
       _localUnavailable = _serverUnavailable = false;
       _readingLocal = _readingServer = false;
       _lastServerRead = null;
@@ -80,7 +109,7 @@ class SaleListService extends GetxService {
       unawaited(_loadPaired());
     } else {
       _watch = register.database
-          .watchSalesHistory(scope)
+          .watchSalesHistory(scope, selection: historySelection)
           .listen(
             (data) {
               if (_current(generation)) {
@@ -110,9 +139,15 @@ class SaleListService extends GetxService {
     final generation = _generation;
     _readingLocal = true;
     try {
-      final data = await register.readSalesHistory(actor);
+      final range = historySelection;
+      final data = range == null
+          ? await register.readSalesHistory(actor)
+          : await register.readFilteredSalesHistory(actor, range);
       if (!_current(generation)) return;
-      if (!scope.matches(data['history_scope'])) {
+      if (!scope.matches(data['history_scope']) ||
+          (range != null &&
+              historySelectionFrom(historyObject(data['history_filters'])) !=
+                  range)) {
         _change(() {
           _local = null;
           _localUnavailable = true;
@@ -165,30 +200,88 @@ class SaleListService extends GetxService {
         decodeHistoryObject(sale.settlement)[field];
   }
 
-  Future<void> _loadServer() async {
+  Future<void> _loadServer({List<String>? ids}) async {
     final scope = _scope;
     final actor = _selection?.$1;
     if (scope == null || actor == null || _readingServer) return;
     final generation = _generation;
     _readingServer = true;
-    _lastServerRead = DateTime.now();
+    if (ids != null) revision.value++;
+    if (ids == null) _lastServerRead = DateTime.now();
     try {
       final rows = <Json>[];
+      final overview = <String, Json>{};
       for (var page = 1; ; page++) {
-        final reply = await register.readSalesHistory(actor, serverPage: page);
+        final range = historySelection;
+        final reply = range == null && ids == null
+            ? await register.readSalesHistory(actor, serverPage: page)
+            : await register.readFilteredSalesHistory(
+                actor,
+                range,
+                serverPage: page,
+                ids: ids,
+              );
         if (!_current(generation)) return;
         if (!scope.matches(reply['history_scope'])) {
           _change(() {
             _server = const [];
+            _overview.clear();
             _serverUnavailable = true;
           });
           return;
         }
+        if (range != null &&
+            historySelectionFrom(historyObject(reply['history_filters'])) !=
+                range) {
+          throw const FormatException(
+            'Store does not support historical filters',
+          );
+        }
+        if (ids != null &&
+            (reply['history_ids'] is! List ||
+                (reply['history_ids'] as List).join(',') != ids.join(','))) {
+          throw const FormatException('Store does not support history batches');
+        }
         rows.addAll(jsonRows(reply['sales']));
+        if (ids != null) break;
+        if (paged && page == 1 && reply['history_overview'] is List) {
+          for (final row in jsonRows(reply['history_overview'])) {
+            overview[row['id'] as String] = {...row, 'history_summary': true};
+          }
+          break;
+        }
         if (reply['has_more'] != true) break;
       }
       _change(() {
-        _server = rows;
+        if (ids == null) {
+          final downloaded = {for (final row in rows) row['id']};
+          for (final cached in _server) {
+            final fresh = overview[cached['id']];
+            if (fresh != null &&
+                fresh['revision'] != null &&
+                fresh['revision'] == cached['revision'] &&
+                fresh['updated_at'] == cached['updated_at'] &&
+                !downloaded.contains(cached['id'])) {
+              rows.add({...cached, ...fresh}..remove('history_summary'));
+            }
+          }
+          _server = rows;
+          _overview
+            ..clear()
+            ..addAll(overview);
+        } else {
+          final wanted = ids.toSet();
+          _server = [
+            ..._server.where((row) => !wanted.contains(row['id'])),
+            ...rows.where((row) => wanted.contains(row['id'])),
+          ];
+          for (final id in ids) {
+            _overview.remove(id);
+          }
+        }
+        for (final row in rows) {
+          _overview.remove(row['id']);
+        }
         _serverUnavailable = false;
       });
     } catch (error) {
@@ -198,10 +291,14 @@ class SaleListService extends GetxService {
         if (error is PosApiError &&
             (error.status == 401 || error.status == 403)) {
           _server = const [];
+          _overview.clear();
         }
       });
     } finally {
-      if (_current(generation)) _readingServer = false;
+      if (_current(generation)) {
+        _readingServer = false;
+        revision.value++;
+      }
     }
   }
 
@@ -216,13 +313,15 @@ class SaleListService extends GetxService {
   Object get generation => _generation;
   bool isCurrent(Object generation) => _current(generation);
   bool get partial => _localUnavailable || _serverUnavailable;
-  bool get loading => _local == null && !_localUnavailable && rows.isEmpty;
+  bool get loading =>
+      rows.isEmpty && ((_local == null && !_localUnavailable) || loadingServer);
   bool get loadingServer => _readingServer && _server.isEmpty && !partial;
-  List<SaleHistoryEntry> get rows => _scope == null
+  List<SaleHistoryEntry>? _cachedRows;
+  List<SaleHistoryEntry> get rows => _cachedRows ??= _scope == null
       ? []
       : buildSalesHistory(
           _local ?? const RegisterHistory(),
-          _server,
+          [..._overview.values, ..._server],
           _scope!,
           storeOperations: register.storeOperations,
           businessDate: (time) => registerLocalDate(register.context, time),
@@ -239,6 +338,7 @@ class SaleListService extends GetxService {
 
   void _change(void Function() action) {
     action();
+    _cachedRows = null;
     revision.value++;
   }
 

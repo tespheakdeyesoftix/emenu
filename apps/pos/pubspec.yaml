@@ -1,5 +1,5 @@
 name: emenu_pos
-description: "Desktop register for eMenu."
+description: "ePOS register for Windows and Android."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -44,6 +44,7 @@ dependencies:
   cryptography: ^2.9.0
   flutter_secure_storage: ^11.2.0
   path_provider: ^2.1.6
+  path_provider_windows: ^2.3.0
   uuid: ^4.6.0
   timezone: ^0.11.2
   basic_utils: 5.8.2
@@ -83,6 +84,7 @@ flutter:
   # the material Icons class.
   uses-material-design: true
   assets:
+    - assets/branding/pos_logo.png
     - assets/fonts/Arimo.ttf
     - assets/fonts/Arimo-OFL.txt
     - assets/fonts/NotoSansSymbols2-Regular.ttf

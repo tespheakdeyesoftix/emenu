@@ -8,7 +8,6 @@ import 'order_desk_history.dart';
 import 'order_filters.dart';
 import 'pending_bill_row.dart';
 import '../sale_controller.dart';
-import '../sale/sale_service.dart';
 import 'widgets/table_status_label.dart';
 
 class PendingOrderInbox extends StatefulWidget {
@@ -17,12 +16,14 @@ class PendingOrderInbox extends StatefulWidget {
     required this.controller,
     required this.deliveryOnly,
     required this.bottomInset,
-    required this.newDelivery,
+    this.newDelivery,
+    this.onPick,
   });
   final SaleController controller;
   final bool deliveryOnly;
   final double bottomInset;
-  final ValueChanged<String?> newDelivery;
+  final ValueChanged<String?>? newDelivery;
+  final void Function(SaleHistoryEntry, tz.Location)? onPick;
 
   @override
   State<PendingOrderInbox> createState() => _PendingOrderInboxState();
@@ -31,21 +32,6 @@ class PendingOrderInbox extends StatefulWidget {
 class _PendingOrderInboxState extends State<PendingOrderInbox> {
   SaleHistoryStatus? status;
   String? type;
-
-  Future<void> open(SaleHistoryEntry row, tz.Location zone) async {
-    final controller = widget.controller;
-    if (controller.openingTable.value || controller.service.busy.value) return;
-    controller.openingTable.value = true;
-    try {
-      if (row.serverOnly) {
-        await OrderDeskData.of(context).history.open(context, row, zone, fromDesk: true);
-      } else {
-        await controller.service.openPendingOrder(row.id);
-      }
-    } finally {
-      controller.openingTable.value = false;
-    }
-  }
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -65,25 +51,23 @@ class _PendingOrderInboxState extends State<PendingOrderInbox> {
     final rows = data.bills;
     final zoneName = sales.business['timezone'] as String?;
     final zone = zoneName == null ? tz.local : tz.getLocation(zoneName);
-    final enabled = !widget.controller.openingTable.value && sales.canOpenTable;
+    final enabled =
+        !widget.controller.openingTable.value &&
+        !sales.busy.value &&
+        !sales.commandPending.value;
     final theme = Theme.of(context);
-    final typeNames =
-        <String, String>{
-          for (final t in types.types) t['code']: t['name'],
-          for (final row in rows)
-            (row.data['sale_type'] as String? ?? ''):
-                row.data['sale_type_name'] as String? ??
-                (row.data['sale_type'] == null
-                    ? 'order_unspecified_type'.tr
-                    : types.typeName(row.data['sale_type'])),
-        }.map((code, name) {
-          final label = switch (name) {
-            'Dine In' || 'Take Away' || 'Pickup' => name.tr,
-            'Delivery' => 'order_delivery'.tr,
-            _ => name,
-          };
-          return MapEntry(code, label);
-        });
+    String localizedType(String name) => switch (name) {
+      'Dine In' || 'Take Away' || 'Pickup' => name.tr,
+      'Delivery' => 'order_delivery'.tr,
+      _ => name,
+    };
+    final typeNames = <String, String>{
+      for (final choice in types.types)
+        choice['code']: localizedType(choice['name']),
+      if (rows.any((row) => row.data['sale_type'] == null))
+        '': 'order_unspecified_type'.tr,
+    };
+    final selectedType = typeNames.containsKey(type) ? type : null;
 
     final configuredColors = historyObject(sales.config['table_status_colors']);
     final productLanguage = tableView
@@ -97,7 +81,11 @@ class _PendingOrderInboxState extends State<PendingOrderInbox> {
       return PendingBillRow(
         key: ValueKey(row.id),
         row: row,
-        typeName: typeNames[code ?? ''] ?? 'order_unspecified_type'.tr,
+        typeName: code == null
+            ? 'order_unspecified_type'.tr
+            : localizedType(
+                row.data['sale_type_name'] as String? ?? types.typeName(code),
+              ),
         deliveryQueue: widget.deliveryOnly,
         company:
             deliveryCompany ??
@@ -112,7 +100,16 @@ class _PendingOrderInboxState extends State<PendingOrderInbox> {
         ),
         wide: tableView,
         productLanguage: productLanguage,
-        onTap: enabled ? () => open(row, zone) : null,
+        onTap: !enabled
+            ? null
+            : () {
+                final pick = widget.onPick;
+                if (pick != null) {
+                  pick(row, zone);
+                } else {
+                  data.openBill(context, widget.controller, row, zone);
+                }
+              },
       );
     }
 
@@ -134,7 +131,8 @@ class _PendingOrderInboxState extends State<PendingOrderInbox> {
         .where(
           (r) =>
               (status == null || status == r.status) &&
-              (type == null || type == (r.data['sale_type'] ?? '')),
+              (selectedType == null ||
+                  selectedType == (r.data['sale_type'] ?? '')),
         )
         .toList();
     final children = <Widget>[];
@@ -149,7 +147,7 @@ class _PendingOrderInboxState extends State<PendingOrderInbox> {
         rows: rows,
         typeNames: typeNames,
         status: status,
-        type: type,
+        type: selectedType,
         statusColors: configuredColors,
         onStatus: (value) => setState(() => status = value),
         onType: (value) => setState(() => type = value),

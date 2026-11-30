@@ -1190,11 +1190,11 @@ var index_default = {
         message: message2
       });
       const accessFailure = message2.includes("JWT") || message2.includes("signature") || message2.includes("claim");
-      const controlUnavailable = /Worker "angkor-emenu-api" not found|service binding.*(?:unavailable|not connected)/i.test(message2);
+      const controlUnavailable = /Worker "angkor-emenu-api" not found|service binding.*(?:unavailable|not connected)|Network connection lost/i.test(message2);
       if (controlUnavailable) {
         const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
         return responseJson({
-          error: local ? "Control API is unavailable. Start npm run dev:api and npm run dev:super-worker, then try again." : "Business management is temporarily unavailable. Please try again.",
+          error: local ? "Control API is unavailable. Start npm run dev:super, then try again." : "Business management is temporarily unavailable. Please try again.",
           code: "CONTROL_API_UNAVAILABLE",
           requestId
         }, 503);

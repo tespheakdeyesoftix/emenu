@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../ui/store_view.dart';
 import '../sales/sale_controller.dart';
 import 'operator_admin_screen.dart';
 import 'setting_controller.dart';
@@ -45,6 +46,13 @@ class SettingScreen extends GetView<SettingController> {
                     'sell_screen_settings_hint',
                     () => Get.find<SaleController>().openScreenSettings(),
                   ),
+                  if (controller.service.register.operator.value?.role == 'owner')
+                    (
+                      Icons.lan_outlined,
+                      'store_devices',
+                      'store_devices_hint',
+                      () => openDialog(StoreView(controller.service.register)),
+                    ),
                   (
                     Icons.print_outlined,
                     'printer_settings',

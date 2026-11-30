@@ -35,15 +35,15 @@ then deploys super-control and the three public frontends.
 
 ## Local development
 
-Apply the local migration and run both Workers using Wrangler's multi-config
-mode, or run the existing API Worker and super-control Worker in separate
-terminals. The `[access.dev]` identity in super-control's Wrangler file
-simulates `pheakdey.micronet@gmail.com`; it is used only by local Wrangler.
+Apply the local migrations, then run `npm run dev:super` from the repository root.
+Open `http://localhost:5176`. The frontend starts and supervises its API on port
+8788 automatically. The API includes its service-bound Control Worker in the
+same runtime and preserves the existing Control D1 state directory.
 
-For frontend development, run `npm run dev:api`, `npm run dev:super-worker`,
-and `npm run dev:super` in separate terminals from the repository root. Open
-`http://localhost:5176`. Vite forwards API requests to the super-control Worker
-on port 8788. Its service binding connects to the Control Worker on port 8787.
+The `[access.dev]` identity in Super Control's Wrangler file is used only locally.
+Run `npm run dev:api` separately for Control, eMenu, or POS on port 8787. The
+standalone `npm run dev:super-worker` command is optional; an already-running
+healthy Super Control API is reused rather than duplicated.
 
 # Branch webhooks
 

@@ -515,6 +515,17 @@ function saleNumberTiming(active: ProfileConfig, pending: ProfileConfig | null) 
   return pending?.sale_document_number_on ?? active.sale_document_number_on ?? "print_bill";
 }
 
+// Sale choices take effect on reload even while an open shift defers other settings.
+// A saved null allowlist explicitly follows all enabled business sale types.
+function registerSaleTypeSettings(active: ProfileConfig, pending: ProfileConfig | null) {
+  const saved = pending ?? active;
+  return {
+    allowed_sale_types: saved.allowed_sale_types ?? null,
+    default_sale_type: saved.default_sale_type ?? "dine_in",
+    default_delivery_company: saved.default_delivery_company ?? null,
+  };
+}
+
 function posProfileView(profile: PosProfile, origin: string) {
   const settings = profileView(profile);
   if(settings.config.pos_receipt)settings.config.pos_receipt=receiptImageUrls(settings.config.pos_receipt,origin);
@@ -527,6 +538,7 @@ function posProfileView(profile: PosProfile, origin: string) {
     ...settings,
     config: {
       ...config,
+      ...registerSaleTypeSettings(settings.config, pending),
       sale_document_number_on: saleNumberTiming(settings.config, pending),
       prompt_guest_cover: pending?.prompt_guest_cover ?? config.prompt_guest_cover,
       ...taxSettings,
@@ -543,6 +555,7 @@ function registerConfig(profile: PosProfile): ProfileConfig {
   const active: ProfileConfig = JSON.parse(profile.config_json);
   if (!profile.pending_config_json) return active;
   const pending: ProfileConfig = JSON.parse(profile.pending_config_json);
+  Object.assign(active, registerSaleTypeSettings(active, pending));
   active.sale_document_number_on = saleNumberTiming(active, pending);
   active.prompt_guest_cover = pending.prompt_guest_cover ?? active.prompt_guest_cover;
   if (active.catalog_mode !== "menu" || pending.catalog_mode !== "menu") return active;
@@ -830,6 +843,7 @@ export async function handlePosApi(
           store_operations: true,
           store_recovery: true,
           reversal_context_guard: true,
+          reopen_paid_sale: true,
           staff_usernames: true,
           cart_line_edits: true,
           open_products: true,
@@ -887,7 +901,7 @@ export async function handlePosApi(
     if (!match) missing("Endpoint");
     const [, resource, id, action] = match;
     if (resource === "sales") {
-      if (action && !["checkout", "cancel", "reverse", "submit", "append-items", "edit-items", "request-bill", "cancel-print-bill", "split"].includes(action))
+      if (action && !["checkout", "cancel", "reverse", "reopen", "submit", "append-items", "edit-items", "request-bill", "cancel-print-bill", "split"].includes(action))
         missing("Endpoint");
       if (request.method === "GET" && !action) {
         if (!id && url.searchParams.get("history") === "active" &&

@@ -154,7 +154,7 @@ const permissionGroups: { id: string; icon: string; keys: UserPermission[] }[] =
   { id: "payments", icon: "lucide-receipt", keys: [
     "allow_discount_on_bill", "allow_process_payment", "allow_accept_payment", "allow_cancel_print_bill",
   ] },
-  { id: "corrections", icon: "lucide-file-pen-line", keys: ["allow_void_bill", "allow_edit_closed_bill"] },
+  { id: "corrections", icon: "lucide-file-pen-line", keys: ["allow_void_bill", "allow_void_closed_bill", "allow_edit_closed_bill"] },
 ];
 const columns = computed(() => [
   { key: "name", label: t("staff.name"), width: "minmax(240px,2fr)" },

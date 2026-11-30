@@ -51,6 +51,52 @@ Json? defaultTaxRule(Json config) {
       .firstOrNull;
 }
 
+List<Json> saleTaxLines(
+  Json snapshot, {
+  required String taxLabel,
+  required String unitemizedLabel,
+  required String Function(String label, String percent) labelWithRate,
+}) {
+  final rule = snapshot['tax_rule'] as Map?;
+  final legacyRate = (snapshot['tax_rate_bps'] as num? ?? 0) / 100;
+  final total = snapshot['tax_minor'] as int?;
+  final mode = rule?['tax_mode'] ?? snapshot['tax_mode'];
+  final rows = <Json>[];
+  for (var i = 1; i <= 3; i++) {
+    final rate =
+        rule?['tax_${i}_rate'] as num? ??
+        (rule == null && i == 1 ? legacyRate : 0);
+    final amount = snapshot['tax_${i}_amount'] as int? ?? 0;
+    if (amount == 0 && (mode == 'disabled' || rate <= 0)) continue;
+    final name = (rule?['tax_${i}_name'] as String?)?.trim();
+    final label = name != null && name.isNotEmpty
+        ? name
+        : rule == null
+        ? taxLabel
+        : '$taxLabel $i';
+    final percent = rate == rate.truncate()
+        ? rate.truncate().toString()
+        : rate.toString();
+    rows.add({
+      'label': rate > 0 ? labelWithRate(label, percent) : label,
+      'amount_minor': amount,
+    });
+  }
+  // Older snapshots may have only the charged tax, without component amounts.
+  if (total != null &&
+      rows.fold<int>(0, (sum, row) => sum + (row['amount_minor'] as int)) !=
+          total) {
+    if (total == 0) return [];
+    return [
+      {
+        'label': rows.length == 1 ? rows.single['label'] : unitemizedLabel,
+        'amount_minor': total,
+      },
+    ];
+  }
+  return rows;
+}
+
 class BillTotals {
   const BillTotals({
     required this.gross,

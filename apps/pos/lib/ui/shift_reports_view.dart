@@ -1427,7 +1427,7 @@ List<TicketLine> _ticketLines(
           .toString();
 
   final lines = [
-    TicketLine.title((business['name'] ?? 'eMenu POS').toString()),
+    TicketLine.title((business['name'] ?? 'ePOS').toString()),
     TicketLine.title((day ? 'report_day_end' : 'shift_report').tr),
     TicketLine.title(type.label.tr),
     TicketLine('shift_business_date'.tr, shiftBusinessDate(context, date)),

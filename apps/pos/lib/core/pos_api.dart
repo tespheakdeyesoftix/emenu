@@ -167,10 +167,20 @@ class PosApi {
     }
   }
 
-  Future<Json> activeSalesPage(String token, int page) => request(
+  Future<Json> activeSalesPage(
+    String token,
+    int page, {
+    Map<String, String> filters = const {},
+  }) => request(
     ApiEndpoint.sales,
     token: token,
-    query: {'history': 'active', 'page': '$page', 'page_size': '100'},
+    query: {
+      'history': 'active',
+      'page': '$page',
+      'page_size': '20',
+      if (page == 1) 'overview': '1',
+      ...filters,
+    },
   );
 
   Future<Json> request(

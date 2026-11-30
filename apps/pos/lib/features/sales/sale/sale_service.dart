@@ -1,4 +1,5 @@
 import '../../../core/user_permissions.dart';
+import '../../../helpers/helper.dart' show confirmDiscard;
 import 'dart:convert';
 
 import 'package:get/get.dart';
@@ -7,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import '../../../core/api_endpoint.dart';
 import '../../../core/bill_information.dart';
 import '../../../core/catalog_prices.dart';
+import '../../../core/closed_bill_correction.dart';
 import '../../../core/register_operating.dart' show registerLocalDate;
 import '../../../core/pos_api.dart';
 import '../../../core/pricing.dart';
@@ -16,13 +18,13 @@ import '../../../core/register_database.dart';
 import '../sales_register.dart';
 import 'cart_action.dart';
 import 'cart_line.dart';
+import 'editable_bill_snapshot.dart';
 import 'catalog_navigation.dart';
 import 'customer/customer_directory.dart';
 import '../../printing/printer_mapping_store.dart';
 import 'sale_screen_settings.dart';
 import '../../printing/receipt_data.dart';
 import '../../printing/receipt_printing.dart';
-import '../../printing/kitchen_order_store.dart';
 import '../../printing/receipt_template.dart';
 import '../../printing/receipt_template_picker.dart';
 import '../../printing/templates/pos_receipt.dart';
@@ -124,6 +126,8 @@ class SaleService extends GetxService {
 
   final SalesRegister register;
   final cart = <CartLine>[].obs;
+  final _lastAdded = Rxn<CartLine>();
+  CartLine? get lastAddedLine => _lastAdded.value;
   final voidedLines = <CartLine>[].obs;
   final screenSettings = const SaleScreenSettings().obs;
   final tableId = RxnString();
@@ -139,8 +143,10 @@ class SaleService extends GetxService {
 
   Future<bool> startCounterOrder(String code, {String? company}) async {
     if (operator.value == null || busy.value || commandPending.value ||
-        !allowsTablelessSale(code) || !saleTypes.types.any((r) => r['code'] == code) ||
-        (code == 'delivery' && !saleTypes.companies.any((r) => r['id'] == company))) return false;
+        !allowsTablelessSale(code) || !saleTypes.allows(code) ||
+        (code == 'delivery' && !saleTypes.companies.any((r) => r['id'] == company))) {
+      return false;
+    }
     final actor = operator.value;
     final profile = installation.value?.profileId;
     if (activeBillId != null && !hasUnsavedBillChanges) {
@@ -172,7 +178,7 @@ class SaleService extends GetxService {
   }
   bool setSaleType(String code, String? company) {
     if (!cartEditable) return false;
-    if (!saleTypes.types.any((r) => r['code'] == code) && code != _saleType.value) return false;
+    if (!saleTypes.allows(code)) return false;
     if (code == 'delivery' && !saleTypes.companies.any((r) => r['id'] == company)) return false;
     _saleType.value = code;
     _deliveryCompany.value = code == 'delivery' ? company : null;
@@ -264,21 +270,24 @@ class SaleService extends GetxService {
   int get cartTotal =>
       CartLine.billTotals(cart, quoteConfig, billDiscount).totals.total;
 
-  BillTotals previewTotalOf(CartLine line) {
+  BillTotals previewTotalOf(CartLine line) => _previewWithConfig(line, quoteConfig);
+
+  BillTotals _previewWithConfig(CartLine line, Json config) {
     try {
-      return totalOf(line);
+      return line.totals(config);
     } on DiscountExceedsSubtotal {
-      final subtotal = totalOf(line.withQuantity(line.quantity, discount: 0)).subtotal;
-      return totalOf(line.withQuantity(line.quantity, discount: subtotal));
+      final subtotal = line.withQuantity(line.quantity, discount: 0).totals(config).subtotal;
+      return line.withQuantity(line.quantity, discount: subtotal).totals(config);
     }
   }
 
-  ({BillTotals totals, int billDiscount}) get cartPreview => CartLine.billTotals(
-    cart,
-    quoteConfig,
-    billDiscount,
-    previews: cart.map(previewTotalOf).toList(),
-  );
+  ({BillTotals totals, int billDiscount}) get cartPreview {
+    final config = quoteConfig;
+    return CartLine.billTotals(
+      cart, config, billDiscount,
+      previews: [for (final line in cart) _previewWithConfig(line, config)],
+    );
+  }
   int get cartPreviewTotal => cartPreview.totals.total;
   bool get needsDiscountReview =>
       cart.any((line) => line.discount > 0 && previewTotalOf(line).discount != line.discount);
@@ -476,6 +485,7 @@ class SaleService extends GetxService {
     required String term,
     String? section,
     bool favoritesOnly = false,
+    bool openProductsOnly = false,
   }) {
     final navigation = catalogNavigation;
     final sectionIds = !favoritesOnly && term.isEmpty && section != null
@@ -490,6 +500,7 @@ class SaleService extends GetxService {
         : source;
     final seen = <String>{};
     return _pricedProducts(candidates.where((product) {
+      if (openProductsOnly && product['is_open_product'] != true) return false;
       final matches = term.isEmpty
           ? sectionIds == null ||
                 navigation.assignments(product).any(sectionIds.contains)
@@ -605,6 +616,7 @@ class SaleService extends GetxService {
   void clearCart({bool keepTable = false}) {
     _saleType.value = null;
     _deliveryCompany.value = null;
+    _lastAdded.value = null;
     cart.clear();
     voidedLines.clear();
     if (!keepTable) tableId.value = null;
@@ -786,12 +798,14 @@ class SaleService extends GetxService {
         );
         totalOf(updated);
         cart[index] = updated;
+        _lastAdded.value = updated;
         _saveCart();
         return updated;
       }
       if (cart.length >= 60) throw const FormatException('CART_LIMIT');
       final added = _newOrderLine(line);
       cart.add(added);
+      _lastAdded.value = added;
       _saveCart();
       return added;
     } catch (error) {
@@ -903,6 +917,7 @@ class SaleService extends GetxService {
         await writeDraft();
       });
       cart.assignAll(items);
+      if (identical(_lastAdded.value, line)) _lastAdded.value = remaining ?? free;
       voidedLines.assignAll(voids);
       _cartSaveFailed = false;
       result = free;
@@ -959,6 +974,7 @@ class SaleService extends GetxService {
         await writeDraft();
       });
       cart.assignAll(nextCart);
+      if (identical(_lastAdded.value, line)) _lastAdded.value = kept;
       voidedLines.assignAll(nextVoids);
       if (cart.isEmpty && _activeBill.value == null) {
         _quoteContext.value = null;
@@ -974,6 +990,7 @@ class SaleService extends GetxService {
     if (!cartEditable || index < 0 || index >= cart.length) return;
     if (amount <= 0) {
       final removed = cart.removeAt(index);
+      if (identical(_lastAdded.value, removed)) _lastAdded.value = null;
       if (cart.isEmpty && _activeBill.value == null) _billDiscount.value = null;
       if (removed.submitted) {
         voidedLines.add(
@@ -1002,6 +1019,7 @@ class SaleService extends GetxService {
       }
       totalOf(replacement);
       cart[index] = replacement;
+      if (identical(_lastAdded.value, original)) _lastAdded.value = replacement;
       _saveCart();
       return replacement;
     } catch (error) {
@@ -1015,7 +1033,9 @@ class SaleService extends GetxService {
     if (line.canEditQuantity) {
       final quantity = normalizedQuantity(line.quantity + 1);
       if (!validSaleQuantity(quantity)) return null;
-      return replaceCartLine(line, line.withQuantity(quantity));
+      final added = replaceCartLine(line, line.withQuantity(quantity));
+      if (added != null) _lastAdded.value = added;
+      return added;
     }
     try {
       final product = cartCatalogProduct(line);

@@ -14,7 +14,12 @@ import '../../../../ui/shared_widgets.dart';
 import '../../../printing/templates/pos_receipt.dart';
 import '../../../printing/receipt_template_picker.dart';
 
-typedef PaymentSelection = ({List<Json> entries, int tip, bool printReceipt, Json? receiptTemplate});
+typedef PaymentSelection = ({
+  List<Json> entries,
+  int tip,
+  bool printReceipt,
+  Json? receiptTemplate,
+});
 typedef _PaymentMethod = ({Json type, String currency});
 
 enum _AmountSource { balance, typed }
@@ -27,6 +32,7 @@ class PaymentDialog extends StatefulWidget {
     required this.rate,
     required this.types,
     required this.defaultType,
+    this.fullScreen = false,
     this.tipsEnabled = false,
     this.receiptTemplates = const [],
     this.requestedTemplateName,
@@ -38,6 +44,7 @@ class PaymentDialog extends StatefulWidget {
   final String rate;
   final List<Json> types;
   final String? defaultType;
+  final bool fullScreen;
   final bool tipsEnabled;
   final List<PosReceiptSettings> receiptTemplates;
   final String? requestedTemplateName;
@@ -315,9 +322,16 @@ class _PaymentDialogState extends State<PaymentDialog> {
       PosReceiptSettings? selected;
       final chooseTemplate = printReceipt && widget.receiptTemplates.length > 1;
       if (chooseTemplate) {
-        selected = await chooseReceiptTemplate(context, widget.receiptTemplates, confirmation: confirmation, preferredName: widget.requestedTemplateName);
+        selected = await chooseReceiptTemplate(
+          context,
+          widget.receiptTemplates,
+          confirmation: confirmation,
+          preferredName: widget.requestedTemplateName,
+        );
       }
-      final confirmed = chooseTemplate ? selected != null : await app.onConfirm(confirmation);
+      final confirmed = chooseTemplate
+          ? selected != null
+          : await app.onConfirm(confirmation);
       if (!confirmed || !mounted || ModalRoute.of(context)?.isCurrent != true) {
         return;
       }
@@ -332,7 +346,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
     }
   }
 
-  Widget _keypad(BuildContext context) {
+  Widget _amountEntry(BuildContext context) {
     final enabled = _canEnter;
     final hasInput = _amount.text.isNotEmpty;
     final paid = _netPayment(_entries);
@@ -350,7 +364,10 @@ class _PaymentDialogState extends State<PaymentDialog> {
         AppTextField(
           controller: _amount,
           enabled: enabled,
-          autofocus: enabled && MediaQuery.sizeOf(context).width >= 720,
+          autofocus:
+              !widget.fullScreen &&
+              enabled &&
+              MediaQuery.sizeOf(context).width >= 720,
           autocorrect: false,
           enableSuggestions: false,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -367,27 +384,29 @@ class _PaymentDialogState extends State<PaymentDialog> {
           ),
           onChanged: (_) => setState(_markTyped),
         ),
-        NumberPad(
-          enterDigit: enabled ? _editAmount : null,
-          clear: enabled && hasInput
-              ? () => setState(() {
-                  _amount.clear();
-                  _markTyped();
-                })
-              : null,
-          backspace: enabled && hasInput ? _editAmount : null,
-          clearLabel: 'payment_clear_amount',
-          backspaceLabel: 'delete_digit',
-        ),
+        if (!widget.fullScreen)
+          NumberPad(
+            enterDigit: enabled ? _editAmount : null,
+            clear: enabled && hasInput
+                ? () => setState(() {
+                    _amount.clear();
+                    _markTyped();
+                  })
+                : null,
+            backspace: enabled && hasInput ? _editAmount : null,
+            clearLabel: 'payment_clear_amount',
+            backspaceLabel: 'delete_digit',
+          ),
         Row(
           spacing: 8,
           children: [
-            Expanded(
-              child: OutlinedButton(
-                onPressed: enabled ? () => _editAmount('.') : null,
-                child: const Text('.'),
+            if (!widget.fullScreen)
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: enabled ? () => _editAmount('.') : null,
+                  child: const Text('.'),
+                ),
               ),
-            ),
             Expanded(
               child: OutlinedButton(
                 onPressed: enabled && paid != null
@@ -587,11 +606,18 @@ class _PaymentDialogState extends State<PaymentDialog> {
     return detail.isEmpty ? null : detail.join(' · ');
   }
 
+  String get _payableLabel {
+    final other = _convert(_payable, _secondary);
+    return [
+      _payable.toMinorCurrency(widget.currency),
+      if (other != null) other.toMinorCurrency(_secondary),
+    ].join(' | ');
+  }
+
   Widget _invoiceTotal(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final ink = colors.onPrimary;
-    final other = _convert(_payable, _secondary);
     final changeDue = (_netPayment(_entries) ?? 0) - _payable;
     final canTipFromChange =
         _canTip &&
@@ -603,39 +629,39 @@ class _PaymentDialogState extends State<PaymentDialog> {
       child: _panel(
         colors.primary,
         children: [
-          Row(
-            spacing: 10,
-            children: [
-              Icon(Icons.receipt_long_outlined, color: ink, size: 22),
-              Expanded(
-                child: Text(
-                  (_canTip ? 'payment_total_to_collect' : 'total').tr,
-                  style: theme.textTheme.titleMedium?.copyWith(color: ink),
+          if (!widget.fullScreen) ...[
+            Row(
+              spacing: 10,
+              children: [
+                Icon(Icons.receipt_long_outlined, color: ink, size: 22),
+                Expanded(
+                  child: Text(
+                    (_canTip ? 'payment_total_to_collect' : 'total').tr,
+                    style: theme.textTheme.titleMedium?.copyWith(color: ink),
+                  ),
                 ),
-              ),
-            ],
-          ),
-          SizedBox(
-            width: double.infinity,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.center,
-              child: Text(
-                [
-                  _payable.toMinorCurrency(widget.currency),
-                  if (other != null) other.toMinorCurrency(_secondary),
-                ].join(' | '),
-                style: theme.textTheme.headlineLarge?.copyWith(
-                  color: ink,
-                  fontSize: 34,
-                  height: 1.25,
-                  fontWeight: FontWeight.w800,
+              ],
+            ),
+            SizedBox(
+              width: double.infinity,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.center,
+                child: Text(
+                  _payableLabel,
+                  style: theme.textTheme.headlineLarge?.copyWith(
+                    color: ink,
+                    fontSize: 34,
+                    height: 1.25,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
               ),
             ),
-          ),
+          ],
           if (_canTip) ...[
-            Divider(height: 1, color: ink.withValues(alpha: .22)),
+            if (!widget.fullScreen)
+              Divider(height: 1, color: ink.withValues(alpha: .22)),
             Row(
               spacing: 16,
               children: [
@@ -845,6 +871,73 @@ class _PaymentDialogState extends State<PaymentDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    if (widget.fullScreen) {
+      return Scaffold(
+        appBar: AppBar(
+          leading: const BackButton(),
+          backgroundColor: colors.primary,
+          foregroundColor: colors.onPrimary,
+          toolbarHeight: 72,
+          title: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerStart,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'payment_title'.tr,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: colors.onPrimary,
+                  ),
+                ),
+                Text(
+                  _payableLabel,
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    color: colors.onPrimary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        body: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: LayoutBuilder(
+              builder: (context, bounds) {
+                final summary = [
+                  _balance(context),
+                  if (_error != null) RegisterNotice(_error),
+                  _actions(),
+                ];
+                final pinSummary =
+                    bounds.maxHeight >
+                    420 * MediaQuery.textScalerOf(context).scale(14) / 14;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 8,
+                  children: [
+                    Expanded(
+                      child: _scroll([
+                        if (_canTip) _invoiceTotal(context),
+                        _amountEntry(context),
+                        _methodsPanel(context),
+                        ..._paymentRows(context),
+                        if (!pinSummary) ...summary,
+                      ]),
+                    ),
+                    if (pinSummary) ...summary,
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      );
+    }
     return Dialog(
       insetPadding: const EdgeInsets.all(14),
       constraints: const BoxConstraints(maxWidth: 1560, maxHeight: 720),
@@ -887,7 +980,10 @@ class _PaymentDialogState extends State<PaymentDialog> {
                 padding: const EdgeInsets.all(12),
                 child: LayoutBuilder(
                   builder: (context, bounds) {
-                    final inputs = [_keypad(context), _methodsPanel(context)];
+                    final inputs = [
+                      _amountEntry(context),
+                      _methodsPanel(context),
+                    ];
                     final invoice = _invoiceTotal(context);
                     final payments = _paymentRows(context);
                     final balance = _balance(context);

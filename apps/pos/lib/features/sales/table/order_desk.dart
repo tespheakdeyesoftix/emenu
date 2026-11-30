@@ -21,7 +21,7 @@ class OrderDesk extends StatelessWidget {
     String? company,
   }) async {
     final sales = controller.service;
-    if (controller.openingTable.value) return;
+    if (controller.openingTable.value || !sales.saleTypes.allows(code)) return;
     controller.openingTable.value = true;
     try {
       final profile = sales.installation.value?.profileId;
@@ -113,9 +113,7 @@ class OrderDeskTabs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Obx(() {
-    final delivery = controller.service.saleTypes.types.any(
-      (t) => t['code'] == 'delivery',
-    );
+    final delivery = controller.service.saleTypes.allows('delivery');
     final preferred = controller.orderDeskTab.value;
     final tab = preferred == OrderDeskTab.delivery && !delivery
         ? OrderDeskTab.pending

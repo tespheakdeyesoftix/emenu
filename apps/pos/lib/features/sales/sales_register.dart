@@ -1,6 +1,7 @@
 import 'package:get/get.dart';
 
 import '../../core/pos_api.dart';
+import '../../core/register_history_scope.dart';
 import '../../core/register_access.dart';
 import '../../core/register_authority.dart';
 import '../../core/register_database.dart';
@@ -33,10 +34,21 @@ abstract interface class SalesRegister {
   bool get storeAuthorityPending;
   bool get needsOperatingSetup;
 
+  Future<List<HeldBill>> readPendingBills(
+    String profileId,
+    String operatorId,
+    Set<String> ids,
+  );
   Future<Json> readSalesHistory(
     String operatorId, {
     int? serverPage,
     String? saleId,
+  });
+  Future<Json> readFilteredSalesHistory(
+    String operatorId,
+    HistorySelection? selection, {
+    int? serverPage,
+    List<String>? ids,
   });
   Future<void> run(Future<void> Function() action);
   Future<bool> reloadMenu();

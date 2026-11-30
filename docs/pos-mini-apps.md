@@ -5,7 +5,7 @@ The client UI lives in `apps/mini-apps`. It is a separate Vue 3 web project. Boo
 ## Local setup
 
 1. Apply `npm run db:migrate:local` (migration `0119_mini_apps.sql`). Existing business subscriptions are unchanged. Both seeded apps and all branch assignments start disabled.
-2. Start `npm run dev:api`, `npm run dev:super-worker`, and `npm run dev:super`. Super Control runs its service-bound Control Worker in the same runtime, using the existing Control D1 state directory; this avoids cross-process RPC failures on Windows.
+2. Start `npm run dev:api` and `npm run dev:super`. Super Control automatically starts and supervises its API; a separate `dev:super-worker` command is optional. Super Control runs its service-bound Control Worker in the same runtime, using the existing Control D1 state directory; this avoids cross-process RPC failures on Windows.
 3. Start `npm run dev:mini-apps` (Booking, port 5177) and `npm run dev:mini-dashboard` (Dashboard, port 5178). Keep the URLs as `http://localhost:5177/bookings` and `http://localhost:5178/dashboard` in the catalog. Ports are separate origins even on localhost.
 4. In Super Control → Mini apps, edit and enable the app globally. In Business detail → Branches → Mini apps, enable the app for the selected branch. Only Super Control exposes these writes.
 5. Sign in to a POS profile for that branch and open **Apps**. A valid POS subscription is required. Bookings additionally requires an enabled business/branch booking configuration and the existing booking plan feature. Owners/managers can manage bookings; staff with Booking access can read them. Dashboard is restricted to owners/managers and is read-only.

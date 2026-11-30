@@ -4,7 +4,7 @@ import '../../core/bill_information.dart';
 import '../../core/sale_reference.dart';
 import '../../core/sale_types.dart';
 import '../../core/pos_api.dart';
-import '../../core/pricing.dart' show displayDiscountPercent;
+import '../../core/pricing.dart' show displayDiscountPercent, saleTaxLines;
 import '../../core/register_database.dart';
 import 'receipt_template.dart';
 export '../../core/sale_item_grouping.dart' show ticketModifierText;
@@ -53,44 +53,12 @@ class ReceiptData {
     ];
   }
 
-  List<Json> get taxLines {
-    final snapshot = sale;
-    final rule = snapshot['tax_rule'] as Map?;
-    final legacyRate = (snapshot['tax_rate_bps'] as num? ?? 0) / 100;
-    final total = snapshot['tax_minor'] as int? ?? 0;
-    final mode = rule?['tax_mode'] ?? snapshot['tax_mode'];
-    final rows = <Json>[];
-    for (var i = 1; i <= 3; i++) {
-      final rate =
-          rule?['tax_${i}_rate'] as num? ??
-          (rule == null && i == 1 ? legacyRate : 0);
-      final amount = snapshot['tax_${i}_amount'] as int? ?? 0;
-      if (amount == 0 && (mode == 'disabled' || rate <= 0)) continue;
-      final name = (rule?['tax_${i}_name'] as String?)?.trim();
-      final label = name != null && name.isNotEmpty
-          ? name
-          : rule == null
-          ? 'Tax'
-          : 'Tax $i';
-      final percent = rate == rate.truncate()
-          ? rate.truncate().toString()
-          : rate.toString();
-      rows.add({
-        'label': rate > 0 ? '$label - $percent%' : label,
-        'amount_minor': amount,
-      });
-    }
-    // Older snapshots may have only the charged tax, without component amounts.
-    if (total != 0 && rows.every((row) => row['amount_minor'] == 0)) {
-      return [
-        {
-          'label': rows.length == 1 ? rows.single['label'] : 'Unitemized tax',
-          'amount_minor': total,
-        },
-      ];
-    }
-    return rows;
-  }
+  List<Json> get taxLines => saleTaxLines(
+    sale,
+    taxLabel: 'Tax',
+    unitemizedLabel: 'Unitemized tax',
+    labelWithRate: (label, percent) => '$label - $percent%',
+  );
 
   String get jobKey =>
       '$id:$status:${sale['revision'] ?? sale['register_command_id'] ?? sale['settled_at']}';

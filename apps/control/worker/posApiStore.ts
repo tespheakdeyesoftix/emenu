@@ -355,6 +355,7 @@ async function importOperation(
     "split_bill",
     "cancel_print_bill",
     "cancel_sale",
+    "reopen_sale",
     "reversal",
   ] as const);
   const epoch = recordId(raw.epoch, "epoch");
@@ -487,6 +488,8 @@ async function importOperation(
         return await splitSale(imported, command, resourceId);
       case "cancel_sale":
         return await saleAction(imported, command, resourceId, "cancel");
+      case "reopen_sale":
+        return await saleAction(imported, command, resourceId, "reopen");
       case "reversal":
         return await saleAction(
           imported,

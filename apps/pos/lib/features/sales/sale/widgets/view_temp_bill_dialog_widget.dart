@@ -176,7 +176,7 @@ class _BillInformation extends StatelessWidget {
       _ => 'cart_new_line',
     };
     final issuer = _BillInfoGroup(
-      title: service.business['name'] as String? ?? 'eMenu POS',
+      title: service.business['name'] as String? ?? 'ePOS',
       titleStyle: theme.textTheme.titleLarge,
       fields: [
         if (profile['name'] case final String register)

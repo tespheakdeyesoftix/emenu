@@ -30,9 +30,10 @@ class RegisterButton extends StatelessWidget {
 }
 
 class LanguageButton extends StatelessWidget {
-  const LanguageButton({super.key, this.iconOnly = false});
+  const LanguageButton({super.key, this.iconOnly = false, this.withIcon = false});
 
   final bool iconOnly;
+  final bool withIcon;
 
   @override
   Widget build(BuildContext context) {
@@ -51,6 +52,13 @@ class LanguageButton extends StatelessWidget {
           ),
         ),
         icon: const Icon(Icons.translate),
+      );
+    }
+    if (withIcon) {
+      return TextButton.icon(
+        onPressed: toggle,
+        icon: const Icon(Icons.translate),
+        label: Text(label),
       );
     }
     return TextButton(onPressed: toggle, child: Text(label));

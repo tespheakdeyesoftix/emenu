@@ -10,12 +10,14 @@ class NoteDialogWidget extends StatefulWidget {
   const NoteDialogWidget._({
     required this.title,
     required this.initial,
+    this.description,
     required this.saved,
     required this.forgetNote,
     required this.requireReason,
   });
 
   final String title;
+  final String? description;
   final String? initial;
   final List<String> saved;
   final Future<void> Function(String) forgetNote;
@@ -29,6 +31,7 @@ class NoteDialogWidget extends StatefulWidget {
     required String? initial,
     required FutureOr<bool> Function(String) apply,
     bool requireReason = false,
+    String? description,
   }) async {
     final saved = await database.savedNotes(noteKey);
     if (!context.mounted) return;
@@ -36,6 +39,7 @@ class NoteDialogWidget extends StatefulWidget {
       context: context,
       builder: (_) => NoteDialogWidget._(
         title: title,
+        description: description,
         initial: initial,
         saved: saved,
         forgetNote: (note) => database.forgetNote(noteKey, note),
@@ -66,6 +70,7 @@ class _NoteDialogWidgetState extends State<NoteDialogWidget> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 6,
         children: [
+          if (widget.description != null) Text(widget.description!),
           ReusableReasonField(
             reasons: _saved,
             initialReason: _note,

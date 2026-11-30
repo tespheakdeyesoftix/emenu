@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import '../../../core/pos_api.dart';
+import '../../../core/closed_bill_correction.dart';
+import '../../../core/user_permissions.dart';
 import '../../../core/document_numbers.dart';
 import '../../../core/register_database.dart';
 import '../../../core/register_operating.dart';
@@ -15,7 +17,7 @@ Future<Json> recordRegisterReversal({
   required DateTime time,
   RegisterOperating? store,
 }) async {
-  requireRegisterManager(actor);
+  requireUserAction(context, actor.role, 'allow_void_closed_bill');
   if ((context['capabilities'] as Map?)?['reversal_context_guard'] != true) {
     throw const PosApiError(
       409,
@@ -80,6 +82,9 @@ Future<Json> recordRegisterReversal({
     );
   }
   final config = jsonObject(jsonObject(context['profile'])['config']);
+  if (!matchesCorrectionPeriod(config, current, paidSalePeriod(original))) {
+    throw const FormatException('BILL_CORRECTION_PERIOD_CLOSED');
+  }
   if (config['working_day_enabled'] == true &&
       current['working_day_id'] == null) {
     throw const PosApiError(
@@ -116,6 +121,7 @@ Future<Json> recordRegisterReversal({
     'reason': reason,
     'expected_context': current,
     'expected_total_minor': original.total,
+    'revision': ?settlement?['revision'],
     if (tip != 0) 'expected_tip_minor': tip,
   };
   await database.queueReversal(
@@ -127,6 +133,7 @@ Future<Json> recordRegisterReversal({
       ...payload,
       if (tip != 0) 'tip_minor': -tip,
       'note': ?request['note'],
+      'tax_rule': ?(request['tax_rule'] ?? settlement?['tax_rule']),
       if (request['bill_discount'] != null) ...{
         'bill_discount': request['bill_discount'],
         'bill_discount_amount_minor': -(request['bill_discount_amount_minor'] as int),

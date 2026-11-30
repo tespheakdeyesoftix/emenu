@@ -96,7 +96,7 @@ abstract final class ApiEndpoint {
   /// `public_key` is the 32-byte public key encoded as 64 hex characters.
   ///
   /// ```json
-  /// {"device_id":"installation-id","device_name":"eMenu POS windows",
+  /// {"device_id":"installation-id","device_name":"ePOS windows",
   ///  "public_key":"<ed25519-public-key>"}
   /// ```
   static const devices = '/devices';

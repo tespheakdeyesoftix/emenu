@@ -36,6 +36,8 @@ class StoreHost {
     String profileId,
     int? page,
     String? saleId,
+    HistorySelection? selection,
+    List<String>? historyIds,
   )?
   readServerSaleHistory;
   final Future<Json> Function(String operatorId, String profileId, Json input)?
@@ -441,6 +443,47 @@ class StoreHost {
     final profileId = staff.profileId ?? setup.profileId;
     final page = body['server_page'];
     final saleId = body['sale_id'];
+    final ids = body['held_ids'];
+    final selection = historySelectionFrom(body);
+    final wanted = body['history_ids'];
+    if (wanted != null &&
+        (page != 1 ||
+            saleId != null ||
+            ids != null ||
+            wanted is! List ||
+            wanted.isEmpty ||
+            wanted.length > 20 ||
+            wanted.any(
+              (id) =>
+                  id is! String ||
+                  !RegExp(r'^[a-zA-Z0-9_-]{1,80}$').hasMatch(id),
+            ))) {
+      throw RegisterAuthority.invalidCommand;
+    }
+    if (selection != null && (saleId != null || ids != null)) {
+      throw RegisterAuthority.invalidCommand;
+    }
+    if (ids != null) {
+      if (page != null ||
+          saleId != null ||
+          ids is! List ||
+          ids.isEmpty ||
+          ids.length > 2 ||
+          ids.any((id) => id is! String || id.isEmpty || id.length > 80)) {
+        throw const PosApiError(
+          400,
+          'INVALID_INPUT',
+          'Invalid pending bill selection.',
+        );
+      }
+      final bills = await _db.pendingBillsById(
+        profileId,
+        ids.cast<String>().toSet(),
+      );
+      return {
+        'held': [for (final bill in bills) bill.toJson()],
+      };
+    }
     if (page != null || saleId != null) {
       if ((page != null && (page is! int || page < 1 || saleId != null)) ||
           (saleId != null &&
@@ -459,6 +502,8 @@ class StoreHost {
         profileId,
         page as int?,
         saleId as String?,
+        selection,
+        (wanted as List?)?.cast<String>(),
       );
     }
 
@@ -478,7 +523,9 @@ class StoreHost {
       );
       return {
         'history_scope': scope?.toJson(),
-        if (scope != null) ...((await _db.salesHistory(scope)).toJson()),
+        'history_filters': historyParameters(selection),
+        if (scope != null)
+          ...((await _db.salesHistory(scope, selection: selection)).toJson()),
       };
     });
   }

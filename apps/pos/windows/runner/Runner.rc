@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.emenu" "\0"
-            VALUE "FileDescription", "eMenu POS" "\0"
+            VALUE "FileDescription", "ePOS" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "emenu_pos" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.emenu. All rights reserved." "\0"
             VALUE "OriginalFilename", "emenu_pos.exe" "\0"
-            VALUE "ProductName", "eMenu POS" "\0"
+            VALUE "ProductName", "ePOS" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

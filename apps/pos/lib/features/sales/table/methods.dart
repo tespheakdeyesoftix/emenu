@@ -102,11 +102,7 @@ extension TableViewMethods on SaleController {
       if (bills.length == 1 && !hasDraft) {
         final bill = bills.single;
         if (!bill.canResume) {
-          if (service.online.value) {
-            await _viewServerBill(context, bill);
-          } else {
-            service.message.value = 'sales_details_unavailable';
-          }
+          await _viewServerBill(context, bill);
           return;
         }
         choice = (billId: bill.id, startNew: false);
@@ -123,10 +119,10 @@ extension TableViewMethods on SaleController {
             hasDraft: hasDraft,
             canCreateBill: service.canStartTableBill(id),
             activeBillId: current ? service.activeBillId : null,
-            onViewServerBill: service.online.value
-                ? (_, bill) => Navigator.pop<TableBillChoice>(
-                    dialogContext, (billId: bill.id, startNew: false))
-                : null,
+            onViewServerBill: (_, bill) => Navigator.pop<TableBillChoice>(
+              dialogContext,
+              (billId: bill.id, startNew: false),
+            ),
             onRequestBills: service.canRequestSubmittedTableBills(table)
                 ? () {
                     requestBills = true;

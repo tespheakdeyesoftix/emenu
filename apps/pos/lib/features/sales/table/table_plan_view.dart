@@ -170,17 +170,19 @@ class GroupedTableCards extends StatelessWidget {
         counts[billStatus] = counts[billStatus]! + 1;
       }
     }
-    return Wrap(
-      spacing: 14,
-      runSpacing: 6,
-      children: [
-        for (final status in tableStatusColors.keys)
-          TableStatusLabel(
-            status,
-            tableStatusColor(status, configured),
-            count: counts[status]!,
-          ),
-      ],
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        spacing: 14,
+        children: [
+          for (final status in tableStatusColors.keys)
+            TableStatusLabel(
+              status,
+              tableStatusColor(status, configured),
+              count: counts[status]!,
+            ),
+        ],
+      ),
     );
   }
 

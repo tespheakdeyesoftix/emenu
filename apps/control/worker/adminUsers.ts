@@ -1,4 +1,4 @@
-import { userPermissionKeys, userPermissions } from "../../../shared/userPermissions";
+import { explicitUserPermissionKeys, userPermissionKeys, userPermissions } from "../../../shared/userPermissions";
 import { bodyOf, choice, errorResponse, invalid, missing, newId, respond, sql, string, conflict } from "./posApiCore";
 import { staffUsername } from "./posApiStaff";
 import { planLimitError } from "./subscriptionPlans";
@@ -79,7 +79,7 @@ export async function adminUsers(request: Request, url: URL, db: D1Database, aut
     if (!permissions || typeof permissions !== "object" || Array.isArray(permissions) ||
         Object.keys(permissions).some(key => !userPermissionKeys.includes(key as typeof userPermissionKeys[number])) ||
         userPermissionKeys.some(key => typeof (permissions as Record<string, unknown>)[key] !== "boolean" &&
-          !(["allow_void_bill","allow_edit_closed_bill","allow_accept_payment","allow_change_tax_rule"].includes(key) && (permissions as Record<string, unknown>)[key] === undefined)))
+          !(explicitUserPermissionKeys.includes(key) && (permissions as Record<string, unknown>)[key] === undefined)))
       invalid("Choose valid user permissions.");
     if (!Array.isArray(body.profile_ids) || body.profile_ids.length > 500 ||
         body.profile_ids.some(id => typeof id !== "string") || new Set(body.profile_ids).size !== body.profile_ids.length)

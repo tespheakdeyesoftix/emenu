@@ -2,23 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../sale_controller.dart';
-import '../../../../core/pos_api.dart';
 import '../sale_screen_settings.dart';
 import 'catalog_breadcrumbs.dart';
 import 'catalog_product_grid.dart';
 import 'catalog_top_menu.dart';
 import 'catalog_tree.dart';
 import 'desktop_sale_action_widget.dart';
+import 'quick_add_open_product_menu.dart';
 
 class ProductCatalog extends GetView<SaleController> {
-  const ProductCatalog({
-    super.key,
-    this.showActionDock = false,
-    this.onProductSelected,
-    this.orderQuantities = const {},
-  });
-  final ValueChanged<Json>? onProductSelected;
-  final Map<String, num> orderQuantities;
+  const ProductCatalog({super.key, this.showActionDock = false});
 
   final bool showActionDock;
 
@@ -61,12 +54,13 @@ class ProductCatalog extends GetView<SaleController> {
               ),
             ),
           Row(
-            spacing: 8,
+            spacing: showActionDock ? 8 : 0,
             children: [
               if (hasFolders || favoritesOnly)
                 const Expanded(child: CatalogBreadcrumbs())
               else
                 const Spacer(),
+              const QuickAddOpenProductMenu(),
               IconButton(
                 tooltip: 'catalog_favorites'.tr,
                 iconSize: 22,
@@ -89,13 +83,7 @@ class ProductCatalog extends GetView<SaleController> {
               const _ProductCardLayoutToggle(),
             ],
           ),
-          Expanded(
-            child: _CatalogProductList(
-              showActionDock: showActionDock,
-              onProductSelected: onProductSelected,
-              orderQuantities: orderQuantities,
-            ),
-          ),
+          Expanded(child: _CatalogProductList(showActionDock: showActionDock)),
         ],
       );
       return sidebar
@@ -139,13 +127,7 @@ class _ProductCardLayoutToggle extends GetView<SaleController> {
 }
 
 class _CatalogProductList extends StatelessWidget {
-  const _CatalogProductList({
-    required this.showActionDock,
-    required this.onProductSelected,
-    required this.orderQuantities,
-  });
-  final ValueChanged<Json>? onProductSelected;
-  final Map<String, num> orderQuantities;
+  const _CatalogProductList({required this.showActionDock});
 
   final bool showActionDock;
 
@@ -153,11 +135,7 @@ class _CatalogProductList extends StatelessWidget {
   Widget build(BuildContext context) => Stack(
     fit: StackFit.expand,
     children: [
-      CatalogProductGrid(
-        bottomPadding: showActionDock ? 96 : 0,
-        onProductSelected: onProductSelected,
-        orderQuantities: orderQuantities,
-      ),
+      CatalogProductGrid(bottomPadding: showActionDock ? 96 : 0),
       if (showActionDock)
         const Positioned(
           left: 8,

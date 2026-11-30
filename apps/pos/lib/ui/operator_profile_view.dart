@@ -10,6 +10,13 @@ import '../shared/forms/number_pad.dart';
 import 'shared_widgets.dart';
 import 'staff_username_view.dart';
 
+String operatorRoleLabel(String role) => switch (role) {
+  'owner' => 'profile_owner'.tr,
+  'manager' => 'profile_manager'.tr,
+  'editor' => 'staff'.tr,
+  _ => role,
+};
+
 class OperatorProfileView extends StatelessWidget {
   const OperatorProfileView(this.controller, {super.key});
 
@@ -69,12 +76,7 @@ class _ProfileDetailsState extends State<_ProfileDetails> {
       final actor = controller.operator.value;
       if (actor == null) return const SizedBox.shrink();
       final loaded = username.connectionState == ConnectionState.done;
-      final role = switch (actor.role) {
-        'owner' => 'profile_owner'.tr,
-        'manager' => 'profile_manager'.tr,
-        'editor' => 'staff'.tr,
-        _ => actor.role,
-      };
+      final role = operatorRoleLabel(actor.role);
       final configured = controller.pinConfigured.value;
       final colors = Theme.of(context).colorScheme;
       return SingleChildScrollView(

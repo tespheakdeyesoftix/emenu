@@ -6,12 +6,32 @@ import '../sale_service.dart';
 import 'view_temp_bill_dialog_widget.dart';
 
 class DesktopSaleActionWidget extends GetView<SaleController> {
-  const DesktopSaleActionWidget({super.key});
+  const DesktopSaleActionWidget({
+    super.key,
+    this.iconOnly = false,
+    this.onOrderFinished,
+  });
+
+  final bool iconOnly;
+  final VoidCallback? onOrderFinished;
 
   @override
   Widget build(BuildContext context) => Obx(() {
     final service = controller.service;
     final colors = Theme.of(context).colorScheme;
+    VoidCallback? billAction(Future<void> Function()? action) {
+      if (action == null || onOrderFinished == null) return action;
+      return () async {
+        final generation = service.billGeneration;
+        await action();
+        if (context.mounted &&
+            generation != service.billGeneration &&
+            ModalRoute.of(context)?.isCurrent == true) {
+          onOrderFinished?.call();
+        }
+      };
+    }
+
     final more = [
       if (service.billRequested)
         _Action(
@@ -34,22 +54,37 @@ class DesktopSaleActionWidget extends GetView<SaleController> {
           () => controller.switchMenu(context),
         ),
       if (service.saleTypes.supported)
-        _Action('change_sale_type', Icons.sell_outlined,
-            service.cartEditable ? () => controller.changeSaleType(context) : null),
-      if (service.saleType == 'delivery')
-        _Action('change_delivery_company', Icons.delivery_dining,
-            service.cartEditable ? () => controller.changeDeliveryCompany(context) : null),
+        _Action(
+          'change_sale_type',
+          Icons.sell_outlined,
+          service.cartEditable
+              ? () => controller.changeSaleType(context)
+              : null,
+        ),
+      if (service.saleType == 'delivery' &&
+          service.saleTypes.allows('delivery'))
+        _Action(
+          'change_delivery_company',
+          Icons.delivery_dining,
+          service.cartEditable
+              ? () => controller.changeDeliveryCompany(context)
+              : null,
+        ),
       _Action(
         'sale_change_merge_table',
         Icons.table_restaurant_outlined,
-        service.canOpenTable
-            ? () => controller.changeMergeTable(context)
-            : null,
+        billAction(
+          service.canOpenTable
+              ? () => controller.changeMergeTable(context)
+              : null,
+        ),
       ),
       _Action(
         'split_bill',
         Icons.call_split_rounded,
-        service.canOpenBillSplit ? () => controller.splitBill(context) : null,
+        billAction(
+          service.canOpenBillSplit ? () => controller.splitBill(context) : null,
+        ),
       ),
       _Action(
         'sale_change_price_list_rule',
@@ -75,9 +110,11 @@ class DesktopSaleActionWidget extends GetView<SaleController> {
       _Action(
         'sale_void_bill',
         Icons.block_rounded,
-        service.canVoidBills && service.activeHeldBill != null
-            ? () => controller.voidActiveBill(context)
-            : null,
+        billAction(
+          service.canVoidBills && service.activeHeldBill != null
+              ? () => controller.voidActiveBill(context)
+              : null,
+        ),
         destructive: true,
       ),
     ];
@@ -100,23 +137,28 @@ class DesktopSaleActionWidget extends GetView<SaleController> {
         child: LayoutBuilder(
           builder: (context, box) {
             final labels =
+                !iconOnly &&
                 box.maxWidth >= 420 &&
                 MediaQuery.textScalerOf(context).scale(11) <= 14;
             final actions = [
               _DockActionButton(
+                inline: iconOnly,
                 showLabel: labels,
                 label:
                     (cancelling ? 'cancel_print_short' : 'sale_print_bill').tr,
                 tooltip: cancelling ? 'cancel_print_bill'.tr : null,
                 icon: Icons.print_outlined,
                 destructive: cancelling,
-                onPressed: cancelling
-                    ? () => controller.cancelPrintBill(context)
-                    : canPrint
-                    ? service.printBill
-                    : null,
+                onPressed: billAction(
+                  cancelling
+                      ? () => controller.cancelPrintBill(context)
+                      : canPrint
+                      ? service.printBill
+                      : null,
+                ),
               ),
               _DockActionButton(
+                inline: iconOnly,
                 showLabel: labels,
                 label: 'cart_discount'.tr,
                 icon: Icons.percent_rounded,
@@ -125,26 +167,31 @@ class DesktopSaleActionWidget extends GetView<SaleController> {
                     : null,
               ),
               _DockActionButton(
+                inline: iconOnly,
                 showLabel: labels,
                 label: 'sale_new_order'.tr,
                 icon: Icons.add_task_rounded,
                 background: colors.onInverseSurface,
                 foreground: colors.inverseSurface,
-                onPressed: canStartNew
-                    ? () => controller.submitOrder(context, startNew: true)
-                    : null,
+                onPressed: billAction(
+                  canStartNew
+                      ? () => controller.submitOrder(context, startNew: true)
+                      : null,
+                ),
               ),
               _DockActionButton(
+                inline: iconOnly,
                 showLabel: labels,
                 label: 'sale_quick_pay'.tr,
                 icon: Icons.bolt_rounded,
                 background: colors.onInverseSurface.withValues(alpha: .16),
-                onPressed: canQuickPay
-                    ? () => controller.quickPay(context)
-                    : null,
+                onPressed: billAction(
+                  canQuickPay ? () => controller.quickPay(context) : null,
+                ),
               ),
               for (final action in pinned)
                 _DockActionButton(
+                  inline: iconOnly,
                   showLabel: labels,
                   label: action.label.tr,
                   icon: action.icon,
@@ -156,22 +203,24 @@ class DesktopSaleActionWidget extends GetView<SaleController> {
               container: true,
               label: 'cart_order_actions'.tr,
               child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: colors.inverseSurface,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
-                    color: colors.onInverseSurface.withValues(alpha: .18),
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: colors.shadow.withValues(alpha: .28),
-                      blurRadius: 20,
-                      offset: const Offset(0, 6),
-                    ),
-                  ],
-                ),
+                decoration: iconOnly
+                    ? const BoxDecoration()
+                    : BoxDecoration(
+                        color: colors.inverseSurface,
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: colors.onInverseSurface.withValues(alpha: .18),
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: colors.shadow.withValues(alpha: .28),
+                            blurRadius: 20,
+                            offset: const Offset(0, 6),
+                          ),
+                        ],
+                      ),
                 child: Padding(
-                  padding: const EdgeInsets.all(6),
+                  padding: iconOnly ? EdgeInsets.zero : const EdgeInsets.all(6),
                   child: Row(
                     spacing: 4,
                     children: [
@@ -179,7 +228,8 @@ class DesktopSaleActionWidget extends GetView<SaleController> {
                         child: LayoutBuilder(
                           builder: (_, space) {
                             final width = space.maxWidth.clamp(
-                              actions.length * (labels ? 76.0 : 48.0),
+                              actions.length * (labels ? 76.0 : 48.0) +
+                                  (iconOnly ? (actions.length - 1) * 4 : 0),
                               double.infinity,
                             );
                             return SingleChildScrollView(
@@ -200,7 +250,11 @@ class DesktopSaleActionWidget extends GetView<SaleController> {
                       ),
                       SizedBox(
                         width: labels ? 78 : 48,
-                        child: _DockMoreMenu(showLabel: labels, actions: more),
+                        child: _DockMoreMenu(
+                          showLabel: labels,
+                          actions: more,
+                          inline: iconOnly,
+                        ),
                       ),
                     ],
                   ),
@@ -229,6 +283,7 @@ class _Action {
 
 class _DockActionButton extends StatelessWidget {
   const _DockActionButton({
+    this.inline = false,
     required this.label,
     required this.icon,
     this.background,
@@ -247,11 +302,24 @@ class _DockActionButton extends StatelessWidget {
   final VoidCallback? onPressed;
   final bool showLabel;
   final bool destructive;
+  final bool inline;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    if (inline) {
+      return IconButton(
+        onPressed: onPressed,
+        tooltip: tooltip ?? label,
+        icon: Icon(icon, size: 18),
+        style: IconButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          foregroundColor: destructive ? Colors.red.shade200 : colors.onPrimary,
+          disabledForegroundColor: colors.onPrimary.withValues(alpha: .42),
+        ),
+      );
+    }
     final ink = destructive
         ? colors.onError
         : foreground ?? colors.onInverseSurface;
@@ -301,8 +369,13 @@ class _DockActionButton extends StatelessWidget {
 }
 
 class _DockMoreMenu extends GetView<SaleController> {
-  const _DockMoreMenu({required this.showLabel, required this.actions});
+  const _DockMoreMenu({
+    required this.showLabel,
+    required this.actions,
+    required this.inline,
+  });
   final bool showLabel;
+  final bool inline;
   final List<_Action> actions;
   @override
   Widget build(BuildContext context) {
@@ -342,14 +415,13 @@ class _DockMoreMenu extends GetView<SaleController> {
           padding: const WidgetStatePropertyAll(EdgeInsets.all(8)),
           minimumSize: const WidgetStatePropertyAll(Size(304, 0)),
           maximumSize: const WidgetStatePropertyAll(Size(304, double.infinity)),
-          side: WidgetStatePropertyAll(
-            BorderSide(color: divider),
-          ),
+          side: WidgetStatePropertyAll(BorderSide(color: divider)),
           shape: WidgetStatePropertyAll(
             RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           ),
         ),
         builder: (context, menu, child) => _DockActionButton(
+          inline: inline,
           showLabel: showLabel,
           label: 'cart_more'.tr,
           icon: Icons.more_horiz_rounded,

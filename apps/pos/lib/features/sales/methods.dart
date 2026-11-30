@@ -63,20 +63,31 @@ extension SaleMethods on SaleController {
     final operator = service.operator.value;
     final profileId = service.installation.value?.profileId;
     if (operator == null || profileId == null) return;
-    final payment = await showDialog<PaymentSelection>(
-      context: context,
-      builder: (_) => PaymentDialog(
-        total: total,
-        currency: service.currency,
-        rate: service.exchangeRate,
-        types: service.quotePaymentTypes,
-        defaultType: service.config['default_payment_type_id'] as String?,
-        tipsEnabled: service.supportsSaleTips,
-        receiptTemplates: PosReceiptSettings.templates(service.config),
-        requestedTemplateName: service.requestedTemplateName,
-        customer: service.selectedCustomer,
-      ),
+    final size = MediaQuery.sizeOf(context);
+    final platform = Theme.of(context).platform;
+    final phone = size.shortestSide < 600 &&
+        (platform == TargetPlatform.android || platform == TargetPlatform.iOS);
+    final fullScreen = size.width < 800 || phone;
+    final checkout = PaymentDialog(
+      fullScreen: fullScreen,
+      total: total,
+      currency: service.currency,
+      rate: service.exchangeRate,
+      types: service.quotePaymentTypes,
+      defaultType: service.config['default_payment_type_id'] as String?,
+      tipsEnabled: service.supportsSaleTips,
+      receiptTemplates: PosReceiptSettings.templates(service.config),
+      requestedTemplateName: service.requestedTemplateName,
+      customer: service.selectedCustomer,
     );
+    final payment = fullScreen
+        ? await Navigator.of(context, rootNavigator: true).push<PaymentSelection>(
+            MaterialPageRoute<PaymentSelection>(builder: (_) => checkout),
+          )
+        : await showDialog<PaymentSelection>(
+            context: context,
+            builder: (_) => checkout,
+          );
     if (!context.mounted ||
         payment == null ||
         generation != service.billGeneration ||

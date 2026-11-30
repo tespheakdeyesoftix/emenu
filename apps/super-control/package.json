@@ -7,7 +7,7 @@
     "dev": "vite --port 5176",
     "dev:worker": "node ../../scripts/dev-worker.mjs super",
     "build": "vite build && wrangler deploy --dry-run --outdir dist-worker",
-    "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.worker.json --noEmit",
+    "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.worker.json --noEmit && tsc -p tsconfig.dev.json --noEmit",
     "deploy": "wrangler deploy"
   },
   "dependencies": {

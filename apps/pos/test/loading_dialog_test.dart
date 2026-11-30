@@ -12,6 +12,7 @@ import 'package:emenu_pos/global.dart';
 import 'package:emenu_pos/shared/app_theme.dart';
 import 'package:emenu_pos/shared/loading_dialog_widget.dart';
 import 'package:emenu_pos/ui/register_app.dart';
+import 'package:emenu_pos/ui/pos_splash_screen.dart';
 import 'package:emenu_pos/ui/translations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -64,10 +65,11 @@ class DelayedRegister extends RegisterController {
   Json get operatingContext => {'business_date': '2026-11-17'};
 
   @override
-  Future<void> sendCommand(RegisterAction action, Json body) async {
+  Future<Json> sendCommand(RegisterAction action, Json body) async {
     commands++;
     billId = body['bill_id'] as String?;
     await completion.future;
+    return {};
   }
 }
 
@@ -80,7 +82,7 @@ class StartingRegister extends RegisterController {
   Future<void> initializeRegister() => run(() async {
     await completion.future;
     stage.value = RegisterStage.activation;
-  });
+  }, showLoading: false);
 }
 
 class StartupDatabase extends RegisterDatabase {
@@ -97,6 +99,9 @@ class StartupDatabase extends RegisterDatabase {
 
   @override
   Future<Json?> readUiPreferences() async => null;
+
+  @override
+  Future<PendingBusiness?> readPendingBusiness() async => null;
 }
 
 void main() {
@@ -128,7 +133,10 @@ void main() {
     (tester) async {
       final database = StartupDatabase();
       final register = RegisterController(database);
-      Get.put<RegisterController>(register);
+      await tester.runAsync(() async {
+        Get.put<RegisterController>(register);
+        await database.customSelect('SELECT 1').get();
+      });
       try {
         final firstFrame = WidgetsBinding.instance.endOfFrame;
         await tester.pumpWidget(const PosApp());
@@ -145,40 +153,47 @@ void main() {
         );
         expect(tester.takeException(), isNull);
       } finally {
+        await tester.runAsync(register.stop);
         await Get.delete<RegisterController>(force: true);
         await tester.pumpWidget(const SizedBox.shrink());
         Get.reset();
-        await database.close();
+        await tester.runAsync(database.close);
       }
     },
   );
 
-  testWidgets('startup waits for the navigator and uses the shared loader', (
+  testWidgets('startup shows branding until ready without a loading dialog', (
     tester,
   ) async {
     final database = StartupDatabase();
     final register = StartingRegister(database);
-    Get.put<RegisterController>(register);
+    await tester.runAsync(() async {
+      Get.put<RegisterController>(register);
+      await database.customSelect('SELECT 1').get();
+    });
     try {
       await tester.pumpWidget(const PosApp());
       await tester.pump();
       expect(register.stage.value, RegisterStage.loading);
       expect(register.busy.value, isTrue);
-      expect(find.byType(LoadingDialogWidget), findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
-      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.byType(PosSplashScreen), findsOneWidget);
+      expect(find.byType(LoadingDialogWidget), findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
 
       register.completion.complete();
       await tester.pumpAndSettle();
       expect(register.stage.value, RegisterStage.activation);
       expect(register.busy.value, isFalse);
+      expect(find.byType(PosSplashScreen), findsNothing);
       expect(find.byType(LoadingDialogWidget), findsNothing);
       expect(tester.takeException(), isNull);
     } finally {
+      await tester.runAsync(register.stop);
       await Get.delete<RegisterController>(force: true);
       await tester.pumpWidget(const SizedBox.shrink());
       Get.reset();
-      await database.close();
+      await tester.runAsync(database.close);
     }
   });
 

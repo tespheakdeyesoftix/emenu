@@ -24,7 +24,8 @@ import 'shift_pending_bills.dart';
 enum _ShiftTab { current, pending, reports }
 
 class ShiftView extends StatefulWidget {
-  const ShiftView(this.controller, {super.key});
+  const ShiftView(this.controller, {super.key, this.showConnection = true});
+  final bool showConnection;
 
   final RegisterController controller;
 
@@ -288,6 +289,7 @@ class _ShiftViewState extends State<ShiftView> {
     final action = switch (event.kind) {
       'checkout' => 'pay',
       'reversal' => 'reverse_sale',
+    'reopen_sale' => 'reopen_order',
       'cash_movement' => payload['kind'] as String,
       _ => event.kind,
     };
@@ -915,7 +917,7 @@ class _ShiftViewState extends State<ShiftView> {
                     runSpacing: 6,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      ShiftStatusPill(
+                      if (widget.showConnection) ShiftStatusPill(
                         (online
                                 ? (paired ? 'shift_store_connected' : 'online')
                                 : (paired

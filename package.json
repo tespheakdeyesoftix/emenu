@@ -27,7 +27,8 @@
     "deploy:all": "node scripts/deploy-all.mjs",
     "dev:mini-apps": "npm run dev -w @menuflow/mini-apps",
     "dev:mini-dashboard": "npm run dev:dashboard -w @menuflow/mini-apps",
-    "test:mini-apps": "node --test --test-concurrency=1 tests/mini-apps.test.mjs"
+    "test:mini-apps": "node --test --test-concurrency=1 tests/mini-apps.test.mjs",
+    "test:super-local": "node --test --test-concurrency=1 tests/super-local-api.test.mjs"
   },
   "engines": {
     "node": ">=20"

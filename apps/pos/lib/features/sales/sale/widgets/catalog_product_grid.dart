@@ -32,14 +32,7 @@ String _cardPrice(Json product, String currency) {
 }
 
 class CatalogProductGrid extends GetView<SaleController> {
-  const CatalogProductGrid({
-    super.key,
-    this.bottomPadding = 0,
-    this.onProductSelected,
-    this.orderQuantities = const {},
-  });
-  final ValueChanged<Json>? onProductSelected;
-  final Map<String, num> orderQuantities;
+  const CatalogProductGrid({super.key, this.bottomPadding = 0});
 
   final double bottomPadding;
 
@@ -109,8 +102,6 @@ class CatalogProductGrid extends GetView<SaleController> {
       products: products,
       emptyProducts: emptyProducts,
       bottomPadding: bottomPadding,
-      onProductSelected: onProductSelected,
-      orderQuantities: orderQuantities,
     );
   });
 }
@@ -125,13 +116,9 @@ class _PagedCatalogGrid extends StatefulWidget {
     required this.products,
     required this.emptyProducts,
     required this.bottomPadding,
-    required this.onProductSelected,
-    required this.orderQuantities,
   });
 
   final SaleController controller;
-  final ValueChanged<Json>? onProductSelected;
-  final Map<String, num> orderQuantities;
   final ProductCardLayout layout;
   final SaleScreenSettings settings;
   final List<Json> folders;
@@ -274,14 +261,10 @@ class _PagedCatalogGridState extends State<_PagedCatalogGrid> {
           if (products.isNotEmpty)
             Obx(() {
               final quantities = <String, num>{};
-              if (widget.onProductSelected != null) {
-                quantities.addAll(widget.orderQuantities);
-              } else {
-                for (final line in controller.service.cart) {
-                  if (line.voided) continue;
-                  final id = line.product['id'] as String;
-                  quantities[id] = (quantities[id] ?? 0) + line.quantity;
-                }
+              for (final line in controller.service.cart) {
+                if (line.voided) continue;
+                final id = line.product['id'] as String;
+                quantities[id] = (quantities[id] ?? 0) + line.quantity;
               }
               final currency = controller.service.currency;
               final language = controller.screenSettings.languageCode(
@@ -305,13 +288,7 @@ class _PagedCatalogGridState extends State<_PagedCatalogGrid> {
                     orderedQuantity: normalizedQuantity(
                       quantities[product['id']] ?? 0,
                     ),
-                    onTap: () {
-                      if (widget.onProductSelected case final select?) {
-                        select(product);
-                      } else {
-                        controller.addProduct(context, product);
-                      }
-                    },
+                    onTap: () => controller.addProduct(context, product),
                     isFavorite: favorites.contains(id),
                     onFavoriteTap: () =>
                         controller.service.toggleProductFavorite(id),

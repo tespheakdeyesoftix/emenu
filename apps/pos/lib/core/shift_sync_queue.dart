@@ -35,7 +35,7 @@ extension ShiftSyncQueue on RegisterDatabase {
         e.retry_at, e.kind, json_extract(e.envelope,'$.payload'),
         e.command_id=(SELECT command_id FROM head)
       FROM store_operating_events e WHERE e.profile_id=?1 AND e.status!='synced'
-        AND e.kind IN ('checkout','reversal','submit_sale','cancel_sale','split_bill','cancel_print_bill')
+        AND e.kind IN ('checkout','reversal','submit_sale','cancel_sale','split_bill','cancel_print_bill','reopen_sale')
     ), details AS (
       SELECT j.*, coalesce(h.payload,d.payload) AS saved, s.request AS sale,
         s.total AS paid_total, s.currency AS paid_currency, o.display_name AS cashier

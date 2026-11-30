@@ -14,7 +14,7 @@ class AccessAppBar extends StatelessWidget implements PreferredSizeWidget {
     title: const Row(
       mainAxisSize: MainAxisSize.min,
       spacing: 12,
-      children: [BrandMark(size: 34), Text('eMenu POS')],
+      children: [BrandMark(size: 34), Text('ePOS')],
     ),
     actions: const [LanguageButton(), SizedBox(width: 16)],
   );

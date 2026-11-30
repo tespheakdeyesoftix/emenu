@@ -58,7 +58,7 @@ function periodPayments(context: PosContext, column: "shift_id" | "working_day_i
       sum(p.amount_minor) AS amount_minor,
       sum(CASE WHEN s.reverses_sale_id IS NULL THEN p.amount_minor ELSE 0 END) AS payments_minor,
       sum(CASE WHEN s.reverses_sale_id IS NOT NULL THEN p.amount_minor ELSE 0 END) AS reversals_minor
-    FROM sales s JOIN sale_payments p ON p.sale_id=s.id
+    FROM sales s JOIN active_sale_payments p ON p.sale_id=s.id
     WHERE s.${column}=? AND s.status='paid'
     GROUP BY p.payment_type_id,p.payment_kind,p.currency ORDER BY p.payment_type_id,p.currency`, id);
 }

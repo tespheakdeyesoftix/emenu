@@ -311,7 +311,7 @@ class RegisterDatabase extends _$RegisterDatabase {
       RegisterDatabase(NativeDatabase.createInBackground(file));
 
   @override
-  int get schemaVersion => 34;
+  int get schemaVersion => 35;
 
   Future<void> _createPendingBusiness() => customStatement('''
     CREATE TABLE IF NOT EXISTS pending_register_business (
@@ -563,6 +563,7 @@ class RegisterDatabase extends _$RegisterDatabase {
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (migrator) async {
       await migrator.createAll();
+      await _createPaidCorrectionArchive();
       await _createPendingBusiness();
       await _createStationSettings();
       await _createDeletionTables();
@@ -576,6 +577,7 @@ class RegisterDatabase extends _$RegisterDatabase {
       await _createOpenProductPresets();
     },
     onUpgrade: (migrator, from, to) async {
+      if (from < 35) await _createPaidCorrectionArchive();
       if (from < 34) await _createPendingBusiness();
       if (from >= 13 && from < 33) {
         await migrator.addColumn(registerUiPreferences, registerUiPreferences.pinnedDockActions);
@@ -1151,7 +1153,7 @@ class RegisterDatabase extends _$RegisterDatabase {
     StoreOperatingEvent event,
     Json response,
   ) => transaction(() async {
-    if (event.createsSale) {
+    if (await _isCurrentPaymentEvent(event)) {
       await saveSettlement(event.resourceId, response);
     }
     await (update(
@@ -1164,6 +1166,14 @@ class RegisterDatabase extends _$RegisterDatabase {
       ),
     );
   });
+
+  Future<bool> _isCurrentPaymentEvent(StoreOperatingEvent event) async {
+    if (!event.createsSale) return false;
+    final row = await (select(localSales)..where((r) => r.id.equals(event.resourceId))).getSingleOrNull();
+    if (row == null) return false;
+    final key = jsonObjectFromString(row.request)['register_command_id'];
+    return key == null || key == event.commandId;
+  }
 
   Future<void> failStoreEvent(
     StoreOperatingEvent event,
@@ -1180,7 +1190,7 @@ class RegisterDatabase extends _$RegisterDatabase {
         retryAt: retryAt == null ? const Value.absent() : Value(retryAt),
       ),
     );
-    if (event.createsSale && retryAt == null) {
+    if (retryAt == null && await _isCurrentPaymentEvent(event)) {
       await (update(
         saleOutbox,
       )..where((row) => row.saleId.equals(event.resourceId))).write(
@@ -1254,7 +1264,7 @@ class RegisterDatabase extends _$RegisterDatabase {
         recoveryReason: reason,
       ),
     );
-    if (event.createsSale) {
+    if (await _isCurrentPaymentEvent(event)) {
       await (update(
         saleOutbox,
       )..where((row) => row.saleId.equals(event.resourceId))).write(
@@ -1377,10 +1387,42 @@ class RegisterDatabase extends _$RegisterDatabase {
           .getSingleOrNull() !=
       null;
 
+  Future<void> _createPaidCorrectionArchive() => customStatement('''
+    CREATE TABLE IF NOT EXISTS paid_correction_archive (
+      sale_id TEXT NOT NULL, paid_revision INTEGER NOT NULL,
+      operator_id TEXT NOT NULL, reason TEXT NOT NULL, reopened_at TEXT NOT NULL,
+      original_checkout TEXT NOT NULL, PRIMARY KEY (sale_id, paid_revision))
+  ''');
+
+  Future<void> saveReopenedOrder({
+    required String profileId, required Json payload, required LocalSale? original,
+    required String actorId, required String reason, required int paidRevision,
+    bool storeCheckout = false,
+  }) => transaction(() async {
+    final id = payload['id'] as String;
+    if (original != null) {
+      final current = await originalSale(profileId, original.id);
+      if (current == null || current.settlement != original.settlement ||
+          await hasReversal(original.id)) {
+        throw const FormatException('BILL_CHANGED');
+      }
+      await customStatement('INSERT INTO paid_correction_archive VALUES (?,?,?,?,?,?)',
+          [id, paidRevision, actorId, reason, DateTime.now().toUtc().toIso8601String(),
+           jsonEncode(original.toJson())]);
+      final released = await (delete(saleOutbox)..where((row) =>
+          row.saleId.equals(original.id) & (storeCheckout ? row.status.isIn(['synced','pending']) : row.status.equals('synced')))).go();
+      if (released != 1) throw const FormatException('SYNC_REQUIRED');
+      await (delete(localSales)..where((row) => row.id.equals(original.id))).go();
+    }
+    await holdBill(id: id, profileId: profileId, payload: payload,
+        tableId: payload['table_id'] as String?, workingDayId: payload['working_day_id'] as String?,
+        allowOccupiedTable: true);
+  });
+
   Future<StoreOperatingEvent?> checkoutEvent(String id) =>
       (select(storeOperatingEvents)..where(
             (row) => row.resourceId.equals(id) & row.kind.equals('checkout'),
-          ))
+          )..orderBy([(r) => OrderingTerm.desc(r.sequence)])..limit(1))
           .getSingleOrNull();
 
   Future<List<String>> pendingShiftBillIds(String profileId) async {
@@ -1403,6 +1445,17 @@ class RegisterDatabase extends _$RegisterDatabase {
             (row) => row.profileId.equals(profileId) & row.id.equals(id),
           ))
           .getSingleOrNull();
+
+  Future<List<HeldBill>> pendingBillsById(String profileId, Set<String> ids) =>
+      (select(heldBills)..where((row) => row.profileId.equals(profileId) & row.id.isIn(ids))).get();
+
+  Future<bool> hasFinishedBill(String profileId, String id) async {
+    if (await originalSale(profileId, id) != null) return true;
+    final discarded = select(discardedBills)
+      ..where((row) => row.profileId.equals(profileId) & row.billId.equals(id))
+      ..limit(1);
+    return await discarded.getSingleOrNull() != null;
+  }
 
   Future<int> nextHeldSplitIndex(String profileId, String rootId) async {
     final row = await customSelect(
@@ -1722,6 +1775,7 @@ class RegisterDatabase extends _$RegisterDatabase {
                   storeDevices.revokedAt.isNull(),
             ))
             .getSingleOrNull();
+
     return row == null
         ? null
         : (
@@ -1874,6 +1928,14 @@ class RegisterDatabase extends _$RegisterDatabase {
             ..limit(1))
           .getSingleOrNull();
 
+  Future<bool> hasFailedOrderUpdate(String saleId, {int? before}) async {
+    final query = select(submittedOrderJobs)
+      ..where((row) => row.saleId.equals(saleId) & row.status.equals('attention'))
+      ..limit(1);
+    if (before != null) query.where((row) => row.sequence.isSmallerThanValue(before));
+    return await query.getSingleOrNull() != null;
+  }
+
   Future<bool> submittedOrderPrecedesSale(
     SubmittedOrderJob submitted,
     SaleOutboxData paid,
@@ -1981,33 +2043,92 @@ class RegisterDatabase extends _$RegisterDatabase {
     );
   }
 
-  Stream<RegisterHistory> watchSalesHistory(RegisterHistoryScope scope) =>
-      customSelect(
-        'SELECT 1',
-        readsFrom: {
-          localSales,
-          saleOutbox,
-          heldBills,
-          discardedBills,
-          submittedOrderJobs,
-          storeOperatingEvents,
-        },
-      ).watch().asyncMap((_) => salesHistory(scope));
+  Stream<RegisterHistory> watchSalesHistory(
+    RegisterHistoryScope scope, {
+    HistorySelection? selection,
+  }) => customSelect(
+    'SELECT 1',
+    readsFrom: {
+      localSales,
+      saleOutbox,
+      heldBills,
+      discardedBills,
+      submittedOrderJobs,
+      storeOperatingEvents,
+    },
+  ).watch().asyncMap((_) => salesHistory(scope, selection: selection));
 
   Future<RegisterHistory> salesHistory(
-    RegisterHistoryScope scope,
-  ) => transaction(() async {
+    RegisterHistoryScope scope, {
+    HistorySelection? selection,
+  }) => transaction(() async {
     final inProfile = localSales.profileId.equals(scope.profileId);
     final field = scope.period.operatingField;
     final quotedPeriod = localSales.request.jsonExtract<String>(
       '\$.draft.expected_context.$field',
     );
-    final inPeriod =
-        quotedPeriod.equals(scope.id) |
-        (quotedPeriod.isNull() &
-            localSales.settlement
-                .jsonExtract<String>('\$.$field')
-                .equals(scope.id));
+    final businessDate = coalesce([
+      localSales.request.jsonExtract<String>(r'$.receipt.business_date'),
+      localSales.request.jsonExtract<String>(
+        r'$.draft.expected_context.business_date',
+      ),
+      localSales.settlement.jsonExtract<String>(r'$.business_date'),
+    ]);
+    final dates = selection?.dates;
+    Expression<bool> inPeriod = selection != null
+        ? (dates == null
+              ? const Constant(true)
+              : businessDate.isBetweenValues(dates.from, dates.to))
+        : quotedPeriod.equals(scope.id) |
+              (quotedPeriod.isNull() &
+                  localSales.settlement
+                      .jsonExtract<String>('\$.$field')
+                      .equals(scope.id));
+    final cached = selection?.shift != null || selection?.day != null
+        ? await readSnapshot(scope.profileId)
+        : null;
+    final context = cached?['context'] as Map?;
+    Expression<bool> periodMatches(
+      Expression<String> id,
+      Expression<String> number,
+      String term,
+      String section,
+    ) {
+      final period = context?[section] as Map?;
+      final currentNumber = period?['document_number']
+          ?.toString()
+          .toLowerCase();
+      return id.lower().contains(term.toLowerCase()) |
+          number.lower().contains(term.toLowerCase()) |
+          (currentNumber?.contains(term.toLowerCase()) == true &&
+                  period?['id'] is String
+              ? id.equals(period!['id'] as String)
+              : const Constant(false));
+    }
+
+    for (final (field, section, term) in [
+      ('shift', 'cashier_shift', selection?.shift),
+      ('working_day', 'working_day', selection?.day),
+    ]) {
+      if (term == null) continue;
+      final id = coalesce([
+        localSales.request.jsonExtract<String>('\$.receipt.${field}_id'),
+        localSales.request.jsonExtract<String>(
+          '\$.draft.expected_context.${field}_id',
+        ),
+        localSales.settlement.jsonExtract<String>('\$.${field}_id'),
+      ]);
+      inPeriod =
+          inPeriod &
+          periodMatches(
+            id,
+            localSales.request.jsonExtract<String>(
+              '\$.receipt.${field}_number',
+            ),
+            term,
+            section,
+          );
+    }
     final current = select(localSales).join([
       innerJoin(saleOutbox, saleOutbox.saleId.equalsExp(localSales.id)),
     ])..where(inProfile & inPeriod);
@@ -2054,8 +2175,32 @@ class RegisterDatabase extends _$RegisterDatabase {
                 RegisterHistoryPeriod.workingDay => row.workingDayId,
                 RegisterHistoryPeriod.businessDate => row.businessDate,
               };
-              return row.profileId.equals(scope.profileId) &
-                  field.equals(scope.id);
+              Expression<bool> matches = selection == null
+                  ? field.equals(scope.id)
+                  : dates == null
+                  ? const Constant(true)
+                  : row.businessDate.isBetweenValues(dates.from, dates.to);
+              if (selection?.shift case final term?) {
+                matches =
+                    matches &
+                    periodMatches(
+                      row.shiftId,
+                      row.payload.jsonExtract<String>(r'$.shift_number'),
+                      term,
+                      'cashier_shift',
+                    );
+              }
+              if (selection?.day case final term?) {
+                matches =
+                    matches &
+                    periodMatches(
+                      row.workingDayId,
+                      row.payload.jsonExtract<String>(r'$.working_day_number'),
+                      term,
+                      'working_day',
+                    );
+              }
+              return row.profileId.equals(scope.profileId) & matches;
             }))
             .get();
     final orderJobs =
@@ -2068,7 +2213,12 @@ class RegisterDatabase extends _$RegisterDatabase {
               ..where(
                 (row) =>
                     row.profileId.equals(scope.profileId) &
-                    row.kind.isIn(['submit_sale', 'cancel_sale', 'split_bill']) &
+                    row.kind.isIn([
+                      'submit_sale',
+                      'cancel_sale',
+                      'split_bill',
+                      'reopen_sale',
+                    ]) &
                     row.status.equals('synced').not(),
               )
               ..orderBy([(row) => OrderingTerm.asc(row.sequence)]))

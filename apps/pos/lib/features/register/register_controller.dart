@@ -12,6 +12,7 @@ import '../sales/sales_register.dart';
 import '../../core/api_endpoint.dart';
 import '../../core/business_registers.dart';
 import '../../core/pos_api.dart';
+import '../../core/register_history_scope.dart';
 import '../../core/pricing.dart';
 import '../../core/register_access.dart';
 import '../../core/register_authority.dart';
@@ -258,7 +259,7 @@ class RegisterController extends GetxController implements SalesRegister {
       await connectToApi(setup.apiOrigin);
       stage.value = RegisterStage.locked;
     }
-  });
+  }, showLoading: false);
 
   Future<void> connectToApi(String origin) async {
     final api = _api ??= PosApi(origin);
@@ -322,13 +323,16 @@ class RegisterController extends GetxController implements SalesRegister {
   }
 
   @override
-  Future<void> run(Future<void> Function() action) async {
+  Future<void> run(
+    Future<void> Function() action, {
+    bool showLoading = true,
+  }) async {
     if (busy.value) return;
     busy.value = true;
     message.value = null;
     LoadingHandle? loading;
     try {
-      if (!app.isLoading) loading = await app.showLoading();
+      if (showLoading && !app.isLoading) loading = await app.showLoading();
       await action();
     } catch (error) {
       showError(error);
@@ -1255,26 +1259,80 @@ class RegisterController extends GetxController implements SalesRegister {
   }
 
   @override
+  Future<List<HeldBill>> readPendingBills(String profileId, String operatorId, Set<String> ids) async {
+    if (!network.isTill) return database.pendingBillsById(profileId, ids);
+    final result = await network.salesHistory(operatorId, heldIds: ids.toList());
+    if (result['held'] is! List) throw const FormatException('SYNC_REQUIRED');
+    return jsonRows(result['held'])
+        .where((row) => ids.contains(row['id']))
+        .map(HeldBill.fromJson)
+        .where((bill) => bill.profileId == profileId)
+        .toList();
+  }
+
+  @override
   Future<Json> readSalesHistory(
     String operatorId, {
     int? serverPage,
     String? saleId,
-  }) {
-    if (network.isTill) {
-      return network.salesHistory(
-        operatorId,
-        serverPage: serverPage,
-        saleId: saleId,
-      );
+  }) async {
+    final setup = installation.value;
+    final till = network.isTill;
+    final result = till
+        ? await network.salesHistory(
+            operatorId,
+            serverPage: serverPage,
+            saleId: saleId,
+          )
+        : await access.withSession(
+            api,
+            operatorId,
+            (token) => saleId == null
+                ? api.activeSalesPage(token, serverPage!)
+                : api.request(ApiEndpoint.saleById(saleId), token: token),
+            profileId: setup?.profileId,
+          );
+    // A successful bill read can precede the next background connection poll.
+    if (saleId != null &&
+        result['id'] == saleId &&
+        setup != null &&
+        result['business_id'] == setup.businessId &&
+        result['profile_id'] == setup.profileId &&
+        installation.value?.businessId == setup.businessId &&
+        installation.value?.profileId == setup.profileId &&
+        operator.value?.id == operatorId &&
+        network.isTill == till) {
+      online.value = true;
     }
-    return access.withSession(
-      api,
-      operatorId,
-      (token) => saleId == null
-          ? api.activeSalesPage(token, serverPage!)
-          : api.request(ApiEndpoint.saleById(saleId), token: token),
-    );
+    return result;
   }
+
+  @override
+  Future<Json> readFilteredSalesHistory(
+    String operatorId,
+    HistorySelection? selection, {
+    int? serverPage,
+    List<String>? ids,
+  }) => network.isTill
+      ? network.salesHistory(
+          operatorId,
+          serverPage: serverPage,
+          selection: selection,
+          historyIds: ids,
+        )
+      : access.withSession(
+          api,
+          operatorId,
+          (token) => api.activeSalesPage(
+            token,
+            serverPage!,
+            filters: {
+              ...historyParameters(selection),
+              if (ids != null) 'history_ids': ids.join(','),
+            },
+          ),
+          profileId: installation.value?.profileId,
+        );
 
   Future<Json> requestCustomers(Json input) async {
     final active = operator.value;

@@ -204,8 +204,9 @@
       "corrections": "Bill corrections"
     },
     "descriptions": {
-      "allow_void_bill": "Permit voiding a bill.",
-      "allow_edit_closed_bill": "Permit changes to a completed bill."
+      "allow_void_bill": "Cancel a pending or unclosed bill before payment.",
+      "allow_edit_closed_bill": "Permit changes to a completed bill.",
+      "allow_void_closed_bill": "Reverse a bill that has received payment and is closed."
     },
     "userCapacity": "{count} of {limit} users used",
     "unlimitedUsers": "{count} users · Unlimited",
@@ -238,7 +239,7 @@
     "removeMessage": "{name} will lose access to this business and its POS profiles.",
     "actions": {
       "allow_accept_payment": "Allow accept payment",
-      "allow_void_bill": "Allow void bill",
+      "allow_void_bill": "Allow void unclosed bill",
       "allow_edit_closed_bill": "Allow edit closed bill",
       "allow_start_working_day": "Allow start working day",
       "allow_close_working_day": "Allow close working day",
@@ -250,7 +251,8 @@
       "allow_discount_on_item": "Allow discount on item",
       "allow_discount_on_bill": "Allow discount on bill",
       "allow_process_payment": "Allow process payment",
-      "allow_cancel_print_bill": "Allow cancel print bill"
+      "allow_cancel_print_bill": "Allow cancel print bill",
+      "allow_void_closed_bill": "Allow void closed bill"
     }
   },
   "selling": {

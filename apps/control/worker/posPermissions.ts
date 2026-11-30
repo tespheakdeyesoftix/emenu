@@ -1,9 +1,10 @@
-import { userPermissions, type UserPermission } from "../../../shared/userPermissions";
+import { explicitUserPermissionKeys, userPermissions, type UserPermission } from "../../../shared/userPermissions";
 import { PosError, type PosContext } from "./posApiCore";
 
 export function permissionSql(key: UserPermission, user = "u", role = "m.role") {
-  const fallback = ["allow_start_working_day","allow_close_working_day"].includes(key)
-    ? `CASE WHEN ${role}='manager' THEN 1 ELSE 0 END` : "1";
+  const fallback = explicitUserPermissionKeys.includes(key) ? "0"
+    : ["allow_start_working_day","allow_close_working_day"].includes(key)
+      ? `CASE WHEN ${role}='manager' THEN 1 ELSE 0 END` : "1";
   return `(${role}='owner' OR COALESCE(json_extract(${user}.permissions,'$.${key}'),${fallback})=1)`;
 }
 export function requirePosPermission(context: PosContext, key: UserPermission) {

@@ -379,23 +379,51 @@ extension HeldBillMethods on SaleService {
     return saved;
   }
 
-  Future<bool> openHeldBillFromHistory(HeldBill bill) => openPendingOrder(bill.id);
+  Future<bool> openHeldBillFromHistory(HeldBill bill) {
+    if (bill.profileId != installation.value?.profileId) {
+      message.value = 'WRONG_PROFILE';
+      return Future.value(false);
+    }
+    return openPendingOrder(bill.id, refresh: true);
+  }
 
   /// Opens a closing-shift order directly without losing the current draft.
-  Future<bool> openPendingOrder(String id) async {
+  Future<bool> openPendingOrder(String id, {bool refresh = false}) async {
     if (busy.value || commandPending.value || operator.value == null) return false;
     final profile = installation.value?.profileId;
     final actor = operator.value;
+    if (profile == null || actor == null) return false;
+    final pairedAtStart = paired.value;
     bool isCurrent() => installation.value?.profileId == profile &&
-        identical(operator.value, actor);
-    HeldBill? find() => heldBills.where((bill) =>
-        bill.id == id && bill.profileId == profile).firstOrNull;
-    var target = find();
+        identical(operator.value, actor) && paired.value == pairedAtStart;
+    HeldBill? find(String key) => heldBills.where((bill) =>
+        bill.id == key && bill.profileId == profile).firstOrNull;
+    final active = _activeBill.value;
+    final ids = {id, ?active?.id};
+    Future<bool> refreshBills() async {
+      try {
+        final bills = await register.readPendingBills(profile, actor.id, ids);
+        if (!isCurrent() || busy.value || commandPending.value) return false;
+        heldBills.assignAll([
+          for (final bill in heldBills)
+            if (bill.profileId != profile || !ids.contains(bill.id)) bill,
+          ...bills,
+        ]);
+        return true;
+      } catch (error) {
+        if (isCurrent()) register.showError(error);
+        return false;
+      }
+    }
+    final stale = active != null && find(active.id)?.revision != active.revision;
+    if ((refresh || stale || find(id) == null) && !await refreshBills()) return false;
+    if (_activeBill.value != active) return false;
+    var target = find(id);
     if (target == null) {
-      message.value = 'BILL_CHANGED';
+      message.value = 'pending_bill_no_longer_open';
       return false;
     }
-    if (activeBillId == id) {
+    if (active?.id == id && active?.revision == target.revision) {
       selectTab(SaleService.sellTab);
       return true;
     }
@@ -404,7 +432,18 @@ extension HeldBillMethods on SaleService {
       return false;
     }
     if (hasCartDraft) {
-      if (emptyCounterSelection || (activeBillId != null && !hasUnsavedBillChanges)) {
+      if (active != null && find(active.id)?.revision != active.revision) {
+        final dialogContext = Get.overlayContext;
+        if (dialogContext == null || !dialogContext.mounted) return false;
+        final discard = await confirmDiscard(dialogContext, 'resume_discard_stale_cart');
+        if (!discard || !isCurrent() || _activeBill.value != active || !await refreshBills()) return false;
+        if (_activeBill.value != active) return false;
+        if (find(id) == null) {
+          message.value = 'pending_bill_no_longer_open';
+          return false;
+        }
+        if (!await discardCart()) return false;
+      } else if (emptyCounterSelection || (activeBillId != null && !hasUnsavedBillChanges)) {
         if (!await discardCart()) return false;
       } else if (activeBillId == null && tableId.value != null) {
         if (!await _parkTableDraft(tableId.value!)) return false;
@@ -414,9 +453,9 @@ extension HeldBillMethods on SaleService {
       }
     }
     if (!isCurrent()) return false;
-    target = find();
+    target = find(id);
     if (target == null) {
-      message.value = 'BILL_CHANGED';
+      message.value = 'pending_bill_no_longer_open';
       return false;
     }
     resumeBill(target);
@@ -424,12 +463,22 @@ extension HeldBillMethods on SaleService {
   }
 
   void resumeBill(HeldBill bill) {
+    if (bill.profileId != installation.value?.profileId) {
+      message.value = 'WRONG_PROFILE';
+      return;
+    }
     if (!cartEditable) return;
     if (hasCartDraft) {
       message.value = 'HOLD_CURRENT_BILL';
       return;
     }
     final saved = jsonObject(jsonDecode(bill.payload));
+    if (saved['hosted_revision'] != null &&
+        (bill.workingDayId != operatingContext['working_day_id'] ||
+         saved['operating_context']?['shift_id'] != operatingContext['shift_id'])) {
+      message.value = 'SALE_CONTEXT_CHANGED';
+      return;
+    }
     _quoteContext.value = jsonObject(saved['quote_context']);
     _saleType.value = saved['sale_type'] as String?;
     _deliveryCompany.value = saved['delivery_company'] as String?;
@@ -446,6 +495,7 @@ extension HeldBillMethods on SaleService {
     _billDiscount.value = readBillDiscount(saved['bill_discount']);
     _activeBill.value = (id: bill.id, revision: bill.revision);
     cart.assignAll(CartLine.billLines(saved));
+    _lastAdded.value = null;
     voidedLines.assignAll(
       jsonRows(saved['voided_lines']).map(CartLine.fromHeldSnapshot),
     );

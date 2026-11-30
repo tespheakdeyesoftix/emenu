@@ -86,6 +86,7 @@ extension SaleDraftMethods on SaleService {
       }
     }
     cart.assignAll(lines.map(_restoreDraftLine));
+    _lastAdded.value = null;
     voidedLines.assignAll(
       jsonRows(saved['voided_lines']).map(CartLine.fromHeldSnapshot),
     );

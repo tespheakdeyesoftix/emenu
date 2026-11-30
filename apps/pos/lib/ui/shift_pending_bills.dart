@@ -208,6 +208,7 @@ class _PendingBillCard extends StatelessWidget {
   String _kind(Json job) => (switch (job['kind']) {
     'checkout' => 'queue_payment',
     'reversal' => 'reverse_sale',
+    'reopen_sale' => 'reopen_order',
     'request_bill' => 'table_bill_requested',
     'cancel_sale' => 'sale_void_bill',
     'cancel_print_bill' => 'cancel_print_bill',

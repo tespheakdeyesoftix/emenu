@@ -11,6 +11,46 @@ enum RegisterHistoryPeriod {
   final String operatingField;
 }
 
+/// Inclusive business dates, shared by the local database, store host and API.
+typedef HistoryDates = ({String from, String to});
+
+typedef HistorySelection = ({HistoryDates? dates, String? shift, String? day});
+
+Map<String, String> historyParameters(HistorySelection? selection) => {
+  'history_from': ?selection?.dates?.from,
+  'history_to': ?selection?.dates?.to,
+  'history_shift': ?selection?.shift,
+  'history_day': ?selection?.day,
+};
+
+HistorySelection? historySelectionFrom(Json input) {
+  final from = input['history_from'], to = input['history_to'];
+  final shift = input['history_shift'], day = input['history_day'];
+  if (from == null && to == null && shift == null && day == null) return null;
+  final datePattern = RegExp(r'^\d{4}-\d{2}-\d{2}$');
+  if ((from != null || to != null) &&
+          (from is! String ||
+              to is! String ||
+              !datePattern.hasMatch(from) ||
+              !datePattern.hasMatch(to) ||
+              from.compareTo(to) > 0) ||
+      [shift, day].any(
+        (v) =>
+            v != null && (v is! String || v.trim().isEmpty || v.length > 120),
+      )) {
+    throw const PosApiError(
+      400,
+      'INVALID_INPUT',
+      'Invalid sale history filters.',
+    );
+  }
+  return (
+    dates: from == null ? null : (from: from as String, to: to as String),
+    shift: shift as String?,
+    day: day as String?,
+  );
+}
+
 class RegisterHistoryScope {
   const RegisterHistoryScope(
     this.profileId,

@@ -2278,7 +2278,7 @@
           "POS sales"
         ],
         "summary": "Void an unpaid bill",
-        "description": "Requires allow_void_bill. Retains the bill and its items, sets the sale status to cancelled, and records the supplied reason.",
+        "description": "Requires allow_void_bill (Allow void unclosed bill). Applies only to unpaid open/submitted/bill-requested sales, retaining the bill and items, setting status to cancelled and recording the reason. Paid/closed bills use /reverse and require allow_void_closed_bill.",
         "security": [
           {
             "PosBearer": []
@@ -2325,7 +2325,7 @@
           "POS sales"
         ],
         "summary": "Record a full reversal of a paid sale",
-        "description": "Requires an owner or manager. The API records the reversal after external refunds have been handled.",
+        "description": "Requires allow_void_closed_bill for the current operator, independently of allow_void_bill and allow_edit_closed_bill. Staff with a valid profile grant can use it when enabled. The API records a linked reversal after external refunds have been handled; it retains the original sale and payments.",
         "security": [
           {
             "PosBearer": []
@@ -7230,7 +7230,7 @@
       },
       "UserPermissions": {
         "type": "object",
-        "description": "Effective user grants. Owners always have all grants. Bill correction flags are managed in Admin Control and default to false for other existing users; using those actions requires client support.",
+        "description": "Effective user grants. Owners always have all grants. Staff and managers need explicit, separate permission to void unclosed bills or reverse paid/closed bills. Older Admin clients may omit new permission fields without resetting saved choices.",
         "additionalProperties": false,
         "required": [
           "allow_start_working_day",
@@ -7245,6 +7245,7 @@
           "allow_process_payment",
           "allow_cancel_print_bill",
           "allow_void_bill",
+          "allow_void_closed_bill",
           "allow_edit_closed_bill",
           "allow_accept_payment"
         ],
@@ -7284,13 +7285,18 @@
             "type": "boolean"
           },
           "allow_void_bill": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Allow void unclosed bill: cancel an unpaid open, submitted or bill-requested sale. Does not authorize paid sale reversals."
           },
           "allow_edit_closed_bill": {
             "type": "boolean"
           },
           "allow_accept_payment": {
             "type": "boolean"
+          },
+          "allow_void_closed_bill": {
+            "type": "boolean",
+            "description": "Allow void closed bill: authorize a full reversal of an original paid sale. Defaults to false for staff and managers unless explicitly enabled; always true for owners. Does not authorize unpaid cancellation."
           }
         }
       },

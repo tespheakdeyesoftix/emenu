@@ -425,7 +425,7 @@ function expectedCounts(db: D1Database, shiftId: string) {
       SELECT coalesce(t.payment_type_id, CASE WHEN p.payment_kind='cash' THEN (
         SELECT min(d.payment_type_id) FROM configured d WHERE d.payment_kind='cash' AND d.currency=p.currency
       ) END, p.payment_type_id) AS tender_id, p.*
-      FROM sales s JOIN sale_payments p ON p.sale_id=s.id
+      FROM sales s JOIN active_sale_payments p ON p.sale_id=s.id
       LEFT JOIN configured t ON t.payment_type_id=p.payment_type_id AND t.currency=p.currency
       WHERE s.shift_id=?1 AND s.status='paid'
     ), entries(payment_type_id,payment_type_name,payment_kind,currency,kind,amount) AS (

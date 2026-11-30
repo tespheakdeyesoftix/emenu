@@ -2,18 +2,48 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:timezone/data/latest_all.dart' as timezones;
 
 import 'core/business_registers.dart';
 import 'core/register_access.dart';
+import 'core/register_directory.dart';
 import 'features/register/register_controller.dart';
 import 'ui/register_app.dart';
+import 'ui/pos_splash_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  final screen = ValueNotifier<Widget>(const PosSplashApp());
+  runApp(
+    ValueListenableBuilder<Widget>(
+      valueListenable: screen,
+      builder: (_, page, _) => page,
+    ),
+  );
+  // Display the window before opening storage or initializing the register.
+  await WidgetsBinding.instance.endOfFrame;
+  try {
+    await _initializePos(screen);
+  } catch (error, stack) {
+    FlutterError.reportError(
+      FlutterErrorDetails(
+        exception: error,
+        stack: stack,
+        library: 'POS startup',
+      ),
+    );
+    screen.value = const PosSplashApp(
+      error: Text(
+        'Unable to start ePOS. Please close the app and try again.',
+        textAlign: TextAlign.center,
+      ),
+    );
+  }
+}
+
+Future<void> _initializePos(ValueNotifier<Widget> screen) async {
   timezones.initializeTimeZones();
-  final support = await getApplicationSupportDirectory();
+  final support = await registerSupportDirectory();
   const dataProfile = String.fromEnvironment('POS_DATA_PROFILE');
   if (dataProfile.isNotEmpty &&
       !RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$').hasMatch(dataProfile)) {
@@ -29,7 +59,6 @@ Future<void> main() async {
   await folder.create(recursive: true);
   final registers = BusinessRegisters(folder);
   await registers.restore();
-  final screen = ValueNotifier<Widget>(const SizedBox.shrink());
 
   RegisterController mount(RegisterAccess access, Locale locale) {
     late final RegisterController controller;
@@ -48,10 +77,7 @@ Future<void> main() async {
           rethrow;
         }
         final currentLocale = Get.locale ?? locale;
-        screen.value = const MaterialApp(
-          debugShowCheckedModeBanner: false,
-          home: Scaffold(body: Center(child: CircularProgressIndicator())),
-        );
+        screen.value = const PosSplashApp();
         await WidgetsBinding.instance.endOfFrame;
         late final RegisterController target;
         try {
@@ -74,10 +100,4 @@ Future<void> main() async {
   }
 
   mount(await registers.open(), const Locale('km'));
-  runApp(
-    ValueListenableBuilder<Widget>(
-      valueListenable: screen,
-      builder: (_, page, _) => page,
-    ),
-  );
 }

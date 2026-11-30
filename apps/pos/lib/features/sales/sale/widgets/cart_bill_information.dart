@@ -32,7 +32,9 @@ class CartBillInformation extends GetView<SaleController> {
     );
 
     if (!service.cartEditable) return chip(null);
-    if (type != 'delivery') return chip(() => controller.changeSaleType(context));
+    if (type != 'delivery' || !choices.allows('delivery')) {
+      return chip(() => controller.changeSaleType(context));
+    }
     return MenuAnchor(
       builder: (_, menu, _) => chip(menu.isOpen ? menu.close : () => menu.open()),
       menuChildren: [

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../shared/forms/search_input_field.dart';
-import '../../core/pos_api.dart';
 
 import 'sale/sell_view.dart';
 import 'sale/widgets/sale_screen_settings_menu.dart';
@@ -18,61 +17,43 @@ typedef SaleLayout = Widget Function(
 
 /// The sales entry point hosts either the table plan or the current sale.
 class SaleScreen extends GetView<SaleController> {
-  const SaleScreen({super.key, required this.layout})
-    : orderPanel = null,
-      onProductSelected = null,
-      orderQuantities = const {};
-
-  const SaleScreen.order({
-    super.key,
-    required this.layout,
-    required Widget this.orderPanel,
-    required ValueChanged<Json> this.onProductSelected,
-    required this.orderQuantities,
-  });
+  const SaleScreen({super.key, required this.layout});
 
   final SaleLayout layout;
-  final Widget? orderPanel;
-  final ValueChanged<Json>? onProductSelected;
-  final Map<String, num> orderQuantities;
 
   @override
   Widget build(BuildContext context) {
     Widget sale() => layout(
-      SellView(
-        orderPanel: orderPanel,
-        onProductSelected: onProductSelected,
-        orderQuantities: orderQuantities,
-      ),
-      trailing: orderPanel == null ? const SaleScreenSettingsMenu() : null,
+      const SellView(),
+      trailing: const SaleScreenSettingsMenu(),
       search: SearchInputField(
+        autofocus: MediaQuery.sizeOf(context).width < 800,
         controller: controller.search,
         onChanged: controller.searchChanged,
         onClear: controller.clearSearch,
         onSubmitted: (input) {
           final product = controller.searchSubmitted(input);
           if (product == null) return;
-          if (onProductSelected != null) {
-            onProductSelected!(product);
-          } else {
-            controller.addProduct(context, product);
-          }
+          controller.addProduct(context, product);
         },
       ),
     );
-    // A reopened bill already identifies its table, including tableless orders.
-    if (orderPanel != null) return sale();
-    return Obx(
-      () => controller.showTablePlan
-          ? OrderDeskHistory(
-              key: ValueKey(controller.service.installation.value?.profileId),
-              sales: controller.service,
-              child: layout(
-                const TablePlanView(),
-                trailing: const SaleScreenSettingsMenu(),
-              ),
+    return Obx(() {
+      final tablePlan = controller.showTablePlan;
+      final screen = tablePlan
+          ? layout(
+              const TablePlanView(),
+              trailing: const SaleScreenSettingsMenu(),
             )
-          : sale(),
-    );
+          : sale();
+      if (!tablePlan && controller.service.tableMode == 'required') {
+        return screen;
+      }
+      return OrderDeskHistory(
+        key: ValueKey(controller.service.installation.value?.profileId),
+        sales: controller.service,
+        child: screen,
+      );
+    });
   }
 }

@@ -99,7 +99,7 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
         copies: _copies,
       );
       sent = await Printing.layoutPdf(
-        name: 'eMenu POS $_number',
+        name: 'ePOS $_number',
         format: document.format,
         dynamicLayout: false,
         onLayout: (_) async => document.bytes,
@@ -154,7 +154,7 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
                                   title.isNotEmpty
                                       ? title
                                       : (_receipt['business_name'] as String? ??
-                                            'eMenu POS'),
+                                            'ePOS'),
                                   textAlign: TextAlign.center,
                                   style: const TextStyle(
                                     fontSize: 20,

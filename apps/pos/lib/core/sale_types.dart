@@ -23,6 +23,8 @@ class ProfileSaleTypes {
         .toList();
   }
 
+  bool allows(String code) => types.any((type) => type['code'] == code);
+
   List<Json> get companies =>
       jsonRows(context['delivery_companies'] ?? _business['delivery_companies'])
           .where((row) => row['enabled'] != false)

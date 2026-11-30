@@ -576,7 +576,7 @@ class RegisterAccess {
       method: 'POST',
       token: token,
       body: await (await _signingKey()).descriptor(
-        'eMenu POS ${Platform.operatingSystem}',
+        'ePOS ${Platform.operatingSystem}',
       ),
     );
     if (reply['user_id'] != id || reply['id'] is! String) {

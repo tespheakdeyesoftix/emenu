@@ -1,6 +1,6 @@
-# eMenu POS
+# ePOS
 
-Flutter register for eMenu POS API v1. Khmer is the default language. Use the language button to switch to English.
+Flutter register for ePOS API v1. Khmer is the default language. Use the language button to switch to English.
 
 Run `emenu_pos.exe` from its Windows release folder with the bundled DLLs and `data` directory. Close the previous POS window before opening an updated build.
 
@@ -91,6 +91,19 @@ Offline operations require the Worker update and migration `0065_pos_store_autho
 Username sign-in requires the Worker update and migration `0066_pos_staff_usernames.sql`. An owner or manager needs a valid saved session on the till for username sign-in. Staff can use their eMenu email on an activated till if the owner session needs renewal.
 
 ## Development checks
+
+### App branding
+
+`assets/branding/pos_logo.png` is the source logo for the startup screen and
+Windows/Android app icons. The splash appears while local storage and the register
+initialize, without an artificial startup delay. Android also uses the logo on
+its native launch screen, including Android 12 and later.
+
+After replacing the source logo, run `pwsh -File tool/generate_branding.ps1` on
+Windows to regenerate the multi-size Windows ICO and Android density assets.
+Rebuild the application to include updated launcher icons.
+
+### Checks
 
 ```text
 dart run build_runner build

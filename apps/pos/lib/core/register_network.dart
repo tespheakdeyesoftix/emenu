@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 
 import 'api_endpoint.dart';
 import 'pos_api.dart';
+import 'register_history_scope.dart';
 import 'register_access.dart';
 import 'register_authority.dart';
 import 'register_database.dart';
@@ -101,15 +102,23 @@ class RegisterNetwork {
           await _db.saveSnapshot(profileId, snapshot);
         });
       },
-      readServerSaleHistory: (operatorId, profileId, page, saleId) =>
-          access.withSession(
-            api,
-            operatorId,
-            (token) => saleId == null
-                ? api.activeSalesPage(token, page!)
-                : api.request(ApiEndpoint.saleById(saleId), token: token),
-            profileId: profileId,
-          ),
+      readServerSaleHistory:
+          (operatorId, profileId, page, saleId, selection, ids) =>
+              access.withSession(
+                api,
+                operatorId,
+                (token) => saleId == null
+                    ? api.activeSalesPage(
+                        token,
+                        page!,
+                        filters: {
+                          ...historyParameters(selection),
+                          if (ids != null) 'history_ids': ids.join(','),
+                        },
+                      )
+                    : api.request(ApiEndpoint.saleById(saleId), token: token),
+                profileId: profileId,
+              ),
       requestCustomerDirectory: (operatorId, profileId, input) =>
           _cloudCustomerDirectory(api, operatorId, profileId, input),
       onVerified: (context, token) async {
@@ -343,10 +352,16 @@ class RegisterNetwork {
     String operatorId, {
     int? serverPage,
     String? saleId,
+    List<String>? heldIds,
+    HistorySelection? selection,
+    List<String>? historyIds,
   }) async => _till!.salesHistory(
     await _staff(operatorId),
     serverPage: serverPage,
     saleId: saleId,
+    heldIds: heldIds,
+    selection: selection,
+    historyIds: historyIds,
   );
 
   Future<Json> customerDirectory(
@@ -501,7 +516,7 @@ class RegisterNetwork {
       if (verify &&
           !action.consumesCart &&
           action != RegisterAction.requestTableBills &&
-          action != RegisterAction.reverseSale) {
+          action != RegisterAction.reverseSale && action != RegisterAction.reopenSale) {
         try {
           found =
               (await shiftManagement(command.operatorId, {

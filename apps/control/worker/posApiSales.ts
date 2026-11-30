@@ -25,7 +25,6 @@ import {
   registerTaxSettings,
   promoteProfile,
   recordId,
-  requireManager,
   respond,
   sql,
   string,
@@ -68,6 +67,7 @@ const lineJson = jsonRow("l", `${lineColumns} ${calculatedAmounts} status ${orde
   category_name: "l.category_name",
   modifiers: "json(l.modifiers_json)",
   base_price_override_minor: "l.base_price_override_minor",
+  allow_discount: "json(CASE WHEN l.allow_discount=1 THEN 'true' ELSE 'false' END)",
   is_free: "json(CASE WHEN l.is_free=1 THEN 'true' ELSE 'false' END)",
 });
 const paymentJson = jsonRow("p", paymentColumns, { sale_id: "p.sale_id" });
@@ -107,7 +107,7 @@ const saleJson = jsonRow("s", salesColumns, {
   receipt: "json(s.receipt_json)",
   lines: `json((SELECT json_group_array(${lineJson} ORDER BY l.line_number) FROM sale_products l WHERE l.sale_id=s.id AND l.status<>'void'))`,
   voided_lines: `json((SELECT json_group_array(${lineJson} ORDER BY l.ordered_at,l.rowid) FROM sale_products l WHERE l.sale_id=s.id AND l.status='void'))`,
-  payments: `json((SELECT json_group_array(${paymentJson} ORDER BY p.line_number) FROM sale_payments p WHERE p.sale_id=s.id))`,
+  payments: `json((SELECT json_group_array(${paymentJson} ORDER BY p.line_number) FROM active_sale_payments p WHERE p.sale_id=s.id))`,
 });
 const resultOf = (id: string) => ({
   query: `SELECT ${saleJson} AS value FROM sales s WHERE s.id=?`,
@@ -123,6 +123,7 @@ export type Sale = {
   status: typeof saleStatuses[number];
   revision: number;
   working_day_id: string | null;
+  shift_id: string | null;
   reverses_sale_id: string | null;
   currency: PosCurrency;
   secondary_exchange_rate: string;
@@ -358,17 +359,63 @@ async function readActiveSales(context: PosContext, url: URL) {
   const paidScope = kind === "shift" ? "s.shift_id"
     : kind === "working_day" ? "s.working_day_id" : "s.business_date";
   const columns = salesColumns.split(/\s+/).map((column) => "s." + column).join(",");
+  const from = url.searchParams.get("history_from");
+  const to = url.searchParams.get("history_to");
+  const ranged = from !== null || to !== null;
+  if (ranged) {
+    if (!from || !to || from > to) invalid("Invalid business date range");
+    validateBusinessDate(from!);
+    validateBusinessDate(to!);
+  }
+  const shiftSearch = url.searchParams.get("history_shift")?.trim();
+  const daySearch = url.searchParams.get("history_day")?.trim();
+  const clauses: string[] = [];
+  const bindings: unknown[] = [];
+  if (ranged) {
+    clauses.push("s.business_date BETWEEN ? AND ?");
+    bindings.push(from, to);
+  }
+  for (const [term, column, table] of [
+    [shiftSearch, "shift_id", "cashier_shifts"],
+    [daySearch, "working_day_id", "working_days"],
+  ] as const) {
+    if (!term) continue;
+    if (term.length > 120) invalid("Invalid period number");
+    clauses.push(`(instr(lower(s.${column}),lower(?))>0 OR s.${column} IN
+      (SELECT p.id FROM ${table} p WHERE p.business_id=? AND instr(lower(p.document_number),lower(?))>0))`);
+    bindings.push(term, identity.business_id, term);
+  }
+  const periodFilter = clauses.length ? clauses.join(" AND ") : `(s.status IN ('open','submitted','bill_requested') OR (s.status='paid' AND ${paidScope}=?)
+        OR (s.status='cancelled' AND julianday(s.updated_at)>=julianday(?) AND julianday(s.updated_at)<=julianday(?)))`;
+  const periodValues = clauses.length ? bindings : [scope?.id ?? null, scope?.opened_at ?? null, context.now];
+  const requestedIds = url.searchParams.get("history_ids")?.split(",") ?? [];
+  if (requestedIds.length > 20) invalid("Request up to 20 sales");
+  for (const id of requestedIds) recordId(id, "history_id");
+  const idFilter = requestedIds.length ? ` AND s.id IN (${requestedIds.map(() => "?").join(",")})` : "";
+  const where = `FROM sales s WHERE s.business_id=? AND s.profile_id=? AND ? IS NOT NULL AND ${periodFilter}${idFilter}`;
+  const args = [identity.business_id, profile.id, scope?.id ?? null, ...periodValues, ...requestedIds];
+  const historyFields = `${deliveryCompanyNameSql()} AS delivery_company_name,${saleTypeNameSql()} AS sale_type_name,
+      (SELECT h.document_number FROM cashier_shifts h WHERE h.id=s.shift_id AND h.business_id=s.business_id) AS shift_number,
+      (SELECT d.document_number FROM working_days d WHERE d.id=s.working_day_id AND d.business_id=s.business_id) AS working_day_number,
+      (SELECT g.name FROM restaurant_tables t JOIN table_groups g ON g.id=t.group_id AND g.business_id=t.business_id
+        WHERE t.id=s.table_id AND t.business_id=s.business_id) AS table_group_name,
+      (SELECT json_group_array(DISTINCT p.payment_type_name) FROM active_sale_payments p WHERE p.sale_id=s.id AND p.entry_type<>'change') AS history_payment_names`;
   const page = await pageOf(db, url, "sales", `
-    SELECT ${columns},${actorNameColumns},${deliveryCompanyNameSql()} AS delivery_company_name,${saleTypeNameSql()} AS sale_type_name,${reversalId} AS reversed_by_sale_id,
+    SELECT ${columns},${actorNameColumns},${historyFields},${reversalId} AS reversed_by_sale_id,
       (SELECT COALESCE(SUM(l.quantity),0) FROM sale_products l WHERE l.sale_id=s.id AND l.status<>'void') AS item_quantity
-    FROM sales s WHERE s.business_id=? AND s.profile_id=? AND ? IS NOT NULL
-      AND (s.status IN ('open','submitted','bill_requested') OR (s.status='paid' AND ${paidScope}=?)
-        OR (s.status='cancelled' AND julianday(s.updated_at)>=julianday(?)
-            AND julianday(s.updated_at)<=julianday(?)))
+    ${where}
     ORDER BY CASE s.status WHEN 'paid' THEN COALESCE(s.settled_at,s.created_at)
       ELSE s.updated_at END DESC,s.id DESC
-  `, [identity.business_id, profile.id, scope?.id ?? null, scope?.id ?? null, scope?.opened_at ?? null, context.now]);
-  return respond({ ...page, history_scope: scope });
+  `, args);
+  // Compact identifiers and totals allow the till to reconcile its outbox and show
+  // exact status counts while loading the richer history rows one page at a time.
+  const overview = page.has_more && page.page === 1 && url.searchParams.get("overview") === "1"
+    ? (await sql(db, `SELECT s.id,s.revision,s.document_number,s.status,s.currency,s.total_minor,s.reverses_sale_id,s.created_at,
+        s.settled_at,s.updated_at,s.business_date,s.working_day_id,s.shift_id,s.table_id,s.table_label,s.table_code,
+        s.sale_type,s.delivery_company,s.customer_id,s.customer_name,${historyFields}
+        ${where}`, ...args).all()).results : undefined;
+  return respond({ ...page, history_scope: scope, history_overview: overview, history_ids: requestedIds.length ? requestedIds : undefined, history_filters: Object.fromEntries(
+    [...url.searchParams].filter(([key]) => ["history_from","history_to","history_shift","history_day"].includes(key))) });
 }
 
 function allowsTablelessSale(code: string) {
@@ -609,6 +656,32 @@ export async function appendOrderItems(env: Env, deps: PosDependencies, context:
   ], resultOf(id));
 }
 
+// A till resuming a hosted order sends the full item list even for payment alone.
+function matchesSubmittedLines(value: unknown, saved: Record<string, unknown>[]) {
+  if (!Array.isArray(value) || !value.length || value.length !== saved.length) return false;
+  return value.every((raw, index) => {
+    const line = object(raw), original = saved[index];
+    if (!line.line_key || line.line_key !== original.line_key ||
+        line.product_id !== original.product_id || line.quantity !== original.quantity ||
+        (line.portion_id ?? null) !== original.portion_id || line.price_list_id !== original.price_list_id ||
+        (line.product_name != null && line.product_name !== original.product_name)) return false;
+    for (const field of ["order_session","ordered_at","ordered_by","ordered_by_name"]) {
+      if (line[field] != null && line[field] !== original[field]) return false;
+    }
+    const edits = saleLineEdits(line);
+    if (!Object.entries(edits).every(([field, next]) => {
+      if (field === "is_free") return next === Boolean(original.is_free);
+      // With a percentage discount the server stores its calculated amount.
+      if (field === "discount_minor" && edits.discount_bps != null && next === 0) return true;
+      return next === original[field];
+    })) return false;
+    const modifiers = line.modifier_ids ?? [];
+    const stored = original.modifiers as { id: string }[];
+    return Array.isArray(modifiers) && modifiers.length === stored.length &&
+      new Set(modifiers).size === modifiers.length && stored.every(modifier => modifiers.includes(modifier.id));
+  });
+}
+
 export async function saveSale(
   env: Env,
   deps: PosDependencies,
@@ -627,6 +700,10 @@ export async function saveSale(
   const deliveryCompany=await chooseDeliveryCompany(db,identity.business_id,saleType.code,body.delivery_company,config.default_delivery_company,existing?.delivery_company);
   if (existing?.status === "bill_requested" && (saleType.code !== existing.sale_type || deliveryCompany !== existing.delivery_company))
     conflict("Cancel Print Bill before editing this bill.","BILL_REQUESTED");
+  // Registers resuming an existing hosted sale must use the revision they read.
+  if (body.hosted_revision !== undefined &&
+      (!existing || existing.revision !== integer(body.hosted_revision, "hosted_revision", 1)))
+    conflict("The bill changed on another register", "BILL_CHANGED");
   checkSplitState(body, existing);
   const moving = body.move_table === true;
   const merging = body.merge_bill === true;
@@ -655,12 +732,23 @@ export async function saveSale(
     conflict("The bill belongs to a different working day", "BILL_WORKING_DAY_CHANGED");
   const currency = existing?.currency ?? identity.currency;
   const taxSettings = registerTaxSettings(profile);
-  const keepSavedQuote = existing != null && body.lines === undefined;
+  const savedLines: Record<string, unknown>[] = existing ? (await sql(db,
+    "SELECT *,json(modifiers_json) AS modifiers FROM sale_products WHERE sale_id=? AND status<>'void' ORDER BY line_number",
+    existing.id).all<Record<string, unknown>>()).results.map(line => ({
+      ...line, modifiers: JSON.parse(String(line.modifiers)),
+    })) : [];
   const selectedTaxRuleId = body.tax_rule_id === undefined
     ? receiptData.tax_rule_id
     : recordId(body.tax_rule_id, "tax_rule_id");
   const previousTaxRule: PosTaxRule | null = existing
     ? JSON.parse(existing.tax_rule_json ?? "null") : taxSettings.default_tax_rule;
+  const replayedLines = submit && existing?.status === "submitted" &&
+    body.hosted_revision === existing.revision && body.expected_total_minor === existing.total_minor &&
+    !moving && !merging && !discountChanged && (body.voided_lines === undefined ||
+      (Array.isArray(body.voided_lines) && body.voided_lines.length === 0)) &&
+    (body.tax_rule_id === undefined || selectedTaxRuleId === previousTaxRule?.id) &&
+    matchesSubmittedLines(body.lines, savedLines);
+  const keepSavedQuote = existing != null && (body.lines === undefined || replayedLines);
   if (body.tax_rule_id !== undefined && selectedTaxRuleId !== previousTaxRule?.id) {
     requirePosPermission(context, "allow_change_tax_rule");
     if (keepSavedQuote) invalid("Include sale lines when changing the tax rule");
@@ -692,14 +780,9 @@ export async function saveSale(
   const merged = merging
     ? await tableMerge(context, body, sale, table.id, day?.id ?? null)
     : null;
-  const savedLines: Record<string, unknown>[] = existing ? (await sql(db,
-    "SELECT *,json(modifiers_json) AS modifiers FROM sale_products WHERE sale_id=? AND status<>'void'",
-    existing.id).all<Record<string, unknown>>()).results.map(line => ({
-      ...line, modifiers: JSON.parse(String(line.modifiers)),
-    })) : [];
   const [customer, lines] = await Promise.all([
     chooseCustomer(context, body.customer_id, existing),
-    !existing || body.lines !== undefined
+    !keepSavedQuote
       ? existing?.status === "submitted" && Array.isArray(body.lines) && !body.lines.length
         ? []
         : saleLines(env, deps, context, body.lines, currency, taxMode, taxRate, taxRule,
@@ -1037,10 +1120,12 @@ function insertSalePayments(
     `INSERT INTO sale_payments(sale_id,${paymentColumns.replaceAll(/\s+/g, ",")})
     SELECT ?,${paymentColumns
       .split(/\s+/)
-      .map((column) => `json_extract(value,'$.${column}')`)
+      .map((column) => column === 'line_number'
+        ? `(SELECT COALESCE(MAX(line_number),0) FROM sale_payments WHERE sale_id=?) + json_extract(value,'$.line_number')`
+        : `json_extract(value,'$.${column}')`)
       .join(",")}
     FROM json_each(?)`,
-    id,
+    id, id,
     JSON.stringify(entries),
   );
 }
@@ -1473,13 +1558,59 @@ function inputGuestCover(value: unknown, tableId: string | null, acceptsCounter 
   return integer(value, "guest_cover", 1, 1000);
 }
 
+async function paidCorrection(context: PosContext, original: Sale) {
+  if (original.status !== "paid" || original.reverses_sale_id)
+    conflict("Choose an original paid bill", "SALE_NOT_REVERSIBLE");
+  const operating = await operatingContext(context);
+  if ((operating.shift && original.shift_id !== operating.shift.id) ||
+      (operating.day && original.working_day_id !== operating.day.id))
+    conflict("Use the working day and shift in which the bill was paid", "BILL_CORRECTION_PERIOD_CLOSED");
+  const guard = openGuard(operating.day, operating.shift);
+  guard.query += " AND EXISTS (SELECT 1 FROM sales WHERE id=? AND status='paid' AND revision=?) AND NOT EXISTS (SELECT 1 FROM sales WHERE reverses_sale_id=?)";
+  guard.params.push(original.id, original.revision, original.id);
+  return {operating, guard};
+}
+
+async function reopenPaidSale(context: PosContext, command: Command, original: Sale) {
+  requirePosPermission(context, "allow_edit_closed_bill");
+  const reason = string(command.body.reason, "reason", 500);
+  const {operating, guard} = await paidCorrection(context, original);
+  assertExpectedContext(command.body, operating);
+  let paidRevision = command.body.revision;
+  if (context.storeImport && command.body.checkout_command !== undefined) {
+    const source = string(command.body.checkout_command, "checkout command", 128);
+    paidRevision = await sql(context.db, `SELECT json_extract(response_json,'$.revision') AS revision FROM pos_commands
+      WHERE business_id=? AND profile_id=? AND idempotency_key=? AND json_extract(response_json,'$.id')=?
+        AND json_extract(response_json,'$.status')='paid'`, context.identity.business_id,
+      context.profile.id, source, original.id).first<number>("revision");
+    if (paidRevision == null) conflict("The original checkout has changed", "BILL_CHANGED");
+  }
+  if (integer(paidRevision, "revision", 1) !== original.revision)
+    conflict("The paid bill has changed", "BILL_CHANGED");
+  const {db, identity, now} = context;
+  return command.commit(200, guard, [
+    sql(db, `INSERT INTO pos_sale_reopens(sale_id,paid_revision,reopened_at,reopened_by,reason,paid_snapshot_json)
+      SELECT s.id,s.revision,?,?,?,${saleJson} FROM sales s WHERE s.id=?`,
+      now,identity.user_id,reason,original.id),
+    sql(db, "UPDATE sale_payments SET cancelled_at_revision=? WHERE sale_id=? AND cancelled_at_revision IS NULL",
+      original.revision, original.id),
+    sql(db, `UPDATE sales SET status='submitted',revision=revision+1,tip_minor=0,settled_at=NULL,settled_by=NULL,
+      working_day_id=?,shift_id=?,updated_at=?,updated_by=?,
+      additional_table_bill=CASE WHEN table_id IS NULL THEN 0 ELSE 1 END,
+      receipt_json=json_set(json_remove(receipt_json,'$.closed_by_name'),'$.opening_shift_id',?,
+        '$.last_reopen_reason',?,'$.reopened_paid_revision',revision) WHERE id=?`,
+      operating.day?.id ?? null,operating.shift?.id ?? null,now,identity.user_id,operating.shift?.id ?? null,reason,original.id),
+    ...updateShiftActivity(context, operating.shift),
+  ],resultOf(original.id));
+}
+
 async function reverse(context: PosContext, command: Command, original: Sale) {
   const { db, identity, now } = context;
-  requireManager(identity.role);
+  requirePosPermission(context, "allow_void_closed_bill");
   const reason = string(command.body.reason, "reason", 500);
-  if (original.status !== "paid" || original.reverses_sale_id)
-    conflict("Only an original paid sale can be reversed");
-  const operating = await operatingContext(context);
+  const {operating, guard} = await paidCorrection(context, original);
+  if (command.body.revision !== undefined && integer(command.body.revision, "revision", 1) !== original.revision)
+    conflict("The paid bill has changed", "BILL_CHANGED");
   if (
     context.storeImport &&
     (command.body.expected_context === undefined ||
@@ -1512,14 +1643,9 @@ async function reverse(context: PosContext, command: Command, original: Sale) {
   const { day, shift, businessDate } = operating;
   const sale = context.storeImport?.resourceId ?? newId("possale");
   const actorName = await receiptActorName(context);
-  const guard = openGuard(day, shift);
   return command.commit(
     201,
-    {
-      query: `${guard.query} AND NOT EXISTS (SELECT 1 FROM sales WHERE reverses_sale_id=?)`,
-      params: [...guard.params, original.id],
-      manager: true,
-    },
+    guard,
     [
       sql(
         db,
@@ -1560,7 +1686,7 @@ async function reverse(context: PosContext, command: Command, original: Sale) {
         `INSERT INTO sale_payments(id,sale_id,line_number,payment_type_id,payment_type_name,payment_kind,currency,
       entry_type,amount_minor,reference,reverses_payment_id)
       SELECT 'pospay_'||lower(hex(randomblob(16))),?,line_number,payment_type_id,payment_type_name,payment_kind,currency,
-        'reversal',-amount_minor,reference,id FROM sale_payments WHERE sale_id=?`,
+        'reversal',-amount_minor,reference,id FROM active_sale_payments WHERE sale_id=?`,
         sale,
         original.id,
       ),
@@ -1580,6 +1706,7 @@ export async function saleAction(
   if (action === "cancel") requirePosPermission(context, "allow_void_bill");
   const sale = await findSale(context, id);
   if (!sale) missing("Sale");
+  if (action === "reopen") return reopenPaidSale(context, command, sale);
   if (action === "reverse") return reverse(context, command, sale);
   if (action === "request-bill" || action === "cancel-print-bill") {
     if (action === "cancel-print-bill") requirePosPermission(context,"allow_cancel_print_bill");

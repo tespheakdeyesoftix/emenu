@@ -3407,7 +3407,7 @@ test("owners manage additional users and POS permissions take effect on existing
   const keys = [
     "allow_start_working_day","allow_close_working_day","allow_start_cashier_shift","allow_close_cashier_shift",
     "allow_change_product_price","allow_change_tax_rule","allow_free_item","allow_discount_on_item","allow_discount_on_bill",
-    "allow_process_payment","allow_cancel_print_bill","allow_void_bill","allow_edit_closed_bill","allow_accept_payment",
+    "allow_process_payment","allow_cancel_print_bill","allow_void_bill","allow_void_closed_bill","allow_edit_closed_bill","allow_accept_payment",
   ];
   const permissions = Object.fromEntries(keys.map(key => [key,false]));
   const profile = await newProfile("Permission test register", {
@@ -3441,24 +3441,27 @@ test("owners manage additional users and POS permissions take effect on existing
     name:user.name,role:"editor",username:user.username,profile_ids:[profile.id],permissions:{...permissions,...changes},
   });
   assert.deepEqual((await read(session,"/context")).operator.permissions,permissions);
-  await update({allow_void_bill:true,allow_edit_closed_bill:true,allow_accept_payment:true,allow_change_tax_rule:true});
+  await update({allow_void_bill:true,allow_void_closed_bill:true,allow_edit_closed_bill:true,allow_accept_payment:true,allow_change_tax_rule:true});
   const corrected=(await manage()).users.find(row=>row.id===created.id).permissions;
   assert.equal(corrected.allow_void_bill,true);
+  assert.equal(corrected.allow_void_closed_bill,true);
   assert.equal(corrected.allow_edit_closed_bill,true);
   assert.equal(corrected.allow_accept_payment,true);
   assert.equal(corrected.allow_change_tax_rule,true);
   assert.equal((await read(session,"/context")).operator.permissions.allow_change_tax_rule,true);
   const stored=JSON.parse(await prepare("SELECT permissions FROM users WHERE id=?",created.id).first("permissions"));
   assert.equal(stored.allow_void_bill,true);
+  assert.equal(stored.allow_void_closed_bill,true);
   assert.equal(stored.allow_edit_closed_bill,true);
   assert.equal(stored.allow_accept_payment,true);
   assert.equal(stored.allow_change_tax_rule,true);
-  const {allow_void_bill,allow_edit_closed_bill,allow_accept_payment,allow_change_tax_rule,...legacyPermissions}=permissions;
+  const {allow_void_bill,allow_void_closed_bill,allow_edit_closed_bill,allow_accept_payment,allow_change_tax_rule,...legacyPermissions}=permissions;
   await manage("/"+created.id,"PATCH",{
     name:user.name,role:"editor",username:user.username,profile_ids:[profile.id],permissions:legacyPermissions,
   });
   const preserved=(await manage()).users.find(row=>row.id===created.id).permissions;
   assert.equal(preserved.allow_void_bill,true);
+  assert.equal(preserved.allow_void_closed_bill,true);
   assert.equal(preserved.allow_edit_closed_bill,true);
   assert.equal(preserved.allow_accept_payment,true);
   assert.equal(preserved.allow_change_tax_rule,true);
@@ -3467,6 +3470,7 @@ test("owners manage additional users and POS permissions take effect on existing
   for (const value of ["true", 1, null]) {
     await manage("/"+created.id,"PATCH",{...user,permissions:{...permissions,allow_change_tax_rule:value}},400);
   }
+  for (const value of ["true",1,null]) await manage("/"+created.id,"PATCH",{...user,permissions:{...permissions,allow_void_closed_bill:value}},400);
   await update({});
   assert.equal((await read(session,"/context")).operator.permissions.allow_change_tax_rule,false);
 
@@ -5582,4 +5586,93 @@ test("large admin catalogs load bulk edit rows with images and prices and preser
   }
   const page=await status(await request('/api/admin/catalog?page=2&pageSize=50',f.token),200);
   assert.equal(page.products.length,50);assert.equal(page.pagination.total,315);
+});
+
+async function voidPermissionFixture(name) {
+  const f=await saleTypeFixture(name),profile=await f.profile('Void permissions'),owner=await start(profile,f.discovery);
+  const pending=()=>write(owner,'/sales',{lines:[f.line]});
+  const paid=async()=>{const sale=await pending();return write(owner,'/sales/'+sale.id+'/checkout',{
+    revision:sale.revision,expected_total_minor:sale.total_minor,payments:[f.tender(sale.total_minor)],
+  },200);};
+  const operator=async(role)=>{
+    const user=name+'-'+role;await account(user,f.business,role);
+    await db.batch([
+      prepare("UPDATE users SET permissions=? WHERE id=?",JSON.stringify({allow_void_bill:true,allow_edit_closed_bill:true}),user),
+      prepare("INSERT INTO pos_profile_grants(business_id,profile_id,user_id) VALUES (?,?,?)",f.business,profile.id,user),
+    ]);
+    const token=await start(profile,await login(user,f.business));
+    let permissions=(await read(token,'/context')).operator.permissions;
+    const update=async(changes)=>{
+      permissions={...permissions,...changes};
+      return status(await request('/api/admin/users/'+user,f.token,'PATCH',{
+        name:user,role,username:'',profile_ids:[profile.id],permissions,
+      }),200);
+    };
+    return {user,token,update};
+  };
+  return {...f,profile,owner,pending,paid,operator};
+}
+
+test('void bill permissions separately authorize unclosed cancellation and paid reversal for staff and managers',async()=>{
+  const f=await voidPermissionFixture('void-bill-permissions');
+  const ownerFlags=(await read(f.owner,'/context')).operator.permissions;
+  assert.equal(ownerFlags.allow_void_bill,true);assert.equal(ownerFlags.allow_void_closed_bill,true);
+  for(const role of ['editor','manager']){
+    const op=await f.operator(role),original=await f.paid();
+    const flags=(await read(op.token,'/context')).operator.permissions;
+    assert.equal(flags.allow_void_bill,true);assert.equal(flags.allow_void_closed_bill,false);
+    const listed=(await status(await request('/api/admin/users',f.token),200)).users.find(user=>user.id===op.user);
+    assert.equal(listed.permissions.allow_void_closed_bill,false);
+    const unpaid=await f.pending();
+    assert.equal((await write(op.token,'/sales/'+unpaid.id+'/cancel',{revision:unpaid.revision,reason:'Cancel unpaid'},200)).status,'cancelled');
+    assert.equal((await write(op.token,'/sales/'+original.id+'/reverse',{reason:'Closed permission missing'},403)).code,'PERMISSION_DENIED');
+    assert.equal(await prepare('SELECT count(*) AS count FROM sales WHERE reverses_sale_id=?',original.id).first('count'),0);
+    await op.update({allow_void_bill:false,allow_void_closed_bill:true,allow_process_payment:false});
+    const current=(await read(op.token,'/context')).operator.permissions;
+    assert.equal(current.allow_void_bill,false);assert.equal(current.allow_void_closed_bill,true);
+    const another=await f.pending();
+    assert.equal((await write(op.token,'/sales/'+another.id+'/cancel',{revision:another.revision,reason:'Wrong permission'},403)).code,'PERMISSION_DENIED');
+    const key=randomUUID(),body={reason:'Authorized closed bill reversal'};
+    const reversed=await write(op.token,'/sales/'+original.id+'/reverse',body,201,key);
+    assert.equal(reversed.reverses_sale_id,original.id);assert.equal(reversed.total_minor,-original.total_minor);
+    assert.deepEqual(await write(op.token,'/sales/'+original.id+'/reverse',body,201,key),reversed);
+    assert.equal((await read(f.owner,'/sales/'+original.id)).status,'paid');
+    await op.update({allow_void_bill:true,allow_void_closed_bill:false});
+    const later=await f.paid();
+    await write(op.token,'/sales/'+later.id+'/reverse',{reason:'Permission revoked'},403);
+    assert.equal((await write(op.token,'/sales/'+another.id+'/cancel',{revision:another.revision,reason:'Unclosed only'},200)).status,'cancelled');
+  }
+});
+
+test('offline void commands enforce the separate permissions without advancing rejected operations',async()=>{
+  const f=await voidPermissionFixture('void-bill-offline'),op=await f.operator('editor');
+  const original=await f.paid(),later=await f.paid(),unpaid={id:randomUUID()};
+  const device=randomUUID(),key=generateKeyPairSync('ed25519').publicKey.export({format:'jwk'}).x;
+  const input={device_id:device,device_name:'Permission till',public_key:Buffer.from(key,'base64url').toString('hex')};
+  await write(f.owner,'/devices',input);const {epoch}=await write(f.owner,'/store-authority',{});
+  await write(op.token,'/devices',input);
+  const context=await read(op.token,'/context');
+  const event=(sequence,kind,resource_id,payload)=>({epoch,sequence,kind,resource_id,occurred_at:new Date().toISOString(),
+    settings:{working_day_enabled:false,cashier_shift_enabled:false},payload});
+  const reversal=(sequence,original)=>event(sequence,'reversal',randomUUID(),{original_sale_id:original.id,reason:'Offline reversal',
+    expected_total_minor:original.total_minor,expected_context:{business_date:context.local_date,working_day_id:null,shift_id:null}});
+  const submit=event(1,'submit_sale',unpaid.id,{currency:'USD',exchange_rate:'4000',tax_mode:'disabled',tax_rate_bps:0,
+    table_mode:'disabled',customer_id:'walkin_'+f.business,customer_name:'Walk-in',
+    expected_context:{business_date:context.local_date,working_day_id:null,shift_id:null},
+    lines:[{line_key:'unpaid-line',product_id:f.product,product_name:'Coffee',price_list_id:'',quantity:1,
+      unit_price_minor:200,subtotal_minor:200,discount_minor:0,tax_minor:0,total_minor:200}],
+    total_minor:200,payment_types:context.payment_types,receipt:{business_name:f.business,template:{show_tax:false},copies:1}});
+  await write(f.owner,'/store-operations',submit);
+  await write(op.token,'/store-operations',reversal(2,original),403);
+  assert.equal((await read(f.owner,'/store-authority')).authority.last_sequence,1);
+  await op.update({allow_void_bill:false,allow_void_closed_bill:true});
+  const saved=await write(op.token,'/store-operations',reversal(2,original));
+  assert.equal(saved.reverses_sale_id,original.id);
+  const cancel=event(3,'cancel_sale',unpaid.id,{reason:'Cancel unpaid'});
+  await write(op.token,'/store-operations',cancel,403);
+  assert.equal((await read(f.owner,'/store-authority')).authority.last_sequence,2);
+  await op.update({allow_void_bill:true,allow_void_closed_bill:false});
+  assert.equal((await write(op.token,'/store-operations',cancel,200)).status,'cancelled');
+  await write(op.token,'/store-operations',reversal(4,later),403);
+  assert.equal((await read(f.owner,'/store-authority')).authority.last_sequence,3);
 });

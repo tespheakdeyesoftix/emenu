@@ -17,6 +17,7 @@ import 'sale_types.dart';
 import 'register_database.dart';
 import 'register_operating.dart';
 import '../features/sales/sale/sale_reversal.dart';
+import '../features/sales/sale/reopen_paid_sale.dart';
 
 export 'register_operating.dart' show RegisterAction, registerOperatingContext;
 
@@ -199,12 +200,15 @@ class RegisterAuthority {
           RegisterAction.requestTableBills => await _requestTableBills(
             commandId, profileId, actor, snapshot, actorContext, input, time, operating,
           ),
+          RegisterAction.reopenSale => await reopenStoreOrder(
+            database, operating, snapshot, actor, input, commandId, time,
+          ),
           RegisterAction.reverseSale => await recordRegisterReversal(
             database: database,
             id: commandId,
             profileId: profileId,
             actor: actor,
-            context: context,
+            context: actorContext,
             input: input,
             time: time,
             store: operating,
@@ -292,6 +296,16 @@ class RegisterAuthority {
     if (existingId != null && (held == null || held.revision != revision)) {
       throw const PosApiError(409, 'BILL_CHANGED', 'Reload the held bill.');
     }
+    if (held != null) {
+      final saved = jsonObjectFromString(held.payload);
+      if (saved['hosted_revision'] != null) {
+        final scope = registerOperatingContext(context, time);
+        if (held.workingDayId != scope['working_day_id'] ||
+            saved['operating_context']?['shift_id'] != scope['shift_id']) {
+          throw const FormatException('SALE_CONTEXT_CHANGED');
+        }
+      }
+    }
     final id = held?.id ?? commandId;
     if (input['split_parts'] != null || input['restore_split'] == true ||
         input['table_split'] != null) {
@@ -338,6 +352,7 @@ class RegisterAuthority {
           ...saved,
           'status': 'submitted',
           'table_status': 'occupied',
+          if (saved['hosted_revision'] case final int revision) 'hosted_revision': revision + 1,
           'cancel_print_reason': ?reason,
         },
       );
@@ -351,6 +366,7 @@ class RegisterAuthority {
           operatorId: actor.id,
           payload: {
             'cancel_print_bill': true,
+            'hosted_revision': ?saved['hosted_revision'],
             'revision': held.revision,
             'reason': ?reason,
           },
@@ -389,9 +405,10 @@ class RegisterAuthority {
           'voided_from_status': ?previousStatus,
         },
       );
-      if (const ['submitted', 'bill_requested'].contains(previousStatus)) {
+      if (const ['submitted', 'bill_requested'].contains(previousStatus) || saved['hosted_revision'] != null) {
         final cancellation = {
           'reason': text,
+          'hosted_revision': ?saved['hosted_revision'],
           'expected_context': operatingContext,
         };
         if (operating != null) {
@@ -509,7 +526,10 @@ class RegisterAuthority {
       await database.holdBill(
         id: root.id, profileId: root.profileId, tableId: root.tableId,
         workingDayId: root.workingDayId, revision: root.revision,
-        allowOccupiedTable: true, payload: snapshot,
+        allowOccupiedTable: true, payload: {
+          ...snapshot,
+          if (rootData['hosted_revision'] case final int revision) 'hosted_revision': revision + 1,
+        },
       );
       for (final (index, bill) in siblings.indexed) {
         await database.recordDiscardedBill(
@@ -598,6 +618,7 @@ class RegisterAuthority {
           payload: {
             ...partData,
             ...document,
+            if (saved['hosted_revision'] case final int revision) 'hosted_revision': index == 0 ? revision + 1 : 1,
             'split_root_id': groupId,
             'split_index': index == 0
                 ? (saved['split_index'] as int? ?? 0)
@@ -837,6 +858,7 @@ class RegisterAuthority {
         allowOccupiedTable: true,
         payload: {
           ...metadata,
+          if (metadata['hosted_revision'] case final int revision) 'hosted_revision': bill == null ? 1 : revision + 1,
           'guest_cover': part.guests,
           'bill_discount': billDiscountJson(part.discount),
           'bill_discount_amount_minor': part.billDiscount,
@@ -1472,6 +1494,7 @@ class RegisterAuthority {
             : <String, dynamic>{};
     final draft = {
       ...saleTypeFields,
+      'hosted_revision': ?saved?['hosted_revision'],
       'register_command_id': ?queueParentCommandId,
       if (config['sale_tax_rule'] is Map)
         'tax_rule_id': defaultTaxRule(config)?['id'],
@@ -1494,7 +1517,13 @@ class RegisterAuthority {
     final cancelPrintReason = saved?['cancel_print_reason'] as String?;
     final creatorId = held == null ? actor.id : saved?['created_by'];
     final creatorName = saved == null ? actor.displayName : billCreatorName(saved);
+    final historyFields = {
+      'shift_number': ?(context['cashier_shift'] as Map?)?['document_number'],
+      'working_day_number': ?(context['working_day'] as Map?)?['document_number'],
+      'table_group_name': ?table?['group_name'],
+    };
     final receipt = {
+      ...historyFields,
       if (saleTypeFields['sale_type'] case final String code)
         'sale_type_name': saleTypes.typeName(code),
       if (saleTypeFields['delivery_company'] case final String id)
@@ -1617,7 +1646,11 @@ class RegisterAuthority {
         allowOccupiedTable: allowOccupiedTable,
         payload: {
           ...document,
+          ...historyFields,
           'requested_template_name': ?(requested ? input['requested_template_name'] : saved?['requested_template_name']),
+          'reopened_paid_revision': ?saved?['reopened_paid_revision'],
+          if (saved?['hosted_revision'] case final int revision)
+            'hosted_revision': submit ? revision + 1 : revision,
           ...saleTypeFields,
           'operating_context': operating,
           if (additionalTableBill) 'additional_table_bill': true,
@@ -1717,15 +1750,17 @@ class RegisterAuthority {
       request: {
         ...document,
         'draft': draft,
+        'reopened_paid_revision': ?saved?['reopened_paid_revision'],
         ...saleTypeFields,
         'note': ?note,
         'register_command_id': commandId,
+        'checkout_sync_id': commandId,
         'created_at': heldBillOpenedAt(saved ?? {}, held?.updatedAt ?? time).toUtc().toIso8601String(),
         'settled_at': time.toUtc().toIso8601String(),
         'created_by': creatorId,
         'created_by_name': creatorName,
         'closed_by_name': actor.displayName,
-        if (submitted) 'submitted_order': true,
+        if (submitted || saved?['hosted_revision'] != null) 'submitted_order': true,
         if (locked) 'bill_requested': true,
         'quote': [
           for (final (index, line) in lines.indexed)

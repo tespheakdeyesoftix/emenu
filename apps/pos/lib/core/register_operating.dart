@@ -12,6 +12,7 @@ enum RegisterAction {
   discard,
   checkout,
   reverseSale,
+  reopenSale,
   requestTableBills,
   openDay,
   closeDay,
@@ -410,6 +411,11 @@ class RegisterOperating {
   Future<void> reverseSale(String id, Json payload, List<Json> payments) async {
     _postPayments(payments);
     await _append('reversal', id, id, payload);
+  }
+
+  Future<void> reopenSale(String commandId, String id, Json payload, List<Json> payments) async {
+    _postPayments([for (final p in payments) {...p, 'amount_minor': -(p['amount_minor'] as int)}]);
+    await _append('reopen_sale', commandId, id, payload);
   }
 
   Future<void> submitSale(String commandId, String saleId, Json payload) =>

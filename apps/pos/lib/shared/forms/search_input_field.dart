@@ -10,11 +10,13 @@ class SearchInputField extends StatelessWidget {
     required this.onChanged,
     required this.onClear,
     required this.onSubmitted,
+    this.autofocus = false,
   });
 
   final TextEditingController controller;
   final ValueChanged<String> onChanged, onSubmitted;
   final VoidCallback onClear;
+  final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
@@ -27,6 +29,7 @@ class SearchInputField extends StatelessWidget {
       valueListenable: controller,
       builder: (context, value, _) => AppTextField(
         controller: controller,
+        autofocus: autofocus,
         style: theme.textTheme.bodyLarge,
         decoration: InputDecoration(
           hintText: 'search'.tr,

@@ -111,6 +111,9 @@ List<Json> groupSaleItems(Iterable<Json> rows, {String? language}) {
         'subtotal_minor',
         'discount_minor',
         'tax_minor',
+        'tax_1_amount',
+        'tax_2_amount',
+        'tax_3_amount',
         'total_minor',
       ]) {
         final amounts = lines.map((line) => line[field]).whereType<int>();
