@@ -634,9 +634,9 @@ class _ShiftViewState extends State<ShiftView> {
         }
         return Row(
           children: [
-            Expanded(flex: 5, child: sessions.first),
+            Expanded(flex: 4, child: sessions.first),
             Expanded(
-              flex: 4,
+              flex: 5,
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   border: BorderDirectional(
@@ -774,44 +774,6 @@ class _ShiftViewState extends State<ShiftView> {
         shiftTimestamp(context, value, zone, businessDate: date);
 
     final sessions = [
-      if (hasShift)
-        _SessionPane(
-          label: 'cashier_shift',
-          value: register,
-          icon: Icons.point_of_sale_outlined,
-          open: shift != null,
-          details: [
-            if (shift != null) ...[
-              if (shift['document_number'] case final String number) number,
-              "${'shift_opened_by'.tr} ${shiftPerson({...shift, ...?summary}, 'opened_by')}",
-              "${'shift_opened_at'.tr} ${stamp(shift['opened_at'])}",
-              if (operator != null && operator.id != shift['opened_by'])
-                "${'shift_signed_in'.tr} ${operator.displayName}",
-              if (shift['note'] case final String note
-                  when note.trim().isNotEmpty)
-                "${'cart_note'.tr} · $note",
-            ] else if (shiftOpeningWarning == null)
-              'shift_start_hint'.tr,
-          ],
-          warning: unsent ? 'UNSYNCED_SHIFT_SALES'.tr : shiftOpeningWarning?.tr,
-          onWarning: unsent ? () => _openQueue(all: false) : null,
-          action: shiftId == null
-              ? RegisterButton(
-                  'open_shift',
-                  icon: Icons.play_arrow_rounded,
-                  onPressed: canOpen && shiftOpeningWarning == null
-                      ? () => OpenShiftDialogWidget.open(context, controller)
-                      : null,
-                )
-              : controller.allowsAction('allow_close_cashier_shift')
-              ? OutlinedButton(
-                  onPressed: connected && !unsent
-                      ? () => _closeShift(shiftId)
-                      : null,
-                  child: Text('close_shift'.tr),
-                )
-              : null,
-        ),
       if (hasDay)
         _SessionPane(
           label: 'working_day',
@@ -846,6 +808,68 @@ class _ShiftViewState extends State<ShiftView> {
                   ),
                 )
               : null,
+        ),
+      if (hasShift)
+        _SessionPane(
+          label: 'cashier_shift',
+          value: register,
+          icon: Icons.point_of_sale_outlined,
+          open: shift != null,
+          details: [
+            if (shift != null) ...[
+              if (shift['document_number'] case final String number) number,
+              "${'shift_opened_by'.tr} ${shiftPerson({...shift, ...?summary}, 'opened_by')}",
+              "${'shift_opened_at'.tr} ${stamp(shift['opened_at'])}",
+              if (operator != null && operator.id != shift['opened_by'])
+                "${'shift_signed_in'.tr} ${operator.displayName}",
+              if (shift['note'] case final String note
+                  when note.trim().isNotEmpty)
+                "${'cart_note'.tr} · $note",
+            ] else if (shiftOpeningWarning == null)
+              'shift_start_hint'.tr,
+          ],
+          warning: unsent ? 'UNSYNCED_SHIFT_SALES'.tr : shiftOpeningWarning?.tr,
+          onWarning: unsent ? () => _openQueue(all: false) : null,
+          action: shiftId == null
+              ? RegisterButton(
+                  'open_shift',
+                  icon: Icons.play_arrow_rounded,
+                  onPressed: canOpen && shiftOpeningWarning == null
+                      ? () => OpenShiftDialogWidget.open(context, controller)
+                      : null,
+                )
+              : Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (summary != null && totals != null)
+                      TextButton.icon(
+                        onPressed: () => showDialog<void>(
+                          context: context,
+                          builder: (_) => ShiftReportDialog(
+                            controller,
+                            shiftId,
+                            initialReport: activeReport,
+                          ),
+                        ),
+                        icon: const Icon(Icons.receipt_long_outlined, size: 17),
+                        label: Text('shift_view_report'.tr),
+                      ),
+                    if (controller.allowsAction('allow_close_cashier_shift'))
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: Colors.amber.shade700,
+                          foregroundColor: const Color(0xFF332600),
+                        ),
+                        onPressed: connected && !unsent
+                            ? () => _closeShift(shiftId)
+                            : null,
+                        icon: const Icon(Icons.warning_amber_rounded, size: 18),
+                        label: Text('close_shift'.tr),
+                      ),
+                  ],
+                ),
         ),
     ];
     final cashActions = [
@@ -1033,14 +1057,6 @@ class _ShiftViewState extends State<ShiftView> {
                                 ? null
                                 : stamp(updatedAt),
                             notes: reportNotes,
-                            onReport: () => showDialog<void>(
-                              context: context,
-                              builder: (_) => ShiftReportDialog(
-                                controller,
-                                shiftId!,
-                                initialReport: activeReport,
-                              ),
-                            ),
                           ),
                         ],
                         if (shiftId != null) ...[
@@ -1174,13 +1190,11 @@ class _PerformanceSummary extends StatelessWidget {
     required this.totals,
     required this.updated,
     required this.notes,
-    required this.onReport,
   });
 
   final ShiftTotals totals;
   final String? updated;
   final List<String> notes;
-  final VoidCallback onReport;
 
   @override
   Widget build(BuildContext context) {
@@ -1231,11 +1245,6 @@ class _PerformanceSummary extends StatelessWidget {
                       ),
                     ),
                 ],
-              ),
-              TextButton.icon(
-                onPressed: onReport,
-                icon: const Icon(Icons.receipt_long_outlined, size: 17),
-                label: Text('shift_view_report'.tr),
               ),
             ],
           ),

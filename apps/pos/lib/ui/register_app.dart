@@ -4,6 +4,14 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:get/get.dart';
 
 import '../features/mini_apps/mini_apps_screen.dart';
+import '../features/notifications/notification_controller.dart';
+import '../features/notifications/notification_screen.dart';
+import '../features/online_orders/online_order_binding.dart';
+import '../features/online_orders/online_order_controller.dart';
+import '../features/online_orders/online_order_service.dart';
+import '../features/online_orders/online_order_screen.dart';
+import '../features/online_orders/widgets/online_order_notification.dart';
+import '../features/online_orders/widgets/online_order_app_bar.dart';
 import '../features/sales/table/order_desk.dart';
 import '../auths/login_binding.dart';
 import '../auths/login_screen.dart';
@@ -196,6 +204,10 @@ class _RegisterShellState extends State<RegisterShell> {
     SaleListBinding(controller).dependencies();
     CustomerBinding(controller).dependencies();
     SettingBinding(controller).dependencies();
+    OnlineOrderBinding(controller).dependencies();
+    if (!Get.isRegistered<NotificationController>()) {
+      Get.put(NotificationController(controller, Get.find<OnlineOrderService>()));
+    }
     if (controller.offerPinSetup) {
       controller.offerPinSetup = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -206,6 +218,9 @@ class _RegisterShellState extends State<RegisterShell> {
 
   @override
   void dispose() {
+    Get.delete<NotificationController>(force: true);
+    Get.delete<OnlineOrderController>(force: true);
+    Get.delete<OnlineOrderService>(force: true);
     Get.delete<SaleController>(force: true);
     Get.delete<SaleListController>();
     Get.delete<SaleListService>(force: true);
@@ -226,9 +241,12 @@ class _RegisterShellState extends State<RegisterShell> {
       final mode = controller.tableMode;
       final requiredTable = mode == 'required';
       final profileConfig = controller.config;
+      final showOnlineOrders = profileConfig['accept_online_order'] == true;
       final showShiftManagement = profileConfig['working_day_enabled'] == true ||
           profileConfig['cashier_shift_enabled'] == true;
       final selected = switch (controller.tab.value) {
+        RegisterController.onlineOrdersTab when !showOnlineOrders =>
+          controller.landingTab,
         RegisterController.shiftTab when !showShiftManagement =>
           controller.landingTab,
         RegisterController.tablesTab when mode == 'disabled' =>
@@ -272,11 +290,15 @@ class _RegisterShellState extends State<RegisterShell> {
         if (mode == 'optional')
           (RegisterController.tablesTab, Icons.grid_view_rounded, 'table_plan'),
         (RegisterController.historyTab, Icons.receipt_long_outlined, 'history'),
+        if (showOnlineOrders)
+          (RegisterController.onlineOrdersTab, Icons.shopping_bag_outlined, 'online_orders'),
         if (showShiftManagement)
           (RegisterController.shiftTab, Icons.schedule, 'shift'),
       ];
       const apps = (RegisterController.miniAppsTab, Icons.apps_outlined, 'mini_apps');
-      final destinations = [...primaryDestinations, apps];
+      final destinations = [
+        ...primaryDestinations.where((row) => row.$1 != RegisterController.onlineOrdersTab), apps,
+      ];
       final table = selling ? controller.sales.selectedTable : null;
       final mobileTableSale = !wide && selling && (tableSale || table != null);
       final billCount = table == null
@@ -284,6 +306,7 @@ class _RegisterShellState extends State<RegisterShell> {
           : controller.sales.pendingTableBills([table])[table['id']]?.length ??
                 0;
       final title = switch (selected) {
+        RegisterController.onlineOrdersTab => 'online_orders'.tr,
         RegisterController.settingsTab => 'settings'.tr,
         RegisterController.profileTab => 'user_profile'.tr,
         RegisterController.customersTab => 'customers'.tr,
@@ -315,7 +338,17 @@ class _RegisterShellState extends State<RegisterShell> {
               wide ? 16 : 8,
               wide ? 12 : 10,
             ),
-            child: RegisterAppBar(
+            child: selected == RegisterController.onlineOrdersTab
+              ? OnlineOrderAppBar(
+                  compact: !wide,
+                  title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: wide ? Theme.of(context).textTheme.titleLarge
+                      : Theme.of(context).textTheme.titleMedium?.copyWith(fontSize: 18)),
+                  leading: wide ? null : Builder(builder: (context) => IconButton(
+                    tooltip: MaterialLocalizations.of(context).openAppDrawerTooltip,
+                    icon: const Icon(Icons.menu), onPressed: () => Scaffold.of(context).openDrawer())),
+                )
+              : RegisterAppBar(
               search: search,
               onCloseProductSearch: !wide && search != null
                   ? Get.find<SaleController>().clearSearch
@@ -479,6 +512,7 @@ class _RegisterShellState extends State<RegisterShell> {
       );
 
       final screen = switch (selected) {
+        RegisterController.onlineOrdersTab => pane(const OnlineOrderScreen(showHeading: false)),
         RegisterController.miniAppsTab => pane(MiniAppsScreen(controller)),
         RegisterController.settingsTab => pane(SettingScreen(key: ValueKey(actor?.id))),
         RegisterController.historyTab => SaleListScreen(layout: pane),
@@ -522,6 +556,15 @@ class _RegisterShellState extends State<RegisterShell> {
                               ],
                             ),
                           ),
+                        ),
+                        ListTile(
+                          key: const ValueKey('notification-drawer-entry'),
+                          leading: _notificationIcon(),
+                          title: Text('online_notifications'.tr),
+                          onTap: () {
+                            Navigator.pop(context);
+                            showNotifications(this.context);
+                          },
                         ),
                         for (final (id, icon, label) in [
                           ...primaryDestinations,
@@ -591,7 +634,7 @@ class _RegisterShellState extends State<RegisterShell> {
                 ),
               ),
         bottomNavigationBar:
-            wide || selected == RegisterController.profileTab || showCustomers || selected == RegisterController.settingsTab
+            wide || selected == RegisterController.onlineOrdersTab || selected == RegisterController.profileTab || showCustomers || selected == RegisterController.settingsTab
             ? null
             : NavigationBar(
                 selectedIndex: destinations.indexWhere(
@@ -608,7 +651,11 @@ class _RegisterShellState extends State<RegisterShell> {
                 ],
               ),
         body: SafeArea(
-          child: RegisterToastHost(
+          child: OnlineOrderNotification(
+            enabled: showOnlineOrders,
+            service: Get.find<OnlineOrderService>(),
+            onOpen: (order) => Get.find<OnlineOrderController>().showDetail(context, order),
+            child: RegisterToastHost(
             message: notice,
             onDismissed: (message) {
               if (CartProductEdit.isWarning(message) &&
@@ -636,12 +683,17 @@ class _RegisterShellState extends State<RegisterShell> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         const Padding(
-                          padding: EdgeInsets.only(top: 4, bottom: 32),
+                          padding: EdgeInsets.only(top: 4, bottom: 8),
                           child: Tooltip(
                             message: 'ePOS',
                             child: Center(child: BrandMark()),
                           ),
                         ),
+                        Padding(padding: const EdgeInsets.only(bottom: 12), child: IconButton(
+                          tooltip: 'online_notifications'.tr,
+                          onPressed: () => showNotifications(context),
+                          icon: _notificationIcon(),
+                        )),
                         Expanded(
                           child: ListView(
                             children: [
@@ -709,6 +761,7 @@ class _RegisterShellState extends State<RegisterShell> {
                 Expanded(child: screen),
               ],
             ),
+            ),
           ),
         ),
       );
@@ -733,8 +786,19 @@ class _RegisterShellState extends State<RegisterShell> {
     }),
   );
 
+  Widget _notificationIcon() => Obx(() {
+    final count = Get.find<NotificationController>().count;
+    const icon = Icon(Icons.notifications_outlined);
+    return count > 0 ? Badge.count(count: count, child: icon) : icon;
+  });
+
   Widget _navIcon(int id, IconData icon, int waiting) =>
-      id == RegisterController.historyTab && waiting > 0
+      id == RegisterController.onlineOrdersTab
+      ? Obx(() {
+          final count = Get.find<OnlineOrderService>().unaccepted;
+          return count > 0 ? Badge.count(count: count, child: Icon(icon)) : Icon(icon);
+        })
+      : id == RegisterController.historyTab && waiting > 0
       ? Badge.count(count: waiting, child: Icon(icon))
       : Icon(icon);
 }

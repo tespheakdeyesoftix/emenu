@@ -92,6 +92,8 @@ class OrderDesk extends StatelessWidget {
                 ],
                 builder: (context, menu, _) => FloatingActionButton.extended(
                   heroTag: null,
+                  backgroundColor: Theme.of(context).colorScheme.primary,
+                  foregroundColor: Theme.of(context).colorScheme.onPrimary,
                   onPressed: enabled
                       ? () => menu.isOpen ? menu.close() : menu.open()
                       : null,

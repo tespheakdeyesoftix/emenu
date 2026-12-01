@@ -1,3 +1,4 @@
+import { controlModuleIds, hiddenModulePages, type ControlModule } from "../../../shared/controlNavigation";
 import { businessRevenueGroups, productRevenueGroup } from "./posRevenueGroups";
 import { labelPrinterAssignments, productPrinterAssignments, readProductPrinters } from "./productPrinters";
 import { adminUsers } from "./adminUsers";
@@ -79,6 +80,7 @@ type SessionContext = {
   expiresAt: string;
   timezone: string;
   disabledControlPagesJson: string;
+  disabledControlModulesJson: string;
   canViewBookings: number;
   subscriptionFeaturesJson: string | null;
   posEnabled: number;
@@ -1906,7 +1908,7 @@ async function sessionFrom(
     SELECT s.user_id AS userId, m.business_id AS businessId, m.role AS role,
       s.session_type AS sessionType, s.actor_email AS actorEmail,
       s.expires_at AS expiresAt, b.timezone,
-      b.disabled_control_pages_json AS disabledControlPagesJson, m.can_view_bookings AS canViewBookings,
+      b.disabled_control_pages_json AS disabledControlPagesJson, b.disabled_control_modules_json AS disabledControlModulesJson, m.can_view_bookings AS canViewBookings,
       sp.features_json AS subscriptionFeaturesJson,
       COALESCE(sp.pos_enabled,1) AS posEnabled,
       sp.code AS subscriptionPlanCode, sp.name AS subscriptionPlanName,
@@ -1941,6 +1943,8 @@ function controlPagesForResource(
       return ["overview"];
     case "business":
       return ["business"];
+    case "users":
+      return ["users"];
     case "menu-theme":
       return ["appearance"];
     case "catalog":
@@ -3520,7 +3524,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     pricing: resolvePriceList,
     priceMap,
     pricedProduct: applyResolvedPrices,
-  });
+  }, execution);
 
   if (path === "/api/integrations/pos/orders/ws")
     return connectPosOrderEvents(request, env);
@@ -4102,13 +4106,15 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     });
   }
 
-  const disabledControlPages = new Set(
-    jsonArray(auth.disabledControlPagesJson),
-  );
+  const hiddenControlPages = new Set([
+    ...jsonArray(auth.disabledControlPagesJson),
+    ...hiddenModulePages(jsonArray(auth.disabledControlModulesJson)),
+  ]);
+  const disabledControlPages = new Set(hiddenControlPages);
   if (auth.subscriptionFeaturesJson !== null) {
     const included = new Set(planFeatures(auth.subscriptionFeaturesJson));
     for (const page of controlPageIds)
-      if (!sellingControlPages.includes(page) && !included.has(page)) disabledControlPages.add(page);
+      if (page !== "users" && !sellingControlPages.includes(page) && !included.has(page)) disabledControlPages.add(page);
   }
   const canViewBusinessActivity =
     auth.role === "owner" || auth.role === "manager";
@@ -4118,17 +4124,19 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   const bookingAccess = bookingPath || workspaceAccessPath
     ? await bookingWorkspaceAccess(env.DB, auth)
     : { visible: false, canManage: false };
+  if (bookingPath && hiddenControlPages.has("bookings")) return json({code:"CONTROL_PAGE_DISABLED",error:"This page is disabled for your business"},403);
   if (bookingPath) return adminBookings(request, url, env, path, auth.businessId, bookingAccess, execution);
   const telegramPath = path === "/api/admin/telegram-notifications" || path.startsWith("/api/admin/telegram-notifications/");
-  const telegramAccess = (telegramPath || workspaceAccessPath) && await canManageTelegramNotifications(env.DB, auth);
+  if (telegramPath && hiddenControlPages.has("telegramNotifications")) return json({code:"CONTROL_PAGE_DISABLED",error:"This page is disabled for your business"},403);
+  const telegramAccess = !hiddenControlPages.has("telegramNotifications") && (telegramPath || workspaceAccessPath) && await canManageTelegramNotifications(env.DB, auth);
   if (telegramPath) return telegramAccess
     ? adminTelegramNotifications(request, env, path, auth.businessId)
     : json({ error: "Telegram notifications are unavailable for this account or plan" }, 403);
   const accessibleControlPages = controlPageIds.filter(
     (page) =>
-      page === "users" ? auth.role === "owner" && auth.sessionType === "customer" :
+      page === "users" ? !hiddenControlPages.has(page) && auth.role === "owner" && auth.sessionType === "customer" :
       page === "posProfiles" && auth.sessionType === "support" ? Boolean(auth.posEnabled) && !disabledControlPages.has(page) :
-      page === "bookings" ? bookingAccess.visible :
+      page === "bookings" ? !hiddenControlPages.has(page) && bookingAccess.visible :
         page === "telegramNotifications" ? telegramAccess :
         sellingControlPages.includes(page) ? canAccessSelling && !disabledControlPages.has(page) :
         !disabledControlPages.has(page) && ((page !== "orders" && page !== "reports") || canViewBusinessActivity),
@@ -8441,6 +8449,7 @@ export class SuperAdminService extends WorkerEntrypoint<Env> {
           b.order_radius_meters AS orderRadiusMeters,
           b.hourly_device_order_limit AS hourlyDeviceOrderLimit,
           b.disabled_control_pages_json AS disabledControlPagesJson,
+          b.disabled_control_modules_json AS disabledControlModulesJson,
           b.subscription_plan_id AS subscriptionPlanId,
           b.is_active AS isActive,b.created_at AS createdAt,b.updated_at AS updatedAt,
           sp.code AS subscriptionPlanCode,sp.name AS subscriptionPlanName,
@@ -8475,13 +8484,14 @@ export class SuperAdminService extends WorkerEntrypoint<Env> {
         .first(),
     ]);
     if (!business) return rpcFailure(404, "Business not found");
-    const { disabledControlPagesJson, ...businessDetail } = business;
+    const { disabledControlPagesJson, disabledControlModulesJson, ...businessDetail } = business;
     return rpcSuccess({
       business: {
         ...withSubscription(businessDetail),
         allowCategoryBrowsing: Boolean(business.allowCategoryBrowsing),
         enableSubmitOrder: Boolean(business.enableSubmitOrder),
         disabledControlPages: jsonArray(disabledControlPagesJson),
+        disabledControlModules: jsonArray(disabledControlModulesJson),
       },
       members: members.results,
       counts,
@@ -8878,12 +8888,22 @@ export class SuperAdminService extends WorkerEntrypoint<Env> {
       .first();
     if (!business) return rpcFailure(404, "Business not found");
 
-    const settings = { disabledControlPages };
+    const requestedModules = input.disabledControlModules;
+    let disabledControlModules: ControlModule[] | undefined;
+    if (requestedModules !== undefined) {
+      if (!Array.isArray(requestedModules) || requestedModules.length > controlModuleIds.length)
+        return rpcFailure(400, "Provide a list of disabled Control modules");
+      disabledControlModules = controlModuleIds.filter(id => requestedModules.includes(id));
+      if (disabledControlModules.length !== requestedModules.length)
+        return rpcFailure(400, "The list contains an unknown or duplicate Control module");
+    }
+    const settings = { disabledControlPages, ...(disabledControlModules ? { disabledControlModules } : {}) };
     await this.env.DB.batch([
       this.env.DB.prepare(
-        `UPDATE businesses SET disabled_control_pages_json=?,updated_at=CURRENT_TIMESTAMP
+        `UPDATE businesses SET disabled_control_pages_json=?,
+           disabled_control_modules_json=COALESCE(?,disabled_control_modules_json),updated_at=CURRENT_TIMESTAMP
          WHERE id=?`,
-      ).bind(JSON.stringify(disabledControlPages), businessId),
+      ).bind(JSON.stringify(disabledControlPages), disabledControlModules ? JSON.stringify(disabledControlModules) : null, businessId),
       auditStatement(
         this.env,
         actor,

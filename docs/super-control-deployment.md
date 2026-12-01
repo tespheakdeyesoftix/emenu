@@ -74,3 +74,11 @@ scheduler deletes entries 24 hours after they were queued. Apply
 `0070_webhook_history.sql` before deploying this version. Use **Clear logs**
 to clear history for one webhook, the current branch, or the whole business.
 Queued deliveries can add new entries when they run.
+
+## Control app module visibility
+
+Business sidebar settings are grouped into Menu, Services, Selling and Business accordions. The module definitions and page order are shared with Admin Control in `shared/controlNavigation.ts`. Pricing page access remains configurable under Menu even though those pages are not standalone sidebar entries.
+
+Module switches save `disabledControlModules` separately from `disabledControlPages` through the existing business `control-pages` endpoint. Hiding and showing a module preserves its individual page choices across saves and reloads. Older clients that omit the module field preserve its stored value. Module IDs and page IDs are validated and settings changes are audited. Migration `0122_control_modules.sql` adds the business JSON column; apply it to each intended database before deploying the updated Worker.
+
+Hidden modules block the matching Admin Control pages and direct links, including Users and Permissions, Bookings and Telegram notification settings. Subscription and staff access checks still apply when a module is shown. These module switches affect Control app access; they do not disable the native POS API, guest bookings or mini apps. Booking feature enablement remains under Feature Settings.

@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 
 import 'api_endpoint.dart';
 import 'pos_api.dart';
+import 'online_order_store.dart';
 import 'register_history_scope.dart';
 import 'register_access.dart';
 import 'register_authority.dart';
@@ -572,6 +573,22 @@ class RegisterNetwork {
         await _db.removeTillCommand(command.commandId);
       }
       rethrow;
+    }
+    // Save the review before removing the durable till command. A crash here
+    // replays the same host command and review, never a second sale.
+    if (action.consumesCart && result['bill_id'] is String) {
+      final setup = await _db.installation();
+      if (setup != null) await OnlineOrderStore(_db).recordBill(
+        business: setup.businessId, billId: result['bill_id'] as String,
+        lines: jsonRows(body['quote']),
+        submit: body['submit_order'] == true || action == RegisterAction.checkout,
+        discard: action == RegisterAction.discard,
+        previouslySubmitted: {
+          for (final line in jsonRows(body['quote']))
+            if (line['status'] == 'submitted' && line['online_order'] is Map)
+              line['online_order']['id'] as String,
+        },
+      );
     }
     await _db.acknowledgeTillCommand(
       command,

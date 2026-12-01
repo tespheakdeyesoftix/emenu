@@ -10,10 +10,10 @@ enabled = true
 crons = ["17 0 * * *", "* * * * *"]
 
 [vars]
-ALLOWED_ORIGINS = "https://angkor-emenu-admin.pages.dev,https://angkor-emenu-menu.pages.dev,https://angkor-emenu.pages.dev,https://emenu.aagj7.com"
-PUBLIC_ASSET_BASE = "https://angkor-emenu-api.pheakdey-micronet.workers.dev/media"
+ALLOWED_ORIGINS = "https://pos-admin.aagj7.com,https://epos.aagj7.com,https://emenu.aagj7.com,https://angkor-emenu-admin.pages.dev,https://angkor-emenu-menu.pages.dev,https://angkor-emenu.pages.dev"
+PUBLIC_ASSET_BASE = "https://pos-api.aagj7.com/media"
 PUBLIC_MEDIA_BASE = "https://emenu-media.aagj7.com"
-ADMIN_APP_URL = "https://angkor-emenu-admin.pages.dev"
+ADMIN_APP_URL = "https://pos-admin.aagj7.com"
 
 [[d1_databases]]
 binding = "DB"

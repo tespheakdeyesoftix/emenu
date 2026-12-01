@@ -1,20 +1,6 @@
 part of 'sale_service.dart';
 
 extension HostedBillResume on SaleService {
-  bool _sameOpeningShift(Json bill) {
-    final shift = operatingContext['shift_id'];
-    if (bill['opening_shift_id'] != null) {
-      return bill['opening_shift_id'] == shift;
-    }
-    final receipt = bill['receipt'];
-    if (receipt is Map && receipt.containsKey('opening_shift_id')) {
-      return receipt['opening_shift_id'] == shift;
-    }
-    if (bill['shift_id'] != null) return bill['shift_id'] == shift;
-    // A shift-managed register needs evidence of the opening shift.
-    return shift == null && config['cashier_shift_enabled'] != true;
-  }
-
   String? hostedBillBlocker(Json bill) {
     final setup = installation.value;
     if (setup == null ||
@@ -48,7 +34,8 @@ extension HostedBillResume on SaleService {
     if (operatingContext['working_day_id'] != bill['working_day_id']) {
       return 'BILL_WORKING_DAY_CHANGED';
     }
-    if (!_sameOpeningShift(bill)) return 'server_bill_shift_unmatched';
+    // Unpaid bills carry between shifts within the same working day.
+    // Checkout records the active shift; the opening shift remains audit data.
     if (register.pending.any(
       (row) =>
           row.$1.id == bill['id'] ||

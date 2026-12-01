@@ -366,6 +366,7 @@ function normalizeProfileConfig(config: ProfileConfig): ProfileConfigView {
   return {
     ...settings,
     show_cash_float_closing_amount: config.show_cash_float_closing_amount ?? true,
+    accept_online_order: config.accept_online_order ?? false,
     default_menu_id: config.default_menu_id ?? null,
     default_sale_type: config.default_sale_type ?? "dine_in",
     default_delivery_company: config.default_delivery_company ?? null,

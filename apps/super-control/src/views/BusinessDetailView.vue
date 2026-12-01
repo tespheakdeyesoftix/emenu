@@ -435,7 +435,7 @@
       <ControlPagesPanel
         :key="`control-pages-${detail.business.id}`"
         :business="detail.business"
-        @saved="detail.business.disabledControlPages = $event"
+        @saved="Object.assign(detail.business, $event)"
       />
       <BookingFeaturePanel v-if="activeTab === 'access'" :key="detail.business.id" :business-id="detail.business.id" />
       <section class="panel overflow-hidden">

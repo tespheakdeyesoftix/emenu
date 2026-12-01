@@ -651,7 +651,7 @@ test("Super Control reports a missing Control worker as unavailable without mask
   } };
   const failure = await expectStatus(await handler.fetch(new Request("http://localhost/api/super/businesses"),env,identity),503);
   assert.equal(failure.code,"CONTROL_API_UNAVAILABLE");
-  assert.match(failure.error,/npm run dev:api/);
+  assert.match(failure.error,/npm run dev:super/);
   assert.ok(failure.requestId);
   env.CONTROL_ADMIN.listBusinesses = () => { throw new Error("D1_ERROR: unrelated query failure"); };
   const database = await expectStatus(await handler.fetch(new Request("http://localhost/api/super/businesses"),env,identity),500);
@@ -877,7 +877,7 @@ test("plan limits count saved branches, menus and products and allow POS updates
   await expectStatus(await sync(catalog), 200);
   await expectStatus(await syncProduct({ product: { id: PRODUCT, name_en: "New name" } }), 200);
   const blocked = await expectStatus(await request("/api/admin/products",
-    { nameKm: "Tea", categoryId: CAT, priceCents: 2 }, "owner-a"), 409);
+    { nameKm: "Tea", categoryId: CAT, revenueGroup: "general", priceCents: 2 }, "owner-a"), 409);
   assert.equal(blocked.code, "PLAN_PRODUCT_LIMIT");
   const extra = { ...catalog.products[0], id: PRODUCT2, name_en: "Extra" };
   const nextCatalog = payload({ source_updated_at: "2026-11-07T00:01:00Z", products: [extra] });
@@ -2671,6 +2671,7 @@ test("Control sidebar settings restrict pages and actions per business", async (
     );
   const allPages = [
     "overview",
+    "users",
     "business",
     "appearance",
     "catalog",
@@ -2679,7 +2680,13 @@ test("Control sidebar settings restrict pages and actions per business", async (
     "managePrices",
     "sellingOverview",
     "posProfiles",
+    "documentSeries",
+    "revenueGroups",
+    "deliveryCompanies",
+    "posSaleTypes",
     "posPaymentTypes",
+    "printers",
+    "posCustomers",
     "salesList",
     "orders",
     "reports",
@@ -2843,7 +2850,7 @@ test("portion branch scopes work through catalog sync, product sync, and dashboa
   await check("?branch=riverside", [PORTION2], 2, 2);
 
   const adminProduct = {
-    nameKm: "Tea", categoryId: CAT,
+    nameKm: "Tea", categoryId: CAT, revenueGroup: "general",
     portions: [{ id: "admin-portion", labelKm: "Cup", priceCents: 3, branchId: "br_river" }],
   };
   const created = await expectStatus(await request("/api/admin/products", adminProduct, "owner-a"), 201);
@@ -3344,7 +3351,7 @@ test("bulk product deletion keeps ordered products and removes deleted menu assi
   const second = await createMenu({ nameEn: "Second", parentId: root.id });
   const menuIds = [first.id, second.id];
   const unused = await expectStatus(await request("/api/admin/products", {
-    nameKm: "Tea", categoryId: CAT, priceCents: 2, menuIds,
+    nameKm: "Tea", categoryId: CAT, revenueGroup: "general", priceCents: 2, menuIds,
   }, "owner-a"), 201);
   for (const menuId of menuIds) {
     await expectStatus(await request(`/api/admin/menus/${menuId}/products`, {
@@ -3537,11 +3544,11 @@ test("admin menu products support bulk assignment, scoped ordering and unassignm
   assert.deepEqual(ids(await list(root.id, "?catalog=1&filter=unassigned-menu")), [PRODUCT2]);
 
   const created = await expectStatus(await admin("products", {
-    nameKm: "Espresso", categoryId: CHILD, priceCents: 3, isFeatured: true, menuIds: [first.id],
+    nameKm: "Espresso", categoryId: CHILD, revenueGroup: "general", priceCents: 3, isFeatured: true, menuIds: [first.id],
   }, "POST"), 201);
   assert.ok(ids(await list(first.id)).includes(created.id));
   const unpublished = await expectStatus(await admin("products", {
-    nameKm: "Decaf", categoryId: CHILD, priceCents: 3, isAvailable: false, menuIds: [second.id],
+    nameKm: "Decaf", categoryId: CHILD, revenueGroup: "general", priceCents: 3, isAvailable: false, menuIds: [second.id],
   }, "POST"), 201);
   const featured = await list(root.id, `?includeCounts=1&filter=featured&categoryId=${CAT}&query=espresso`);
   assert.deepEqual(ids(featured), [created.id]);
@@ -5397,6 +5404,55 @@ test("accepts .NET ISO timestamps and canonicalizes uppercase POS UUIDs", async 
       .first("last_source_updated_at"),
     "2026-11-07T00:00:00.123Z",
   );
+});
+
+test("catalog sync preserves retired revenue groups and assigns an active default to new products", async (t) => {
+  const prior = await db.prepare("SELECT pos_enabled FROM subscription_plans WHERE id='plan_standard'").first("pos_enabled");
+  await db.prepare("UPDATE subscription_plans SET pos_enabled=1 WHERE id='plan_standard'").run();
+  t.after(() => db.prepare("UPDATE subscription_plans SET pos_enabled=? WHERE id='plan_standard'").bind(prior).run());
+  const endpoint = "/api/admin/pos/revenue-groups";
+  const directory = () => request(endpoint, undefined, "owner-a", "GET").then(r => expectStatus(r, 200));
+  const create = async name => expectStatus(await request(endpoint, { name, revision:(await directory()).revision }, "owner-a"), 201);
+  const disable = async id => expectStatus(await request(endpoint + "/" + id, { enabled:false, revision:(await directory()).revision }, "owner-a", "PATCH"), 200);
+  const food = (await create("Food")).revenue_group.id;
+  const drinks = (await create("Drinks")).revenue_group.id;
+  const rows = [payload().products[0], {id:PRODUCT2,category_id:CAT,name_en:"Tea",price:3}];
+  await expectStatus(await sync(payload({products:rows})), 200);
+  await db.prepare("UPDATE products SET revenue_group=? WHERE id=? AND business_id='biz_a'").bind(food,PRODUCT2).run();
+  await disable("general");
+  await disable(food);
+  await expectStatus(await syncProduct({product:{id:PRODUCT,name_en:"Renamed coffee"}}), 200);
+  assert.equal(await db.prepare("SELECT revenue_group FROM products WHERE id=?").bind(PRODUCT).first("revenue_group"), "general");
+  const fresh = randomUUID();
+  const body = {categories:payload().categories,products:[
+    {...rows[0],name_en:"Bulk coffee"},{...rows[1],name_en:"Bulk tea"},
+    {id:fresh,category_id:CAT,name_en:"New juice",price:4},
+  ]};
+  await expectStatus(await sync(body), 200);
+  const groups = (await db.prepare("SELECT id,revenue_group FROM products WHERE business_id='biz_a'").all()).results;
+  assert.equal(groups.find(p=>p.id===PRODUCT).revenue_group,"general");
+  assert.equal(groups.find(p=>p.id===PRODUCT2).revenue_group,food);
+  assert.equal(groups.find(p=>p.id===fresh).revenue_group,drinks);
+  assert.equal(await db.prepare("SELECT name_en FROM products WHERE id=?").bind(PRODUCT).first("name_en"),"Bulk coffee");
+  assert.equal(await db.prepare("SELECT COUNT(*) FROM products WHERE business_id='biz_b'").first("COUNT(*)"),0);
+});
+
+test("new catalog products use this business's active group when General has been removed", async (t) => {
+  const prior = await db.prepare("SELECT pos_enabled FROM subscription_plans WHERE id='plan_standard'").first("pos_enabled");
+  await db.prepare("UPDATE subscription_plans SET pos_enabled=1 WHERE id='plan_standard'").run();
+  t.after(() => db.prepare("UPDATE subscription_plans SET pos_enabled=? WHERE id='plan_standard'").bind(prior).run());
+  const endpoint = "/api/admin/pos/revenue-groups";
+  const initial = await expectStatus(await request(endpoint,undefined,"owner-a","GET"),200);
+  const created = await expectStatus(await request(endpoint,{name:"Retail",revision:initial.revision},"owner-a"),201);
+  await expectStatus(await request(endpoint + "/general",{revision:created.revision},"owner-a","DELETE"),200);
+  await expectStatus(await sync(payload()),200);
+  assert.equal(await db.prepare("SELECT revenue_group FROM products WHERE id=?").bind(PRODUCT).first("revenue_group"),created.revenue_group.id);
+  const foreign = await expectStatus(await request("/api/admin/integrations/pos",{name:"Other POS"},"owner-b","PUT"),200);
+  const foreignCategory=randomUUID(),foreignProduct=randomUUID();
+  await expectStatus(await sync(payload({categories:[{id:foreignCategory,name_en:"Other"}],products:[{id:foreignProduct,category_id:foreignCategory,name_en:"Other product",price:2}]}),foreign.apiKey),200);
+  assert.equal(await db.prepare("SELECT revenue_group FROM products WHERE id=? AND business_id='biz_b'").bind(foreignProduct).first("revenue_group"),"general");
+  await expectStatus(await syncProduct({product:{id:foreignProduct,name_en:"Cannot take over"}}),409);
+  assert.equal(await db.prepare("SELECT business_id FROM products WHERE id=?").bind(foreignProduct).first("business_id"),"biz_b");
 });
 
 test("rolls back all categories, products, prices, cache version and retry marker on database failure", async () => {

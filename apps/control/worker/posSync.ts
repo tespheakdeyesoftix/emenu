@@ -933,16 +933,25 @@ function upsertRows(
   const storedRows = rows.map((row) =>
     Object.fromEntries(columns.map((column) => [column, row[column]])),
   );
+  // INSERT triggers run before ON CONFLICT. Give the candidate row an active
+  // business-owned group even when updating a product with a retired group.
+  // The conflict update excludes revenue_group, preserving its classification.
+  const revenueColumn = table === "products" ? ",revenue_group" : "";
+  const revenueValue = table === "products" ? `,(SELECT json_extract(g.value,'$.id')
+    FROM businesses business,json_each(business.selling_settings_json,'$.revenue_groups') g
+    WHERE business.id=?1 AND json_extract(g.value,'$.enabled')=1
+    ORDER BY CASE WHEN json_extract(g.value,'$.id')='general' THEN 0 ELSE 1 END,CAST(g.key AS INTEGER)
+    LIMIT 1)` : "";
   return rowChunks(storedRows).map((chunk) =>
     env.DB.prepare(
-      `INSERT INTO ${table} (business_id,${columns.join(",")})
+      `INSERT INTO ${table} (business_id,${columns.join(",")}${revenueColumn})
      SELECT ?,${columns
        .map((column) =>
          column === "created_at"
            ? "COALESCE(json_extract(value,'$.created_at'),CURRENT_TIMESTAMP)"
            : `json_extract(value,'$.${column}')`,
        )
-       .join(",")}
+       .join(",")}${revenueValue}
      FROM json_each(?) WHERE 1
      ON CONFLICT(id) DO UPDATE SET business_id=excluded.business_id,
      ${columns

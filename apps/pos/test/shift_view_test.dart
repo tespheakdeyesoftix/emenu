@@ -83,7 +83,10 @@ class _ShiftRegister extends RegisterController {
   bool allowsAction(String permission) => true;
 
   @override
-  Future<void> run(Future<void> Function() action) async {
+  Future<void> run(
+    Future<void> Function() action, {
+    bool showLoading = true,
+  }) async {
     busy.value = true;
     try {
       await action();

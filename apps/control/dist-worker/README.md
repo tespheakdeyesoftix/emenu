@@ -1,1 +1,1 @@
-This folder contains the built output assets for the worker "angkor-emenu-api" generated at 2026-11-27T10:32:19.298Z.
+This folder contains the built output assets for the worker "angkor-emenu-api" generated at 2026-12-01T03:35:07.676Z.

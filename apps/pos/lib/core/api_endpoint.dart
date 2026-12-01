@@ -44,6 +44,14 @@ abstract final class ApiEndpoint {
   /// Query example: `{"page":"1","page_size":"100"}`.
   static const profiles = '/profiles';
 
+  /// GET: Online orders in the active POS profile's branch. Uses the normal
+  /// POS session; query posting_date_from (inclusive YYYY-MM-DD), page and page_size.
+  /// GET /{id} reads lines; PATCH /{id} reviews the order and item decisions.
+  static const onlineOrders = '/online-orders';
+
+  /// WebSocket: order.submitted events for the authenticated profile's branch.
+  static const onlineOrderEvents = '$onlineOrders/ws';
+
   /// PUT the built-in receipt preferences for the current profile.
   static const posReceiptSettings = '/settings/pos-receipt';
 
@@ -60,6 +68,7 @@ abstract final class ApiEndpoint {
   /// GET: Read business, operator, profile, permissions, and operating context.
   /// Payload: none (no query parameters or request body).
   static const context = '/context';
+
   /// GET: Business logical printers. Physical device assignments stay local.
   static const printers = '/printers';
   static const documentNumberRanges = '/document-number-ranges';

@@ -236,6 +236,12 @@ async function readConfig(
       "working_day_enabled",
     ),
     cashier_shift_enabled: cashierShiftEnabled || types.some((type) => type.allow_cash_float === true),
+    accept_online_order: boolean(
+      input.accept_online_order === undefined
+        ? saved?.accept_online_order ?? false
+        : input.accept_online_order,
+      "accept_online_order",
+    ),
     show_cash_float_closing_amount: boolean(
       input.show_cash_float_closing_amount === undefined
         ? saved?.show_cash_float_closing_amount ?? true

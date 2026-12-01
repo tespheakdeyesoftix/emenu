@@ -4,6 +4,21 @@ Use this API to connect a register to eMenu. The register selects a POS profile,
 
 The [OpenAPI 3.1 contract](pos-api.openapi.json) defines the complete request and response shapes. The [catalog sync](pos-catalog-sync.md) and [online order](pos-online-orders.md) integrations use their existing endpoints and credentials.
 
+## Native POS online orders
+
+Use the current profile-bound POS session for these routes under `/api/integrations/pos/v1`. No third-party integration key is required.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /online-orders?posting_date_from=YYYY-MM-DD` | Page through orders dated on or after the current POS working date in the profile branch |
+| `GET /online-orders/{id}` | Read the order header, line IDs, portions, price lists, modifiers and notes |
+| `PATCH /online-orders/{id}` | Accept, complete or cancel; accepted item reviews include every line's accepted/rejected decision |
+| `GET /online-orders/ws` | Upgrade to WebSocket for branch-scoped `order.submitted` notifications |
+
+The Flutter app stages accepted items in POS and updates the online order only after POS submission succeeds. Identical reviews can be retried; conflicting reviews return 409. The API verifies the business, current profile branch, session and profile access. The existing third-party online-order endpoints retain their separate integration-key authentication.
+
+To reaccept rejected items on an accepted order, send `status: "accepted"`, `reaccept: true`, and the complete `products` decision list after submitting the new items in POS. Previously accepted items must remain accepted; only rejected items can be promoted. Completed and cancelled orders cannot be reaccepted. This option is available only through native POS authentication. Repeated identical reaccept requests are safe to retry.
+
 ## Set up a profile
 
 For local development, run `npm run db:migrate:local` and `npm run dev:api` from the repository root. The local API is `http://localhost:8787`. Use the HTTPS Worker origin supplied by the business for other environments.
@@ -377,5 +392,7 @@ Product editing supports separate `labelPrinterIds` (Label Printer IDs) and `pri
 **Menu → Revenue groups** manages the shared list in `businesses.selling_settings_json.revenue_groups`; no separate master table is created. Each entry has a stable `id`, `name` and `enabled`. The owner/manager CRUD endpoints are `GET/POST /api/admin/pos/revenue-groups` and `GET/PATCH/DELETE /api/admin/pos/revenue-groups/{id}`. Read the directory's `revision` and include it on writes to prevent overwriting concurrent business settings. Names are unique within a business, at least one group must remain active, and groups referenced by products or historical sale lines cannot be deleted. Disable them instead.
 
 Product editors read `GET /api/admin/products/revenue-groups` using catalog access. New Admin product requests must include `revenueGroup` with an active group ID from the same business. An edit may preserve its current inactive group; omitting the field preserves the saved assignment. The Admin catalog returns `revenueGroup`, while the register catalog returns `revenue_group`. The Admin catalog accepts a `revenueGroup` query parameter, combined with category, search and status filters before pagination. It also returns `revenueGroups` for the filter choices, including inactive groups. Matching-ID requests use the same filter.
+
+Catalog sync preserves the revenue group of existing products, including disabled groups. Newly synced products use the enabled **General** group, or the first enabled revenue group in the same business when General is disabled or removed. No group from another business is used.
 
 Migration `0118_revenue_groups.sql` adds `products.revenue_group` and `sale_products.revenue_group`, seeds **General**, and backfills existing records. A new sale line automatically copies its tenant-owned product's group; callers cannot override it. Existing lines keep their group when the product is reclassified, including checkout, split, reversal and void copies. Offline imported lines receive their product's server-side group at import. This update changes Admin Control and the API only; no POS app changes are included.

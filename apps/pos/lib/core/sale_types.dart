@@ -1,7 +1,9 @@
 import 'pos_api.dart';
 
+// Dine-in uses the table plan. Other configured types can start counter orders.
+// Callers also validate that the type is enabled and allowed by the profile.
 bool allowsTablelessSale(Object? code) =>
-    const {'pickup', 'take_away', 'delivery'}.contains(code);
+    code is String && code.isNotEmpty && code != 'dine_in';
 
 /// Choices returned by the POS context, also available in its offline snapshot.
 class ProfileSaleTypes {

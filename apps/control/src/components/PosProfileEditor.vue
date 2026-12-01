@@ -58,6 +58,11 @@
                 <Checkbox v-model="config.allow_close_working_day" />{{ t("documentSeries.allowCloseDay") }}
               </label>
               <label class="flex items-center gap-2">
+                <Checkbox v-model="config.accept_online_order"
+                  :aria-label="t('selling.acceptOnlineOrder')" />
+                {{ t("selling.acceptOnlineOrder") }}
+              </label>
+              <label class="flex items-center gap-2">
                 <Checkbox v-model="config.show_cash_float_closing_amount"
                   :aria-label="t('selling.showCashFloatClosingAmount')" />
                 {{ t("selling.showCashFloatClosingAmount") }}
@@ -422,7 +427,7 @@ const profileTab = ref("general");
 const profileTabs = computed(() => [
   { id: "general", label: t("selling.profileTabs.general") },
   { id: "series", label: t("nav.documentSeries") },
-  { id: "users", label: t("nav.users") },
+  { id: "users", label: t("staff.title") },
   { id: "catalog", label: t("selling.profileTabs.catalog") },
   { id: "tables", label: t("selling.profileTabs.tables") },
   { id: "payments", label: t("selling.profileTabs.payments") },
@@ -444,6 +449,7 @@ const config = ref<ProfileConfig>(
         working_day_enabled: false,
         cashier_shift_enabled: false,
         show_cash_float_closing_amount: true,
+        accept_online_order: false,
         table_mode: "disabled",
         catalog_mode: "category",
         selected_ids: null,
@@ -597,7 +603,7 @@ const branchTableGroups = computed(() =>
 );
 
 function editableConfig({ default_tax_rule, pos_receipt: _receipt, ...config }: PosProfile["config"]): ProfileConfig {
-  return { ...config, default_delivery_company:config.default_delivery_company??null,allowed_sale_types:config.allowed_sale_types??null,allow_close_working_day:config.allow_close_working_day??true,sale_document_number_on:config.sale_document_number_on??"print_bill",show_cash_float_closing_amount: config.show_cash_float_closing_amount ?? true };
+  return { ...config, accept_online_order: config.accept_online_order ?? false, default_delivery_company:config.default_delivery_company??null,allowed_sale_types:config.allowed_sale_types??null,allow_close_working_day:config.allow_close_working_day??true,sale_document_number_on:config.sale_document_number_on??"print_bill",show_cash_float_closing_amount: config.show_cash_float_closing_amount ?? true };
 }
 
 function selectCatalogNodes(ids: string[]) {

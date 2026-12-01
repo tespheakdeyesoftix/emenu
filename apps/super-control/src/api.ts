@@ -1,3 +1,4 @@
+import type { ControlModule } from "../../../shared/controlNavigation";
 import type { ControlPage } from "../../../shared/controlPages";
 import type { ManagedPlan } from "../../../shared/subscriptionPlans";
 
@@ -92,6 +93,7 @@ export type BusinessDetail = {
     customMenuUrl: string;
     allowCategoryBrowsing: boolean;
     disabledControlPages: ControlPage[];
+    disabledControlModules: ControlModule[];
     currency: string;
     locale: string;
     timezone: string;

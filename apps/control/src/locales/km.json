@@ -83,7 +83,7 @@
     "unavailable": "មុខម្ហូប {count} មុខលែងមានហើយ។"
   },
   "nav": {
-    "users": "អ្នកប្រើប្រាស់",
+    "users": "អ្នកប្រើប្រាស់ និងសិទ្ធិ",
     "overview": "ទិដ្ឋភាពទូទៅ",
     "business": "ព័ត៌មានអាជីវកម្ម",
     "appearance": "រចនាប័ទ្មម៉ឺនុយ",
@@ -91,7 +91,7 @@
     "menus": "ម៉ឺនុយ",
     "priceLists": "បញ្ជីតម្លៃ",
     "managePrices": "គ្រប់គ្រងតម្លៃ",
-    "orders": "ការកម្មង់",
+    "orders": "ការកម្មង់តាមអនឡាញ",
     "bookings": "ការកក់តុ",
     "telegramNotifications": "ការជូនដំណឹងតាម Telegram",
     "reports": "របាយការណ៍",
@@ -103,12 +103,11 @@
     "posSaleTypes": "ប្រភេទការលក់",
     "posPaymentTypes": "ប្រភេទទូទាត់",
     "posCustomers": "អតិថិជន",
-    "salesList": "បញ្ជីការលក់",
+    "salesList": "ការលក់",
     "groups": {
       "menu": "ម៉ឺនុយ",
       "selling": "ការលក់",
       "service": "សេវាកម្ម",
-      "design": "រចនា",
       "business": "អាជីវកម្ម"
     },
     "printers": "ម៉ាស៊ីនបោះពុម្ព",
@@ -271,6 +270,7 @@
     "requireCustomer": "តម្រូវឱ្យជ្រើសរើសអតិថិជន",
     "requireCustomerForPayment": "តម្រូវឱ្យជ្រើសរើសអតិថិជនសម្រាប់ {name}",
     "showCashFloatClosingAmount": "បង្ហាញចំនួនទឹកប្រាក់បិទវេនសាច់ប្រាក់",
+    "acceptOnlineOrder": "ទទួលការបញ្ជាទិញអនឡាញ",
     "businessPricingHelp": "ប្រើការកំណត់តម្លៃអាជីវកម្ម រួមទាំងកាលវិភាគដែលកំពុងដំណើរការ។",
     "defaultPriceRule": "គោលការណ៍តម្លៃលំនាំដើម",
     "useBusinessPricing": "ប្រើការកំណត់តម្លៃអាជីវកម្ម",
@@ -850,7 +850,7 @@
       "filterOptionsFailed": "មិនអាចផ្ទុកជម្រើសសាខា និងតុបានទេ។",
       "noMatchingOrders": "មិនមានការកម្មង់ត្រូវនឹងតម្រងនេះទេ។",
       "dateRange": "ចន្លោះកាលបរិច្ឆេទ",
-      "title": "ការកម្មង់",
+      "title": "ការកម្មង់តាមអនឡាញ",
       "refresh": "ផ្ទុកឡើងវិញ",
       "empty": "មិនមានការកម្មង់នៅលើទំព័រនេះទេ។",
       "reference": "លេខយោងការកម្មង់",

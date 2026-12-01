@@ -1,3 +1,4 @@
+import { bodyOf } from './posApiCore';
 import { validBookingDate as isCalendarDate } from "../../../shared/booking";
 import type { Env } from "./index";
 import { scheduleBranchWebhooks } from "./webhookDelivery";
@@ -47,13 +48,14 @@ async function orderDetail(
   db: D1Database,
   businessId: string,
   orderId: string,
+  branchId?: string,
 ) {
   const [headers, lines] = await db.batch<Record<string, unknown>>([
     db
       .prepare(
-        `SELECT ${orderColumns}, o.note ${ordersFrom} WHERE o.business_id=? AND o.id=?`,
+        `SELECT ${orderColumns}, o.note ${ordersFrom} WHERE o.business_id=? AND o.id=? ${branchId ? 'AND o.branch_id=?' : ''}`,
       )
-      .bind(businessId, orderId),
+      .bind(businessId, orderId, ...(branchId ? [branchId] : [])),
     db
       .prepare(
         `SELECT line.id, line.line_number, line.product_id, line.status,
@@ -66,10 +68,10 @@ async function orderDetail(
        JOIN orders o ON o.id=line.order_id
        LEFT JOIN products product ON product.id=line.product_id AND product.business_id=o.business_id
        LEFT JOIN price_lists price_list ON price_list.id=line.price_list AND price_list.business_id=o.business_id
-       WHERE o.business_id=? AND o.id=?
+       WHERE o.business_id=? AND o.id=? ${branchId ? 'AND o.branch_id=?' : ''}
        ORDER BY line.line_number`,
       )
-      .bind(businessId, orderId),
+      .bind(businessId, orderId, ...(branchId ? [branchId] : [])),
   ]);
   const order = headers.results[0];
   if (!order) return posResponse({ error: "Order not found" }, 404);
@@ -104,120 +106,149 @@ export async function handlePosOrders(
       allow: orderId ? "GET, PATCH" : "GET",
     });
 
-  return withPosIdentity(request, env, async (identity) => {
-    const { businessId } = identity;
-    if (orderId && request.method === "PATCH") {
-      if (subscriptionFor(identity).readOnly)
-        return posResponse(
-          {
-            error: "Subscription has expired; orders are read-only",
-            code: "SUBSCRIPTION_EXPIRED",
-          },
-          402,
-        );
-      const body = await readPosJson(request, 4096);
-      if ("products" in body) {
-        const products = parseProductDecisions(body.products);
-        if (body.status !== "accepted" || Object.keys(body).length !== 2 || !products)
-          return posResponse({
-            error: "Send status accepted with unique product line IDs and accepted or rejected decisions, including at least one accepted line",
-          }, 400);
+  return withPosIdentity(request, env, async (identity) => handleScopedPosOrders(
+    request, env, execution, identity.businessId, subscriptionFor(identity).readOnly, orderId,
+  ));
+}
 
-        const order = await confirmOrderProducts(env.DB, businessId, orderId, products);
-        if (!order) return posResponse({ error: "Order not found" }, 404);
-        if (order.changed) scheduleBranchWebhooks(env, execution, businessId);
-        if (order.status === "submitted")
-          return posResponse({ error: "Send one decision for every line in this order" }, 400);
-        if (order.status !== "accepted" || !order.matches)
-          return posResponse({
-            code: "order_status_conflict",
-            error: "This order was already reviewed with a different result",
-            status: order.status,
-          }, 409);
-        return posResponse({ id: orderId, status: order.status, products: order.products });
-      }
-      if (!isOrderStatusUpdate(body.status) || Object.keys(body).length !== 1)
-        return posResponse(
-          { error: "Send only status with accepted, completed, or cancelled" },
-          400,
-        );
-      const order = await updateOrderStatus(
-        env.DB,
-        businessId,
-        orderId,
-        body.status,
+// Used by native POS sessions as well as the independent third-party integration.
+export async function handleScopedPosOrders(
+  request: Request, env: Env, execution: ExecutionContext | undefined,
+  businessId: string, readOnly: boolean, orderId?: string, branchScope?: string,
+): Promise<Response> {
+  if (request.method !== 'GET' && !(orderId && request.method === 'PATCH'))
+    return posResponse({ error: 'Method not allowed' }, 405);
+
+  if (orderId && branchScope) {
+    const scoped = await env.DB.prepare('SELECT 1 FROM orders WHERE business_id=? AND branch_id=? AND id=?')
+      .bind(businessId, branchScope, orderId).first();
+    if (!scoped) return posResponse({ error: 'Order not found' }, 404);
+  }
+  if (orderId && request.method === "PATCH") {
+    if (readOnly)
+      return posResponse(
+        {
+          error: "Subscription has expired; orders are read-only",
+          code: "SUBSCRIPTION_EXPIRED",
+        },
+        402,
       );
+    const body = await (branchScope ? bodyOf(request, 4096) : readPosJson(request, 4096));
+    if ("products" in body) {
+      const products = parseProductDecisions(body.products);
+      const reaccept = branchScope != null && body.reaccept === true;
+      if (body.status !== "accepted" || Object.keys(body).length !== (reaccept ? 3 : 2) || !products)
+        return posResponse({
+          error: "Send status accepted with unique product line IDs and accepted or rejected decisions, including at least one accepted line",
+        }, 400);
+
+      const order = await confirmOrderProducts(env.DB, businessId, orderId, products, reaccept);
       if (!order) return posResponse({ error: "Order not found" }, 404);
-      if (order.changed) scheduleBranchWebhooks(env, execution, businessId);
-      if (order.status !== body.status)
-        return posResponse(
-          {
-            code: "order_status_conflict",
-            error: "This order can no longer be changed to that status",
-            status: order.status,
-          },
-          409,
-        );
-      return posResponse({ id: orderId, status: order.status });
+      if (order.changed && execution) scheduleBranchWebhooks(env, execution, businessId);
+      if (order.status === "submitted")
+        return posResponse({ error: "Send one decision for every line in this order" }, 400);
+      if (order.status !== "accepted" || !order.matches)
+        return posResponse({
+          code: "order_status_conflict",
+          error: "This order was already reviewed with a different result",
+          status: order.status,
+        }, 409);
+      return posResponse({ id: orderId, status: order.status, products: order.products });
     }
-
-    if (orderId) return orderDetail(env.DB, businessId, orderId);
-
-    const params = new URL(request.url).searchParams;
-    const status = params.get("status");
-    const branchId = params.get("branch_id");
-    const postingDate = params.get("posting_date");
-    const page = Number(params.get("page") ?? 1);
-    const pageSize = Number(params.get("page_size") ?? 25);
-    if (status !== null && !isOrderStatus(status))
-      return posResponse({ error: "Invalid order status filter" }, 400);
-    if (postingDate !== null && !isCalendarDate(postingDate))
+    if (!isOrderStatusUpdate(body.status) || Object.keys(body).length !== 1)
       return posResponse(
-        { error: "posting_date must be a valid date in YYYY-MM-DD format" },
+        { error: "Send only status with accepted, completed, or cancelled" },
         400,
       );
-    if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000)
-      return posResponse({ error: "Invalid page number" }, 400);
-    if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100)
+    const order = await updateOrderStatus(
+      env.DB,
+      businessId,
+      orderId,
+      body.status,
+    );
+    if (!order) return posResponse({ error: "Order not found" }, 404);
+    if (order.changed && execution) scheduleBranchWebhooks(env, execution, businessId);
+    if (order.status !== body.status)
       return posResponse(
-        { error: "page_size must be an integer between 1 and 100" },
-        400,
+        {
+          code: "order_status_conflict",
+          error: "This order can no longer be changed to that status",
+          status: order.status,
+        },
+        409,
       );
+    return posResponse({ id: orderId, status: order.status });
+  }
 
-    const filters = ["o.business_id=?"];
-    const bindings = [businessId];
-    if (status) {
-      filters.push("o.status=?");
-      bindings.push(status);
-    }
-    if (branchId) {
-      filters.push("o.branch_id=?");
-      bindings.push(branchId);
-    }
-    if (postingDate) {
-      filters.push("o.posting_date=?");
-      bindings.push(postingDate);
-    }
-    const filteredOrders = `${ordersFrom} WHERE ${filters.join(" AND ")}`;
-    const offset = (page - 1) * pageSize;
-    const [orders, count] = await env.DB.batch<Record<string, unknown>>([
-      env.DB
-        .prepare(
-          `SELECT ${orderColumns} ${filteredOrders}
-         ORDER BY o.posting_date DESC, o.rowid DESC LIMIT ? OFFSET ?`,
-        )
-        .bind(...bindings, pageSize, offset),
-      env.DB
-        .prepare(`SELECT COUNT(*) AS total_record ${filteredOrders}`)
-        .bind(...bindings),
-    ]);
-    const totalRecord = Number(count.results[0].total_record);
-    return posResponse({
-      orders: orders.results,
-      page,
-      page_size: pageSize,
-      has_more: offset + pageSize < totalRecord,
-      total_record: totalRecord,
-    });
+  if (orderId) return orderDetail(env.DB, businessId, orderId, branchScope);
+
+  const params = new URL(request.url).searchParams;
+  const status = params.get("status");
+  const requestedBranch = params.get("branch_id");
+  if (branchScope && requestedBranch && requestedBranch !== branchScope)
+    return posResponse({ error: 'This branch is outside your POS profile' }, 403);
+  const branchId = branchScope ?? requestedBranch;
+  const postingDate = params.get("posting_date");
+  const postingDateFrom = params.get("posting_date_from");
+  const page = Number(params.get("page") ?? 1);
+  const pageSize = Number(params.get("page_size") ?? 25);
+  if (status !== null && !isOrderStatus(status))
+    return posResponse({ error: "Invalid order status filter" }, 400);
+  if (postingDate !== null && !isCalendarDate(postingDate))
+    return posResponse(
+      { error: "posting_date must be a valid date in YYYY-MM-DD format" },
+      400,
+    );
+  if (postingDateFrom !== null && !isCalendarDate(postingDateFrom))
+    return posResponse(
+      { error: "posting_date_from must be a valid date in YYYY-MM-DD format" },
+      400,
+    );
+  if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000)
+    return posResponse({ error: "Invalid page number" }, 400);
+  if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100)
+    return posResponse(
+      { error: "page_size must be an integer between 1 and 100" },
+      400,
+    );
+
+  const filters = ["o.business_id=?"];
+  const bindings = [businessId];
+  if (status) {
+    filters.push("o.status=?");
+    bindings.push(status);
+  }
+  if (branchId) {
+    filters.push("o.branch_id=?");
+    bindings.push(branchId);
+  }
+  if (postingDate) {
+    filters.push("o.posting_date=?");
+    bindings.push(postingDate);
+  }
+  if (postingDateFrom) {
+    filters.push("o.posting_date>=?");
+    bindings.push(postingDateFrom);
+  }
+  const filteredOrders = `${ordersFrom} WHERE ${filters.join(" AND ")}`;
+  const offset = (page - 1) * pageSize;
+  const [orders, count] = await env.DB.batch<Record<string, unknown>>([
+    env.DB
+      .prepare(
+        `SELECT ${orderColumns} ${filteredOrders}
+       ORDER BY o.posting_date DESC, o.rowid DESC LIMIT ? OFFSET ?`,
+      )
+      .bind(...bindings, pageSize, offset),
+    env.DB
+      .prepare(`SELECT COUNT(*) AS total_record ${filteredOrders}`)
+      .bind(...bindings),
+  ]);
+  const totalRecord = Number(count.results[0].total_record);
+  return posResponse({
+    orders: orders.results,
+    page,
+    page_size: pageSize,
+    has_more: offset + pageSize < totalRecord,
+    total_record: totalRecord,
   });
 }

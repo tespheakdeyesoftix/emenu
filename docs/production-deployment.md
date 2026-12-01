@@ -4,10 +4,10 @@ This guide deploys the production services:
 
 | Service        | Cloudflare resource        | Production URL                                           |
 | -------------- | -------------------------- | -------------------------------------------------------- |
-| Worker API     | Worker `angkor-emenu-api`  | `https://angkor-emenu-api.pheakdey-micronet.workers.dev` |
-| Management app | Pages `angkor-emenu-admin` | `https://angkor-emenu-admin.pages.dev`                   |
-| Public QR menu | Pages `angkor-emenu-menu`  | `https://angkor-emenu-menu.pages.dev`                    |
-| SaaS website   | Pages `angkor-emenu`       | `https://angkor-emenu.pages.dev`                         |
+| Worker API     | Worker `angkor-emenu-api`  | `https://pos-api.aagj7.com` |
+| Management app | Pages `angkor-emenu-admin` | `https://pos-admin.aagj7.com`                   |
+| Public QR menu | Pages `angkor-emenu-menu`  | `https://emenu.aagj7.com`                    |
+| SaaS website   | Pages `angkor-emenu`       | `https://epos.aagj7.com`                         |
 | Super control  | Worker `angkor-emenu-super-control` | `https://angkor-emenu-super-control.pheakdey-micronet.workers.dev` |
 
 The API uses the production D1 database `angkor-emenu`, the R2 bucket
@@ -103,8 +103,9 @@ The Worker production values in `apps/control/wrangler.toml` must use the deploy
 
 ```toml
 [vars]
-ALLOWED_ORIGINS = "https://angkor-emenu-admin.pages.dev,https://angkor-emenu-menu.pages.dev,https://angkor-emenu.pages.dev"
-PUBLIC_ASSET_BASE = "https://angkor-emenu-api.pheakdey-micronet.workers.dev/media"
+ALLOWED_ORIGINS = "https://pos-admin.aagj7.com,https://epos.aagj7.com,https://emenu.aagj7.com,https://angkor-emenu-admin.pages.dev,https://angkor-emenu-menu.pages.dev,https://angkor-emenu.pages.dev"
+PUBLIC_ASSET_BASE = "https://pos-api.aagj7.com/media"
+ADMIN_APP_URL = "https://pos-admin.aagj7.com"
 ```
 
 The production KV namespace is already configured as
@@ -131,22 +132,28 @@ be used for the production menu.
 The management app uses `apps/control/.env.production`:
 
 ```dotenv
-VITE_API_BASE_URL=https://angkor-emenu-api.pheakdey-micronet.workers.dev
+VITE_API_BASE_URL=https://pos-api.aagj7.com
+VITE_MENU_URL=https://emenu.aagj7.com
+VITE_SITE_URL=https://epos.aagj7.com
 ```
 
 The QR menu uses `apps/menu/.env.production`:
 
 ```dotenv
-VITE_API_BASE_URL=https://angkor-emenu-api.pheakdey-micronet.workers.dev
+VITE_API_BASE_URL=https://pos-api.aagj7.com
 ```
 
 The SaaS website uses `apps/site/.env.production`:
 
 ```dotenv
-VITE_API_BASE_URL=https://angkor-emenu-api.pheakdey-micronet.workers.dev
-VITE_ADMIN_URL=https://angkor-emenu-admin.pages.dev
-VITE_MENU_URL=https://angkor-emenu-menu.pages.dev
+VITE_API_BASE_URL=https://pos-api.aagj7.com
+VITE_ADMIN_URL=https://pos-admin.aagj7.com
+VITE_MENU_URL=https://emenu.aagj7.com
 ```
+
+The production domains must be attached to the corresponding Cloudflare resources: `pos-api.aagj7.com` to Worker `angkor-emenu-api`, `pos-admin.aagj7.com` to Pages `angkor-emenu-admin`, and `epos.aagj7.com` to Pages `angkor-emenu`. The customer QR menu uses `emenu.aagj7.com` on Pages `angkor-emenu-menu`. Editing these local files does not change DNS or Cloudflare domain bindings. Existing Pages origins remain allowed during the transition.
+
+Vite embeds `.env.production` values at build time. Rebuild the affected frontends when publishing these configuration changes. The admin's `VITE_SITE_URL` and the website's `VITE_ADMIN_URL` must agree with their actual origins for session sharing.
 
 Local Worker values are kept in `apps/control/.dev.vars`, so production CORS configuration does not prevent the localhost apps from accessing the local API.
 
@@ -210,10 +217,10 @@ Confirm that Wrangler reports both bindings:
 - `env.MEDIA (angkor-emenu-media)`
 - `env.CATALOG_CACHE (36a52e3abba94a4e87a5d35ad505cf10)`
 
-It should finish with this Worker URL:
+After the API custom domain is attached, use this production API URL:
 
 ```text
-https://angkor-emenu-api.pheakdey-micronet.workers.dev
+https://pos-api.aagj7.com
 ```
 
 ### Step 4: deploy the management app
@@ -348,10 +355,10 @@ during an application rollback.
 Check the API and all three websites:
 
 ```powershell
-curl.exe -I https://angkor-emenu-api.pheakdey-micronet.workers.dev/health
-curl.exe -I https://angkor-emenu-admin.pages.dev
-curl.exe -I https://angkor-emenu-menu.pages.dev/emenu
-curl.exe -I https://angkor-emenu.pages.dev
+curl.exe -I https://pos-api.aagj7.com/health
+curl.exe -I https://pos-admin.aagj7.com
+curl.exe -I https://emenu.aagj7.com/emenu
+curl.exe -I https://epos.aagj7.com
 ```
 
 Each command should return `HTTP/1.1 200 OK` or `HTTP/2 200`.
@@ -368,7 +375,7 @@ Then manually confirm these workflows:
 Check the catalog cache twice (replace the slug):
 
 ```powershell
-curl.exe -sS -D - -o NUL https://angkor-emenu-api.pheakdey-micronet.workers.dev/api/public/businesses/your-business-slug/menu
+curl.exe -sS -D - -o NUL https://pos-api.aagj7.com/api/public/businesses/your-business-slug/menu
 ```
 
 The first uncached request returns `x-catalog-cache: MISS`; later requests return
@@ -485,7 +492,7 @@ Check the relevant `.env.production` file, rebuild that app, and deploy its new 
 The public route must contain a business slug that exists in production D1:
 
 ```text
-https://angkor-emenu-menu.pages.dev/your-business-slug
+https://emenu.aagj7.com/your-business-slug
 ```
 
 The bare Pages hostname intentionally shows the unavailable state. A registered

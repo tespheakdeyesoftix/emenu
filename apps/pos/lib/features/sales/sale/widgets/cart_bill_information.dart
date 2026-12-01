@@ -84,6 +84,14 @@ class CartBillInformation extends GetView<SaleController> {
     return BillInfoScrollRow(
       key: const ValueKey('cart-bill-information'),
       children: [
+        for (final number in service.cart
+            .where((line) => !line.submitted && line.order['online_order'] != null)
+            .map((line) => '${line.order['online_order']['number'] ?? line.order['online_order']['id']}').toSet())
+          BillInfoChip(
+            icon: Icons.shopping_bag_outlined,
+            label: '#$number',
+            tooltip: 'online_submit_first'.tr,
+          ),
         if (service.saleTypes.supported) _saleTypeChip(context),
         if (tableMode != 'disabled')
           BillTableChip(

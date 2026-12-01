@@ -41,6 +41,7 @@ class SaleService extends GetxService {
       { this.printReceipts = printReceipts ?? _printReceipts; }
 
   late final PrintReceipts printReceipts;
+  Future<void> Function(List<CartLine>)? verifyOnlineOrders;
 
   bool _choosingRequestTemplate = false;
 
@@ -564,6 +565,7 @@ class SaleService extends GetxService {
       cart.isNotEmpty && !busy.value && canProcessPayment;
 
   String? get paymentBlocker {
+    if (cart.any((line) => !line.submitted && line.order['online_order'] != null)) return 'online_submit_first';
     if (commandPending.value) return 'STORE_COMMAND_PENDING';
     if (!canProcessPayment) return 'PERMISSION_DENIED';
     if (hasTableMove) return 'SUBMIT_TABLE_CHANGE_FIRST';
@@ -815,11 +817,37 @@ class SaleService extends GetxService {
     }
   }
 
+  Future<void> addOnlineOrderItems(List<CartLine> items) async {
+    if (!cartEditable || items.isEmpty || cart.length + items.length > 60) {
+      throw const FormatException('Cannot add these online items to the current bill.');
+    }
+    final ids = items.map((item) => (
+      item.order['online_order']?['id'], item.order['online_order_product_id'],
+    )).toSet();
+    if (ids.length != items.length || cart.any((line) => ids.contains((
+        line.order['online_order']?['id'], line.order['online_order_product_id'],
+    )))) {
+      throw const FormatException('This online item is already in the current bill.');
+    }
+    for (final item in items) { totalOf(item); }
+    if (cart.isEmpty && _activeBill.value == null) {
+      final current = context;
+      _quoteContext.value = {
+        'profile': current['profile'], 'business': current['business'],
+        'payment_types': current['payment_types'],
+      };
+    }
+    cart.addAll(items.map(_newOrderLine));
+    _lastAdded.value = cart.last;
+    await flushCart(persistCurrent: true);
+  }
+
   CartLine _newOrderLine(CartLine line) {
     final pending = cart.where((item) => item.canEditQuantity).firstOrNull;
     return line.withQuantity(
       line.quantity,
       order: {
+        ...line.order,
         'status': 'new',
         'ordered_at':
             pending?.order['ordered_at'] ??
@@ -1013,6 +1041,13 @@ class SaleService extends GetxService {
     if (!original.canEditQuantity && replacement.quantity != original.quantity) {
       return null;
     }
+    if (original.order['online_order'] != null) {
+      replacement = replacement.withQuantity(replacement.quantity, order: {
+        ...replacement.order,
+        'online_order': original.order['online_order'],
+        'online_order_product_id': original.order['online_order_product_id'],
+      });
+    }
     try {
       if (replacement.hasLineEdits && !supportsCartLineEdits) {
         throw const FormatException('CART_LINE_UPGRADE_REQUIRED');
@@ -1085,7 +1120,7 @@ class SaleService extends GetxService {
       if (tableMode == 'required' || (closeSaleOnSuccess && tableSale)) {
         tab.value = tablesTab;
       } else if (closeSaleOnSuccess) {
-        tab.value = SalesRegister.historyTab;
+        tab.value = SalesRegister.sellTab;
       }
       message.value = 'SAVED';
       if (storeOperations || paired.value) {

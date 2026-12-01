@@ -21,33 +21,10 @@
           compact
         />
       </div>
-      <SidebarRailItem
-        v-if="store.canAccessPage('telegramNotifications')"
-        :route="controlPages.telegramNotifications.path"
-        :label="t('nav.telegramNotifications')"
-        icon="lucide-bell"
-        :active="activeRailItem === 'telegramNotifications'"
-        variant="ghost"
-        class="mt-2 !h-9 !w-full"
-      />
       <nav
         :aria-label="t('shell.workspace')"
         class="min-h-0 w-full flex-1 space-y-1 overflow-y-auto overscroll-contain py-3"
       >
-        <SidebarRailItem
-          v-if="store.canAccessPage('overview')"
-          :route="controlPages.overview.path"
-          :label="t('nav.overview')"
-          :active="activeRailItem === 'overview'"
-          variant="ghost"
-          class="!h-12 !w-full flex-col gap-1"
-          @click="closeOnPageSelect"
-        >
-          <LayoutDashboard :size="18" aria-hidden="true" />
-          <span class="max-w-full truncate px-0.5 text-xs-medium">{{
-            t("nav.overview")
-          }}</span>
-        </SidebarRailItem>
         <SidebarRailItem
           v-for="group in visibleGroups"
           :id="`workspace-group-${group.id}`"
@@ -129,14 +106,17 @@
           :key="openGroup.id"
           class="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain p-2"
         >
-          <SidebarItem
-            v-for="page in openGroup.pages"
-            :key="page"
-            :route="controlPages[page].path"
-            :icon="pageNavigation[page].icon"
-            :label="t(`nav.${page}`)"
-            class="!h-9"
-          />
+          <template v-for="(section, sectionIndex) in openGroup.sections" :key="sectionIndex">
+            <Divider v-if="sectionIndex > 0" flex-item class="!my-3" />
+            <SidebarItem
+              v-for="page in section"
+              :key="page"
+              :route="controlPages[page].path"
+              :icon="pageNavigation[page].icon"
+              :label="t(`nav.${page}`)"
+              class="!h-9"
+            />
+          </template>
         </div>
       </Sidebar>
     </div>
@@ -183,23 +163,6 @@
         :aria-label="t('shell.workspace')"
         class="!h-auto min-h-0 flex-1 space-y-1 overflow-y-auto p-3"
       >
-        <SidebarItem
-          v-if="store.canAccessPage('telegramNotifications')"
-          :route="controlPages.telegramNotifications.path"
-          :label="t('nav.telegramNotifications')"
-          icon="lucide-bell"
-          class="!h-10"
-          @click="closeOnPageSelect"
-        />
-        <Divider v-if="store.canAccessPage('telegramNotifications')" flex-item />
-        <SidebarItem
-          v-if="store.canAccessPage('overview')"
-          :route="controlPages.overview.path"
-          :label="t('nav.overview')"
-          :icon="LayoutDashboard"
-          class="!h-10"
-          @click="closeOnPageSelect"
-        />
         <div v-for="group in visibleGroups" :key="group.id">
           <SidebarItem
             :label="t(`nav.groups.${group.id}`)"
@@ -226,15 +189,18 @@
             :id="`workspace-drawer-group-${group.id}`"
             class="space-y-1 border-l border-outline-gray-1 pl-2 ml-3"
           >
-            <SidebarItem
-              v-for="page in group.pages"
-              :key="page"
-              :route="controlPages[page].path"
-              :label="t(`nav.${page}`)"
-              :icon="pageNavigation[page].icon"
-              class="!h-10"
-              @click="closeOnPageSelect"
-            />
+            <template v-for="(section, sectionIndex) in group.sections" :key="sectionIndex">
+              <Divider v-if="sectionIndex > 0" flex-item class="!my-3" />
+              <SidebarItem
+                v-for="page in section"
+                :key="page"
+                :route="controlPages[page].path"
+                :label="t(`nav.${page}`)"
+                :icon="pageNavigation[page].icon"
+                class="!h-10"
+                @click="closeOnPageSelect"
+              />
+            </template>
           </div>
         </div>
       </Sidebar>
@@ -315,6 +281,7 @@ import {
   controlPages,
   type ControlPage,
 } from "../../../../shared/controlPages";
+import { controlModules, type ControlModule } from "../../../../shared/controlNavigation";
 import { useAdminStore } from "../stores/admin";
 import BrandMark from "./BrandMark.vue";
 import LanguageSwitcher from "./LanguageSwitcher.vue";
@@ -328,20 +295,15 @@ const route = useRoute();
 const store = useAdminStore();
 const businessName = computed(() => store.business.name || "Angkor eMenu");
 
-const groups = [
-  { id: "menu", icon: Utensils },
-  { id: "selling", icon: ShoppingCart },
-  { id: "service", icon: ClipboardList },
-  { id: "design", icon: Palette },
-  { id: "business", icon: Store },
-] as const;
-type GroupId = (typeof groups)[number]["id"];
+const moduleIcons = { menu: Utensils, service: ClipboardList, selling: ShoppingCart, business: Store } satisfies Record<ControlModule, LucideIcon>;
+const groups = controlModules.map(module => ({ ...module, icon: moduleIcons[module.id] }));
+type GroupId = ControlModule;
 
 const pageNavigation = {
-  overview: { group: null, icon: LayoutDashboard },
+  overview: { group: "menu", icon: LayoutDashboard },
   users: { group: "business", icon: Users },
   business: { group: "business", icon: Store },
-  appearance: { group: "design", icon: Palette },
+  appearance: { group: "menu", icon: Palette },
   catalog: { group: "menu", icon: Package },
   menus: { group: "menu", icon: ListTree },
   priceLists: { group: "menu", icon: Tags },
@@ -359,36 +321,35 @@ const pageNavigation = {
   orders: { group: "service", icon: ClipboardList },
   bookings: { group: "service", icon: CalendarClock },
   tables: { group: "service", icon: Armchair },
-  telegramNotifications: { group: "service", icon: Send },
-  reports: { group: "business", icon: BarChart3 },
-  banners: { group: "design", icon: Images },
-  qrDesigns: { group: "design", icon: QrCode },
+  telegramNotifications: { group: "business", icon: Send },
+  reports: { group: "menu", icon: BarChart3 },
+  banners: { group: "menu", icon: Images },
+  qrDesigns: { group: "menu", icon: QrCode },
 } satisfies Record<ControlPage, { group: GroupId | null; icon: LucideIcon }>;
 
 const visibleGroups = computed(() =>
   groups
-    .map((group) => ({
-      ...group,
-      pages: controlPageIds.filter(
-        (page) =>
-          pageNavigation[page].group === group.id && store.canAccessPage(page),
-      ),
-    }))
-    .filter((group) => group.pages.length),
+    .map((group) => {
+      const sections = group.sections
+        .map((pages) => pages.filter((page) => store.canAccessPage(page)))
+        .filter((pages) => pages.length > 0);
+      return { ...group, sections };
+    })
+    .filter((group) => group.sections.length > 0),
 );
-const activeGroupId = computed(
-  () =>
-    visibleGroups.value.find((group) =>
-      group.pages.some((page) => page === route.name),
-    )?.id ?? null,
-);
+const activeGroupId = computed(() => {
+  const page = controlPageIds.find((page) => page === route.name);
+  const groupId = page ? pageNavigation[page].group : null;
+  return visibleGroups.value.some((group) => group.id === groupId) ? groupId : null;
+});
 const defaultGroupId = computed(
   () => activeGroupId.value ?? visibleGroups.value[0]?.id ?? null,
 );
 const groupStorageKey = "angkor_emenu_control_submenu_group";
 const openGroupId = ref<GroupId | null>(null);
 try {
-  const savedGroup = localStorage.getItem(groupStorageKey);
+  const savedValue = localStorage.getItem(groupStorageKey);
+  const savedGroup = savedValue === "design" ? "menu" : savedValue;
   if (savedGroup && savedGroup !== "collapsed") {
     openGroupId.value =
       visibleGroups.value.find((group) => group.id === savedGroup)?.id ??
@@ -403,8 +364,6 @@ const openGroup = computed(() =>
 // Opening a group and visiting a page share one rail selection.
 const activeRailItem = computed(() => {
   if (openGroup.value) return openGroup.value.id;
-  if (route.name === "overview" || route.name === "telegramNotifications")
-    return route.name;
   return activeGroupId.value;
 });
 const submenu = ref<HTMLElement>();

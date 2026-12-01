@@ -85,8 +85,101 @@ void main() {
   tz.initializeTimeZones();
 
   testWidgets(
+    'new custom sale types appear after refresh and create counter orders',
+    (tester) async {
+      final db = RegisterDatabase(NativeDatabase.memory());
+      final register = RegisterController(db);
+      final data = profile();
+      data['context']['profile']['config']['allowed_sale_types'] = null;
+      await tester.runAsync(() async {
+        await fixture.prepare(db);
+        register.installation.value = await db.installation();
+        register.operator.value = await db.operatorById('owner');
+      });
+      register.snapshot.value = data;
+      final controller = SaleController(register.sales);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OrderDesk(
+              controller: controller,
+              tables: const Text('Floor'),
+            ),
+          ),
+        ),
+      );
+      final fab = find.byType(FloatingActionButton);
+      final colors = Theme.of(tester.element(fab)).colorScheme;
+      expect(
+        tester.widget<FloatingActionButton>(fab).backgroundColor,
+        colors.primary,
+      );
+      expect(
+        tester.widget<FloatingActionButton>(fab).foregroundColor,
+        colors.onPrimary,
+      );
+
+      data['context']['business']['sale_types'].addAll([
+        {'code': 'drive_through', 'name': 'Drive Through', 'enabled': true},
+        {'code': 'catering', 'name': 'Catering', 'enabled': false},
+      ]);
+      register.snapshot.refresh();
+      await tester.pumpAndSettle();
+      await tester.tap(fab);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('start-drive_through')), findsOneWidget);
+      expect(find.byKey(const ValueKey('start-catering')), findsNothing);
+      expect(find.byKey(const ValueKey('start-dine_in')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('start-drive_through')));
+      await tester.pumpAndSettle();
+      expect(register.sales.saleType, 'drive_through');
+      expect(register.sales.needsTableSelection, isFalse);
+      expect(register.tab.value, RegisterController.sellTab);
+      await tester.runAsync(() async {
+        await register.sales.flushCart();
+      });
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+      await tester.runAsync(db.close);
+    },
+  );
+
+  test(
+    'custom counter orders submit through the local authority without a table',
+    () async {
+      final db = RegisterDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      await fixture.prepare(db);
+      final data = profile();
+      data['context']['profile']['config']['allowed_sale_types'] = null;
+      data['context']['business']['sale_types'].add({
+        'code': 'drive_through',
+        'name': 'Drive Through',
+        'enabled': true,
+      });
+      await db.saveSnapshot(fixture.profileId, data);
+      final register = RegisterController(db)
+        ..installation.value = await db.installation()
+        ..operator.value = await db.operatorById('owner')
+        ..snapshot.value = data;
+      expect(await register.sales.startCounterOrder('drive_through'), isTrue);
+      register.add(CartLine(fixture.coffee));
+      expect(await register.sales.submitOrder(), isTrue);
+      final bill =
+          (await db.watchHeldBills(profileId: fixture.profileId).first).single;
+      expect(bill.tableId, isNull);
+      expect(jsonDecode(bill.payload)['sale_type'], 'drive_through');
+      await register.sales.flushCart();
+    },
+  );
+
+  testWidgets(
     'pending bills combine status and type filters and delivery groups pending bills by partner',
     (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 900);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
       final db = RegisterDatabase(NativeDatabase.memory());
       final register = InboxRegister(db)..paired.value = true;
       await tester.runAsync(() async {
@@ -128,15 +221,21 @@ void main() {
       );
       expect(find.byKey(const ValueKey('DLV-01')), findsNothing);
       expect(find.byKey(const ValueKey('PK-01')), findsOneWidget);
-      await tap(find.widgetWithText(ChoiceChip, 'Delivery'));
+      await tap(find.widgetWithText(ChoiceChip, 'order_delivery'));
       expect(find.text('order_no_matches'), findsOneWidget);
       await tap(find.text('order_clear_filters'));
-      await tap(find.text('order_delivery'));
-      expect(find.text('Partner'), findsOneWidget);
+      await tap(
+        find.descendant(
+          of: find.byType(OrderDeskTabs),
+          matching: find.text('order_delivery'),
+        ),
+      );
+      expect(find.text('Partner'), findsWidgets); // Group heading and bill row.
       expect(find.text('Own Delivery'), findsOneWidget);
       expect(find.byKey(const ValueKey('DLV-01')), findsOneWidget);
       expect(find.byKey(const ValueKey('PK-01')), findsNothing);
       await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
       await tester.runAsync(db.close);
     },
   );

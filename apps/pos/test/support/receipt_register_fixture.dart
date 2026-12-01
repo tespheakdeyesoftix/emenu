@@ -16,7 +16,7 @@ class ReceiptTestRegister extends RegisterController {
   SaleService get sales => _receiptSales;
   final errors = <Object>[];
   @override
-  Future<void> run(Future<void> Function() action) async {
+  Future<void> run(Future<void> Function() action, {bool showLoading = true}) async {
     busy.value = true;
     try {
       await action();

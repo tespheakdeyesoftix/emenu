@@ -130,6 +130,7 @@ export type ProfileConfig = {
   working_day_enabled: boolean;
   cashier_shift_enabled: boolean;
   show_cash_float_closing_amount?: boolean;
+  accept_online_order?: boolean;
   table_mode: "disabled" | "optional" | "required";
   table_group_ids?: string[] | null;
   prompt_guest_cover?: boolean;
@@ -160,5 +161,6 @@ export type ProfileConfigView = ProfileConfig & {
   default_delivery_company: string | null;
   allowed_sale_types: string[] | null;
   show_cash_float_closing_amount: boolean;
+  accept_online_order: boolean;
   default_tax_rule: PosTaxRule | null;
 };

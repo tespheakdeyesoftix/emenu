@@ -79,7 +79,8 @@ class RegisterController extends GetxController implements SalesRegister {
       profileTab = 4,
       customersTab = 5,
       settingsTab = 6,
-      miniAppsTab = 7;
+      miniAppsTab = 7,
+      onlineOrdersTab = 8;
   @override
   final tab = sellTab.obs;
   @override
@@ -92,8 +93,12 @@ class RegisterController extends GetxController implements SalesRegister {
   late final sales = SaleService(this);
   @override
   PosApi get api => _api!;
+  void Function()? onOnlineOrdersChanged;
   @override
-  void wakeSaleSync() => unawaited(_sync?.wake());
+  void wakeSaleSync() {
+    unawaited(_sync?.wake());
+    onOnlineOrdersChanged?.call();
+  }
   RxList<CartLine> get cart => sales.cart;
   RxnString get tableId => sales.tableId;
   RxnString get tableGroupId => sales.tableGroupId;

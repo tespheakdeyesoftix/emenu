@@ -358,6 +358,11 @@ extension HeldBillMethods on SaleService {
       await flushCart();
       final continueAtTable =
           keepTable && tableMode != 'disabled' && tableId.value != null;
+      if (submit && cart.any((line) => !line.submitted && line.order['online_order'] != null)) {
+        final verify = verifyOnlineOrders;
+        if (verify == null) throw const FormatException('Connect online orders before submitting this bill.');
+        await verify(List.of(cart));
+      }
       final result = await register.sendCommand(RegisterAction.hold, {
         ..._cartCommand(),
         'table_status': tableStatus,
@@ -475,8 +480,7 @@ extension HeldBillMethods on SaleService {
     }
     final saved = jsonObject(jsonDecode(bill.payload));
     if (saved['hosted_revision'] != null &&
-        (bill.workingDayId != operatingContext['working_day_id'] ||
-         saved['operating_context']?['shift_id'] != operatingContext['shift_id'])) {
+        bill.workingDayId != operatingContext['working_day_id']) {
       message.value = 'SALE_CONTEXT_CHANGED';
       return;
     }

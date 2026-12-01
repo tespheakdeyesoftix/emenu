@@ -81,7 +81,7 @@ class CartLine {
   bool get hasDiscount => discount > 0 || discountBps != null;
   bool get eligibleForBillDiscount =>
       product['allow_discount'] != false && !hasDiscount && !isFree && !voided;
-  bool get canMerge => !submitted && !hasLineEdits && !hasDiscount;
+  bool get canMerge => order['online_order'] == null && !submitted && !hasLineEdits && !hasDiscount;
 
   CartLine withQuantity(num next, {int? discount, Json? order, Json? product}) => CartLine(
     product ?? this.product,
@@ -206,6 +206,8 @@ class CartLine {
         'ordered_by',
         'ordered_by_name',
         'source_line_key',
+        'online_order',
+        'online_order_product_id',
         'void_reason',
       ])
         if (line[key] != null) key: line[key],

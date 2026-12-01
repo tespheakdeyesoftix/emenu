@@ -113,6 +113,15 @@ const write = async (
 ) => status(await request(prefix + path, token, method, body, key), expected);
 const adminWrite = async (path, method, body, expected = 201, token = admin) =>
   status(await request(setup + path, token, method, body), expected);
+async function listedProfile(id, token = discovery) {
+  for (let page = 1; ; page++) {
+    const result = await read(token, "/profiles?page_size=100&page=" + page);
+    const profile = result.profiles.find(row => row.id === id);
+    if (profile) return profile;
+    if (!result.has_more) assert.fail("Available profile was not listed: " + id);
+  }
+}
+
 const profileConfig = (overrides) => ({
   ...defaultSeriesConfig,
   table_mode: "optional",
@@ -213,6 +222,7 @@ before(async () => {
           scriptPath: bundle,
           compatibilityDate: "2026-09-01",
           d1Databases: { DB: "isolated-pos-api-tests" },
+          durableObjects: { ORDER_EVENTS: { className: "OrderEvents", useSQLite: true } },
           r2Buckets: ["MEDIA"],
           kvNamespaces: ["CATALOG_CACHE"],
           bindings: {
@@ -222,6 +232,19 @@ before(async () => {
             PUBLIC_ASSET_BASE: "https://assets.test",
             PUBLIC_MEDIA_BASE: "https://media.test",
           },
+        },
+        {
+          name: "sidebar-test",
+          modules: true,
+          compatibilityDate: "2026-09-01",
+          serviceBindings: { ADMIN: { name: "control", entrypoint: "SuperAdminService" } },
+          script: `export default {async fetch(request,env){
+            const input=await request.json();
+            const result=input.action==='detail'
+              ? await env.ADMIN.businessDetail(input.actor??'super@example.test',input.business)
+              : await env.ADMIN.updateBusinessControlPages(input.actor??'super@example.test',input.business,input.settings);
+            return Response.json(result.ok?result.data:{error:result.error},{status:result.ok?200:result.status});
+          }}`,
         },
       ],
     }),
@@ -778,6 +801,73 @@ test("profile selection, CORS, branch and tenant boundaries, and live access rev
     200,
   );
   await read(token, "/context", 401);
+});
+
+test("hosted carryover bills can be edited and settled in the next shift", async () => {
+  const profile = await newProfile("Hosted carryover", {
+    working_day_enabled: true, cashier_shift_enabled: true,
+  });
+  const token = await start(profile);
+  const day = await write(token, "/working-days", {});
+  const first = await write(token, "/cashier-shifts", {});
+  const bills = [];
+  for (const state of ["open", "submitted", "bill_requested"]) {
+    let bill = await write(token, "/sales", { lines: [coffee()] });
+    if (state !== "open") bill = await write(token, `/sales/${bill.id}/submit`, {}, 200);
+    if (state === "bill_requested") bill = await write(token, `/sales/${bill.id}/request-bill`, { revision: bill.revision }, 200);
+    bills.push(bill);
+  }
+  await closeShift(token, first, await reconciliation(token, first));
+  const current = await write(token, "/cashier-shifts", {});
+  const expected = { working_day_id: day.id, shift_id: current.id, business_date: day.business_date };
+  for (let bill of bills) {
+    const originalStatus = bill.status;
+    const originalCreated = bill.created_at;
+    const originalLine = bill.lines[0];
+    const staleContext = { ...expected, shift_id: first.id };
+    const checkout = {
+      revision: bill.revision, expected_total_minor: bill.total_minor,
+      expected_context: staleContext, payments: [cashPayment(bill.total_minor)],
+    };
+    assert.equal((await write(token, `/sales/${bill.id}/checkout`, checkout, 409)).code, "SALE_CONTEXT_CHANGED");
+    if (originalStatus === "submitted") {
+      const append = { revision: bill.revision, expected_context: staleContext, lines: [coffee()] };
+      assert.equal((await write(token, `/sales/${bill.id}/append-items`, append, 409)).code, "SALE_CONTEXT_CHANGED");
+      bill = await write(token, `/sales/${bill.id}/append-items`, { ...append, expected_context: expected }, 200);
+      assert.equal(bill.lines.length, 2);
+      bill = await write(token, `/sales/${bill.id}/edit-items`, {
+        revision: bill.revision, expected_context: expected, lines: [],
+        voided_items: [{ line_key: bill.lines[1].line_key, reason: "Remove extra coffee" }],
+      }, 200);
+      assert.equal(bill.lines.length, 1);
+    }
+    // Exercise the full-cart hosted submit used by POS before checkout.
+    if (originalStatus !== "bill_requested") {
+      bill = await write(token, `/sales/${bill.id}/submit`, {
+        hosted_revision: bill.revision, expected_total_minor: bill.total_minor,
+        expected_context: expected, lines: bill.lines.map(line => ({
+          ...coffee(line.quantity), line_key: line.line_key, price_list_id: line.price_list_id,
+        })),
+      }, 200);
+    }
+    const paid = await write(token, `/sales/${bill.id}/checkout`, {
+      revision: bill.revision, expected_total_minor: bill.total_minor,
+      expected_context: expected, payments: [cashPayment(bill.total_minor)],
+    }, 200);
+    assert.equal(paid.shift_id, current.id);
+    assert.equal(paid.receipt.opening_shift_id, first.id);
+    assert.equal(paid.created_at, originalCreated);
+    assert.equal(paid.total_minor, bills[0].total_minor);
+    assert.equal(paid.lines[0].line_key, originalLine.line_key);
+    const listed = (await read(token, "/sales?history=active")).sales.find(row => row.id === paid.id);
+    assert.equal(listed.shift_number, current.document_number);
+    await write(token, `/sales/${bill.id}/checkout`, {
+      revision: paid.revision, expected_total_minor: paid.total_minor,
+      expected_context: expected, payments: [cashPayment(paid.total_minor)],
+    }, 409);
+  }
+  await closeShift(token, current, await reconciliation(token, current));
+  await write(token, `/working-days/${day.id}/close`, {}, 200);
 });
 
 test("two profiles share an overnight day, carry bills between shifts and reconcile split tenders and reversals", async () => {
@@ -2470,9 +2560,21 @@ test("KHR sales keep table and product snapshots and reconcile a reversal under 
       { payment_type_id: newCash, currency: "KHR", amount_minor: 1000 },
     ],
   });
-  await write(token, `/sales/${sale.id}/reverse`, {
+  const closedCounts = await reconciliation(token, shift);
+  const rejectedEdit = await write(token, `/sales/${sale.id}/reopen`, {
+    revision: stored.revision, reason: "Do not edit the closed period",
+  }, 409);
+  assert.equal(rejectedEdit.code, "BILL_CORRECTION_PERIOD_CLOSED");
+  const refund = await write(token, `/sales/${sale.id}/reverse`, {
     reason: "Refund approved",
   });
+  assert.equal(refund.shift_id, next.id);
+  assert.equal(refund.reverses_sale_id, sale.id);
+  const original = await read(token, `/sales/${sale.id}`);
+  assert.equal(original.status, "paid");
+  assert.equal(original.shift_id, shift.id);
+  assert.equal(original.total_minor, stored.total_minor);
+  assert.deepEqual(await reconciliation(token, shift), closedCounts);
   const counts = await reconciliation(token, next);
   assert.deepEqual(
     [...counts.counts].sort((a, b) => a.currency.localeCompare(b.currency)).map((row) => [
@@ -2486,6 +2588,42 @@ test("KHR sales keep table and product snapshots and reconcile a reversal under 
     ],
   );
   await closeShift(token, next, counts);
+});
+
+test("paid refunds post to a new working day without reopening or changing the old period", async () => {
+  const f=await saleTypeFixture("refund-later-day");
+  const profile=await f.profile("Refund register",{working_day_enabled:true,cashier_shift_enabled:true,
+    payment_types:f.settings.payment_types.map(type=>({...type,allow_cash_float:true}))});
+  const token=await start(profile,f.discovery);
+  const firstDay=await write(token,"/working-days",{});
+  const firstShift=await write(token,"/cashier-shifts",{});
+  const bill=await write(token,"/sales",{lines:[f.line]});
+  const paid=await write(token,"/sales/"+bill.id+"/checkout",{revision:bill.revision,expected_total_minor:bill.total_minor,payments:[f.tender(bill.total_minor)]},200);
+  await closeShift(token,firstShift,await reconciliation(token,firstShift));
+  await write(token,"/working-days/"+firstDay.id+"/close",{},200);
+  const oldCounts=await reconciliation(token,firstShift);
+  const nextDay=await write(token,"/working-days",{});
+  const nextShift=await write(token,"/cashier-shifts",{opening_cash:[f.tender(1000)]});
+  const body={revision:paid.revision,reason:"Refund in the next working period",expected_total_minor:paid.total_minor,
+    expected_context:{business_date:nextDay.business_date,working_day_id:nextDay.id,shift_id:nextShift.id}};
+  assert.equal((await write(token,"/sales/"+paid.id+"/reopen",body,409)).code,"BILL_CORRECTION_PERIOD_CLOSED");
+  const retryKey=randomUUID();
+  const refunded=await write(token,"/sales/"+paid.id+"/reverse",body,201,retryKey);
+  assert.equal(refunded.working_day_id,nextDay.id);
+  assert.equal(refunded.shift_id,nextShift.id);
+  assert.equal(refunded.reverses_sale_id,paid.id);
+  assert.equal(refunded.total_minor,-paid.total_minor);
+  assert.deepEqual(await write(token,"/sales/"+paid.id+"/reverse",body,201,retryKey),refunded);
+  assert.equal((await write(token,"/sales/"+paid.id+"/reverse",body,409)).code,"SALE_ALREADY_REVERSED");
+  const original=await read(token,"/sales/"+paid.id);
+  assert.equal(original.status,"paid");assert.equal(original.working_day_id,firstDay.id);assert.equal(original.shift_id,firstShift.id);
+  assert.deepEqual(original.lines,paid.lines);assert.deepEqual(original.payments,paid.payments);
+  assert.deepEqual(await reconciliation(token,firstShift),oldCounts);
+  assert.ok((await read(token,"/working-days/"+firstDay.id)).closed_at);
+  const preview=await reconciliation(token,nextShift);
+  assert.equal(preview.counts[0].expected_minor,1000-paid.total_minor);
+  await closeShift(token,nextShift,preview);
+  await write(token,"/working-days/"+nextDay.id+"/close",{},200);
 });
 
 test("a required table setting becomes active when the cashier closes the shift", async () => {
@@ -3643,6 +3781,69 @@ test("POS profiles use an existing default price list and preserve saved bill pr
   }
 });
 
+test("POS profile Accept Online Order defaults off and round trips through APIs", async () => {
+  const flag = "accept_online_order";
+  const config = { table_mode: "disabled", cashier_shift_enabled: true };
+  const profile = await newProfile("Online order setting", config);
+  assert.equal(profile.config[flag], false);
+  await prepare("UPDATE pos_profiles SET config_json=json_remove(config_json,'$.accept_online_order') WHERE id=?", profile.id).run();
+  const token = await start(profile);
+  assert.equal((await read(token, "/context")).profile.config[flag], false);
+  assert.equal((await adminWrite("/profiles/" + profile.id, "PATCH", {
+    config: profileConfig({ ...config, [flag]: true }),
+  }, 200)).config[flag], true);
+  assert.equal((await read(token, "/context")).profile.config[flag], true);
+  assert.equal((await listedProfile(profile.id)).config[flag], true);
+  const preserved = await adminWrite("/profiles/" + profile.id, "PATCH", {
+    config: profileConfig(config),
+  }, 200);
+  assert.equal(preserved.config[flag], true);
+  for (const invalid of ["true", 1, null]) {
+    await adminWrite("/profiles/" + profile.id, "PATCH", {
+      config: profileConfig({ ...config, [flag]: invalid }),
+    }, 400);
+  }
+  const shift = await write(token, "/cashier-shifts", {
+    opening_cash: [{ payment_type_id: cash, currency: "USD", amount_minor: 1000 }],
+  });
+  const pending = await adminWrite("/profiles/" + profile.id, "PATCH", {
+    config: profileConfig({ ...config, [flag]: false }),
+  }, 200);
+  assert.equal(pending.config[flag], true);
+  assert.equal(pending.pending_config[flag], false);
+  assert.equal((await read(token, "/context")).profile.config[flag], false);
+  assert.equal((await listedProfile(profile.id)).config[flag], false);
+  const pendingPreserved = await adminWrite("/profiles/" + profile.id, "PATCH", {
+    config: profileConfig(config),
+  }, 200);
+  assert.equal(pendingPreserved.pending_config[flag], false);
+  await closeShift(token, shift, await reconciliation(token, shift));
+  assert.equal((await read(token, "/context")).profile.config[flag], false);
+  const saved = await status(await request(setup + "/profiles/" + profile.id, admin), 200);
+  assert.equal(saved.config[flag], false);
+  assert.equal(saved.pending_config, null);
+});
+
+test("Accept Online Order becomes visible during an open shift without promoting accounting settings", async () => {
+  const config = {table_mode:'disabled',cashier_shift_enabled:true,accept_online_order:false};
+  const profile = await newProfile('Online orders during shift',config);
+  const token = await start(profile);
+  const shift = await write(token,'/cashier-shifts',{
+    opening_cash:[{payment_type_id:cash,currency:'USD',amount_minor:1000}],
+  });
+  const saved = await adminWrite('/profiles/'+profile.id,'PATCH',{
+    config:profileConfig({...config,table_mode:'optional',accept_online_order:true}),
+  },200);
+  assert.equal(saved.config.accept_online_order,false);
+  assert.equal(saved.pending_config.accept_online_order,true);
+  const context = await read(token,'/context');
+  assert.equal(context.profile.config.accept_online_order,true);
+  assert.equal(context.profile.config.table_mode,'disabled');
+  assert.equal(context.cashier_shift.id,shift.id);
+  assert.equal((await listedProfile(profile.id)).config.accept_online_order,true);
+  await closeShift(token,shift,await reconciliation(token,shift));
+});
+
 test("POS profile cash float closing amount visibility defaults safely and round trips through APIs", async () => {
   const flag = "show_cash_float_closing_amount";
   const legacy = await newProfile("Legacy closing amount", { table_mode: "disabled" });
@@ -4649,6 +4850,30 @@ async function saleTypeFixture(business) {
   return {business,branch,product,owner,token,manage,profile,discovery,options,patch,line,tender,settings,deliveryCompany};
 }
 
+test("new custom sale types can submit and pay without a table while profile restrictions remain enforced",async()=>{
+  const f=await saleTypeFixture('sale-types-custom-counter');
+  const profile=await f.profile('Custom counter',{table_mode:'required',allowed_sale_types:null});
+  const restricted=await f.profile('Restricted counter',{table_mode:'required',allowed_sale_types:['pickup']});
+  const token=await start(profile,f.discovery);
+  const current=await f.manage();
+  await f.manage('PUT',{revision:current.revision,sale_types:[...current.sale_types,
+    {code:'drive_through',name:'Drive Through',enabled:true},
+    {code:'catering',name:'Catering',enabled:false},
+  ]});
+  assert.ok((await read(token,'/context')).allowed_sale_types.some(type=>type.code==='drive_through'));
+  for(const sale_type of ['dine_in','catering','unknown_type'])
+    await write(token,'/sales',{sale_type,table_id:null,lines:[f.line]},400);
+  const restrictedToken=await start(restricted,f.discovery);
+  await write(restrictedToken,'/sales',{sale_type:'drive_through',table_id:null,lines:[f.line]},400);
+  const bill=await write(token,'/sales',{sale_type:'drive_through',table_id:null,lines:[f.line]});
+  const submitted=await write(token,'/sales/'+bill.id+'/submit',{revision:bill.revision},200);
+  const paid=await write(token,'/sales/'+bill.id+'/checkout',{
+    revision:submitted.revision,expected_total_minor:submitted.total_minor,payments:[f.tender(submitted.total_minor)],
+  },200);
+  assert.equal(paid.sale_type,'drive_through');
+  assert.equal(paid.table_id,null);
+});
+
 test("business JSON sale types are shared across profiles and retain stable codes and unrelated settings",async()=>{
   const f=await saleTypeFixture("sale-types-shared");
   await prepare("UPDATE businesses SET selling_settings_json=json_set(selling_settings_json,'$.future_setting',42) WHERE id=?",f.business).run();
@@ -5046,6 +5271,30 @@ test("profile allowed sale types reject new selections while saved bills and pen
   assert.equal((await write(token,"/sales",{lines:[f.line]})).sale_type,"dine_in");
   const reversal=await write(token,"/sales/"+paid.id+"/reverse",{reason:"Keep the historical sale type"});
   assert.equal(reversal.sale_type,"take_away");
+});
+
+test("sale choices and delivery defaults remain staged until the open cashier shift closes", async () => {
+  const f=await saleTypeFixture("sale-choice-staging");
+  const profile=await f.profile("Staged choices",{cashier_shift_enabled:true,default_sale_type:"pickup",
+    allowed_sale_types:["pickup","delivery"]});
+  const token=await start(profile,f.discovery);
+  const shift=await write(token,"/cashier-shifts",{});
+  const queued=await f.patch(profile,{allowed_sale_types:["dine_in"],default_sale_type:"dine_in",default_delivery_company:null});
+  assert.equal(queued.config.default_sale_type,"pickup");
+  assert.equal(queued.pending_config.default_sale_type,"dine_in");
+  const current=await read(token,"/context");
+  assert.equal(current.profile.config.default_sale_type,"pickup");
+  assert.deepEqual(current.allowed_sale_types.map(type=>type.code),["delivery","pickup"]);
+  assert.equal(current.profile.config.default_delivery_company,f.deliveryCompany.id);
+  const listed=await listedProfile(profile.id,f.discovery);
+  assert.equal(listed.config.default_sale_type,"pickup");
+  assert.equal(listed.config.default_delivery_company,f.deliveryCompany.id);
+  await closeShift(token,shift,await reconciliation(token,shift));
+  const promoted=await read(token,"/context");
+  assert.equal(promoted.profile.config.default_sale_type,"dine_in");
+  assert.deepEqual(promoted.allowed_sale_types.map(type=>type.code),["dine_in"]);
+  assert.equal(promoted.profile.config.default_delivery_company,null);
+  assert.equal((await adminWrite("/profiles/"+profile.id,"GET",undefined,200,f.token)).pending_config,null);
 });
 
 test("profile allowed sale types follow enabled business types and include future types only in all mode",async()=>{
@@ -5675,4 +5924,164 @@ test('offline void commands enforce the separate permissions without advancing r
   assert.equal((await write(op.token,'/store-operations',cancel,200)).status,'cancelled');
   await write(op.token,'/store-operations',reversal(4,later),403);
   assert.equal((await read(f.owner,'/store-authority')).authority.last_sequence,3);
+});
+
+
+test('native online orders include the working date and later dates before pagination', async () => {
+  const token = await start(await newProfile('Online date range', {}));
+  for (const [id, date, number, branch, table] of [
+    ['range-before','2026-11-29','261129-701',main,'table-a'],
+    ['range-same','2026-11-30','261130-702',main,'table-a'],
+    ['range-after','2026-12-01','261201-703',main,'table-a'],
+    ['range-foreign','2026-12-01','261201-704','other-branch','table-b'],
+  ]) await prepare(`INSERT INTO orders(id,business_id,branch_id,table_id,posting_date,total_quantity,total_amount,currency,submission_id,submission_hash,order_number)
+    VALUES (?,'cafe',?,?,?,1,1,'USD',?,?,?)`,id,branch,table,date,id,id,number).run();
+  const query='/online-orders?posting_date_from=2026-11-30&page_size=1';
+  const first=await read(token,query);
+  assert.deepEqual(first.orders.map(row=>row.id),['range-after']);
+  assert.equal(first.total_record,2);
+  assert.equal(first.has_more,true);
+  const second=await read(token,query+'&page=2');
+  assert.deepEqual(second.orders.map(row=>row.id),['range-same']);
+  assert.equal(second.has_more,false);
+  const exact=await read(token,'/online-orders?posting_date=2026-11-30');
+  assert.deepEqual(exact.orders.map(row=>row.id),['range-same']);
+  await read(token,'/online-orders?posting_date_from=2026-02-30',400);
+  // Keep this fixture separate from the subsequent exact-date review test.
+  await prepare("DELETE FROM orders WHERE id IN ('range-before','range-same','range-after','range-foreign')").run();
+});
+
+test('native online orders use POS sessions and enforce branch scope and item decisions', async () => {
+  const profile = await newProfile('Native online review', {});
+  const token = await start(profile);
+  for (const [id, branch, table, number] of [
+    ['native-online-main', main, 'table-a', '261130-901'],
+    ['native-online-other', 'other-branch', 'table-b', '261130-902'],
+  ]) {
+    await prepare(`INSERT INTO orders (id,business_id,branch_id,table_id,posting_date,total_quantity,total_amount,currency,submission_id,submission_hash,order_number)
+      VALUES (?,'cafe',?,?,'2026-11-30',2,5.02,'USD',?,?,?)`, id,branch,table,id,id,number).run();
+    for (const line of [1,2]) await prepare(`INSERT INTO order_products(order_id,line_number,product_id,quantity,price,price_list,total_amount)
+      VALUES (?,?,'coffee',1,2.51,'normal',2.51)`,id,line).run();
+  }
+  await read(null, '/online-orders', 401);
+  await read(discovery, '/online-orders', 403);
+  const rows = await read(token, '/online-orders?posting_date=2026-11-30');
+  assert.deepEqual(rows.orders.map(o=>o.id), ['native-online-main']);
+  await read(token, '/online-orders?branch_id=other-branch', 403);
+  await read(token, '/online-orders/native-online-other', 404);
+  await write(token, '/online-orders/native-online-other', {status:'cancelled'},404,randomUUID(),'PATCH');
+  const detail = await read(token, '/online-orders/native-online-main');
+  assert.equal(detail.products.length,2);
+  const products = detail.products.map((p,i)=>({id:p.id,status:i?'rejected':'accepted'}));
+  await write(token, '/online-orders/native-online-main', {status:'accepted', products:products.slice(0,1)},400,randomUUID(),'PATCH');
+  for (let i=0;i<2;i++) await write(token, '/online-orders/native-online-main', {status:'accepted', products},200,randomUUID(),'PATCH');
+  assert.equal((await read(token, '/online-orders/native-online-main')).order.status,'accepted');
+  assert.deepEqual((await read(token, '/online-orders/native-online-main')).products.map(p=>p.status),['accepted','rejected']);
+  await write(token, '/online-orders/native-online-main', {status:'accepted',products:products.map(p=>({...p,status:'accepted'}))},409,randomUUID(),'PATCH');
+  const reaccept = {status:'accepted', reaccept:true, products:products.map(p=>({...p,status:'accepted'}))};
+  await write(token, '/online-orders/native-online-main', {...reaccept,products:[{...products[0],status:'rejected'},{...products[1],status:'accepted'}]},409,randomUUID(),'PATCH');
+  for(let i=0;i<2;i++) await write(token, '/online-orders/native-online-main', reaccept,200,randomUUID(),'PATCH');
+  assert.deepEqual((await read(token, '/online-orders/native-online-main')).products.map(p=>p.status),['accepted','accepted']);
+  await write(token, '/online-orders/native-online-main', {status:'accepted',reaccept:true,products},409,randomUUID(),'PATCH');
+  await write(token, '/online-orders/native-online-main', {status:'completed'},200,randomUUID(),'PATCH');
+  await write(token, '/online-orders/native-online-main', reaccept,409,randomUUID(),'PATCH');
+  const other = await start(await newProfile('Other online branch', {}, 'other-branch'));
+  await write(other, '/online-orders/native-online-other', {status:'cancelled'},200,randomUUID(),'PATCH');
+  const socketPath='/online-orders/ws';
+  await read(token,socketPath,426);
+});
+
+test('native online orders websocket uses the POS session and closes after revocation', async () => {
+  const profile = await newProfile('Native online notifications', {});
+  const token = await start(profile);
+  const otherToken = await start(await newProfile('Other native notifications', {}, 'other-branch'));
+  await prepare('UPDATE businesses SET enable_add_to_order=1,enable_submit_order=1,latitude=0,longitude=0 WHERE id=?','cafe').run();
+  await prepare('UPDATE branches SET enable_submit_order=1,latitude=0,longitude=0 WHERE id=?',main).run();
+  const WebSocketClient=require('ws');
+  const url=new URL(prefix+'/online-orders/ws',await runtime.ready);url.protocol='ws:';
+  const sockets=[];
+  const once=(socket,type)=>new Promise((resolve,reject)=>{
+    const timeout=setTimeout(()=>reject(new Error('Expected '+type)),5000);
+    socket.addEventListener(type,event=>{clearTimeout(timeout);resolve(event);},{once:true});
+  });
+  const connect=async (token)=>{const socket=new WebSocketClient(url,{headers:{authorization:'Bearer '+token}});sockets.push(socket);await once(socket,'open');return socket;};
+  try {
+    const socket=await connect(token),other=await connect(otherToken);
+    const foreign=[];other.addEventListener('message',e=>foreign.push(e.data));
+    const received=[];socket.addEventListener('message',e=>received.push(e.data));
+    const submit=()=>request('/api/public/businesses/cafe/orders',null,'POST',{
+      submissionId:randomUUID(),deviceId:randomUUID(),tableToken:'public-a',tableId:'table-a',
+      latitude:0,longitude:0,expectedCurrency:'USD',items:[{productId:'food-product',expectedPrice:1,quantity:1}],
+    });
+    const incoming=once(socket,'message');
+    const receipt=await status(await submit(),201);
+    assert.equal(JSON.parse((await incoming).data).order.id,receipt.orderId);
+    assert.equal(foreign.length,0);
+    await status(await request(prefix+'/sessions/current',token,'DELETE'),200);
+    await read(token,'/online-orders',401);
+    assert.equal(await prepare('SELECT count(*) AS count FROM pos_sessions WHERE token_hash=?',createHash('sha256').update(token).digest('hex')).first('count'),0);
+    const replacement=await connect(await start(profile));
+    const nextEvent=once(replacement,'message');
+    const nextReceipt=await status(await submit(),201);
+    assert.equal(JSON.parse((await nextEvent).data).order.id,nextReceipt.orderId);
+    // Miniflare's upgrade bridge can retain CLOSING until its TCP timeout.
+    // Verify revocation initiates closure and delivers no subsequent order.
+    for(let i=0;i<40 && socket.readyState===WebSocketClient.OPEN;i++)
+      await new Promise(resolve=>setTimeout(resolve,50));
+    assert.ok(socket.readyState>=WebSocketClient.CLOSING);
+    assert.equal(received.length,1);
+    assert.equal(foreign.length,0);
+  } finally {
+    await Promise.all(sockets.map(socket=>new Promise(resolve=>{
+      if(socket.readyState===WebSocketClient.CLOSED)return resolve();
+      const timeout=setTimeout(()=>socket.terminate(),2000);
+      socket.on('error',()=>{});
+      socket.once('close',()=>{clearTimeout(timeout);resolve();});
+      if(socket.readyState===WebSocketClient.OPEN)socket.close(1000,'Test complete');
+      else if(socket.readyState===WebSocketClient.CONNECTING)socket.terminate();
+    })));
+  }
+});
+
+test('Control module visibility persists independently of pages and blocks module pages without changing POS access',async()=>{
+  const f=await saleTypeFixture('control-module-visibility'),other=await saleTypeFixture('control-modules-other');
+  const features=['overview','business','appearance','catalog','menus','priceLists','managePrices','orders','bookings','telegramNotifications','reports','tables','banners','qrDesigns'];
+  await db.batch([
+    prepare("INSERT INTO subscription_plans(id,code,name,pos_enabled,features_json) VALUES (?,?,?,1,?)",f.business,f.business,'All modules',JSON.stringify(features)),
+    prepare("INSERT INTO business_subscriptions(id,business_id,plan_id,status) VALUES (?,?,?,'active') ON CONFLICT(business_id) DO UPDATE SET plan_id=excluded.plan_id,status='active'",f.business,f.business,f.business),
+    prepare("INSERT INTO business_booking_settings(business_id,enabled) VALUES (?,1) ON CONFLICT(business_id) DO UPDATE SET enabled=1",f.business),
+  ]);
+  const proxy=await runtime.getWorker('sidebar-test');
+  const rpc=async(action,settings,expected=200,actor)=>status(await proxy.fetch('http://test/',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({business:f.business,action,settings,actor})}),expected);
+  const set=(disabledControlModules,disabledControlPages=['priceLists'],expected=200)=>rpc('set',{disabledControlPages,disabledControlModules},expected);
+  const access=async(token=f.token)=>(await status(await request('/api/admin/workspace-access',token),200)).accessibleControlPages;
+  const otherBefore=await access(other.token);
+  const profile=await f.profile('Module independent POS'),posToken=await start(profile,f.discovery);
+  assert.ok((await access()).includes('bookings'));assert.ok((await access()).includes('telegramNotifications'));
+  await status(await request('/api/admin/bookings',f.token),200);
+  assert.deepEqual(await set(['menu']),{disabledControlPages:['priceLists'],disabledControlModules:['menu']});
+  let detail=await rpc('detail');assert.deepEqual(detail.business.disabledControlModules,['menu']);assert.deepEqual(detail.business.disabledControlPages,['priceLists']);
+  const menuPages=['overview','catalog','menus','revenueGroups','appearance','banners','qrDesigns','reports','priceLists','managePrices'];
+  assert.ok((await access()).every(page=>!menuPages.includes(page)));
+  assert.equal((await status(await request('/api/admin/catalog',f.token),403)).code,'CONTROL_PAGE_DISABLED');
+  await read(posToken,'/catalog');
+  assert.deepEqual(await rpc('set',{disabledControlPages:['priceLists']}),{disabledControlPages:['priceLists']});
+  assert.deepEqual((await rpc('detail')).business.disabledControlModules,['menu']);
+  await set([]);assert.ok((await access()).includes('catalog'));assert.ok(!(await access()).includes('priceLists'));
+  await set(['business']);
+  for(const path of ['/api/admin/users','/api/admin/users/options','/api/admin/business','/api/admin/telegram-notifications'])
+    assert.equal((await status(await request(path,f.token),403)).code,'CONTROL_PAGE_DISABLED');
+  assert.ok((await access()).every(page=>!['business','users','telegramNotifications'].includes(page)));
+  await set(['service']);
+  for(const path of ['/api/admin/bookings','/api/admin/orders'])assert.equal((await status(await request(path,f.token),403)).code,'CONTROL_PAGE_DISABLED');
+  assert.ok((await access()).every(page=>!['orders','bookings','tables'].includes(page)));
+  assert.equal(await prepare('SELECT enabled FROM business_booking_settings WHERE business_id=?',f.business).first('enabled'),1);
+  for(const invalid of [['design'],['menu','menu'],'menu',null,[1]])await set(invalid,['priceLists'],400);
+  await rpc('set',{disabledControlPages:[],disabledControlModules:[]},403,'');
+  assert.deepEqual((await rpc('detail')).business.disabledControlModules,['service']);
+  await set(['menu','service','selling','business']);assert.deepEqual(await access(),[]);
+  await read(posToken,'/context');
+  assert.deepEqual(await access(other.token),otherBefore);
+  await set([]);detail=await rpc('detail');assert.deepEqual(detail.business.disabledControlPages,['priceLists']);
+  assert.ok((await access()).includes('users'));assert.ok((await access()).includes('bookings'));assert.ok((await access()).includes('telegramNotifications'));
 });

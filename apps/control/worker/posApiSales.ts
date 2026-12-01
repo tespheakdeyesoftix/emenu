@@ -419,7 +419,8 @@ async function readActiveSales(context: PosContext, url: URL) {
 }
 
 function allowsTablelessSale(code: string) {
-  return ["pickup", "take_away", "delivery"].includes(code);
+  // The sale type is validated against the business and profile before this check.
+  return code.length > 0 && code !== "dine_in";
 }
 
 async function chooseTable(
@@ -616,10 +617,10 @@ export async function appendOrderItems(env: Env, deps: PosDependencies, context:
   const revision = assertRevision(sale, command.body);
   const operating = await operatingContext(context);
   assertExpectedContext(command.body, operating);
-  const shift = operating.shift?.id ?? null;
-  const openingShift = await sql(context.db, `SELECT ${openingShiftSql} AS opening_shift_id FROM sales s WHERE s.id=?`, id).first<string>("opening_shift_id");
-  if (sale.working_day_id !== (operating.day?.id ?? null) || openingShift !== shift)
-    conflict("The working day or cashier shift changed", "SALE_CONTEXT_CHANGED");
+  // Unpaid bills carry between shifts; the command must still target the
+  // active operating context and the bill's original working day.
+  if (sale.working_day_id !== (operating.day?.id ?? null))
+    conflict("The working day changed", "SALE_CONTEXT_CHANGED");
   if (sale.currency !== context.identity.currency) conflict("The bill currency changed", "CURRENCY_CHANGED");
   const rule = JSON.parse(sale.tax_rule_json ?? "null") as PosTaxRule | null;
   const voids = new Map<string, string>();
@@ -1562,9 +1563,6 @@ async function paidCorrection(context: PosContext, original: Sale) {
   if (original.status !== "paid" || original.reverses_sale_id)
     conflict("Choose an original paid bill", "SALE_NOT_REVERSIBLE");
   const operating = await operatingContext(context);
-  if ((operating.shift && original.shift_id !== operating.shift.id) ||
-      (operating.day && original.working_day_id !== operating.day.id))
-    conflict("Use the working day and shift in which the bill was paid", "BILL_CORRECTION_PERIOD_CLOSED");
   const guard = openGuard(operating.day, operating.shift);
   guard.query += " AND EXISTS (SELECT 1 FROM sales WHERE id=? AND status='paid' AND revision=?) AND NOT EXISTS (SELECT 1 FROM sales WHERE reverses_sale_id=?)";
   guard.params.push(original.id, original.revision, original.id);
@@ -1575,6 +1573,11 @@ async function reopenPaidSale(context: PosContext, command: Command, original: S
   requirePosPermission(context, "allow_edit_closed_bill");
   const reason = string(command.body.reason, "reason", 500);
   const {operating, guard} = await paidCorrection(context, original);
+  // Editing the original bill stays in its payment period. Refunds are separate
+  // inverse sales and may post to a later open day or shift.
+  if ((operating.shift && original.shift_id !== operating.shift.id) ||
+      (operating.day && original.working_day_id !== operating.day.id))
+    conflict("Use the working day and shift in which the bill was paid", "BILL_CORRECTION_PERIOD_CLOSED");
   assertExpectedContext(command.body, operating);
   let paidRevision = command.body.revision;
   if (context.storeImport && command.body.checkout_command !== undefined) {

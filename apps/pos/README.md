@@ -16,15 +16,21 @@ Run `emenu_pos.exe` from its Windows release folder with the bundled DLLs and `d
 `POS_API_ORIGIN` sets the API origin for new activations. After authenticating the owner, the API returns the business slug. The POS saves it in the local register database when enrollment succeeds. `POS_ADMIN_URL` sets the web address opened by **Settings → Admin Control**. `POS_REGISTER_URL` sets the registration page opened in the device browser from sign-in. For local development use `http://localhost:5175/#register` and start the website with `npm run dev:site` from the repository root. The following PowerShell commands use the endpoints in the [production deployment guide](../../docs/production-deployment.md).
 
 ```powershell
-$posUrls = @(
-  '--dart-define=POS_API_ORIGIN=https://angkor-emenu-api.pheakdey-micronet.workers.dev'
-  '--dart-define=POS_ADMIN_URL=https://angkor-emenu-admin.pages.dev'
-  '--dart-define=POS_REGISTER_URL=https://angkor-emenu.pages.dev/#register'
-)
+$posUrls = @('--dart-define-from-file=config/production.json')
+flutter run -d emulator-5554 @posUrls
 flutter run -d windows @posUrls
 flutter build windows --release @posUrls
+flutter build apk --release @posUrls
 flutter build appbundle --release @posUrls
 ```
+
+Use [config/production.json](config/production.json) for Android runs and production
+builds. It records the preferred deployment addresses: API
+`https://pos-api.aagj7.com`, Admin Control `https://pos-admin.aagj7.com`, and public
+registration site `https://epos.aagj7.com`. Replace `emulator-5554` with the device
+ID from `flutter devices` when using another emulator or a physical phone.
+These compile-time settings take effect after rebuilding; an already activated
+register continues using its saved API address.
 
 The register uses Drift with SQLite and stores its database in the app support directory. Operator PIN verifiers and POS session tokens use the OS credential store. The sales screen uses the cached profile catalog when the internet is unavailable.
 
@@ -113,3 +119,11 @@ flutter build windows --release
 ```
 
 To exercise paired Dart tills on two profiles through an offline day, split payment and replay against the local Worker, set `POS_DART_EXECUTABLE` to the SDK's `dart.exe` and run `npm run test:pos-api` from the repository root.
+
+
+=========== run android
+flutter run -d emulator-5554 --dart-define-from-file=config/production.json
+
+=== buid apk
+flutter build apk --release --dart-define-from-file=config/production.json
+

@@ -44,6 +44,10 @@ class TableBillsDialog extends StatelessWidget {
     final colors = theme.colorScheme;
     return AlertDialog(
       scrollable: true,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      titlePadding: const EdgeInsets.fromLTRB(24, 20, 16, 0),
+      contentPadding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
       title: Row(
         spacing: 12,
         children: [
@@ -68,6 +72,11 @@ class TableBillsDialog extends StatelessWidget {
                 ),
               ],
             ),
+          ),
+          IconButton(
+            tooltip: 'close'.tr,
+            onPressed: () => Navigator.pop(context),
+            icon: const Icon(Icons.close),
           ),
         ],
       ),
@@ -115,27 +124,52 @@ class TableBillsDialog extends StatelessWidget {
         ),
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text('cancel'.tr),
+        SizedBox(
+          width: 440,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 12,
+            children: [
+              if (canMerge == null && onRequestBills != null)
+                OutlinedButton.icon(
+                  onPressed: bills.any((bill) => bill.status == 'submitted')
+                      ? onRequestBills
+                      : null,
+                  icon: const Icon(Icons.print_outlined),
+                  label: Text(
+                    'table_request_submitted_bills'.tr,
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              Row(
+                spacing: 12,
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: Text('cancel'.tr),
+                    ),
+                  ),
+                  if (canCreateBill)
+                    Expanded(
+                      flex: 2,
+                      child: RegisterButton(
+                        canMerge == null
+                            ? 'table_new_bill'
+                            : 'table_use_separate_bill',
+                        icon: Icons.add_rounded,
+                        onPressed: () => Navigator.pop<TableBillChoice>(
+                          context,
+                          (billId: null, startNew: true),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
         ),
-        if (canMerge == null)
-          OutlinedButton.icon(
-            onPressed: bills.any((bill) => bill.status == 'submitted')
-                ? onRequestBills
-                : null,
-            icon: const Icon(Icons.print_outlined),
-            label: Text('table_request_submitted_bills'.tr),
-          ),
-        if (canCreateBill)
-          RegisterButton(
-            canMerge == null ? 'table_new_bill' : 'table_use_separate_bill',
-            icon: Icons.add_rounded,
-            onPressed: () => Navigator.pop<TableBillChoice>(context, (
-              billId: null,
-              startNew: true,
-            )),
-          ),
       ],
     );
   }

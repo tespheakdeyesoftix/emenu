@@ -311,7 +311,19 @@ class RegisterDatabase extends _$RegisterDatabase {
       RegisterDatabase(NativeDatabase.createInBackground(file));
 
   @override
-  int get schemaVersion => 35;
+  int get schemaVersion => 36;
+
+  Future<void> _createOnlineOrderReviews() async {
+    await customStatement('''
+    CREATE TABLE IF NOT EXISTS online_order_reviews (
+      business_id TEXT NOT NULL, order_id TEXT NOT NULL, bill_id TEXT NOT NULL,
+      state TEXT NOT NULL, review TEXT NOT NULL,
+      PRIMARY KEY (business_id, order_id)
+    )
+  ''');
+    await customStatement('CREATE INDEX IF NOT EXISTS online_order_review_bill ON online_order_reviews (business_id, bill_id)');
+    await customStatement('CREATE INDEX IF NOT EXISTS online_order_review_state ON online_order_reviews (business_id, state)');
+  }
 
   Future<void> _createPendingBusiness() => customStatement('''
     CREATE TABLE IF NOT EXISTS pending_register_business (
@@ -563,6 +575,7 @@ class RegisterDatabase extends _$RegisterDatabase {
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (migrator) async {
       await migrator.createAll();
+      await _createOnlineOrderReviews();
       await _createPaidCorrectionArchive();
       await _createPendingBusiness();
       await _createStationSettings();
@@ -577,6 +590,7 @@ class RegisterDatabase extends _$RegisterDatabase {
       await _createOpenProductPresets();
     },
     onUpgrade: (migrator, from, to) async {
+      if (from < 36) await _createOnlineOrderReviews();
       if (from < 35) await _createPaidCorrectionArchive();
       if (from < 34) await _createPendingBusiness();
       if (from >= 13 && from < 33) {

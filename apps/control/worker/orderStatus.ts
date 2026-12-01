@@ -52,8 +52,9 @@ export async function confirmOrderProducts(
   businessId: string,
   orderId: string,
   products: OrderProductDecision[],
+  reaccept = false,
 ) {
-  const transition = `business_id=?1 AND id=?2 AND status='submitted'
+  const transition = `business_id=?1 AND id=?2 AND status='${reaccept ? 'accepted' : 'submitted'}'
     AND (SELECT COUNT(*) FROM order_products WHERE order_id=?2)=json_array_length(?3)
     AND NOT EXISTS (
       SELECT 1 FROM json_each(?3) AS decision
@@ -61,12 +62,25 @@ export async function confirmOrderProducts(
         SELECT 1 FROM order_products
         WHERE order_id=?2 AND id=json_extract(decision.value,'$.id')
       )
-    )`;
+    )${reaccept ? ` AND NOT EXISTS (
+      SELECT 1 FROM order_products line JOIN json_each(?3) decision
+        ON json_extract(decision.value,'$.id')=line.id
+      WHERE line.order_id=?2 AND (
+        line.status NOT IN ('accepted','rejected') OR
+        (line.status='accepted' AND json_extract(decision.value,'$.status')<>'accepted')
+      )
+    )` : ''}`;
   const bindings = [businessId, orderId, JSON.stringify(products)];
-  // Review the lines while the order is still submitted. D1 runs the full
+  const eventTransition = reaccept ? `${transition} AND EXISTS (
+    SELECT 1 FROM order_products line JOIN json_each(?3) decision
+      ON json_extract(decision.value,'$.id')=line.id
+    WHERE line.order_id=?2 AND line.status<>json_extract(decision.value,'$.status')
+  )` : transition;
+  // Initial reviews require submitted orders; reaccepts only promote rejected
+  // lines on accepted orders. D1 runs the full
   // batch in one transaction, so neither update can commit on its own.
   const [, , updated, current, lines] = await db.batch<Record<string, unknown>>([
-    captureWebhook(db, "orders", "updated", transition, bindings, "'accepted'"),
+    captureWebhook(db, "orders", "updated", eventTransition, bindings, "'accepted'"),
     db
       .prepare(
         `UPDATE order_products SET status=(

@@ -1,4 +1,5 @@
 import 'user_permissions.dart';
+import 'online_order_store.dart';
 import 'dart:convert';
 
 import 'package:cryptography/cryptography.dart';
@@ -300,13 +301,22 @@ class RegisterAuthority {
       final saved = jsonObjectFromString(held.payload);
       if (saved['hosted_revision'] != null) {
         final scope = registerOperatingContext(context, time);
-        if (held.workingDayId != scope['working_day_id'] ||
-            saved['operating_context']?['shift_id'] != scope['shift_id']) {
+        // A hosted carryover can be settled by the active shift. _saveBill
+        // still validates the command's expected context against that shift.
+        if (held.workingDayId != scope['working_day_id']) {
           throw const FormatException('SALE_CONTEXT_CHANGED');
         }
       }
     }
     final id = held?.id ?? commandId;
+    final onlinePending = [
+      ...jsonRows(input['quote']),
+      if (held != null) ...jsonRows(jsonObjectFromString(held.payload)['lines']),
+    ].any((line) => line['online_order'] is Map && line['status'] != 'submitted');
+    if (onlinePending && (input['split_parts'] != null || input['table_split'] != null ||
+        input['restore_split'] == true || input['merge_target_id'] != null || action == RegisterAction.checkout)) {
+      throw const FormatException('Submit the online order before splitting, merging, or paying this bill.');
+    }
     if (input['split_parts'] != null || input['restore_split'] == true ||
         input['table_split'] != null) {
       if (action != RegisterAction.hold || held == null) throw invalidCommand;
@@ -437,6 +447,20 @@ class RegisterAuthority {
         input,
         time,
         operating,
+      );
+    }
+    final setup = await database.installation();
+    if (setup != null) {
+      await OnlineOrderStore(database).recordBill(
+        business: setup.businessId, billId: id,
+        lines: jsonRows(input['quote']),
+        submit: input['submit_order'] == true || action == RegisterAction.checkout,
+        discard: action == RegisterAction.discard,
+        previouslySubmitted: {
+          for (final line in jsonRows(saved?['lines']))
+            if (line['status'] == 'submitted' && line['online_order'] is Map)
+              line['online_order']['id'] as String,
+        },
       );
     }
     if (action == RegisterAction.checkout) {
@@ -1864,7 +1888,11 @@ class RegisterAuthority {
       if (line.isOpenProduct && (line.openProductName == null || line.basePriceOverride == null)) {
         throw const FormatException('INVALID_OPEN_PRODUCT');
       }
-      return line.withQuantity(line.quantity, order: existing?.order);
+      return line.withQuantity(line.quantity, order: existing?.order ?? {
+        if (row['online_order'] is Map) 'online_order': row['online_order'],
+        if (row['online_order_product_id'] != null)
+          'online_order_product_id': row['online_order_product_id'],
+      });
     }).toList();
   }
 

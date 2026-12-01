@@ -1,3 +1,5 @@
+import { handleScopedPosOrders } from './posOrders';
+import { connectNativePosOrderEvents } from './orderEvents';
 import { isAccountIdentifier, normalizeAccountIdentifier } from "../../../shared/accountIdentifier";
 import { handlePosMiniApps } from "./miniApps";
 import { migrateProfileReceiptImages, normalizeReceiptImages, receiptImagePng, receiptImageUrls, uploadReceiptImage } from "./posReceiptImages";
@@ -342,6 +344,10 @@ async function authenticate(request: Request, db: D1Database) {
     .get("authorization")
     ?.match(/^Bearer (possession_[0-9a-f]{64})$/i)?.[1];
   if (!token) unauthenticated();
+  return authenticatePosSessionHash(db, await digest(token));
+}
+
+export async function authenticatePosSessionHash(db: D1Database, tokenHash: string) {
   const identity = await sql(
     db,
     `SELECT s.business_id,b.name AS business_name,b.logo_url AS business_logo_url,s.user_id,u.display_name,u.permissions,m.role,s.profile_id,
@@ -355,7 +361,7 @@ async function authenticate(request: Request, db: D1Database) {
     LEFT JOIN business_subscriptions sub ON sub.business_id=b.id
     LEFT JOIN subscription_plans plan ON plan.id=sub.plan_id
     WHERE s.token_hash=? AND s.expires_at>unixepoch() AND ${activeDeviceSession}`,
-    await digest(token),
+    tokenHash,
   ).first<PosIdentity & { pos_enabled: number }>();
   if (!identity) unauthenticated();
   return identity;
@@ -423,7 +429,7 @@ async function startSession(
   );
 }
 
-async function activeProfile(db: D1Database, identity: PosIdentity) {
+export async function activeProfile(db: D1Database, identity: PosIdentity) {
   if (!identity.profile_id)
     throw new PosError(
       403,
@@ -515,17 +521,6 @@ function saleNumberTiming(active: ProfileConfig, pending: ProfileConfig | null) 
   return pending?.sale_document_number_on ?? active.sale_document_number_on ?? "print_bill";
 }
 
-// Sale choices take effect on reload even while an open shift defers other settings.
-// A saved null allowlist explicitly follows all enabled business sale types.
-function registerSaleTypeSettings(active: ProfileConfig, pending: ProfileConfig | null) {
-  const saved = pending ?? active;
-  return {
-    allowed_sale_types: saved.allowed_sale_types ?? null,
-    default_sale_type: saved.default_sale_type ?? "dine_in",
-    default_delivery_company: saved.default_delivery_company ?? null,
-  };
-}
-
 function posProfileView(profile: PosProfile, origin: string) {
   const settings = profileView(profile);
   if(settings.config.pos_receipt)settings.config.pos_receipt=receiptImageUrls(settings.config.pos_receipt,origin);
@@ -538,9 +533,10 @@ function posProfileView(profile: PosProfile, origin: string) {
     ...settings,
     config: {
       ...config,
-      ...registerSaleTypeSettings(settings.config, pending),
       sale_document_number_on: saleNumberTiming(settings.config, pending),
       prompt_guest_cover: pending?.prompt_guest_cover ?? config.prompt_guest_cover,
+      // Order intake visibility can change without closing accounting sessions.
+      accept_online_order: pending?.accept_online_order ?? config.accept_online_order,
       ...taxSettings,
       ...registerPaymentSettings(profile),
       table_status_colors: { ...config.table_status_colors, ...pending?.table_status_colors },
@@ -555,7 +551,7 @@ function registerConfig(profile: PosProfile): ProfileConfig {
   const active: ProfileConfig = JSON.parse(profile.config_json);
   if (!profile.pending_config_json) return active;
   const pending: ProfileConfig = JSON.parse(profile.pending_config_json);
-  Object.assign(active, registerSaleTypeSettings(active, pending));
+  active.accept_online_order = pending.accept_online_order ?? active.accept_online_order ?? false;
   active.sale_document_number_on = saleNumberTiming(active, pending);
   active.prompt_guest_cover = pending.prompt_guest_cover ?? active.prompt_guest_cover;
   if (active.catalog_mode !== "menu" || pending.catalog_mode !== "menu") return active;
@@ -597,6 +593,7 @@ export async function handlePosApi(
   request: Request,
   env: Env,
   deps: PosDependencies,
+  execution?: ExecutionContext,
 ) {
   try {
     const url = new URL(request.url);
@@ -677,6 +674,11 @@ export async function handlePosApi(
       localDate: deps.localDate(now, identity.timezone),
     };
     const { readOnly } = deps.subscription(identity);
+    if (path === '/online-orders/ws') return connectNativePosOrderEvents(request, env, context);
+    const onlineOrder = path.match(/^\/online-orders(?:\/([a-zA-Z0-9_-]{1,80}))?$/);
+    if (onlineOrder) return await handleScopedPosOrders(
+      request, env, execution, identity.business_id, readOnly, onlineOrder[1], profile.branch_id,
+    );
     if(path === "/mini-apps" || path.startsWith("/mini-apps/")) return await handlePosMiniApps(context,request,path,env);
     const pendingCommand = path.match(/^\/commands\/([a-zA-Z0-9_-]{8,128})$/);
     if (pendingCommand && request.method === "GET") {
