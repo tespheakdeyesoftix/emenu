@@ -37,6 +37,9 @@ class SaleListScreen extends GetView<SaleListController> {
   );
   Widget _buildHistory(BuildContext context, SaleListController controller) {
     final service = controller.service;
+    if (service.sales.mobileOrderMode) {
+      return Center(child: Text('device_mode_order_only'.tr));
+    }
     service.revision.value;
     final registerScope = service.scope;
     if (registerScope == null) {

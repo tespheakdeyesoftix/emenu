@@ -34,6 +34,7 @@ class _FreeItemDialogState extends State<FreeItemDialog> {
     if (!_showReason) {
       return InputNumberDialogWidget(
         title: 'cart_mark_free'.tr,
+        useDeviceKeyboardOnMobile: true,
         label: 'cart_free_qty'.tr,
         value: _quantity,
         isFloat: true,

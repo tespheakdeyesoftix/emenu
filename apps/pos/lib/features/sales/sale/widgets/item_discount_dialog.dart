@@ -49,6 +49,7 @@ class _ItemDiscountDialogState extends State<ItemDiscountDialog> {
     if (!_showNote) {
       return InputNumberDialogWidget(
         key: ValueKey(_percent),
+        useDeviceKeyboardOnMobile: true,
         title: widget.titleKey.tr,
         header: SegmentedButton<bool>(
           segments: [

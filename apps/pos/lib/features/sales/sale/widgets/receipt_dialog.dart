@@ -120,6 +120,7 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
   Widget build(BuildContext context) {
     final language = Get.locale?.languageCode ?? 'km';
     final tip = (_data['tip_minor'] as int?) ?? 0;
+    final rounding = (_data['currency_rounding_minor'] as int?) ?? 0;
     final title = (_template['title'] as String?)?.trim() ?? '';
     final lines = jsonRows(_data['quote']);
     final names = _receipt['payment_type_names'] as Map? ?? const {};
@@ -210,19 +211,17 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
                                             ))
                                         .toMinorCurrency(_sale.currency),
                                   ),
-                                if (tip != 0) ...[
+                                if (tip != 0 || rounding != 0) ...[
                                   _ReceiptRow(
                                     'payment_bill_total'.tr,
                                     _sale.total.toMinorCurrency(_sale.currency),
                                   ),
-                                  _ReceiptRow(
-                                    'payment_tip'.tr,
-                                    tip.toMinorCurrency(_sale.currency),
-                                  ),
+                                  if (tip != 0) _ReceiptRow('payment_tip'.tr, tip.toMinorCurrency(_sale.currency)),
+                                  if (rounding != 0) _ReceiptRow('currency_rounding'.tr, rounding.toMinorCurrency(_sale.currency)),
                                 ],
                                 _ReceiptRow(
                                   'total'.tr,
-                                  (_sale.total + tip).toMinorCurrency(
+                                  (_sale.total + tip + rounding).toMinorCurrency(
                                     _sale.currency,
                                   ),
                                   bold: true,
@@ -315,15 +314,18 @@ class ReversalDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final request = jsonObjectFromString(sale.request);
     final tip = (request['tip_minor'] as int?) ?? 0;
+    final rounding = (request['currency_rounding_minor'] as int?) ?? 0;
     return ReasonDialog(
       'reverse_sale',
       details: [
         Text(
-          (sale.total + tip).toMinorCurrency(sale.currency),
+          (sale.total + tip + rounding).toMinorCurrency(sale.currency),
           style: Theme.of(context).textTheme.titleLarge,
         ),
         if (tip != 0)
           _ReceiptRow('payment_tip'.tr, tip.toMinorCurrency(sale.currency)),
+        if (rounding != 0)
+          _ReceiptRow('currency_rounding'.tr, rounding.toMinorCurrency(sale.currency)),
         Text((offlineOperations ? 'reversal_external' : 'reversal_wait').tr),
         for (final entry in _netTenders(sale).entries)
           if (entry.value > 0)

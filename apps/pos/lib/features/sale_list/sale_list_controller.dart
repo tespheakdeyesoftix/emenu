@@ -9,6 +9,7 @@ import '../../core/sale_types.dart';
 import 'history_browser.dart';
 import 'sale_list_services.dart';
 import 'widgets/sale_detail_dialog_widget.dart';
+import '../../shared/detail_dialog.dart';
 
 class SaleListController extends GetxController {
   SaleListController(this.service);
@@ -145,6 +146,10 @@ class SaleListController extends GetxController {
     tz.Location zone, {
     bool fromDesk = false,
   }) async {
+    if (service.sales.mobileOrderMode &&
+        (!fromDesk || !service.isPendingOrder(entry))) {
+      return;
+    }
     final actor = service.operatorId;
     if (actor == null) return;
     final generation = service.generation;
@@ -162,7 +167,7 @@ class SaleListController extends GetxController {
     if (fromDesk && entry.serverOnly) {
       await detail.openFromDesk(context);
     } else {
-      await showDialog<void>(context: context, builder: (_) => detail);
+      await showDetailDialog(context, (_) => detail);
     }
   }
 

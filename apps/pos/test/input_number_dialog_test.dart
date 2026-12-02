@@ -1,6 +1,11 @@
+import 'package:emenu_pos/features/sales/sale/cart_line.dart';
+import 'package:emenu_pos/features/sales/sale/widgets/change_price_dialog.dart';
+import 'package:emenu_pos/features/sales/sale/widgets/free_item_dialog.dart';
+import 'package:emenu_pos/features/sales/sale/widgets/item_discount_dialog.dart';
 import 'package:emenu_pos/global.dart';
 import 'package:emenu_pos/shared/app_theme.dart';
 import 'package:emenu_pos/shared/forms/input_number_dialog_widget.dart';
+import 'package:emenu_pos/shared/forms/number_pad.dart';
 import 'package:emenu_pos/ui/translations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -43,6 +48,81 @@ Future<void> openNumberDialog(
 
 void main() {
   tearDown(Get.reset);
+
+  for (final (platform, size) in [
+    (TargetPlatform.android, const Size(390, 844)),
+    (TargetPlatform.iOS, const Size(1024, 768)),
+    (TargetPlatform.windows, const Size(1024, 768)),
+  ]) {
+    testWidgets('sale number entry on ${platform.name}', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(
+        GetMaterialApp(
+          theme: AppTheme.light.copyWith(platform: platform),
+          locale: const Locale('en'),
+          translations: PosTranslations(),
+          home: const Scaffold(),
+        ),
+      );
+      final quantity = app.input_number(
+        title: 'Quantity',
+        isFloat: true,
+        min: 0.001,
+        max: 999,
+        decimalPlaces: 3,
+        useDeviceKeyboardOnMobile: true,
+      );
+      Future<void> typeNumber(String value) async {
+        await tester.pumpAndSettle();
+        final expected = platform == TargetPlatform.windows
+            ? findsOneWidget
+            : findsNothing;
+        expect(find.byType(NumberPad), expected);
+        expect(find.widgetWithText(OutlinedButton, '.'), expected);
+        final field = find.byType(TextField);
+        final input = tester.widget<TextField>(field);
+        expect(input.readOnly, isFalse);
+        expect(input.keyboardType.decimal, isTrue);
+        await tester.enterText(field, value);
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+      }
+
+      await typeNumber('1.125');
+      expect(await quantity, 1.125);
+      for (final dialog in [
+        ItemDiscountDialog(
+          currency: 'USD',
+          subtotal: 1200,
+          reasons: const [],
+          forgetReason: (_) async {},
+        ),
+        ChangePriceDialog(
+          line: const CartLine({'price_minor': 1200}),
+          currency: 'USD',
+          reasons: const [],
+          forgetReason: (_) async {},
+          validAmount: (_) => true,
+        ),
+        FreeItemDialog(
+          quantity: 3,
+          reasons: const [],
+          forgetReason: (_) async {},
+        ),
+      ]) {
+        final route = Get.dialog<Object>(dialog);
+        await typeNumber('1.25');
+        expect(find.byType(InputNumberDialogWidget), findsNothing);
+        expect(find.byType(TextField), findsOneWidget); // Reason field.
+        Get.back<void>();
+        await tester.pumpAndSettle();
+        await route;
+      }
+    });
+  }
 
   testWidgets('integer input returns a keypad value within its limits', (
     tester,

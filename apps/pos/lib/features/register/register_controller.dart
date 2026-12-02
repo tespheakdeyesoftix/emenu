@@ -1,4 +1,5 @@
 import '../../core/user_permissions.dart';
+import '../../core/device_mode.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -49,6 +50,34 @@ class RegisterController extends GetxController implements SalesRegister {
   late final _kitchen = KitchenDispatcher(database);
   late final network = RegisterNetwork(authority, access, onError: showError);
   final stage = RegisterStage.loading.obs;
+  final deviceMode = DeviceMode.pos.obs;
+  bool get mobileOrderMode => deviceMode.value == DeviceMode.mobileOrder;
+  bool get canAccessSettings =>
+      operator.value?.role == 'owner' && operator.value?.accessRevoked == false;
+
+  Future<void> loadDeviceMode() async {
+    deviceMode.value = DeviceMode.parse(
+      await access.vault.storage.read(key: DeviceMode.storageKey),
+    );
+  }
+
+  Future<void> setDeviceMode(DeviceMode mode) async {
+    if (!canAccessSettings) throw const FormatException('PERMISSION_DENIED');
+    if (busy.value || commandPending.value) {
+      throw const FormatException('device_mode_busy');
+    }
+    await access.vault.storage.write(key: DeviceMode.storageKey, value: mode.value);
+    deviceMode.value = mode;
+    if (mobileOrderMode && (tab.value == historyTab || tab.value == shiftTab)) {
+      tab.value = landingTab;
+    }
+    // Invalidate subscriptions that also serve the pending-order desk.
+    snapshot.refresh();
+  }
+
+  void requirePosMode() {
+    if (mobileOrderMode) throw const FormatException('device_mode_order_only');
+  }
   PendingBusiness? pendingBusiness;
   @override
   final busy = false.obs;
@@ -177,7 +206,10 @@ class RegisterController extends GetxController implements SalesRegister {
 
   @override
   Json get context {
-    final data = jsonObject(snapshot.value!['context']);
+    final data = {
+      ...jsonObject(snapshot.value!['context']),
+      '_device_mode': deviceMode.value.value,
+    };
     final actor = jsonObject(data['operator'] ?? const {});
     final current = operator.value;
     if (current == null || actor['id'] == current.id) return data;
@@ -251,6 +283,7 @@ class RegisterController extends GetxController implements SalesRegister {
   late final Future<void> initialLoad = initializeRegister();
 
   Future<void> initializeRegister() => run(() async {
+    await loadDeviceMode();
     installation.value = await database.installation();
     await sales.loadScreenSettings();
     await refreshPinStaff();
@@ -429,6 +462,14 @@ class RegisterController extends GetxController implements SalesRegister {
 
   @override
   void selectTab(int destination) {
+    if (destination == settingsTab && !canAccessSettings) {
+      message.value = 'PERMISSION_DENIED';
+      return;
+    }
+    if (mobileOrderMode && (destination == historyTab || destination == shiftTab)) {
+      message.value = 'device_mode_order_only';
+      return;
+    }
     if (destination != sellTab && !sales.cancelTableMove()) return;
     tab.value =
         destination == sellTab &&
@@ -456,7 +497,7 @@ class RegisterController extends GetxController implements SalesRegister {
       !storeAuthorityPending;
 
   bool get canOpenOperatingSession =>
-      operatingCommandsAvailable && context['read_only'] != true;
+      !mobileOrderMode && operatingCommandsAvailable && context['read_only'] != true;
 
   bool get allowsStartingWorkingDay => allowsAction('allow_start_working_day');
 
@@ -475,6 +516,14 @@ class RegisterController extends GetxController implements SalesRegister {
     Json input, {
     required String businessDate,
   }) async {
+    if (busy.value) return false;
+    var prepared = false;
+    await run(() async {
+      requirePosMode();
+      await _prepareOperatingAuthority();
+      prepared = true;
+    }, showLoading: false);
+    if (!prepared) return false;
     final operatorId = operator.value?.id;
     final profileId = installation.value?.profileId;
     bool sameRegister() =>
@@ -587,6 +636,7 @@ class RegisterController extends GetxController implements SalesRegister {
     tab.value = destination;
   }
 
+  @override
   Future<void> refreshRegister() async {
     final active = operator.value;
     if (_refreshing || active == null || _api == null) return;
@@ -753,10 +803,22 @@ class RegisterController extends GetxController implements SalesRegister {
     });
   }
 
-  Future<void> enableStoreHost() => run(() async {
+  Future<void> setupOfflineServer() => run(() async {
     _requireOwner();
-    await network.enableHost(_api!);
+    final startedHere = network.host == null;
+    if (startedHere) await network.enableHost(api);
     hosting.value = true;
+    try {
+      await _claimOfflineOperations();
+    } catch (_) {
+      // A pending claim may already have reached the server. Keep its host
+      // available for a retry until the assignment is known.
+      if (startedHere && await database.storeOperatingState() == null) {
+        await network.disableHost();
+        hosting.value = false;
+      }
+      rethrow;
+    }
   });
 
   Future<void> pairStore(String code, String label) => run(() async {
@@ -792,13 +854,15 @@ class RegisterController extends GetxController implements SalesRegister {
     await network.host!.revoke(id);
   });
 
-  Future<void> enableOfflineOperations() => run(() async {
+  Future<void> enableOfflineOperations() => run(_claimOfflineOperations);
+
+  Future<void> _claimOfflineOperations() async {
     _requireOwner();
     if (await database.hasPendingCloudShift()) {
       throw const FormatException('SHIFT_COMMAND_PENDING');
     }
     if (network.host == null) throw const FormatException('USE_STORE_REGISTER');
-    final api = _api!;
+    final api = this.api;
     final actor = operator.value!.id;
     final freshSnapshot = await access.withSession(
       api,
@@ -821,7 +885,8 @@ class RegisterController extends GetxController implements SalesRegister {
       if (store?.phase == 'releasing') {
         throw const FormatException('STORE_AUTHORITY_PENDING');
       }
-      if (cart.isNotEmpty ||
+      if (hasCartDraft ||
+          await database.hasLocalDrafts() ||
           (await database.watchHeldBills().first).isNotEmpty ||
           await database.hasUnsentSales()) {
         throw const FormatException('STORE_SYNC_FIRST');
@@ -846,11 +911,15 @@ class RegisterController extends GetxController implements SalesRegister {
         );
       } on PosApiError catch (error) {
         if (error.code == 'STORE_BRANCH_BUSY' ||
-            error.code == 'STORE_OWNER_REQUIRED') {
+            error.code == 'STORE_OWNER_REQUIRED' ||
+            error.code == 'STORE_REGISTER_REQUIRED') {
           await database.releaseStoreAuthority();
           applyProfileSnapshot(
             await database.saveSnapshot(profileId, freshSnapshot),
           );
+        }
+        if (error.code == 'STORE_REGISTER_REQUIRED') {
+          throw const FormatException('STORE_ASSIGNED_ELSEWHERE');
         }
         rethrow;
       }
@@ -863,36 +932,84 @@ class RegisterController extends GetxController implements SalesRegister {
       );
       applyProfileSnapshot(await database.readSnapshot(profileId));
     });
-  });
+  }
 
-  Future<void> releaseOfflineOperations() => run(() async {
+  Future<void> resetOfflineServer() => run(() async {
     _requireOwner();
-    final api = _api!;
+    if (network.isTill) throw const FormatException('USE_STORE_REGISTER');
+    if (await database.hasPendingCloudShift()) {
+      throw const FormatException('SHIFT_COMMAND_PENDING');
+    }
+    final actor = operator.value!.id;
+    final profileId = installation.value!.profileId;
     await authority.serialize(() async {
       final store = await database.storeOperatingState();
-      if (store == null || store.epoch.isEmpty) return;
+      if (store == null || store.epoch.isEmpty) {
+        // A different device's assignment cannot be released by a local reset.
+        // If the cloud still identifies this device as owner, recover it first.
+        final result = await access.withSession(
+          api, actor, (token) => api.request(ApiEndpoint.storeAuthority, token: token),
+        );
+        if (!result.containsKey('authority')) {
+          throw const FormatException('SYNC_REQUIRED');
+        }
+        final assigned = result['authority'];
+        if (assigned != null && jsonObject(assigned)['owned_by_device'] != false) {
+          throw const FormatException('RESTORE_STORE_DATA');
+        }
+        if (store?.phase == 'claiming' && assigned == null) {
+          throw const FormatException('STORE_AUTHORITY_PENDING');
+        }
+        if (store != null) {
+          _operatingRevision++;
+          await database.releaseStoreAuthority();
+        }
+        if (store != null || assigned != null) {
+          final cached = (await database.readSnapshot(profileId))!;
+          applyProfileSnapshot(await database.saveSnapshot(profileId, {
+            ...cached,
+            'context': {
+              ...jsonObject(cached['context']),
+              if (assigned != null) 'store_authority_required': true,
+            },
+          }));
+        }
+        return;
+      }
       if (await database.nextStoreEvent() != null ||
+          hasCartDraft ||
+          await database.hasLocalDrafts() ||
+          await database.hasUnsentSales() ||
           (await database.watchHeldBills().first).isNotEmpty ||
           await database.storeHasOpenActivity(store)) {
         throw const FormatException('STORE_SYNC_FIRST');
       }
-      final profileId = installation.value!.profileId;
       _operatingRevision++;
       await database.setStorePhase('releasing');
       applyProfileSnapshot(await database.readSnapshot(profileId));
-      await access.withSession(
-        api,
-        operator.value!.id,
-        (token) => api.request(
-          ApiEndpoint.storeAuthority,
-          method: 'DELETE',
-          token: token,
-          body: {'epoch': store.epoch, 'last_sequence': store.sequence},
-        ),
-      );
+      try {
+        await access.withSession(
+          api,
+          actor,
+          (token) => api.request(
+            ApiEndpoint.storeAuthority,
+            method: 'DELETE',
+            token: token,
+            body: {'epoch': store.epoch, 'last_sequence': store.sequence},
+          ),
+        );
+      } on PosApiError catch (error) {
+        if (error.code == 'STORE_BRANCH_BUSY') {
+          await database.setStorePhase('active');
+          applyProfileSnapshot(await database.readSnapshot(profileId));
+        }
+        rethrow;
+      }
       await database.releaseStoreAuthority();
       applyProfileSnapshot(await database.readSnapshot(profileId));
     });
+    await network.disableHost();
+    hosting.value = false;
     await refreshRegister();
   });
 
@@ -951,6 +1068,8 @@ class RegisterController extends GetxController implements SalesRegister {
   Future<bool> operation(String path, Json body) async {
     var saved = false;
     await run(() async {
+      requirePosMode();
+      await _prepareOperatingAuthority();
       if (storeAuthorityPending) {
         throw const FormatException('STORE_AUTHORITY_PENDING');
       }
@@ -1026,6 +1145,68 @@ class RegisterController extends GetxController implements SalesRegister {
     return saved;
   }
 
+  /// Route using persisted store ownership, not a possibly stale cloud snapshot.
+  /// Recovery is only safe before the designated device has uploaded any events.
+  Future<void> _prepareOperatingAuthority() async {
+    if (network.isTill) return;
+    final setup = installation.value;
+    final actor = operator.value;
+    if (setup == null || actor == null) throw const FormatException('SIGN_IN_REQUIRED');
+    await authority.serialize(() async {
+      var store = await database.storeOperatingState();
+      if (store == null || (store.phase == 'claiming' && store.epoch.isEmpty)) {
+        final required = context['store_authority_required'] == true;
+        final host = (await database.networkSettings())?.mode == 'host';
+        final capable = (context['capabilities'] as Map?)?['store_operations'] == true;
+        if (!host) {
+          if (required) throw const FormatException('STORE_REGISTER_REQUIRED');
+          return;
+        }
+        if (capable || required || store != null) {
+          final result = await access.withSession(api, actor.id, (token) =>
+            api.request(ApiEndpoint.storeAuthority, token: token));
+          if (operator.value?.id != actor.id ||
+              installation.value?.profileId != setup.profileId) {
+            throw const FormatException('SALE_CONTEXT_CHANGED');
+          }
+          final remote = result['authority'];
+          if (remote != null) {
+            final assignment = jsonObject(remote);
+            if (assignment['owned_by_device'] != true) {
+              throw const FormatException('STORE_ASSIGNED_ELSEWHERE');
+            }
+            if (assignment['last_sequence'] != 0) {
+              throw const FormatException('RESTORE_STORE_DATA');
+            }
+            final epoch = assignment['epoch'];
+            final timezone = assignment['timezone'];
+            if (epoch is! String || epoch.isEmpty || timezone is! String || timezone.isEmpty) {
+              throw const FormatException('STORE_AUTHORITY_PENDING');
+            }
+            final events = await (database.select(database.storeOperatingEvents)
+              ..where((row) => row.epoch.equals(epoch))..limit(1)).get();
+            if (events.isNotEmpty) throw const FormatException('RESTORE_STORE_DATA');
+            if (hasCartDraft || (await database.watchHeldBills().first).isNotEmpty ||
+                await database.hasUnsentSales()) {
+              throw const FormatException('STORE_SYNC_FIRST');
+            }
+            if (await database.hasPendingCloudShift()) {
+              throw const FormatException('SHIFT_COMMAND_PENDING');
+            }
+            _operatingRevision++;
+            await database.startStoreAuthority(epoch, timezone);
+            store = await database.storeOperatingState();
+          }
+        }
+      }
+      if (store != null) {
+        final cached = await database.readSnapshot(setup.profileId);
+        if (cached == null) throw const FormatException('SYNC_REQUIRED');
+        applyProfileSnapshot(cached);
+      }
+    });
+  }
+
   Future<void> _finishCloudShift(
     TillCommand command, {
     bool verify = false,
@@ -1084,8 +1265,9 @@ class RegisterController extends GetxController implements SalesRegister {
     }
   }
 
-  Future<List<Json>> readShiftCashMovements(String shiftId) =>
-      access.withSession(
+  Future<List<Json>> readShiftCashMovements(String shiftId) async {
+    requirePosMode();
+    return access.withSession(
         _api!,
         operator.value!.id,
         (token) => _api!.pages(
@@ -1094,8 +1276,10 @@ class RegisterController extends GetxController implements SalesRegister {
           token,
         ),
       );
+  }
 
   Future<Json> readShiftManagement(Json input) async {
+    requirePosMode();
     final current = operator.value!;
     final profileId = installation.value!.profileId;
     final kind = input['kind'];
@@ -1210,6 +1394,7 @@ class RegisterController extends GetxController implements SalesRegister {
   }
 
   Future<Json?> shiftPreview(String shiftId) async {
+    requirePosMode();
     if (storeOperations) {
       final shift = context['cashier_shift'] as Map?;
       if (shift?['id'] != shiftId) {
@@ -1373,6 +1558,9 @@ class RegisterController extends GetxController implements SalesRegister {
 
   @override
   Future<Json> sendCommand(RegisterAction action, Json body) async {
+    if (action != RegisterAction.hold && action != RegisterAction.requestTableBills) {
+      requirePosMode();
+    }
     final operatorId = operator.value!.id;
     if (network.isTill) {
       try {

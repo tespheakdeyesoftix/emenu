@@ -87,6 +87,31 @@ List Printers() {
   for (DWORD i = 0; i < count; ++i) result.emplace_back(Utf8(rows[i].pPrinterName));
   return result;
 }
+
+// Unidrv publishes installed printer options as keyword\0option\0 pairs.
+// XP's drawer setting is a queue property, outside the job's DEVMODE.
+std::string DrawerOption(const Map& args) {
+  auto name = Wide(std::get<std::string>(Get(args, "name")));
+  HANDLE handle = nullptr;
+  if (!OpenPrinterW(name.data(), &handle, nullptr)) throw std::runtime_error("Cannot open selected printer");
+  DWORD type = 0, size = 0;
+  const wchar_t* key = L"PrinterDriverData";
+  const wchar_t* value = L"FeatureKeyword";
+  auto status = GetPrinterDataExW(handle, key, value, &type, nullptr, 0, &size);
+  std::vector<BYTE> bytes(size);
+  if (status == ERROR_MORE_DATA && size) {
+    status = GetPrinterDataExW(handle, key, value, &type, bytes.data(), size, &size);
+  }
+  ClosePrinter(handle);
+  if (status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND) return "";
+  if (status != ERROR_SUCCESS) throw std::runtime_error("Cannot read printer drawer settings");
+  const std::string options(bytes.begin(), bytes.end());
+  const std::string feature("xpCashDrawer\0", 13);
+  const auto pos = options.find(feature);
+  if (pos == std::string::npos) return "";
+  const auto start = pos + feature.size();
+  return options.substr(start, options.find('\0', start) - start);
+}
 List SerialPorts(bool bluetooth_only) {
     List result;
     // Paired Bluetooth SPP and USB serial printers expose a Windows COM port.
@@ -180,6 +205,7 @@ Value Run(const std::string& method, const Map& args) {
     return Value(true);
   }
   if (method == "printers") return Value(Printers());
+  if (method == "drawerOption") return Value(DrawerOption(args));
   if (method == "devices") {
     List result;
     for (const auto& name : Printers()) {

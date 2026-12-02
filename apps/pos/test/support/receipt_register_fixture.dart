@@ -9,9 +9,10 @@ import 'package:emenu_pos/features/sales/sale/sale_service.dart';
 
 /// Real sale service, authority and SQLite; only loading UI/network sync replaced.
 class ReceiptTestRegister extends RegisterController {
-  ReceiptTestRegister(super.database, this.printReceipts);
+  ReceiptTestRegister(super.database, this.printReceipts, this.openDrawer);
   final PrintReceipts printReceipts;
-  late final _receiptSales = SaleService(this, printReceipts: printReceipts);
+  final Future<bool> Function(Json)? openDrawer;
+  late final _receiptSales = SaleService(this, printReceipts: printReceipts, openDrawer: openDrawer);
   @override
   SaleService get sales => _receiptSales;
   final errors = <Object>[];
@@ -36,7 +37,7 @@ class ReceiptTestRegister extends RegisterController {
   @override
   void wakeSaleSync() {}
 
-  static Future<ReceiptTestRegister> create(PrintReceipts printReceipts) async {
+  static Future<ReceiptTestRegister> create(PrintReceipts printReceipts, {Future<bool> Function(Json)? openDrawer}) async {
     final db = RegisterDatabase(NativeDatabase.memory());
     await db
         .into(db.registerInstallations)
@@ -123,7 +124,7 @@ class ReceiptTestRegister extends RegisterController {
       'customers': [],
     };
     await db.saveSnapshot('front', snapshot);
-    final register = ReceiptTestRegister(db, printReceipts);
+    final register = ReceiptTestRegister(db, printReceipts, openDrawer);
     register.installation.value = await db.installation();
     register.operator.value = await db.operatorById('owner');
     register.snapshot.value = snapshot;

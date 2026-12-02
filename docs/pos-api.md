@@ -19,6 +19,57 @@ The Flutter app stages accepted items in POS and updates the online order only a
 
 To reaccept rejected items on an accepted order, send `status: "accepted"`, `reaccept: true`, and the complete `products` decision list after submitting the new items in POS. Previously accepted items must remain accepted; only rejected items can be promoted. Completed and cancelled orders cannot be reaccepted. This option is available only through native POS authentication. Repeated identical reaccept requests are safe to retry.
 
+## Table plan layout configuration
+
+The Table Group field `table_layout_config` stores a versioned JSON object (nullable JSON text in D1). Migration `0124_table_layout_config.sql` adds it and `table_layout_revision`, initially 0. Existing groups have no layout and continue using the grid. Layouts belong to a group and are shared across profiles/devices using that group.
+
+All routes below use the current profile-bound POS bearer token under `/api/integrations/pos/v1`. They enforce business, branch, active group, the active profile's `table_group_ids`, and current profile access. Table-disabled profiles receive an empty list and cannot read/save individual layouts. Ordinary authorized profile operators may save; no separate device enrollment or manager role is required. `GET /context` exposes `capabilities.table_layout_config: true`.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /table-groups?page=1&page_size=100` | Paginated groups in profile order, including empty groups and parsed layout JSON |
+| `GET /table-groups/{id}/layout` | Read one group's latest layout and revision |
+| `PUT /table-groups/{id}/layout` | Replace the whole layout, or clear it with `null` |
+
+GET-one and PUT return `{ "id": "patio", "name": "Patio", "branch_id": "branch-id", "table_layout_config": null, "table_layout_revision": 0 }` (with saved values after PUT). The list wraps these records in `table_groups`, with `page`, `page_size`, and `has_more`. Continue paging until `has_more` is false. Existing `GET /tables` is unchanged; join placements to its tables by `table_id == id` to obtain current labels and operational status.
+
+PUT requires `Content-Type: application/json`, `Authorization: Bearer <profile-token>`, and `Idempotency-Key: <unique-key>` (8–128 ASCII letters, digits, underscores or hyphens). Example body:
+
+```json
+{
+  "revision": 0,
+  "table_layout_config": {
+    "version": 1,
+    "canvas": { "width": 1200, "height": 800 },
+    "tables": [
+      { "table_id": "table-a", "x": 40, "y": 60, "width": 160, "height": 100, "shape": "rounded_rectangle" }
+    ]
+  }
+}
+```
+
+Coordinates and dimensions are finite numbers in logical canvas units, independent of screen pixels. Canvas/table dimensions range from 1 to 10,000; x/y range from 0 to 10,000. Every placement must fit within the canvas. Supported shapes: `rectangle`, `rounded_rectangle`, `circle`, `oval`; circles require equal width/height. Up to 500 unique active table IDs from this group are allowed, within the API's 128,000-byte request limit. Partial/empty placement lists are valid; the client must keep unplaced tables accessible. Labels, bills and statuses belong to `/tables`, not layout JSON. Unrecognized properties are not persisted.
+
+Optional appearance fields are saved in the same revision: `canvas.background` accepts `plain`, `wood`, `tile`, `brick`, `concrete`, `terrazzo`, or `garden`; each placement may include `background_color` as `#RRGGBB` (normalized to uppercase). Omit these fields to restore defaults. Custom table fills apply to vacant tables; active tables keep operational status colors. Existing geometry-only layouts remain valid. No additional database migration is needed. Deploy the updated Worker before using appearance controls on remote installations.
+
+Uploaded floor-plan images use two additional profile-scoped routes:
+
+- `POST /table-groups/{id}/layout/images`: JSON `{ "image": "<base64 PNG>" }`, optimized PNG at most 2 MiB and 2400 pixels per side; request body limited to 2,800,000 bytes. Returns HTTP 201 `{ "id": "<64-character SHA-256>", "width": 2400, "height": 1600 }`. Uploads are content-deduplicated, so retrying is safe without an idempotency key. Upload alone never changes the saved layout or its revision.
+- `GET /table-groups/{id}/layout/images/{imageId}`: returns `{ "image": "<base64 PNG>" }` after checking the current profile's business, branch, active group and allowed group list. Images have no public URL.
+
+Set `canvas.image` to the returned reference in the normal revision-checked layout PUT. The server checks the stored dimensions and exact business/group ownership. Omit `canvas.image` to remove it. Existing images are retained so drafts, replacements and retries do not invalidate other references. A preset and an image may coexist in the wire format; POS displays the image proportionally above the preset and clears its image reference when a preset is chosen.
+
+The POS picker accepts PNG, JPG and static WebP up to 8 MiB and 4096 pixels per side, validates dimensions before decoding full pixels, and re-encodes to an optimized PNG. Its suggested dimensions follow the canvas aspect ratio. It uploads image bytes separately from the 128,000-byte layout JSON limit.
+
+Floor plans are stored as AES-GCM ciphertext in MEDIA, with a domain-separated key derived from AUTH_PEPPER and object path authenticated as additional data. This prevents the bucket's public image CDN from exposing floor-plan pixels. Keep AUTH_PEPPER stable; changing it requires re-encrypting stored floor plans. No database migration or additional bucket binding is needed.
+
+
+Saving increments `table_layout_revision` atomically. Send the last fetched revision. Stale saves return `409 TABLE_LAYOUT_CONFLICT`; a concurrent transaction guard can return `409 STATE_CONFLICT`. Reload and let the operator resolve the conflict, without silently overwriting. Retry an uncertain save using the same key and exact body; changed edits require a new key. Reusing a key for a different request returns `409 IDEMPOTENCY_CONFLICT`. Invalid JSON/geometry/membership returns 400, inaccessible groups 404, expired authentication 401, and a read-only subscription 402 on writes.
+
+Editing and saving require an online connection to the API. Save directly to these endpoints, including when the branch has an offline sales authority. Do not queue layout writes as offline sales/store operations. A cached saved layout may be used for display; it is not proof that a new save succeeded. The POS implementation prompt is in [pos-table-plan-prompt.txt](pos-table-plan-prompt.txt).
+
+Apply the migration to the target database before deploying the updated Worker. This change supplies the backend and prompt; it does not modify the Flutter POS app.
+
 ## Set up a profile
 
 For local development, run `npm run db:migrate:local` and `npm run dev:api` from the repository root. The local API is `http://localhost:8787`. Use the HTTPS Worker origin supplied by the business for other environments.
@@ -396,3 +447,19 @@ Product editors read `GET /api/admin/products/revenue-groups` using catalog acce
 Catalog sync preserves the revenue group of existing products, including disabled groups. Newly synced products use the enabled **General** group, or the first enabled revenue group in the same business when General is disabled or removed. No group from another business is used.
 
 Migration `0118_revenue_groups.sql` adds `products.revenue_group` and `sale_products.revenue_group`, seeds **General**, and backfills existing records. A new sale line automatically copies its tenant-owned product's group; callers cannot override it. Existing lines keep their group when the product is reclassified, including checkout, split, reversal and void copies. Offline imported lines receive their product's server-side group at import. This update changes Admin Control and the API only; no POS app changes are included.
+
+## Secondary-currency cash settlement rounding
+
+Migration `0126_currency_rounding.sql` must be applied before deploying the updated Worker. The Worker advertises `capabilities.currency_rounding`; updated store hosts advertise `store_currency_rounding`. Older clients continue with exact settlement, and old sales default to a zero adjustment.
+
+An owner enables the profile policy at **Settings → Currency rounding**. GET/PUT `/api/integrations/pos/v1/settings/currency-rounding` require a profile-bound owner session. PUT takes `{enabled, version}`; concurrent edits return `SETTINGS_CHANGED`. The default is disabled. Other profile edits preserve the setting, including pending profile settings.
+
+`currency_rounding_minor` is a signed settlement adjustment, separate from `split_rounding_minor`, invoice totals, taxes, discounts and tips. Rule `cash_secondary_v1` only permits all-cash tenders in the secondary currency, with no primary-currency, digital or change entries. Aggregate the secondary tender first; it must equal the exactly rounded conversion of `total_minor + tip_minor`. The adjustment must equal that tender converted back to primary minor units minus the invoice and tip. The server independently verifies both conditions. This is not a general underpayment tolerance or denomination-based cash rounding.
+
+Example at 4,000 KHR/USD: invoice 417,950 KHR, tender 10,449 USD cents, adjustment +10 KHR, settlement 417,960 KHR, change zero. Invoice 417,970 KHR with the same tender records -10 KHR. The stored exchange rate and rule are retained for offline sync and reprints.
+
+Checkout (including quick pay), store imports, acknowledgments, local/server receipts, sale history, public invoices, shift/day summaries, dashboard and exports expose the adjustment separately. Actual drawer counts use original-currency payments. Item revenue and tax calculations remain based on the invoice. Dashboard `conversion_rounding_minor` remains a separate reporting conversion reconciliation amount.
+
+Reversals negate the original adjustment and payments even when the policy is subsequently disabled; `expected_currency_rounding_minor` guards the original amount. Reopening archives the paid snapshot and resets the active adjustment/rule; paying again evaluates the current policy.
+
+Deploy the migration and Worker, rebuild the POS app, refresh designated hosts and paired tills, then enable the policy. Synchronize pending sales on all tills before disabling it. A queued rounded payment rejected by a disabled policy stays saved and unsynced for review; re-enable the policy to sync it, then disable it after all queues clear. No tender, invoice or adjustment is silently rewritten.

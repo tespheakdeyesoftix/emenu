@@ -1,3 +1,6 @@
+import { readAdminTablePlan, readAdminTablePlanImage } from "./posAdminTablePlan";
+import { saleReportKinds } from "../../../shared/saleReports";
+import { manageInvoiceShares } from "./saleInvoiceShares";
 import { defaultPaymentRequiresCustomer, defaultPaymentGroup, paymentKindByGroup, paymentTypeGroups, posTableStatusColors, posTableStatuses, posTaxModes, type PaymentTypeGroup, type PosProfileQuota, type PosTableStatusColors } from "../../../shared/posProfile";
 import {
   boolean,
@@ -39,8 +42,11 @@ import { managePrinters } from "./posApiPrinters";
 import { posPlanEnabled } from "./subscriptionPlans";
 import { activeCatalogNodes } from "./posApiCatalog";
 import { readTaxRules } from "./posApiTaxRules";
-import { readBusinessSales, readSellingOverview } from "./posApiSales";
+import { readBusinessSales, readBusinessSaleDetail, readBusinessSaleFilterOptions, readSellingOverview } from "./posApiSales";
 import { readShiftAudit } from "./posApiShiftReports";
+import { readBusinessOperations, readBusinessOperationDetail, readOperationOptions } from "./posAdminOperations";
+import { readPosDashboard, readDashboardReview, readDashboardSale } from "./posDashboard";
+import { readSaleSummary, readSaleSummaryOptions } from "./saleSummaryReport";
 import { manageCustomerDirectory, readCustomerPhoto } from "./posApiCustomers";
 
 export async function findProfile(
@@ -497,7 +503,7 @@ async function profileSetup(
   } else {
     // Receipt settings are owned by the register. Preserve the latest value
     // even if the profile editor opened before a register saved its settings.
-    const editedConfig = "json_patch(?3, json_object('pos_receipt', json_extract(config_json,'$.pos_receipt')))";
+    const editedConfig = "json_patch(?3, json_object('pos_receipt', json_extract(config_json,'$.pos_receipt'), 'currency_rounding_enabled', json_extract(config_json,'$.currency_rounding_enabled')))";
     const canDeactivate = `${idleProfile} AND NOT EXISTS (
       SELECT 1 FROM pos_store_authorities a
       WHERE a.business_id=pos_profiles.business_id AND a.branch_id=pos_profiles.branch_id
@@ -715,8 +721,7 @@ export async function handlePosSetup(
 ) {
   try {
     requireManager(auth.role);
-    const support = auth.sessionType === "support";
-    if (auth.sessionType !== "customer" && !(support && path === "/profiles" && request.method === "GET")) {
+    if (auth.sessionType !== "customer" && auth.sessionType !== "support") {
       return respond(
         { error: "Use a business staff session", code: "FORBIDDEN" },
         403,
@@ -734,10 +739,34 @@ export async function handlePosSetup(
     const deliveryPath=path.match(/^\/delivery-companies(?:\/([a-zA-Z0-9_-]{1,80}))?$/);
     if(deliveryPath)return await manageDeliveryCompanies(request,db,auth.businessId,deliveryPath[1]);
     if (path === "/sale-types") return await manageSaleTypes(request,db,auth.businessId);
+    const invoiceShares = path.match(/^\/sales\/([a-zA-Z0-9_-]{1,80})\/invoice-shares(?:\/([a-zA-Z0-9_-]{1,80}))?$/);
+    if (invoiceShares) return await manageInvoiceShares(request,env,auth.businessId,auth.userId,invoiceShares[1],invoiceShares[2]);
     if (request.method === "GET") {
+      for (const kind of saleReportKinds) {
+        if (path === `/reports/${kind}`) return await readSaleSummary(db, url, auth.businessId, kind);
+        if (path === `/reports/${kind}/options`) return await readSaleSummaryOptions(db, auth.businessId);
+      }
+      if (path === "/dashboard") return await readPosDashboard(db, url, auth.businessId);
+      if (path === "/dashboard/review") return await readDashboardReview(db, url, auth.businessId);
+      const dashboardSale = path.match(/^\/dashboard\/sales\/([a-zA-Z0-9_-]{1,80})$/);
+      if (dashboardSale) return await readDashboardSale(db, url, auth.businessId, dashboardSale[1]);
+      if (path === "/table-plan") return await readAdminTablePlan(db,url,auth.businessId);
+      const tablePlanImage = path.match(/^\/table-plan\/groups\/([a-zA-Z0-9_-]{1,80})\/images\/([0-9a-f]{64})$/);
+      if (tablePlanImage) return await readAdminTablePlanImage(env,auth.businessId,tablePlanImage[1],tablePlanImage[2]);
       if (path === "/overview") return await readSellingOverview(db, auth.businessId, businessDate());
       if (path === "/sales") return await readBusinessSales(db, url, auth.businessId);
+      if (path === "/sales/filter-options") return await readBusinessSaleFilterOptions(db, auth.businessId);
+      const saleDetail = path.match(/^\/sales\/([a-zA-Z0-9_-]{1,80})$/);
+      if (saleDetail) return await readBusinessSaleDetail(db, auth.businessId, saleDetail[1]);
       if (path === "/shift-audit") return await readShiftAudit(db, url, auth.businessId);
+      const operations = path.match(/^\/(working-days|cashier-shifts)(?:\/([a-zA-Z0-9_-]{1,80}))?$/);
+      if (operations) {
+        const kind = operations[1] as "working-days" | "cashier-shifts";
+        if (operations[2] === "filter-options") return await readOperationOptions(db, auth.businessId);
+        return operations[2]
+          ? await readBusinessOperationDetail(db, auth.businessId, auth.role, kind, operations[2])
+          : await readBusinessOperations(db, url, auth.businessId, kind);
+      }
       if (path === "/profile-options") return await profileOptions(db, auth.businessId, url.origin);
       if (path === "/profile-users") {
         const { results } = await sql(db, `SELECT u.id,u.display_name AS name,u.email,m.role

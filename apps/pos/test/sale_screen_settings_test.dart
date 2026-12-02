@@ -23,19 +23,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:timezone/data/latest_all.dart' as tz;
 
 Json catalogSnapshot({String mode = 'menu'}) => {
   'context': {
     'profile': {
+      'id': 'counter',
       'name': 'Counter',
       'config': {
         'table_mode': 'disabled',
+        // No operating session: catalog/settings tests do not load history.
+        'cashier_shift_enabled': true,
         'tax_mode': 'disabled',
         'catalog_mode': mode,
         'default_menu_id': mode == 'menu' ? 'root' : null,
       },
     },
-    'business': {'currency': 'USD', 'secondary_exchange_rate': '4000'},
+    'business': {'currency': 'USD', 'secondary_exchange_rate': '4000',
+      'timezone': 'Asia/Phnom_Penh'},
   },
   'catalog': {
     'mode': mode,
@@ -86,6 +91,7 @@ Json catalogSnapshot({String mode = 'menu'}) => {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(tz.initializeTimeZones);
   late RegisterDatabase database;
   late RegisterController register;
   late SaleController controller;
@@ -94,6 +100,10 @@ void main() {
   setUp(() {
     database = RegisterDatabase(NativeDatabase.memory());
     register = RegisterController(database)..snapshot.value = catalogSnapshot();
+    register.operator.value = const RegisterOperator(
+      id: 'owner', email: 'owner@example.test', displayName: 'Owner',
+      role: 'owner', failedPins: 0, accessRevoked: false,
+    );
     SaleBinding(register).dependencies();
     controller = Get.find<SaleController>();
     service = register.sales;

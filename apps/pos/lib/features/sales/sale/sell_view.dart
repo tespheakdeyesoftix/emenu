@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -7,7 +5,7 @@ import '../sale_controller.dart';
 import 'widgets/cart_footer.dart';
 import 'widgets/product_catalog.dart';
 import 'widgets/sale_cart.dart';
-import 'sale_service.dart' show HeldBillMethods;
+import 'widgets/sale_cart_screen.dart';
 
 class SellView extends GetView<SaleController> {
   const SellView({super.key});
@@ -30,7 +28,6 @@ class SellView extends GetView<SaleController> {
             : Obx(
                 () => _CompactSale(
                   catalog: catalog,
-                  billId: controller.service.activeBillId,
                   hasItems: controller.service.cart.isNotEmpty,
                 ),
               );
@@ -70,13 +67,8 @@ class _DesktopSale extends GetView<SaleController> {
 }
 
 class _CompactSale extends StatefulWidget {
-  const _CompactSale({
-    required this.catalog,
-    required this.billId,
-    required this.hasItems,
-  });
+  const _CompactSale({required this.catalog, required this.hasItems});
   final Widget catalog;
-  final String? billId;
   final bool hasItems;
 
   @override
@@ -84,59 +76,27 @@ class _CompactSale extends StatefulWidget {
 }
 
 class _CompactSaleState extends State<_CompactSale> {
-  Timer? _autoOpen;
-  bool _sheetOpen = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _scheduleForEditedOrder();
-  }
-
-  @override
-  void didUpdateWidget(_CompactSale oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.billId != oldWidget.billId) _scheduleForEditedOrder();
-  }
-
-  void _scheduleForEditedOrder() {
-    _autoOpen?.cancel();
-    final id = widget.billId;
-    if (id == null || _sheetOpen) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || widget.billId != id || _sheetOpen) return;
-      _autoOpen = Timer(const Duration(milliseconds: 750), () {
-        if (mounted &&
-            widget.billId == id &&
-            ModalRoute.isCurrentOf(context) == true) {
-          _openCart();
-        }
-      });
-    });
-  }
+  bool _modalOpen = false;
 
   Future<void> _openCart() async {
-    _autoOpen?.cancel();
-    if (_sheetOpen) return;
-    _sheetOpen = true;
+    if (_modalOpen) return;
+    final present = Get.find<SaleController>().service.onOpenBillCart;
+    if (MediaQuery.sizeOf(context).width < 800 && present != null) {
+      present();
+      return;
+    }
+    _modalOpen = true;
     try {
       FocusManager.instance.primaryFocus?.unfocus();
-      await showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        useSafeArea: true,
-        enableDrag: false,
-        builder: (_) => const _CartSheet(),
+      await Navigator.of(context, rootNavigator: true).push<void>(
+        MaterialPageRoute<void>(
+          fullscreenDialog: true,
+          builder: (_) => const SaleCartScreen(),
+        ),
       );
     } finally {
-      _sheetOpen = false;
+      _modalOpen = false;
     }
-  }
-
-  @override
-  void dispose() {
-    _autoOpen?.cancel();
-    super.dispose();
   }
 
   @override
@@ -147,48 +107,5 @@ class _CompactSaleState extends State<_CompactSale> {
       Expanded(child: widget.catalog),
       if (widget.hasItems) CartFooter(onOpenCart: _openCart),
     ],
-  );
-}
-
-class _CartSheet extends StatelessWidget {
-  const _CartSheet();
-
-  static const initialSize = .75;
-
-  @override
-  Widget build(BuildContext context) => DraggableScrollableSheet(
-    initialChildSize: initialSize,
-    minChildSize: 0,
-    maxChildSize: 1,
-    snap: true,
-    snapSizes: const [.25, .5, initialSize],
-    expand: false,
-    shouldCloseOnMinExtent: true,
-    builder: (context, scroll) => SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-        child: SaleCart(
-          scrollController: scroll,
-          onOrderFinished: () => Navigator.of(context).pop(),
-          sheetHeader: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'cart_current_order'.tr,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-              IconButton(
-                tooltip: 'cart_add_products'.tr,
-                icon: const Icon(Icons.add),
-                onPressed: () => Navigator.of(context).pop(),
-              ),
-              CloseButton(onPressed: () => Navigator.of(context).pop()),
-            ],
-          ),
-        ),
-      ),
-    ),
   );
 }

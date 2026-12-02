@@ -11,6 +11,7 @@ class AppTextField extends StatelessWidget {
     this.decoration,
     this.obscureText = false,
     this.enabled = true,
+    this.readOnly = false,
     this.autocorrect = true,
     this.enableSuggestions = true,
     this.autofocus = false,
@@ -30,6 +31,7 @@ class AppTextField extends StatelessWidget {
   final String? label;
   final InputDecoration? decoration;
   final bool obscureText, enabled, autocorrect, enableSuggestions, autofocus;
+  final bool readOnly;
   final TextInputType? keyboardType;
   final List<TextInputFormatter>? inputFormatters;
   final ValueChanged<String>? onSubmitted, onChanged;
@@ -47,6 +49,7 @@ class AppTextField extends StatelessWidget {
     autocorrect: autocorrect,
     enableSuggestions: enableSuggestions,
     enabled: enabled,
+    readOnly: readOnly,
     keyboardType: keyboardType,
     inputFormatters: inputFormatters,
     onSubmitted: onSubmitted,

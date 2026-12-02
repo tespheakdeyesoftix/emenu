@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../shared/detail_dialog.dart';
 import 'package:get/get.dart';
 import 'package:timezone/timezone.dart' as tz;
 
@@ -14,6 +15,7 @@ import '../../core/pricing.dart';
 import '../../core/register_database.dart' show HeldBill;
 import '../../global.dart';
 import '../../helpers/helper.dart';
+import '../customers/customer_controller.dart';
 import '../../ui/shared_widgets.dart';
 import 'sale/cart_line.dart';
 import 'sale/split_bill.dart';
@@ -56,9 +58,10 @@ part 'sale/bill_information_controller_methods.dart';
 enum OrderDeskTab { tables, pending, delivery }
 
 class SaleController extends GetxController {
-  SaleController(this.service);
+  SaleController(this.service, {this.onOpenOperatingSetup});
 
   final SaleService service;
+  final Future<void> Function(BuildContext)? onOpenOperatingSetup;
   final productCardLayout = ProductCardLayout.imageTop.obs;
   final favoritesOnly = false.obs;
   final search = TextEditingController();
@@ -68,8 +71,10 @@ class SaleController extends GetxController {
   final selectedLine = Rxn<CartLine>();
   final tablePickerVersion = 0.obs;
   final openingTable = false.obs;
+  bool _requestedBillPromptOpen = false;
   final orderDeskTab = OrderDeskTab.tables.obs;
   final pendingBillCards = false.obs;
+  final tablePlanGrid = false.obs;
   final deliveryBillCards = RxnBool();
   final expandedSections = <String>{}.obs;
   Timer? _searchDebounce;
@@ -78,6 +83,7 @@ class SaleController extends GetxController {
   Worker? _profileUpdates;
   String? _lastDefaultSection;
   bool _confirmingSubmit = false;
+  bool _confirmingOperatingSetup = false;
 
   CatalogNavigation get catalogNavigation => service.catalogNavigation;
   SaleScreenSettings get screenSettings => service.screenSettings.value;
@@ -174,10 +180,17 @@ class SaleController extends GetxController {
   }
 
   Future<void> openScreenSettings() async {
+    if (!service.canAccessSettings) {
+      service.message.value = 'PERMISSION_DENIED';
+      return;
+    }
     if (service.busy.value) return;
     service.message.value = null;
-    await Get.dialog<void>(
-      SaleScreenSettingDialogWidget(
+    final context = Get.context;
+    if (context == null) return;
+    await showResponsiveDialog<void>(
+      context: context,
+      builder: (_) => SaleScreenSettingDialogWidget(
         initialSettings: screenSettings,
         save: service.saveScreenSettings,
         message: service.message,

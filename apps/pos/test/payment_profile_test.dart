@@ -84,6 +84,8 @@ void main() {
         snapshot(methods),
       );
       final register = RegisterController(db);
+      register.installation.value = await db.installation();
+      register.operator.value = await db.operatorById('owner');
       register.snapshot.value = current;
       register.sales.resumeBill(held);
       expect(register.sales.quotePaymentTypes, methods);

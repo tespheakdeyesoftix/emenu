@@ -87,6 +87,10 @@ void main() {
   testWidgets(
     'new custom sale types appear after refresh and create counter orders',
     (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 800);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
       final db = RegisterDatabase(NativeDatabase.memory());
       final register = RegisterController(db);
       final data = profile();
@@ -127,11 +131,13 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(fab);
       await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
       expect(find.byKey(const ValueKey('start-drive_through')), findsOneWidget);
       expect(find.byKey(const ValueKey('start-catering')), findsNothing);
       expect(find.byKey(const ValueKey('start-dine_in')), findsNothing);
       await tester.tap(find.byKey(const ValueKey('start-drive_through')));
       await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
       expect(register.sales.saleType, 'drive_through');
       expect(register.sales.needsTableSelection, isFalse);
       expect(register.tab.value, RegisterController.sellTab);
@@ -293,55 +299,76 @@ void main() {
     await sales.flushCart();
   });
 
-  testWidgets(
-    'register offers enabled shortcuts and requires a delivery company before opening the sale',
-    (tester) async {
-      final db = RegisterDatabase(NativeDatabase.memory());
-      final register = RegisterController(db);
-      await tester.runAsync(() async {
-        await fixture.prepare(db);
-        register.installation.value = await db.installation();
-        register.operator.value = await db.operatorById('owner');
-      });
-      register.snapshot.value = profile();
-      final controller = SaleController(register.sales);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: OrderDesk(
-              controller: controller,
-              tables: const Text('Floor'),
+  for (final width in [390.0, 1200.0]) {
+    testWidgets(
+      'Create Order offers enabled shortcuts and confirms delivery company at $width px',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(width, 800);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        final db = RegisterDatabase(NativeDatabase.memory());
+        final register = RegisterController(db);
+        await tester.runAsync(() async {
+          await fixture.prepare(db);
+          register.installation.value = await db.installation();
+          register.operator.value = await db.operatorById('owner');
+        });
+        register.snapshot.value = profile();
+        final controller = SaleController(register.sales);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: OrderDesk(
+                controller: controller,
+                tables: const Text('Floor'),
+              ),
             ),
           ),
-        ),
-      );
-      final createOrder = find.widgetWithText(
-        FloatingActionButton,
-        'Create Order',
-      );
-      expect(find.byKey(const ValueKey('start-delivery')), findsNothing);
-      await tester.tap(createOrder);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('start-pickup')), findsNothing);
-      await tester.tap(find.byKey(const ValueKey('start-delivery')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('cancel'));
-      await tester.pumpAndSettle();
-      expect(register.sales.needsTableSelection, isTrue);
-      await tester.tap(createOrder);
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('start-delivery')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Partner'));
-      await tester.pumpAndSettle();
-      expect(register.sales.deliveryCompany, 'partner');
-      expect(register.tab.value, RegisterController.sellTab);
-      await tester.runAsync(() async {
-        await register.sales.flushCart();
-        await db.close();
-      });
-    },
-  );
+        );
+        final createOrder = find.widgetWithText(
+          FloatingActionButton,
+          'Create Order',
+        );
+        expect(find.byKey(const ValueKey('start-delivery')), findsNothing);
+        await tester.tap(createOrder);
+        await tester.pumpAndSettle();
+        final sheet = find.byType(BottomSheet);
+        if (width < 600) {
+          expect(sheet, findsOneWidget);
+          await tester.tapAt(const Offset(20, 20));
+          await tester.pumpAndSettle();
+          expect(sheet, findsNothing);
+          expect(register.sales.needsTableSelection, isTrue);
+          await tester.tap(createOrder);
+          await tester.pumpAndSettle();
+          expect(sheet, findsOneWidget);
+        } else {
+          expect(sheet, findsNothing);
+          expect(find.byType(MenuItemButton), findsOneWidget);
+        }
+        expect(find.byKey(const ValueKey('start-pickup')), findsNothing);
+        await tester.tap(find.byKey(const ValueKey('start-delivery')));
+        await tester.pumpAndSettle();
+        expect(sheet, findsNothing);
+        await tester.tap(find.text('cancel'));
+        await tester.pumpAndSettle();
+        expect(register.sales.needsTableSelection, isTrue);
+        await tester.tap(createOrder);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('start-delivery')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Partner'));
+        await tester.pumpAndSettle();
+        expect(register.sales.deliveryCompany, 'partner');
+        expect(register.tab.value, RegisterController.sellTab);
+        await tester.runAsync(() async {
+          await register.sales.flushCart();
+          await db.close();
+        });
+      },
+    );
+  }
   test(
     'authority keeps sale type and company through hold and checkout',
     () async {

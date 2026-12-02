@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../core/pos_api.dart' show Json;
 import '../../../core/sale_types.dart';
+import '../../../shared/detail_dialog.dart' show usesFullScreenDetail;
 import '../sale/widgets/change_sale_type_dialog_widget.dart';
 import '../sale/widgets/select_delivery_company_dialog_widget.dart';
 import '../sale_controller.dart';
@@ -14,6 +16,53 @@ class OrderDesk extends StatelessWidget {
 
   final SaleController controller;
   final Widget tables;
+
+  Future<void> _chooseOrderType(BuildContext context, List<Json> types) async {
+    final sales = controller.service;
+    final profile = sales.installation.value?.profileId;
+    final actor = sales.operator.value;
+    final generation = sales.billGeneration;
+    final code = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                child: Text(
+                  'Create Order'.tr,
+                  style: Theme.of(sheetContext).textTheme.titleLarge,
+                ),
+              ),
+              for (final type in types)
+                ListTile(
+                  key: ValueKey('start-${type['code']}'),
+                  leading: Icon(saleTypeIcon(type['code'])),
+                  title: Text(type['name']),
+                  onTap: () =>
+                      Navigator.pop(sheetContext, type['code'] as String),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (code != null &&
+        context.mounted &&
+        sales.canOpenTable &&
+        profile == sales.installation.value?.profileId &&
+        identical(actor, sales.operator.value) &&
+        generation == sales.billGeneration) {
+      await _start(context, code);
+    }
+  }
 
   Future<void> _start(
     BuildContext context,
@@ -60,6 +109,17 @@ class OrderDesk extends StatelessWidget {
         ? OrderDeskTab.pending
         : preferred;
     final enabled = sales.canOpenTable && !controller.openingTable.value;
+    final colors = Theme.of(context).colorScheme;
+    Widget createOrderButton(VoidCallback onPressed) =>
+        FloatingActionButton.extended(
+          heroTag: null,
+          backgroundColor: colors.primary,
+          foregroundColor: colors.onPrimary,
+          onPressed: enabled ? onPressed : null,
+          icon: const Icon(Icons.add),
+          label: Text('Create Order'.tr),
+        );
+
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -77,30 +137,25 @@ class OrderDesk extends StatelessWidget {
             end: 16,
             bottom: 16,
             child: SafeArea(
-              child: MenuAnchor(
-                key: ValueKey(sales.installation.value?.profileId),
-                menuChildren: [
-                  for (final type in types)
-                    MenuItemButton(
-                      key: ValueKey('start-${type['code']}'),
-                      leadingIcon: Icon(saleTypeIcon(type['code'])),
-                      onPressed: enabled
-                          ? () => _start(context, type['code'])
-                          : null,
-                      child: Text(type['name']),
+              child: usesFullScreenDetail(context)
+                  ? createOrderButton(() => _chooseOrderType(context, types))
+                  : MenuAnchor(
+                      key: ValueKey(sales.installation.value?.profileId),
+                      menuChildren: [
+                        for (final type in types)
+                          MenuItemButton(
+                            key: ValueKey('start-${type['code']}'),
+                            leadingIcon: Icon(saleTypeIcon(type['code'])),
+                            onPressed: enabled
+                                ? () => _start(context, type['code'])
+                                : null,
+                            child: Text(type['name']),
+                          ),
+                      ],
+                      builder: (_, menu, _) => createOrderButton(
+                        () => menu.isOpen ? menu.close() : menu.open(),
+                      ),
                     ),
-                ],
-                builder: (context, menu, _) => FloatingActionButton.extended(
-                  heroTag: null,
-                  backgroundColor: Theme.of(context).colorScheme.primary,
-                  foregroundColor: Theme.of(context).colorScheme.onPrimary,
-                  onPressed: enabled
-                      ? () => menu.isOpen ? menu.close() : menu.open()
-                      : null,
-                  icon: const Icon(Icons.add),
-                  label: Text('Create Order'.tr),
-                ),
-              ),
             ),
           ),
       ],

@@ -43,6 +43,7 @@ class _ChangePriceDialogState extends State<ChangePriceDialog> {
       int minor(num value) => usd ? (value * 100).round() : value.toInt();
       return InputNumberDialogWidget(
         title: 'cart_base_price'.tr,
+        useDeviceKeyboardOnMobile: true,
         label: widget.currency,
         value: major(_amount),
         isFloat: usd,

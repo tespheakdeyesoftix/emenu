@@ -1,4 +1,6 @@
-import { pageOf, requireManager, respond, sql, type PosContext } from "./posApiCore";
+import { pageOf, requireManager, respond, sql } from "./posApiCore";
+
+type PeriodReportContext = { db: D1Database; now: string; identity: { role: string } };
 
 export const registerManager = (role: string) => role === "manager" || role === "owner";
 
@@ -7,9 +9,9 @@ export function shiftNameColumns(alias: string) {
     (SELECT display_name FROM users WHERE id=${alias}.closed_by) AS closed_by_name`;
 }
 
-function saleTotals(context: PosContext, column: "shift_id" | "working_day_id", id: string) {
+function saleTotals(context: PeriodReportContext, column: "shift_id" | "working_day_id", id: string) {
   return sql(context.db,
-    `SELECT currency,secondary_exchange_rate AS exchange_rate,sum(total_minor) AS amount_minor,sum(tip_minor) AS tip_minor,
+    `SELECT currency,secondary_exchange_rate AS exchange_rate,sum(total_minor) AS amount_minor,sum(tip_minor) AS tip_minor,sum(currency_rounding_minor) AS currency_rounding_minor,
       sum(CASE WHEN reverses_sale_id IS NULL THEN 1 ELSE 0 END) AS paid_bills,
       sum(CASE WHEN reverses_sale_id IS NULL THEN total_minor ELSE 0 END) AS billed_minor,
       sum(CASE WHEN reverses_sale_id IS NOT NULL THEN -total_minor ELSE 0 END) AS refunds_minor,
@@ -18,7 +20,23 @@ function saleTotals(context: PosContext, column: "shift_id" | "working_day_id", 
     FROM sales WHERE ${column}=? AND status='paid' GROUP BY currency,secondary_exchange_rate`, id);
 }
 
-function reportBills(context: PosContext, column: "shift_id" | "working_day_id", id: string) {
+function periodTaxes(context: PeriodReportContext, column: "shift_id" | "working_day_id", id: string) {
+  return sql(context.db, `SELECT currency,secondary_exchange_rate AS exchange_rate,tax_rule_json,tax_rate_bps,
+      sum(tax_minor) AS tax_minor,sum(tax_1_amount) AS tax_1_amount,
+      sum(tax_2_amount) AS tax_2_amount,sum(tax_3_amount) AS tax_3_amount
+    FROM sales WHERE ${column}=? AND status='paid'
+    GROUP BY currency,secondary_exchange_rate,tax_rule_json,tax_rate_bps,
+      (tax_minor=tax_1_amount+tax_2_amount+tax_3_amount)
+    ORDER BY currency,secondary_exchange_rate,tax_rule_json,tax_rate_bps`, id);
+}
+
+function taxRows(result: D1Result<Record<string, unknown>>) {
+  return result.results.map(({ tax_rule_json, ...row }) => ({
+    ...row, tax_rule: tax_rule_json ? JSON.parse(String(tax_rule_json)) : null,
+  }));
+}
+
+function reportBills(context: PeriodReportContext, column: "shift_id" | "working_day_id", id: string) {
   const shift = column === "shift_id";
   const fields = `s.id,s.document_number,s.currency,s.total_minor,COALESCE(s.table_label,s.table_code) AS table_label,
     s.reverses_sale_id,s.reason`;
@@ -34,7 +52,7 @@ function reportBills(context: PosContext, column: "shift_id" | "working_day_id",
       AND julianday(s.updated_at)<=julianday(?)`, id, id, context.now);
 }
 
-function reportProducts(context: PosContext, column: "shift_id" | "working_day_id", id: string) {
+function reportProducts(context: PeriodReportContext, column: "shift_id" | "working_day_id", id: string) {
   return sql(context.db, `SELECT s.currency,l.category_id,max(l.category_name) AS category_name,
       l.product_id,max(l.product_name) AS product_name,l.portion_id,max(l.portion_name) AS portion_name,
       max(l.modifiers_json) AS modifiers_json,sum(CAST(round(l.quantity*1000) AS INTEGER)) AS quantity_units,
@@ -52,7 +70,7 @@ function productRows(result?: D1Result<Record<string, unknown>>) {
   }));
 }
 
-function periodPayments(context: PosContext, column: "shift_id" | "working_day_id", id: string) {
+function periodPayments(context: PeriodReportContext, column: "shift_id" | "working_day_id", id: string) {
   return sql(context.db,
     `SELECT p.payment_type_id,max(p.payment_type_name) AS payment_type_name,p.payment_kind,p.currency,
       sum(p.amount_minor) AS amount_minor,
@@ -63,9 +81,10 @@ function periodPayments(context: PosContext, column: "shift_id" | "working_day_i
     GROUP BY p.payment_type_id,p.payment_kind,p.currency ORDER BY p.payment_type_id,p.currency`, id);
 }
 
-export async function shiftSummary(context: PosContext, id: string, includeBills: boolean, includeProducts: boolean, drawerCounts?: D1PreparedStatement) {
+export async function shiftSummary(context: PeriodReportContext, id: string, includeBills: boolean, includeProducts: boolean, drawerCounts?: D1PreparedStatement) {
   const results = await context.db.batch<Record<string, unknown>>([
     saleTotals(context, "shift_id", id),
+    periodTaxes(context, "shift_id", id),
     periodPayments(context, "shift_id", id),
     sql(context.db,
       `SELECT currency,kind,sum(amount_minor) AS amount_minor FROM cash_floats
@@ -80,11 +99,12 @@ export async function shiftSummary(context: PosContext, id: string, includeBills
   ]);
   const products = includeProducts ? productRows(results.pop()) : undefined;
   const billRows = includeBills ? results.pop()!.results : undefined;
-  const [sales, payments, cash, activity, drawer] = results;
+  const [sales, taxes, payments, cash, activity, drawer] = results;
   return {
     bill_rows: billRows,
     product_rows: products,
     sales: sales.results,
+    tax_rows: taxRows(taxes),
     payments: payments.results,
     cash: cash.results.filter((row) => row.kind !== "opening" || registerManager(context.identity.role)),
     movements: activity.results,
@@ -92,11 +112,12 @@ export async function shiftSummary(context: PosContext, id: string, includeBills
   };
 }
 
-export async function daySummary(context: PosContext, id: string, includeBills: boolean, includeProducts: boolean) {
+export async function daySummary(context: PeriodReportContext, id: string, includeBills: boolean, includeProducts: boolean) {
   requireManager(context.identity.role);
   const db = context.db;
   const results = await db.batch<Record<string, unknown>>([
     saleTotals(context, "working_day_id", id),
+    periodTaxes(context, "working_day_id", id),
     periodPayments(context, "working_day_id", id),
     sql(db, `SELECT f.currency,f.kind,sum(f.amount_minor) AS amount_minor FROM cash_floats f
       JOIN cashier_shifts s ON s.id=f.shift_id WHERE s.working_day_id=? GROUP BY f.currency,f.kind`, id),
@@ -119,11 +140,12 @@ export async function daySummary(context: PosContext, id: string, includeBills: 
     ...(includeProducts ? [reportProducts(context, "working_day_id", id)] : []),
   ]);
   const products = includeProducts ? productRows(results.pop()) : undefined;
-  const [sales, payments, cash, shifts, bills, counts, registers, detail] = results;
+  const [sales, taxes, payments, cash, shifts, bills, counts, registers, detail] = results;
   return {
     bill_rows: detail?.results,
     product_rows: products,
     sales: sales.results,
+    tax_rows: taxRows(taxes),
     shifts: shifts.results,
     payments: payments.results,
     cash: cash.results,

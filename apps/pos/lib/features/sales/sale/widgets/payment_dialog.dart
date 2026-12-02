@@ -34,6 +34,7 @@ class PaymentDialog extends StatefulWidget {
     required this.defaultType,
     this.fullScreen = false,
     this.tipsEnabled = false,
+    this.currencyRoundingEnabled = false,
     this.receiptTemplates = const [],
     this.requestedTemplateName,
     this.customer,
@@ -46,6 +47,7 @@ class PaymentDialog extends StatefulWidget {
   final String? defaultType;
   final bool fullScreen;
   final bool tipsEnabled;
+  final bool currencyRoundingEnabled;
   final List<PosReceiptSettings> receiptTemplates;
   final String? requestedTemplateName;
   final Json? customer;
@@ -74,6 +76,10 @@ class _PaymentDialogState extends State<PaymentDialog> {
   String get _secondary => widget.currency == 'USD' ? 'KHR' : 'USD';
   bool get _cash => _method?.type['kind'] == 'cash';
   int get _payable => widget.total + _tip;
+  int get _rounding => widget.currencyRoundingEnabled
+      ? currencyRoundingAdjustment(entries: _entries, paymentTypes: widget.types,
+          primary: widget.currency, rate: widget.rate, total: _payable) : 0;
+  int get _settlementTotal => _payable + _rounding;
   bool get _canEnter => _method != null && _payable > 0;
   bool get _canTip =>
       widget.tipsEnabled &&
@@ -138,7 +144,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
     _setAmount(
       paid == null
           ? null
-          : _convert(paid >= _payable ? 0 : _payable - paid, _currency),
+          : _convert(paid >= _settlementTotal ? 0 : _settlementTotal - paid, _currency),
     );
   }
 
@@ -195,6 +201,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
       max: maxTip / scale,
       isFloat: scale == 100,
       decimalPlaces: scale == 100 ? 2 : 0,
+      useDeviceKeyboardOnMobile: true,
     );
     if (!mounted ||
         amount == null ||
@@ -215,14 +222,14 @@ class _PaymentDialogState extends State<PaymentDialog> {
       return;
     }
     final previous = _netPayment(_entries);
-    if (presetAmount != null && (previous == null || previous >= _payable)) {
+    if (presetAmount != null && (previous == null || previous >= _settlementTotal)) {
       return;
     }
     final minor =
         presetAmount ??
         (_amountSource == _AmountSource.balance && previous != null
             ? _convert(
-                previous >= _payable ? 0 : _payable - previous,
+                previous >= _settlementTotal ? 0 : _settlementTotal - previous,
                 method.currency,
               )
             : _enteredAmount(method.currency));
@@ -235,7 +242,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
       'payment_type_id': method.type['id'],
       'currency': method.currency,
       'amount_minor': minor,
-      'entry_type': (previous ?? 0) > _payable ? 'change' : 'tender',
+      'entry_type': (previous ?? 0) > _settlementTotal ? 'change' : 'tender',
       if (method.type['kind'] != 'cash' && reference.isNotEmpty)
         'reference': reference,
     };
@@ -264,11 +271,12 @@ class _PaymentDialogState extends State<PaymentDialog> {
     if (_confirming || ModalRoute.of(context)?.isCurrent != true) return;
     final entries = List<Json>.of(_entries);
     final paid = _netPayment(entries);
-    if (paid == null || paid < _payable) {
+    final rounding = _rounding;
+    if (paid == null || paid < _payable + rounding) {
       setState(() => _error = 'PAYMENT_TOTAL_MISMATCH');
       return;
     }
-    if (paid > _payable) {
+    if (paid > _payable + rounding) {
       final change = _cashChange();
       if (change == null || entries.length + change.length > 60) {
         setState(() => _error = 'payment_change_unavailable');
@@ -284,6 +292,8 @@ class _PaymentDialogState extends State<PaymentDialog> {
         rate: widget.rate,
         billTotal: widget.total,
         tip: _tip,
+        currencyRounding: rounding,
+        roundingEnabled: widget.currencyRoundingEnabled,
       );
     } on FormatException catch (error) {
       setState(() => _error = error.message);
@@ -305,8 +315,8 @@ class _PaymentDialogState extends State<PaymentDialog> {
       final change = changeByCurrency.entries
           .map((entry) => entry.value.toMinorCurrency(entry.key))
           .join(' + ');
-      final amount = _payable.toMinorCurrency(widget.currency);
-      final confirmation = _tip == 0
+      final amount = (_payable + rounding).toMinorCurrency(widget.currency);
+      var confirmation = _tip == 0
           ? (change.isEmpty
                     ? 'payment_settle_confirm'
                     : 'payment_settle_change_confirm')
@@ -319,6 +329,9 @@ class _PaymentDialogState extends State<PaymentDialog> {
               }),
               if (change.isNotEmpty) '${'payment_change_due'.tr} · $change',
             ].join('\n');
+      if (rounding != 0) {
+        confirmation += '\n${'currency_rounding'.tr}: ${rounding.toMinorCurrency(widget.currency)}';
+      }
       PosReceiptSettings? selected;
       final chooseTemplate = printReceipt && widget.receiptTemplates.length > 1;
       if (chooseTemplate) {
@@ -347,13 +360,17 @@ class _PaymentDialogState extends State<PaymentDialog> {
   }
 
   Widget _amountEntry(BuildContext context) {
+    final smallScreen = MediaQuery.sizeOf(context).shortestSide < 600;
+    final platform = Theme.of(context).platform;
+    final tablet = !smallScreen &&
+        (platform == TargetPlatform.android || platform == TargetPlatform.iOS);
     final enabled = _canEnter;
     final hasInput = _amount.text.isNotEmpty;
     final paid = _netPayment(_entries);
     final canAddPreset =
-        paid != null && paid < _payable && _entries.length < 60;
+        paid != null && paid < _settlementTotal && _entries.length < 60;
     final label =
-        (_amountSource == _AmountSource.typed && (paid ?? 0) > _payable
+        (_amountSource == _AmountSource.typed && (paid ?? 0) > _settlementTotal
                 ? 'change'
                 : 'amount')
             .tr;
@@ -364,7 +381,9 @@ class _PaymentDialogState extends State<PaymentDialog> {
         AppTextField(
           controller: _amount,
           enabled: enabled,
+          readOnly: tablet,
           autofocus:
+              !tablet &&
               !widget.fullScreen &&
               enabled &&
               MediaQuery.sizeOf(context).width >= 720,
@@ -384,7 +403,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
           ),
           onChanged: (_) => setState(_markTyped),
         ),
-        if (!widget.fullScreen)
+        if (!smallScreen)
           NumberPad(
             enterDigit: enabled ? _editAmount : null,
             clear: enabled && hasInput
@@ -397,7 +416,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
             clearLabel: 'payment_clear_amount',
             backspaceLabel: 'delete_digit',
           ),
-        if (!widget.fullScreen)
+        if (!smallScreen)
           Row(
             spacing: 8,
             children: [
@@ -420,7 +439,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
               ),
             ],
           ),
-        if (enabled)
+        if (enabled && !smallScreen)
           for (final cashCurrency in ['USD', 'KHR'])
             if (_methods
                     .where(
@@ -471,7 +490,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
   Widget _methodsPanel(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final changeDue = (_netPayment(_entries) ?? 0) > _payable;
+    final changeDue = (_netPayment(_entries) ?? 0) > _settlementTotal;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 10,
@@ -618,7 +637,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final ink = colors.onPrimary;
-    final changeDue = (_netPayment(_entries) ?? 0) - _payable;
+    final changeDue = (_netPayment(_entries) ?? 0) - _settlementTotal;
     final canTipFromChange =
         _canTip &&
         changeDue > 0 &&
@@ -741,7 +760,8 @@ class _PaymentDialogState extends State<PaymentDialog> {
   Widget _balance(BuildContext context) {
     final theme = Theme.of(context);
     final paid = _netPayment(_entries);
-    final due = paid == null ? null : _payable - paid;
+    final rounding = _rounding;
+    final due = paid == null ? null : _payable + rounding - paid;
     final other = due == null ? null : _convert(due.abs(), _secondary);
     final settled = due == 0;
     final change = due != null && due < 0;
@@ -782,6 +802,10 @@ class _PaymentDialogState extends State<PaymentDialog> {
               ),
             ),
           ],
+        ),
+        if (rounding != 0) Text(
+          '${'currency_rounding'.tr}: ${rounding.toMinorCurrency(widget.currency)}',
+          key: const ValueKey('payment-currency-rounding'),
         ),
         Divider(height: 1, color: accent.withValues(alpha: .2)),
         Row(

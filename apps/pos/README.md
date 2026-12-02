@@ -4,6 +4,8 @@ Flutter register for ePOS API v1. Khmer is the default language. Use the languag
 
 Run `emenu_pos.exe` from its Windows release folder with the bundled DLLs and `data` directory. Close the previous POS window before opening an updated build.
 
+Changes to `windows/runner` (including cash drawer support) require a full Windows rebuild and app restart; Flutter hot reload and hot restart do not update the native executable. If printing reports `Unsupported print operation` after a drawer update, stop the running app and run `flutter run -d windows --dart-define-from-file=config/production.json` again, or rebuild and launch the complete release folder with `flutter build windows --release --dart-define-from-file=config/production.json`.
+
 ## Local setup
 
 1. Start the eMenu API from the repository root with `npm run db:migrate:local` and `npm run dev:api`.
@@ -56,25 +58,53 @@ Profile names accept up to 64 letters, digits, hyphens, or underscores and must 
 
 ## Pair tills on the store network
 
-1. Sign in as the owner on the designated store register. Open **Store devices** and select **Make this the store register**. Choose the store Wi-Fi or Ethernet IPv4 address and copy a pairing code. The store register listens on TCP port 8879.
-2. Activate a new till with the owner account and a profile in the same branch. Open **Store devices**, enter a till name, and paste the code within five minutes. Pair each additional till with a fresh code.
-3. Enroll each staff member on the tills they use with their account password and a local PIN. Use **Store devices** on the designated register to disconnect a till.
+1. Connect both devices to the same store Wi-Fi/Ethernet network and keep internet available for activation and owner verification. Install the updated POS app on both devices.
+2. Choose one main register per branch. Sign in as the owner while online, close any open working day, shifts and bills, and sync queued sales. Open **Settings → Store devices → Set up offline server**. This starts the local service and assigns the branch to this register. Other devices should pair with it. To invite a client, select the main register's store Wi-Fi/Ethernet IPv4 address and tap **New pairing code**. The one-use QR code lasts five minutes.
+3. On a fresh second device, tap **Pair with main POS** on the login screen. On an already activated device, use **Settings → Store devices** in the same business and branch. Tap **Find nearby servers** to select a running offline server on the same network. Scan that server's QR or paste its code to verify the connection. On a fresh device, check the business name and ID, enter a till name and the owner's credentials, then tap **Pair this till**. The app uses the main register's branch and profile after verifying them. Generate a fresh QR if the invitation expires. Pair before recording local bills or sales.
+4. On Windows, focus the pairing-code field and use a 2D USB QR scanner, or use **Copy code** on the main register and paste it on the second device. Windows camera scanning is not supported by the current scanner plugin. Android camera permission failures also offer manual entry. Use a fresh code for each device; used, replaced or expired codes are hidden and cannot pair another till.
+5. Enroll each staff member on the tills they use with their account password and a local PIN. For an order-only phone, the owner can select **Settings → Device mode → Mobile order mode**. Pairing and device mode are separate settings.
 
-While online, finish existing days, shifts, and held bills and sync their sales. On the designated register, open **Store devices** and choose **Enable offline operations**. This assigns branch writes to that register. Keep it running on the store network for paired tills.
+Pairing verifies the main register using the TLS certificate fingerprint in the QR and checks the owner's business and branch. Discovery broadcasts a local address hint and never sends the pairing secret or owner credentials. It can correct the QR's address only for a matching certificate. QR and paste still work when discovery is unavailable. Keep the main register app running. Windows private-network firewalls need incoming TCP port 8879 for pairing and UDP port 8879 for discovery. Check the selected address, firewall, or Wi-Fi client isolation if clients cannot connect. **Store devices** on the main register lists paired tills and can revoke access.
+
+To move the offline server, open **Store devices → Reset offline server** on the original main register and confirm. Reset releases the branch and stops that register's local server only when its drafts, bills, open shifts and working day are finished and all operations are synced. Then use **Set up offline server** on the replacement. A reset on a different device can clear its unused host setup but cannot release another device's branch. If the original device is unavailable, recover its register data and enrolled identity before releasing the assignment.
+
+If the main POS reports **Use the designated store register** when opening a shift, hosting and branch ownership may be out of sync. Shift operations reload persisted local ownership first. A host can restore an unused assignment only when the server confirms this device owns it and no operation history would be lost. An assignment belonging to another device must be released from that device; missing operation history requires the original register data. A rejected enable attempt leaves setup retryable instead of stuck pending.
 
 During an internet outage, tills on the same profile share shifts and held bills and can settle sales and post cash movements. Profiles that use working days share the branch day. An owner or manager can close it after all linked shifts and bills are resolved. Each profile has its own drawer totals, and a held bill can carry to the next shift on that profile.
 
-After an interrupted response, the till retries the same command. The store register uploads operations in order when internet access returns. A rejected upload appears under **Shift** with its error and a **Retry** button. Fix the reported access or data issue, then retry. To move the branch to another register, close the day and shifts, settle or discard held bills, wait for sync, and select **Release branch** while online.
+After an interrupted response, the till retries the same command. The store register uploads operations in order when internet access returns. A rejected upload appears under **Shift** with its error and a **Retry** button. Fix the reported access or data issue, then retry. To move the branch, use **Reset offline server** on the main register while online once everything is closed and synced.
 
 If an operator loses access before a saved entry uploads, the owner can select **Approve sync** under **Shift** on the designated register. Review the entry and enter a reason. The register saves the approval locally and retries it in order. The entry keeps its original operator. Recovery requires migration `0067_pos_store_recovery.sql` and a Worker that advertises `store_recovery`.
 
 ## Sales and synchronization
+
+On small screens (under 800 logical pixels), opening an existing POS bill shows its full-screen cart directly above the current screen. From the table plan, selecting an empty table or tapping **+** on a bill opens the sell screen as a full-screen page above the table plan. **Back** returns to the table plan, with the existing save/discard prompt for new items. Finishing the table order closes the stacked sell page. Wider screens retain the catalog and cart side by side.
+
+On a large table screen, open the app bar **⋮ → Table plan management** menu to arrange tables per group. The entry requires the API's `table_layout_config` capability and at least 800 logical pixels of content width. Editing and saving require an online API connection, including on paired tills. Choose a group, drag tables, resize with the corner handles, choose a shape, and click **Save**. **Reset layout** is confirmed and takes effect only when saved. Closing or changing groups prompts to save, discard, or cancel.
+
+Saved plans share the existing table statuses and bill actions. Small screens retain the grid. Desktop plans scroll when fitting would make labels too small; **All tables** also makes overlapping placements accessible. Unplaced active tables remain in a tray. Layouts are shared by group across profiles/devices. Conflicts preserve the draft and require reload or explicit reconciliation. A lost response freezes edits until the operator retries the same save or explicitly discards it; layouts never enter the sales outbox. The last fetched layout remains available in memory for read-only viewing while offline.
+
+Use **Appearance** in the layout editor to choose plain, wood, floor tiles, brick wall, concrete, terrazzo, or garden backgrounds. Choose a color swatch or enter `#RRGGBB`, then apply it to the selected table or all placed tables in the group. An empty color restores the configured default. Custom fills apply to vacant tables; active tables keep live status colors. Click **Save** to persist appearance with the shared layout. Backgrounds are drawn locally and need no image downloads. Remote installations need the updated layout API Worker; no additional database migration is required.
+
+**Appearance → Upload your floor plan** accepts PNG, JPG, and static WebP up to 8 MiB and 4096 pixels per side. PNG is recommended for sharp plan lines. The dialog suggests export dimensions matching the current canvas. Images are optimized to PNG, at most 2400 pixels per side and 2 MiB, and displayed proportionally without cropping. Upload previews in the draft; **Save** shares its image reference with other authorized tills. Replace by uploading again, or remove the image/select a preset and Save. Failed uploads preserve the previous background. Uploaded plans are encrypted in server storage and retrieved through the profile-bound API. The last eight loaded images are cached in memory; loading after restarting a till requires connectivity. The updated API Worker is required, with no additional database migration.
+
+Table plan checks: `flutter test test/table_plan_model_test.dart test/table_plan_controller_test.dart test/table_plan_service_test.dart test/table_plan_image_test.dart test/table_plan_widget_test.dart`. The widget suite includes the actual app bar entry, mouse/touch dragging, responsive fallback, dirty navigation, reset, appearance, uploads, and previews in `build/table-plan-preview/`.
 
 Open the working day and cashier shift when the profile requires them. Enter the opening cash by currency. Select products and a table when required. Hold a bill to resume it from Sales, or enter the payment entries to complete the sale. The register saves the sale and its sync job together. Sales shows whether each local sale is pending, synced, or needs review, and opens its saved receipt. On registers using the live API workflow, sync the shift’s sales before entering the final counts and closing it.
 
 The current cart saves automatically on the till for the signed-in operator. Unlock the same till to resume it after a restart. Use **Hold** to share the bill with other tills. If another till edited the held bill, use **Discard draft** in the cart and reopen the latest bill from **Sales**. Discarding the local draft keeps the shared bill available.
 
 Configure the device under **More → Receipt printer**. The selection is saved locally. Windows graphics printing uses the driver's DPI and printable area; configure its roll to match the template's `paper_mm`. For an ESC/POS printer, enable the thermal option and enter its native DPI, printable width in dots, and left inset. Receipts are rasterized once at that resolution using the bundled Noto Sans Khmer variable font and regular/bold Battambang faces, with Arial-compatible Arimo for Latin text and Noto Sans Symbols 2 for symbols. ESC/POS sends graphics bands, not text code pages.
+
+On a SUNMI T2, open **Printer settings → Assign printer → Refresh** and select
+**SUNMI Built-in Printer** for the receipt-printer destination. Android uses the
+official SUNMI printer service (`com.sunmi:printerlibrary:1.0.24`); pairing or a LAN
+scan is unnecessary for this internal printer. The app detects the configured
+58/80 mm paper width, submits raster receipts through ESC/POS, and waits for the
+transaction result. Paper, cover, cutter, and service failures are reported. A
+timeout does not retry printing automatically; check the paper before reprinting.
+Rebuild and install the Android APK after adding this native support. Verify a
+receipt sample on the physical terminal before using it for bills.
 
 **Request Bill**, **Save & Request Bill**, table-wide requests, and **Pay & Print** print only after their action succeeds. The cached `profile.config.receipt_designs.templates` compiled JSON layout supplies the receipt; YAML is not interpreted by the POS. With one enabled POS receipt, automatic printing requires `is_default`; with multiple enabled receipts, staff choose one before the batch prints. Cancelling that selection skips printing and keeps the saved sale. Request Bill uses `request_bill_copies` and payment uses `close_sale_copies`, falling back to `print_copies`, then 1. Valid counts are 1–10. The application owns copies; the driver always receives a copy count of 1. **Pay without print** remains available.
 
@@ -121,9 +151,43 @@ flutter build windows --release
 To exercise paired Dart tills on two profiles through an offline day, split payment and replay against the local Worker, set `POS_DART_EXECUTABLE` to the SDK's `dart.exe` and run `npm run test:pos-api` from the repository root.
 
 
+Settings and the sell-screen settings shortcut are available only to active
+users with the `owner` role. Managers, cashiers, and staff cannot open Settings
+or change the device mode.
+Device mode is available in **Settings → Device mode**. POS mode is the default.
+Mobile order mode allows taking/submitting orders and accepting online orders
+when enabled for the POS profile. It hides sales history and shift/day screens
+and blocks payment, closing sales, bill voids/reversals, paid-bill reopening,
+cash-drawer access, and shift/day operations, including for owner accounts.
+Existing operator permissions still apply. The choice is saved on this device
+across restarts and profile changes. If the profile requires an open working day
+or cashier shift, open it from a POS device before taking orders.
+
 =========== run android
 flutter run -d emulator-5554 --dart-define-from-file=config/production.json
 
 === buid apk
 flutter build apk --release --dart-define-from-file=config/production.json
 
+====== build apk small size
+flutter build apk --release --split-per-abi --dart-define-from-file=config/production.json
+
+
+=== buik apk rlease
+flutter build apk --release --split-per-abi --dart-define-from-file=config/production.json
+
+## Currency rounding
+
+Migration `0126_currency_rounding.sql` must be applied before deploying the updated Worker. The Worker advertises `capabilities.currency_rounding`; updated store hosts advertise `store_currency_rounding`. Older clients continue with exact settlement, and old sales default to a zero adjustment.
+
+An owner enables the profile policy at **Settings → Currency rounding**. GET/PUT `/api/integrations/pos/v1/settings/currency-rounding` require a profile-bound owner session. PUT takes `{enabled, version}`; concurrent edits return `SETTINGS_CHANGED`. The default is disabled. Other profile edits preserve the setting, including pending profile settings.
+
+`currency_rounding_minor` is a signed settlement adjustment, separate from `split_rounding_minor`, invoice totals, taxes, discounts and tips. Rule `cash_secondary_v1` only permits all-cash tenders in the secondary currency, with no primary-currency, digital or change entries. Aggregate the secondary tender first; it must equal the exactly rounded conversion of `total_minor + tip_minor`. The adjustment must equal that tender converted back to primary minor units minus the invoice and tip. The server independently verifies both conditions. This is not a general underpayment tolerance or denomination-based cash rounding.
+
+Example at 4,000 KHR/USD: invoice 417,950 KHR, tender 10,449 USD cents, adjustment +10 KHR, settlement 417,960 KHR, change zero. Invoice 417,970 KHR with the same tender records -10 KHR. The stored exchange rate and rule are retained for offline sync and reprints.
+
+Checkout (including quick pay), store imports, acknowledgments, local/server receipts, sale history, public invoices, shift/day summaries, dashboard and exports expose the adjustment separately. Actual drawer counts use original-currency payments. Item revenue and tax calculations remain based on the invoice. Dashboard `conversion_rounding_minor` remains a separate reporting conversion reconciliation amount.
+
+Reversals negate the original adjustment and payments even when the policy is subsequently disabled; `expected_currency_rounding_minor` guards the original amount. Reopening archives the paid snapshot and resets the active adjustment/rule; paying again evaluates the current policy.
+
+Deploy the migration and Worker, rebuild the POS app, refresh designated hosts and paired tills, then enable the policy. Synchronize pending sales on all tills before disabling it. A queued rounded payment rejected by a disabled policy stays saved and unsynced for review; re-enable the policy to sync it, then disable it after all queues clear. No tender, invoice or adjustment is silently rewritten.

@@ -93,6 +93,7 @@ class App {
   Future<num?> input_number({
     required String title,
     bool isFloat = false,
+    bool useDeviceKeyboardOnMobile = false,
     int? decimalPlaces,
     num? value,
     num? min,
@@ -117,6 +118,7 @@ class App {
       InputNumberDialogWidget(
         title: title,
         isFloat: isFloat,
+        useDeviceKeyboardOnMobile: useDeviceKeyboardOnMobile,
         decimalPlaces: decimalPlaces,
         value: value,
         min: min,

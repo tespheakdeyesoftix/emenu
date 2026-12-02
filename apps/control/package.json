@@ -19,6 +19,7 @@
     "@vitejs/plugin-vue": "^5.2.4",
     "dayjs": "^1.11.13",
     "frappe-ui": "^1.2.0",
+    "html-to-image": "^1.11.13",
     "jspdf": "^4.2.1",
     "jszip": "^3.10.2",
     "lucide-vue-next": "^0.468.0",

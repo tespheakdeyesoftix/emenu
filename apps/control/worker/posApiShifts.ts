@@ -412,7 +412,7 @@ type Count = {
 };
 const countKey = (row: { payment_type_id: string; currency: string }) =>
   `${row.payment_type_id}:${row.currency}`;
-function expectedCounts(db: D1Database, shiftId: string) {
+export function expectedCounts(db: D1Database, shiftId: string) {
   return sql(
     db,
     `WITH configured(payment_type_id,payment_type_name,payment_kind,currency) AS (

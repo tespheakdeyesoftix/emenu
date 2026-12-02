@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../shared/app_version_label.dart';
 
 /// Shared by the first Flutter frame and register initialization.
 class PosSplashScreen extends StatelessWidget {
@@ -86,6 +87,8 @@ class PosSplashScreen extends StatelessWidget {
                         letterSpacing: 2,
                       ),
                     ),
+                    const SizedBox(height: 8),
+                    const AppVersionLabel(),
                     const SizedBox(height: 28),
                     if (error case final error?)
                       ConstrainedBox(

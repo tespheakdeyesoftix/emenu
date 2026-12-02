@@ -22,6 +22,7 @@ class ReceiptFields {
     'tax.amount': 'tax.amount_minor',
     'discount_line.amount': 'discount_line.amount_minor',
     'sale.tip': 'sale.tip_minor',
+    'sale.currency_rounding': 'sale.currency_rounding_minor',
     'sale.payable': 'sale.payable_minor',
     'sale.discount': 'sale.discount_minor',
     'sale.total': 'sale.total_minor',

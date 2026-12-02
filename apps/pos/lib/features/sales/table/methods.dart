@@ -15,10 +15,7 @@ extension TableViewMethods on SaleController {
         generation == service.billGeneration &&
         service.canOpenTable;
     try {
-      final choice = await showDialog<Json>(
-        context: context,
-        builder: (_) => const SelectTableNumberWidget(selectDestination: true),
-      );
+      final choice = await SelectTableNumberWidget.open(context, selectDestination: true);
       if (choice == null || !context.mounted || !isCurrent()) return;
       final id = choice['id'] as String;
       final sameTable = id == service.tableId.value;
@@ -40,7 +37,7 @@ extension TableViewMethods on SaleController {
       }
       final configured = service.config['table_status_colors'];
       String? warning;
-      final destination = await showDialog<TableBillChoice>(
+      final destination = await showResponsiveDialog<TableBillChoice>(
         context: context,
         builder: (_) => StatefulBuilder(
           builder: (context, setDialogState) => RegisterToastHost(
@@ -89,7 +86,6 @@ extension TableViewMethods on SaleController {
     if (openingTable.value || !service.canOpenTable) return;
     openingTable.value = true;
     final generation = service.billGeneration;
-    LoadingHandle? loading;
     try {
       final id = table['id'] as String;
       final held = service.isHeldTable(id) || service.hasParkedTable(id);
@@ -201,8 +197,6 @@ extension TableViewMethods on SaleController {
           closeSavedBill = service.activeBillId != null;
         }
       }
-      if (generation != service.billGeneration || !service.canOpenTable) return;
-      loading = await app.showLoading();
       if (!context.mounted ||
           isClosed ||
           generation != service.billGeneration ||
@@ -217,10 +211,12 @@ extension TableViewMethods on SaleController {
         return;
       }
       final ready = await switch (saveChoice) {
-        SaleExitChoice.hold => service.holdCart(),
-        SaleExitChoice.submit => service.submitOrder(),
+        SaleExitChoice.hold => service.holdCart(showLoading: false),
+        SaleExitChoice.submit => service.submitOrder(showLoading: false),
         SaleExitChoice.continueWithoutSaving => Future.value(false),
-        null => closeSavedBill ? service.discardCart() : Future.value(true),
+        null => closeSavedBill
+            ? service.discardCart(showLoading: false)
+            : Future.value(true),
       };
       if (!ready || !context.mounted || isClosed) return;
       await service.openTable(
@@ -229,9 +225,16 @@ extension TableViewMethods on SaleController {
         billId: billId,
         preferDraft: preferDraft,
         startNew: startNew,
+        confirmStaleCart: () async {
+          if (!context.mounted || isClosed) return false;
+          final confirmed = await confirmDiscard(
+            context,
+            'table_discard_stale_cart',
+          );
+          return confirmed && context.mounted && !isClosed;
+        },
       );
     } finally {
-      loading?.close();
       openingTable.value = false;
     }
   }

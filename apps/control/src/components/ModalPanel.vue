@@ -11,12 +11,15 @@
     <template #title="{ close }">
       <div class="flex items-center justify-between gap-3">
         <h2 class="min-w-0 text-xl-semibold text-ink-gray-9">{{ title }}</h2>
-        <Button
-          variant="ghost"
-          icon="lucide-x"
-          :aria-label="t('common.close')"
-          @click="close"
-        />
+        <div class="ml-auto flex shrink-0 items-center gap-1">
+          <slot name="header-actions" />
+          <Button
+            variant="ghost"
+            icon="lucide-x"
+            :aria-label="t('common.close')"
+            @click="close"
+          />
+        </div>
       </div>
     </template>
     <div

@@ -1,7 +1,7 @@
 <template>
   <PageHeader :title="t('nav.posProfiles')">
     <Button variant="solid" size="lg"
-      v-if="options && !store.supportSession"
+      v-if="options"
       type="button"
       :disabled="store.isReadOnly || loading || checkingQuota || !options.branches.length || quotaReached"
       @click="openNewProfile"
@@ -51,7 +51,7 @@
             {{ t("selling.pendingProfile") }}
           </p>
         </div>
-        <Button v-if="!store.supportSession" variant="subtle" size="lg"
+        <Button variant="subtle" size="lg"
           type="button"
           :disabled="store.isReadOnly || !options"
           @click="editor = { profile }"
@@ -85,7 +85,7 @@
   </section>
 
   <PosProfileEditor
-    v-if="editor && options && !store.supportSession"
+    v-if="editor && options"
     :profile="editor.profile"
     :options="options"
     :quota="profileQuota"
@@ -130,7 +130,7 @@ async function load(nextPage: number) {
   try {
     const [list, choices] = await Promise.all([
       store.request(`/api/admin/pos/profiles?page=${nextPage}`),
-      store.supportSession ? undefined : store.request("/api/admin/pos/profile-options"),
+      store.request("/api/admin/pos/profile-options"),
     ]);
     profiles.value = list.profiles;
     profileQuota.value = list.profile_quota;

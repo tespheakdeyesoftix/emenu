@@ -1,4 +1,5 @@
 import '../../../core/user_permissions.dart';
+import '../../../core/device_mode.dart';
 import '../../../helpers/helper.dart' show confirmDiscard;
 import 'dart:convert';
 
@@ -37,10 +38,26 @@ part 'bill_information_methods.dart';
 part '../table/table_methods.dart';
 
 class SaleService extends GetxService {
-  SaleService(this.register, {PrintReceipts? printReceipts})
-      { this.printReceipts = printReceipts ?? _printReceipts; }
+  SaleService(this.register, {PrintReceipts? printReceipts, Future<bool> Function(Json)? openDrawer})
+      : _openDrawer = openDrawer ?? ReceiptPrinting.instance.openCashDrawer {
+    this.printReceipts = printReceipts ?? _printReceipts;
+  }
 
   late final PrintReceipts printReceipts;
+  final Future<bool> Function(Json) _openDrawer;
+
+  Future<void> openCashDrawer() async {
+    if (mobileOrderMode) throw const FormatException('device_mode_order_only');
+    bool sent;
+    try {
+      sent = await _openDrawer(_printerConfig(config));
+    } on FormatException {
+      rethrow;
+    } catch (_) {
+      throw const FormatException('cash_drawer_failed');
+    }
+    if (!sent) throw const FormatException('cash_drawer_unassigned');
+  }
   Future<void> Function(List<CartLine>)? verifyOnlineOrders;
 
   bool _choosingRequestTemplate = false;
@@ -126,6 +143,10 @@ class SaleService extends GetxService {
   }
 
   final SalesRegister register;
+  bool get canAccessSettings =>
+      operator.value?.role == 'owner' && operator.value?.accessRevoked == false;
+  bool get mobileOrderMode =>
+      register.snapshot.value != null && isMobileOrderContext(context);
   final cart = <CartLine>[].obs;
   final _lastAdded = Rxn<CartLine>();
   CartLine? get lastAddedLine => _lastAdded.value;
@@ -233,6 +254,26 @@ class SaleService extends GetxService {
   bool get storeOperations => register.storeOperations;
   bool get storeAuthorityPending => register.storeAuthorityPending;
   void selectTab(int destination) => register.selectTab(destination);
+
+  /// The shell presents saved bills before navigating to the product catalog.
+  void Function()? onOpenBillCart;
+  void Function()? onOpenTableSale;
+  void showTableSale() {
+    final open = onOpenTableSale;
+    if (open != null) {
+      open();
+    } else {
+      selectTab(SaleService.sellTab);
+    }
+  }
+  void showOpenedBill() {
+    final open = onOpenBillCart;
+    if (open != null) {
+      open();
+    } else {
+      selectTab(SaleService.sellTab);
+    }
+  }
 
   Json get _quoted => _quoteContext.value ?? context;
   Json get quoteConfig {
@@ -458,6 +499,10 @@ class SaleService extends GetxService {
   }
 
   Future<bool> saveScreenSettings(SaleScreenSettings settings) async {
+    if (!canAccessSettings) {
+      message.value = 'PERMISSION_DENIED';
+      return false;
+    }
     var saved = false;
     await register.run(() async {
       if (!settings.validOrderWidth) {
@@ -565,6 +610,7 @@ class SaleService extends GetxService {
       cart.isNotEmpty && !busy.value && canProcessPayment;
 
   String? get paymentBlocker {
+    if (mobileOrderMode) return 'device_mode_order_only';
     if (cart.any((line) => !line.submitted && line.order['online_order'] != null)) return 'online_submit_first';
     if (commandPending.value) return 'STORE_COMMAND_PENDING';
     if (!canProcessPayment) return 'PERMISSION_DENIED';
@@ -584,15 +630,16 @@ class SaleService extends GetxService {
     return null;
   }
 
-  bool get canSubmit =>
+  bool get canStartSubmit =>
       (cart.isNotEmpty ||
           (_activeBill.value != null && voidedLines.isNotEmpty)) &&
       canOpenSaleCommand &&
       !needsDiscountReview &&
-      !register.needsOperatingSetup &&
       !needsTableSelection &&
       !storeAuthorityPending &&
       (!paired.value || online.value);
+
+  bool get canSubmit => canStartSubmit && !register.needsOperatingSetup;
 
   bool get canSubmitAndNew =>
       canSubmit &&
@@ -661,6 +708,16 @@ class SaleService extends GetxService {
   bool get supportsSaleTips =>
       (context['capabilities'] as Map?)?['sale_tips'] == true &&
       (!paired.value || context['store_sale_tips'] == true);
+
+  bool get currencyRoundingEnabled =>
+      config['currency_rounding_enabled'] == true &&
+      (context['capabilities'] as Map?)?['currency_rounding'] == true &&
+      (!paired.value || context['store_currency_rounding'] == true);
+
+  int paymentRounding(List<Json> payments, {int tip = 0}) =>
+      currencyRoundingEnabled ? currencyRoundingAdjustment(
+        entries: payments, paymentTypes: quotePaymentTypes, primary: currency,
+        rate: exchangeRate, total: cartPreviewTotal + tip) : 0;
 
   bool get canEditBillDiscount =>
       cartEditable && supportsBillDiscount &&
@@ -749,7 +806,7 @@ class SaleService extends GetxService {
     );
   }
 
-  Future<bool> discardCart() async {
+  Future<bool> discardCart({bool showLoading = true}) async {
     var discarded = false;
     await register.run(() async {
       if (commandPending.value) {
@@ -765,7 +822,7 @@ class SaleService extends GetxService {
       if (tableMode == 'required') tab.value = tablesTab;
       _cartSaveFailed = false;
       discarded = true;
-    });
+    }, showLoading: showLoading);
     return discarded;
   }
 
@@ -1101,8 +1158,10 @@ class SaleService extends GetxService {
     bool closeSaleOnSuccess = false,
     bool printReceipt = true,
     Json? receiptTemplate,
+    void Function()? onCompleted,
   }) async {
     Json? completed;
+    final drawerConfig = _printerConfig(config);
     final printContext = jsonObject(jsonDecode(jsonEncode(context)));
     await register.run(() async {
       requireUserAction(context, operator.value!.role, 'allow_process_payment');
@@ -1111,9 +1170,12 @@ class SaleService extends GetxService {
       }
       await flushCart();
       final tableSale = tableMode != 'disabled' && tableId.value != null;
+      final rounding = paymentRounding(payments, tip: tip);
       completed = await register.sendCommand(RegisterAction.checkout, {
         ..._cartCommand(),
         'payments': payments,
+        if (rounding != 0) 'currency_rounding_minor': rounding,
+        if (rounding != 0) 'currency_rounding_rule': currencyRoundingRule,
         if (tip != 0) 'tip_minor': tip,
       });
       clearCart();
@@ -1128,6 +1190,16 @@ class SaleService extends GetxService {
       }
       register.wakeSaleSync();
     });
+    if (completed != null) {
+      // Close the paid cart before waiting for the drawer and receipt printer.
+      onCompleted?.call();
+      try {
+        await _openDrawer(drawerConfig);
+      } catch (error) {
+        register.showError(error is FormatException ? error :
+            const FormatException('cash_drawer_checkout_failed'));
+      }
+    }
     if (completed != null && printReceipt) {
       final snapshot = completed!['sale'];
       if (snapshot is Map) {

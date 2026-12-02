@@ -16,6 +16,45 @@ import 'support/receipt_register_fixture.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   tz.initializeTimeZones();
+  test('drawer failure leaves checkout paid and still prints the receipt', () async {
+    final events = <ReceiptPrintEvent>[];
+    final register = await ReceiptTestRegister.create(
+      (_, _, event) async => events.add(event),
+      openDrawer: (_) async => throw StateError('Printer offline'),
+    );
+    addTearDown(register.database.close);
+    register.addSampleSale();
+    final paid = await register.sales.checkout([
+      {'payment_type_id': 'cash', 'currency': 'USD',
+       'amount_minor': register.sales.cartTotal, 'entry_type': 'tender'},
+    ]);
+    expect(paid?['sale'], isA<Map>());
+    expect(events, [ReceiptPrintEvent.closeSale]);
+    expect((register.errors.single as FormatException).message, 'cash_drawer_checkout_failed');
+  });
+  for (final withReceipt in [true, false]) {
+    test('only successful checkout pulses the drawer, printReceipt=$withReceipt', () async {
+      final actions = <String>[];
+      final register = await ReceiptTestRegister.create(
+        (_, _, event) async => actions.add(event.name),
+        openDrawer: (_) async { actions.add('drawer'); return true; },
+      );
+      addTearDown(register.database.close);
+      register.addSampleSale();
+      await register.sales.printBill();
+      expect(actions, ['requestBill']);
+      register.sales.resumeBill(await register.requestedBill());
+      Json tender(int amount) => {
+        'payment_type_id': 'cash', 'currency': 'USD',
+        'amount_minor': amount, 'entry_type': 'tender',
+      };
+      expect(await register.sales.checkout([tender(1)]), isNull);
+      expect(actions, ['requestBill']);
+      expect(await register.sales.checkout([tender(register.sales.cartTotal)],
+          printReceipt: withReceipt), isNotNull);
+      expect(actions, ['requestBill', 'drawer', if (withReceipt) 'closeSale']);
+    });
+  }
   test('The requested template is saved with its bill and restored on resume', () async {
     final register = await ReceiptTestRegister.create((_, _, _) async {});
     addTearDown(register.database.close);

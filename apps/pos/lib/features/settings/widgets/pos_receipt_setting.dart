@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import '../../../shared/detail_dialog.dart';
 import 'package:get/get.dart';
 
 import '../../../core/pos_api.dart';
@@ -1206,14 +1207,15 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
   );
 
   @override
-  Widget build(BuildContext context) => Dialog(
-    insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+  Widget build(BuildContext context) => DetailDialog(
+    title: 'pos_receipt_settings'.tr,
+    canPop: !working,
     child: SizedBox(
       width: 900,
       height: 680,
       child: Column(
         children: [
-          ListTile(
+          if (!usesFullScreenDetail(context)) ListTile(
             title: Text(
               'pos_receipt_settings'.tr,
               style: Theme.of(context).textTheme.titleLarge,

@@ -50,7 +50,7 @@ abstract interface class SalesRegister {
     int? serverPage,
     List<String>? ids,
   });
-  Future<void> run(Future<void> Function() action);
+  Future<void> run(Future<void> Function() action, {bool showLoading = true});
   Future<bool> reloadMenu();
   Future<Json> sendCommand(RegisterAction action, Json body);
   Future<void> refreshAfterStoreOperation();

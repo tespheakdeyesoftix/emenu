@@ -55,6 +55,7 @@ dependencies:
   cached_network_image: ^3.4.1
   mobile_scanner: ^7.5.0
   image_picker: ^1.2.3
+  package_info_plus: ^10.2.1
   flutter_inappwebview: 6.2.0-beta.3
   url_launcher: ^6.3.2
 

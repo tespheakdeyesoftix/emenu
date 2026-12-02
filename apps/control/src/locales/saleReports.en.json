@@ -1,0 +1,52 @@
+{
+  "sale-transaction": {
+    "title": "Sale Transaction",
+    "detail": "Closed bills",
+    "detailHelp": "One row per closed bill, using the selected filters.",
+    "trend": "Sales over time"
+  },
+  "hourly-sale-summary": {
+    "title": "Hourly Sale Summary",
+    "detail": "Sales by closing hour",
+    "detailHelp": "Closed sales grouped by local closing hour across the selected dates.",
+    "trend": "Sales by hour"
+  },
+  "top-sale": {
+    "title": "Top Sale Report",
+    "detail": "Product ranking",
+    "detailHelp": "Products ranked by the selected column. The chart shows the first 10 results.",
+    "trend": "Top 10 products"
+  },
+  "payment-type-breakdown": {
+    "title": "Payment Type Breakdown Summary Report",
+    "detail": "Payments by type",
+    "detailHelp": "Actual payments less change and refunds. Revenue Group filters allocate payments in proportion to matching item totals.",
+    "trend": "Payments by type"
+  },
+  "void-sale": {
+    "title": "Void Sale Report",
+    "detail": "Cancelled bills and voided items",
+    "detailHelp": "Cancelled bill totals exclude voided lines, which appear as separate item events. Dates are sale business dates.",
+    "trend": "Voids over time"
+  },
+  "paymentColumns": {
+    "bills": "Bill count",
+    "quantity": "Payment entries",
+    "gross_minor": "Received less change",
+    "discount_minor": "Refunds",
+    "net_minor": "Net payments",
+    "total_minor": "Net payments"
+  },
+  "paymentHints": {
+    "bills": "Distinct closed bills with matching payments",
+    "quantity": "Payment and reversal entries, excluding change",
+    "gross_minor": "Tendered payments after change",
+    "discount_minor": "Reversed payments",
+    "total_minor": "Received payments less change and refunds"
+  },
+  "events": {
+    "cancelled_bill": "Cancelled bill",
+    "voided_item": "Voided item"
+  },
+  "voidHint": "Cancelled bills and voided items; bills and covers counted once per sale"
+}

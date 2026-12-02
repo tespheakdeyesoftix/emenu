@@ -157,15 +157,24 @@ void main() {
         'bill-guests',
         'bill-working-day',
         'bill-cashier-shift',
-        'bill-posting-date',
       ]) {
         expect(find.byKey(ValueKey(key)), findsOneWidget);
       }
+      final postingChip = find.byKey(const ValueKey('bill-posting-date'));
+      expect(postingChip, findsNothing);
       final row = find.byKey(const ValueKey('bill-info-scroll'));
       final scroll = tester.widget<SingleChildScrollView>(row).controller!;
       await tester.tap(find.byTooltip('Scroll bill information right'));
       await tester.pumpAndSettle();
       expect(scroll.offset, greaterThan(0));
+      register.snapshot.value = fixture(shift: false);
+      await tester.pumpAndSettle();
+      expect(postingChip, findsNothing);
+      final noWorkingDay = fixture(shift: false);
+      (noWorkingDay['context'] as Map).remove('working_day');
+      register.snapshot.value = noWorkingDay;
+      await tester.pumpAndSettle();
+      expect(postingChip, findsOneWidget);
       register.snapshot.value = fixture(
         tableMode: 'disabled',
         guests: true,
@@ -177,6 +186,7 @@ void main() {
       expect(find.byKey(const ValueKey('bill-guests')), findsOneWidget);
       expect(find.byKey(const ValueKey('bill-working-day')), findsNothing);
       expect(find.byKey(const ValueKey('bill-cashier-shift')), findsNothing);
+      expect(postingChip, findsOneWidget);
       register.snapshot.value = fixture(
         tableMode: 'disabled',
         guests: false,

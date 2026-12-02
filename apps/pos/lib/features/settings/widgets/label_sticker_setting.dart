@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import '../../../shared/detail_dialog.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart' show Trans;
 
@@ -191,7 +192,7 @@ class _LabelStickerSettingState extends State<LabelStickerSetting> {
   @override
   Widget build(BuildContext context) {
     final s = settings;
-    final wide = MediaQuery.sizeOf(context).width >= 760 && s != null;
+    final wide = !usesFullScreenDetail(context) && MediaQuery.sizeOf(context).width >= 760 && s != null;
     final controls = Form(
       key: form,
       child: Column(
@@ -372,7 +373,8 @@ class _LabelStickerSettingState extends State<LabelStickerSetting> {
         ),
       ],
     );
-    return AlertDialog(
+    return ResponsiveFormDialog(
+      canPop: !saving,
       constraints: BoxConstraints(maxWidth: wide ? 960 : 560),
       scrollable: !wide,
       title: Text('label_settings'.tr),

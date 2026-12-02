@@ -1394,6 +1394,7 @@ test("branch webhook retries retain the delivery ID, enforce per-host order, and
   const redirectRule = await addWebhook(main, { name: "Other host", event: "updated", url: "https://second.example.com/redirect" });
   webhookResponses.set("/orders", 500);
   webhookResponses.set("/redirect", 302);
+  const firstAttemptStarted = await db.prepare("SELECT unixepoch() AS now").first("now");
   const order = await expectStatus(await request("/api/public/businesses/test-a/orders", checkout, null), 201);
   await untilWebhook(async () => (await webhookHistory(main)).find(row => row.ruleName === "Order creation" && row.httpStatus === 500));
   await expectStatus(await request(`/api/admin/orders/${order.orderId}`, { status: "accepted" }, "owner-a", "PATCH"), 200);
@@ -1405,13 +1406,20 @@ test("branch webhook retries retain the delivery ID, enforce per-host order, and
   assert.equal(blocked.find(row => row.ruleName === "Other host").httpStatus, 302);
   assert.equal(webhookRequests.some(row => row.path === "/redirected" || row.path === "/status"), false);
   const creation = blocked.find(row => row.ruleName === "Order creation");
-  assert.equal(creation.nextAttemptAt - creation.attemptedAt, 60);
+  const firstAttemptFinished = await db.prepare("SELECT unixepoch() AS now").first("now");
+  // Backoff starts after the outbound response, which may cross a second boundary.
+  assert.ok(creation.nextAttemptAt >= firstAttemptStarted + 60);
+  assert.ok(creation.nextAttemptAt <= firstAttemptFinished + 60);
   for (const retryDelay of [300, 1800, null]) {
     await db.prepare("UPDATE branch_webhook_deliveries SET due_at=0 WHERE id=?").bind(creation.id).run();
+    const retryStarted = await db.prepare("SELECT unixepoch() AS now").first("now");
     await runWebhookCron();
     const row = (await webhookHistory(main)).find(item => item.id === creation.id);
-    if (retryDelay) assert.equal(row.nextAttemptAt - row.attemptedAt, retryDelay);
-    else assert.equal(row.status, "failed");
+    const retryFinished = await db.prepare("SELECT unixepoch() AS now").first("now");
+    if (retryDelay) {
+      assert.ok(row.nextAttemptAt >= retryStarted + retryDelay);
+      assert.ok(row.nextAttemptAt <= retryFinished + retryDelay);
+    } else assert.equal(row.status, "failed");
   }
   await expectStatus(await webhookApi(main, `/${createId}`, webhookConfig({
     name: "Future creations", revision: 1, url: "https://receiver.example.com/other",
@@ -2688,6 +2696,16 @@ test("Control sidebar settings restrict pages and actions per business", async (
     "printers",
     "posCustomers",
     "salesList",
+    "pendingSales",
+    "tablePlan",
+    "workingDays",
+    "cashierShifts",
+    "saleSummaryReport",
+    "saleTransactionReport",
+    "hourlySaleSummary",
+    "topSaleReport",
+    "paymentTypeBreakdown",
+    "voidSaleReport",
     "orders",
     "reports",
     "tables",
@@ -2714,7 +2732,7 @@ test("Control sidebar settings restrict pages and actions per business", async (
   const access = await expectStatus(await admin("workspace-access"), 200);
   assert.deepEqual(
     access.accessibleControlPages,
-    allPages.filter((page) => !disabled.includes(page)),
+    allPages.filter((page) => !disabled.includes(page) && (!["pendingSales","tablePlan"].includes(page) || !disabled.includes("salesList"))),
   );
   const workspace = await expectStatus(await admin("workspace"), 200);
   assert.equal(workspace.business.id, "biz_a");
@@ -2762,7 +2780,7 @@ test("Control sidebar settings restrict pages and actions per business", async (
   await expectStatus(await setPages([]), 200);
   await expectStatus(await admin("overview"), 200);
   const editorPages = (await expectStatus(await admin("workspace-access", "editor-a"), 200)).accessibleControlPages;
-  assert.equal(editorPages.some((page) => ["reports", "sellingOverview", "posProfiles", "posPaymentTypes", "salesList"].includes(page)), false);
+  assert.equal(editorPages.some((page) => ["reports", "sellingOverview", "posProfiles", "posPaymentTypes", "salesList", "pendingSales"].includes(page)), false);
   await expectStatus(await admin("pos/sales", "editor-a"), 403);
 });
 

@@ -19,6 +19,8 @@ class TableCard extends StatelessWidget {
     required this.configuredColors,
     required this.onTap,
     this.selected = false,
+    this.shape,
+    this.contentPadding,
   });
 
   final Json table, configuredColors;
@@ -28,6 +30,8 @@ class TableCard extends StatelessWidget {
   final String status;
   final VoidCallback? onTap;
   final bool selected;
+  final ShapeBorder? shape;
+  final EdgeInsets? contentPadding;
 
   @override
   Widget build(BuildContext context) {
@@ -42,15 +46,21 @@ class TableCard extends StatelessWidget {
       selected: selected ? true : null,
       child: Material(
         color: color,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: selected ? ink : ink.withValues(alpha: .22)),
-        ),
+        clipBehavior: Clip.antiAlias,
+        shape:
+            shape ??
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+              side: BorderSide(
+                color: selected ? ink : ink.withValues(alpha: .22),
+              ),
+            ),
         child: InkWell(
+          customBorder: shape,
           borderRadius: BorderRadius.circular(20),
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.all(14),
+            padding: contentPadding ?? const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

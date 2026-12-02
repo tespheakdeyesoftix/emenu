@@ -58,8 +58,7 @@ class CartBillInformation extends GetView<SaleController> {
     final tableMode = service.tableMode;
     final table = service.selectedTable;
     final localizations = MaterialLocalizations.of(context);
-    String dateLabel(Object? value, {bool compact = true}) {
-      final date = parseBillDate(value);
+    String dateLabel(DateTime? date, {bool compact = true}) {
       if (date == null) return 'bill_not_open'.tr;
       return compact
           ? localizations.formatShortMonthDay(date)
@@ -68,11 +67,11 @@ class CartBillInformation extends GetView<SaleController> {
 
     final day = service.context['working_day'] as Map?;
     final shift = service.context['cashier_shift'] as Map?;
-    final workingDate = dateLabel(day?['business_date']);
+    final workingDate = parseBillDate(day?['business_date']);
     final shiftLabel = shift == null
         ? 'bill_not_open'.tr
         : shift['opened_by_name'] as String? ?? 'bill_active'.tr;
-    final postingDate = service.postingDate;
+    final postingDate = parseBillDate(service.postingDate);
     final postingDateTooltip =
         '${'posting_date'.tr} · ${dateLabel(postingDate, compact: false)}';
     final dateEditable =
@@ -102,10 +101,7 @@ class CartBillInformation extends GetView<SaleController> {
             onRemove: service.canRemoveTable ? service.removeTable : null,
             onTap: service.supportsTableChanges
                 ? () => controller.changeMergeTable(context)
-                : () => showDialog<void>(
-                    context: context,
-                    builder: (_) => const SelectTableNumberWidget(),
-                  ),
+                : () => SelectTableNumberWidget.open(context),
           ),
         if (service.promptGuestCover)
           BillInfoChip(
@@ -121,9 +117,9 @@ class CartBillInformation extends GetView<SaleController> {
           BillInfoChip(
             key: const ValueKey('bill-working-day'),
             icon: Icons.calendar_month_outlined,
-            label: workingDate,
+            label: dateLabel(workingDate),
             tooltip:
-                '${'working_day'.tr} · ${dateLabel(day?['business_date'], compact: false)}',
+                '${'working_day'.tr} · ${dateLabel(workingDate, compact: false)}',
           ),
         if (service.requiresCashierShift)
           BillInfoChip(
@@ -132,20 +128,21 @@ class CartBillInformation extends GetView<SaleController> {
             label: shiftLabel,
             tooltip: '${'cashier_shift'.tr} · $shiftLabel',
           ),
-        BillInfoChip(
-          key: const ValueKey('bill-posting-date'),
-          icon: Icons.event_outlined,
-          label: dateLabel(postingDate),
-          trailing: dateEditable ? Icons.edit_outlined : Icons.lock_outline,
-          tooltip: service.requiresCashierShift
-              ? '$postingDateTooltip\n${'POSTING_DATE_LOCKED'.tr}'
-              : !service.supportsBillInformation
-              ? '$postingDateTooltip\n${'SERVER_UPGRADE_REQUIRED'.tr}'
-              : postingDateTooltip,
-          onTap: service.canEditPostingDate
-              ? () => controller.editPostingDate(context)
-              : null,
-        ),
+        if (!service.usesWorkingDay || workingDate == null)
+          BillInfoChip(
+            key: const ValueKey('bill-posting-date'),
+            icon: Icons.event_outlined,
+            label: dateLabel(postingDate),
+            trailing: dateEditable ? Icons.edit_outlined : Icons.lock_outline,
+            tooltip: service.requiresCashierShift
+                ? '$postingDateTooltip\n${'POSTING_DATE_LOCKED'.tr}'
+                : !service.supportsBillInformation
+                ? '$postingDateTooltip\n${'SERVER_UPGRADE_REQUIRED'.tr}'
+                : postingDateTooltip,
+            onTap: service.canEditPostingDate
+                ? () => controller.editPostingDate(context)
+                : null,
+          ),
       ],
     );
   });

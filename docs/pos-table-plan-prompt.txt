@@ -1,0 +1,64 @@
+Implement table plan management in the existing Flutter POS project (apps/pos).
+
+Goal and scope
+Add “Table plan management” to the existing top-right appbar overflow menu shown on the table screen. Manage a separate arrangement for each table group. The backend already supports this feature; use its contract below. Preserve current ordering, status, bill counts, timers, totals, guest counts, group selection and table-tap behavior. Do not recreate backend fields or endpoints.
+
+Read the repository instructions first. Inspect the current implementation, especially:
+- lib/shared/register_app_bar.dart and lib/ui/register_app.dart (appbar actions/menu wiring)
+- lib/features/sales/table/table_plan_view.dart (TablePlanView and GroupedTableCards)
+- lib/features/sales/table/widgets/table_card.dart and existing status widgets
+- lib/features/sales/sale_controller.dart and lib/features/sales/sale/sale_service.dart
+- lib/core/pos_api.dart (authentication, HTTP and error conventions)
+Preserve unrelated work in the working tree. Reuse the existing translations, theme, responsive helpers and authenticated API client.
+
+Architecture
+Keep UI separate from behavior using GetX. Add a dedicated table-plan feature with typed immutable layout/group/placement models, a TablePlanService for authenticated API calls and parsing, a TablePlanController for loading, selection, editing, validation, dirty/saving state and conflicts, and a TablePlanBinding for dependency registration and lifecycle cleanup. Use focused widgets for the editor canvas, resizable/draggable table, shape controls and read-only renderer. Keep HTTP calls and layout mutation logic out of widget build methods. Avoid adding a large editor implementation to SaleController, RegisterAppBar or the existing sales service. Extract pure coordinate conversion/geometry functions for testability.
+
+Editor
+- Show the appbar menu entry only for large-screen table views with API capability table_layout_config enabled. Use the existing large-screen breakpoint; if none is defined, use available content width >= 900 logical pixels consistently. On smaller screens keep the current grid and hide the editor entry.
+- Require a working online API connection to enter editing and to save. Connectivity indicators alone are not sufficient: handle real fetch/save failures. No special device enrollment restriction is required.
+- Select the current table group by default. Support switching among accessible groups, including empty groups. Prompt to save/discard/cancel when leaving a dirty group or closing the editor.
+- Fetch the latest group layout/revision and all current tables before editing. For null layouts, create a sensible initial arrangement in memory only. Do not save just by opening the editor.
+- Drag tables with mouse or touch to change x/y. Resize with visible handles to change width/height. Convert pointer deltas through the inverse viewport scale, so movement remains correct when zoomed/scaled/scrolled. Keep placements inside the logical canvas and above a practical minimum size for readable labels.
+- Offer rectangle, rounded rectangle, circle and oval. Preserve equal width/height for circles. Allow increasing the logical canvas size within API bounds. Keep table labels/status content readable and clipped to the selected shape as appropriate.
+- Provide Save, Cancel and a confirmed Reset layout action. Reset sends null only after explicit confirmation/save, using the same revision mechanism. Drag/resize modifies a draft; never send an HTTP request for each pointer update. Clearly indicate unsaved changes and saving state; prevent duplicate submissions.
+- Keep missing placements accessible in an unplaced-tables tray or an explicitly defined fallback grid, with an action to place them. Ignore stale placements for deleted/moved/inactive tables when rendering. Before saving, refresh/reconcile active tables and explain changes rather than silently dropping active unplaced tables. API saves reject stale table IDs.
+- Loading, no groups/tables, authorization failure, API unavailable, validation error and revision conflict must have useful UI states. Preserve the draft on failure. On network loss, suspend editing/save until online; do not queue changes for later automatic upload.
+
+Responsive table display
+- Render the saved spatial plan only on large screens. On mobile/small screens retain the current GroupedTableCards grid and existing interactions.
+- Use one logical canvas per group. Never rewrite stored coordinates based on viewport size. Fit the whole canvas proportionally when table content stays usable. If fitting would make tables too small, maintain a readable scale and allow horizontal and vertical scrolling/panning. Avoid overflow and unreachable tables after resizing or orientation changes.
+- Support rendering at multiple large-screen widths without distorted shapes. Keep the group bar and status summary usable outside the canvas. Consider a Fit to view control.
+- Normal plan mode is read-only arrangement: tapping opens the same table/bill workflow as today. Drag/resize handles belong only to the editor. Existing table status colors, timers, badges, totals and accessibility semantics remain available.
+- Null or unsupported layout versions fall back safely to the current grid. New/unplaced active tables remain reachable alongside saved placements. A cached last-saved layout can support read-only display offline, but editing/saving requires online access.
+
+Exact API contract
+Base: /api/integrations/pos/v1
+Use Authorization: Bearer <current profile-bound POS session token>.
+GET /context: capabilities.table_layout_config == true indicates support.
+GET /table-groups?page=1&page_size=100:
+  {"table_groups":[{"id":"patio","name":"Patio","branch_id":"branch-id","table_layout_config":null,"table_layout_revision":0}],"page":1,"page_size":100,"has_more":false}
+Fetch all pages. Groups are restricted to the business, active profile branch and configured group selection, in profile order. Layouts are shared by every device/profile using that group, not per-device preferences.
+GET /table-groups/{groupId}/layout returns that same single group record with parsed JSON and the latest revision.
+GET /tables remains unchanged and paginated; fetch all pages and join current tables by placement.table_id == table.id. Never match by label or code.
+PUT /table-groups/{groupId}/layout requires Content-Type: application/json and Idempotency-Key: <new unique key of 8-128 ASCII letters/digits/_/->.
+Example request:
+{
+  "revision": 0,
+  "table_layout_config": {
+    "version": 1,
+    "canvas": {"width": 1200, "height": 800},
+    "tables": [
+      {"table_id":"table-a","x":40,"y":60,"width":160,"height":100,"shape":"rounded_rectangle"},
+      {"table_id":"table-c","x":260,"y":60,"width":120,"height":120,"shape":"circle"}
+    ]
+  }
+}
+Use actual active table IDs from the selected group; sample IDs are placeholders.
+The API replaces the complete layout and returns the group record with canonical table_layout_config and table_layout_revision incremented by one. Update the displayed saved layout and revision only after a successful response. Clearing uses {"revision":<last fetched revision>,"table_layout_config":null}.
+Canvas/table width and height: finite numbers from 1 to 10000. x/y: finite numbers from 0 to 10000. Each table must fit in the canvas. Circle dimensions must match. Shapes: rectangle, rounded_rectangle, circle, oval. Maximum 500 unique active table IDs per group, request body maximum 128000 bytes. Partial/empty placements allowed. Store only geometry and stable IDs, never current orders, labels, statuses or payment data. Unknown properties are discarded.
+Save directly to the API, even if the POS normally routes sales via a store server/offline queue. Do not use sales outbox/store-operation import for layouts.
+On 409 TABLE_LAYOUT_CONFLICT or STATE_CONFLICT, preserve the draft, fetch the latest layout, and ask the operator to reload/reconcile. Never silently overwrite with a new revision. For timeout/lost response, retry the exact same body and idempotency key (or resolve using existing command-status support); new edits use a new key. 409 IDEMPOTENCY_CONFLICT means a key was reused for a different request. Handle 400 validation, 401 sign-in expiry, 403 access revoked, 404 inaccessible group, and 402 read-only subscription. No manager-only permission is required beyond normal profile access.
+
+Verification and delivery
+Add focused model/controller/geometry/service tests for round-trip JSON, drag/resize at different scales, circle constraints, revision conflicts, exact-body retries and failed saves preserving drafts. Add widget coverage for appbar entry, group switching with dirty state, large-screen plan vs small-screen unchanged grid, overflow/panning and offline editing being disabled. Verify all active tables remain reachable and existing open-table/bill behavior works. Run relevant Flutter tests and analyzer. Report changed files, tests and any limitations. Implement the POS work in this task; do not modify the already-provided backend contract.

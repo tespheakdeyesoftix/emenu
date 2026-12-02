@@ -5,6 +5,8 @@ import 'package:emenu_pos/core/pos_api.dart';
 import 'package:emenu_pos/core/register_database.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
 import 'package:emenu_pos/features/sales/sale/customer/customer_directory.dart';
+import 'package:emenu_pos/features/sales/sale/sell_view.dart';
+import 'package:emenu_pos/features/sales/sale/widgets/cart_footer.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/cart_customer.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/member_card_camera.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/scan_memeber_card_dialog_widget.dart';
@@ -275,6 +277,7 @@ void main() {
       await mount(tester);
       register.commandPending.value = true;
       await tester.pump();
+      expect(find.text('Waiting for the store register'), findsOneWidget);
       await openPicker(tester);
       expect(find.byType(SelectCustomerDialogWidget), findsNothing);
       register.commandPending.value = false;
@@ -292,7 +295,20 @@ void main() {
   testWidgets(
     'mobile camera pauses/resumes and selects once before releasing camera',
     (tester) async {
-      await mount(tester, platform: TargetPlatform.android);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(375, 812);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      register.add(const CartLine({'id': 'coffee', 'name': 'Coffee', 'price_minor': 300}));
+      await tester.pumpWidget(GetMaterialApp(
+        theme: AppTheme.light.copyWith(platform: TargetPlatform.android),
+        translations: PosTranslations(),
+        locale: const Locale('en'),
+        home: const Scaffold(body: SellView()),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(CartFooter));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Scan customer code'));
       await tester.pumpAndSettle();
       expect(find.byType(MemberCardCamera), findsOneWidget);
@@ -314,6 +330,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pumpAndSettle();
       expect(register.customerId.value, 'alice');
+      expect(find.byKey(const ValueKey('sale-cart-modal')), findsOneWidget);
       expect(find.byType(ScanMemeberCardDialogWidget), findsNothing);
       expect(
         camera.disposals,

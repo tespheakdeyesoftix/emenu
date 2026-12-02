@@ -1082,6 +1082,8 @@ class RegisterDatabase extends _$RegisterDatabase {
   ) => transaction(() async {
     await into(storeOperatingStates).insertOnConflictUpdate(
       StoreOperatingStatesCompanion.insert(
+        // SQLite allocates a new rowid when the integer primary key is omitted.
+        id: const Value(1),
         epoch: epoch,
         timezone: timezone,
         phase: Value(phase),
@@ -1502,6 +1504,10 @@ class RegisterDatabase extends _$RegisterDatabase {
                 row.profileId.equals(profileId),
           ))
           .getSingleOrNull();
+
+  Future<bool> hasLocalDrafts() async =>
+      (await (select(registerCartDrafts)..limit(1)).get()).isNotEmpty ||
+      (await (select(parkedTableDrafts)..limit(1)).get()).isNotEmpty;
 
   Future<void> saveCartDraft({
     required String operatorId,

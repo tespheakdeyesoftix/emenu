@@ -121,6 +121,7 @@ export type ReceiptSettings = {
   };
 
 export type ProfileConfig = {
+  currency_rounding_enabled?: boolean;
   pos_receipt?: ReceiptSettings & {variants?: ReceiptSettings[]; variants_version?: number};
   working_day_series_id?: string | null;
   cashier_shift_series_id?: string | null;

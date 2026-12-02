@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../core/pos_api.dart';
 import '../printing/receipt_printer.dart';
@@ -16,6 +17,10 @@ class DiscoveredPrinter {
     return DiscoveredPrinter(
       ReceiptPrinterSettings(
         name: data['name'] as String,
+        host: data['host'] as String?,
+        escPos: data['escPos'] == true,
+        dpi: data['dpi'] as int? ?? 203,
+        widthDots: data['widthDots'] as int? ?? 576,
         transport: data['transport'] as String? ?? 'windows',
       ),
       data['description'] as String? ?? '',
@@ -24,6 +29,8 @@ class DiscoveredPrinter {
 }
 
 class PrinterDiscovery {
+  bool get supportsBluetooth => defaultTargetPlatform == TargetPlatform.windows ||
+      defaultTargetPlatform == TargetPlatform.android;
   bool cancelled = false;
   void cancel() => cancelled = true;
 

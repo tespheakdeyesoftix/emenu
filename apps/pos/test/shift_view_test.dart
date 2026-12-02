@@ -4,15 +4,19 @@ import 'package:drift/drift.dart' as drift;
 import 'package:drift/native.dart';
 import 'package:emenu_pos/core/pos_api.dart';
 import 'package:emenu_pos/core/register_database.dart';
+import 'package:emenu_pos/core/register_shift_reports.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
 import 'package:emenu_pos/features/sales/sale/sale_service.dart';
 import 'package:emenu_pos/features/shifts/widgets/close_shift_dialog_widget.dart';
 import 'package:emenu_pos/features/shifts/widgets/pending_shift_orders_dialog.dart';
 import 'package:emenu_pos/ui/shift_view.dart';
+import 'package:emenu_pos/ui/shift_reports_view.dart';
 import 'package:emenu_pos/ui/translations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:emenu_pos/auths/widgets/authorize_action_dialog.dart';
 import 'package:get/get.dart';
 import 'package:timezone/data/latest_all.dart' as timezones;
 
@@ -77,7 +81,15 @@ class _ShiftRegister extends RegisterController {
     'currency': 'USD',
   };
   Json? closingInput;
+  bool closeSucceeds = false;
   List<String> pendingIds = [];
+  int drawerCommands = 0;
+  late final _drawerSales = SaleService(this, openDrawer: (_) async {
+    drawerCommands++;
+    return true;
+  });
+  @override
+  SaleService get sales => _drawerSales;
 
   @override
   bool allowsAction(String permission) => true;
@@ -98,7 +110,7 @@ class _ShiftRegister extends RegisterController {
   @override
   Future<bool> operation(String path, Json body) async {
     closingInput = body;
-    return false;
+    return closeSucceeds;
   }
 
   @override
@@ -142,8 +154,171 @@ class _ShiftRegister extends RegisterController {
   }
 }
 
+void expectShiftPresentation(WidgetTester tester, Finder finder, Size size) {
+  final page = ModalRoute.of(tester.element(finder));
+  if (size.width < 600) {
+    expect(page, isA<MaterialPageRoute<dynamic>>());
+    expect(page!.fullscreenDialog, isTrue);
+    final scaffold = find.descendant(of: finder, matching: find.byType(Scaffold));
+    expect(tester.getSize(scaffold), size);
+  } else {
+    expect(page, isA<DialogRoute<dynamic>>());
+    expect(find.descendant(of: finder, matching: find.byType(Dialog)), findsOneWidget);
+  }
+}
+
 void main() {
   setUpAll(timezones.initializeTimeZones);
+
+  testWidgets('manual drawer requires authentication; cancel and wrong PIN do not open it', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final db = RegisterDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    addTearDown(Get.reset);
+    final controller = _ShiftRegister(db, showClosingAmounts: true);
+    controller.stage.value = RegisterStage.ready;
+    controller.pinConfigured.value = true;
+    await tester.runAsync(() async {
+      await db.into(db.registerInstallations).insert(controller.installation.value!);
+      await db.into(db.registerOperators).insert(controller.operator.value!);
+      await controller.access.vault.write(
+        key: 'emenu.pos.operator.staff',
+        value: jsonEncode({'profile_id': 'profile'}),
+      );
+      await controller.access.configurePin('staff', '123456');
+    });
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(GetMaterialApp(
+      translations: PosTranslations(),
+      locale: const Locale('en'),
+      home: Scaffold(body: ShiftView(controller)),
+    ));
+    await tester.runAsync(() async {
+      await db.customSelect('SELECT 1').get();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpAndSettle();
+    Future<void> openDialog() async {
+      await tester.ensureVisible(find.text('Open cash drawer'));
+      await tester.tap(find.text('Open cash drawer'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AuthorizeActionDialog), findsOneWidget);
+    }
+    await openDialog();
+    expect(controller.drawerCommands, 0);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(controller.drawerCommands, 0);
+
+    await openDialog();
+    final pin = find.descendant(of: find.byType(AuthorizeActionDialog), matching: find.byType(TextField));
+    await tester.enterText(pin, '000000');
+    await tester.pump();
+    await tester.tap(find.text('Confirm'));
+    // Advance both the widget clock and native SQLite/PBKDF2 work.
+    for (var i = 0; i < 100 && find.text('INVALID_PIN'.tr).evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    }
+    await tester.pumpAndSettle();
+    expect(find.byType(AuthorizeActionDialog), findsOneWidget);
+    expect(find.text('INVALID_PIN'.tr), findsOneWidget);
+    expect(controller.drawerCommands, 0);
+    expect((await tester.runAsync(() => db.operatorById('staff')))!.failedPins, 1);
+
+    await tester.enterText(pin, '123456');
+    await tester.pump();
+    await tester.tap(find.text('Confirm'));
+    for (var i = 0; i < 100 && controller.drawerCommands == 0; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    }
+    await tester.pumpAndSettle();
+    expect(find.byType(AuthorizeActionDialog), findsNothing);
+    expect(controller.drawerCommands, 1);
+    expect(controller.operator.value!.id, 'staff');
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  for (final visible in [true, false]) {
+    testWidgets('zero closing counts with expected amounts visible=$visible', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      ShiftClosingInput? result;
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(builder: (context) => TextButton(
+          onPressed: () async {
+            result = await showDialog<ShiftClosingInput>(
+              context: context,
+              builder: (_) => CloseShiftDialogWidget(
+                subtitle: '',
+                pendingBills: 0,
+                showClosingAmounts: visible,
+                rows: [
+                  for (final (id, currency, expected) in [
+                    ('FOC', 'USD', 0), ('Cash Riel', 'KHR', 0), ('Cash USD', 'USD', 500),
+                  ])
+                    {'payment_type_id': id, 'payment_type_name': id, 'currency': currency,
+                     'payment_kind': 'cash', 'expected_minor': expected},
+                ],
+              ),
+            );
+          },
+          child: const Text('Open'),
+        )),
+      ));
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      final counts = find.byWidgetPredicate((widget) =>
+          widget is TextField && widget.keyboardType.index == TextInputType.number.index);
+      expect(tester.widgetList<TextField>(counts).map((field) => field.controller!.text),
+          visible ? ['0.00', '0', ''] : ['', '', '']);
+      if (visible) {
+        await tester.tap(find.byType(FilledButton));
+        await tester.pumpAndSettle();
+        expect(find.text('INVALID_AMOUNT'.tr), findsOneWidget);
+        await tester.enterText(counts.last, '5');
+        await tester.tap(find.byType(FilledButton));
+        await tester.pumpAndSettle();
+        expect(result!.counts.map((row) => row['declared_minor']), [0, 0, 500]);
+      }
+    });
+  }
+
+  test('shift tax components reconcile after refunds and currency rounding', () async {
+    final db = RegisterDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    for (final (id, tax, fee) in [('bill', 120, 65), ('refund', -20, -5)]) {
+      await db.into(db.localSales).insert(LocalSale(
+        id: id,
+        profileId: 'profile',
+        operatorId: 'operator',
+        createdAt: DateTime(2026, 12, 1),
+        currency: 'KHR',
+        total: tax * 10,
+        reversesSaleId: id == 'refund' ? 'bill' : null,
+        request: jsonEncode({
+          'expected_context': {'shift_id': 'shift'},
+          'exchange_rate': '0.00025',
+          'tax_rule': {
+            'tax_1_name': 'VAT', 'tax_1_rate': 10,
+            'tax_2_name': 'Service', 'tax_2_rate': 5,
+          },
+          'bill_totals': {
+            'tax_minor': tax + fee, 'tax_1_amount': tax, 'tax_2_amount': fee,
+          },
+        }),
+      ));
+    }
+    final report = await RegisterShiftReports(db)
+        .readLocalSummary('profile', {'id': 'shift'}, []);
+    final totals = ShiftTotals(report, {'currency': 'USD'});
+    expect(totals.taxLines, {'VAT (10%)': 3, 'Service (5%)': 1});
+    expect(totals.salesBreakdown, contains(('shift_sales_tax', 4)));
+  });
 
   HeldBill pendingBill(
     String id, {
@@ -340,6 +515,50 @@ void main() {
     (const Locale('en'), const Size(1440, 850)),
     (const Locale('km'), const Size(390, 844)),
   ]) {
+    testWidgets('working day review and report at ${size.width}px', (tester) async {
+      final database = RegisterDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      addTearDown(Get.reset);
+      final controller = _ShiftRegister(database, showClosingAmounts: true);
+      controller.operator.value = controller.operator.value!.copyWith(role: 'owner');
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(GetMaterialApp(
+        translations: PosTranslations(),
+        locale: locale,
+        supportedLocales: const [Locale('en'), Locale('km')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: Scaffold(body: ShiftView(controller)),
+      ));
+      await tester.pumpAndSettle();
+      final open = find.widgetWithText(TextButton, 'shift_day_report'.tr);
+      await tester.ensureVisible(open);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      final review = find.byType(ShiftDayReview);
+      expectShiftPresentation(tester, review, size);
+      final reports = find.descendant(
+        of: review,
+        matching: find.widgetWithText(OutlinedButton, 'shift_reports'.tr),
+      );
+      await tester.tap(reports);
+      await tester.pumpAndSettle();
+      final report = find.byType(ShiftReportDialog);
+      expectShiftPresentation(tester, report, size);
+      expect(tester.widget<ShiftReportDialog>(report).day, isTrue);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(review, findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(review, findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    });
+
     for (final showClosingAmounts in [true, false]) {
       testWidgets(
         'shift closing amounts=$showClosingAmounts in ${locale.languageCode} at ${size.width}px',
@@ -349,9 +568,11 @@ void main() {
           final controller = _ShiftRegister(
             database,
             showClosingAmounts: showClosingAmounts,
-          );
-          await tester.binding.setSurfaceSize(size);
-          addTearDown(() => tester.binding.setSurfaceSize(null));
+          )..closeSucceeds = true;
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = size;
+          addTearDown(tester.view.resetDevicePixelRatio);
+          addTearDown(tester.view.resetPhysicalSize);
           await tester.pumpWidget(
             GetMaterialApp(
               translations: PosTranslations(),
@@ -384,6 +605,8 @@ void main() {
           await tester.ensureVisible(find.text('close_shift'.tr));
           await tester.tap(find.text('close_shift'.tr));
           await tester.pumpAndSettle();
+          final closeShift = find.byType(CloseShiftDialogWidget);
+          expectShiftPresentation(tester, closeShift, size);
           expect(find.text('shift_closing_amount'.tr), findsOneWidget);
           expect(
             find.textContaining(r'$16.50'),
@@ -400,6 +623,7 @@ void main() {
           await tester.enterText(find.byType(EditableText).first, '16.00');
           await tester.tap(find.text('shift_review_count'.tr));
           await tester.pumpAndSettle();
+          expectShiftPresentation(tester, closeShift, size);
           expect(
             find.textContaining(r'$16.50'),
             showClosingAmounts ? findsOneWidget : findsNothing,
@@ -435,6 +659,7 @@ void main() {
                 .single['declared_minor'],
             1600,
           );
+          expectShiftPresentation(tester, find.byType(ShiftReportDialog), size);
           expect(tester.takeException(), isNull);
           await tester.pumpWidget(const SizedBox.shrink());
           await tester.pumpAndSettle();

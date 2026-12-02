@@ -17,6 +17,16 @@ export const controlPages = {
   printers: { path: "/selling/printers", label: "Printers" },
   posCustomers: { path: "/selling/customers", label: "Customers" },
   salesList: { path: "/selling/sales", label: "Sales" },
+  pendingSales: { path: "/selling/pending-sales", label: "Pending Sales" },
+  tablePlan: { path: "/selling/table-plan", label: "Table Plan" },
+  workingDays: { path: "/selling/working-days", label: "Working Days" },
+  cashierShifts: { path: "/selling/cashier-shifts", label: "Cashier Shifts" },
+  saleSummaryReport: { path: "/selling/reports/sale-summary", label: "Sale Summary Report" },
+  saleTransactionReport: { path: "/selling/reports/sale-transaction", label: "Sale Transaction" },
+  hourlySaleSummary: { path: "/selling/reports/hourly-sale-summary", label: "Hourly Sale Summary" },
+  topSaleReport: { path: "/selling/reports/top-sale", label: "Top Sale Report" },
+  paymentTypeBreakdown: { path: "/selling/reports/payment-type-breakdown", label: "Payment Type Breakdown Summary Report" },
+  voidSaleReport: { path: "/selling/reports/void-sale", label: "Void Sale Report" },
   orders: { path: "/orders", label: "Online Orders" },
   bookings: { path: "/bookings", label: "Bookings" },
   telegramNotifications: { path: "/telegram-notifications", label: "Telegram notifications" },
@@ -31,7 +41,9 @@ export const controlPageIds = Object.keys(controlPages) as ControlPage[];
 
 // These pages use the plan's POS setting instead of its menu feature list.
 export const sellingControlPages: readonly ControlPage[] = [
-  "sellingOverview", "posProfiles", "posSaleTypes", "deliveryCompanies", "revenueGroups", "posPaymentTypes", "printers", "posCustomers", "salesList", "documentSeries",
+  "workingDays", "cashierShifts",
+  "saleSummaryReport", "saleTransactionReport", "hourlySaleSummary", "topSaleReport", "paymentTypeBreakdown", "voidSaleReport",
+  "sellingOverview", "posProfiles", "posSaleTypes", "deliveryCompanies", "revenueGroups", "posPaymentTypes", "printers", "posCustomers", "salesList", "pendingSales", "tablePlan", "documentSeries",
 ];
 
 export const catalogReaderPages: ControlPage[] = [

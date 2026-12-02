@@ -81,6 +81,7 @@ import {
 } from "./posApiShifts";
 import { openOperatorAdmin, openSetupAdmin } from "./posSetupAdmin";
 import { posPlanEnabled } from "./subscriptionPlans";
+import { readTableGroups, tableGroupLayout, tableGroupImage } from "./posTableLayouts";
 
 function unauthenticated(): never {
   throw new PosError(401, "INVALID_POS_SESSION", "Sign in to the POS API");
@@ -735,6 +736,22 @@ export async function handlePosApi(
       if(readOnly)throw new PosError(402,"READ_ONLY","The profile is read only.");
       return path.endsWith('/images')?await uploadReceiptImage(request,env,identity.business_id):respond(await migrateProfileReceiptImages(env,identity.business_id,profile.id));
     }
+    if (path === "/settings/currency-rounding") {
+      if (identity.role !== "owner") throw new PosError(403, "OWNER_REQUIRED", "Only the owner may change currency rounding.");
+      if (request.method === "GET") return respond({enabled: context.config.currency_rounding_enabled === true, version: profile.version});
+      if (request.method !== "PUT") return methodNotAllowed();
+      if (readOnly) throw new PosError(402, "READ_ONLY", "The profile is read only.");
+      const body = await bodyOf(request);
+      const enabled = boolean(body.enabled, "enabled");
+      const version = integer(body.version, "version", 0);
+      const saved = await sql(db, `UPDATE pos_profiles SET
+        config_json=json_set(config_json,'$.currency_rounding_enabled',json(?)),
+        pending_config_json=CASE WHEN pending_config_json IS NULL THEN NULL ELSE json_set(pending_config_json,'$.currency_rounding_enabled',json(?)) END,
+        version=version+1 WHERE id=? AND business_id=? AND version=? RETURNING version`,
+        JSON.stringify(enabled), JSON.stringify(enabled), profile.id, identity.business_id, version).first<{version:number}>();
+      if (!saved) throw new PosError(409, "SETTINGS_CHANGED", "Refresh settings and try again.");
+      return respond({enabled, version: saved.version});
+    }
     if (path === "/settings/pos-receipt") {
       if(request.method==="GET"){const receipt=JSON.parse(profile.config_json).pos_receipt;return respond({pos_receipt:receipt?receiptImageUrls(receipt,url.origin):null});}
       if (request.method !== "PUT") return methodNotAllowed();
@@ -832,6 +849,7 @@ export async function handlePosApi(
         capabilities: {
           mini_apps: true,
           additional_table_bills: true,
+          table_layout_config: true,
           table_bill_changes: true,
           split_bill: true,
           repeat_bill_split: true,
@@ -859,6 +877,7 @@ export async function handlePosApi(
           item_discount_details: true,
           bill_discount: true,
           sale_tips: true,
+          currency_rounding: true,
           sale_notes: true,
           shift_management: true,
           customer_directory: true,
@@ -882,6 +901,17 @@ export async function handlePosApi(
     if (path === "/catalog")
       return request.method === "GET"
         ? await getCatalog(env, deps, context, url)
+        : methodNotAllowed();
+    const layoutImage = path.match(/^\/table-groups\/([a-zA-Z0-9_-]{1,80})\/layout\/images(?:\/([0-9a-f]{64}))?$/);
+    if (layoutImage) return await tableGroupImage(context, request, layoutImage[1], layoutImage[2], readOnly, env);
+    if (path === "/table-groups")
+      return request.method === "GET"
+        ? await readTableGroups(context, url)
+        : methodNotAllowed();
+    const tableLayout = path.match(/^\/table-groups\/([a-zA-Z0-9_-]{1,80})\/layout$/);
+    if (tableLayout)
+      return ["GET", "PUT"].includes(request.method)
+        ? await tableGroupLayout(context, request, tableLayout[1], readOnly, env)
         : methodNotAllowed();
     if (path === "/tables")
       return request.method === "GET"

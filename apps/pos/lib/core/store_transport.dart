@@ -93,14 +93,16 @@ class StoreEndpoint {
 }
 
 class StoreInvitation {
-  const StoreInvitation(this.endpoint, this.secret);
+  const StoreInvitation(this.endpoint, this.secret, {this.setup});
 
   final StoreEndpoint endpoint;
   final String secret;
+  final StorePairingSetup? setup;
+  static const maxLength = 2048;
 
   factory StoreInvitation.parse(String input) {
     final code = input.trim();
-    if (code.length > 512 || !code.startsWith('EMPOS1.')) {
+    if (code.length > maxLength || !code.startsWith('EMPOS1.')) {
       throw invalidPairingCode;
     }
     try {
@@ -114,6 +116,9 @@ class StoreInvitation {
       return StoreInvitation(
         StoreEndpoint(data['url'] as String, data['pin'] as String),
         secret,
+        setup: data['setup'] == null
+            ? null
+            : StorePairingSetup.fromJson(jsonObject(data['setup'])),
       );
     } on FormatException {
       throw invalidPairingCode;
@@ -127,9 +132,52 @@ class StoreInvitation {
       'url': endpoint.uri.toString(),
       'pin': endpoint.fingerprint,
       'secret': secret,
+      if (setup != null) 'setup': setup!.toJson(),
     });
     return 'EMPOS1.${base64UrlEncode(utf8.encode(value)).replaceAll('=', '')}';
   }
+}
+
+/// Discovery hints only: verify these against the authenticated API context.
+/// API origins and credentials are deliberately never accepted from a QR.
+class StorePairingSetup {
+  const StorePairingSetup({
+    required this.businessId,
+    required this.businessSlug,
+    required this.branchId,
+    required this.profileId,
+  });
+  final String businessId;
+  final String businessSlug;
+  final String branchId;
+  final String profileId;
+
+  factory StorePairingSetup.fromJson(Json data) {
+    String field(String key) {
+      final value = data[key];
+      if (value is! String ||
+          value.isEmpty ||
+          value.length > 128 ||
+          value.trim() != value ||
+          RegExp(r'[\x00-\x1f\x7f]').hasMatch(value)) {
+        throw invalidPairingCode;
+      }
+      return value;
+    }
+
+    return StorePairingSetup(
+      businessId: field('business_id'),
+      businessSlug: field('business_slug'),
+      branchId: field('branch_id'),
+      profileId: field('profile_id'),
+    );
+  }
+  Json toJson() => {
+    'business_id': businessId,
+    'business_slug': businessSlug,
+    'branch_id': branchId,
+    'profile_id': profileId,
+  };
 }
 
 bool isStoreSecret(String value) =>

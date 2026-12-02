@@ -339,6 +339,8 @@ class SaleSync {
           final isSale = event.kind == 'submit_sale' || event.kind == 'checkout';
           final hasNote = isSale && payload['note'] != null;
           final tip = (payload['tip_minor'] as int?) ?? 0;
+          final rounding = (payload['currency_rounding_minor'] as int?) ?? 0;
+          final reversedRounding = (payload['expected_currency_rounding_minor'] as int?) ?? 0;
           final reversedTip = (payload['expected_tip_minor'] as int?) ?? 0;
           if (event.kind == 'split_bill') {
             _requireSplit(await api.request(ApiEndpoint.context, token: token), payload);
@@ -351,7 +353,7 @@ class SaleSync {
               _hasItemDiscountDetails(payload) ||
               (isSale && payload.containsKey('bill_discount')) ||
               tip != 0 ||
-              reversedTip != 0 ||
+              reversedTip != 0 || rounding != 0 || reversedRounding != 0 ||
               hasNote) {
             final context = await api.request(
               ApiEndpoint.context,
@@ -361,6 +363,10 @@ class SaleSync {
             _requireTableChanges(context, payload);
             _requireLineDetails(context, payload);
             _requireSaleTips(context, tip + reversedTip);
+            if ((rounding != 0 || reversedRounding != 0) &&
+                (context['capabilities'] as Map?)?['currency_rounding'] != true) {
+              throw const PosApiError(503, 'SERVER_UPGRADE_REQUIRED', 'Waiting for currency-rounding support.');
+            }
             if (hasNote &&
                 (context['capabilities'] as Map?)?['sale_notes'] != true) {
               throw const PosApiError(
@@ -420,9 +426,12 @@ class SaleSync {
                   result['note'] != payload['note']) ||
               (isSale && !_billDiscountMatches(payload, result)) ||
               (event.kind == 'checkout' && (result['tip_minor'] ?? 0) != tip) ||
+              (event.kind == 'checkout' && (result['currency_rounding_minor'] ?? 0) != rounding) ||
+              (event.kind == 'checkout' && rounding != 0 && result['currency_rounding_rule'] != payload['currency_rounding_rule']) ||
               (reversal != null &&
                   (result['reverses_sale_id'] != reversal['original_sale_id'] ||
                       (result['tip_minor'] ?? 0) != -reversedTip ||
+                      (result['currency_rounding_minor'] ?? 0) != -reversedRounding ||
                       result['total_minor'] !=
                           -(reversal['expected_total_minor'] as int)))) {
             throw const PosApiError(
@@ -493,6 +502,10 @@ class SaleSync {
 
     final request = jsonObject(jsonDecode(sale.request));
     final tip = (request['tip_minor'] as int?) ?? 0;
+    final rounding = (request['currency_rounding_minor'] as int?) ?? 0;
+    if (rounding != 0 && (context['capabilities'] as Map?)?['currency_rounding'] != true) {
+      throw const PosApiError(503, 'SERVER_UPGRADE_REQUIRED', 'Waiting for currency-rounding support.');
+    }
     _requireSaleTips(context, tip);
     if (sale.reversesSaleId != null) {
       final original = request['original_sale_id'] as String;
@@ -508,11 +521,13 @@ class SaleSync {
           'expected_total_minor': request['expected_total_minor'],
           'revision': ?request['revision'],
           if (tip != 0) 'expected_tip_minor': -tip,
+          if (rounding != 0) 'expected_currency_rounding_minor': -rounding,
         },
       );
       if (reversal['reverses_sale_id'] != original ||
           reversal['total_minor'] != sale.total ||
           (reversal['tip_minor'] ?? 0) != tip ||
+          (reversal['currency_rounding_minor'] ?? 0) != rounding ||
           reversal['currency'] != sale.currency) {
         throw const PosApiError(
           409,
@@ -620,13 +635,17 @@ class SaleSync {
           'posting_date': savedDraft['posting_date'],
         'payments': request['payments'],
         if (tip != 0) 'tip_minor': tip,
+        if (rounding != 0) 'currency_rounding_minor': rounding,
+        if (rounding != 0) 'currency_rounding_rule': request['currency_rounding_rule'],
       },
     );
-    if ((receipt['tip_minor'] ?? 0) != tip) {
+    if ((receipt['tip_minor'] ?? 0) != tip ||
+        (receipt['currency_rounding_minor'] ?? 0) != rounding ||
+        (rounding != 0 && receipt['currency_rounding_rule'] != request['currency_rounding_rule'])) {
       throw const PosApiError(
         409,
         'BAD_SERVER_DATA',
-        'The checkout acknowledgment does not match the saved tip.',
+        'The checkout acknowledgment does not match the saved settlement.',
       );
     }
     await database.saveSettlement(sale.id, receipt);

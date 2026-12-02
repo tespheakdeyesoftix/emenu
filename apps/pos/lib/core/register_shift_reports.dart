@@ -108,7 +108,7 @@ class RegisterShiftReports {
     return {
       ..._historyRow(shift),
       'local_only': true,
-      'sales': _saleTotals(sales),
+      ..._saleTotals(sales),
       if (includeProducts) 'product_rows': await _productRows(sales),
       if (includeBills)
         'bill_rows': await _reportBills(
@@ -553,8 +553,9 @@ class RegisterShiftReports {
     return groups.values.toList();
   }
 
-  List<Json> _saleTotals(List<LocalSale> sales) {
+  Json _saleTotals(List<LocalSale> sales) {
     final groups = <(String, String?), Json>{};
+    final taxes = <(String, String?, String, num?, bool), Json>{};
     for (final sale in sales) {
       final data = jsonObjectFromString(sale.request);
       final draft = data['draft'] as Map?;
@@ -573,6 +574,7 @@ class RegisterShiftReports {
           'exchange_rate': rate,
           'amount_minor': 0,
           'tip_minor': 0,
+          'currency_rounding_minor': 0,
           'paid_bills': 0,
           'billed_minor': 0,
           'refunds_minor': 0,
@@ -583,6 +585,8 @@ class RegisterShiftReports {
         },
       );
       row['amount_minor'] = (row['amount_minor'] as int) + sale.total;
+      row['currency_rounding_minor'] = (row['currency_rounding_minor'] as int) +
+          ((settlement?['currency_rounding_minor'] ?? data['currency_rounding_minor'] ?? 0) as int);
       row['tip_minor'] =
           (row['tip_minor'] as int) +
           ((settlement?['tip_minor'] ?? data['tip_minor'] ?? 0) as int);
@@ -594,23 +598,48 @@ class RegisterShiftReports {
         row['refunds_minor'] = (row['refunds_minor'] as int) - sale.total;
       }
       final quote = jsonRows(data['quote']);
+      int? savedAmount(String field) {
+        final value = settlement?[field] ??
+            (data['bill_totals'] as Map?)?[field] ??
+            data[field];
+        if (value is int) return value;
+        if (quote.isEmpty) return null;
+        return quote.fold<int>(0, (sum, line) => sum + (line[field] as int? ?? 0));
+      }
       for (final field in ['subtotal_minor', 'discount_minor', 'tax_minor']) {
         final accumulated = row[field] as int?;
-        final amount =
-            settlement?[field] ??
-            (data['bill_totals'] as Map?)?[field] ??
-            (quote.isEmpty
-                ? null
-                : quote.fold<int>(
-                    0,
-                    (total, line) => total + (line[field] as int? ?? 0),
-                  ));
-        row[field] = accumulated == null || amount is! int
+        final amount = savedAmount(field);
+        row[field] = accumulated == null || amount == null
             ? null
             : accumulated + amount;
       }
+      final tax = savedAmount('tax_minor');
+      if (tax == null) continue;
+      final amounts = [
+        for (var i = 1; i <= 3; i++) savedAmount('tax_${i}_amount') ?? 0,
+      ];
+      final rule = settlement?['tax_rule'] ?? data['tax_rule'];
+      final legacyRate = (settlement?['tax_rate_bps'] ?? data['tax_rate_bps'] ??
+          (data['receipt'] as Map?)?['tax_rate_bps']) as num?;
+      final itemized = tax == amounts.fold<int>(0, (sum, value) => sum + value);
+      final group = taxes.putIfAbsent(
+        (sale.currency, rate, jsonEncode(rule), legacyRate, itemized),
+        () => {
+          'currency': sale.currency,
+          'exchange_rate': rate,
+          'tax_rule': rule,
+          'tax_rate_bps': legacyRate,
+          'tax_minor': 0,
+          for (var i = 1; i <= 3; i++) 'tax_${i}_amount': 0,
+        },
+      );
+      group['tax_minor'] = (group['tax_minor'] as int) + tax;
+      for (final (index, value) in amounts.indexed) {
+        final key = 'tax_${index + 1}_amount';
+        group[key] = (group[key] as int) + value;
+      }
     }
-    return groups.values.toList();
+    return {'sales': groups.values.toList(), 'tax_rows': taxes.values.toList()};
   }
 
   Future<List<Json>> _closingBreakdown(String epoch, Json shift) async {
@@ -691,7 +720,7 @@ class RegisterShiftReports {
             'currency': row['currency'],
           },
       ],
-      'sales': _saleTotals(sales),
+      ..._saleTotals(sales),
       if (includeProducts) 'product_rows': await _productRows(sales),
       if (includeBills) 'bill_rows': await _reportBills(sales, id, day: false),
       'payments': _paymentTotals(
@@ -816,7 +845,7 @@ class RegisterShiftReports {
       ...day,
       'shifts': shifts,
       'register_count': registers.length,
-      'sales': _saleTotals(sales),
+      ..._saleTotals(sales),
       if (includeProducts) 'product_rows': await _productRows(sales),
       if (includeBills) 'bill_rows': await _reportBills(sales, id, day: true),
       'payments': _paymentTotals(sales, const []),

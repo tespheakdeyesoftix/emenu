@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../auths/login_service.dart';
+import '../auths/widgets/authorize_action_dialog.dart';
 import '../core/currency_format.dart';
 import '../core/api_endpoint.dart';
 import '../core/pos_api.dart';
@@ -14,6 +16,8 @@ import '../features/shifts/widgets/close_shift_dialog_widget.dart';
 import '../features/shifts/widgets/open_shift_dialog_widget.dart';
 import '../features/shifts/widgets/pending_shift_orders_dialog.dart';
 import '../features/sales/sale/sale_service.dart';
+import '../shared/app_theme.dart';
+import '../shared/detail_dialog.dart';
 import '../shared/forms/app_selection_field.dart';
 import '../shared/forms/app_text_field.dart';
 import '../shared/surface_card.dart';
@@ -24,8 +28,8 @@ import 'shift_pending_bills.dart';
 enum _ShiftTab { current, pending, reports }
 
 class ShiftView extends StatefulWidget {
-  const ShiftView(this.controller, {super.key, this.showConnection = true});
-  final bool showConnection;
+  const ShiftView(this.controller, {super.key, this.layout});
+  final Widget Function(Widget body, {Widget? trailing})? layout;
 
   final RegisterController controller;
 
@@ -48,6 +52,7 @@ class _ShiftViewState extends State<ShiftView> {
   bool queueError = false, allShifts = false;
   int remoteRequest = 0;
   bool readingRemoteQueue = false;
+  bool authorizingDrawer = false;
   int request = 0;
 
   Json get business => jsonObject(controller.context['business']);
@@ -388,7 +393,7 @@ class _ShiftViewState extends State<ShiftView> {
       final rows = jsonRows(preview['counts']);
       final showClosingAmounts =
           controller.config['show_cash_float_closing_amount'] != false;
-      final result = await showDialog<ShiftClosingInput>(
+      final result = await showResponsiveDialog<ShiftClosingInput>(
         context: context,
         builder: (_) => CloseShiftDialogWidget(
           rows: rows,
@@ -443,7 +448,7 @@ class _ShiftViewState extends State<ShiftView> {
       }
       if (!mounted) return;
       final pending = _pendingBills({...preview, ...review});
-      final confirmed = await showDialog<ShiftClosingInput>(
+      final confirmed = await showResponsiveDialog<ShiftClosingInput>(
         context: context,
         barrierDismissible: false,
         builder: (_) => CloseShiftDialogWidget(
@@ -488,7 +493,7 @@ class _ShiftViewState extends State<ShiftView> {
       if (!mounted) return;
       if (saved) {
         if (detailsEnabled) {
-          await showDialog<bool>(
+          await showResponsiveDialog<bool>(
             context: context,
             builder: (_) => ShiftReportDialog(controller, id),
           );
@@ -503,6 +508,40 @@ class _ShiftViewState extends State<ShiftView> {
       }
       await controller.refreshRegister();
       changed = true;
+    }
+  }
+
+  Future<void> _openCashDrawer() async {
+    if (authorizingDrawer || controller.busy.value) return;
+    final actor = controller.operator.value?.id;
+    final setup = controller.installation.value;
+    final shift = (controller.context['cashier_shift'] as Map?)?['id'];
+    if (actor == null || setup == null || shift == null ||
+        controller.context['read_only'] == true) {
+      return;
+    }
+    setState(() => authorizingDrawer = true);
+    try {
+      final authorized = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => AuthorizeActionDialog(
+          service: LoginService(controller),
+          title: 'open_cash_drawer',
+        ),
+      );
+      if (!mounted || authorized != true ||
+          controller.stage.value != RegisterStage.ready ||
+          controller.operator.value?.accessRevoked != false ||
+          controller.operator.value?.id != actor ||
+          controller.installation.value != setup ||
+          (controller.context['cashier_shift'] as Map?)?['id'] != shift ||
+          controller.context['read_only'] == true) {
+        return;
+      }
+      await controller.run(controller.sales.openCashDrawer);
+    } finally {
+      if (mounted) setState(() => authorizingDrawer = false);
     }
   }
 
@@ -579,7 +618,7 @@ class _ShiftViewState extends State<ShiftView> {
       'open_bills': bills.values.toList(),
       if (unsent) 'pending_sync': true,
     };
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showResponsiveDialog<bool>(
       context: context,
       builder: (_) => ShiftDayReview(
         report,
@@ -591,7 +630,7 @@ class _ShiftViewState extends State<ShiftView> {
         register: register?.toString(),
         unsent: unsent,
         onReports: manager
-            ? () => showDialog<void>(
+            ? () => showResponsiveDialog<void>(
                 context: context,
                 builder: (_) => ShiftReportDialog(
                   controller,
@@ -609,7 +648,7 @@ class _ShiftViewState extends State<ShiftView> {
         {},
       );
       if (ok && mounted && manager && detailsEnabled) {
-        await showDialog<void>(
+        await showResponsiveDialog<void>(
           context: context,
           builder: (_) => ShiftReportDialog(controller, id, day: true),
         );
@@ -701,6 +740,9 @@ class _ShiftViewState extends State<ShiftView> {
 
   @override
   Widget build(BuildContext context) => Obx(() {
+    if (controller.mobileOrderMode) {
+      return Center(child: Text('device_mode_order_only'.tr));
+    }
     final settings = controller.context;
     final day = settings['working_day'] as Json?;
     final shift = settings['cashier_shift'] as Json?;
@@ -743,6 +785,7 @@ class _ShiftViewState extends State<ShiftView> {
                   ?.where((job) => job['status'] == 'attention')
                   .firstOrNull?['last_error']
               as String?;
+    final showSyncStatus = syncError != null || head != null || (pending ?? 0) > 0;
     final operator = controller.operator.value;
     final profile = controller.installation.value?.profileId;
     final summary =
@@ -845,7 +888,7 @@ class _ShiftViewState extends State<ShiftView> {
                   children: [
                     if (summary != null && totals != null)
                       TextButton.icon(
-                        onPressed: () => showDialog<void>(
+                        onPressed: () => showResponsiveDialog<void>(
                           context: context,
                           builder: (_) => ShiftReportDialog(
                             controller,
@@ -873,19 +916,54 @@ class _ShiftViewState extends State<ShiftView> {
         ),
     ];
     final cashActions = [
+      if (shiftId != null)
+        OutlinedButton.icon(
+          onPressed: !controller.busy.value && !authorizingDrawer && settings['read_only'] != true
+              ? _openCashDrawer
+              : null,
+          icon: const Icon(Icons.point_of_sale_outlined, size: 18),
+          label: Text('open_cash_drawer'.tr),
+        ),
       if (shiftId != null && floatTypes.isNotEmpty)
         for (final (kind, icon) in [
           ('cash_in', Icons.add_rounded),
           ('cash_out', Icons.remove_rounded),
         ])
-          OutlinedButton.icon(
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: kind == 'cash_in'
+                  ? AppColors.success
+                  : Theme.of(context).colorScheme.error,
+              foregroundColor: Colors.white,
+            ),
             onPressed: canOpen ? () => _cashMovement(shiftId, kind) : null,
             icon: Icon(icon, size: 18),
             label: Text(kind.tr),
           ),
     ];
 
-    return Align(
+    final appBarActions = Wrap(
+      spacing: 8,
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        ShiftStatusPill(
+          (online
+                  ? (paired ? 'shift_store_connected' : 'online')
+                  : (paired ? 'shift_store_disconnected' : 'shift_cloud_offline'))
+              .tr,
+          online ? Icons.wifi : Icons.wifi_off,
+          tone: online ? ShiftStatusTone.positive : ShiftStatusTone.warning,
+        ),
+        if (!reportTab)
+          IconButton.outlined(
+            onPressed: loading || controller.busy.value ? null : _refresh,
+            tooltip: 'refresh'.tr,
+            icon: const Icon(Icons.refresh),
+          ),
+      ],
+    );
+    final body = Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 1480),
@@ -936,27 +1014,12 @@ class _ShiftViewState extends State<ShiftView> {
                       },
                     ),
                   ),
-                  Wrap(
+                  if (showSyncStatus || commandPending) Wrap(
                     spacing: 8,
                     runSpacing: 6,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      if (widget.showConnection) ShiftStatusPill(
-                        (online
-                                ? (paired ? 'shift_store_connected' : 'online')
-                                : (paired
-                                      ? 'shift_store_disconnected'
-                                      : 'shift_cloud_offline'))
-                            .tr,
-                        online ? Icons.wifi : Icons.wifi_off,
-                        tone: online
-                            ? ShiftStatusTone.positive
-                            : ShiftStatusTone.warning,
-                      ),
-                      if (syncError != null ||
-                          head?.status == 'attention' ||
-                          (pending ?? 0) > 0 ||
-                          head != null)
+                      if (showSyncStatus)
                         InkWell(
                           borderRadius: BorderRadius.circular(9),
                           onTap: (billCount ?? 0) > 0
@@ -977,14 +1040,6 @@ class _ShiftViewState extends State<ShiftView> {
                           'SHIFT_COMMAND_PENDING'.tr,
                           Icons.hourglass_top,
                           tone: ShiftStatusTone.warning,
-                        ),
-                      if (!reportTab)
-                        IconButton.outlined(
-                          onPressed: loading || controller.busy.value
-                              ? null
-                              : _refresh,
-                          tooltip: 'refresh'.tr,
-                          icon: const Icon(Icons.refresh),
                         ),
                     ],
                   ),
@@ -1085,6 +1140,8 @@ class _ShiftViewState extends State<ShiftView> {
         ),
       ),
     );
+    return widget.layout?.call(body, trailing: appBarActions) ??
+        Scaffold(appBar: AppBar(title: Text('shift'.tr), actions: [appBarActions]), body: body);
   });
 }
 

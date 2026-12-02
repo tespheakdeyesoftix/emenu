@@ -398,11 +398,17 @@ class SettingService extends GetxService {
     String expectedScope,
     String printerId,
     List<ReceiptPrinterSettings> devices,
-  ) {
-    if (scope != expectedScope ||
-        !printers.any((printer) => printer['id'] == printerId)) {
+  ) async {
+    final logical = printers.where((printer) => printer['id'] == printerId).firstOrNull;
+    if (scope != expectedScope || logical == null) {
       throw const FormatException('SELECTION_CHANGED');
     }
-    return mappings.save(expectedScope, printerId, devices);
+    if (logical['printer_type'] == 'Receipt Printer') {
+      for (final device in devices.where((device) => !device.raw)) {
+        await WindowsReceiptPrinter().prepareDriverDrawer(device);
+      }
+      if (scope != expectedScope) throw const FormatException('SELECTION_CHANGED');
+    }
+    await mappings.save(expectedScope, printerId, devices);
   }
 }

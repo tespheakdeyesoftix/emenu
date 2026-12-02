@@ -1,10 +1,11 @@
+import { pendingSaleStatuses } from "../../../shared/pendingSales";
 import { chooseDeliveryCompany, deliveryCompanyNameSql } from "./posDeliveryCompanies";
 import { issueDocuments } from "./posDocumentNumbers";
 import { chooseSaleType, guardSaleTypes, saleTypeNameSql } from "./posSaleTypes";
 import { requirePosPermission, requireLinePermissions } from "./posPermissions";
 import type { PosTaxRule } from "../../../shared/posProfile";
 import type { Env } from "./index";
-import { lineGross, saleLineEdits, saleLines, saleLineTotals, saleQuantity, secondaryToPrimary } from "./posApiCatalog";
+import { lineGross, saleLineEdits, saleLines, saleLineTotals, saleQuantity, secondaryToPrimary, primaryToSecondary } from "./posApiCatalog";
 import { readTaxRules } from "./posApiTaxRules";
 import {
   boolean,
@@ -21,6 +22,7 @@ import {
   object,
   optionalText,
   pageOf,
+  pagination,
   paymentTypes,
   registerTaxSettings,
   promoteProfile,
@@ -51,7 +53,7 @@ const amountInserts = amountColumns.map(() => "?").join(",");
 const amountReversal = amountColumns.map((column) => "-" + column).join(",");
 const calculatedAmounts = "total_tax_amount total_amount";
 const salesColumns = `id sale_type delivery_company document_number branch_id profile_id working_day_id shift_id reverses_sale_id status revision business_date
-  currency secondary_exchange_rate tax_mode tax_rate_bps ${amountFields} ${calculatedAmounts} tip_minor table_id table_code
+  currency secondary_exchange_rate tax_mode tax_rate_bps ${amountFields} ${calculatedAmounts} tip_minor currency_rounding_minor currency_rounding_rule table_id table_code
   table_label guest_cover customer_id customer_name note reason created_at created_by updated_at updated_by settled_at settled_by
   split_root_id split_rounding_minor`;
 const lineColumns = `id line_number product_id revenue_group product_code product_name portion_id portion_name
@@ -133,6 +135,8 @@ export type Sale = {
   bill_discount_json: string | null;
   total_minor: number;
   tip_minor: number;
+  currency_rounding_minor: number;
+  currency_rounding_rule: string | null;
   table_id: string | null;
   table_code: string | null;
   table_label: string | null;
@@ -244,33 +248,219 @@ function billPostingDate(context: PosContext, input: unknown, operatingDate: str
   return value;
 }
 
+const businessSaleSorts = {
+  activity_at: "CASE WHEN s.status='paid' THEN COALESCE(s.settled_at,s.created_at) ELSE s.created_at END",
+  created_at: "s.created_at",
+  business_date: "s.business_date",
+  total_minor: "s.total_minor",
+  customer_name: "s.customer_name COLLATE NOCASE",
+  document_number: "COALESCE(NULLIF(s.document_number,''),s.id) COLLATE NOCASE",
+} as const;
+
+export async function readBusinessSaleFilterOptions(db: D1Database, businessId: string) {
+  const [customers,tables,branches,profiles,saleTypes,paymentTypes] = await db.batch([
+    sql(db, `WITH history AS (
+      SELECT customer_id,customer_name,row_number() OVER (PARTITION BY customer_id ORDER BY created_at DESC,id DESC) AS position
+      FROM sales WHERE business_id=?1
+    ) SELECT id,name FROM pos_customers WHERE business_id=?1
+    UNION ALL SELECT customer_id AS id,customer_name AS name FROM history h WHERE position=1
+      AND NOT EXISTS (SELECT 1 FROM pos_customers c WHERE c.business_id=?1 AND c.id=h.customer_id)
+    ORDER BY name COLLATE NOCASE,id`,businessId),
+    sql(db, `WITH history AS (
+      SELECT s.table_id,s.table_code,s.table_label,b.name AS branch_name,
+        row_number() OVER (PARTITION BY s.table_id ORDER BY s.created_at DESC,s.id DESC) AS position
+      FROM sales s JOIN branches b ON b.business_id=s.business_id AND b.id=s.branch_id
+      WHERE s.business_id=?1 AND s.table_id IS NOT NULL
+    ) SELECT t.id,t.code,t.label,b.name AS branch_name FROM restaurant_tables t
+      JOIN branches b ON b.business_id=t.business_id AND b.id=t.branch_id WHERE t.business_id=?1
+    UNION ALL SELECT table_id AS id,table_code AS code,table_label AS label,branch_name FROM history h WHERE position=1
+      AND NOT EXISTS (SELECT 1 FROM restaurant_tables t WHERE t.business_id=?1 AND t.id=h.table_id)
+    ORDER BY branch_name COLLATE NOCASE,code COLLATE NOCASE,id`,businessId),
+    sql(db, "SELECT id,name FROM branches WHERE business_id=? ORDER BY name,id", businessId),
+    sql(db, "SELECT id,name,branch_id FROM pos_profiles WHERE business_id=? ORDER BY name,id", businessId),
+    sql(db, `SELECT json_extract(item.value,'$.code') AS id,json_extract(item.value,'$.name') AS name
+      FROM businesses b,json_each(b.selling_settings_json,'$.sale_types') item WHERE b.id=? ORDER BY json_extract(item.value,'$.sort_order')`, businessId),
+    sql(db, `WITH history AS (
+      SELECT p.payment_type_id,p.payment_type_name,p.currency,
+        row_number() OVER (PARTITION BY p.payment_type_id ORDER BY COALESCE(s.settled_at,s.created_at) DESC,p.id DESC) AS position
+      FROM active_sale_payments p JOIN sales s ON s.id=p.sale_id
+      WHERE s.business_id=?1 AND p.entry_type<>'change'
+    ) SELECT id,name,currency FROM pos_payment_types WHERE business_id=?1
+    UNION ALL SELECT payment_type_id AS id,payment_type_name AS name,currency FROM history h WHERE position=1
+      AND NOT EXISTS (SELECT 1 FROM pos_payment_types p WHERE p.business_id=?1 AND p.id=h.payment_type_id)
+    ORDER BY name COLLATE NOCASE,id`, businessId),
+  ]);
+  return respond({customers:customers.results,tables:tables.results,branches:branches.results,profiles:profiles.results,sale_types:saleTypes.results,payment_types:paymentTypes.results});
+}
+
 export async function readBusinessSales(db: D1Database, url: URL, businessId: string) {
   const filters = ["s.business_id=?"];
-  const values = [businessId];
-  const status = url.searchParams.get("status");
-  const saleType = url.searchParams.get("sale_type");
+  const values: unknown[] = [businessId];
+  const params = url.searchParams;
+  const saleScope = choice(params.get("scope") ?? "all", "scope", ["all", "pending"] as const);
+  if (saleScope === "pending") {
+    filters.push("s.status IN (" + pendingSaleStatuses.map(() => "?").join(",") + ")");
+    values.push(...pendingSaleStatuses);
+  }
+  const status = params.get("status");
+  const saleType = params.get("sale_type");
   if (saleType !== null) { recordId(saleType,"sale_type"); filters.push("s.sale_type=?"); values.push(saleType); }
-  const date = url.searchParams.get("business_date");
+  const date = params.get("business_date");
+  const from = params.get("business_date_from"), to = params.get("business_date_to");
+  if (date !== null && (from !== null || to !== null)) invalid("Use business_date or a date range, not both");
   if (status !== null) {
     choice(status, "status", saleStatuses);
-    filters.push("s.status=?");
-    values.push(status);
+    filters.push("s.status=?");values.push(status);
   }
-  if (date !== null) {
-    validateBusinessDate(date);
-    filters.push("s.business_date=?");
-    values.push(date);
+  if (date !== null) {validateBusinessDate(date);filters.push("s.business_date=?");values.push(date);}
+  if (from !== null) {validateBusinessDate(from);filters.push("s.business_date>=?");values.push(from);}
+  if (to !== null) {validateBusinessDate(to);filters.push("s.business_date<=?");values.push(to);}
+  if (from !== null && to !== null && from>to) invalid("The start date must be on or before the end date");
+  for (const field of ["customer_id","table_id","branch_id","profile_id"] as const) {
+    const value=params.get(field);
+    if(value!==null){recordId(value,field);filters.push(`s.${field}=?`);values.push(value);}
   }
-  return respond(await pageOf(db, url, "sales", `
-    SELECT s.id,s.sale_type,s.delivery_company,${deliveryCompanyNameSql()} AS delivery_company_name,${saleTypeNameSql()} AS sale_type_name,s.document_number,s.business_date,s.created_at,s.customer_name,s.table_label,s.status,
-      s.currency,s.total_minor,s.total_amount,s.total_tax_amount,s.tip_minor,s.reverses_sale_id,${reversalId} AS reversed_by_sale_id,
-      b.name AS branch_name,p.name AS profile_name
-    FROM sales s
-    JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id
-    JOIN branches b ON b.id=s.branch_id AND b.business_id=s.business_id
-    WHERE ${filters.join(" AND ")}
-    ORDER BY s.created_at DESC,s.id DESC
-  `, values));
+  const paymentType = params.get("payment_type_id");
+  if (paymentType !== null) {
+    recordId(paymentType,"payment_type_id");
+    // Match actual active payment entries. Change-only and invalidated payments
+    // from a reopened bill do not make that sale match a payment type.
+    filters.push("EXISTS (SELECT 1 FROM active_sale_payments sp WHERE sp.sale_id=s.id AND sp.payment_type_id=? AND sp.entry_type<>'change')");
+    values.push(paymentType);
+  }
+  const query=(params.get("query")??"").trim();
+  if(query.length>120)invalid("Search must be 120 characters or less");
+  if(query){
+    filters.push(`instr(lower(COALESCE(s.document_number,'')||' '||s.id||' '||s.customer_name||' '||
+      COALESCE(s.table_code,'')||' '||COALESCE(s.table_label,'')||' '||p.name||' '||b.name),lower(?))>0`);
+    values.push(query);
+  }
+  const sort=choice(params.get("sort_by")??"created_at","sort_by",Object.keys(businessSaleSorts) as (keyof typeof businessSaleSorts)[]);
+  const direction=choice(params.get("sort_direction")??"desc","sort_direction",["asc","desc"] as const).toUpperCase();
+  const {page,limit,offset}=pagination(url);
+  const scope=`FROM sales s JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id
+    JOIN branches b ON b.id=s.branch_id AND b.business_id=s.business_id WHERE ${filters.join(" AND ")}`;
+  const [rows,count]=await db.batch([
+    sql(db,`SELECT s.id,s.sale_type,s.delivery_company,${deliveryCompanyNameSql()} AS delivery_company_name,${saleTypeNameSql()} AS sale_type_name,
+      s.document_number,s.business_date,s.created_at,s.updated_at,s.settled_at,s.customer_id,s.customer_name,s.table_id,s.table_code,s.table_label,s.status,
+      s.currency,s.subtotal_minor,s.discount_minor,s.tax_1_amount,s.tax_2_amount,s.tax_3_amount,s.tax_mode,s.tax_rate_bps,
+      s.guest_cover,s.note,s.reason,
+      (SELECT w.document_number FROM working_days w WHERE w.id=s.working_day_id AND w.business_id=s.business_id) AS working_day_number,
+      (SELECT h.document_number FROM cashier_shifts h WHERE h.id=s.shift_id AND h.business_id=s.business_id) AS cashier_shift_number,
+      COALESCE((SELECT u.display_name FROM users u JOIN memberships m ON m.user_id=u.id AND m.business_id=s.business_id WHERE u.id=s.created_by),s.created_by) AS created_by_name,
+      COALESCE((SELECT u.display_name FROM users u JOIN memberships m ON m.user_id=u.id AND m.business_id=s.business_id WHERE u.id=s.settled_by),s.settled_by) AS settled_by_name,
+      s.total_minor,s.total_amount,s.total_tax_amount,s.tip_minor,s.currency_rounding_minor,s.currency_rounding_rule,s.reverses_sale_id,${reversalId} AS reversed_by_sale_id,
+      b.name AS branch_name,p.name AS profile_name ${scope}
+      ORDER BY ${businessSaleSorts[sort]} ${direction},s.id ${direction} LIMIT ? OFFSET ?`,...values,limit,offset),
+    sql(db,`SELECT COUNT(*) AS total ${scope}`,...values),
+  ]);
+  const total=Number((count.results[0] as {total:number}).total);
+  return respond({sales:rows.results,page,page_size:limit,total,has_more:offset+rows.results.length<total});
+}
+
+export async function readBusinessSaleDetail(
+  db: D1Database,
+  businessId: string,
+  id: string,
+) {
+  recordId(id, "sale_id");
+  const selected = salesColumns
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((column) => "s." + column)
+    .join(",");
+  const memberName = (user: string) =>
+    "(SELECT u.display_name FROM users u JOIN memberships m ON m.user_id=u.id AND m.business_id=s.business_id WHERE u.id=" +
+    user +
+    ")";
+  const [sales, lines, payments, reopens, related] = await db.batch<
+    Record<string, unknown>
+  >([
+    sql(
+      db,
+      `SELECT ${selected},b.name AS branch_name,p.name AS profile_name,z.timezone,
+      ${saleTypeNameSql()} AS sale_type_name,${deliveryCompanyNameSql()} AS delivery_company_name,
+      (SELECT w.document_number FROM working_days w WHERE w.id=s.working_day_id AND w.business_id=s.business_id) AS working_day_number,
+      (SELECT h.document_number FROM cashier_shifts h WHERE h.id=s.shift_id AND h.business_id=s.business_id) AS cashier_shift_number,
+      (SELECT g.name FROM restaurant_tables t JOIN table_groups g ON g.id=t.group_id AND g.business_id=t.business_id
+        WHERE t.id=s.table_id AND t.business_id=s.business_id AND t.branch_id=s.branch_id) AS table_group_name,
+      COALESCE(NULLIF(json_extract(s.receipt_json,'$.created_by_name'),''),${memberName("s.created_by")},s.created_by) AS created_by_name,
+      COALESCE(NULLIF(json_extract(s.receipt_json,'$.closed_by_name'),''),${memberName("s.settled_by")},s.settled_by) AS settled_by_name,
+      COALESCE(${memberName("s.updated_by")},s.updated_by) AS updated_by_name,
+      ${reversalId} AS reversed_by_sale_id,
+      json_extract(s.tax_rule_json,'$.tax_1_name') AS tax_1_name,json_extract(s.tax_rule_json,'$.tax_2_name') AS tax_2_name,
+      json_extract(s.tax_rule_json,'$.tax_3_name') AS tax_3_name,
+      json_extract(s.bill_discount_json,'$.note') AS bill_discount_note,
+      CASE WHEN s.bill_discount_json IS NOT NULL THEN s.discount_minor-COALESCE((SELECT SUM(l.discount_minor)
+        FROM sale_products l WHERE l.sale_id=s.id AND l.status<>'void'),0) ELSE 0 END AS bill_discount_amount_minor
+      FROM sales s JOIN branches b ON b.id=s.branch_id AND b.business_id=s.business_id
+      JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id JOIN businesses z ON z.id=s.business_id
+      WHERE s.business_id=? AND s.id=?`,
+      businessId,
+      id,
+    ),
+    sql(
+      db,
+      `SELECT l.id,l.line_key,l.order_session,l.line_number,l.product_id,l.product_code,l.product_name,l.portion_name,l.category_name,l.revenue_group,
+      l.price_list_id,(SELECT name FROM price_lists x WHERE x.id=l.price_list_id AND x.business_id=s.business_id) AS price_list_name,
+      l.quantity,l.unit_price_minor,l.subtotal_minor,l.discount_minor,l.tax_minor,l.total_minor,l.modifiers_json,l.status,l.note,
+      l.is_free,l.free_reason,l.price_change_reason,l.discount_note,l.discount_bps,l.void_reason,l.ordered_at,l.ordered_by_name
+      FROM sale_products l JOIN sales s ON s.id=l.sale_id WHERE s.business_id=? AND s.id=? ORDER BY l.line_number,l.id`,
+      businessId,
+      id,
+    ),
+    sql(
+      db,
+      `SELECT p.id,p.payment_type_id,p.payment_type_name,p.payment_kind,p.currency,p.entry_type,p.amount_minor,p.reference,p.cancelled_at_revision
+      FROM sale_payments p JOIN sales s ON s.id=p.sale_id WHERE s.business_id=? AND s.id=? ORDER BY p.line_number,p.id`,
+      businessId,
+      id,
+    ),
+    sql(
+      db,
+      `SELECT r.paid_revision,r.reopened_at,r.reason,
+      COALESCE(${memberName("r.reopened_by")},r.reopened_by) AS reopened_by_name
+      FROM pos_sale_reopens r JOIN sales s ON s.id=r.sale_id WHERE s.business_id=? AND s.id=? ORDER BY r.reopened_at DESC,r.paid_revision DESC`,
+      businessId,
+      id,
+    ),
+    sql(
+      db,
+      `SELECT r.id,r.document_number,CASE WHEN r.id=s.reverses_sale_id THEN 'original'
+      WHEN r.reverses_sale_id=s.id THEN 'reversal' ELSE 'split' END AS relationship
+      FROM sales s JOIN sales r ON r.business_id=s.business_id AND r.id<>s.id
+      AND (r.id=s.reverses_sale_id OR r.reverses_sale_id=s.id OR r.id=s.split_root_id OR r.split_root_id=s.id)
+      WHERE s.business_id=? AND s.id=? ORDER BY r.created_at,r.id`,
+      businessId,
+      id,
+    ),
+  ]);
+  const sale = sales.results[0];
+  if (!sale) missing("Sale");
+  const normalizedLines: Record<string, unknown>[] = lines.results.map(
+    ({ modifiers_json, ...line }) => {
+      const modifiers: unknown = JSON.parse(String(modifiers_json));
+      return {
+        ...line,
+        modifiers: Array.isArray(modifiers)
+          ? modifiers.filter((value) => value && typeof value === "object")
+          : [],
+      };
+    },
+  );
+  return respond({
+    sale,
+    lines: normalizedLines.filter((line) => line.status !== "void"),
+    voided_lines: normalizedLines.filter((line) => line.status === "void"),
+    payments: payments.results.filter(
+      (payment) => payment.cancelled_at_revision == null,
+    ),
+    previous_payments: payments.results.filter(
+      (payment) => payment.cancelled_at_revision != null,
+    ),
+    reopens: reopens.results,
+    related_sales: related.results,
+  });
 }
 
 export async function readSellingOverview(db: D1Database, businessId: string, date: string, branchId?: string) {
@@ -695,6 +885,7 @@ export async function saveSale(
   const actor = identity.user_id;
   const body = command.body;
   if (body.tip_minor != null && body.tip_minor !== 0) invalid("Enter the tip at checkout");
+  if (body.currency_rounding_minor != null && body.currency_rounding_minor !== 0) invalid("Enter currency rounding at checkout");
   const additionalTableBill = boolean(body.additional_table_bill ?? false, "additional_table_bill");
   const existing = id ? await findSale(context, id) : null;
   const saleType = await chooseSaleType(db,identity.business_id,body.sale_type,config.default_sale_type,existing?.sale_type,false,config.allowed_sale_types);
@@ -1034,6 +1225,8 @@ function salePayments(
   types: PaymentType[],
   sale: Pick<Sale, "currency" | "secondary_exchange_rate" | "total_minor">,
   tip: number,
+  rounding: number = 0,
+  roundingEnabled: boolean = false,
 ) {
   const entries = list(input, "payments", 60).map((raw, index) => {
     const entry = object(raw);
@@ -1084,7 +1277,12 @@ function salePayments(
       sale.currency,
       sale.secondary_exchange_rate,
     );
-  if (inBaseCurrency(net) !== sale.total_minor + tip)
+  if (rounding !== 0 && (!roundingEnabled || !entries.length ||
+      entries.some(entry => entry.payment_kind !== "cash" || entry.currency !== secondary || entry.entry_type !== "tender") ||
+      net[secondary] !== primaryToSecondary(sale.total_minor + tip, sale.currency, sale.secondary_exchange_rate) ||
+      rounding !== inBaseCurrency(net) - sale.total_minor - tip))
+    conflict("Invalid currency rounding adjustment", "INVALID_CURRENCY_ROUNDING");
+  if (inBaseCurrency(net) !== sale.total_minor + tip + rounding)
     conflict(
       "Net payments must match the bill plus any tip",
       "PAYMENT_TOTAL_MISMATCH",
@@ -1092,6 +1290,13 @@ function salePayments(
   if (tip > 0 && inBaseCurrency(billOnly) > sale.total_minor)
     conflict("Tips must be paid with cash, card, or QR", "TIP_PAYMENT_REQUIRED");
   return entries;
+}
+
+function currencyRounding(body: Record<string, unknown>): number {
+  const amount = integer(body.currency_rounding_minor ?? 0, "currency_rounding_minor", -MAX_AMOUNT, MAX_AMOUNT);
+  if (amount !== 0 && body.currency_rounding_rule !== "cash_secondary_v1")
+    invalid("Unsupported currency rounding rule");
+  return amount;
 }
 
 async function requirePaymentCustomer(
@@ -1166,11 +1371,12 @@ async function checkout(
     conflict("The bill belongs to a different working day", "BILL_WORKING_DAY_CHANGED");
   const tip = integer(command.body.tip_minor ?? 0, "tip_minor", 0, MAX_AMOUNT - sale.total_minor);
   const types = await paymentTypes(context);
+  const adjustment = currencyRounding(command.body);
   const entries = salePayments(
     command.body.payments,
     types,
     sale,
-    tip,
+    tip, adjustment, context.config.currency_rounding_enabled === true,
   );
   await requirePaymentCustomer(context, types, entries, sale.customer_id);
   const guard = openSaleGuard(openGuard(day, shift), sale, revision);
@@ -1196,6 +1402,8 @@ async function checkout(
         sale.id,
       ),
       issueDocuments(context, "sale", businessDate, [{ id: sale.id, claim: command.body.document_claim }], "close_order"),
+      sql(db, "UPDATE sales SET currency_rounding_minor=?,currency_rounding_rule=? WHERE id=?",
+        adjustment, adjustment ? "cash_secondary_v1" : null, sale.id),
       insertSalePayments(db, sale.id, entries),
       ...updateShiftActivity(context, shift),
       promoteProfile(context),
@@ -1367,11 +1575,25 @@ export async function importStoreSale(
     invalid("The saved total must match the lines");
   }
   const tip = integer(body.tip_minor ?? 0, "tip_minor", 0, status === "paid" ? MAX_AMOUNT - amounts.total_minor : 0);
+  const adjustment = currencyRounding(body);
+  if (status !== "paid" && adjustment !== 0) invalid("Currency rounding applies at checkout only");
   const entries = status !== "paid" ? [] : salePayments(body.payments, types, {
     currency,
     secondary_exchange_rate: rate,
     total_minor: amounts.total_minor,
-  }, tip);
+  }, tip, adjustment, context.config.currency_rounding_enabled === true);
+  if (adjustment !== 0) {
+    // Historical tender names may be imported, but rounding eligibility must
+    // come from server-owned cash methods, never a client-supplied kind.
+    const cashCount = await sql(db, `SELECT count(*) AS count FROM json_each(?) saved
+      JOIN pos_payment_types t ON t.id=json_extract(saved.value,'$.payment_type_id')
+      WHERE t.business_id=? AND t.kind='cash'
+        AND (t.currency IS NULL OR t.currency=json_extract(saved.value,'$.currency'))`,
+      JSON.stringify(entries), identity.business_id).first<number>("count");
+    if (cashCount !== entries.length)
+      conflict("Currency rounding requires known cash payment types", "INVALID_CURRENCY_ROUNDING");
+  }
+
   const tableMode = choice(body.table_mode, "table_mode", [
     "disabled",
     "optional",
@@ -1540,6 +1762,8 @@ export async function importStoreSale(
         tip,
         rounding,
       ),
+      sql(db, "UPDATE sales SET currency_rounding_minor=?,currency_rounding_rule=? WHERE id=?",
+        adjustment, adjustment ? "cash_secondary_v1" : null, id),
       ...await writeOrderLines(context, id, lines, body, taxMode, taxRate, taxRule, merged?.lines),
       issueDocuments(context, "sale", businessDate, [{ id, claim: body.document_claim }], status === "paid" ? "close_order" : status === "bill_requested" ? "print_bill" : "submit"),
       ...(sourceVoid ? [sourceVoid] : []),
@@ -1597,7 +1821,7 @@ async function reopenPaidSale(context: PosContext, command: Command, original: S
       now,identity.user_id,reason,original.id),
     sql(db, "UPDATE sale_payments SET cancelled_at_revision=? WHERE sale_id=? AND cancelled_at_revision IS NULL",
       original.revision, original.id),
-    sql(db, `UPDATE sales SET status='submitted',revision=revision+1,tip_minor=0,settled_at=NULL,settled_by=NULL,
+    sql(db, `UPDATE sales SET status='submitted',revision=revision+1,tip_minor=0,currency_rounding_minor=0,currency_rounding_rule=NULL,settled_at=NULL,settled_by=NULL,
       working_day_id=?,shift_id=?,updated_at=?,updated_by=?,
       additional_table_bill=CASE WHEN table_id IS NULL THEN 0 ELSE 1 END,
       receipt_json=json_set(json_remove(receipt_json,'$.closed_by_name'),'$.opening_shift_id',?,
@@ -1630,6 +1854,9 @@ async function reverse(context: PosContext, command: Command, original: Sale) {
   ) {
     conflict("The original paid total does not match", "BILL_CHANGED");
   }
+  if (command.body.expected_currency_rounding_minor !== undefined &&
+      integer(command.body.expected_currency_rounding_minor, "expected_currency_rounding_minor", -MAX_AMOUNT, MAX_AMOUNT) !== original.currency_rounding_minor)
+    conflict("The original currency rounding does not match", "BILL_CHANGED");
   if (command.body.expected_tip_minor !== undefined &&
       integer(command.body.expected_tip_minor, "expected_tip_minor", 0) !== original.tip_minor) {
     conflict("The original tip does not match", "BILL_CHANGED");
@@ -1693,6 +1920,8 @@ async function reverse(context: PosContext, command: Command, original: Sale) {
         sale,
         original.id,
       ),
+      sql(db, "UPDATE sales SET currency_rounding_minor=?,currency_rounding_rule=? WHERE id=?",
+        -original.currency_rounding_minor, original.currency_rounding_rule, sale),
       issueDocuments(context, "sale", businessDate, [{ id: sale, claim: command.body.document_claim }], "close_order"),
       ...updateShiftActivity(context, shift),
     ],

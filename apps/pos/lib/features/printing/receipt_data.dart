@@ -79,6 +79,7 @@ class ReceiptData {
     return ReceiptData._build({
       ...draft,
       ...request,
+      'currency_rounding_minor': settlement?['currency_rounding_minor'] ?? request['currency_rounding_minor'] ?? 0,
       'sale_type': request['sale_type'] ?? draft['sale_type'] ?? settlement?['sale_type'],
       'delivery_company': request['delivery_company'] ?? draft['delivery_company'] ?? settlement?['delivery_company'],
       'sale_type_name': receipt?['sale_type_name'] ?? request['sale_type_name'] ?? settlement?['sale_type_name'],
@@ -151,6 +152,7 @@ class ReceiptData {
       if (saved['status'] == 'paid')
         'created_at': saved['created_at'] ?? saved['settled_at'],
       'tip_minor': saved['tip_minor'] ?? 0,
+      'currency_rounding_minor': saved['currency_rounding_minor'] ?? 0,
       'secondary_exchange_rate':
           saved['exchange_rate'] ?? saved['secondary_exchange_rate'],
       'subtotal_minor': totals['subtotal_minor'] ?? sum('subtotal_minor'),
@@ -174,7 +176,8 @@ class ReceiptData {
         : null;
     sale['total_tax_amount'] = sale['tax_minor'];
     sale['payable_minor'] =
-        (sale['total_minor'] as int) + (sale['tip_minor'] as int);
+        (sale['total_minor'] as int) + (sale['tip_minor'] as int) +
+        (sale['currency_rounding_minor'] as int);
     sale['total_amount'] = sale['total_minor'];
     for (final field in ['receipt', 'tax_rule', 'bill_discount']) {
       sale['${field}_json'] = jsonEncode(sale[field]);

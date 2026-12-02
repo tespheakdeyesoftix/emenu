@@ -95,19 +95,16 @@ class RegisterAppBar extends StatelessWidget {
           ],
         );
       }
-      return Column(
-        spacing: 6,
+      final primary = Row(
+        spacing: 8,
         children: [
-          Row(
-            spacing: 8,
-            children: [
-              Expanded(child: heading),
-              if (actions.isNotEmpty) Flexible(child: controls),
-            ],
-          ),
-          ?middle,
+          Expanded(child: heading),
+          if (actions.isNotEmpty) Flexible(child: controls),
         ],
       );
+      return middle == null
+          ? primary
+          : Column(spacing: 6, children: [primary, middle]);
     },
   );
 }

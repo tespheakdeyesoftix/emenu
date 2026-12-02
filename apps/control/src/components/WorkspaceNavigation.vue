@@ -108,6 +108,7 @@
         >
           <template v-for="(section, sectionIndex) in openGroup.sections" :key="sectionIndex">
             <Divider v-if="sectionIndex > 0" flex-item class="!my-3" />
+            <p v-if="section.some(page => ['saleSummaryReport', 'saleTransactionReport', 'hourlySaleSummary', 'topSaleReport', 'paymentTypeBreakdown', 'voidSaleReport'].includes(page))" class="px-3 pb-1 text-xs-medium text-ink-gray-5">{{ t('nav.reports') }}</p>
             <SidebarItem
               v-for="page in section"
               :key="page"
@@ -191,6 +192,7 @@
           >
             <template v-for="(section, sectionIndex) in group.sections" :key="sectionIndex">
               <Divider v-if="sectionIndex > 0" flex-item class="!my-3" />
+              <p v-if="section.some(page => ['saleSummaryReport', 'saleTransactionReport', 'hourlySaleSummary', 'topSaleReport', 'paymentTypeBreakdown', 'voidSaleReport'].includes(page))" class="px-3 pb-1 text-xs-medium text-ink-gray-5">{{ t('nav.reports') }}</p>
               <SidebarItem
                 v-for="page in section"
                 :key="page"
@@ -318,6 +320,16 @@ const pageNavigation = {
   printers: { group: "selling", icon: Printer },
   posCustomers: { group: "selling", icon: Users },
   salesList: { group: "selling", icon: Receipt },
+  pendingSales: { group: "selling", icon: CalendarClock },
+  tablePlan: { group: "selling", icon: Armchair },
+  workingDays: { group: "selling", icon: CalendarClock },
+  cashierShifts: { group: "selling", icon: CreditCard },
+  saleSummaryReport: { group: "selling", icon: BarChart3 },
+  saleTransactionReport: { group: "selling", icon: BarChart3 },
+  hourlySaleSummary: { group: "selling", icon: BarChart3 },
+  topSaleReport: { group: "selling", icon: BarChart3 },
+  paymentTypeBreakdown: { group: "selling", icon: BarChart3 },
+  voidSaleReport: { group: "selling", icon: BarChart3 },
   orders: { group: "service", icon: ClipboardList },
   bookings: { group: "service", icon: CalendarClock },
   tables: { group: "service", icon: Armchair },

@@ -552,6 +552,7 @@ class PosReceiptSettings {
             'blocks': [amountRow('{{tax.label}}', 'tax.amount')],
           },
           amountRow('{{business.summary_tip}}', 'sale.tip', optional: true),
+          amountRow('Currency rounding / ការបង្គត់រូបិយប័ណ្ណ', 'sale.currency_rounding', optional: true),
           if (totalDividerTop) {'divider': true},
           amountRow('{{business.summary_total}}', 'sale.payable', total: true),
           if (showSecondaryTotal)

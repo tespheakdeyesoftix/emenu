@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../../core/pos_api.dart';
+import '../../../core/pricing.dart';
 import '../../../core/closed_bill_correction.dart';
 import '../../../core/user_permissions.dart';
 import '../../../core/document_numbers.dart';
@@ -103,6 +104,7 @@ Future<Json> recordRegisterReversal({
 
   final request = jsonObject(jsonDecode(original.request));
   final tip = (settlement?['tip_minor'] ?? request['tip_minor'] ?? 0) as int;
+  final rounding = (settlement?['currency_rounding_minor'] ?? request['currency_rounding_minor'] ?? 0) as int;
   final receipt = request['receipt'] is Map
       ? jsonObject(request['receipt'])
       : <String, dynamic>{};
@@ -123,6 +125,7 @@ Future<Json> recordRegisterReversal({
     'expected_total_minor': original.total,
     'revision': ?settlement?['revision'],
     if (tip != 0) 'expected_tip_minor': tip,
+    if (rounding != 0) 'expected_currency_rounding_minor': rounding,
   };
   await database.queueReversal(
     id: id,
@@ -132,6 +135,8 @@ Future<Json> recordRegisterReversal({
     request: {
       ...payload,
       if (tip != 0) 'tip_minor': -tip,
+      if (rounding != 0) 'currency_rounding_minor': -rounding,
+      if (rounding != 0) 'currency_rounding_rule': currencyRoundingRule,
       'note': ?request['note'],
       'tax_rule': ?(request['tax_rule'] ?? settlement?['tax_rule']),
       if (request['bill_discount'] != null) ...{

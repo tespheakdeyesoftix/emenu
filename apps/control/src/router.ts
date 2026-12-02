@@ -23,7 +23,7 @@ const pages = {
   menus: () => import("./views/MenusView.vue"),
   priceLists: PriceListsView,
   managePrices: ManagePricesView,
-  sellingOverview: () => import("./views/SellingOverviewView.vue"),
+  sellingOverview: () => import("./views/sale_dashboard/SellingOverviewView.vue"),
   posProfiles: () => import("./views/PosProfilesView.vue"),
   documentSeries: () => import("./views/DocumentSeriesView.vue"),
   revenueGroups: () => import("./views/RevenueGroupsView.vue"),
@@ -32,7 +32,17 @@ const pages = {
   posPaymentTypes: () => import("./views/PosPaymentTypesView.vue"),
   printers: () => import("./views/PrintersView.vue"),
   posCustomers: () => import("./views/PosCustomersView.vue"),
-  salesList: () => import("./views/SalesListView.vue"),
+  salesList: () => import("./views/sales/SalesListView.vue"),
+  pendingSales: () => import("./views/sales/pending_sale.vue"),
+  tablePlan: () => import("./views/sales/TablePlan.vue"),
+  workingDays: () => import("./views/working_days/working_days.vue"),
+  cashierShifts: () => import("./views/cashier_shifts/cashier_shift.vue"),
+  saleSummaryReport: () => import("./views/reports/sale_reports/sale_summary_report.vue"),
+  saleTransactionReport: () => import("./views/reports/sale_reports/sale_transaction_report.vue"),
+  hourlySaleSummary: () => import("./views/reports/sale_reports/hourly_sale_summary.vue"),
+  topSaleReport: () => import("./views/reports/sale_reports/top_sale_product.vue"),
+  paymentTypeBreakdown: () => import("./views/reports/sale_reports/payment_type_breakdown.vue"),
+  voidSaleReport: () => import("./views/reports/sale_reports/void_sale_report.vue"),
   orders: () => import("./views/OrdersView.vue"),
   bookings: () => import("./views/BookingsView.vue"),
   telegramNotifications: () => import("./views/TelegramNotificationsView.vue"),
@@ -46,6 +56,7 @@ const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: "/login", component: LoginView },
+    { path: "/invoice/:token", component: () => import("./views/sales/PublicInvoiceView.vue"), meta: { publicInvoice: true } },
     {
       path: "/",
       component: AppShell,
@@ -63,6 +74,7 @@ const router = createRouter({
 });
 
 router.beforeEach(async (to) => {
+  if (to.meta.publicInvoice) return;
   const hasToken = Boolean(controlTokenStorage().getItem("mf_token"));
   const orderAlert = to.name === "orders" || to.path === "/login" ? telegramOrderQuery(to.query) : undefined;
   const loginQuery = to.name === "posProfiles" ? { next: "posProfiles" } : orderAlert;

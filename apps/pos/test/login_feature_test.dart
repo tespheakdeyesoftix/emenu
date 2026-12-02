@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:emenu_pos/auths/login_binding.dart';
@@ -16,6 +17,9 @@ import 'package:emenu_pos/core/api_endpoint.dart';
 import 'package:emenu_pos/core/pos_api.dart';
 import 'package:emenu_pos/core/register_database.dart';
 import 'package:emenu_pos/core/register_access.dart';
+import 'package:emenu_pos/core/register_authority.dart';
+import 'package:emenu_pos/core/store_host.dart';
+import 'package:emenu_pos/core/store_transport.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
 import 'package:emenu_pos/features/sales/sale/sale_service.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -56,6 +60,8 @@ class _LoginClient extends MockClient {
     super.close();
   }
 }
+
+class _RealHttp extends HttpOverrides {}
 
 class _DelayedPinService extends LoginService {
   _DelayedPinService(super.register);
@@ -191,7 +197,119 @@ void main() {
     Get.reset();
     service.onClose();
     client.close();
+    await register.network.close();
     await database.close();
+  });
+
+  const pairingSetup = StorePairingSetup(businessId: 'business',
+    businessSlug: 'shop', branchId: 'branch', profileId: 'profile');
+  StoreInvitation setupInvite({StorePairingSetup? setup = pairingSetup}) =>
+      StoreInvitation(StoreEndpoint('https://127.0.0.1:8879', 'a' * 64),
+        'b' * 43, setup: setup);
+  Future<void> pair(StoreInvitation invite) => service.pairFromLogin(
+    code: invite.encode(), label: 'Order phone',
+    identifier: 'owner@example.test', password: 'secret');
+
+  test('first-open pairing rejects legacy QR before authentication', () async {
+    await expectLater(pair(setupInvite(setup: null)), throwsFormatException);
+    expect(requests, isEmpty);
+    expect(await database.installation(), isNull);
+  });
+
+  test('first-open pairing verifies QR business and profile before enrollment', () async {
+    businessId = 'another-business';
+    await expectLater(pair(setupInvite()), throwsFormatException);
+    expect(await database.installation(), isNull);
+    businessId = 'business';
+    profiles.single['branch_id'] = 'another-branch';
+    await expectLater(pair(setupInvite()), throwsFormatException);
+    expect(await database.installation(), isNull);
+    expect(requests.any((r) => r.url.path.endsWith(ApiEndpoint.sessions)), isFalse);
+    expect(requests.every((r) => r.url.origin == 'https://pos.example.test'), isTrue);
+  });
+
+  test('first-open pairing requires owner even when context returns a staff user', () async {
+    role = 'cashier';
+    await expectLater(pair(setupInvite()), throwsA(isA<FormatException>()
+      .having((e) => e.message, 'message', 'OWNER_REQUIRED')));
+    expect(await database.installation(), isNull);
+    expect(register.stage.value, RegisterStage.activation);
+  });
+
+  test('first-open pairing rolls back an invalid code and retries over real TLS', () => HttpOverrides.runWithHttpOverrides(() async {
+    final hostDb = RegisterDatabase(NativeDatabase.memory());
+    await hostDb.into(hostDb.registerInstallations).insert(
+      RegisterInstallationsCompanion.insert(apiOrigin: 'https://pos.example.test',
+        businessSlug: 'shop', businessId: 'business', branchId: 'branch',
+        profileId: 'profile'));
+    final context = <String, dynamic>{
+      'business': {'id': 'business', 'currency': 'USD', 'timezone': 'Asia/Phnom_Penh'},
+      'profile': {'id': 'profile', 'branch_id': 'branch', 'config': {'table_mode': 'disabled'}},
+      'operator': {'id': 'owner', 'name': 'Owner', 'role': 'owner'},
+    };
+    await hostDb.saveSnapshot('profile', {'context': context,
+      'catalog': {'products': []}, 'tables': [], 'customers': []});
+    final host = StoreHost(RegisterAuthority(hostDb), StoreCertificate.generate(),
+      verifyPosSession: (_) async => context);
+    await host.start(address: InternetAddress.loopbackIPv4, port: 0);
+    try {
+      final stale = host.invitation('127.0.0.1', setup: pairingSetup);
+      final valid = host.invitation('127.0.0.1', setup: pairingSetup);
+      await expectLater(pair(stale), throwsA(isA<PosApiError>()));
+      expect(await database.installation(), isNull);
+      expect(await database.operatorById('owner'), isNull);
+      expect(await database.networkSettings(), isNull);
+      expect(register.stage.value, RegisterStage.activation);
+      expect(register.network.isTill, isFalse);
+      await pair(valid);
+      expect(register.stage.value, RegisterStage.ready);
+      expect(register.network.isTill, isTrue);
+      expect(register.installation.value?.businessId, 'business');
+      expect(register.installation.value?.profileId, 'profile');
+      expect((await database.networkSettings())?.mode, 'till');
+      expect((await host.devices()).single.name, 'Order phone');
+      final state = await register.network.state('owner');
+      expect(state.snapshot?['context']?['business']?['id'], 'business');
+    } finally {
+      await host.close();
+      await hostDb.close();
+    }
+  }, _RealHttp()));
+
+  test('action password verification preserves the active session and cart', () async {
+    await service.signIn('https://pos.example.test', 'shop', 'owner@example.test', 'secret');
+    final actor = register.operator.value;
+    final snapshot = register.snapshot.value;
+    final session = await register.access.passwordSessionForOperator(actor!.id);
+    register.sales.cart.add(CartLine({'id': 'coffee', 'name': 'Coffee', 'price_minor': 500}));
+    requests.clear();
+
+    await service.verifyCurrentOperator(password: 'secret');
+
+    expect(register.operator.value, same(actor));
+    expect(register.snapshot.value, same(snapshot));
+    expect(register.sales.cart, hasLength(1));
+    expect(await register.access.passwordSessionForOperator(actor.id), session);
+    expect(requests.where((request) => request.method == 'DELETE').map(
+      (request) => request.headers['Authorization'],
+    ), ['Bearer profile-token', 'Bearer discovery-token']);
+    expect(client.closed, isTrue);
+  });
+
+  test('action verification rejects credentials for a different operator', () async {
+    await service.signIn('https://pos.example.test', 'shop', 'owner@example.test', 'secret');
+    register.operator.value = register.operator.value!.copyWith(id: 'other');
+    await expectLater(service.verifyCurrentOperator(password: 'secret'),
+      throwsA(isA<FormatException>().having((error) => error.message,
+        'message', 'WRONG_REGISTER_SESSION')));
+    expect(register.operator.value!.id, 'other');
+  });
+
+  test('action verification rejects a locked register', () async {
+    await expectLater(service.verifyCurrentOperator(password: 'secret'),
+      throwsA(isA<FormatException>().having((error) => error.message,
+        'message', 'SIGN_IN_REQUIRED')));
+    expect(requests, isEmpty);
   });
 
   Future<void> readyToSwitch() async {

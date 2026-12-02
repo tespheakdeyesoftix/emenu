@@ -1,0 +1,111 @@
+import 'package:drift/native.dart';
+import 'package:emenu_pos/core/register_database.dart';
+import 'package:emenu_pos/features/register/register_controller.dart';
+import 'package:emenu_pos/features/sale_list/widgets/sale_detail_dialog_widget.dart';
+import 'package:emenu_pos/features/sales/sale/sale_history_entry.dart';
+import 'package:emenu_pos/features/sales/sale/widgets/view_temp_bill_dialog_widget.dart';
+import 'package:emenu_pos/features/sales/sale_binding.dart';
+import 'package:emenu_pos/shared/detail_dialog.dart';
+import 'package:emenu_pos/ui/translations.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
+import 'package:timezone/data/latest_all.dart' as tz;
+import 'package:timezone/timezone.dart' as tz;
+
+import 'register_authority_test.dart' as fixture;
+
+void main() {
+  setUpAll(tz.initializeTimeZones);
+  for (final (size, platform, fullScreen) in [
+    (const Size(390, 844), TargetPlatform.android, true),
+    (const Size(844, 390), TargetPlatform.iOS, true),
+    (const Size(1280, 800), TargetPlatform.android, false),
+    (const Size(1280, 800), TargetPlatform.windows, false),
+  ]) {
+    testWidgets('sale and temporary details on $platform at $size', (
+      tester,
+    ) async {
+      final db = RegisterDatabase(NativeDatabase.memory());
+      await fixture.prepare(db);
+      final register = RegisterController(db)
+        ..snapshot.value = fixture.snapshot('morning')
+        ..installation.value = await db.installation()
+        ..operator.value = await db.operatorById('owner');
+      SaleBinding(register).dependencies();
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpAndSettle();
+        Get.reset();
+        await tester.runAsync(db.close);
+      });
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      for (final temporary in [false, true]) {
+        await tester.pumpWidget(
+          GetMaterialApp(
+            theme: ThemeData(platform: platform),
+            translations: PosTranslations(),
+            locale: const Locale('en'),
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: TextButton(
+                  onPressed: () => showDetailDialog(
+                    context,
+                    (_) => temporary
+                        ? ViewTempBillDialogWidget(service: register.sales)
+                        : SaleDetailDialogWidget(
+                            entry: SaleHistoryEntry(
+                              id: 'bill',
+                              status: SaleHistoryStatus.hold,
+                              activity: DateTime.utc(2026, 11, 12),
+                              currency: 'USD',
+                              amount: 600,
+                              quantity: 0,
+                              data: const {
+                                'currency': 'USD',
+                                'lines': [],
+                                'total_minor': 600,
+                              },
+                            ),
+                            service: register.sales,
+                            operatorId: 'owner',
+                            timeZone: tz.getLocation('Asia/Phnom_Penh'),
+                            isCurrent: () => true,
+                            afterChange: () {},
+                          ),
+                  ),
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+        expect(find.byType(Dialog), fullScreen ? findsNothing : findsOneWidget);
+        if (fullScreen) {
+          expect(find.byType(AppBar), findsOneWidget);
+          final page = find
+              .ancestor(
+                of: find.byType(AppBar),
+                matching: find.byType(Scaffold),
+              )
+              .first;
+          expect(tester.getSize(page), size);
+          await tester.tap(find.byType(BackButton));
+        } else {
+          await tester.tap(find.byIcon(Icons.close));
+        }
+        await tester.pumpAndSettle();
+        expect(find.byType(DetailDialog), findsNothing);
+        expect(tester.takeException(), isNull);
+      }
+    });
+  }
+}

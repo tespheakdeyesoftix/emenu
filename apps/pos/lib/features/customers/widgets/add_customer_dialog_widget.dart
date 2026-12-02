@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import '../../../shared/detail_dialog.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
@@ -369,7 +370,8 @@ class _AddCustomerDialogState extends State<AddCustomerDialogWidget> {
     };
     return PopScope(
       canPop: !_saving,
-      child: AlertDialog(
+      child: ResponsiveFormDialog(
+        canPop: !_saving,
         title: Text(
           (_id == null
                   ? 'add_customer'

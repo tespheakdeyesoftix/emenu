@@ -11,6 +11,7 @@ class InputNumberDialogWidget extends StatefulWidget {
     super.key,
     required this.title,
     this.isFloat = false,
+    this.useDeviceKeyboardOnMobile = false,
     this.decimalPlaces,
     this.value,
     this.min,
@@ -28,6 +29,7 @@ class InputNumberDialogWidget extends StatefulWidget {
 
   final String title;
   final bool isFloat;
+  final bool useDeviceKeyboardOnMobile;
   final int? decimalPlaces;
   final num? value, min, max;
   final String? label, confirmText;
@@ -213,37 +215,40 @@ class _InputNumberDialogWidgetState extends State<InputNumberDialogWidget> {
                 ),
               ),
             ),
-          NumberPad(
-            clearLabel: 'clear_count',
-            backspaceLabel: 'delete_digit',
-            enterDigit: (digit) => _insert(digit),
-            backspace: input.text.isEmpty ? null : _backspace,
-            clear: input.text.isEmpty ? null : () => _setText(''),
-          ),
-          if (widget.isFloat || _allowNegative)
-            Row(
-              spacing: 8,
-              children: [
-                if (_allowNegative)
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => _setText(
-                        input.text.startsWith('-')
-                            ? input.text.substring(1)
-                            : '-${input.text}',
-                      ),
-                      child: const Text('±'),
-                    ),
-                  ),
-                if (widget.isFloat)
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => _insert('.'),
-                      child: const Text('.'),
-                    ),
-                  ),
-              ],
+          if (!widget.useDeviceKeyboardOnMobile ||
+              !usesMobileNumberKeyboard(context)) ...[
+            NumberPad(
+              clearLabel: 'clear_count',
+              backspaceLabel: 'delete_digit',
+              enterDigit: (digit) => _insert(digit),
+              backspace: input.text.isEmpty ? null : _backspace,
+              clear: input.text.isEmpty ? null : () => _setText(''),
             ),
+            if (widget.isFloat || _allowNegative)
+              Row(
+                spacing: 8,
+                children: [
+                  if (_allowNegative)
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => _setText(
+                          input.text.startsWith('-')
+                              ? input.text.substring(1)
+                              : '-${input.text}',
+                        ),
+                        child: const Text('±'),
+                      ),
+                    ),
+                  if (widget.isFloat)
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => _insert('.'),
+                        child: const Text('.'),
+                      ),
+                    ),
+                ],
+              ),
+          ],
           if (widget.footer case final footer?) footer,
         ],
       ),

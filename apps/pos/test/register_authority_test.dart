@@ -1396,6 +1396,7 @@ void main() {
       final firstInvite = StoreInvitation.parse(
         host.invitation('127.0.0.1').encode(),
       );
+      expect(host.invitationActive(firstInvite), isTrue);
       final wrongCertificate = StoreClient(
         StoreEndpoint(firstInvite.endpoint.uri.toString(), 'a' * 64),
       );
@@ -1420,6 +1421,7 @@ void main() {
         posToken: 'owner',
       );
       final owner = await firstPair(pairingId);
+      expect(host.invitationActive(firstInvite), isFalse);
       expect(await firstPair(pairingId), owner);
       await expectLater(
         firstPair(const Uuid().v4()),
@@ -1427,6 +1429,8 @@ void main() {
       );
 
       final secondInvite = host.invitation('127.0.0.1');
+      expect(host.invitationActive(secondInvite), isTrue);
+      expect(host.invitationActive(firstInvite), isFalse);
       final second = StoreClient(secondInvite.endpoint);
       addTearDown(second.close);
       final secondOwner = await second.pair(
@@ -1516,7 +1520,9 @@ void main() {
         competing.whereType<PosApiError>().single,
         errorCode('BILL_CHANGED'),
       );
-      expect(competing.whereType<Json>().single, {'bill_id': 'lan_hold'});
+      final checkout = competing.whereType<Json>().single;
+      expect(checkout['bill_id'], 'lan_hold');
+      expect(jsonObject(checkout['sale'])['id'], 'lan_hold');
       final paid = await first.state(firstGrant);
       expect(jsonRows(paid['bills']), isEmpty);
       final posted = jsonObject(jsonRows(paid['sales']).single['sale']);
@@ -1526,7 +1532,7 @@ void main() {
         cashierWon
             ? await pay(second, secondGrant, 'lan_pay_b')
             : await pay(first, firstGrant, 'lan_pay_a'),
-        {'bill_id': 'lan_hold'},
+        checkout,
       );
       expect((await database.watchSales().first).length, 1);
       await first.command(

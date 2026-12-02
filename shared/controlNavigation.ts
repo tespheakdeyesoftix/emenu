@@ -21,7 +21,8 @@ export const controlModules = [
     id: "selling",
     label: "Selling",
     sections: [
-      ["sellingOverview", "salesList", "posCustomers"],
+      ["sellingOverview", "salesList", "pendingSales", "tablePlan", "workingDays", "cashierShifts", "posCustomers"],
+      ["saleSummaryReport", "saleTransactionReport", "hourlySaleSummary", "topSaleReport", "paymentTypeBreakdown", "voidSaleReport"],
       [
         "posProfiles",
         "documentSeries",

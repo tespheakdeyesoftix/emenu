@@ -8,6 +8,7 @@ import 'sale/widgets/sale_screen_settings_menu.dart';
 import 'sale_controller.dart';
 import 'table/table_plan_view.dart';
 import 'table/order_desk_history.dart';
+import '../table_plan/table_plan_models.dart';
 
 typedef SaleLayout = Widget Function(
   Widget body, {
@@ -38,22 +39,33 @@ class SaleScreen extends GetView<SaleController> {
         },
       ),
     );
-    return Obx(() {
-      final tablePlan = controller.showTablePlan;
-      final screen = tablePlan
-          ? layout(
-              const TablePlanView(),
-              trailing: const SaleScreenSettingsMenu(),
-            )
-          : sale();
-      if (!tablePlan && controller.service.tableMode == 'required') {
-        return screen;
-      }
-      return OrderDeskHistory(
-        key: ValueKey(controller.service.installation.value?.profileId),
-        sales: controller.service,
-        child: screen,
-      );
-    });
+    return LayoutBuilder(
+      builder: (context, box) => Obx(() {
+        final tablePlan = controller.showTablePlan;
+        final screen = tablePlan
+            ? layout(
+                const TablePlanView(),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (box.maxWidth >= tablePlanBreakpoint)
+                      const TablePlanViewToggle(),
+                    SaleScreenSettingsMenu(
+                      tablePlanLargeScreen: box.maxWidth >= tablePlanBreakpoint,
+                    ),
+                  ],
+                ),
+              )
+            : sale();
+        if (!tablePlan && controller.service.tableMode == 'required') {
+          return screen;
+        }
+        return OrderDeskHistory(
+          key: ValueKey(controller.service.installation.value?.profileId),
+          sales: controller.service,
+          child: screen,
+        );
+      }),
+    );
   }
 }

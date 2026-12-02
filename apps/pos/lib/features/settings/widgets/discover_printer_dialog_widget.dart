@@ -1,10 +1,12 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
+import '../../../shared/detail_dialog.dart';
 import 'package:get/get.dart';
 
 import '../../printing/receipt_printer.dart';
 import '../printer_discovery.dart';
+import 'printer_test_button.dart';
 
 class DiscoverPrinterDialogWidget extends StatefulWidget {
   const DiscoverPrinterDialogWidget({
@@ -102,6 +104,13 @@ class _DiscoverPrinterDialogState extends State<DiscoverPrinterDialogWidget> {
           bluetoothIds!.add(id);
         }
       });
+    } on PlatformException catch (failure) {
+      if (mounted) {
+        setState(() => error = const {
+        'printer_bluetooth_permission', 'printer_bluetooth_off',
+        'printer_bluetooth_unavailable',
+      }.contains(failure.code) ? failure.code : 'printer_discovery_failed');
+      }
     } catch (_) {
       if (mounted) setState(() => error = 'printer_discovery_failed');
     } finally {
@@ -213,12 +222,13 @@ class _DiscoverPrinterDialogState extends State<DiscoverPrinterDialogWidget> {
   }
 
   @override
-  Widget build(BuildContext context) => Dialog(
+  Widget build(BuildContext context) => DetailDialog(
+    title: 'printer_assign'.tr,
     child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 860, maxHeight: 740),
       child: Column(
         children: [
-          Padding(
+          if (!usesFullScreenDetail(context)) Padding(
             padding: const EdgeInsets.all(16),
             child: Row(
               children: [
@@ -240,7 +250,8 @@ class _DiscoverPrinterDialogState extends State<DiscoverPrinterDialogWidget> {
             child: ListView(
               padding: const EdgeInsets.all(20),
               children: [
-                Text('printer_discovery_hint'.tr),
+                Text((defaultTargetPlatform == TargetPlatform.android
+                    ? 'printer_discovery_hint_android' : 'printer_discovery_hint').tr),
                 const SizedBox(height: 12),
                 Wrap(
                   spacing: 12,
@@ -252,9 +263,10 @@ class _DiscoverPrinterDialogState extends State<DiscoverPrinterDialogWidget> {
                           ? null
                           : load,
                       icon: const Icon(Icons.usb),
-                      label: Text('printer_refresh_devices'.tr),
+                      label: Text((defaultTargetPlatform == TargetPlatform.android
+                          ? 'refresh' : 'printer_refresh_devices').tr),
                     ),
-                    if (Platform.isWindows)
+                    if (discovery.supportsBluetooth)
                       OutlinedButton.icon(
                         onPressed:
                             loading || scanning || probing || findingBluetooth
@@ -350,14 +362,16 @@ class _DiscoverPrinterDialogState extends State<DiscoverPrinterDialogWidget> {
                 const SizedBox(height: 16),
                 if (bluetoothIds != null && !findingBluetooth) ...[
                   if (bluetoothIds!.isEmpty && error == null)
-                    Text('printer_no_bluetooth'.tr),
+                    Text((defaultTargetPlatform == TargetPlatform.android
+                        ? 'printer_no_bluetooth_android' : 'printer_no_bluetooth').tr),
                   for (final name in nearby)
                     ListTile(
                       leading: const Icon(Icons.bluetooth),
                       title: Text(name),
                       subtitle: Text('printer_bluetooth_needs_pairing'.tr),
                     ),
-                  Text('printer_bluetooth_pair_hint'.tr),
+                  Text((defaultTargetPlatform == TargetPlatform.android
+                      ? 'printer_bluetooth_pair_hint_android' : 'printer_bluetooth_pair_hint').tr),
                   Align(
                     alignment: AlignmentDirectional.centerStart,
                     child: TextButton.icon(
@@ -373,6 +387,7 @@ class _DiscoverPrinterDialogState extends State<DiscoverPrinterDialogWidget> {
                   (d) => bluetoothIds?.contains(d.settings.identity) ?? true,
                 ))
                   Card(
+                    key: ValueKey(device.settings.identity),
                     child: Row(
                       children: [
                         Expanded(
@@ -392,6 +407,9 @@ class _DiscoverPrinterDialogState extends State<DiscoverPrinterDialogWidget> {
                               }
                             }),
                           ),
+                        ),
+                        PrinterTestButton(
+                          device: selected[device.settings.identity] ?? device.settings,
                         ),
                         IconButton(
                           tooltip: 'printer_options'.tr,
@@ -483,7 +501,7 @@ class _DeviceOptionsState extends State<_DeviceOptions> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text('receipt_escpos'.tr),
-                  subtitle: Text('receipt_escpos_hint'.tr),
+                  subtitle: Text(raw ? 'receipt_escpos_hint'.tr : 'printer_windows_drawer_hint'.tr),
                   value: raw,
                   onChanged: (value) => setState(() => raw = value),
                 ),

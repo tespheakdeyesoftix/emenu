@@ -503,6 +503,8 @@ void validateCheckoutPayments({
   required String rate,
   required int billTotal,
   required int tip,
+  int currencyRounding = 0,
+  bool roundingEnabled = false,
 }) {
   if (tip < 0 || tip > maxPosAmount - billTotal) {
     throw const FormatException('INVALID_TIP');
@@ -513,7 +515,20 @@ void validateCheckoutPayments({
     primary: primary,
     rate: rate,
   );
-  if (entries.length > 60 || total(entries) != billTotal + tip) {
+  if (currencyRounding != 0 &&
+      (!roundingEnabled ||
+          currencyRounding !=
+              currencyRoundingAdjustment(
+                entries: entries,
+                paymentTypes: paymentTypes,
+                primary: primary,
+                rate: rate,
+                total: billTotal + tip,
+              ))) {
+    throw const FormatException('INVALID_CURRENCY_ROUNDING');
+  }
+  if (entries.length > 60 ||
+      total(entries) != billTotal + tip + currencyRounding) {
     throw const FormatException('PAYMENT_TOTAL_MISMATCH');
   }
   if (tip == 0) return;
@@ -527,6 +542,48 @@ void validateCheckoutPayments({
   if (total(billOnly) > billTotal) {
     throw const FormatException('TIP_PAYMENT_REQUIRED');
   }
+}
+
+const currencyRoundingRule = 'cash_secondary_v1';
+
+/// A single-currency cash payment of the rounded foreign-currency amount.
+/// This is not a general payment tolerance. Mixed tenders and change are excluded.
+int currencyRoundingAdjustment({
+  required List<Json> entries,
+  required List<Json> paymentTypes,
+  required String primary,
+  required String rate,
+  required int total,
+}) {
+  if (total <= 0 ||
+      total > maxPosAmount ||
+      entries.isEmpty ||
+      entries.length > 60) {
+    return 0;
+  }
+  final secondary = primary == 'USD' ? 'KHR' : 'USD';
+  if (entries.any(
+    (entry) =>
+        entry['currency'] != secondary ||
+        (entry['entry_type'] ?? 'tender') != 'tender' ||
+        !paymentTypes.any(
+          (type) =>
+              type['id'] == entry['payment_type_id'] &&
+              type['kind'] == 'cash' &&
+              paymentCurrencies(type).contains(secondary),
+        ),
+  )) {
+    return 0;
+  }
+  final (net, _, _) = _paymentBalances(entries, paymentTypes);
+  if (net[secondary] != primaryToSecondary(total, primary, rate)) return 0;
+  return paymentTotal(
+        entries: entries,
+        paymentTypes: paymentTypes,
+        primary: primary,
+        rate: rate,
+      ) -
+      total;
 }
 
 int paymentTotal({

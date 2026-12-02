@@ -1,61 +1,127 @@
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
-// ../../shared/controlNavigation.ts
-var controlModules = [
-  {
-    id: "menu",
-    label: "Menu",
-    sections: [
-      ["overview", "catalog", "menus", "revenueGroups"],
-      ["appearance", "banners", "qrDesigns"],
-      ["reports"]
-    ],
-    additionalPages: ["priceLists", "managePrices"]
-  },
-  {
-    id: "service",
-    label: "Services",
-    sections: [["orders", "bookings", "tables"]],
-    additionalPages: []
-  },
-  {
-    id: "selling",
-    label: "Selling",
-    sections: [
-      ["sellingOverview", "salesList", "posCustomers"],
-      [
-        "posProfiles",
-        "documentSeries",
-        "posSaleTypes",
-        "posPaymentTypes",
-        "deliveryCompanies",
-        "printers"
-      ]
-    ],
-    additionalPages: []
-  },
-  {
-    id: "business",
-    label: "Business",
-    sections: [["business", "users", "telegramNotifications"]],
-    additionalPages: []
-  }
+// ../../shared/saleSummaryReport.ts
+var SALE_SUMMARY_MAX_DAYS = 3660;
+var saleSummaryGroups = [
+  "category",
+  "product",
+  "revenue_group",
+  "sale_type",
+  "date",
+  "month",
+  "year",
+  "table_group",
+  "table",
+  "pos_profile"
 ];
-var controlModuleIds = controlModules.map((module) => module.id);
-function controlModulePages(id2) {
-  const module = controlModules.find((module2) => module2.id === id2);
-  return [...module.sections.flat(), ...module.additionalPages];
-}
-__name(controlModulePages, "controlModulePages");
-function hiddenModulePages(modules) {
-  return controlModuleIds.filter((id2) => modules.includes(id2)).flatMap(controlModulePages);
-}
-__name(hiddenModulePages, "hiddenModulePages");
+var saleSummarySortKeys = [
+  "label",
+  "bills",
+  "quantity",
+  "guest_cover",
+  "gross_minor",
+  "discount_minor",
+  "tax_minor",
+  "total_minor"
+];
+var emptySaleSummaryChartDay = /* @__PURE__ */ __name((date) => ({
+  date,
+  bills: 0,
+  quantity: 0,
+  guest_cover: 0,
+  gross_minor: 0,
+  discount_minor: 0,
+  net_minor: 0,
+  tax_minor: 0,
+  total_minor: 0
+}), "emptySaleSummaryChartDay");
 
-// ../../shared/revenueGroups.ts
-var defaultRevenueGroups = [
-  { id: "general", name: "General", enabled: true }
+// ../../shared/saleReports.ts
+var saleReportKinds = [
+  "sale-summary",
+  "sale-transaction",
+  "hourly-sale-summary",
+  "top-sale",
+  "payment-type-breakdown",
+  "void-sale"
+];
+var saleReportDefinitions = {
+  "sale-summary": {
+    page: "saleSummaryReport",
+    group: "category",
+    groups: saleSummaryGroups,
+    sort: "total_minor"
+  },
+  "sale-transaction": {
+    page: "saleTransactionReport",
+    group: "transaction",
+    groups: ["transaction"],
+    sort: "closed_at"
+  },
+  "hourly-sale-summary": {
+    page: "hourlySaleSummary",
+    group: "hour",
+    groups: ["hour"],
+    sort: "label"
+  },
+  "top-sale": {
+    page: "topSaleReport",
+    group: "product",
+    groups: ["product"],
+    sort: "total_minor"
+  },
+  "payment-type-breakdown": {
+    page: "paymentTypeBreakdown",
+    group: "payment_type",
+    groups: ["payment_type"],
+    sort: "total_minor"
+  },
+  "void-sale": {
+    page: "voidSaleReport",
+    group: "void_event",
+    groups: ["void_event"],
+    sort: "business_date"
+  }
+};
+var saleReportMetricKeys = /* @__PURE__ */ __name((kind) => kind === "payment-type-breakdown" ? [
+  "bills",
+  "quantity",
+  "gross_minor",
+  "discount_minor",
+  "total_minor"
+] : saleSummarySortKeys.filter((key) => key !== "label"), "saleReportMetricKeys");
+function saleReportColumns(kind) {
+  const extra = kind === "sale-transaction" ? [
+    "business_date",
+    "closed_at",
+    "branch_name",
+    "profile_name",
+    "customer_name",
+    "sale_type_name",
+    "cashier_name"
+  ] : kind === "void-sale" ? [
+    "business_date",
+    "event_type",
+    "product_name",
+    "reason",
+    "branch_name",
+    "profile_name",
+    "customer_name"
+  ] : [];
+  return ["label", ...extra, ...saleReportMetricKeys(kind)].map((key) => ({
+    key,
+    format: key === "business_date" ? "date" : key === "closed_at" ? "datetime" : key.endsWith("_minor") ? "money" : saleSummarySortKeys.includes(key) && key !== "label" ? "number" : "text",
+    sortable: true
+  }));
+}
+__name(saleReportColumns, "saleReportColumns");
+
+// ../../shared/pendingSales.ts
+var pendingSaleStatuses = [
+  "open",
+  "submitted",
+  "bill_requested"
 ];
 
 // ../../shared/userPermissions.ts
@@ -149,6 +215,16 @@ var controlPages = {
   printers: { path: "/selling/printers", label: "Printers" },
   posCustomers: { path: "/selling/customers", label: "Customers" },
   salesList: { path: "/selling/sales", label: "Sales" },
+  pendingSales: { path: "/selling/pending-sales", label: "Pending Sales" },
+  tablePlan: { path: "/selling/table-plan", label: "Table Plan" },
+  workingDays: { path: "/selling/working-days", label: "Working Days" },
+  cashierShifts: { path: "/selling/cashier-shifts", label: "Cashier Shifts" },
+  saleSummaryReport: { path: "/selling/reports/sale-summary", label: "Sale Summary Report" },
+  saleTransactionReport: { path: "/selling/reports/sale-transaction", label: "Sale Transaction" },
+  hourlySaleSummary: { path: "/selling/reports/hourly-sale-summary", label: "Hourly Sale Summary" },
+  topSaleReport: { path: "/selling/reports/top-sale", label: "Top Sale Report" },
+  paymentTypeBreakdown: { path: "/selling/reports/payment-type-breakdown", label: "Payment Type Breakdown Summary Report" },
+  voidSaleReport: { path: "/selling/reports/void-sale", label: "Void Sale Report" },
   orders: { path: "/orders", label: "Online Orders" },
   bookings: { path: "/bookings", label: "Bookings" },
   telegramNotifications: { path: "/telegram-notifications", label: "Telegram notifications" },
@@ -159,6 +235,14 @@ var controlPages = {
 };
 var controlPageIds = Object.keys(controlPages);
 var sellingControlPages = [
+  "workingDays",
+  "cashierShifts",
+  "saleSummaryReport",
+  "saleTransactionReport",
+  "hourlySaleSummary",
+  "topSaleReport",
+  "paymentTypeBreakdown",
+  "voidSaleReport",
   "sellingOverview",
   "posProfiles",
   "posSaleTypes",
@@ -168,6 +252,8 @@ var sellingControlPages = [
   "printers",
   "posCustomers",
   "salesList",
+  "pendingSales",
+  "tablePlan",
   "documentSeries"
 ];
 var catalogReaderPages = [
@@ -637,9 +723,9 @@ function promoteProfile(context) {
   );
 }
 __name(promoteProfile, "promoteProfile");
-function jsonRow(alias, columns, extra = {}) {
+function jsonRow(alias, columns2, extra = {}) {
   const entries = [
-    ...columns.split(/\s+/).filter(Boolean).map((column) => [column, `${alias}.${column}`]),
+    ...columns2.split(/\s+/).filter(Boolean).map((column) => [column, `${alias}.${column}`]),
     ...Object.entries(extra)
   ];
   let expression = "'{}'";
@@ -839,18 +925,25 @@ async function pageOf(db, url, resource, query, params) {
 }
 __name(pageOf, "pageOf");
 
-// worker/posRevenueGroups.ts
-async function businessRevenueGroups(db, businessId) {
+// worker/posDeliveryCompanies.ts
+async function businessDeliveryCompanies(db, businessId, origin = "") {
   const json4 = await sql(
     db,
     "SELECT selling_settings_json FROM businesses WHERE id=?",
     businessId
   ).first("selling_settings_json");
   if (json4 == null) missing("Business");
-  const groups = JSON.parse(json4).revenue_groups ?? defaultRevenueGroups.map((group) => ({ ...group }));
-  return { json: json4, groups };
+  const rows = JSON.parse(json4).delivery_companies ?? [];
+  return {
+    json: json4,
+    rows,
+    companies: rows.map((company) => ({
+      ...company,
+      logo_url: company.logo_media_id ? origin + "/media/" + encodeURIComponent(company.logo_media_id) : null
+    }))
+  };
 }
-__name(businessRevenueGroups, "businessRevenueGroups");
+__name(businessDeliveryCompanies, "businessDeliveryCompanies");
 async function revision(json4) {
   return [
     ...new Uint8Array(
@@ -859,28 +952,62 @@ async function revision(json4) {
   ].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 __name(revision, "revision");
-async function productRevenueGroup(db, businessId, value, existing) {
-  const id2 = recordId(value === void 0 ? existing : value, "revenue group"), { groups } = await businessRevenueGroups(db, businessId);
-  if (!groups.some(
-    (group) => group.id === id2 && (group.enabled || group.id === existing)
-  ))
-    invalid("Select an active revenue group from this business");
+function unavailableDefaultDeliveryCompany(config, business2) {
+  return `${config} IS NOT NULL AND json_extract(${config},'$.default_delivery_company') IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM businesses b,json_each(b.selling_settings_json,'$.delivery_companies') company
+    WHERE b.id=${business2} AND json_extract(company.value,'$.enabled')=1
+      AND json_extract(company.value,'$.id')=json_extract(${config},'$.default_delivery_company'))`;
+}
+__name(unavailableDefaultDeliveryCompany, "unavailableDefaultDeliveryCompany");
+async function readDefaultDeliveryCompany(db, businessId, input, saved) {
+  const value = input.default_delivery_company === void 0 ? saved?.default_delivery_company : input.default_delivery_company;
+  if (value == null || value === "") return null;
+  const id2 = recordId(value, "default_delivery_company"), { rows } = await businessDeliveryCompanies(db, businessId);
+  if (!rows.some((company) => company.id === id2 && company.enabled))
+    invalid("Choose an enabled delivery company from this business");
   return id2;
 }
-__name(productRevenueGroup, "productRevenueGroup");
-async function manageRevenueGroups(request, db, businessId, id2) {
-  const saved = await businessRevenueGroups(db, businessId), current = id2 ? saved.groups.find((group2) => group2.id === id2) : null;
-  if (id2 && !current) missing("Revenue group");
-  const view2 = /* @__PURE__ */ __name(async () => {
-    const value = await businessRevenueGroups(db, businessId);
+__name(readDefaultDeliveryCompany, "readDefaultDeliveryCompany");
+async function chooseDeliveryCompany(db, businessId, saleType, value, fallback, existing, offline = false) {
+  if (saleType !== "delivery") return null;
+  const selected = value === void 0 ? existing ?? fallback : value;
+  if (selected == null || selected === "")
+    invalid("Choose a delivery company for Delivery sales");
+  const id2 = recordId(selected, "delivery_company"), { rows } = await businessDeliveryCompanies(db, businessId);
+  if (!rows.some(
+    (company) => company.id === id2 && (company.enabled || id2 === existing || offline)
+  ))
+    invalid("Choose an enabled delivery company from this business");
+  return id2;
+}
+__name(chooseDeliveryCompany, "chooseDeliveryCompany");
+var deliveryCompanyNameSql = /* @__PURE__ */ __name((sale = "s") => `(SELECT json_extract(company.value,'$.name')
+  FROM businesses b,json_each(b.selling_settings_json,'$.delivery_companies') company
+  WHERE b.id=${sale}.business_id AND json_extract(company.value,'$.id')=${sale}.delivery_company)`, "deliveryCompanyNameSql");
+async function manageDeliveryCompanies(request, db, businessId, id2) {
+  const saved = await businessDeliveryCompanies(
+    db,
+    businessId,
+    new URL(request.url).origin
+  ), current = id2 ? saved.rows.find((row) => row.id === id2) : null;
+  if (id2 && !current) missing("Delivery company");
+  const response2 = /* @__PURE__ */ __name(async () => {
+    const next = await businessDeliveryCompanies(
+      db,
+      businessId,
+      new URL(request.url).origin
+    );
     return {
-      revenue_groups: value.groups,
-      revision: await revision(value.json)
+      delivery_companies: next.companies,
+      revision: await revision(next.json)
     };
-  }, "view");
+  }, "response");
   if (request.method === "GET")
     return respond(
-      id2 ? { revenue_group: current, revision: await revision(saved.json) } : await view2()
+      id2 ? {
+        delivery_company: saved.companies.find((row) => row.id === id2),
+        revision: await revision(saved.json)
+      } : await response2()
     );
   if (!id2 && request.method !== "POST" || id2 && !["PATCH", "DELETE"].includes(request.method))
     return respond(
@@ -891,68 +1018,705 @@ async function manageRevenueGroups(request, db, businessId, id2) {
   if (body.business_id !== void 0 && body.business_id !== businessId)
     invalid("Use the current business");
   if (body.revision !== await revision(saved.json))
-    conflict("Revenue groups changed. Refresh and retry.");
-  const removing = request.method === "DELETE";
-  const group = removing ? void 0 : {
-    id: id2 ?? newId("rg"),
-    name: string(
-      body.name === void 0 ? current?.name : body.name,
-      "revenue group name",
-      100
-    ),
-    enabled: boolean(
-      body.enabled === void 0 ? current?.enabled ?? true : body.enabled,
-      "enabled"
-    )
-  };
-  if (group && saved.groups.some(
-    (row) => row.id !== id2 && row.name.toLowerCase() === group.name.toLowerCase()
-  ))
-    invalid("A revenue group with this name already exists");
-  if (!id2 && saved.groups.length >= 200)
-    invalid("A business can have up to 200 revenue groups");
-  const groups = removing ? saved.groups.filter((group2) => group2.id !== id2) : current ? saved.groups.map((row) => row.id === id2 ? group : row) : [...saved.groups, group];
-  if (!groups.some((group2) => group2.enabled))
-    invalid("Keep at least one active revenue group");
-  const inUse2 = `EXISTS(SELECT 1 FROM products WHERE business_id=?1 AND revenue_group=?4)
-    OR EXISTS(SELECT 1 FROM sale_products line JOIN sales sale ON sale.id=line.sale_id WHERE sale.business_id=?1 AND line.revenue_group=?4)`;
+    conflict("Delivery companies changed. Refresh and retry.");
+  let company;
+  if (request.method !== "DELETE") {
+    const logo = body.logo_media_id === void 0 ? current?.logo_media_id ?? null : body.logo_media_id;
+    const logoId = logo == null || logo === "" ? null : recordId(logo, "logo_media_id");
+    if (logoId && !await sql(
+      db,
+      "SELECT 1 FROM media WHERE business_id=? AND id=? AND content_type IN ('image/jpeg','image/png','image/webp')",
+      businessId,
+      logoId
+    ).first())
+      invalid("Choose an uploaded logo from this business");
+    company = {
+      id: id2 ?? newId("dc"),
+      name: string(body.name ?? current?.name, "company name", 120),
+      logo_media_id: logoId,
+      enabled: boolean(body.enabled ?? current?.enabled ?? true, "enabled")
+    };
+    if (saved.rows.some(
+      (row) => row.id !== id2 && row.name.toLowerCase() === company.name.toLowerCase()
+    ))
+      invalid("A delivery company with this name already exists");
+    if (!id2 && saved.rows.length >= 200)
+      invalid("A business can have up to 200 delivery companies");
+  }
+  const profileReference = `EXISTS (SELECT 1 FROM pos_profiles p,json_each(json_array(p.config_json,p.pending_config_json)) config
+    WHERE p.business_id=?1 AND json_extract(config.value,'$.default_delivery_company')=?4)`;
+  const saleReference = "EXISTS(SELECT 1 FROM sales WHERE business_id=?1 AND delivery_company=?4)";
+  const removing = request.method === "DELETE", disabling = company?.enabled === false;
+  const guard = removing ? ` AND NOT (${profileReference}) AND NOT (${saleReference})` : disabling ? ` AND NOT (${profileReference})` : "";
+  const rows = removing ? saved.rows.filter((row) => row.id !== id2) : current ? saved.rows.map((row) => row.id === id2 ? company : row) : [...saved.rows, company];
   const result = await sql(
     db,
-    `UPDATE businesses SET selling_settings_json=json_set(selling_settings_json,'$.revenue_groups',json(?2)),updated_at=CURRENT_TIMESTAMP
-    WHERE id=?1 AND selling_settings_json=?3${removing ? ` AND NOT (${inUse2})` : ""}`,
+    `UPDATE businesses SET selling_settings_json=json_set(selling_settings_json,'$.delivery_companies',json(?2)),updated_at=CURRENT_TIMESTAMP
+    WHERE id=?1 AND selling_settings_json=?3${guard}`,
     businessId,
-    JSON.stringify(groups),
+    JSON.stringify(rows),
     saved.json,
-    ...removing ? [id2] : []
+    ...guard ? [id2 ?? null] : []
   ).run();
   if (!result.meta.changes) {
-    if (removing && await sql(
+    if ((removing || disabling) && await sql(
       db,
-      `SELECT 1 WHERE ${inUse2}`,
+      `SELECT 1 WHERE ${profileReference}`,
       businessId,
       null,
       null,
       id2
     ).first())
       conflict(
-        "This revenue group is used by products or sale lines. Disable it instead of deleting it."
+        "Change the default delivery company in all affected POS profiles, including pending settings, first."
       );
-    conflict("Revenue groups changed. Refresh and retry.");
+    if (removing && await sql(
+      db,
+      `SELECT 1 WHERE ${saleReference}`,
+      businessId,
+      null,
+      null,
+      id2
+    ).first())
+      conflict(
+        "This company is used by sales. Disable it instead of deleting it."
+      );
+    conflict("Delivery companies changed. Refresh and retry.");
   }
-  const updated = await view2();
+  const updated = await response2();
   return respond(
     {
       ...updated,
       ...removing ? { deleted: true } : {
-        revenue_group: updated.revenue_groups.find(
-          (row) => row.id === group.id
+        delivery_company: updated.delivery_companies.find(
+          (row) => row.id === company.id
         )
       }
     },
     id2 ? 200 : 201
   );
 }
-__name(manageRevenueGroups, "manageRevenueGroups");
+__name(manageDeliveryCompanies, "manageDeliveryCompanies");
+
+// ../../shared/documentSeries.ts
+var documentKinds = ["working_day", "cashier_shift", "sale"];
+
+// ../../shared/managedDocumentSeries.ts
+var seriesTables = [
+  "working_days",
+  "cashier_shifts",
+  "sales",
+  "orders"
+];
+var seriesResets = [
+  "yearly",
+  "monthly",
+  "daily",
+  "continues"
+];
+var seriesConfigFields = {
+  working_day: "working_day_series_id",
+  cashier_shift: "cashier_shift_series_id",
+  sale: "sale_series_id"
+};
+var seriesTableByKind = {
+  working_day: "working_days",
+  cashier_shift: "cashier_shifts",
+  sale: "sales"
+};
+function seriesPeriod(reset, date) {
+  return reset === "continues" ? "" : date.replaceAll("-", "").slice(0, reset === "yearly" ? 4 : reset === "monthly" ? 6 : 8);
+}
+__name(seriesPeriod, "seriesPeriod");
+function renderSeriesTemplate(template, date) {
+  const tokens = {
+    YYYY: date.slice(0, 4),
+    MM: date.slice(5, 7),
+    DD: date.slice(8, 10),
+    YYYYMM: date.slice(0, 7).replaceAll("-", ""),
+    YYYYMMDD: date.replaceAll("-", "")
+  };
+  return template.replace(
+    /\{(YYYYMMDD|YYYYMM|YYYY|MM|DD)\}/g,
+    (_, token) => tokens[token]
+  );
+}
+__name(renderSeriesTemplate, "renderSeriesTemplate");
+function validSeriesTemplate(template) {
+  if (!template.trim() || template.length > 80 || /[{}\u0000-\u001f\u007f]/u.test(
+    template.replace(/\{(YYYYMMDD|YYYYMM|YYYY|MM|DD)\}/g, "")
+  ))
+    return false;
+  return true;
+}
+__name(validSeriesTemplate, "validSeriesTemplate");
+function managedSeriesPreview(series, date, next = 1) {
+  return renderSeriesTemplate(series.template, date) + String(next).padStart(series.digits, "0");
+}
+__name(managedSeriesPreview, "managedSeriesPreview");
+
+// worker/posDocumentSeries.ts
+var select = "SELECT * FROM document_series WHERE business_id=?";
+var inUse = `EXISTS(SELECT 1 FROM pos_profiles p,json_each(json_array(p.config_json,p.pending_config_json)) config
+  WHERE p.business_id=document_series.business_id AND document_series.id IN (
+    json_extract(config.value,'$.working_day_series_id'),json_extract(config.value,'$.cashier_shift_series_id'),json_extract(config.value,'$.sale_series_id')))`;
+async function documentSeriesOptions(db, businessId) {
+  const { results } = await sql(
+    db,
+    select + " ORDER BY table_name,name COLLATE NOCASE,id",
+    businessId
+  ).all();
+  return results.map((row) => ({
+    ...row,
+    allow_duplicate_numbers: Boolean(row.allow_duplicate_numbers)
+  }));
+}
+__name(documentSeriesOptions, "documentSeriesOptions");
+async function bounds(db, row, date) {
+  const prefix = renderSeriesTemplate(row.template, date), period = seriesPeriod(row.reset, date);
+  const kind = Object.keys(seriesTableByKind).find(
+    (key) => seriesTableByKind[key] === row.table_name
+  ) ?? "order";
+  const values = await sql(
+    db,
+    `SELECT
+    COALESCE(max(CASE WHEN r.prefix=?2 THEN r.last_value END),0) AS floor,
+    COALESCE(max(CASE WHEN r.series_id=?3 AND r.series_epoch=?4 AND r.period=?5 THEN r.last_value END),0) AS period_high
+    FROM pos_document_ranges r JOIN branches b ON b.id=r.branch_id WHERE b.business_id=?1 AND r.kind=?6`,
+    row.business_id,
+    prefix,
+    row.id,
+    row.counter_epoch,
+    period,
+    kind
+  ).first();
+  return {
+    floor: values?.floor ?? 0,
+    high: Math.max(
+      row.allow_duplicate_numbers ? 0 : values?.floor ?? 0,
+      values?.period_high ?? 0,
+      row.current_period === period ? row.current : 0
+    )
+  };
+}
+__name(bounds, "bounds");
+async function view(db, row, date) {
+  const { floor, high } = await bounds(db, row, date);
+  const assigned = await sql(
+    db,
+    `SELECT count(*) AS count FROM pos_profiles p WHERE p.business_id=? AND EXISTS(
+    SELECT 1 FROM json_each(json_array(p.config_json,p.pending_config_json)) config WHERE ? IN (
+      json_extract(config.value,'$.working_day_series_id'),json_extract(config.value,'$.cashier_shift_series_id'),json_extract(config.value,'$.sale_series_id')))`,
+    row.business_id,
+    row.id
+  ).first("count");
+  return {
+    ...row,
+    allow_duplicate_numbers: Boolean(row.allow_duplicate_numbers),
+    minimum_current: 0,
+    previous_highest: floor,
+    next_number: high >= 999999999999 ? null : managedSeriesPreview(row, date, high + 1),
+    assigned_profiles: assigned ?? 0
+  };
+}
+__name(view, "view");
+async function manageDocumentSeries(request, db, businessId, date, id2, action) {
+  const existing = id2 ? await sql(db, select + " AND id=?", businessId, id2).first() : null;
+  if (id2 && !existing) missing("Document series");
+  if (request.method === "GET" && !action) {
+    if (existing) return respond(await view(db, existing, date));
+    const rows = await documentSeriesOptions(db, businessId);
+    return respond({
+      document_series: await Promise.all(
+        rows.map((row) => view(db, row, date))
+      ),
+      local_date: date
+    });
+  }
+  if (request.method === "DELETE" && existing && !action) {
+    const deleted = await sql(
+      db,
+      `DELETE FROM document_series WHERE business_id=? AND id=? AND NOT (${inUse})`,
+      businessId,
+      id2
+    ).run();
+    if (!deleted.meta.changes)
+      conflict(
+        "This series is selected by a POS profile. Change active and pending profile settings before deleting it.",
+        "DOCUMENT_SERIES_IN_USE"
+      );
+    return respond({ deleted: true });
+  }
+  if (!id2 && request.method !== "POST" || id2 && request.method !== (action === "reset" ? "POST" : "PATCH") || action && action !== "reset")
+    return respond(
+      { error: "Method not allowed", code: "METHOD_NOT_ALLOWED" },
+      405
+    );
+  const body = await bodyOf(request);
+  if (body.business_id !== void 0 && body.business_id !== businessId)
+    invalid("Use the current business");
+  if (existing && integer(body.revision, "revision", 1) !== existing.revision)
+    conflict(
+      "The series changed. Refresh and retry.",
+      "DOCUMENT_SERIES_CHANGED"
+    );
+  let warning;
+  if (action === "reset" && existing) {
+    const current = integer(body.current, "current", 0, 999999999999);
+    const expected = integer(
+      body.expected_current,
+      "expected_current",
+      0,
+      999999999999
+    );
+    const { floor } = await bounds(db, existing, date);
+    if (current < floor)
+      warning = "This reset may create duplicate document numbers. Records keep their unique internal IDs.";
+    const result = await sql(
+      db,
+      `UPDATE document_series SET current=?,current_period=?,allow_duplicate_numbers=?,counter_epoch=counter_epoch+1,revision=revision+1,updated_at=CURRENT_TIMESTAMP
+      WHERE business_id=? AND id=? AND revision=? AND current=? AND current_period=?`,
+      current,
+      seriesPeriod(existing.reset, date),
+      Number(current < floor),
+      businessId,
+      id2,
+      existing.revision,
+      expected,
+      existing.current_period
+    ).run();
+    if (!result.meta.changes)
+      conflict(
+        "A number was issued or the series changed. Refresh before resetting.",
+        "DOCUMENT_SERIES_CHANGED"
+      );
+  } else {
+    const name = string(body.name ?? existing?.name, "name", 120);
+    const table = choice(
+      body.table_name ?? existing?.table_name,
+      "table_name",
+      seriesTables
+    );
+    const template = string(
+      body.template ?? existing?.template,
+      "template",
+      80
+    );
+    const reset = choice(body.reset ?? existing?.reset, "reset", seriesResets);
+    if (!validSeriesTemplate(template))
+      invalid(
+        "Use a prefix up to 80 characters. Date tokens are optional: {YYYY}, {MM}, {DD}, {YYYYMM} or {YYYYMMDD}."
+      );
+    const digits = integer(body.digits ?? existing?.digits, "digits", 1, 12);
+    if (existing) {
+      if (body.current !== void 0)
+        invalid("Use Reset current number to change the counter");
+      const result = await sql(
+        db,
+        `UPDATE document_series SET name=?,table_name=?,template=?,reset=?,digits=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP
+        WHERE business_id=? AND id=? AND revision=?`,
+        name,
+        table,
+        template,
+        reset,
+        digits,
+        businessId,
+        id2,
+        existing.revision
+      ).run();
+      if (!result.meta.changes)
+        conflict(
+          "The series changed. Refresh and retry.",
+          "DOCUMENT_SERIES_CHANGED"
+        );
+    } else {
+      id2 = newId("ds");
+      const current = integer(body.current ?? 0, "current", 0, 999999999999);
+      await sql(
+        db,
+        `INSERT INTO document_series(id,business_id,name,table_name,template,reset,digits,current,current_period) VALUES (?,?,?,?,?,?,?,?,?)`,
+        id2,
+        businessId,
+        name,
+        table,
+        template,
+        reset,
+        digits,
+        current,
+        seriesPeriod(reset, date)
+      ).run();
+    }
+  }
+  const updated = await sql(
+    db,
+    select + " AND id=?",
+    businessId,
+    id2
+  ).first();
+  return respond(
+    { ...await view(db, updated, date), ...warning ? { warning } : {} },
+    existing ? 200 : 201
+  );
+}
+__name(manageDocumentSeries, "manageDocumentSeries");
+async function readProfileSeries(db, businessId, input, saved, working, shifts) {
+  const config = {
+    allow_close_working_day: boolean(
+      input.allow_close_working_day ?? saved?.allow_close_working_day ?? true,
+      "allow_close_working_day"
+    ),
+    sale_document_number_on: choice(
+      input.sale_document_number_on ?? saved?.sale_document_number_on ?? "print_bill",
+      "sale_document_number_on",
+      ["print_bill", "close_order"]
+    )
+  };
+  for (const kind of Object.keys(
+    seriesConfigFields
+  )) {
+    const field = seriesConfigFields[kind], value = input[field] === void 0 ? saved?.[field] : input[field];
+    const required = kind === "sale" || working || kind === "cashier_shift" && shifts;
+    if (value == null || value === "") {
+      if (required)
+        invalid(`Choose a ${kind.replaceAll("_", " ")} document series`);
+      config[field] = null;
+      continue;
+    }
+    const id2 = recordId(value, field);
+    if (!await sql(
+      db,
+      "SELECT 1 FROM document_series WHERE business_id=? AND id=? AND table_name=?",
+      businessId,
+      id2,
+      seriesTableByKind[kind]
+    ).first())
+      invalid(
+        `Choose a ${kind.replaceAll("_", " ")} series from this business`
+      );
+    config[field] = id2;
+  }
+  return config;
+}
+__name(readProfileSeries, "readProfileSeries");
+function unavailableDocumentSeries(config, business2) {
+  return `${config} IS NOT NULL AND (` + Object.entries(seriesConfigFields).map(([kind, field]) => {
+    const value = `json_extract(${config},'$.${field}')`;
+    const required = kind === "sale" ? "1" : kind === "working_day" ? `json_extract(${config},'$.working_day_enabled')=1` : `(json_extract(${config},'$.working_day_enabled')=1 OR json_extract(${config},'$.cashier_shift_enabled')=1)`;
+    return `(((${required}) OR ${value} IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM document_series s WHERE s.business_id=${business2} AND s.id=${value} AND s.table_name='${seriesTableByKind[kind]}'))`;
+  }).join(" OR ") + ")";
+}
+__name(unavailableDocumentSeries, "unavailableDocumentSeries");
+
+// worker/posDocumentNumbers.ts
+async function profileNumbering(ctx) {
+  const rows = await documentSeriesOptions(ctx.db, ctx.identity.business_id);
+  return {
+    revision: ctx.profile.version,
+    series: Object.fromEntries(
+      documentKinds.flatMap((kind) => {
+        const row = rows.find(
+          (row2) => row2.id === ctx.config[seriesConfigFields[kind]]
+        );
+        return row ? [
+          [
+            kind,
+            {
+              id: row.id,
+              name: row.name,
+              pattern: row.template,
+              digits: row.digits,
+              reset: row.reset,
+              revision: row.revision,
+              allow_duplicate_numbers: row.allow_duplicate_numbers ?? false
+            }
+          ]
+        ] : [];
+      })
+    )
+  };
+}
+__name(profileNumbering, "profileNumbering");
+async function reserveDocumentNumbers(ctx, request) {
+  const body = await bodyOf(request), kind = choice(body.kind, "document kind", documentKinds), id2 = recordId(body.request_id, "range request");
+  const { db, profile, localDate: localDate2 } = ctx, branch2 = profile.branch_id;
+  const date = body.business_date;
+  if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date + "T00:00:00Z")) || (/* @__PURE__ */ new Date(date + "T00:00:00Z")).toISOString().slice(0, 10) !== date)
+    invalid("Invalid working date");
+  const prior = await sql(
+    db,
+    "SELECT * FROM pos_document_ranges WHERE id=?",
+    id2
+  ).first();
+  if (prior) {
+    if (prior.branch_id !== branch2 || prior.profile_id !== profile.id || prior.kind !== kind || prior.period !== date.replaceAll("-", "").slice(0, prior.period.length))
+      conflict(
+        "This range request belongs to another register or period.",
+        "INVALID_DOCUMENT_RANGE"
+      );
+    return respond({ range: prior });
+  }
+  const seriesId = ctx.config[seriesConfigFields[kind]];
+  if (!seriesId)
+    conflict(
+      "Select a document series in this POS profile first.",
+      "DOCUMENT_SERIES_REQUIRED"
+    );
+  if (body.revision !== profile.version || body.series_id !== void 0 && body.series_id !== seriesId)
+    conflict(
+      "Refresh this profile's document series.",
+      "DOCUMENT_SERIES_CHANGED"
+    );
+  const series = await sql(
+    db,
+    "SELECT revision FROM document_series WHERE id=? AND business_id=?",
+    seriesId,
+    ctx.identity.business_id
+  ).first();
+  if (!series)
+    conflict(
+      "Refresh this profile's document series.",
+      "DOCUMENT_SERIES_CHANGED"
+    );
+  const activeDay = await sql(
+    db,
+    "SELECT business_date FROM working_days WHERE branch_id=? AND closed_at IS NULL",
+    branch2
+  ).first("business_date");
+  if (date !== activeDay && (date < localDate2.slice(0, 7) + "-01" || date > Number(localDate2.slice(0, 4)) + 1 + "-12-31"))
+    invalid("Choose the current or upcoming working period");
+  const size = kind === "sale" ? 256 : kind === "cashier_shift" ? 16 : 8;
+  const batch = await db.batch([
+    sql(
+      db,
+      `INSERT INTO pos_range_requests(id,branch_id,profile_id,kind,business_date,size,series_id)
+      SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM pos_document_ranges WHERE id=?) AND EXISTS(SELECT 1 FROM document_series s JOIN pos_profiles p ON p.business_id=s.business_id
+        WHERE s.id=? AND s.revision=? AND p.id=? AND p.version=?)`,
+      id2,
+      branch2,
+      profile.id,
+      kind,
+      date,
+      size,
+      seriesId,
+      id2,
+      seriesId,
+      series.revision,
+      profile.id,
+      profile.version
+    ),
+    sql(
+      db,
+      "SELECT * FROM pos_document_ranges WHERE id=? AND branch_id=? AND profile_id=? AND kind=? AND period=substr(replace(?,'-',''),1,length(period))",
+      id2,
+      branch2,
+      profile.id,
+      kind,
+      date
+    )
+  ]);
+  const range = batch[1].results[0];
+  if (!range)
+    conflict(
+      "Refresh this profile's document series.",
+      "DOCUMENT_SERIES_CHANGED"
+    );
+  return respond({ range });
+}
+__name(reserveDocumentNumbers, "reserveDocumentNumbers");
+function issueDocuments(ctx, kind, date, documents, event = "submit") {
+  if (kind === "sale" && (event === "submit" || event === "print_bill" && ctx.config.sale_document_number_on === "close_order"))
+    return sql(ctx.db, "SELECT 1");
+  const seriesId = ctx.config[seriesConfigFields[kind]];
+  if (!seriesId)
+    conflict(
+      "Select a document series in this POS profile first.",
+      "DOCUMENT_SERIES_REQUIRED"
+    );
+  const requests = documents.map(({ id: id2, claim }) => {
+    if (claim == null) return { id: id2 };
+    const data = object(claim), range = recordId(data.range_id, "document range");
+    if (!Number.isSafeInteger(data.ordinal) || Number(data.ordinal) < 1)
+      invalid("Invalid document ordinal");
+    return { id: id2, range, ordinal: data.ordinal };
+  });
+  return sql(
+    ctx.db,
+    `INSERT INTO pos_document_requests(resource_id,branch_id,profile_id,kind,business_date,range_id,ordinal,series_id)
+    SELECT json_extract(value,'$.id'),?,?,?,?,json_extract(value,'$.range'),json_extract(value,'$.ordinal'),? FROM json_each(?)`,
+    ctx.profile.branch_id,
+    ctx.profile.id,
+    kind,
+    date,
+    seriesId,
+    JSON.stringify(requests)
+  );
+}
+__name(issueDocuments, "issueDocuments");
+
+// ../../shared/saleTypes.ts
+var defaultSaleTypes = [
+  { code: "dine_in", name: "Dine In", enabled: true, sort_order: 0 },
+  { code: "take_away", name: "Take Away", enabled: true, sort_order: 1 },
+  { code: "delivery", name: "Delivery", enabled: true, sort_order: 2 },
+  { code: "pickup", name: "Pickup", enabled: true, sort_order: 3 }
+];
+function enabledProfileSaleTypes(types, allowed2) {
+  return types.filter(
+    (type) => type.enabled && (allowed2 == null || allowed2.includes(type.code))
+  );
+}
+__name(enabledProfileSaleTypes, "enabledProfileSaleTypes");
+
+// worker/posSaleTypes.ts
+async function businessSaleTypes(db, businessId) {
+  const json4 = await sql(
+    db,
+    "SELECT selling_settings_json FROM businesses WHERE id=?",
+    businessId
+  ).first("selling_settings_json");
+  if (json4 == null) missing("Business");
+  const settings = JSON.parse(json4);
+  const types = settings.sale_types ?? defaultSaleTypes.map((type) => ({ ...type }));
+  return { json: json4, types };
+}
+__name(businessSaleTypes, "businessSaleTypes");
+function codeOf(value) {
+  if (typeof value !== "string" || !/^[a-z][a-z0-9_]{0,39}$/.test(value))
+    invalid(
+      "Sale type code must start with a lowercase letter and contain only lowercase letters, digits or underscores (up to 40 characters)"
+    );
+  return value;
+}
+__name(codeOf, "codeOf");
+async function revision2(json4) {
+  return [
+    ...new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(json4))
+    )
+  ].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+__name(revision2, "revision");
+function unavailableDefaultSaleType(config, business2) {
+  return `${config} IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM businesses b,json_each(b.selling_settings_json,'$.sale_types') type
+    WHERE b.id=${business2} AND json_extract(type.value,'$.enabled')=1
+      AND json_extract(type.value,'$.code')=COALESCE(json_extract(${config},'$.default_sale_type'),'dine_in')
+      AND (json_extract(${config},'$.allowed_sale_types') IS NULL OR EXISTS (
+        SELECT 1 FROM json_each(${config},'$.allowed_sale_types') allowed
+        WHERE allowed.value=json_extract(type.value,'$.code')
+      ))
+  )`;
+}
+__name(unavailableDefaultSaleType, "unavailableDefaultSaleType");
+async function readProfileSaleTypes(db, businessId, input, saved) {
+  const { types } = await businessSaleTypes(db, businessId);
+  const value = input.allowed_sale_types === void 0 ? saved?.allowed_sale_types : input.allowed_sale_types;
+  let allowed2 = null;
+  if (value != null) {
+    allowed2 = list(value, "allowed_sale_types", 50).map(codeOf);
+    if (!allowed2.length || new Set(allowed2).size !== allowed2.length)
+      invalid(
+        "Choose at least one distinct allowed sale type, or allow all enabled sale types"
+      );
+    if (allowed2.some((code2) => !types.some((type) => type.code === code2)))
+      invalid("Choose allowed sale types from this business");
+  }
+  const choices = enabledProfileSaleTypes(types, allowed2);
+  const code = input.default_sale_type === void 0 ? saved?.default_sale_type ?? choices[0]?.code : codeOf(input.default_sale_type);
+  if (!code || !choices.some((type) => type.code === code))
+    invalid("Choose an enabled default sale type allowed by this POS profile");
+  return { default_sale_type: code, allowed_sale_types: allowed2 };
+}
+__name(readProfileSaleTypes, "readProfileSaleTypes");
+async function chooseSaleType(db, businessId, value, fallback, existing, offline = false, allowed2) {
+  const { json: json4, types } = await businessSaleTypes(db, businessId);
+  const code = value === void 0 ? existing ?? fallback ?? "dine_in" : codeOf(value);
+  if (!types.some(
+    (type) => type.code === code && (code === existing || offline || type.enabled && (allowed2 == null || allowed2.includes(code)))
+  ))
+    invalid("Choose an enabled sale type allowed by this POS profile");
+  return { code, json: json4 };
+}
+__name(chooseSaleType, "chooseSaleType");
+function guardSaleTypes(guard, businessId, json4) {
+  guard.query += " AND EXISTS (SELECT 1 FROM businesses WHERE id=? AND selling_settings_json=?)";
+  guard.params.push(businessId, json4);
+}
+__name(guardSaleTypes, "guardSaleTypes");
+var saleTypeNameSql = /* @__PURE__ */ __name((sale = "s") => `COALESCE((
+  SELECT json_extract(type.value,'$.name') FROM businesses business,
+    json_each(business.selling_settings_json,'$.sale_types') type
+  WHERE business.id=${sale}.business_id AND json_extract(type.value,'$.code')=${sale}.sale_type
+),${sale}.sale_type)`, "saleTypeNameSql");
+async function manageSaleTypes(request, db, businessId) {
+  const saved = await businessSaleTypes(db, businessId);
+  if (request.method === "GET")
+    return respond({
+      sale_types: saved.types,
+      revision: await revision2(saved.json)
+    });
+  if (request.method !== "PUT")
+    return respond(
+      { code: "METHOD_NOT_ALLOWED", error: "Method not allowed" },
+      405
+    );
+  const body = await bodyOf(request);
+  if (body.business_id !== void 0 && body.business_id !== businessId)
+    invalid("Use the current business");
+  if (body.revision !== await revision2(saved.json))
+    conflict("Sale types changed. Refresh and retry.");
+  const types = list(body.sale_types, "sale_types", 50).map((value, index) => {
+    const row = object(value);
+    return {
+      code: codeOf(row.code),
+      name: string(row.name, "sale type name", 80),
+      enabled: boolean(row.enabled, "enabled"),
+      sort_order: index
+    };
+  });
+  if (!types.length || !types.some((type) => type.enabled))
+    invalid("Keep at least one enabled sale type");
+  if (new Set(types.map((type) => type.code)).size !== types.length)
+    invalid("Sale type codes must be unique");
+  if (saved.types.some((type) => !types.some((next) => next.code === type.code)))
+    invalid(
+      "Keep existing sale type codes. Disable unused sale types instead of deleting them."
+    );
+  const json4 = JSON.stringify(types);
+  const invalidDefault = `EXISTS (
+    SELECT 1 FROM pos_profiles p,json_each(json_array(p.config_json,p.pending_config_json)) config
+    WHERE p.business_id=?1 AND config.value IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM json_each(?2) type WHERE json_extract(type.value,'$.enabled')=1
+        AND json_extract(type.value,'$.code')=COALESCE(json_extract(config.value,'$.default_sale_type'),'dine_in')
+    )
+  )`;
+  const result = await sql(
+    db,
+    `UPDATE businesses SET selling_settings_json=json_set(selling_settings_json,'$.sale_types',json(?2)),
+    updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND selling_settings_json=?3 AND NOT (${invalidDefault})`,
+    businessId,
+    json4,
+    saved.json
+  ).run();
+  if (!result.meta.changes) {
+    if (await sql(
+      db,
+      `SELECT 1 WHERE ${invalidDefault}`,
+      businessId,
+      json4
+    ).first())
+      conflict(
+        "Change the default sale type in all affected POS profiles, including pending settings, before disabling it."
+      );
+    conflict("Sale types changed. Refresh and retry.");
+  }
+  const updated = await businessSaleTypes(db, businessId);
+  return respond({
+    sale_types: updated.types,
+    revision: await revision2(updated.json)
+  });
+}
+__name(manageSaleTypes, "manageSaleTypes");
 
 // worker/productPrinters.ts
 async function readProductPrinters(db, businessId, productIds, type = "KOT Printer") {
@@ -1008,6 +1772,3659 @@ async function labelPrinterAssignments(db, businessId, productId, value) {
   ] };
 }
 __name(labelPrinterAssignments, "labelPrinterAssignments");
+
+// worker/posApiCatalog.ts
+function ratio(value) {
+  const match = String(value).match(/^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i);
+  if (!match)
+    conflict(
+      "The configured price or exchange rate is invalid",
+      "INVALID_PRICING"
+    );
+  const [, sign, whole, fraction = "", exponent = "0"] = match;
+  const scale = fraction.length - Number(exponent);
+  if (Math.abs(scale) > 330)
+    conflict(
+      "The configured price or exchange rate is invalid",
+      "INVALID_PRICING"
+    );
+  const numerator = BigInt(sign + whole + fraction);
+  return scale >= 0 ? [numerator, 10n ** BigInt(scale)] : [numerator * 10n ** BigInt(-scale), 1n];
+}
+__name(ratio, "ratio");
+var units = /* @__PURE__ */ __name((currency) => currency === "USD" ? 100n : 1n, "units");
+var rounded = /* @__PURE__ */ __name((numerator, denominator) => numerator < 0n ? -((-2n * numerator + denominator) / (2n * denominator)) : (2n * numerator + denominator) / (2n * denominator), "rounded");
+function bounded(value) {
+  if (value > BigInt(MAX_AMOUNT) || value < -BigInt(MAX_AMOUNT))
+    conflict("The amount exceeds the POS limit", "AMOUNT_LIMIT");
+  return Number(value);
+}
+__name(bounded, "bounded");
+function saleQuantity(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > 999 || Math.round(value * 1e3) / 1e3 !== value)
+    invalid("Enter a quantity from 0.001 to 999 with up to three decimal places");
+  return value;
+}
+__name(saleQuantity, "saleQuantity");
+function lineGross(unitPrice, quantity) {
+  return bounded(rounded(BigInt(unitPrice) * BigInt(Math.round(quantity * 1e3)), 1000n));
+}
+__name(lineGross, "lineGross");
+function priceMinor(value, currency) {
+  const [numerator, denominator] = ratio(value);
+  return bounded(rounded(numerator * units(currency), denominator));
+}
+__name(priceMinor, "priceMinor");
+function secondaryToPrimary(amount, primary, rate) {
+  const [numerator, denominator] = ratio(rate);
+  if (numerator <= 0n)
+    conflict(
+      "The configured exchange rate must be positive",
+      "INVALID_PRICING"
+    );
+  const secondary = primary === "USD" ? "KHR" : "USD";
+  return bounded(
+    rounded(
+      BigInt(amount) * units(primary) * denominator,
+      units(secondary) * numerator
+    )
+  );
+}
+__name(secondaryToPrimary, "secondaryToPrimary");
+function primaryToSecondary(amount, primary, rate) {
+  const [numerator, denominator] = ratio(rate);
+  if (numerator <= 0n) conflict("Invalid exchange rate", "INVALID_PRICING");
+  const secondary = primary === "USD" ? "KHR" : "USD";
+  return bounded(rounded(BigInt(amount) * units(secondary) * numerator, units(primary) * denominator));
+}
+__name(primaryToSecondary, "primaryToSecondary");
+function saleLineTotals(gross, mode, bps, rule = null, discount = 0, discountBps = null) {
+  const rates = rule ? [rule.tax_1_rate, rule.tax_2_rate, rule.tax_3_rate].map(ratio) : [[BigInt(bps), 100n], [0n, 1n], [0n, 1n]];
+  const afterDiscount = rule ? [
+    rule.calculate_tax_1_after_discount,
+    rule.calculate_tax_2_after_discount,
+    rule.calculate_tax_3_after_discount
+  ] : [true, true, true];
+  const parents = [
+    [],
+    rule?.calculate_tax_2_after_adding_tax_1 ? [0] : [],
+    [
+      ...rule?.calculate_tax_3_after_adding_tax_1 ? [0] : [],
+      ...rule?.calculate_tax_3_after_adding_tax_2 ? [1] : []
+    ]
+  ];
+  let subtotal = gross;
+  let taxes = [0n, 0n, 0n];
+  const discountFor = /* @__PURE__ */ __name((base) => discountBps == null ? discount : Number(rounded(BigInt(base) * BigInt(discountBps), 10000n)), "discountFor");
+  let amountOff;
+  if (mode === "inclusive") {
+    const scale = rates.reduce((max, [, d]) => d > max ? d : max, 1n) * 100n;
+    const base = scale ** 3n;
+    const coefficients = /* @__PURE__ */ __name((discounted) => {
+      const parts = [];
+      for (const [i, [n, d]] of rates.entries()) {
+        const input = !discounted || afterDiscount[i] ? base : 0n;
+        const prior = parents[i].reduce((sum2, parent) => sum2 + parts[parent], 0n);
+        parts.push((input + prior) * (n * (scale / (d * 100n))) / scale);
+      }
+      return parts;
+    }, "coefficients");
+    const shares = coefficients(false);
+    const denominator = base + shares.reduce((sum2, share) => sum2 + share, 0n);
+    const extract = /* @__PURE__ */ __name((amounts2, divisor) => {
+      let running = 0n;
+      let prior = 0n;
+      return amounts2.map((amount) => {
+        running += amount;
+        const cumulative = rounded(running, divisor);
+        const component = cumulative - prior;
+        prior = cumulative;
+        return component;
+      });
+    }, "extract");
+    taxes = extract(shares.map((share) => BigInt(gross) * share), denominator);
+    subtotal = gross - Number(taxes.reduce((sum2, tax4) => sum2 + tax4, 0n));
+    amountOff = discountFor(subtotal);
+    if (amountOff > subtotal) invalid("The discount exceeds the line subtotal");
+    if (amountOff) {
+      const grossBase = BigInt(gross) * base;
+      const discountBase = BigInt(amountOff) * denominator;
+      const applied = discountBase > grossBase ? grossBase : discountBase;
+      const reductions = coefficients(true);
+      taxes = extract(
+        shares.map((share, i) => grossBase * share - applied * reductions[i]),
+        denominator * base
+      );
+    }
+  } else {
+    amountOff = discountFor(subtotal);
+    if (amountOff > subtotal) invalid("The discount exceeds the line subtotal");
+    if (mode === "exclusive") {
+      for (const [i, [n, d]] of rates.entries()) {
+        const net = BigInt(subtotal - (afterDiscount[i] ? amountOff : 0));
+        const prior = parents[i].reduce((sum2, parent) => sum2 + taxes[parent], 0n);
+        taxes[i] = rounded((net + prior) * n, d * 100n);
+      }
+    }
+  }
+  const [tax1, tax2, tax3] = taxes.map(bounded);
+  const tax = bounded(taxes.reduce((sum2, amount) => sum2 + amount, 0n));
+  return {
+    subtotal_minor: subtotal,
+    discount_minor: amountOff,
+    tax_1_amount: tax1,
+    tax_2_amount: tax2,
+    tax_3_amount: tax3,
+    tax_minor: tax,
+    total_minor: subtotal - amountOff + tax
+  };
+}
+__name(saleLineTotals, "saleLineTotals");
+function activeCatalogNodes(mode) {
+  const isMenu = mode === "menu";
+  const table = isMenu ? "menus" : "categories";
+  return `WITH RECURSIVE active_nodes AS (
+      SELECT id,parent_id FROM ${table} WHERE business_id=?1 AND is_active=1 AND parent_id IS NULL
+        ${isMenu ? "AND deleted_in_admin=0" : ""}
+      UNION
+      SELECT node.id,node.parent_id FROM ${table} node JOIN active_nodes parent ON parent.id=node.parent_id
+      WHERE node.business_id=?1 AND node.is_active=1 ${isMenu ? "AND node.deleted_in_admin=0" : ""}
+    )`;
+}
+__name(activeCatalogNodes, "activeCatalogNodes");
+function catalogScope(context, menuId) {
+  const mode = context.config.catalog_mode;
+  const isMenu = mode === "menu";
+  const table = isMenu ? "menus" : "categories";
+  const params = [
+    context.identity.business_id,
+    JSON.stringify(context.config.selected_ids)
+  ];
+  let scope2 = `${activeCatalogNodes(mode)}, selected_nodes(id) AS (
+      SELECT id FROM active_nodes
+      WHERE CASE WHEN ?2='null' THEN parent_id IS NULL ELSE id IN (SELECT value FROM json_each(?2)) END
+      UNION
+      SELECT node.id FROM active_nodes node JOIN selected_nodes parent ON node.parent_id=parent.id
+    )`;
+  let catalogNodes = "selected_nodes";
+  if (menuId) {
+    params.push(menuId);
+    scope2 += `, menu_subtree(id) AS (
+      SELECT id FROM selected_nodes WHERE id=?3
+      UNION
+      SELECT node.id FROM active_nodes node JOIN menu_subtree parent ON node.parent_id=parent.id
+    )`;
+    catalogNodes = "menu_subtree";
+  }
+  const assignment = `FROM menu_products mp JOIN ${catalogNodes} node ON node.id=mp.menu_id
+      WHERE mp.business_id=p.business_id AND mp.product_id=p.id
+      AND NOT EXISTS (SELECT 1 FROM menu_product_exclusions x
+        WHERE x.business_id=mp.business_id AND x.menu_id=mp.menu_id AND x.product_id=mp.product_id)`;
+  const products = `${scope2}
+    SELECT p.id,p.code,p.category_id AS categoryId,p.revenue_group AS revenueGroup,
+      (SELECT COALESCE(NULLIF(c.name_km,''),c.name) FROM categories c WHERE c.id=p.category_id AND c.business_id=p.business_id) AS categoryName,
+      COALESCE(NULLIF(p.name_km,''),p.name) AS name,
+      p.name_km AS nameKm,p.name_en AS nameEn,p.name_zh AS nameZh,p.description,p.unit,p.image_url AS imageUrl,
+      p.price_cents AS priceCents,p.portions_json AS portionsJson,p.modifier_groups_json AS modifierGroupsJson,
+      p.allow_discount AS allowDiscount,p.allow_change_price AS allowChangePrice,
+      p.is_open_product AS isOpenProduct,p.allow_free AS allowFree,
+      p.allow_append_quantity AS allowAppendQuantity,
+      p.is_open_quantity AS isOpenQuantity,p.is_open_price AS isOpenPrice,
+      p.allow_send_to_kitchen AS allowSendToKitchen,
+      ${isMenu ? `(SELECT json_group_array(mp.menu_id) ${assignment})` : "'[]'"} AS menuIds
+    FROM products p WHERE p.business_id=?1 AND p.is_available=1
+      AND ${isMenu ? `EXISTS (SELECT 1 ${assignment})` : "p.category_id IN (SELECT id FROM selected_nodes)"}
+      AND (json_array_length(p.portions_json)=0 OR EXISTS (
+        SELECT 1 FROM json_each(p.portions_json) WHERE json_extract(value,'$.branchId') IS NULL
+          OR json_extract(value,'$.branchId')=?
+      ))`;
+  const nodes = `${scope2}
+    SELECT node.id,CASE WHEN node.parent_id IN (SELECT id FROM ${catalogNodes}) THEN node.parent_id END AS parent_id,
+      COALESCE(NULLIF(node.name_km,''),${isMenu ? "NULLIF(node.name_en,''),node.name_zh" : "node.name"}) AS name,
+      node.name_km,node.name_en,node.name_zh,node.sort_order,
+      node.image_url,node.image_media_id,photo.object_key AS image_object_key
+    FROM ${table} node JOIN ${catalogNodes} selected ON selected.id=node.id
+    LEFT JOIN media photo ON photo.id=node.image_media_id AND photo.business_id=node.business_id
+    WHERE node.business_id=?1 ORDER BY node.sort_order,node.id`;
+  return { products, nodes, params };
+}
+__name(catalogScope, "catalogScope");
+async function priced(env, deps, context, products, ruleIds = []) {
+  const identity = context.identity;
+  const pricing = await deps.pricing(
+    env,
+    identity.business_id,
+    context.config.default_price_list_id ? "manual" : identity.pricing_mode,
+    context.config.default_price_list_id ?? identity.default_price_list_id,
+    identity.timezone
+  );
+  const prices = await sql(
+    context.db,
+    `SELECT price_list_id AS priceListId,product_id AS productId,
+      target_key AS targetKey,price_amount AS priceCents FROM product_prices
+    WHERE business_id=? AND price_list_id IN (SELECT value FROM json_each(?))
+      AND product_id IN (SELECT value FROM json_each(?))`,
+    identity.business_id,
+    JSON.stringify([.../* @__PURE__ */ new Set([pricing.normalId, pricing.activeId, ...ruleIds])]),
+    JSON.stringify(products.map((product) => product.id))
+  ).all();
+  const normal = deps.priceMap(prices.results, pricing.normalId);
+  const active = deps.priceMap(prices.results, pricing.activeId);
+  const maps = /* @__PURE__ */ new Map([[pricing.normalId, normal], [pricing.activeId, active]]);
+  const pricesFor = /* @__PURE__ */ __name((id2) => {
+    let map = maps.get(id2);
+    if (!map) {
+      map = deps.priceMap(prices.results, id2);
+      maps.set(id2, map);
+    }
+    return map;
+  }, "pricesFor");
+  const productAtPrice = /* @__PURE__ */ __name((product, listId) => deps.pricedProduct(product, normal, pricesFor(listId), context.profile.branch_id), "productAtPrice");
+  return {
+    active,
+    priceRows: prices.results,
+    pricing,
+    pricesFor,
+    productAtPrice,
+    products: products.flatMap((product) => {
+      const entry = productAtPrice(product, pricing.activeId);
+      return entry ? [entry] : [];
+    })
+  };
+}
+__name(priced, "priced");
+function registerPriceLists(context, ids) {
+  return sql(
+    context.db,
+    `SELECT id,name,is_normal FROM price_lists WHERE business_id=? AND is_archived=0
+      ${ids ? "AND id IN (SELECT value FROM json_each(?))" : ""}
+      ORDER BY is_normal DESC,name COLLATE NOCASE,id`,
+    context.identity.business_id,
+    ...ids ? [JSON.stringify(ids)] : []
+  ).all().then((result) => result.results);
+}
+__name(registerPriceLists, "registerPriceLists");
+function modifierGroups(value, currency) {
+  return value.map((group) => ({
+    id: group.id,
+    required: Boolean(group.required),
+    multiple: Boolean(group.multiple),
+    label_km: group.labelKm,
+    label_en: group.labelEn,
+    label_zh: group.labelZh,
+    options: group.options.map((option) => ({
+      id: String(option.id),
+      label_km: String(option.labelKm ?? ""),
+      label_en: String(option.labelEn ?? ""),
+      label_zh: String(option.labelZh ?? ""),
+      prefix: String(option.prefix ?? ""),
+      price_minor: priceMinor(Number(option.priceCents ?? 0), currency)
+    }))
+  }));
+}
+__name(modifierGroups, "modifierGroups");
+async function getCatalog(env, deps, context, url) {
+  const rawMenuId = url.searchParams.get("menu_id");
+  const menuId = rawMenuId === null ? void 0 : recordId(rawMenuId, "menu_id");
+  if (menuId && context.config.catalog_mode !== "menu")
+    invalid("menu_id requires a menu-based POS profile");
+  const { products, nodes, params } = catalogScope(context, menuId);
+  const { limit, offset, page } = pagination(url);
+  const [productRows2, nodeRows] = await context.db.batch([
+    sql(
+      context.db,
+      products + " ORDER BY p.sort_order,p.id LIMIT ? OFFSET ?",
+      ...params,
+      context.profile.branch_id,
+      limit + 1,
+      offset
+    ),
+    sql(context.db, nodes, ...params)
+  ]);
+  if (menuId && !nodeRows.results.length) missing("Menu");
+  const { currency, catalog_version } = context.identity;
+  const publicMediaBase = env.PUBLIC_MEDIA_BASE?.trim().replace(/\/$/, "");
+  const publicAssetBase = env.PUBLIC_ASSET_BASE?.trim().replace(/\/$/, "");
+  const [priceLists, printersByProduct, labelsByProduct] = await Promise.all([
+    registerPriceLists(context),
+    readProductPrinters(
+      context.db,
+      context.identity.business_id,
+      productRows2.results.slice(0, limit).map((product) => String(product.id))
+    ),
+    readProductPrinters(
+      context.db,
+      context.identity.business_id,
+      productRows2.results.slice(0, limit).map((product) => String(product.id)),
+      "Label Printer"
+    )
+  ]);
+  const result = await priced(
+    env,
+    deps,
+    context,
+    productRows2.results.slice(0, limit),
+    priceLists.map((rule) => rule.id)
+  );
+  const normalProducts = new Map(productRows2.results.slice(0, limit).map((product) => [
+    product.id,
+    result.productAtPrice(product, result.pricing.normalId)
+  ]));
+  const priceVariants = /* @__PURE__ */ new Map();
+  for (const row of result.priceRows) {
+    const key = `${row.productId}:${row.targetKey}`;
+    const variants = priceVariants.get(key) ?? [];
+    variants.push([String(row.priceListId), priceMinor(Number(row.priceCents), currency)]);
+    priceVariants.set(key, variants);
+  }
+  const variantsFor = /* @__PURE__ */ __name((key) => Object.fromEntries(priceVariants.get(key) ?? []), "variantsFor");
+  return respond({
+    catalog_version,
+    currency,
+    price_list_id: result.pricing.activeId,
+    normal_price_list_id: result.pricing.normalId,
+    price_lists: priceLists.map(({ id: id2, name, is_normal }) => ({ id: id2, name, is_normal: Boolean(is_normal) })),
+    mode: context.config.catalog_mode,
+    nodes: nodeRows.results.map(({ image_media_id, image_object_key, ...node }) => ({
+      ...node,
+      image_url: publicMediaBase && image_object_key ? `${publicMediaBase}/${String(image_object_key).split("/").map(encodeURIComponent).join("/")}` : node.image_url || (publicAssetBase && image_media_id ? `${publicAssetBase}/${image_media_id}` : null)
+    })),
+    page,
+    page_size: limit,
+    has_more: productRows2.results.length > limit,
+    products: result.products.map((product) => ({
+      id: product.id,
+      code: product.code,
+      name: product.name,
+      name_km: product.nameKm,
+      name_en: product.nameEn,
+      name_zh: product.nameZh,
+      description: product.description,
+      unit: product.unit,
+      allow_discount: Boolean(product.allowDiscount),
+      allow_change_price: Boolean(product.allowChangePrice),
+      is_open_product: Boolean(product.isOpenProduct),
+      allow_free: Boolean(product.allowFree),
+      allow_append_quantity: Boolean(product.allowAppendQuantity),
+      is_open_quantity: Boolean(product.isOpenQuantity),
+      is_open_price: Boolean(product.isOpenPrice),
+      allow_send_to_kitchen: Boolean(product.allowSendToKitchen),
+      label_printers: labelsByProduct.get(String(product.id)) ?? [],
+      printers: product.allowSendToKitchen ? printersByProduct.get(String(product.id)) ?? [] : [],
+      image_url: product.imageUrl,
+      category_id: product.categoryId,
+      revenue_group: product.revenueGroup,
+      category_name: product.categoryName,
+      menu_ids: JSON.parse(String(product.menuIds)),
+      price_minor: priceMinor(product.priceCents, currency),
+      normal_price_minor: priceMinor(normalProducts.get(product.id)?.priceCents ?? product.priceCents, currency),
+      prices_by_list: variantsFor(`${product.id}:base`),
+      price_list_id: result.active.has(`${product.id}:base`) ? result.pricing.activeId : result.pricing.normalId,
+      portions: product.portions.map((portion) => ({
+        id: portion.id,
+        label: portion.label,
+        label_km: portion.labelKm,
+        label_en: portion.labelEn,
+        label_zh: portion.labelZh,
+        price_minor: priceMinor(Number(portion.priceCents), currency),
+        normal_price_minor: priceMinor(Number(
+          normalProducts.get(product.id)?.portions.find((entry) => entry.id === portion.id)?.priceCents ?? portion.priceCents
+        ), currency),
+        prices_by_list: variantsFor(`${product.id}:${portion.id}`),
+        price_list_id: result.active.has(`${product.id}:${portion.id}`) ? result.pricing.activeId : result.pricing.normalId
+      })),
+      modifier_groups: modifierGroups(product.modifierGroups, currency)
+    }))
+  });
+}
+__name(getCatalog, "getCatalog");
+function saleLineEdits(line) {
+  const free = line.is_free === void 0 ? false : boolean(line.is_free, "is_free");
+  const discount = integer(line.discount_minor ?? 0, "discount_minor", 0);
+  const discountBps = line.discount_bps == null ? null : integer(line.discount_bps, "discount_bps", 1, 1e4);
+  const discountNote = optionalText(line.discount_note, "discount note", 250);
+  const freeReason = optionalText(line.free_reason, "free item reason", 250);
+  if (free && (discount !== 0 || discountBps != null)) invalid("A free item cannot have a line discount");
+  if (discountNote != null && discount === 0 && discountBps == null)
+    invalid("A discount note requires a line discount");
+  if (!free && freeReason != null) invalid("A free item reason requires a free item");
+  return {
+    base_price_override_minor: line.base_price_override_minor == null ? null : integer(line.base_price_override_minor, "base_price_override_minor", 0),
+    is_free: free,
+    free_reason: freeReason,
+    discount_minor: discount,
+    discount_bps: discountBps,
+    discount_note: discountNote,
+    note: optionalText(line.note, "line note"),
+    price_change_reason: optionalText(line.price_change_reason, "price change reason", 250)
+  };
+}
+__name(saleLineEdits, "saleLineEdits");
+async function saleLines(env, deps, context, value, currency, taxMode, taxRate, taxRule, saved = []) {
+  const inputs = list(value, "lines", 60).map((entry) => {
+    const line = object(entry);
+    const previous = saved.find((old) => line.line_key != null && old.line_key === line.line_key);
+    requireLinePermissions(context, line, previous);
+    const modifiers2 = list(line.modifier_ids ?? [], "modifier_ids", 120).map(
+      (id2) => recordId(id2, "modifier ID")
+    );
+    if (new Set(modifiers2).size !== modifiers2.length)
+      invalid("Modifier IDs must be distinct");
+    return {
+      productId: recordId(line.product_id, "product_id"),
+      productName: line.product_name,
+      portionId: line.portion_id == null ? null : recordId(line.portion_id, "portion_id"),
+      modifiers: modifiers2,
+      quantity: saleQuantity(line.quantity),
+      edits: saleLineEdits(line),
+      priceListId: line.price_list_id == null ? void 0 : line.price_list_id === "" ? "" : recordId(line.price_list_id, "price_list_id"),
+      previous
+    };
+  });
+  if (!inputs.length) invalid("A bill needs at least one line");
+  const scope2 = catalogScope(context);
+  const rows = await sql(
+    context.db,
+    scope2.products + " AND p.id IN (SELECT value FROM json_each(?4))",
+    ...scope2.params,
+    context.profile.branch_id,
+    JSON.stringify([...new Set(inputs.map((line) => line.productId))])
+  ).all();
+  const ruleIds = [...new Set(inputs.flatMap((input) => input.priceListId ? [input.priceListId] : []))];
+  if (ruleIds.length > 0) {
+    const available = new Set((await registerPriceLists(context, ruleIds)).map((rule) => rule.id));
+    for (const input of inputs) {
+      const id2 = input.priceListId;
+      if (id2 && !available.has(id2) && !(input.previous?.price_list_id === id2 && input.previous.product_id === input.productId && input.previous.portion_id === input.portionId)) {
+        conflict("The selected price list is no longer available", "PRICE_LIST_UNAVAILABLE");
+      }
+    }
+  }
+  const result = await priced(env, deps, context, rows.results, ruleIds);
+  const products = new Map(rows.results.map((product) => [product.id, product]));
+  return inputs.map((input, index) => {
+    const raw = products.get(input.productId);
+    const activeId = input.priceListId ?? result.pricing.activeId;
+    const product = raw && result.productAtPrice(raw, activeId);
+    if (!product)
+      conflict(
+        "A product is unavailable for this profile",
+        "SELECTION_CHANGED"
+      );
+    let productName = product.name;
+    if (product.isOpenProduct) {
+      const customName = optionalText(input.productName ?? input.previous?.product_name, "open product name", 250);
+      if (!customName || input.edits.base_price_override_minor == null && !input.previous)
+        invalid("An open product needs a name and a price");
+      productName = customName;
+    }
+    const portion = product.portions.find(
+      (entry) => entry.id === input.portionId
+    );
+    if ((product.portions.length || input.portionId) && !portion) {
+      conflict("Choose an available portion", "SELECTION_CHANGED");
+    }
+    const modifiers2 = modifierGroups(product.modifierGroups, currency).flatMap(
+      (group) => {
+        const selected = group.options.filter(
+          (option) => input.modifiers.includes(option.id)
+        );
+        if (group.required && !selected.length || !group.multiple && selected.length > 1) {
+          conflict(
+            "Modifier selections do not satisfy this product's rules",
+            "SELECTION_CHANGED"
+          );
+        }
+        return selected.map((option) => ({ ...option, group_id: group.id }));
+      }
+    );
+    if (modifiers2.length !== input.modifiers.length)
+      conflict("A modifier is unavailable", "SELECTION_CHANGED");
+    const base = priceMinor(
+      Number(portion?.priceCents ?? product.priceCents),
+      currency
+    );
+    const unitPrice = input.edits.is_free ? 0 : (input.edits.base_price_override_minor ?? base) + modifiers2.reduce((sum2, option) => sum2 + option.price_minor, 0);
+    const gross = lineGross(unitPrice, input.quantity);
+    if (unitPrice < 0)
+      conflict(
+        "The selected options produce a negative line price",
+        "INVALID_PRICING"
+      );
+    if (gross > MAX_AMOUNT)
+      conflict("The line amount exceeds the POS limit", "AMOUNT_LIMIT");
+    const key = `${input.productId}:${input.portionId ?? "base"}`;
+    return {
+      id: newId("posl"),
+      line_number: index + 1,
+      product_id: input.productId,
+      product_code: product.code,
+      product_name: productName,
+      allow_discount: input.previous && input.previous.product_id === input.productId ? Number(input.previous.allow_discount) : Number(Boolean(product.allowDiscount)),
+      portion_id: input.portionId,
+      portion_name: portion ? String(
+        portion.label || portion.labelKm || portion.labelEn || portion.labelZh || ""
+      ) : null,
+      price_list_id: result.pricesFor(activeId).has(key) ? activeId : result.pricing.normalId,
+      modifiers: modifiers2,
+      quantity: input.quantity,
+      unit_price_minor: unitPrice,
+      ...input.edits,
+      ...saleLineTotals(gross, taxMode, taxRate, taxRule, input.edits.discount_minor, input.edits.discount_bps)
+    };
+  });
+}
+__name(saleLines, "saleLines");
+
+// worker/posApiTaxRules.ts
+function readTaxRules(value) {
+  if (!Array.isArray(value)) invalid("tax_rules must be an array");
+  const ids = /* @__PURE__ */ new Set();
+  return value.map((entry, index) => {
+    const rule = object(entry);
+    const prefix = "tax_rules[" + index + "].";
+    const id2 = rule.id === void 0 ? newId("tax") : recordId(rule.id, prefix + "id");
+    if (ids.has(id2)) invalid("Tax rule IDs must be unique within the profile");
+    ids.add(id2);
+    const name = /* @__PURE__ */ __name((key) => {
+      const value2 = rule[key];
+      return typeof value2 === "string" && !value2.trim() ? "" : string(value2, prefix + key);
+    }, "name");
+    const rate = /* @__PURE__ */ __name((key) => {
+      const value2 = rule[key];
+      if (typeof value2 !== "number" || !Number.isFinite(value2) || value2 < 0 || value2 > 100) {
+        invalid(prefix + key + " must be between 0 and 100");
+      }
+      return value2;
+    }, "rate");
+    const flag2 = /* @__PURE__ */ __name((key) => boolean(rule[key], prefix + key), "flag");
+    return {
+      id: id2,
+      tax_name: string(rule.tax_name, prefix + "tax_name"),
+      tax_mode: choice(rule.tax_mode === void 0 ? "disabled" : rule.tax_mode, prefix + "tax_mode", posTaxModes),
+      tax_1_name: name("tax_1_name"),
+      tax_1_rate: rate("tax_1_rate"),
+      calculate_tax_1_after_discount: flag2("calculate_tax_1_after_discount"),
+      tax_2_name: name("tax_2_name"),
+      tax_2_rate: rate("tax_2_rate"),
+      calculate_tax_2_after_adding_tax_1: flag2("calculate_tax_2_after_adding_tax_1"),
+      calculate_tax_2_after_discount: flag2("calculate_tax_2_after_discount"),
+      tax_3_name: name("tax_3_name"),
+      tax_3_rate: rate("tax_3_rate"),
+      calculate_tax_3_after_adding_tax_1: flag2("calculate_tax_3_after_adding_tax_1"),
+      calculate_tax_3_after_adding_tax_2: flag2("calculate_tax_3_after_adding_tax_2"),
+      calculate_tax_3_after_discount: flag2("calculate_tax_3_after_discount")
+    };
+  });
+}
+__name(readTaxRules, "readTaxRules");
+
+// worker/posApiShiftReports.ts
+var registerManager = /* @__PURE__ */ __name((role) => role === "manager" || role === "owner", "registerManager");
+function shiftNameColumns(alias) {
+  return `(SELECT display_name FROM users WHERE id=${alias}.opened_by) AS opened_by_name,
+    (SELECT display_name FROM users WHERE id=${alias}.closed_by) AS closed_by_name`;
+}
+__name(shiftNameColumns, "shiftNameColumns");
+function saleTotals(context, column, id2) {
+  return sql(
+    context.db,
+    `SELECT currency,secondary_exchange_rate AS exchange_rate,sum(total_minor) AS amount_minor,sum(tip_minor) AS tip_minor,sum(currency_rounding_minor) AS currency_rounding_minor,
+      sum(CASE WHEN reverses_sale_id IS NULL THEN 1 ELSE 0 END) AS paid_bills,
+      sum(CASE WHEN reverses_sale_id IS NULL THEN total_minor ELSE 0 END) AS billed_minor,
+      sum(CASE WHEN reverses_sale_id IS NOT NULL THEN -total_minor ELSE 0 END) AS refunds_minor,
+      sum(CASE WHEN reverses_sale_id IS NOT NULL THEN 1 ELSE 0 END) AS refund_count,
+      sum(subtotal_minor) AS subtotal_minor,sum(discount_minor) AS discount_minor,sum(tax_minor) AS tax_minor
+    FROM sales WHERE ${column}=? AND status='paid' GROUP BY currency,secondary_exchange_rate`,
+    id2
+  );
+}
+__name(saleTotals, "saleTotals");
+function periodTaxes(context, column, id2) {
+  return sql(context.db, `SELECT currency,secondary_exchange_rate AS exchange_rate,tax_rule_json,tax_rate_bps,
+      sum(tax_minor) AS tax_minor,sum(tax_1_amount) AS tax_1_amount,
+      sum(tax_2_amount) AS tax_2_amount,sum(tax_3_amount) AS tax_3_amount
+    FROM sales WHERE ${column}=? AND status='paid'
+    GROUP BY currency,secondary_exchange_rate,tax_rule_json,tax_rate_bps,
+      (tax_minor=tax_1_amount+tax_2_amount+tax_3_amount)
+    ORDER BY currency,secondary_exchange_rate,tax_rule_json,tax_rate_bps`, id2);
+}
+__name(periodTaxes, "periodTaxes");
+function taxRows(result) {
+  return result.results.map(({ tax_rule_json, ...row }) => ({
+    ...row,
+    tax_rule: tax_rule_json ? JSON.parse(String(tax_rule_json)) : null
+  }));
+}
+__name(taxRows, "taxRows");
+function reportBills(context, column, id2) {
+  const shift = column === "shift_id";
+  const fields2 = `s.id,s.document_number,s.currency,s.total_minor,COALESCE(s.table_label,s.table_code) AS table_label,
+    s.reverses_sale_id,s.reason`;
+  return sql(context.db, `SELECT ${fields2},s.status,COALESCE(s.settled_at,s.created_at) AS at
+    FROM sales s WHERE s.${column}=? AND s.status='paid'
+    UNION ALL
+    SELECT ${fields2},s.status,s.updated_at AS at FROM ${shift ? "cashier_shifts" : "working_days"} p
+    JOIN sales s ON s.business_id=p.business_id AND s.branch_id=p.branch_id
+      ${shift ? "AND s.profile_id=p.profile_id" : ""}
+    WHERE p.id=? AND s.status='cancelled' AND julianday(s.updated_at)>=julianday(p.opened_at)
+      AND (p.closed_at IS NULL OR julianday(s.updated_at)<julianday(p.closed_at))
+      AND julianday(s.updated_at)<=julianday(?)`, id2, id2, context.now);
+}
+__name(reportBills, "reportBills");
+function reportProducts(context, column, id2) {
+  return sql(context.db, `SELECT s.currency,l.category_id,max(l.category_name) AS category_name,
+      l.product_id,max(l.product_name) AS product_name,l.portion_id,max(l.portion_name) AS portion_name,
+      max(l.modifiers_json) AS modifiers_json,sum(CAST(round(l.quantity*1000) AS INTEGER)) AS quantity_units,
+      sum(l.subtotal_minor) AS subtotal_minor
+    FROM sales s JOIN sale_products l ON l.sale_id=s.id
+    WHERE s.${column}=? AND s.status='paid' AND l.status<>'void'
+    GROUP BY s.currency,l.category_id,l.product_id,l.portion_id,
+      (SELECT json_group_array(json_extract(m.value,'$.id') ORDER BY json_extract(m.value,'$.id'))
+       FROM json_each(l.modifiers_json) m)`, id2);
+}
+__name(reportProducts, "reportProducts");
+function productRows(result) {
+  return result?.results.map(({ modifiers_json, ...row }) => ({
+    ...row,
+    modifiers: JSON.parse(String(modifiers_json))
+  }));
+}
+__name(productRows, "productRows");
+function periodPayments(context, column, id2) {
+  return sql(
+    context.db,
+    `SELECT p.payment_type_id,max(p.payment_type_name) AS payment_type_name,p.payment_kind,p.currency,
+      sum(p.amount_minor) AS amount_minor,
+      sum(CASE WHEN s.reverses_sale_id IS NULL THEN p.amount_minor ELSE 0 END) AS payments_minor,
+      sum(CASE WHEN s.reverses_sale_id IS NOT NULL THEN p.amount_minor ELSE 0 END) AS reversals_minor
+    FROM sales s JOIN active_sale_payments p ON p.sale_id=s.id
+    WHERE s.${column}=? AND s.status='paid'
+    GROUP BY p.payment_type_id,p.payment_kind,p.currency ORDER BY p.payment_type_id,p.currency`,
+    id2
+  );
+}
+__name(periodPayments, "periodPayments");
+async function shiftSummary(context, id2, includeBills, includeProducts, drawerCounts) {
+  const results = await context.db.batch([
+    saleTotals(context, "shift_id", id2),
+    periodTaxes(context, "shift_id", id2),
+    periodPayments(context, "shift_id", id2),
+    sql(
+      context.db,
+      `SELECT currency,kind,sum(amount_minor) AS amount_minor FROM cash_floats
+      WHERE shift_id=? GROUP BY currency,kind`,
+      id2
+    ),
+    sql(
+      context.db,
+      `SELECT f.*,u.display_name AS created_by_name FROM cash_floats f
+      LEFT JOIN users u ON u.id=f.created_by WHERE f.shift_id=? AND f.kind<>'opening'
+      ORDER BY f.created_at DESC,f.id DESC LIMIT 10`,
+      id2
+    ),
+    ...drawerCounts == null ? [] : [drawerCounts],
+    ...includeBills ? [reportBills(context, "shift_id", id2)] : [],
+    ...includeProducts ? [reportProducts(context, "shift_id", id2)] : []
+  ]);
+  const products = includeProducts ? productRows(results.pop()) : void 0;
+  const billRows = includeBills ? results.pop().results : void 0;
+  const [sales, taxes, payments, cash, activity, drawer] = results;
+  return {
+    bill_rows: billRows,
+    product_rows: products,
+    sales: sales.results,
+    tax_rows: taxRows(taxes),
+    payments: payments.results,
+    cash: cash.results.filter((row) => row.kind !== "opening" || registerManager(context.identity.role)),
+    movements: activity.results,
+    drawer_counts: drawer?.results ?? []
+  };
+}
+__name(shiftSummary, "shiftSummary");
+async function daySummary(context, id2, includeBills, includeProducts) {
+  requireManager(context.identity.role);
+  const db = context.db;
+  const results = await db.batch([
+    saleTotals(context, "working_day_id", id2),
+    periodTaxes(context, "working_day_id", id2),
+    periodPayments(context, "working_day_id", id2),
+    sql(db, `SELECT f.currency,f.kind,sum(f.amount_minor) AS amount_minor FROM cash_floats f
+      JOIN cashier_shifts s ON s.id=f.shift_id WHERE s.working_day_id=? GROUP BY f.currency,f.kind`, id2),
+    sql(
+      db,
+      `SELECT s.id,s.profile_id,p.name AS profile_name,s.opened_at,s.closed_at,s.opened_by,s.closed_by,
+        ${shiftNameColumns("s")}
+      FROM cashier_shifts s JOIN pos_profiles p ON p.id=s.profile_id
+      WHERE s.working_day_id=? ORDER BY s.opened_at,s.id`,
+      id2
+    ),
+    sql(
+      db,
+      `SELECT s.id,s.profile_id,p.name AS profile_name,s.table_code,s.table_label,
+        s.currency,s.total_minor,s.customer_name FROM sales s
+      JOIN pos_profiles p ON p.id=s.profile_id WHERE s.working_day_id=? AND s.status IN ('open','submitted','bill_requested')
+      ORDER BY p.name,s.id`,
+      id2
+    ),
+    sql(
+      db,
+      `SELECT c.* FROM cashier_shift_closing_counts c
+      JOIN cashier_shifts s ON s.id=c.shift_id WHERE s.working_day_id=?
+      ORDER BY s.opened_at,s.id,c.payment_type_id,c.currency`,
+      id2
+    ),
+    sql(db, `SELECT profile_id FROM sales WHERE working_day_id=? AND status='paid' GROUP BY profile_id`, id2),
+    ...includeBills ? [reportBills(context, "working_day_id", id2)] : [],
+    ...includeProducts ? [reportProducts(context, "working_day_id", id2)] : []
+  ]);
+  const products = includeProducts ? productRows(results.pop()) : void 0;
+  const [sales, taxes, payments, cash, shifts, bills, counts, registers, detail] = results;
+  return {
+    bill_rows: detail?.results,
+    product_rows: products,
+    sales: sales.results,
+    tax_rows: taxRows(taxes),
+    shifts: shifts.results,
+    payments: payments.results,
+    cash: cash.results,
+    closing_counts: counts.results,
+    open_bills: bills.results,
+    register_count: new Set([...shifts.results, ...bills.results, ...registers.results].map((row) => row.profile_id)).size,
+    discrepancies: counts.results.filter((row) => row.variance_minor !== 0)
+  };
+}
+__name(daySummary, "daySummary");
+async function readShiftAudit(db, url, businessId) {
+  return respond(await pageOf(db, url, "events", `
+    WITH lifecycle AS MATERIALIZED (
+      SELECT id||':open' AS id,'open_day' AS action,opened_at AS occurred_at,opened_by AS actor_id,
+        branch_id,NULL AS profile_id,id AS reference,NULL AS reason,NULL AS reason_code,
+        NULL AS currency,NULL AS amount_minor,NULL AS counts_json,NULL AS original_actor_id
+      FROM working_days WHERE business_id=?1
+      UNION ALL SELECT id||':close','close_day',closed_at,closed_by,branch_id,NULL,id,NULL,NULL,NULL,NULL,NULL,NULL
+      FROM working_days WHERE business_id=?1 AND closed_at IS NOT NULL
+      UNION ALL SELECT id||':open','open_shift',opened_at,opened_by,branch_id,profile_id,id,NULL,NULL,NULL,NULL,NULL,NULL
+      FROM cashier_shifts WHERE business_id=?1
+      UNION ALL SELECT s.id||':close','close_shift',s.closed_at,s.closed_by,s.branch_id,s.profile_id,s.id,NULL,NULL,NULL,NULL,
+        (SELECT json_group_array(json_object('payment_type_id',payment_type_id,'payment_type_name',payment_type_name,'currency',currency,
+          'expected_minor',expected_minor,'declared_minor',declared_minor,'variance_minor',variance_minor,'note',note))
+          FROM cashier_shift_closing_counts WHERE shift_id=s.id),NULL
+      FROM cashier_shifts s WHERE s.business_id=?1 AND s.closed_at IS NOT NULL
+    ), adjustments AS MATERIALIZED (
+      SELECT r.id||':close','close_shift',r.previous_closed_at,r.previous_closed_by,s.branch_id,s.profile_id,s.id,
+        NULL,NULL,NULL,NULL,r.previous_counts_json,NULL
+      FROM cashier_shift_reopens r JOIN cashier_shifts s ON s.id=r.shift_id WHERE s.business_id=?1
+      UNION ALL SELECT r.id,'reopen_shift',r.reopened_at,r.reopened_by,s.branch_id,s.profile_id,s.id,r.reason,NULL,NULL,NULL,NULL,NULL
+      FROM cashier_shift_reopens r JOIN cashier_shifts s ON s.id=r.shift_id WHERE s.business_id=?1
+      UNION ALL SELECT f.id,f.kind,f.created_at,f.created_by,s.branch_id,s.profile_id,s.id,f.reason,f.reason_code,f.currency,f.amount_minor,NULL,NULL
+      FROM cash_floats f JOIN cashier_shifts s ON s.id=f.shift_id WHERE s.business_id=?1
+      UNION ALL SELECT r.command_id||':approve','recover_sync',r.approved_at,r.approved_by,r.branch_id,r.profile_id,
+        r.command_id,r.reason,NULL,NULL,NULL,NULL,r.operator_id
+      FROM pos_store_recoveries r WHERE r.business_id=?1
+    ), audit AS (
+      SELECT * FROM lifecycle UNION ALL SELECT * FROM adjustments
+    )
+    SELECT a.*,u.display_name AS actor_name,o.display_name AS original_actor_name,
+      b.name AS branch_name,p.name AS profile_name,business.timezone
+    FROM audit a LEFT JOIN users u ON u.id=a.actor_id LEFT JOIN users o ON o.id=a.original_actor_id
+    JOIN branches b ON b.id=a.branch_id LEFT JOIN pos_profiles p ON p.id=a.profile_id
+    JOIN businesses business ON business.id=b.business_id
+    ORDER BY a.occurred_at DESC,a.id DESC`, [businessId]));
+}
+__name(readShiftAudit, "readShiftAudit");
+
+// worker/posApiShifts.ts
+var dayColumns = "id document_number branch_id business_date timezone opened_at opened_by closed_at closed_by base_currency";
+var shiftColumns = "id document_number branch_id profile_id working_day_id opened_at opened_by closed_at closed_by activity_revision base_currency exchange_rate note";
+var dayJson = jsonRow("d", dayColumns);
+var shiftJson = jsonRow("s", shiftColumns);
+function selectDay(context, id2) {
+  return sql(
+    context.db,
+    `SELECT d.*, ${shiftNameColumns("d")} FROM working_days d WHERE business_id=? AND branch_id=?
+    AND ${id2 ? "id=?" : "closed_at IS NULL"}`,
+    context.identity.business_id,
+    context.profile.branch_id,
+    ...id2 ? [id2] : []
+  ).first();
+}
+__name(selectDay, "selectDay");
+function selectShift(context, id2, branch2 = false) {
+  return sql(
+    context.db,
+    `SELECT * FROM cashier_shifts WHERE business_id=? AND ${branch2 ? "branch_id" : "profile_id"}=?
+    AND ${id2 ? "id=?" : "closed_at IS NULL"}`,
+    context.identity.business_id,
+    branch2 ? context.profile.branch_id : context.profile.id,
+    ...id2 ? [id2] : []
+  ).first();
+}
+__name(selectShift, "selectShift");
+async function operatingContext(context, requireShift = true) {
+  const [day, shift] = await Promise.all([
+    context.config.working_day_enabled ? selectDay(context) : null,
+    context.config.cashier_shift_enabled && requireShift ? selectShift(context) : null
+  ]);
+  if (context.config.working_day_enabled && !day)
+    conflict("Open the working day first", "WORKING_DAY_REQUIRED");
+  if (context.config.cashier_shift_enabled && requireShift && (!shift || shift.working_day_id !== (day?.id ?? null))) {
+    conflict("Open a cashier shift first", "CASHIER_SHIFT_REQUIRED");
+  }
+  return { day, shift, businessDate: day?.business_date ?? context.localDate };
+}
+__name(operatingContext, "operatingContext");
+function openGuard(day, shift) {
+  return {
+    query: `(? IS NULL OR EXISTS (SELECT 1 FROM working_days WHERE id=? AND closed_at IS NULL))
+      AND (? IS NULL OR EXISTS (SELECT 1 FROM cashier_shifts WHERE id=? AND closed_at IS NULL))`,
+    params: [
+      day?.id ?? null,
+      day?.id ?? null,
+      shift?.id ?? null,
+      shift?.id ?? null
+    ]
+  };
+}
+__name(openGuard, "openGuard");
+function updateShiftActivity(context, shift) {
+  return shift ? [
+    sql(
+      context.db,
+      "UPDATE cashier_shifts SET activity_revision=activity_revision+1 WHERE id=?",
+      shift.id
+    )
+  ] : [];
+}
+__name(updateShiftActivity, "updateShiftActivity");
+var dayResult = /* @__PURE__ */ __name((id2) => ({
+  query: `SELECT ${dayJson} FROM working_days d WHERE d.id=?`,
+  params: [id2]
+}), "dayResult");
+var closingCounts = `SELECT payment_type_id,payment_type_name,currency,
+  expected_minor,declared_minor,variance_minor,note FROM cashier_shift_closing_counts`;
+var shiftResult = /* @__PURE__ */ __name((id2) => ({
+  query: `SELECT ${jsonRow("s", shiftColumns, {
+    business_date: "coalesce(d.business_date,s.business_date,date(s.opened_at))",
+    opened_by_name: "(SELECT display_name FROM users WHERE id=s.opened_by)",
+    closed_by_name: "(SELECT display_name FROM users WHERE id=s.closed_by)",
+    profile_name: "p.name",
+    closing_counts: `json((SELECT json_group_array(json_object('payment_type_id',payment_type_id,
+      'payment_type_name',payment_type_name,'currency',currency,'expected_minor',expected_minor,
+      'declared_minor',declared_minor,'variance_minor',variance_minor,'note',note) ORDER BY payment_type_id,currency)
+      FROM cashier_shift_closing_counts WHERE shift_id=s.id))`
+  })} AS value FROM cashier_shifts s JOIN pos_profiles p ON p.id=s.profile_id
+    LEFT JOIN working_days d ON d.id=s.working_day_id WHERE s.id=?`,
+  params: [id2]
+}), "shiftResult");
+async function currentOperations(context) {
+  const { db, identity, profile, config } = context;
+  const [day, shift] = await Promise.all([
+    config.working_day_enabled ? sql(
+      db,
+      `SELECT d.*, ${shiftNameColumns("d")} FROM working_days d
+      WHERE business_id=? AND branch_id=? AND closed_at IS NULL`,
+      identity.business_id,
+      profile.branch_id
+    ).first() : null,
+    config.cashier_shift_enabled ? sql(
+      db,
+      `SELECT ${shiftColumns.replaceAll(" ", ",")}, ${shiftNameColumns("s")} FROM cashier_shifts s
+      WHERE business_id=? AND profile_id=? AND closed_at IS NULL`,
+      identity.business_id,
+      profile.id
+    ).first() : null
+  ]);
+  return { working_day: day, cashier_shift: shift };
+}
+__name(currentOperations, "currentOperations");
+var latestShift = `s.id=(SELECT newer.id FROM cashier_shifts newer
+  WHERE newer.business_id=s.business_id AND newer.profile_id=s.profile_id
+  ORDER BY newer.opening_sequence DESC,newer.opened_at DESC,newer.id DESC LIMIT 1)`;
+var reopenEligible = `s.closed_at IS NOT NULL AND ${latestShift}
+  AND NOT EXISTS(SELECT 1 FROM cashier_shifts active
+    WHERE active.profile_id=s.profile_id AND active.closed_at IS NULL)
+  AND (s.working_day_id IS NULL OR EXISTS(SELECT 1 FROM working_days d
+    WHERE d.id=s.working_day_id AND d.closed_at IS NULL))`;
+async function readOperations(context, url, resource, id2, action) {
+  const { db, identity, profile } = context;
+  const days = resource === "working-days";
+  const manager = registerManager(identity.role);
+  const branch2 = manager && url.searchParams.get("scope") === "branch";
+  const includeBills = url.searchParams.get("include_bills") === "true";
+  const includeProducts = url.searchParams.get("include_products") === "true";
+  if (!id2) {
+    const table = days ? "working_days" : "cashier_shifts";
+    const date = url.searchParams.get("business_date");
+    if (days && url.searchParams.has("closed")) {
+      requireManager(identity.role);
+      if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) invalid("Choose a valid business date");
+      return respond(await pageOf(
+        db,
+        url,
+        table,
+        `SELECT d.*, ${shiftNameColumns("d")} FROM working_days d
+        WHERE d.business_id=? AND d.branch_id=? AND d.closed_at IS NOT NULL ${date ? "AND d.business_date=?" : ""}
+        ORDER BY d.opened_at DESC,d.id DESC`,
+        [identity.business_id, profile.branch_id, ...date ? [date] : []]
+      ));
+    }
+    const businessDate = "coalesce(d.business_date,s.business_date,(SELECT min(business_date) FROM sales WHERE shift_id=s.id),date(s.opened_at))";
+    if (!days && (date || branch2 || url.searchParams.has("closed"))) {
+      const filters = [`s.business_id=? AND s.${branch2 ? "branch_id" : "profile_id"}=?`];
+      const params = [identity.business_id, branch2 ? profile.branch_id : profile.id];
+      if (date) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) invalid("Choose a valid business date");
+        filters.push(`${businessDate}=?`);
+        params.push(date);
+      }
+      if (url.searchParams.has("closed")) filters.push("s.closed_at IS NOT NULL");
+      for (const column of ["profile_id", "opened_by"]) {
+        const filter2 = url.searchParams.get(column);
+        if (branch2 && filter2) {
+          filters.push(`s.${column}=?`);
+          params.push(recordId(filter2, column));
+        }
+      }
+      const data = await pageOf(
+        db,
+        url,
+        table,
+        `SELECT s.id,s.document_number,s.profile_id,s.working_day_id,s.opened_at,s.opened_by,s.closed_at,s.closed_by,s.note,
+          ${businessDate} AS business_date,p.name AS profile_name,${shiftNameColumns("s")},
+          (SELECT count(*) FROM cashier_shift_closing_counts c WHERE c.shift_id=s.id) AS count_rows,
+          (SELECT count(*) FROM cashier_shift_closing_counts c WHERE c.shift_id=s.id AND c.variance_minor<>0) AS variance_rows
+        FROM cashier_shifts s JOIN pos_profiles p ON s.profile_id=p.id
+        LEFT JOIN working_days d ON s.working_day_id=d.id
+        WHERE ${filters.join(" AND ")} ORDER BY s.opened_at DESC,s.id DESC`,
+        params
+      );
+      if (!branch2) return respond(data);
+      const [registers, operators] = await db.batch([
+        sql(
+          db,
+          "SELECT id,name FROM pos_profiles WHERE business_id=? AND branch_id=? ORDER BY name,id",
+          identity.business_id,
+          profile.branch_id
+        ),
+        sql(
+          db,
+          `SELECT DISTINCT s.opened_by AS id,u.display_name AS name FROM cashier_shifts s
+          LEFT JOIN users u ON u.id=s.opened_by WHERE s.business_id=? AND s.branch_id=? ORDER BY u.display_name,s.opened_by`,
+          identity.business_id,
+          profile.branch_id
+        )
+      ]);
+      return respond({ ...data, registers: registers.results, operators: operators.results });
+    }
+    const columns2 = (days ? dayColumns : shiftColumns).replaceAll(" ", ",");
+    return respond(
+      await pageOf(
+        db,
+        url,
+        table,
+        `SELECT ${columns2} FROM ${table}
+      WHERE business_id=? AND ${days ? "branch_id" : "profile_id"}=? ORDER BY opened_at DESC,id DESC`,
+        [identity.business_id, days ? profile.branch_id : profile.id]
+      )
+    );
+  }
+  if (days && action === "summary") {
+    const day = await selectDay(context, id2);
+    if (!day) missing("Working day");
+    return respond({ ...day, ...await daySummary(context, id2, includeBills, includeProducts) });
+  }
+  if (days && !action) {
+    const row2 = await sql(
+      db,
+      `SELECT ${dayColumns.replaceAll(" ", ",")} FROM working_days
+      WHERE business_id=? AND branch_id=? AND id=?`,
+      identity.business_id,
+      profile.branch_id,
+      id2
+    ).first();
+    if (!row2) missing("Working day");
+    return respond(row2);
+  }
+  if (days) missing("Endpoint");
+  const shift = await selectShift(context, id2, branch2 && action === "summary");
+  if (!shift) missing("Cashier shift");
+  if (action === "summary") {
+    if (branch2 && !shift.closed_at && !await selectShift(context, id2)) missing("Cashier shift");
+    const result2 = shiftResult(id2);
+    const [details, summary, eligible] = await Promise.all([
+      sql(db, result2.query, ...result2.params).first("value"),
+      shiftSummary(context, id2, includeBills, includeProducts, manager && !shift.closed_at ? expectedCounts(db, id2) : void 0),
+      manager && context.config.cashier_shift_enabled && context.config.working_day_enabled === Boolean(shift.working_day_id) ? sql(
+        db,
+        `SELECT 1 FROM cashier_shifts s WHERE s.id=? AND s.profile_id=? AND ${reopenEligible}`,
+        id2,
+        profile.id
+      ).first() : null
+    ]);
+    return respond({ ...JSON.parse(details), ...summary, tenders: shiftTenders(shift), can_reopen: eligible !== null });
+  }
+  if (action === "cash-floats") {
+    return respond(
+      await pageOf(
+        db,
+        url,
+        "cash_floats",
+        `SELECT f.*,u.display_name AS created_by_name FROM cash_floats f
+        LEFT JOIN users u ON u.id=f.created_by
+        WHERE f.shift_id=? ORDER BY f.created_at,f.id`,
+        [id2]
+      )
+    );
+  }
+  if (action === "reconciliation") {
+    if (shift.closed_at) {
+      const { results } = await sql(
+        db,
+        `${closingCounts} WHERE shift_id=? ORDER BY payment_type_id,currency`,
+        id2
+      ).all();
+      return respond({
+        shift_id: id2,
+        activity_revision: shift.activity_revision,
+        counts: results
+      });
+    }
+    const { revision: revision4, rows, pendingBillIds } = await reconciliationSnapshot(db, id2);
+    return respond({
+      shift_id: id2,
+      activity_revision: revision4.activity_revision,
+      pending_bill_ids: pendingBillIds,
+      counts: manager || context.config.show_cash_float_closing_amount !== false ? rows : rows.map(({ payment_type_id, payment_type_name, currency, payment_kind }) => ({ payment_type_id, payment_type_name, currency, payment_kind }))
+    });
+  }
+  if (action) missing("Endpoint");
+  const result = shiftResult(id2);
+  const row = await sql(db, result.query, ...result.params).first(
+    "value"
+  );
+  return respond(JSON.parse(row));
+}
+__name(readOperations, "readOperations");
+async function writeDay(context, command, id2) {
+  const { db, identity, profile, now } = context;
+  const { business_id: businessId, user_id: actor } = identity;
+  requirePosPermission(context, id2 ? "allow_close_working_day" : "allow_start_working_day");
+  if (id2 && context.config.allow_close_working_day === false)
+    throw new PosError(403, "PROFILE_WORKING_DAY_CLOSE_FORBIDDEN", "This POS profile is not allowed to close the working day");
+  if (!id2) {
+    if (!context.config.working_day_enabled)
+      conflict("Working days are disabled on this profile", "FEATURE_DISABLED");
+    if (await selectDay(context))
+      conflict(
+        "A working day is already open for this branch",
+        "WORKING_DAY_OPEN"
+      );
+    const day2 = context.storeImport?.resourceId ?? newId("posd");
+    return command.commit(
+      201,
+      { query: "1", params: [] },
+      [
+        sql(
+          db,
+          `INSERT INTO working_days(id,business_id,branch_id,business_date,timezone,opened_at,opened_by,base_currency)
+        VALUES (?,?,?,?,?,?,?,?)`,
+          day2,
+          businessId,
+          profile.branch_id,
+          context.localDate,
+          identity.timezone,
+          now,
+          actor,
+          context.storeImport?.baseCurrency ?? identity.currency
+        ),
+        issueDocuments(context, "working_day", context.localDate, [{ id: day2, claim: command.body.document_claim }])
+      ],
+      dayResult(day2)
+    );
+  }
+  const day = await selectDay(context, id2);
+  if (!day) missing("Working day");
+  if (day.closed_at) conflict("This working day is already closed");
+  const canClose = `NOT EXISTS (SELECT 1 FROM cashier_shifts WHERE working_day_id=? AND closed_at IS NULL)
+    AND NOT EXISTS (SELECT 1 FROM sales WHERE working_day_id=? AND status IN ('open','submitted','bill_requested'))`;
+  const allowed2 = await sql(
+    db,
+    "SELECT " + canClose + " AS allowed",
+    id2,
+    id2
+  ).first("allowed");
+  if (!allowed2)
+    conflict(
+      "Close the working day's shifts and settle or cancel its open bills",
+      "WORKING_DAY_HAS_ACTIVITY"
+    );
+  return command.commit(
+    200,
+    {
+      query: `EXISTS (SELECT 1 FROM working_days WHERE id=? AND closed_at IS NULL) AND ${canClose}`,
+      params: [id2, id2, id2],
+      allowReadOnly: true
+    },
+    [
+      sql(
+        db,
+        "UPDATE working_days SET closed_at=?,closed_by=? WHERE id=?",
+        now,
+        actor,
+        id2
+      )
+    ],
+    dayResult(id2)
+  );
+}
+__name(writeDay, "writeDay");
+var countKey = /* @__PURE__ */ __name((row) => `${row.payment_type_id}:${row.currency}`, "countKey");
+function expectedCounts(db, shiftId) {
+  return sql(
+    db,
+    `WITH configured(payment_type_id,payment_type_name,payment_kind,currency) AS (
+      SELECT json_extract(t.value,'$.id'),json_extract(t.value,'$.name'),json_extract(t.value,'$.kind'),currency.value
+      FROM cashier_shifts s,json_each(s.payment_types_json) t,
+        json_each(CASE WHEN json_type(t.value,'$.currency')='text'
+          THEN json_array(json_extract(t.value,'$.currency'))
+          ELSE json_extract(t.value,'$.currencies') END) currency WHERE s.id=?1
+    ), payments AS (
+      SELECT coalesce(t.payment_type_id, CASE WHEN p.payment_kind='cash' THEN (
+        SELECT min(d.payment_type_id) FROM configured d WHERE d.payment_kind='cash' AND d.currency=p.currency
+      ) END, p.payment_type_id) AS tender_id, p.*
+      FROM sales s JOIN active_sale_payments p ON p.sale_id=s.id
+      LEFT JOIN configured t ON t.payment_type_id=p.payment_type_id AND t.currency=p.currency
+      WHERE s.shift_id=?1 AND s.status='paid'
+    ), entries(payment_type_id,payment_type_name,payment_kind,currency,kind,amount) AS (
+      SELECT payment_type_id,payment_type_name,payment_kind,currency,'configured',0 FROM configured
+      UNION ALL
+      SELECT f.payment_type_id,t.payment_type_name,t.payment_kind,f.currency,f.kind,f.amount_minor
+      FROM cash_floats f JOIN configured t ON t.payment_type_id=f.payment_type_id AND t.currency=f.currency
+      WHERE f.shift_id=?1
+      UNION ALL
+      SELECT p.tender_id,coalesce(t.payment_type_name,p.payment_type_name),p.payment_kind,p.currency,'sale',p.amount_minor
+      FROM payments p LEFT JOIN configured t ON t.payment_type_id=p.tender_id AND t.currency=p.currency
+    ) SELECT payment_type_id,max(payment_type_name) AS payment_type_name,max(payment_kind) AS payment_kind,currency,
+      sum(CASE WHEN kind='opening' THEN amount ELSE 0 END) AS opening_minor,
+      sum(CASE WHEN kind='sale' THEN amount ELSE 0 END) AS sales_minor,
+      sum(CASE WHEN kind='cash_in' THEN amount ELSE 0 END) AS cash_in_minor,
+      sum(CASE WHEN kind='cash_out' THEN amount ELSE 0 END) AS cash_out_minor,
+      sum(CASE WHEN kind='cash_out' THEN -amount ELSE amount END) AS expected_minor
+      FROM entries GROUP BY payment_type_id,currency ORDER BY payment_type_id,currency`,
+    shiftId
+  );
+}
+__name(expectedCounts, "expectedCounts");
+var pendingShiftBills = `SELECT sale.id FROM sales sale JOIN cashier_shifts shift ON shift.profile_id=sale.profile_id
+  WHERE shift.id=? AND sale.status IN ('open','submitted','bill_requested')`;
+async function reconciliationSnapshot(db, id2) {
+  const [revision4, totals, pending] = await db.batch([
+    sql(db, "SELECT activity_revision,closed_at FROM cashier_shifts WHERE id=?", id2),
+    expectedCounts(db, id2),
+    sql(db, pendingShiftBills, id2)
+  ]);
+  return {
+    pendingBillIds: pending.results.map((row) => row.id),
+    revision: revision4.results[0],
+    rows: totals.results
+  };
+}
+__name(reconciliationSnapshot, "reconciliationSnapshot");
+function declaredCounts(body, rows, requireVarianceNotes = false, fallbackNote = null) {
+  const input = list(body.counts, "counts", 1e3).map((raw) => {
+    const count = object(raw);
+    return {
+      payment_type_id: recordId(count.payment_type_id, "payment_type_id"),
+      currency: currencyOf(count.currency),
+      declared_minor: integer(count.declared_minor, "declared_minor", -MAX_AMOUNT),
+      expected_minor: count.expected_minor,
+      note: optionalText(typeof count.note === "string" ? count.note.trim() : count.note, "closing count note", 500)
+    };
+  });
+  const declared = new Map(input.map((entry) => [countKey(entry), entry]));
+  if (input.length !== rows.length || declared.size !== input.length || rows.some((row) => !declared.has(countKey(row))))
+    invalid("Send one declared amount for every payment type and currency in the reconciliation");
+  if (rows.some((row) => row.payment_kind === "cash" && declared.get(countKey(row)).declared_minor < 0))
+    invalid("Declared cash amounts must be zero or positive");
+  if (requireVarianceNotes) {
+    for (const row of rows) {
+      const entry = declared.get(countKey(row));
+      if (entry.declared_minor !== row.expected_minor && !entry.note && fallbackNote)
+        entry.note = fallbackNote;
+    }
+    const unexplained = rows.find((row) => {
+      const entry = declared.get(countKey(row));
+      return entry.declared_minor !== row.expected_minor && !entry.note;
+    });
+    if (unexplained)
+      invalid(`A note explaining the variance is required for ${unexplained.payment_type_name} (${unexplained.currency})`);
+  }
+  return declared;
+}
+__name(declaredCounts, "declaredCounts");
+async function reviewShift(context, id2, body) {
+  if (!await selectShift(context, id2)) missing("Cashier shift");
+  const { revision: revision4, rows, pendingBillIds } = await reconciliationSnapshot(context.db, id2);
+  if (revision4.closed_at) conflict("This cashier shift is closed", "CASHIER_SHIFT_CLOSED");
+  if (integer(body.activity_revision, "activity_revision", 1) !== revision4.activity_revision)
+    conflict("Refresh the shift reconciliation", "RECONCILIATION_CHANGED");
+  const declared = declaredCounts(body, rows);
+  return respond({
+    shift_id: id2,
+    activity_revision: revision4.activity_revision,
+    pending_bill_ids: pendingBillIds,
+    counts: rows.map((row) => {
+      const { declared_minor: amount, note } = declared.get(countKey(row));
+      return { ...row, declared_minor: amount, variance_minor: amount - row.expected_minor, note };
+    })
+  });
+}
+__name(reviewShift, "reviewShift");
+function validateFloatTender(entry, types) {
+  const currency = currencyOf(entry.currency);
+  const id2 = recordId(entry.payment_type_id, "payment_type_id");
+  const type = types.find(
+    (type2) => type2.id === id2 && type2.currency === currency
+  );
+  if (!type || !allowsCashFloat(type))
+    invalid("Choose a payment type and currency that allow cash floats");
+  return { currency, payment_type_id: id2 };
+}
+__name(validateFloatTender, "validateFloatTender");
+function shiftTenders(shift) {
+  const types = JSON.parse(shift.payment_types_json);
+  return types.flatMap((type) => (type.currency ? [type.currency] : type.currencies ?? []).map((currency) => ({ payment_type_id: type.id, payment_type_name: type.name, currency })));
+}
+__name(shiftTenders, "shiftTenders");
+async function writeShift(context, command, id2, action) {
+  if (!id2) requirePosPermission(context, "allow_start_cashier_shift");
+  if (action === "close") requirePosPermission(context, "allow_close_cashier_shift");
+  const { db, identity, profile, config, now } = context;
+  const actor = identity.user_id;
+  if (!id2) {
+    if (!config.cashier_shift_enabled)
+      conflict(
+        "Cashier shifts are disabled on this profile",
+        "FEATURE_DISABLED"
+      );
+    if (await selectShift(context))
+      conflict(
+        "A cashier shift is already open on this profile",
+        "CASHIER_SHIFT_OPEN"
+      );
+    const [{ day }, types] = await Promise.all([
+      operatingContext(context, false),
+      context.storeImport?.shiftPaymentTypes ?? paymentTypes(context)
+    ]);
+    const opening = list(
+      command.body.opening_cash ?? [],
+      "opening_cash",
+      40
+    ).map((raw) => {
+      const entry = object(raw);
+      return {
+        ...validateFloatTender(entry, types),
+        amount_minor: integer(entry.amount_minor, "amount_minor", 0)
+      };
+    });
+    const keys = new Set(opening.map(countKey));
+    if (keys.size !== opening.length)
+      invalid("Provide one opening balance per payment type and currency");
+    const rawNote = command.body.note;
+    const note = optionalText(
+      typeof rawNote === "string" ? rawNote.trim() : rawNote,
+      "shift note"
+    );
+    const shift2 = context.storeImport?.resourceId ?? newId("poss");
+    const writes = [
+      sql(
+        db,
+        `INSERT INTO cashier_shifts
+      (id,business_id,branch_id,profile_id,working_day_id,opened_at,opened_by,payment_types_json,base_currency,exchange_rate,business_date,note,opening_sequence)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,(
+        SELECT coalesce(max(opening_sequence),0)+1 FROM cashier_shifts WHERE business_id=? AND profile_id=?
+      ))`,
+        shift2,
+        identity.business_id,
+        profile.branch_id,
+        profile.id,
+        day?.id ?? null,
+        now,
+        actor,
+        JSON.stringify(types),
+        context.storeImport?.baseCurrency ?? identity.currency,
+        context.storeImport?.exchangeRate ?? String(identity.secondary_exchange_rate),
+        day?.business_date ?? context.localDate,
+        note,
+        identity.business_id,
+        profile.id
+      )
+    ];
+    for (const type of types.filter(allowsCashFloat)) {
+      const amount = opening.find(
+        (entry) => entry.payment_type_id === type.id && entry.currency === type.currency
+      )?.amount_minor ?? 0;
+      writes.push(
+        sql(
+          db,
+          `INSERT INTO cash_floats(id,shift_id,payment_type_id,currency,kind,amount_minor,created_at,created_by)
+          VALUES (?,?,?,?,'opening',?,?,?)`,
+          newId("posf"),
+          shift2,
+          type.id,
+          type.currency,
+          amount,
+          now,
+          actor
+        )
+      );
+    }
+    return command.commit(
+      201,
+      openGuard(day, null),
+      [...writes, issueDocuments(context, "cashier_shift", day?.business_date ?? context.localDate, [{ id: shift2, claim: command.body.document_claim }])],
+      shiftResult(shift2)
+    );
+  }
+  const shift = await selectShift(context, id2);
+  if (!shift) missing("Cashier shift");
+  if (action === "reopen") {
+    requireManager(identity.role);
+    const reason = string(command.body.reason, "reason", 500);
+    const guard = `EXISTS(SELECT 1 FROM cashier_shifts s WHERE s.id=? AND ${reopenEligible})`;
+    if (!config.cashier_shift_enabled || config.working_day_enabled !== Boolean(shift.working_day_id) || !await sql(db, `SELECT ${guard} AS allowed`, id2).first("allowed"))
+      conflict("Only the latest eligible shift can be reopened", "SHIFT_REOPEN_UNAVAILABLE");
+    return command.commit(200, { query: guard, params: [id2], manager: true }, [
+      sql(db, `INSERT INTO cashier_shift_reopens
+        (id,shift_id,reopened_at,reopened_by,reason,previous_closed_at,previous_closed_by,previous_counts_json)
+        SELECT ?,s.id,?,?,?,s.closed_at,s.closed_by,
+          (SELECT json_group_array(json_object('payment_type_id',payment_type_id,'payment_type_name',payment_type_name,
+            'currency',currency,'expected_minor',expected_minor,'declared_minor',declared_minor,'variance_minor',variance_minor,'note',note))
+            FROM cashier_shift_closing_counts WHERE shift_id=s.id)
+        FROM cashier_shifts s WHERE s.id=?`, newId("posr"), now, actor, reason, id2),
+      sql(db, "DELETE FROM cashier_shift_closing_counts WHERE shift_id=?", id2),
+      sql(db, "UPDATE cashier_shifts SET closed_at=NULL,closed_by=NULL,activity_revision=activity_revision+1 WHERE id=?", id2)
+    ], shiftResult(id2));
+  }
+  if (shift.closed_at)
+    conflict("This cashier shift is closed", "CASHIER_SHIFT_CLOSED");
+  if (action === "cash-floats") {
+    const snapshot = JSON.parse(shift.payment_types_json);
+    const { currency, payment_type_id } = validateFloatTender(
+      command.body,
+      snapshot.flatMap(
+        ({ currency: currency2, currencies, ...type }) => (currency2 ? [currency2] : currencies ?? []).map((currency3) => ({ ...type, currency: currency3 }))
+      )
+    );
+    const kind = choice(command.body.kind, "kind", [
+      "cash_in",
+      "cash_out"
+    ]);
+    const amount = integer(command.body.amount_minor, "amount_minor", 1);
+    const reason = string(command.body.reason, "reason", 500);
+    const reasonCode = command.body.reason_code == null ? null : choice(command.body.reason_code, "reason_code", ["add_change", "safe_drop", "petty_cash", "correction", "other"]);
+    const float = context.storeImport?.resourceId ?? newId("posf");
+    return command.commit(
+      201,
+      openGuard(null, shift),
+      [
+        sql(
+          db,
+          `INSERT INTO cash_floats(id,shift_id,payment_type_id,currency,kind,amount_minor,reason,created_at,created_by,reason_code)
+        VALUES (?,?,?,?,?,?,?,?,?,?)`,
+          float,
+          id2,
+          payment_type_id,
+          currency,
+          kind,
+          amount,
+          reason,
+          now,
+          actor,
+          reasonCode
+        ),
+        ...updateShiftActivity(context, shift)
+      ],
+      {
+        query: `SELECT ${jsonRow("f", "id shift_id payment_type_id currency kind amount_minor reason created_at created_by")}
+      FROM cash_floats f WHERE id=?`,
+        params: [float]
+      }
+    );
+  }
+  const revision4 = integer(
+    command.body.activity_revision,
+    "activity_revision",
+    1
+  );
+  if (revision4 !== shift.activity_revision)
+    conflict("Refresh the shift reconciliation", "RECONCILIATION_CHANGED");
+  const { rows: results, pendingBillIds } = await reconciliationSnapshot(db, id2);
+  const acknowledged = context.storeImport ? null : command.body.acknowledged_pending_bill_ids ?? [];
+  if (acknowledged != null && (!Array.isArray(acknowledged) || acknowledged.some((value) => typeof value !== "string")))
+    invalid("Invalid pending bills");
+  if (Array.isArray(acknowledged) && pendingBillIds.some((bill) => !acknowledged.includes(bill)))
+    conflict("Review the pending bills before closing.", "SHIFT_PENDING_BILLS_CHANGED");
+  const rawClosingNote = command.body.closing_note;
+  const closingNote = optionalText(
+    typeof rawClosingNote === "string" ? rawClosingNote.trim() : rawClosingNote,
+    "closing note",
+    500
+  );
+  const declared = declaredCounts(command.body, results, true, closingNote);
+  if (context.storeImport) {
+    if (results.some((row) => declared.get(countKey(row)).expected_minor !== row.expected_minor)) {
+      conflict(
+        "The saved drawer amounts differ from the server ledger",
+        "RECONCILIATION_CHANGED"
+      );
+    }
+  }
+  return command.commit(
+    200,
+    {
+      query: "EXISTS (SELECT 1 FROM cashier_shifts WHERE id=? AND closed_at IS NULL AND activity_revision=?)" + (acknowledged == null ? "" : ` AND NOT EXISTS (${pendingShiftBills} AND sale.id NOT IN (SELECT value FROM json_each(?)))`),
+      params: acknowledged == null ? [id2, revision4] : [id2, revision4, id2, JSON.stringify(acknowledged)],
+      allowReadOnly: true
+    },
+    [
+      sql(
+        db,
+        "UPDATE cashier_shifts SET closed_at=?,closed_by=? WHERE id=?",
+        now,
+        actor,
+        id2
+      ),
+      sql(
+        db,
+        `INSERT INTO cashier_shift_closing_counts
+      (shift_id,payment_type_id,payment_type_name,currency,expected_minor,declared_minor,note)
+      SELECT ?,json_extract(value,'$.payment_type_id'),json_extract(value,'$.payment_type_name'),json_extract(value,'$.currency'),
+        json_extract(value,'$.expected_minor'),json_extract(value,'$.declared_minor'),json_extract(value,'$.note') FROM json_each(?)`,
+        id2,
+        JSON.stringify(
+          results.map((row) => ({
+            ...row,
+            declared_minor: declared.get(countKey(row)).declared_minor,
+            note: declared.get(countKey(row)).note
+          }))
+        )
+      ),
+      promoteProfile(context)
+    ],
+    shiftResult(id2)
+  );
+}
+__name(writeShift, "writeShift");
+
+// worker/posApiSales.ts
+var amountColumns = [
+  "subtotal_minor",
+  "discount_minor",
+  "tax_1_amount",
+  "tax_2_amount",
+  "tax_3_amount",
+  "tax_minor",
+  "total_minor"
+];
+var amountFields = amountColumns.join(" ");
+var amountInserts = amountColumns.map(() => "?").join(",");
+var amountReversal = amountColumns.map((column) => "-" + column).join(",");
+var calculatedAmounts = "total_tax_amount total_amount";
+var salesColumns = `id sale_type delivery_company document_number branch_id profile_id working_day_id shift_id reverses_sale_id status revision business_date
+  currency secondary_exchange_rate tax_mode tax_rate_bps ${amountFields} ${calculatedAmounts} tip_minor currency_rounding_minor currency_rounding_rule table_id table_code
+  table_label guest_cover customer_id customer_name note reason created_at created_by updated_at updated_by settled_at settled_by
+  split_root_id split_rounding_minor`;
+var lineColumns = `id line_number product_id revenue_group product_code product_name portion_id portion_name
+  price_list_id quantity unit_price_minor ${amountFields} note price_change_reason free_reason discount_bps discount_note`;
+var savedLineColumns = `${lineColumns} base_price_override_minor is_free allow_discount`;
+var paymentColumns = `id line_number payment_type_id payment_type_name payment_kind currency
+  entry_type amount_minor reference reverses_payment_id`;
+var reversalId = "(SELECT r.id FROM sales r WHERE r.reverses_sale_id=s.id)";
+var orderColumns = "line_key order_session ordered_at ordered_by ordered_by_name";
+var lineJson = jsonRow("l", `${lineColumns} ${calculatedAmounts} status ${orderColumns} void_reason`, {
+  sale_id: "l.sale_id",
+  category_id: "l.category_id",
+  category_name: "l.category_name",
+  modifiers: "json(l.modifiers_json)",
+  base_price_override_minor: "l.base_price_override_minor",
+  allow_discount: "json(CASE WHEN l.allow_discount=1 THEN 'true' ELSE 'false' END)",
+  is_free: "json(CASE WHEN l.is_free=1 THEN 'true' ELSE 'false' END)"
+});
+var paymentJson = jsonRow("p", paymentColumns, { sale_id: "p.sale_id" });
+var actorNames = {
+  created_by_name: "COALESCE(NULLIF(json_extract(s.receipt_json,'$.created_by_name'),''),(SELECT display_name FROM users WHERE id=s.created_by))",
+  closed_by_name: "json_extract(s.receipt_json,'$.closed_by_name')"
+};
+var actorNameColumns = Object.entries(actorNames).map(([name, expression]) => expression + " AS " + name).join(",");
+var openingShiftSql = `CASE
+  WHEN json_type(s.receipt_json,'$.opening_shift_id') IS NOT NULL THEN json_extract(s.receipt_json,'$.opening_shift_id')
+  WHEN s.shift_id IS NOT NULL OR s.status NOT IN ('open','submitted','bill_requested') THEN s.shift_id
+  ELSE (SELECT CASE WHEN COUNT(*)=1 THEN MIN(h.id) END FROM cashier_shifts h
+    WHERE h.business_id=s.business_id AND h.profile_id=s.profile_id AND h.working_day_id IS s.working_day_id
+      AND julianday(s.created_at)>=julianday(h.opened_at)
+      AND (h.closed_at IS NULL OR julianday(s.created_at)<julianday(h.closed_at))
+      AND EXISTS (SELECT 1 FROM sale_products l WHERE l.sale_id=s.id AND l.ordered_at IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM sale_products l WHERE l.sale_id=s.id AND
+        (julianday(l.ordered_at) IS NULL OR julianday(l.ordered_at)<julianday(h.opened_at))))
+  END`;
+var saleJson = jsonRow("s", salesColumns, {
+  opening_shift_id: openingShiftSql,
+  ...actorNames,
+  business_id: "s.business_id",
+  sale_type_name: saleTypeNameSql(),
+  delivery_company_name: deliveryCompanyNameSql(),
+  additional_table_bill: "json(CASE WHEN s.additional_table_bill=1 THEN 'true' ELSE 'false' END)",
+  tax_rule: "json(s.tax_rule_json)",
+  bill_discount: "json(s.bill_discount_json)",
+  bill_discount_amount_minor: `CASE WHEN s.bill_discount_json IS NOT NULL THEN
+    s.discount_minor - COALESCE((SELECT SUM(l.discount_minor) FROM sale_products l
+      WHERE l.sale_id=s.id AND l.status<>'void'), 0) END`,
+  reversed_by_sale_id: reversalId,
+  receipt: "json(s.receipt_json)",
+  lines: `json((SELECT json_group_array(${lineJson} ORDER BY l.line_number) FROM sale_products l WHERE l.sale_id=s.id AND l.status<>'void'))`,
+  voided_lines: `json((SELECT json_group_array(${lineJson} ORDER BY l.ordered_at,l.rowid) FROM sale_products l WHERE l.sale_id=s.id AND l.status='void'))`,
+  payments: `json((SELECT json_group_array(${paymentJson} ORDER BY p.line_number) FROM active_sale_payments p WHERE p.sale_id=s.id))`
+});
+var resultOf = /* @__PURE__ */ __name((id2) => ({
+  query: `SELECT ${saleJson} AS value FROM sales s WHERE s.id=?`,
+  params: [id2]
+}), "resultOf");
+var saleStatuses = ["open", "submitted", "bill_requested", "paid", "cancelled"];
+function sumAmounts(lines) {
+  return Object.fromEntries(
+    amountColumns.map((column) => [column, lines.reduce((sum2, line) => sum2 + line[column], 0)])
+  );
+}
+__name(sumAmounts, "sumAmounts");
+function saleDiscount(context, value, existing) {
+  const saved = JSON.parse(existing?.bill_discount_json ?? "null");
+  if (value === void 0) return { discount: saved, changed: false };
+  let discount = null;
+  if (value !== null) {
+    const input = object(value);
+    const hasAmount = input.amount_minor != null;
+    if (hasAmount === (input.percent_bps != null)) invalid("Choose a bill discount amount or percentage");
+    const note = string(input.note, "bill discount note", 500);
+    discount = hasAmount ? { amount_minor: integer(input.amount_minor, "bill discount amount", 1), note } : { percent_bps: integer(input.percent_bps, "bill discount percentage", 1, 1e4), note };
+  }
+  const changed = JSON.stringify(discount) !== JSON.stringify(saved);
+  if (changed) requirePosPermission(context, "allow_discount_on_bill");
+  return { discount, changed };
+}
+__name(saleDiscount, "saleDiscount");
+function billDiscountBase(line) {
+  return line.allow_discount === 1 && line.discount_minor === 0 && line.discount_bps == null ? line.subtotal_minor : 0;
+}
+__name(billDiscountBase, "billDiscountBase");
+function discountedSaleAmounts(lines, discount, mode, bps, rule) {
+  const base = lines.reduce((sum2, line) => sum2 + billDiscountBase(line), 0);
+  if (!discount || !base) return sumAmounts(lines);
+  const allocate = /* @__PURE__ */ __name((numerator, denominator) => Number((2n * numerator + denominator) / (2n * denominator)), "allocate");
+  const amount = "amount_minor" in discount ? Math.min(discount.amount_minor, base) : allocate(BigInt(base) * BigInt(discount.percent_bps), 10000n);
+  let netThroughLine = 0;
+  let allocated = 0;
+  return sumAmounts(lines.map((line) => {
+    const eligible = billDiscountBase(line);
+    if (eligible === 0) return line;
+    netThroughLine += eligible;
+    const cumulative = allocate(BigInt(amount) * BigInt(netThroughLine), BigInt(base));
+    const share = cumulative - allocated;
+    allocated = cumulative;
+    return share === 0 ? line : saleLineTotals(
+      lineGross(line.unit_price_minor, line.quantity),
+      mode,
+      bps,
+      rule,
+      line.discount_minor + share
+    );
+  }));
+}
+__name(discountedSaleAmounts, "discountedSaleAmounts");
+function findSale(context, id2) {
+  return sql(
+    context.db,
+    "SELECT * FROM sales WHERE id=? AND business_id=? AND profile_id=?",
+    id2,
+    context.identity.business_id,
+    context.profile.id
+  ).first();
+}
+__name(findSale, "findSale");
+function checkSplitState(body, sale) {
+  if (body.split_root_id !== void 0 && body.split_root_id !== (sale?.split_root_id ?? null)) {
+    conflict("The split bills changed. Sync the split before editing or paying.", "BILL_CHANGED");
+  }
+}
+__name(checkSplitState, "checkSplitState");
+function validateBusinessDate(value) {
+  const parsed = /* @__PURE__ */ new Date(value + "T00:00:00Z");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(parsed.valueOf()) || parsed.toISOString().slice(0, 10) !== value)
+    invalid("Invalid business_date");
+}
+__name(validateBusinessDate, "validateBusinessDate");
+function billPostingDate(context, input, operatingDate) {
+  if (input == null) return operatingDate;
+  const value = string(input, "posting_date", 10);
+  validateBusinessDate(value);
+  if (value.startsWith("0000-")) invalid("Invalid posting_date");
+  if (context.config.cashier_shift_enabled && value !== operatingDate)
+    conflict("Posting date follows the required cashier shift", "POSTING_DATE_LOCKED");
+  return value;
+}
+__name(billPostingDate, "billPostingDate");
+var businessSaleSorts = {
+  activity_at: "CASE WHEN s.status='paid' THEN COALESCE(s.settled_at,s.created_at) ELSE s.created_at END",
+  created_at: "s.created_at",
+  business_date: "s.business_date",
+  total_minor: "s.total_minor",
+  customer_name: "s.customer_name COLLATE NOCASE",
+  document_number: "COALESCE(NULLIF(s.document_number,''),s.id) COLLATE NOCASE"
+};
+async function readBusinessSaleFilterOptions(db, businessId) {
+  const [customers, tables2, branches, profiles, saleTypes, paymentTypes2] = await db.batch([
+    sql(db, `WITH history AS (
+      SELECT customer_id,customer_name,row_number() OVER (PARTITION BY customer_id ORDER BY created_at DESC,id DESC) AS position
+      FROM sales WHERE business_id=?1
+    ) SELECT id,name FROM pos_customers WHERE business_id=?1
+    UNION ALL SELECT customer_id AS id,customer_name AS name FROM history h WHERE position=1
+      AND NOT EXISTS (SELECT 1 FROM pos_customers c WHERE c.business_id=?1 AND c.id=h.customer_id)
+    ORDER BY name COLLATE NOCASE,id`, businessId),
+    sql(db, `WITH history AS (
+      SELECT s.table_id,s.table_code,s.table_label,b.name AS branch_name,
+        row_number() OVER (PARTITION BY s.table_id ORDER BY s.created_at DESC,s.id DESC) AS position
+      FROM sales s JOIN branches b ON b.business_id=s.business_id AND b.id=s.branch_id
+      WHERE s.business_id=?1 AND s.table_id IS NOT NULL
+    ) SELECT t.id,t.code,t.label,b.name AS branch_name FROM restaurant_tables t
+      JOIN branches b ON b.business_id=t.business_id AND b.id=t.branch_id WHERE t.business_id=?1
+    UNION ALL SELECT table_id AS id,table_code AS code,table_label AS label,branch_name FROM history h WHERE position=1
+      AND NOT EXISTS (SELECT 1 FROM restaurant_tables t WHERE t.business_id=?1 AND t.id=h.table_id)
+    ORDER BY branch_name COLLATE NOCASE,code COLLATE NOCASE,id`, businessId),
+    sql(db, "SELECT id,name FROM branches WHERE business_id=? ORDER BY name,id", businessId),
+    sql(db, "SELECT id,name,branch_id FROM pos_profiles WHERE business_id=? ORDER BY name,id", businessId),
+    sql(db, `SELECT json_extract(item.value,'$.code') AS id,json_extract(item.value,'$.name') AS name
+      FROM businesses b,json_each(b.selling_settings_json,'$.sale_types') item WHERE b.id=? ORDER BY json_extract(item.value,'$.sort_order')`, businessId),
+    sql(db, `WITH history AS (
+      SELECT p.payment_type_id,p.payment_type_name,p.currency,
+        row_number() OVER (PARTITION BY p.payment_type_id ORDER BY COALESCE(s.settled_at,s.created_at) DESC,p.id DESC) AS position
+      FROM active_sale_payments p JOIN sales s ON s.id=p.sale_id
+      WHERE s.business_id=?1 AND p.entry_type<>'change'
+    ) SELECT id,name,currency FROM pos_payment_types WHERE business_id=?1
+    UNION ALL SELECT payment_type_id AS id,payment_type_name AS name,currency FROM history h WHERE position=1
+      AND NOT EXISTS (SELECT 1 FROM pos_payment_types p WHERE p.business_id=?1 AND p.id=h.payment_type_id)
+    ORDER BY name COLLATE NOCASE,id`, businessId)
+  ]);
+  return respond({ customers: customers.results, tables: tables2.results, branches: branches.results, profiles: profiles.results, sale_types: saleTypes.results, payment_types: paymentTypes2.results });
+}
+__name(readBusinessSaleFilterOptions, "readBusinessSaleFilterOptions");
+async function readBusinessSales(db, url, businessId) {
+  const filters = ["s.business_id=?"];
+  const values = [businessId];
+  const params = url.searchParams;
+  const saleScope = choice(params.get("scope") ?? "all", "scope", ["all", "pending"]);
+  if (saleScope === "pending") {
+    filters.push("s.status IN (" + pendingSaleStatuses.map(() => "?").join(",") + ")");
+    values.push(...pendingSaleStatuses);
+  }
+  const status = params.get("status");
+  const saleType = params.get("sale_type");
+  if (saleType !== null) {
+    recordId(saleType, "sale_type");
+    filters.push("s.sale_type=?");
+    values.push(saleType);
+  }
+  const date = params.get("business_date");
+  const from = params.get("business_date_from"), to = params.get("business_date_to");
+  if (date !== null && (from !== null || to !== null)) invalid("Use business_date or a date range, not both");
+  if (status !== null) {
+    choice(status, "status", saleStatuses);
+    filters.push("s.status=?");
+    values.push(status);
+  }
+  if (date !== null) {
+    validateBusinessDate(date);
+    filters.push("s.business_date=?");
+    values.push(date);
+  }
+  if (from !== null) {
+    validateBusinessDate(from);
+    filters.push("s.business_date>=?");
+    values.push(from);
+  }
+  if (to !== null) {
+    validateBusinessDate(to);
+    filters.push("s.business_date<=?");
+    values.push(to);
+  }
+  if (from !== null && to !== null && from > to) invalid("The start date must be on or before the end date");
+  for (const field of ["customer_id", "table_id", "branch_id", "profile_id"]) {
+    const value = params.get(field);
+    if (value !== null) {
+      recordId(value, field);
+      filters.push(`s.${field}=?`);
+      values.push(value);
+    }
+  }
+  const paymentType = params.get("payment_type_id");
+  if (paymentType !== null) {
+    recordId(paymentType, "payment_type_id");
+    filters.push("EXISTS (SELECT 1 FROM active_sale_payments sp WHERE sp.sale_id=s.id AND sp.payment_type_id=? AND sp.entry_type<>'change')");
+    values.push(paymentType);
+  }
+  const query = (params.get("query") ?? "").trim();
+  if (query.length > 120) invalid("Search must be 120 characters or less");
+  if (query) {
+    filters.push(`instr(lower(COALESCE(s.document_number,'')||' '||s.id||' '||s.customer_name||' '||
+      COALESCE(s.table_code,'')||' '||COALESCE(s.table_label,'')||' '||p.name||' '||b.name),lower(?))>0`);
+    values.push(query);
+  }
+  const sort = choice(params.get("sort_by") ?? "created_at", "sort_by", Object.keys(businessSaleSorts));
+  const direction = choice(params.get("sort_direction") ?? "desc", "sort_direction", ["asc", "desc"]).toUpperCase();
+  const { page, limit, offset } = pagination(url);
+  const scope2 = `FROM sales s JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id
+    JOIN branches b ON b.id=s.branch_id AND b.business_id=s.business_id WHERE ${filters.join(" AND ")}`;
+  const [rows, count] = await db.batch([
+    sql(db, `SELECT s.id,s.sale_type,s.delivery_company,${deliveryCompanyNameSql()} AS delivery_company_name,${saleTypeNameSql()} AS sale_type_name,
+      s.document_number,s.business_date,s.created_at,s.updated_at,s.settled_at,s.customer_id,s.customer_name,s.table_id,s.table_code,s.table_label,s.status,
+      s.currency,s.subtotal_minor,s.discount_minor,s.tax_1_amount,s.tax_2_amount,s.tax_3_amount,s.tax_mode,s.tax_rate_bps,
+      s.guest_cover,s.note,s.reason,
+      (SELECT w.document_number FROM working_days w WHERE w.id=s.working_day_id AND w.business_id=s.business_id) AS working_day_number,
+      (SELECT h.document_number FROM cashier_shifts h WHERE h.id=s.shift_id AND h.business_id=s.business_id) AS cashier_shift_number,
+      COALESCE((SELECT u.display_name FROM users u JOIN memberships m ON m.user_id=u.id AND m.business_id=s.business_id WHERE u.id=s.created_by),s.created_by) AS created_by_name,
+      COALESCE((SELECT u.display_name FROM users u JOIN memberships m ON m.user_id=u.id AND m.business_id=s.business_id WHERE u.id=s.settled_by),s.settled_by) AS settled_by_name,
+      s.total_minor,s.total_amount,s.total_tax_amount,s.tip_minor,s.currency_rounding_minor,s.currency_rounding_rule,s.reverses_sale_id,${reversalId} AS reversed_by_sale_id,
+      b.name AS branch_name,p.name AS profile_name ${scope2}
+      ORDER BY ${businessSaleSorts[sort]} ${direction},s.id ${direction} LIMIT ? OFFSET ?`, ...values, limit, offset),
+    sql(db, `SELECT COUNT(*) AS total ${scope2}`, ...values)
+  ]);
+  const total = Number(count.results[0].total);
+  return respond({ sales: rows.results, page, page_size: limit, total, has_more: offset + rows.results.length < total });
+}
+__name(readBusinessSales, "readBusinessSales");
+async function readBusinessSaleDetail(db, businessId, id2) {
+  recordId(id2, "sale_id");
+  const selected = salesColumns.split(/\s+/).filter(Boolean).map((column) => "s." + column).join(",");
+  const memberName = /* @__PURE__ */ __name((user) => "(SELECT u.display_name FROM users u JOIN memberships m ON m.user_id=u.id AND m.business_id=s.business_id WHERE u.id=" + user + ")", "memberName");
+  const [sales, lines, payments, reopens, related] = await db.batch([
+    sql(
+      db,
+      `SELECT ${selected},b.name AS branch_name,p.name AS profile_name,z.timezone,
+      ${saleTypeNameSql()} AS sale_type_name,${deliveryCompanyNameSql()} AS delivery_company_name,
+      (SELECT w.document_number FROM working_days w WHERE w.id=s.working_day_id AND w.business_id=s.business_id) AS working_day_number,
+      (SELECT h.document_number FROM cashier_shifts h WHERE h.id=s.shift_id AND h.business_id=s.business_id) AS cashier_shift_number,
+      (SELECT g.name FROM restaurant_tables t JOIN table_groups g ON g.id=t.group_id AND g.business_id=t.business_id
+        WHERE t.id=s.table_id AND t.business_id=s.business_id AND t.branch_id=s.branch_id) AS table_group_name,
+      COALESCE(NULLIF(json_extract(s.receipt_json,'$.created_by_name'),''),${memberName("s.created_by")},s.created_by) AS created_by_name,
+      COALESCE(NULLIF(json_extract(s.receipt_json,'$.closed_by_name'),''),${memberName("s.settled_by")},s.settled_by) AS settled_by_name,
+      COALESCE(${memberName("s.updated_by")},s.updated_by) AS updated_by_name,
+      ${reversalId} AS reversed_by_sale_id,
+      json_extract(s.tax_rule_json,'$.tax_1_name') AS tax_1_name,json_extract(s.tax_rule_json,'$.tax_2_name') AS tax_2_name,
+      json_extract(s.tax_rule_json,'$.tax_3_name') AS tax_3_name,
+      json_extract(s.bill_discount_json,'$.note') AS bill_discount_note,
+      CASE WHEN s.bill_discount_json IS NOT NULL THEN s.discount_minor-COALESCE((SELECT SUM(l.discount_minor)
+        FROM sale_products l WHERE l.sale_id=s.id AND l.status<>'void'),0) ELSE 0 END AS bill_discount_amount_minor
+      FROM sales s JOIN branches b ON b.id=s.branch_id AND b.business_id=s.business_id
+      JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id JOIN businesses z ON z.id=s.business_id
+      WHERE s.business_id=? AND s.id=?`,
+      businessId,
+      id2
+    ),
+    sql(
+      db,
+      `SELECT l.id,l.line_key,l.order_session,l.line_number,l.product_id,l.product_code,l.product_name,l.portion_name,l.category_name,l.revenue_group,
+      l.price_list_id,(SELECT name FROM price_lists x WHERE x.id=l.price_list_id AND x.business_id=s.business_id) AS price_list_name,
+      l.quantity,l.unit_price_minor,l.subtotal_minor,l.discount_minor,l.tax_minor,l.total_minor,l.modifiers_json,l.status,l.note,
+      l.is_free,l.free_reason,l.price_change_reason,l.discount_note,l.discount_bps,l.void_reason,l.ordered_at,l.ordered_by_name
+      FROM sale_products l JOIN sales s ON s.id=l.sale_id WHERE s.business_id=? AND s.id=? ORDER BY l.line_number,l.id`,
+      businessId,
+      id2
+    ),
+    sql(
+      db,
+      `SELECT p.id,p.payment_type_id,p.payment_type_name,p.payment_kind,p.currency,p.entry_type,p.amount_minor,p.reference,p.cancelled_at_revision
+      FROM sale_payments p JOIN sales s ON s.id=p.sale_id WHERE s.business_id=? AND s.id=? ORDER BY p.line_number,p.id`,
+      businessId,
+      id2
+    ),
+    sql(
+      db,
+      `SELECT r.paid_revision,r.reopened_at,r.reason,
+      COALESCE(${memberName("r.reopened_by")},r.reopened_by) AS reopened_by_name
+      FROM pos_sale_reopens r JOIN sales s ON s.id=r.sale_id WHERE s.business_id=? AND s.id=? ORDER BY r.reopened_at DESC,r.paid_revision DESC`,
+      businessId,
+      id2
+    ),
+    sql(
+      db,
+      `SELECT r.id,r.document_number,CASE WHEN r.id=s.reverses_sale_id THEN 'original'
+      WHEN r.reverses_sale_id=s.id THEN 'reversal' ELSE 'split' END AS relationship
+      FROM sales s JOIN sales r ON r.business_id=s.business_id AND r.id<>s.id
+      AND (r.id=s.reverses_sale_id OR r.reverses_sale_id=s.id OR r.id=s.split_root_id OR r.split_root_id=s.id)
+      WHERE s.business_id=? AND s.id=? ORDER BY r.created_at,r.id`,
+      businessId,
+      id2
+    )
+  ]);
+  const sale = sales.results[0];
+  if (!sale) missing("Sale");
+  const normalizedLines = lines.results.map(
+    ({ modifiers_json, ...line }) => {
+      const modifiers2 = JSON.parse(String(modifiers_json));
+      return {
+        ...line,
+        modifiers: Array.isArray(modifiers2) ? modifiers2.filter((value) => value && typeof value === "object") : []
+      };
+    }
+  );
+  return respond({
+    sale,
+    lines: normalizedLines.filter((line) => line.status !== "void"),
+    voided_lines: normalizedLines.filter((line) => line.status === "void"),
+    payments: payments.results.filter(
+      (payment) => payment.cancelled_at_revision == null
+    ),
+    previous_payments: payments.results.filter(
+      (payment) => payment.cancelled_at_revision != null
+    ),
+    reopens: reopens.results,
+    related_sales: related.results
+  });
+}
+__name(readBusinessSaleDetail, "readBusinessSaleDetail");
+async function readSellingOverview(db, businessId, date, branchId) {
+  const { results } = await sql(db, `
+    SELECT currency,
+      COUNT(CASE WHEN status='paid' AND reverses_sale_id IS NULL THEN 1 END) AS completed_count,
+      COUNT(CASE WHEN status IN ('open','submitted','bill_requested') THEN 1 END) AS open_count,
+      SUM(CASE WHEN status='paid' THEN total_minor ELSE 0 END) AS net_minor
+    FROM sales WHERE business_id=? AND (status IN ('open','submitted','bill_requested') OR (status='paid' AND business_date=?)) AND (? IS NULL OR branch_id=?)
+    GROUP BY currency ORDER BY currency
+  `, businessId, date, branchId ?? null, branchId ?? null).all();
+  return respond({ business_date: date, currencies: results });
+}
+__name(readSellingOverview, "readSellingOverview");
+async function readSales(context, url, id2) {
+  const { db, identity, profile } = context;
+  if (id2) {
+    const result = resultOf(id2);
+    const row = await sql(
+      db,
+      result.query + " AND s.business_id=? AND s.profile_id=?",
+      id2,
+      identity.business_id,
+      profile.id
+    ).first("value");
+    if (!row) missing("Sale");
+    return respond(JSON.parse(row));
+  }
+  if (url.searchParams.has("history")) {
+    if (url.searchParams.get("history") !== "active" || ["status", "business_date", "table_id", "shift_id", "working_day_id", "sale_type"].some((field) => url.searchParams.has(field))) {
+      invalid("Use history=active without other sales filters");
+    }
+    return readActiveSales(context, url);
+  }
+  const filters = ["s.business_id=?", "s.profile_id=?"];
+  const values = [identity.business_id, profile.id];
+  for (const field of [
+    "status",
+    "business_date",
+    "table_id",
+    "shift_id",
+    "working_day_id",
+    "sale_type"
+  ]) {
+    const value = url.searchParams.get(field);
+    if (value === null) continue;
+    if (field === "status")
+      choice(value, "status", saleStatuses);
+    else if (field === "business_date") validateBusinessDate(value);
+    else recordId(value, field);
+    filters.push(`s.${field}=?`);
+    values.push(value);
+  }
+  const columns2 = salesColumns.split(/\s+/).map((column) => "s." + column).join(",");
+  return respond(
+    await pageOf(
+      db,
+      url,
+      "sales",
+      `SELECT ${columns2},${actorNameColumns},${deliveryCompanyNameSql()} AS delivery_company_name,${saleTypeNameSql()} AS sale_type_name,${reversalId} AS reversed_by_sale_id
+    FROM sales s WHERE ${filters.join(" AND ")} ORDER BY s.created_at DESC,s.id DESC`,
+      values
+    )
+  );
+}
+__name(readSales, "readSales");
+async function readActiveSales(context, url) {
+  const { db, profile, identity, config } = context;
+  const { working_day: day, cashier_shift: shift } = await currentOperations(context);
+  const kind = config.cashier_shift_enabled ? "shift" : config.working_day_enabled ? "working_day" : "business_date";
+  const period = kind === "shift" ? shift : kind === "working_day" ? day : null;
+  const scopeId = kind === "business_date" ? context.localDate : period?.id;
+  const start = kind === "business_date" ? context.localDateStart : period?.opened_at;
+  const scope2 = typeof scopeId === "string" && typeof start === "string" && (kind !== "shift" || (shift?.working_day_id ?? null) === (day?.id ?? null)) && (!config.working_day_enabled || day) ? { profile_id: profile.id, kind, id: scopeId, opened_at: start } : null;
+  const paidScope = kind === "shift" ? "s.shift_id" : kind === "working_day" ? "s.working_day_id" : "s.business_date";
+  const columns2 = salesColumns.split(/\s+/).map((column) => "s." + column).join(",");
+  const from = url.searchParams.get("history_from");
+  const to = url.searchParams.get("history_to");
+  const ranged = from !== null || to !== null;
+  if (ranged) {
+    if (!from || !to || from > to) invalid("Invalid business date range");
+    validateBusinessDate(from);
+    validateBusinessDate(to);
+  }
+  const shiftSearch = url.searchParams.get("history_shift")?.trim();
+  const daySearch = url.searchParams.get("history_day")?.trim();
+  const clauses = [];
+  const bindings = [];
+  if (ranged) {
+    clauses.push("s.business_date BETWEEN ? AND ?");
+    bindings.push(from, to);
+  }
+  for (const [term, column, table] of [
+    [shiftSearch, "shift_id", "cashier_shifts"],
+    [daySearch, "working_day_id", "working_days"]
+  ]) {
+    if (!term) continue;
+    if (term.length > 120) invalid("Invalid period number");
+    clauses.push(`(instr(lower(s.${column}),lower(?))>0 OR s.${column} IN
+      (SELECT p.id FROM ${table} p WHERE p.business_id=? AND instr(lower(p.document_number),lower(?))>0))`);
+    bindings.push(term, identity.business_id, term);
+  }
+  const periodFilter = clauses.length ? clauses.join(" AND ") : `(s.status IN ('open','submitted','bill_requested') OR (s.status='paid' AND ${paidScope}=?)
+        OR (s.status='cancelled' AND julianday(s.updated_at)>=julianday(?) AND julianday(s.updated_at)<=julianday(?)))`;
+  const periodValues = clauses.length ? bindings : [scope2?.id ?? null, scope2?.opened_at ?? null, context.now];
+  const requestedIds = url.searchParams.get("history_ids")?.split(",") ?? [];
+  if (requestedIds.length > 20) invalid("Request up to 20 sales");
+  for (const id2 of requestedIds) recordId(id2, "history_id");
+  const idFilter = requestedIds.length ? ` AND s.id IN (${requestedIds.map(() => "?").join(",")})` : "";
+  const where = `FROM sales s WHERE s.business_id=? AND s.profile_id=? AND ? IS NOT NULL AND ${periodFilter}${idFilter}`;
+  const args = [identity.business_id, profile.id, scope2?.id ?? null, ...periodValues, ...requestedIds];
+  const historyFields = `${deliveryCompanyNameSql()} AS delivery_company_name,${saleTypeNameSql()} AS sale_type_name,
+      (SELECT h.document_number FROM cashier_shifts h WHERE h.id=s.shift_id AND h.business_id=s.business_id) AS shift_number,
+      (SELECT d.document_number FROM working_days d WHERE d.id=s.working_day_id AND d.business_id=s.business_id) AS working_day_number,
+      (SELECT g.name FROM restaurant_tables t JOIN table_groups g ON g.id=t.group_id AND g.business_id=t.business_id
+        WHERE t.id=s.table_id AND t.business_id=s.business_id) AS table_group_name,
+      (SELECT json_group_array(DISTINCT p.payment_type_name) FROM active_sale_payments p WHERE p.sale_id=s.id AND p.entry_type<>'change') AS history_payment_names`;
+  const page = await pageOf(db, url, "sales", `
+    SELECT ${columns2},${actorNameColumns},${historyFields},${reversalId} AS reversed_by_sale_id,
+      (SELECT COALESCE(SUM(l.quantity),0) FROM sale_products l WHERE l.sale_id=s.id AND l.status<>'void') AS item_quantity
+    ${where}
+    ORDER BY CASE s.status WHEN 'paid' THEN COALESCE(s.settled_at,s.created_at)
+      ELSE s.updated_at END DESC,s.id DESC
+  `, args);
+  const overview = page.has_more && page.page === 1 && url.searchParams.get("overview") === "1" ? (await sql(db, `SELECT s.id,s.revision,s.document_number,s.status,s.currency,s.total_minor,s.reverses_sale_id,s.created_at,
+        s.settled_at,s.updated_at,s.business_date,s.working_day_id,s.shift_id,s.table_id,s.table_label,s.table_code,
+        s.sale_type,s.delivery_company,s.customer_id,s.customer_name,${historyFields}
+        ${where}`, ...args).all()).results : void 0;
+  return respond({ ...page, history_scope: scope2, history_overview: overview, history_ids: requestedIds.length ? requestedIds : void 0, history_filters: Object.fromEntries(
+    [...url.searchParams].filter(([key]) => ["history_from", "history_to", "history_shift", "history_day"].includes(key))
+  ) });
+}
+__name(readActiveSales, "readActiveSales");
+function allowsTablelessSale(code) {
+  return code.length > 0 && code !== "dine_in";
+}
+__name(allowsTablelessSale, "allowsTablelessSale");
+async function chooseTable(context, input, previous, saleType) {
+  const tableId = input === void 0 ? previous?.table_id ?? null : input === null ? null : recordId(input, "table_id");
+  if (!tableId) {
+    if (context.config.table_mode === "required" && !allowsTablelessSale(saleType))
+      invalid("This profile requires a table");
+    return { id: null, code: null, label: null, check: false };
+  }
+  if (context.config.table_mode === "disabled")
+    invalid("Tables are disabled on this profile");
+  if (tableId === previous?.table_id)
+    return {
+      id: tableId,
+      code: previous.table_code,
+      label: previous.table_label,
+      check: false
+    };
+  const row = await sql(
+    context.db,
+    `SELECT t.id,t.code,t.label,t.group_id FROM restaurant_tables t JOIN table_groups g
+    ON g.id=t.group_id AND g.business_id=t.business_id AND g.branch_id=t.branch_id
+    WHERE t.business_id=?1 AND t.branch_id=?2 AND t.id=?3 AND t.is_active=1 AND g.is_active=1
+      AND (?4 IS NULL OR g.id IN (SELECT value FROM json_each(?4)))`,
+    context.identity.business_id,
+    context.profile.branch_id,
+    tableId,
+    context.config.table_group_ids ? JSON.stringify(context.config.table_group_ids) : null
+  ).first();
+  if (!row) missing("Table");
+  return { ...row, check: true };
+}
+__name(chooseTable, "chooseTable");
+async function chooseCustomer(context, input, previous) {
+  if (input === void 0 && previous)
+    return { id: previous.customer_id, name: previous.customer_name };
+  const id2 = input == null ? context.config.default_customer_id : recordId(input, "customer_id");
+  const customer = await sql(
+    context.db,
+    "SELECT id,name FROM pos_customers WHERE business_id=? AND id=?",
+    context.identity.business_id,
+    id2
+  ).first();
+  if (!customer) missing("Customer");
+  return customer;
+}
+__name(chooseCustomer, "chooseCustomer");
+function openSaleGuard(guard, sale, revision4) {
+  return {
+    ...guard,
+    query: `${guard.query} AND EXISTS (SELECT 1 FROM sales WHERE id=? AND status IN ('open','submitted','bill_requested') AND revision=?)`,
+    params: [...guard.params, sale.id, revision4]
+  };
+}
+__name(openSaleGuard, "openSaleGuard");
+function assertRevision(sale, body, allowRequested = false) {
+  const revision4 = integer(body.revision, "revision", 1);
+  if (sale.status !== "open" && sale.status !== "submitted" && !(allowRequested && sale.status === "bill_requested"))
+    conflict("This bill is no longer open", "BILL_CLOSED");
+  if (revision4 !== sale.revision)
+    conflict("Refresh the bill and use its current revision", "BILL_CHANGED");
+  return revision4;
+}
+__name(assertRevision, "assertRevision");
+function assertExpectedContext(body, operating) {
+  if (body.expected_context === void 0) return;
+  const expected = object(body.expected_context);
+  const date = string(expected.business_date, "business_date", 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) invalid("Invalid business date");
+  const day = expected.working_day_id === null ? null : recordId(expected.working_day_id, "working_day_id");
+  const shift = expected.shift_id === null ? null : recordId(expected.shift_id, "shift_id");
+  if (date !== operating.businessDate || day !== (operating.day?.id ?? null) || shift !== (operating.shift?.id ?? null)) {
+    conflict(
+      "The expected working day or cashier shift has changed",
+      "SALE_CONTEXT_CHANGED"
+    );
+  }
+}
+__name(assertExpectedContext, "assertExpectedContext");
+function useSubmittedBusinessDate(body, operating) {
+  if (operating.day || operating.shift || body.expected_context === void 0) return;
+  const date = string(object(body.expected_context).business_date, "business_date", 10);
+  validateBusinessDate(date);
+  if (date <= operating.businessDate) operating.businessDate = date;
+}
+__name(useSubmittedBusinessDate, "useSubmittedBusinessDate");
+async function tableMerge(context, body, targetId, targetTable, workingDay) {
+  if (body.merge_bill !== true || !targetTable || body.move_table === true)
+    invalid("Select a destination table bill to merge");
+  if (body.merge_source_id == null) return null;
+  const sourceId = recordId(body.merge_source_id, "merge_source_id");
+  if (sourceId === targetId)
+    conflict("Cannot merge a bill into itself", "MERGE_SAME_BILL");
+  const source = await findSale(context, sourceId);
+  if (!source || source.working_day_id !== workingDay || !["open", "submitted", "bill_requested"].includes(source.status)) {
+    conflict("The original bill is no longer available to merge", "BILL_CHANGED");
+  }
+  if (source.status === "bill_requested")
+    requirePosPermission(context, "allow_cancel_print_bill");
+  const keys = object(body.merge_line_keys ?? {});
+  if (Object.keys(keys).length > 60) invalid("Too many merged line keys");
+  const replacements = new Map(Object.entries(keys).map(([next, old]) => [
+    recordId(old, "original line key"),
+    recordId(next, "merged line key")
+  ]));
+  const { results } = await sql(
+    context.db,
+    "SELECT *,json(modifiers_json) AS modifiers FROM sale_products WHERE sale_id=? AND status<>'void'",
+    source.id
+  ).all();
+  const lines = results.filter((line) => replacements.has(String(line.line_key))).map((line) => ({
+    ...line,
+    line_key: replacements.get(String(line.line_key)) ?? line.line_key,
+    modifiers: JSON.parse(String(line.modifiers))
+  }));
+  return { source, lines };
+}
+__name(tableMerge, "tableMerge");
+function voidMergedSource(context, guard, source, targetId) {
+  guard.query += " AND EXISTS (SELECT 1 FROM sales WHERE id=? AND status=? AND revision=?)";
+  guard.params.push(source.id, source.status, source.revision);
+  return sql(
+    context.db,
+    "UPDATE sales SET status='cancelled',reason=?,revision=revision+1,updated_at=?,updated_by=? WHERE id=?",
+    `Merge bill into ${targetId}`,
+    context.now,
+    context.identity.user_id,
+    source.id
+  );
+}
+__name(voidMergedSource, "voidMergedSource");
+async function moveRequestedTable(context, command, sale, additional) {
+  const body = command.body;
+  if (body.request_bill !== true || body.merge_bill === true)
+    invalid("Move a requested bill without changing its status");
+  const operating = await operatingContext(context);
+  if (!context.storeImport) useSubmittedBusinessDate(body, operating);
+  assertExpectedContext(body, operating);
+  if ((operating.day?.id ?? null) !== sale.working_day_id)
+    conflict("The bill belongs to a different working day", "BILL_WORKING_DAY_CHANGED");
+  const expected = integer(body.expected_total_minor ?? body.total_minor, "expected total", 0);
+  if (expected !== sale.total_minor) conflict("Refresh the saved bill", "BILL_CHANGED");
+  const table = await chooseTable(context, body.table_id, sale, sale.sale_type);
+  if (table.id == null || table.id === sale.table_id)
+    invalid("Select another table");
+  const guard = openSaleGuard(openGuard(operating.day, operating.shift), sale, sale.revision);
+  return command.commit(200, guard, [sql(
+    context.db,
+    `UPDATE sales SET table_id=?,table_code=?,table_label=?,additional_table_bill=?,
+       receipt_json=json_set(receipt_json,'$.table_label',?),revision=revision+1,updated_at=?,updated_by=?
+     WHERE id=?`,
+    table.id,
+    table.code,
+    table.label,
+    Number(additional),
+    table.label,
+    context.now,
+    context.identity.user_id,
+    sale.id
+  )], resultOf(sale.id));
+}
+__name(moveRequestedTable, "moveRequestedTable");
+async function appendOrderItems(env, deps, context, command, id2, edit = false) {
+  const sale = await findSale(context, id2);
+  if (!sale) missing("Sale");
+  const revision4 = assertRevision(sale, command.body);
+  const operating = await operatingContext(context);
+  assertExpectedContext(command.body, operating);
+  if (sale.working_day_id !== (operating.day?.id ?? null))
+    conflict("The working day changed", "SALE_CONTEXT_CHANGED");
+  if (sale.currency !== context.identity.currency) conflict("The bill currency changed", "CURRENCY_CHANGED");
+  const rule = JSON.parse(sale.tax_rule_json ?? "null");
+  const voids = /* @__PURE__ */ new Map();
+  if (edit) {
+    for (const raw of list(command.body.voided_items, "voided_items", 60)) {
+      const item = object(raw);
+      const key = recordId(item.line_key, "line_key");
+      if (voids.has(key)) invalid("Duplicate item");
+      voids.set(key, string(item.reason, "reason", 250));
+    }
+  }
+  const inputs = list(command.body.lines, "lines", 60);
+  if (!inputs.length && !voids.size) invalid("Select an item to edit");
+  const lines = inputs.length ? await saleLines(env, deps, context, inputs, sale.currency, sale.tax_mode, sale.tax_rate_bps, rule) : [];
+  const saved = await sql(context.db, "SELECT * FROM sale_products WHERE sale_id=? AND status<>'void' ORDER BY line_number", id2).all();
+  const remaining = saved.results.filter((row) => !voids.has(row.line_key));
+  if (saved.results.length - remaining.length !== voids.size) conflict("The order item changed", "BILL_CHANGED");
+  if (remaining.length + lines.length > 60) invalid("A bill supports up to 60 items");
+  const amounts2 = discountedSaleAmounts(
+    [...remaining, ...lines],
+    JSON.parse(sale.bill_discount_json ?? "null"),
+    sale.tax_mode,
+    sale.tax_rate_bps,
+    rule
+  );
+  amounts2.total_minor = remaining.length || lines.length ? Math.max(0, amounts2.total_minor + sale.split_rounding_minor) : 0;
+  if (amounts2.total_minor > MAX_AMOUNT) conflict("The bill exceeds the POS amount limit", "AMOUNT_LIMIT");
+  const guard = openSaleGuard(openGuard(operating.day, operating.shift), sale, revision4);
+  guard.query += " AND EXISTS (SELECT 1 FROM businesses WHERE id=? AND menu_cache_version=?)";
+  guard.params.push(context.identity.business_id, context.identity.catalog_version);
+  return command.commit(200, guard, [
+    ...Array.from(voids, ([key, reason]) => sql(
+      context.db,
+      "UPDATE sale_products SET status='void',void_reason=? WHERE sale_id=? AND line_key=? AND status<>'void'",
+      reason,
+      id2,
+      key
+    )),
+    ...lines.length ? await writeOrderLines(context, id2, lines, { lines: inputs }, sale.tax_mode, sale.tax_rate_bps, rule, [], true) : [],
+    sql(
+      context.db,
+      `UPDATE sales SET status='submitted',revision=revision+1,updated_at=?,updated_by=?,receipt_json=json_set(receipt_json,'$.last_item_edit_id',?),
+      ${amountColumns.map((c) => c + "=?").join(",")} WHERE id=?`,
+      context.now,
+      context.identity.user_id,
+      command.key,
+      ...amountColumns.map((c) => amounts2[c]),
+      id2
+    )
+  ], resultOf(id2));
+}
+__name(appendOrderItems, "appendOrderItems");
+function matchesSubmittedLines(value, saved) {
+  if (!Array.isArray(value) || !value.length || value.length !== saved.length) return false;
+  return value.every((raw, index) => {
+    const line = object(raw), original = saved[index];
+    if (!line.line_key || line.line_key !== original.line_key || line.product_id !== original.product_id || line.quantity !== original.quantity || (line.portion_id ?? null) !== original.portion_id || line.price_list_id !== original.price_list_id || line.product_name != null && line.product_name !== original.product_name) return false;
+    for (const field of ["order_session", "ordered_at", "ordered_by", "ordered_by_name"]) {
+      if (line[field] != null && line[field] !== original[field]) return false;
+    }
+    const edits = saleLineEdits(line);
+    if (!Object.entries(edits).every(([field, next]) => {
+      if (field === "is_free") return next === Boolean(original.is_free);
+      if (field === "discount_minor" && edits.discount_bps != null && next === 0) return true;
+      return next === original[field];
+    })) return false;
+    const modifiers2 = line.modifier_ids ?? [];
+    const stored = original.modifiers;
+    return Array.isArray(modifiers2) && modifiers2.length === stored.length && new Set(modifiers2).size === modifiers2.length && stored.every((modifier) => modifiers2.includes(modifier.id));
+  });
+}
+__name(matchesSubmittedLines, "matchesSubmittedLines");
+async function saveSale(env, deps, context, command, id2, submit = false) {
+  const { db, identity, profile, config, now } = context;
+  const actor = identity.user_id;
+  const body = command.body;
+  if (body.tip_minor != null && body.tip_minor !== 0) invalid("Enter the tip at checkout");
+  if (body.currency_rounding_minor != null && body.currency_rounding_minor !== 0) invalid("Enter currency rounding at checkout");
+  const additionalTableBill = boolean(body.additional_table_bill ?? false, "additional_table_bill");
+  const existing = id2 ? await findSale(context, id2) : null;
+  const saleType = await chooseSaleType(db, identity.business_id, body.sale_type, config.default_sale_type, existing?.sale_type, false, config.allowed_sale_types);
+  const deliveryCompany = await chooseDeliveryCompany(db, identity.business_id, saleType.code, body.delivery_company, config.default_delivery_company, existing?.delivery_company);
+  if (existing?.status === "bill_requested" && (saleType.code !== existing.sale_type || deliveryCompany !== existing.delivery_company))
+    conflict("Cancel Print Bill before editing this bill.", "BILL_REQUESTED");
+  if (body.hosted_revision !== void 0 && (!existing || existing.revision !== integer(body.hosted_revision, "hosted_revision", 1)))
+    conflict("The bill changed on another register", "BILL_CHANGED");
+  checkSplitState(body, existing);
+  const moving = body.move_table === true;
+  const merging = body.merge_bill === true;
+  if ((moving || merging) && (!id2 || !submit)) invalid("Submit the table change");
+  if (moving && existing?.status === "bill_requested")
+    return moveRequestedTable(context, command, existing, additionalTableBill);
+  if (body.cancel_print_bill === true && existing)
+    return saleAction(context, command, existing.id, "cancel-print-bill");
+  const { discount, changed: discountChanged } = saleDiscount(context, body.bill_discount, existing);
+  if (id2 && !existing && !submit) missing("Sale");
+  if (merging && existing?.status === "bill_requested")
+    requirePosPermission(context, "allow_cancel_print_bill");
+  const revision4 = existing ? assertRevision(existing, submit ? { revision: existing.revision } : body, merging) : 1;
+  const operating = await operatingContext(context);
+  if (submit || body.document_claim != null) useSubmittedBusinessDate(body, operating);
+  assertExpectedContext(body, operating);
+  const { day, shift, businessDate } = operating;
+  const receiptData = existing ? object(JSON.parse(existing.receipt_json)) : {};
+  const requestedPostingDate = body.posting_date === void 0 ? config.cashier_shift_enabled ? null : receiptData.posting_date : body.posting_date;
+  const postingDate = billPostingDate(context, requestedPostingDate, businessDate);
+  if (existing && (day?.id ?? null) !== existing.working_day_id)
+    conflict("The bill belongs to a different working day", "BILL_WORKING_DAY_CHANGED");
+  const currency = existing?.currency ?? identity.currency;
+  const taxSettings = registerTaxSettings(profile);
+  const savedLines = existing ? (await sql(
+    db,
+    "SELECT *,json(modifiers_json) AS modifiers FROM sale_products WHERE sale_id=? AND status<>'void' ORDER BY line_number",
+    existing.id
+  ).all()).results.map((line) => ({
+    ...line,
+    modifiers: JSON.parse(String(line.modifiers))
+  })) : [];
+  const selectedTaxRuleId = body.tax_rule_id === void 0 ? receiptData.tax_rule_id : recordId(body.tax_rule_id, "tax_rule_id");
+  const previousTaxRule = existing ? JSON.parse(existing.tax_rule_json ?? "null") : taxSettings.default_tax_rule;
+  const replayedLines = submit && existing?.status === "submitted" && body.hosted_revision === existing.revision && body.expected_total_minor === existing.total_minor && !moving && !merging && !discountChanged && (body.voided_lines === void 0 || Array.isArray(body.voided_lines) && body.voided_lines.length === 0) && (body.tax_rule_id === void 0 || selectedTaxRuleId === previousTaxRule?.id) && matchesSubmittedLines(body.lines, savedLines);
+  const keepSavedQuote = existing != null && (body.lines === void 0 || replayedLines);
+  if (body.tax_rule_id !== void 0 && selectedTaxRuleId !== previousTaxRule?.id) {
+    requirePosPermission(context, "allow_change_tax_rule");
+    if (keepSavedQuote) invalid("Include sale lines when changing the tax rule");
+  }
+  const selectedTaxRule = selectedTaxRuleId == null ? null : taxSettings.tax_rules.find((rule) => rule.id === selectedTaxRuleId);
+  if (!keepSavedQuote && selectedTaxRuleId != null && !selectedTaxRule)
+    invalid("The selected tax rule is no longer available");
+  const taxRule = keepSavedQuote ? JSON.parse(existing.tax_rule_json ?? "null") : selectedTaxRule ?? taxSettings.default_tax_rule;
+  if (selectedTaxRuleId != null) receiptData.tax_rule_id = selectedTaxRuleId;
+  const taxMode = keepSavedQuote ? existing.tax_mode : taxRule?.tax_mode ?? taxSettings.tax_mode;
+  const taxRate = keepSavedQuote ? existing.tax_rate_bps : taxSettings.tax_rate_bps;
+  const note = body.note === void 0 ? existing?.note ?? null : optionalText(body.note, "note");
+  if (body.lines !== void 0 && currency !== identity.currency) {
+    conflict(
+      "The business currency changed. Settle the existing quote or cancel the bill before starting another.",
+      "CURRENCY_CHANGED"
+    );
+  }
+  const sale = id2 ?? newId("possale");
+  const table = await chooseTable(context, body.table_id, existing, saleType.code);
+  if (merging && existing && table.id !== existing.table_id)
+    conflict("The destination bill changed tables", "BILL_CHANGED");
+  const merged = merging ? await tableMerge(context, body, sale, table.id, day?.id ?? null) : null;
+  const [customer, lines] = await Promise.all([
+    chooseCustomer(context, body.customer_id, existing),
+    !keepSavedQuote ? existing?.status === "submitted" && Array.isArray(body.lines) && !body.lines.length ? [] : saleLines(
+      env,
+      deps,
+      context,
+      body.lines,
+      currency,
+      taxMode,
+      taxRate,
+      taxRule,
+      [...savedLines, ...merged?.lines ?? []]
+    ) : null
+  ]);
+  const keepsCounterCover = existing?.table_id == null && existing?.guest_cover != null && (body.guest_cover === void 0 || body.guest_cover === existing.guest_cover);
+  const cover = table.id == null ? inputGuestCover(body.guest_cover === void 0 && existing?.table_id == null ? existing?.guest_cover : body.guest_cover, null, config.prompt_guest_cover === true || keepsCounterCover) : body.guest_cover === void 0 ? existing?.table_id === table.id ? existing.guest_cover : null : inputGuestCover(body.guest_cover, table.id);
+  const pricingLines = lines ?? (discountChanged ? savedLines.map((line) => {
+    const unit = Number(line.unit_price_minor);
+    const quantity = Number(line.quantity);
+    return {
+      ...saleLineTotals(lineGross(unit, quantity), taxMode, taxRate, taxRule, Number(line.discount_minor)),
+      allow_discount: Number(line.allow_discount),
+      discount_bps: line.discount_bps == null ? null : Number(line.discount_bps),
+      unit_price_minor: unit,
+      quantity
+    };
+  }) : null);
+  const amounts2 = pricingLines ? discountedSaleAmounts(pricingLines, discount, taxMode, taxRate, taxRule) : null;
+  const rounding = (existing?.split_rounding_minor ?? 0) + (merged?.source.split_rounding_minor ?? 0);
+  if (amounts2 && pricingLines?.length) amounts2.total_minor = Math.max(0, amounts2.total_minor + rounding);
+  if (amounts2 && amounts2.total_minor > MAX_AMOUNT)
+    conflict("The bill exceeds the POS amount limit", "AMOUNT_LIMIT");
+  if (body.expected_total_minor !== void 0 && integer(body.expected_total_minor, "expected_total_minor", 0) !== (amounts2?.total_minor ?? existing?.total_minor))
+    conflict("The sale total changed. Refresh the bill and review the total.", "PRICE_CHANGED");
+  if (merging && (!lines?.length || body.request_bill === true))
+    invalid("Submit the merged bill with its items");
+  const allowAdditional = table.id != null && (table.id === existing?.table_id ? existing.additional_table_bill === 1 : (!existing || moving) && additionalTableBill);
+  const guard = existing ? openSaleGuard(openGuard(day, shift), existing, revision4) : openGuard(day, shift);
+  if (lines) {
+    guard.query += " AND EXISTS (SELECT 1 FROM businesses WHERE id=? AND menu_cache_version=?)";
+    guard.params.push(identity.business_id, identity.catalog_version);
+    guard.query += " AND EXISTS (SELECT 1 FROM pos_profiles WHERE id=? AND config_json IS ? AND pending_config_json IS ?)";
+    guard.params.push(profile.id, profile.config_json, profile.pending_config_json);
+  }
+  if (table.check) {
+    guard.query += ` AND EXISTS (SELECT 1 FROM restaurant_tables t JOIN table_groups g
+      ON g.id=t.group_id AND g.business_id=t.business_id AND g.branch_id=t.branch_id
+      WHERE t.id=? AND t.business_id=? AND t.branch_id=? AND t.is_active=1 AND g.is_active=1
+        AND t.code=? AND t.label=? AND g.id=?)`;
+    guard.params.push(
+      table.id,
+      identity.business_id,
+      profile.branch_id,
+      table.code,
+      table.label,
+      table.group_id
+    );
+  }
+  guardSaleTypes(guard, identity.business_id, saleType.json);
+  const writes = [];
+  if (existing) {
+    writes.push(
+      sql(
+        db,
+        `UPDATE sales SET sale_type=?,delivery_company=?,status=?,table_id=?,table_code=?,table_label=?,guest_cover=?,customer_id=?,customer_name=?,note=?,business_date=?,receipt_json=?,
+      tax_mode=?,tax_rate_bps=?,tax_rule_json=?,additional_table_bill=?,bill_discount_json=?,split_rounding_minor=?,
+      ${amountColumns.map((column) => `${column}=COALESCE(?,${column})`).join(",")},
+      revision=revision+1,updated_at=?,updated_by=? WHERE id=?`,
+        saleType.code,
+        deliveryCompany,
+        submit ? body.request_bill === true ? "bill_requested" : "submitted" : existing.status,
+        table.id,
+        table.code,
+        table.label,
+        cover,
+        customer.id,
+        customer.name,
+        note,
+        requestedPostingDate == null && body.posting_date === void 0 ? existing.business_date : postingDate,
+        JSON.stringify({ ...receiptData, posting_date: requestedPostingDate == null ? null : postingDate }),
+        taxMode,
+        taxRate,
+        keepSavedQuote ? existing.tax_rule_json : taxRule ? JSON.stringify(taxRule) : null,
+        Number(allowAdditional),
+        discount == null ? null : JSON.stringify(discount),
+        rounding,
+        ...amountColumns.map((column) => amounts2?.[column] ?? null),
+        now,
+        actor,
+        sale
+      )
+    );
+  } else {
+    const receipt = JSON.stringify({
+      opening_shift_id: shift?.id ?? null,
+      ...selectedTaxRuleId == null ? {} : { tax_rule_id: selectedTaxRuleId },
+      ...requestedPostingDate == null ? {} : { posting_date: postingDate },
+      created_by_name: identity.display_name,
+      business_name: identity.business_name,
+      profile_name: profile.name,
+      branch_name: profile.branch_name
+    });
+    writes.push(
+      sql(
+        db,
+        `INSERT INTO sales (id,sale_type,delivery_company,business_id,branch_id,profile_id,working_day_id,status,business_date,
+      currency,secondary_exchange_rate,tax_mode,tax_rate_bps,tax_rule_json,${amountColumns.join(",")},table_id,table_code,
+      table_label,guest_cover,customer_id,customer_name,receipt_json,note,created_at,created_by,updated_at,updated_by,additional_table_bill,bill_discount_json)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,${amountInserts},?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        sale,
+        saleType.code,
+        deliveryCompany,
+        identity.business_id,
+        profile.branch_id,
+        profile.id,
+        day?.id ?? null,
+        submit ? body.request_bill === true ? "bill_requested" : "submitted" : "open",
+        postingDate,
+        currency,
+        String(identity.secondary_exchange_rate),
+        taxMode,
+        taxRate,
+        taxRule ? JSON.stringify(taxRule) : null,
+        ...amountColumns.map((column) => amounts2[column]),
+        table.id,
+        table.code,
+        table.label,
+        cover,
+        customer.id,
+        customer.name,
+        receipt,
+        note,
+        now,
+        actor,
+        now,
+        actor,
+        Number(allowAdditional),
+        discount == null ? null : JSON.stringify(discount)
+      )
+    );
+  }
+  if (lines) {
+    writes.push(...await writeOrderLines(context, sale, lines, body, taxMode, taxRate, taxRule, merged?.lines));
+  }
+  if (submit && body.request_bill === true && !existing?.document_number)
+    writes.push(issueDocuments(context, "sale", businessDate, [{ id: sale, claim: body.document_claim }], "print_bill"));
+  if (merged) writes.push(voidMergedSource(context, guard, merged.source, sale));
+  return command.commit(existing ? 200 : 201, guard, writes, resultOf(sale));
+}
+__name(saveSale, "saveSale");
+async function writeOrderLines(context, sale, lines, body, taxMode, taxRate, taxRule, mergedLines = [], append = false) {
+  const { db, identity, now } = context;
+  const session = newId("order");
+  const inputs = list(body.lines, "lines", 60);
+  const { results: prior } = await sql(db, `SELECT l.line_key,l.line_number,l.product_id,l.revenue_group,l.status,l.unit_price_minor
+    FROM sale_products l JOIN sales s ON s.id=l.sale_id
+    WHERE s.id=? AND s.business_id=? AND s.profile_id=?`, sale, identity.business_id, context.profile.id).all();
+  const priorKeys = new Map(prior.map((row) => [row.line_key, row]));
+  const mergedKeys = new Map(mergedLines.map((row) => [row.line_key, row]));
+  const keys = /* @__PURE__ */ new Set();
+  const lastNumber = append ? prior.reduce((max, line) => Math.max(max, line.line_number), 0) : 0;
+  const serialized = JSON.stringify(lines.map((line, i) => {
+    const input = object(inputs[i]);
+    const legacyKey = `legacy_${i + 1}`;
+    const samePosition = prior.find((row) => row.line_number === i + 1 && row.product_id === line.product_id);
+    const key = append ? newId("line") : input.line_key == null ? samePosition?.line_key ?? (priorKeys.has(legacyKey) ? newId("line") : legacyKey) : recordId(input.line_key, "line_key");
+    if (priorKeys.get(key)?.status === "void") conflict("This order line was voided", "BILL_CHANGED");
+    if (keys.has(key)) invalid("Duplicate order line");
+    keys.add(key);
+    const merged = mergedKeys.get(key);
+    const date = input.ordered_at == null ? now : string(input.ordered_at, "ordered_at", 40);
+    if (!Number.isFinite(Date.parse(date))) invalid("Invalid order date");
+    return {
+      ...line,
+      line_number: append ? lastNumber + i + 1 : line.line_number,
+      revenue_group: priorKeys.get(key)?.revenue_group ?? merged?.revenue_group ?? null,
+      category_id: merged?.category_id,
+      category_name: merged?.category_name,
+      line_key: key,
+      order_session: recordId(input.order_session ?? session, "order_session"),
+      ordered_at: date,
+      ordered_by: merged?.ordered_by ?? identity.user_id,
+      ordered_by_name: merged?.ordered_by_name ?? identity.display_name
+    };
+  }));
+  if (new TextEncoder().encode(serialized).length > 384e3) invalid("The bill contains too much product and modifier data");
+  const columns2 = savedLineColumns.trim().split(/\s+/);
+  const insert = [...columns2, ...orderColumns.split(" "), "category_id", "category_name"];
+  if (append) {
+    return [sql(db, `INSERT INTO sale_products(sale_id,${insert.join(",")},modifiers_json)
+      SELECT ?,${insert.map((c) => `json_extract(value,'$.${c}')`).join(",")},json_extract(value,'$.modifiers')
+      FROM json_each(?)`, sale, serialized)];
+  }
+  const voidWrites = [];
+  const removedKeys = /* @__PURE__ */ new Set();
+  for (const raw of list(body.voided_lines ?? [], "voided_lines", 5e3)) {
+    const change = object(raw);
+    const key = recordId(change.line_key, "line_key");
+    const sourceKey = recordId(change.source_line_key, "source_line_key");
+    if (removedKeys.has(key) || keys.has(key)) invalid("Duplicate voided line");
+    removedKeys.add(key);
+    if (priorKeys.get(key)?.status === "void") continue;
+    const source = priorKeys.get(sourceKey);
+    if (!source || source.status !== "submitted" || key !== sourceKey && priorKeys.has(key)) {
+      conflict("The submitted item changed", "BILL_CHANGED");
+    }
+    const quantity = saleQuantity(change.quantity);
+    const reason = string(change.void_reason, "void_reason", 250);
+    const edits = saleLineEdits(change);
+    const amounts2 = saleLineTotals(
+      lineGross(source.unit_price_minor, quantity),
+      taxMode,
+      taxRate,
+      taxRule,
+      edits.discount_minor,
+      edits.discount_bps
+    );
+    const values = {
+      quantity,
+      ...amounts2,
+      void_reason: reason,
+      discount_bps: edits.discount_bps,
+      discount_note: edits.discount_note
+    };
+    if (key === sourceKey) {
+      voidWrites.push(sql(db, `UPDATE sale_products SET ${Object.keys(values).map((c) => c + "=?").join(",")}
+        WHERE sale_id=? AND line_key=?`, ...Object.values(values), sale, key));
+    } else {
+      const fields2 = [...insert, "modifiers_json", "void_reason", "status"];
+      Object.assign(values, { id: newId("posl"), line_key: key, status: "void" });
+      const expressions = fields2.map((c) => c === "line_number" ? "-(SELECT MAX(rowid)+1 FROM sale_products)" : Object.hasOwn(values, c) ? "?" : c);
+      voidWrites.push(sql(
+        db,
+        `INSERT INTO sale_products(sale_id,${fields2.join(",")})
+        SELECT sale_id,${expressions.join(",")} FROM sale_products WHERE sale_id=? AND line_key=?`,
+        ...fields2.filter((c) => Object.hasOwn(values, c)).map((c) => values[c]),
+        sale,
+        sourceKey
+      ));
+    }
+  }
+  return [
+    sql(db, `DELETE FROM sale_products WHERE sale_id=? AND status='new'
+      AND line_key NOT IN (SELECT value FROM json_each(?))`, sale, JSON.stringify([...keys])),
+    sql(db, `UPDATE sale_products SET line_number=-rowid,
+      status=CASE WHEN line_key IN (SELECT value FROM json_each(?)) THEN status ELSE 'void' END
+      WHERE sale_id=? AND status<>'void'`, JSON.stringify([...keys]), sale),
+    ...voidWrites,
+    sql(
+      db,
+      `INSERT INTO sale_products(sale_id,${insert.join(",")},modifiers_json)
+      SELECT ?,${insert.map((c) => `json_extract(value,'$.${c}')`).join(",")},json_extract(value,'$.modifiers')
+      FROM json_each(?) WHERE true ON CONFLICT(sale_id,line_key) DO UPDATE SET
+      ${columns2.filter((c) => c !== "id").map((c) => `${c}=excluded.${c}`).join(",")}, modifiers_json=excluded.modifiers_json`,
+      sale,
+      serialized
+    )
+  ];
+}
+__name(writeOrderLines, "writeOrderLines");
+function salePayments(input, types, sale, tip, rounding = 0, roundingEnabled = false) {
+  const entries = list(input, "payments", 60).map((raw, index) => {
+    const entry = object(raw);
+    const id2 = recordId(entry.payment_type_id, "payment_type_id");
+    const currency = currencyOf(entry.currency);
+    const type = types.find(
+      (type2) => type2.id === id2 && type2.currency === currency
+    );
+    if (!type)
+      invalid("Use a payment type and currency accepted by this profile");
+    const entryType = choice(entry.entry_type ?? "tender", "entry_type", [
+      "tender",
+      "change"
+    ]);
+    if (entryType === "change" && type.kind !== "cash")
+      invalid("Change requires a cash payment type");
+    const amount = integer(entry.amount_minor, "amount_minor", 1);
+    return {
+      id: newId("pospay"),
+      line_number: index + 1,
+      payment_type_id: type.id,
+      payment_type_name: type.name,
+      payment_kind: type.kind,
+      currency,
+      entry_type: entryType,
+      amount_minor: entryType === "change" ? -amount : amount,
+      reference: optionalText(entry.reference, "payment reference", 160),
+      reverses_payment_id: null
+    };
+  });
+  const net = { USD: 0, KHR: 0 };
+  const cash = { USD: 0, KHR: 0 };
+  const billOnly = { USD: 0, KHR: 0 };
+  for (const entry of entries) {
+    net[entry.currency] += entry.amount_minor;
+    if (entry.payment_kind === "cash")
+      cash[entry.currency] += entry.amount_minor;
+    if (entry.payment_kind === "other")
+      billOnly[entry.currency] += entry.amount_minor;
+  }
+  if (cash.USD < 0 || cash.KHR < 0)
+    invalid("Change cannot exceed cash tendered in that currency");
+  const secondary = sale.currency === "USD" ? "KHR" : "USD";
+  const inBaseCurrency = /* @__PURE__ */ __name((amounts2) => amounts2[sale.currency] + secondaryToPrimary(
+    amounts2[secondary],
+    sale.currency,
+    sale.secondary_exchange_rate
+  ), "inBaseCurrency");
+  if (rounding !== 0 && (!roundingEnabled || !entries.length || entries.some((entry) => entry.payment_kind !== "cash" || entry.currency !== secondary || entry.entry_type !== "tender") || net[secondary] !== primaryToSecondary(sale.total_minor + tip, sale.currency, sale.secondary_exchange_rate) || rounding !== inBaseCurrency(net) - sale.total_minor - tip))
+    conflict("Invalid currency rounding adjustment", "INVALID_CURRENCY_ROUNDING");
+  if (inBaseCurrency(net) !== sale.total_minor + tip + rounding)
+    conflict(
+      "Net payments must match the bill plus any tip",
+      "PAYMENT_TOTAL_MISMATCH"
+    );
+  if (tip > 0 && inBaseCurrency(billOnly) > sale.total_minor)
+    conflict("Tips must be paid with cash, card, or QR", "TIP_PAYMENT_REQUIRED");
+  return entries;
+}
+__name(salePayments, "salePayments");
+function currencyRounding(body) {
+  const amount = integer(body.currency_rounding_minor ?? 0, "currency_rounding_minor", -MAX_AMOUNT, MAX_AMOUNT);
+  if (amount !== 0 && body.currency_rounding_rule !== "cash_secondary_v1")
+    invalid("Unsupported currency rounding rule");
+  return amount;
+}
+__name(currencyRounding, "currencyRounding");
+async function requirePaymentCustomer(context, types, entries, customerId, allowNewCustomer = false) {
+  const required = entries.find((entry) => entry.entry_type === "tender" && entry.amount_minor > 0 && types.some((type) => type.id === entry.payment_type_id && type.currency === entry.currency && type.require_customer));
+  if (!required) return;
+  const customer = await sql(
+    context.db,
+    "SELECT is_walk_in FROM pos_customers WHERE business_id=? AND id=?",
+    context.identity.business_id,
+    customerId
+  ).first();
+  if (customer?.is_walk_in || customerId === `walkin_${context.identity.business_id}` || !customer && !allowNewCustomer)
+    invalid(`Select a customer before using ${required.payment_type_name}`);
+}
+__name(requirePaymentCustomer, "requirePaymentCustomer");
+function insertSalePayments(db, id2, entries) {
+  return sql(
+    db,
+    `INSERT INTO sale_payments(sale_id,${paymentColumns.replaceAll(/\s+/g, ",")})
+    SELECT ?,${paymentColumns.split(/\s+/).map((column) => column === "line_number" ? `(SELECT COALESCE(MAX(line_number),0) FROM sale_payments WHERE sale_id=?) + json_extract(value,'$.line_number')` : `json_extract(value,'$.${column}')`).join(",")}
+    FROM json_each(?)`,
+    id2,
+    id2,
+    JSON.stringify(entries)
+  );
+}
+__name(insertSalePayments, "insertSalePayments");
+async function checkout(context, command, sale, revision4) {
+  requirePosPermission(context, "allow_process_payment");
+  checkSplitState(command.body, sale);
+  const { db, identity, now } = context;
+  const saleType = await chooseSaleType(db, identity.business_id, command.body.sale_type, context.config.default_sale_type, sale.sale_type, false, context.config.allowed_sale_types);
+  if (command.body.sale_type !== void 0 && saleType.code !== sale.sale_type && context.config.table_mode === "required" && !sale.table_id && !allowsTablelessSale(saleType.code))
+    invalid("This profile requires a table");
+  const deliveryCompany = await chooseDeliveryCompany(db, identity.business_id, saleType.code, command.body.delivery_company, context.config.default_delivery_company, sale.delivery_company);
+  if (sale.status === "bill_requested" && (saleType.code !== sale.sale_type || deliveryCompany !== sale.delivery_company))
+    conflict("Cancel Print Bill before editing this bill.", "BILL_REQUESTED");
+  const expected = integer(
+    command.body.expected_total_minor,
+    "expected_total_minor",
+    0
+  );
+  if (expected !== sale.total_minor)
+    conflict("Refresh the bill and confirm its saved total", "BILL_CHANGED");
+  const operating = await operatingContext(context);
+  if (command.body.document_claim != null) useSubmittedBusinessDate(command.body, operating);
+  assertExpectedContext(command.body, operating);
+  const { day, shift, businessDate } = operating;
+  const savedPostingDate = object(JSON.parse(sale.receipt_json)).posting_date;
+  const postingDate = billPostingDate(context, command.body.posting_date === void 0 ? context.config.cashier_shift_enabled ? null : savedPostingDate : command.body.posting_date, businessDate);
+  if ((day?.id ?? null) !== sale.working_day_id)
+    conflict("The bill belongs to a different working day", "BILL_WORKING_DAY_CHANGED");
+  const tip = integer(command.body.tip_minor ?? 0, "tip_minor", 0, MAX_AMOUNT - sale.total_minor);
+  const types = await paymentTypes(context);
+  const adjustment = currencyRounding(command.body);
+  const entries = salePayments(
+    command.body.payments,
+    types,
+    sale,
+    tip,
+    adjustment,
+    context.config.currency_rounding_enabled === true
+  );
+  await requirePaymentCustomer(context, types, entries, sale.customer_id);
+  const guard = openSaleGuard(openGuard(day, shift), sale, revision4);
+  guardSaleTypes(guard, identity.business_id, saleType.json);
+  return command.commit(
+    200,
+    guard,
+    [
+      sql(
+        db,
+        `UPDATE sales SET sale_type=?,delivery_company=?,status='paid',revision=revision+1,shift_id=?,business_date=?,tip_minor=?,
+      updated_at=?,updated_by=?,settled_at=?,settled_by=?,receipt_json=json_set(receipt_json,'$.closed_by_name',?) WHERE id=?`,
+        saleType.code,
+        deliveryCompany,
+        shift?.id ?? null,
+        postingDate,
+        tip,
+        now,
+        identity.user_id,
+        now,
+        identity.user_id,
+        identity.display_name,
+        sale.id
+      ),
+      issueDocuments(context, "sale", businessDate, [{ id: sale.id, claim: command.body.document_claim }], "close_order"),
+      sql(
+        db,
+        "UPDATE sales SET currency_rounding_minor=?,currency_rounding_rule=? WHERE id=?",
+        adjustment,
+        adjustment ? "cash_secondary_v1" : null,
+        sale.id
+      ),
+      insertSalePayments(db, sale.id, entries),
+      ...updateShiftActivity(context, shift),
+      promoteProfile(context)
+    ],
+    resultOf(sale.id)
+  );
+}
+__name(checkout, "checkout");
+async function receiptActorName(context) {
+  if (!context.storeImport?.recovery) return context.identity.display_name;
+  return sql(context.db, "SELECT display_name FROM users WHERE id=?", context.identity.user_id).first("display_name");
+}
+__name(receiptActorName, "receiptActorName");
+async function importStoreSale(context, command, types, status = "paid") {
+  const { db, identity, profile, now } = context;
+  if (status === "paid") requirePosPermission(context, "allow_process_payment");
+  const body = command.body;
+  const additionalTableBill = boolean(body.additional_table_bill ?? false, "additional_table_bill");
+  const id2 = context.storeImport.resourceId;
+  if (status === "submitted" && body.request_bill === true) status = "bill_requested";
+  if (status !== "paid" && body.tip_minor != null && body.tip_minor !== 0) {
+    invalid("Enter the tip at checkout");
+  }
+  const previous = await findSale(context, id2);
+  const saleType = await chooseSaleType(db, identity.business_id, body.sale_type, context.config.default_sale_type, previous?.sale_type, true, context.config.allowed_sale_types);
+  const deliveryCompany = await chooseDeliveryCompany(db, identity.business_id, saleType.code, body.delivery_company, context.config.default_delivery_company, previous?.delivery_company, true);
+  if (previous?.status === "bill_requested" && (saleType.code !== previous.sale_type || deliveryCompany !== previous.delivery_company))
+    conflict("Cancel Print Bill before editing this bill.", "BILL_REQUESTED");
+  checkSplitState(body, previous);
+  const moving = body.move_table === true;
+  const merging = body.merge_bill === true;
+  if (merging && status !== "submitted" || moving && status === "paid")
+    invalid("Submit the table change");
+  if (moving && previous?.status === "bill_requested")
+    return moveRequestedTable(context, command, previous, additionalTableBill);
+  if (previous?.status === "bill_requested" && merging)
+    requirePosPermission(context, "allow_cancel_print_bill");
+  const savedLines = previous ? (await sql(
+    db,
+    "SELECT *,json(modifiers_json) AS modifiers FROM sale_products WHERE sale_id=? AND status<>'void' ORDER BY line_number",
+    id2
+  ).all()).results.map((line) => ({
+    ...line,
+    modifiers: JSON.parse(String(line.modifiers))
+  })) : [];
+  if (previous?.status === "bill_requested" && status !== "paid" && !merging)
+    conflict("Cancel Print Bill before editing this bill.", "BILL_REQUESTED");
+  const currency = currencyOf(body.currency);
+  const rate = string(body.exchange_rate, "exchange_rate", 80);
+  const taxMode = choice(body.tax_mode, "tax_mode", [
+    "disabled",
+    "inclusive",
+    "exclusive"
+  ]);
+  const taxRate = integer(body.tax_rate_bps, "tax_rate_bps", 0, 1e4);
+  const taxRule = body.tax_rule == null ? null : readTaxRules([body.tax_rule])[0];
+  if (taxRule && taxMode !== taxRule.tax_mode)
+    invalid("The saved tax rule must match tax_mode");
+  const operating = await operatingContext(context);
+  if (body.expected_context === void 0)
+    invalid("The saved sale needs its operating context");
+  assertExpectedContext(body, operating);
+  const { day, shift, businessDate } = operating;
+  if (previous && (day?.id ?? null) !== previous.working_day_id)
+    conflict("The bill belongs to a different working day", "BILL_WORKING_DAY_CHANGED");
+  const postingDate = billPostingDate(context, body.posting_date, businessDate);
+  const table = body.table_id == null ? null : recordId(body.table_id, "table_id");
+  if (merging && previous && table !== previous.table_id)
+    conflict("The destination bill changed tables", "BILL_CHANGED");
+  const merged = merging ? await tableMerge(context, body, id2, table, day?.id ?? null) : null;
+  const pricingHistory = [...savedLines, ...merged?.lines ?? []];
+  const inputs = list(body.lines, "lines", 60).map(object);
+  const productIds = [...new Set(inputs.map((line) => recordId(line.product_id, "product_id")))];
+  const catalogFlags = new Map(productIds.length ? (await sql(
+    db,
+    "SELECT id,allow_discount FROM products WHERE business_id=? AND id IN (SELECT value FROM json_each(?))",
+    identity.business_id,
+    JSON.stringify(productIds)
+  ).all()).results.map((row) => [row.id, row.allow_discount]) : []);
+  const lines = inputs.map((line, index) => {
+    const quantity = saleQuantity(line.quantity);
+    const unit = integer(line.unit_price_minor, "unit_price_minor", 0);
+    const gross = lineGross(unit, quantity);
+    const edits = saleLineEdits(line);
+    const previousLine = pricingHistory.find((old) => line.line_key != null && old.line_key === line.line_key);
+    requireLinePermissions(context, { ...line, ...edits }, previousLine);
+    const amounts3 = saleLineTotals(gross, taxMode, taxRate, taxRule, edits.discount_minor, edits.discount_bps);
+    if (amounts3.subtotal_minor !== line.subtotal_minor || amounts3.discount_minor !== edits.discount_minor || amounts3.tax_minor !== line.tax_minor || amounts3.total_minor !== line.total_minor || ["tax_1_amount", "tax_2_amount", "tax_3_amount"].some(
+      (column) => line[column] !== void 0 && amounts3[column] !== line[column]
+    ) || line.total_tax_amount !== void 0 && amounts3.tax_minor !== line.total_tax_amount || line.total_amount !== void 0 && amounts3.total_minor !== line.total_amount) {
+      invalid("The saved line amounts do not match the saved price and tax");
+    }
+    const modifiers2 = list(line.modifiers ?? [], "modifiers", 120).map(
+      (rawModifier) => {
+        const modifier = object(rawModifier);
+        return {
+          id: recordId(modifier.id, "modifier_id"),
+          group_id: recordId(modifier.group_id, "group_id"),
+          label_km: optionalText(modifier.label_km, "modifier label", 250) ?? "",
+          label_en: optionalText(modifier.label_en, "modifier label", 250) ?? "",
+          label_zh: optionalText(modifier.label_zh, "modifier label", 250) ?? "",
+          price_minor: integer(
+            modifier.price_minor,
+            "modifier price",
+            -MAX_AMOUNT
+          )
+        };
+      }
+    );
+    if (new Set(modifiers2.map((modifier) => modifier.id)).size !== modifiers2.length) {
+      invalid("Use distinct modifiers for each line");
+    }
+    const editedUnit = edits.is_free ? 0 : edits.base_price_override_minor == null ? unit : edits.base_price_override_minor + modifiers2.reduce((sum2, option) => sum2 + option.price_minor, 0);
+    if (editedUnit !== unit) invalid("The saved unit price does not match the line edits");
+    return {
+      id: newId("posl"),
+      line_number: index + 1,
+      product_id: recordId(line.product_id, "product_id"),
+      product_code: optionalText(line.product_code, "product code", 250),
+      product_name: string(line.product_name, "product name", 250),
+      allow_discount: previousLine && previousLine.product_id === line.product_id ? Number(previousLine.allow_discount) : Number(catalogFlags.get(String(line.product_id)) === 1 && line.allow_discount !== false),
+      portion_id: line.portion_id == null ? null : recordId(line.portion_id, "portion_id"),
+      portion_name: optionalText(line.portion_name, "portion name", 250),
+      price_list_id: line.price_list_id === "" ? "" : recordId(line.price_list_id, "price_list_id"),
+      quantity,
+      unit_price_minor: unit,
+      ...edits,
+      ...amounts3,
+      modifiers: modifiers2
+    };
+  });
+  if (!lines.length && (merging || !["submitted", "bill_requested"].includes(previous?.status ?? "")))
+    invalid("A bill needs at least one line");
+  const { discount, changed: discountChanged } = saleDiscount(context, body.bill_discount, previous);
+  const amounts2 = discountedSaleAmounts(lines, discount, taxMode, taxRate, taxRule);
+  const rounding = (previous?.split_rounding_minor ?? 0) + (merged?.source.split_rounding_minor ?? 0);
+  if (lines.length) amounts2.total_minor = Math.max(0, amounts2.total_minor + rounding);
+  if (amounts2.total_minor > MAX_AMOUNT || amounts2.total_minor !== body.total_minor) {
+    invalid("The saved total must match the lines");
+  }
+  const tip = integer(body.tip_minor ?? 0, "tip_minor", 0, status === "paid" ? MAX_AMOUNT - amounts2.total_minor : 0);
+  const adjustment = currencyRounding(body);
+  if (status !== "paid" && adjustment !== 0) invalid("Currency rounding applies at checkout only");
+  const entries = status !== "paid" ? [] : salePayments(body.payments, types, {
+    currency,
+    secondary_exchange_rate: rate,
+    total_minor: amounts2.total_minor
+  }, tip, adjustment, context.config.currency_rounding_enabled === true);
+  if (adjustment !== 0) {
+    const cashCount = await sql(
+      db,
+      `SELECT count(*) AS count FROM json_each(?) saved
+      JOIN pos_payment_types t ON t.id=json_extract(saved.value,'$.payment_type_id')
+      WHERE t.business_id=? AND t.kind='cash'
+        AND (t.currency IS NULL OR t.currency=json_extract(saved.value,'$.currency'))`,
+      JSON.stringify(entries),
+      identity.business_id
+    ).first("count");
+    if (cashCount !== entries.length)
+      conflict("Currency rounding requires known cash payment types", "INVALID_CURRENCY_ROUNDING");
+  }
+  const tableMode = choice(body.table_mode, "table_mode", [
+    "disabled",
+    "optional",
+    "required"
+  ]);
+  const allowAdditional = table != null && (table === previous?.table_id ? previous.additional_table_bill === 1 : (!previous || moving) && additionalTableBill);
+  if (tableMode === "required" && !table && !allowsTablelessSale(saleType.code) || tableMode === "disabled" && table) {
+    invalid("The table does not match the saved profile mode");
+  }
+  const keepsCounterCover = previous?.table_id == null && previous?.guest_cover != null && previous.guest_cover === body.guest_cover;
+  const cover = inputGuestCover(body.guest_cover, table, context.config.prompt_guest_cover === true || keepsCounterCover);
+  const customer = recordId(body.customer_id, "customer_id");
+  if (status === "paid") await requirePaymentCustomer(context, types, entries, customer, true);
+  const note = optionalText(body.note, "sale note", 500);
+  const receipt = object(body.receipt);
+  const template = object(receipt.template);
+  const priorReceipt = previous ? object(JSON.parse(previous.receipt_json)) : null;
+  const cancelPrintReason = priorReceipt?.cancel_print_reason;
+  const actorName = await receiptActorName(context);
+  const savedReceipt = {
+    ...!priorReceipt || Object.hasOwn(priorReceipt, "opening_shift_id") ? { opening_shift_id: priorReceipt ? priorReceipt.opening_shift_id : shift?.id ?? null } : {},
+    created_by_name: priorReceipt ? priorReceipt.created_by_name : actorName,
+    ...status === "paid" ? { closed_by_name: actorName } : {},
+    ...typeof cancelPrintReason === "string" ? { cancel_print_reason: cancelPrintReason } : {},
+    business_name: string(receipt.business_name, "business name", 250),
+    profile_name: optionalText(receipt.profile_name, "profile name", 250) ?? profile.name,
+    branch_name: optionalText(receipt.branch_name, "branch name", 250) ?? profile.branch_name,
+    template: {
+      title: optionalText(template.title, "receipt title", 500) ?? "",
+      footer: optionalText(template.footer, "receipt footer", 500) ?? "",
+      show_tax: boolean(template.show_tax, "show_tax")
+    },
+    copies: integer(receipt.copies, "copies", 1, 10)
+  };
+  if (previous?.status === "bill_requested" && !merging) {
+    const equal = /* @__PURE__ */ __name((a, b) => {
+      if (a === b) return true;
+      if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((value, i) => equal(value, b[i]));
+      if (a && b && typeof a === "object" && typeof b === "object") {
+        const left = a, right = b;
+        const keys = Object.keys(left).sort();
+        return keys.join() === Object.keys(right).sort().join() && keys.every((key) => equal(left[key], right[key]));
+      }
+      return false;
+    }, "equal");
+    const columns2 = [
+      "product_id",
+      "product_name",
+      "portion_id",
+      "price_list_id",
+      "quantity",
+      "unit_price_minor",
+      "subtotal_minor",
+      "discount_minor",
+      "discount_bps",
+      "tax_minor",
+      "total_minor",
+      "note",
+      "base_price_override_minor",
+      "price_change_reason",
+      "free_reason",
+      "discount_note"
+    ];
+    const unchanged = lines.length === savedLines.length && lines.every((line, i) => {
+      const old = savedLines[i], next = line;
+      return columns2.every((key) => (next[key] ?? null) === (old[key] ?? null)) && Boolean(next.is_free) === Boolean(old.is_free) && equal(next.modifiers, old.modifiers) && object(body.lines[i]).line_key === old.line_key;
+    });
+    const voids = list(body.voided_lines ?? [], "voided_lines", 120).map(object);
+    const oldVoids = (await sql(db, "SELECT * FROM sale_products WHERE sale_id=? AND status='void'", id2).all()).results;
+    const unchangedVoids = voids.every((line) => {
+      const old = oldVoids.find((row) => row.line_key === line.line_key);
+      return old != null && ["quantity", "discount_minor", "discount_bps", "discount_note", "void_reason"].every((key) => (line[key] ?? null) === (old[key] ?? null));
+    });
+    if (!unchanged || !unchangedVoids || discountChanged || currency !== previous.currency || rate !== previous.secondary_exchange_rate || taxMode !== previous.tax_mode || taxRate !== previous.tax_rate_bps || !equal(taxRule, JSON.parse(previous.tax_rule_json ?? "null")) || table !== previous.table_id || cover !== previous.guest_cover || customer !== previous.customer_id || note !== previous.note || postingDate !== previous.business_date || saleType.code !== previous.sale_type || deliveryCompany !== previous.delivery_company)
+      conflict("Cancel Print Bill before editing this bill.", "BILL_REQUESTED");
+  }
+  const guard = openGuard(day, shift);
+  guardSaleTypes(guard, identity.business_id, saleType.json);
+  guard.query += previous ? " AND EXISTS (SELECT 1 FROM sales WHERE id=? AND revision=? AND status=?)" : " AND NOT EXISTS (SELECT 1 FROM sales WHERE id=?)";
+  guard.params.push(...previous ? [id2, previous.revision, previous.status] : [id2]);
+  guard.query += ` AND NOT EXISTS (
+    SELECT 1 FROM restaurant_tables WHERE id=? AND (business_id<>? OR branch_id<>?)
+  ) AND NOT EXISTS (
+    SELECT 1 FROM pos_customers WHERE id=? AND business_id<>?
+  ) AND NOT EXISTS (
+    SELECT 1 FROM products WHERE id IN (SELECT value FROM json_each(?)) AND business_id<>?
+  ) AND NOT EXISTS (
+    SELECT 1 FROM sales WHERE id=?
+      AND (business_id<>? OR profile_id<>? OR status NOT IN ('submitted','bill_requested') OR working_day_id IS NOT ?)
+  )`;
+  guard.params.push(
+    table,
+    identity.business_id,
+    profile.branch_id,
+    customer,
+    identity.business_id,
+    JSON.stringify(lines.map((line) => line.product_id)),
+    identity.business_id,
+    id2,
+    identity.business_id,
+    profile.id,
+    day?.id ?? null
+  );
+  const sourceVoid = merged ? voidMergedSource(context, guard, merged.source, id2) : null;
+  return command.commit(
+    201,
+    guard,
+    [
+      sql(
+        db,
+        `INSERT INTO sales (id,sale_type,delivery_company,business_id,branch_id,profile_id,working_day_id,shift_id,status,business_date,
+        currency,secondary_exchange_rate,tax_mode,tax_rate_bps,tax_rule_json,${amountColumns.join(",")},
+        table_id,table_code,table_label,guest_cover,customer_id,customer_name,receipt_json,note,
+        created_at,created_by,updated_at,updated_by,settled_at,settled_by,additional_table_bill,bill_discount_json,tip_minor,split_rounding_minor)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,${amountInserts},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET sale_type=excluded.sale_type,delivery_company=excluded.delivery_company,status=excluded.status,revision=sales.revision+1,
+          shift_id=excluded.shift_id,business_date=excluded.business_date,
+          tax_mode=excluded.tax_mode,tax_rate_bps=excluded.tax_rate_bps,tax_rule_json=excluded.tax_rule_json,
+          ${amountColumns.map((column) => `${column}=excluded.${column}`).join(",")},
+          table_id=excluded.table_id,table_code=excluded.table_code,table_label=excluded.table_label,
+          guest_cover=excluded.guest_cover,customer_id=excluded.customer_id,customer_name=excluded.customer_name,
+          ${body.note === void 0 ? "" : "note=excluded.note,"}
+          additional_table_bill=excluded.additional_table_bill,
+          bill_discount_json=excluded.bill_discount_json,
+          tip_minor=excluded.tip_minor,
+          split_rounding_minor=excluded.split_rounding_minor,
+          receipt_json=excluded.receipt_json,updated_at=excluded.updated_at,updated_by=excluded.updated_by,
+          settled_at=excluded.settled_at,settled_by=excluded.settled_by`,
+        id2,
+        saleType.code,
+        deliveryCompany,
+        identity.business_id,
+        profile.branch_id,
+        profile.id,
+        day?.id ?? null,
+        status === "paid" ? shift?.id ?? null : null,
+        status,
+        postingDate,
+        currency,
+        rate,
+        taxMode,
+        taxRate,
+        taxRule ? JSON.stringify(taxRule) : null,
+        ...amountColumns.map((column) => amounts2[column]),
+        table,
+        optionalText(body.table_code, "table code", 250),
+        optionalText(body.table_label, "table label", 250),
+        cover,
+        customer,
+        string(body.customer_name, "customer name", 250),
+        JSON.stringify(savedReceipt),
+        note,
+        now,
+        identity.user_id,
+        now,
+        identity.user_id,
+        status === "paid" ? now : null,
+        status === "paid" ? identity.user_id : null,
+        Number(allowAdditional),
+        discount == null ? null : JSON.stringify(discount),
+        tip,
+        rounding
+      ),
+      sql(
+        db,
+        "UPDATE sales SET currency_rounding_minor=?,currency_rounding_rule=? WHERE id=?",
+        adjustment,
+        adjustment ? "cash_secondary_v1" : null,
+        id2
+      ),
+      ...await writeOrderLines(context, id2, lines, body, taxMode, taxRate, taxRule, merged?.lines),
+      issueDocuments(context, "sale", businessDate, [{ id: id2, claim: body.document_claim }], status === "paid" ? "close_order" : status === "bill_requested" ? "print_bill" : "submit"),
+      ...sourceVoid ? [sourceVoid] : [],
+      ...status === "paid" ? [
+        insertSalePayments(db, id2, entries),
+        ...updateShiftActivity(context, shift),
+        promoteProfile(context)
+      ] : []
+    ],
+    resultOf(id2)
+  );
+}
+__name(importStoreSale, "importStoreSale");
+function inputGuestCover(value, tableId, acceptsCounter = false) {
+  if (value == null) return null;
+  if (tableId == null && !acceptsCounter) invalid("A guest count requires a table or guest-cover profile");
+  return integer(value, "guest_cover", 1, 1e3);
+}
+__name(inputGuestCover, "inputGuestCover");
+async function paidCorrection(context, original) {
+  if (original.status !== "paid" || original.reverses_sale_id)
+    conflict("Choose an original paid bill", "SALE_NOT_REVERSIBLE");
+  const operating = await operatingContext(context);
+  const guard = openGuard(operating.day, operating.shift);
+  guard.query += " AND EXISTS (SELECT 1 FROM sales WHERE id=? AND status='paid' AND revision=?) AND NOT EXISTS (SELECT 1 FROM sales WHERE reverses_sale_id=?)";
+  guard.params.push(original.id, original.revision, original.id);
+  return { operating, guard };
+}
+__name(paidCorrection, "paidCorrection");
+async function reopenPaidSale(context, command, original) {
+  requirePosPermission(context, "allow_edit_closed_bill");
+  const reason = string(command.body.reason, "reason", 500);
+  const { operating, guard } = await paidCorrection(context, original);
+  if (operating.shift && original.shift_id !== operating.shift.id || operating.day && original.working_day_id !== operating.day.id)
+    conflict("Use the working day and shift in which the bill was paid", "BILL_CORRECTION_PERIOD_CLOSED");
+  assertExpectedContext(command.body, operating);
+  let paidRevision = command.body.revision;
+  if (context.storeImport && command.body.checkout_command !== void 0) {
+    const source = string(command.body.checkout_command, "checkout command", 128);
+    paidRevision = await sql(
+      context.db,
+      `SELECT json_extract(response_json,'$.revision') AS revision FROM pos_commands
+      WHERE business_id=? AND profile_id=? AND idempotency_key=? AND json_extract(response_json,'$.id')=?
+        AND json_extract(response_json,'$.status')='paid'`,
+      context.identity.business_id,
+      context.profile.id,
+      source,
+      original.id
+    ).first("revision");
+    if (paidRevision == null) conflict("The original checkout has changed", "BILL_CHANGED");
+  }
+  if (integer(paidRevision, "revision", 1) !== original.revision)
+    conflict("The paid bill has changed", "BILL_CHANGED");
+  const { db, identity, now } = context;
+  return command.commit(200, guard, [
+    sql(
+      db,
+      `INSERT INTO pos_sale_reopens(sale_id,paid_revision,reopened_at,reopened_by,reason,paid_snapshot_json)
+      SELECT s.id,s.revision,?,?,?,${saleJson} FROM sales s WHERE s.id=?`,
+      now,
+      identity.user_id,
+      reason,
+      original.id
+    ),
+    sql(
+      db,
+      "UPDATE sale_payments SET cancelled_at_revision=? WHERE sale_id=? AND cancelled_at_revision IS NULL",
+      original.revision,
+      original.id
+    ),
+    sql(
+      db,
+      `UPDATE sales SET status='submitted',revision=revision+1,tip_minor=0,currency_rounding_minor=0,currency_rounding_rule=NULL,settled_at=NULL,settled_by=NULL,
+      working_day_id=?,shift_id=?,updated_at=?,updated_by=?,
+      additional_table_bill=CASE WHEN table_id IS NULL THEN 0 ELSE 1 END,
+      receipt_json=json_set(json_remove(receipt_json,'$.closed_by_name'),'$.opening_shift_id',?,
+        '$.last_reopen_reason',?,'$.reopened_paid_revision',revision) WHERE id=?`,
+      operating.day?.id ?? null,
+      operating.shift?.id ?? null,
+      now,
+      identity.user_id,
+      operating.shift?.id ?? null,
+      reason,
+      original.id
+    ),
+    ...updateShiftActivity(context, operating.shift)
+  ], resultOf(original.id));
+}
+__name(reopenPaidSale, "reopenPaidSale");
+async function reverse(context, command, original) {
+  const { db, identity, now } = context;
+  requirePosPermission(context, "allow_void_closed_bill");
+  const reason = string(command.body.reason, "reason", 500);
+  const { operating, guard } = await paidCorrection(context, original);
+  if (command.body.revision !== void 0 && integer(command.body.revision, "revision", 1) !== original.revision)
+    conflict("The paid bill has changed", "BILL_CHANGED");
+  if (context.storeImport && (command.body.expected_context === void 0 || command.body.expected_total_minor === void 0)) {
+    invalid("The reversal needs its operating context and original total");
+  }
+  if (command.body.document_claim != null) useSubmittedBusinessDate(command.body, operating);
+  assertExpectedContext(command.body, operating);
+  if (command.body.expected_total_minor !== void 0 && integer(command.body.expected_total_minor, "expected_total_minor", 0) !== original.total_minor) {
+    conflict("The original paid total does not match", "BILL_CHANGED");
+  }
+  if (command.body.expected_currency_rounding_minor !== void 0 && integer(command.body.expected_currency_rounding_minor, "expected_currency_rounding_minor", -MAX_AMOUNT, MAX_AMOUNT) !== original.currency_rounding_minor)
+    conflict("The original currency rounding does not match", "BILL_CHANGED");
+  if (command.body.expected_tip_minor !== void 0 && integer(command.body.expected_tip_minor, "expected_tip_minor", 0) !== original.tip_minor) {
+    conflict("The original tip does not match", "BILL_CHANGED");
+  }
+  if (await sql(
+    db,
+    "SELECT 1 FROM sales WHERE reverses_sale_id=?",
+    original.id
+  ).first()) {
+    conflict("This sale already has a reversal", "SALE_ALREADY_REVERSED");
+  }
+  const { day, shift, businessDate } = operating;
+  const sale = context.storeImport?.resourceId ?? newId("possale");
+  const actorName = await receiptActorName(context);
+  return command.commit(
+    201,
+    guard,
+    [
+      sql(
+        db,
+        `INSERT INTO sales(id,sale_type,delivery_company,business_id,branch_id,profile_id,working_day_id,shift_id,reverses_sale_id,status,
+      business_date,currency,secondary_exchange_rate,tax_mode,tax_rate_bps,tax_rule_json,${amountColumns.join(",")},
+      table_id,table_code,table_label,guest_cover,customer_id,customer_name,receipt_json,note,reason,created_at,created_by,
+      updated_at,updated_by,settled_at,settled_by,bill_discount_json,tip_minor)
+      SELECT ?,sale_type,delivery_company,business_id,branch_id,profile_id,?,?,id,'paid',?,currency,secondary_exchange_rate,tax_mode,tax_rate_bps,
+        tax_rule_json,${amountReversal},table_id,table_code,table_label,guest_cover,customer_id,customer_name,
+        json_set(receipt_json,'$.created_by_name',?,'$.closed_by_name',?),note,?,?,?,?,?,?,?,bill_discount_json,-tip_minor FROM sales WHERE id=?`,
+        sale,
+        day?.id ?? null,
+        shift?.id ?? null,
+        businessDate,
+        actorName,
+        actorName,
+        reason,
+        now,
+        identity.user_id,
+        now,
+        identity.user_id,
+        now,
+        identity.user_id,
+        original.id
+      ),
+      sql(
+        db,
+        `INSERT INTO sale_products(id,sale_id,line_number,product_id,revenue_group,product_code,product_name,portion_id,portion_name,category_id,category_name,
+      price_list_id,modifiers_json,quantity,unit_price_minor,${amountColumns.join(",")},note,base_price_override_minor,is_free,price_change_reason,free_reason,discount_bps,discount_note,allow_discount)
+      SELECT 'posl_'||lower(hex(randomblob(16))),?,line_number,product_id,revenue_group,product_code,product_name,portion_id,portion_name,category_id,category_name,
+        price_list_id,modifiers_json,-quantity,unit_price_minor,${amountReversal},note,base_price_override_minor,is_free,price_change_reason,free_reason,discount_bps,discount_note,allow_discount
+      FROM sale_products WHERE sale_id=? AND status<>'void'`,
+        sale,
+        original.id
+      ),
+      sql(
+        db,
+        `INSERT INTO sale_payments(id,sale_id,line_number,payment_type_id,payment_type_name,payment_kind,currency,
+      entry_type,amount_minor,reference,reverses_payment_id)
+      SELECT 'pospay_'||lower(hex(randomblob(16))),?,line_number,payment_type_id,payment_type_name,payment_kind,currency,
+        'reversal',-amount_minor,reference,id FROM active_sale_payments WHERE sale_id=?`,
+        sale,
+        original.id
+      ),
+      sql(
+        db,
+        "UPDATE sales SET currency_rounding_minor=?,currency_rounding_rule=? WHERE id=?",
+        -original.currency_rounding_minor,
+        original.currency_rounding_rule,
+        sale
+      ),
+      issueDocuments(context, "sale", businessDate, [{ id: sale, claim: command.body.document_claim }], "close_order"),
+      ...updateShiftActivity(context, shift)
+    ],
+    resultOf(sale)
+  );
+}
+__name(reverse, "reverse");
+async function saleAction(context, command, id2, action) {
+  if (action === "cancel") requirePosPermission(context, "allow_void_bill");
+  const sale = await findSale(context, id2);
+  if (!sale) missing("Sale");
+  if (action === "reopen") return reopenPaidSale(context, command, sale);
+  if (action === "reverse") return reverse(context, command, sale);
+  if (action === "request-bill" || action === "cancel-print-bill") {
+    if (action === "cancel-print-bill") requirePosPermission(context, "allow_cancel_print_bill");
+    const revision5 = context.storeImport ? sale.revision : integer(command.body.revision, "revision", 1);
+    const allowed2 = action === "request-bill" ? ["open", "submitted"] : ["bill_requested"];
+    if (!allowed2.includes(sale.status) || revision5 !== sale.revision)
+      conflict("The bill status changed. Refresh the bill.", "BILL_CHANGED");
+    const next = action === "request-bill" ? "bill_requested" : "submitted";
+    const reason2 = action === "cancel-print-bill" ? optionalText(command.body.reason, "print cancellation reason") : null;
+    return command.commit(200, {
+      query: "EXISTS (SELECT 1 FROM sales WHERE id=? AND status=? AND revision=?)",
+      params: [id2, sale.status, revision5]
+    }, [
+      sql(
+        context.db,
+        `UPDATE sales SET status=?,revision=revision+1,updated_at=?,updated_by=?,
+         receipt_json=CASE WHEN ? IS NULL THEN receipt_json
+                           ELSE json_set(receipt_json,'$.cancel_print_reason',?) END
+       WHERE id=?`,
+        next,
+        context.now,
+        context.identity.user_id,
+        reason2,
+        reason2,
+        id2
+      ),
+      ...action === "request-bill" ? [issueDocuments(context, "sale", sale.business_date, [{ id: id2, claim: command.body.document_claim }], "print_bill")] : []
+    ], resultOf(id2));
+  }
+  const revision4 = assertRevision(sale, context.storeImport && action === "cancel" ? { revision: sale.revision } : command.body, action === "checkout" || action === "cancel");
+  if (action === "checkout") return checkout(context, command, sale, revision4);
+  const reason = string(command.body.reason, "reason", 500);
+  const guard = openSaleGuard(
+    { query: "1", params: [], allowReadOnly: true },
+    sale,
+    revision4
+  );
+  return command.commit(
+    200,
+    guard,
+    [
+      sql(
+        context.db,
+        `UPDATE sales SET status='cancelled',revision=revision+1,reason=?,updated_at=?,updated_by=? WHERE id=?`,
+        reason,
+        context.now,
+        context.identity.user_id,
+        id2
+      ),
+      promoteProfile(context)
+    ],
+    resultOf(id2)
+  );
+}
+__name(saleAction, "saleAction");
+
+// worker/saleInvoiceShares.ts
+function pick(source, keys) {
+  return Object.fromEntries(
+    keys.split(" ").map((key) => [key, source[key] ?? null])
+  );
+}
+__name(pick, "pick");
+function invoiceSnapshot(detail, business2, format, locale) {
+  return {
+    format,
+    locale,
+    business: business2,
+    detail: {
+      sale: {
+        ...pick(
+          detail.sale,
+          "id document_number business_date created_at settled_at timezone status currency customer_name branch_name profile_name table_label table_code table_group_name sale_type_name delivery_company_name tax_mode subtotal_minor discount_minor bill_discount_amount_minor tax_minor total_tax_amount tax_1_amount tax_2_amount tax_3_amount tax_1_name tax_2_name tax_3_name total_minor tip_minor currency_rounding_minor currency_rounding_rule reverses_sale_id reversed_by_sale_id"
+        ),
+        created_by_name: null,
+        settled_by_name: null,
+        note: null
+      },
+      lines: detail.lines.map((line) => ({
+        ...pick(
+          line,
+          "id product_name product_code portion_name quantity unit_price_minor subtotal_minor discount_minor tax_minor total_minor is_free"
+        ),
+        note: null,
+        modifiers: (Array.isArray(line.modifiers) ? line.modifiers : []).map(
+          (modifier) => pick(modifier, "label_en label_km label_zh name prefix")
+        )
+      })),
+      payments: detail.payments.map((payment) => ({
+        ...pick(
+          payment,
+          "id payment_type_name currency entry_type amount_minor"
+        ),
+        reference: null
+      })),
+      voided_lines: [],
+      previous_payments: [],
+      related_sales: [],
+      reopens: []
+    }
+  };
+}
+__name(invoiceSnapshot, "invoiceSnapshot");
+async function hashToken(token) {
+  const digest2 = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(token)
+  );
+  return Array.from(
+    new Uint8Array(digest2),
+    (byte) => byte.toString(16).padStart(2, "0")
+  ).join("");
+}
+__name(hashToken, "hashToken");
+function logoUrl(row, env, origin) {
+  let value = String(row.logo_url || "");
+  if (row.logo_media_id) {
+    value = env.PUBLIC_MEDIA_BASE && row.object_key ? env.PUBLIC_MEDIA_BASE.replace(/\/$/, "") + "/" + String(row.object_key).split("/").map(encodeURIComponent).join("/") : env.PUBLIC_ASSET_BASE.replace(/\/$/, "") + "/" + row.logo_media_id;
+  }
+  try {
+    const url = new URL(value, origin);
+    return value && ["http:", "https:"].includes(url.protocol) ? url.href : "";
+  } catch {
+    return "";
+  }
+}
+__name(logoUrl, "logoUrl");
+async function manageInvoiceShares(request, env, businessId, userId, saleId, shareId) {
+  recordId(saleId, "sale_id");
+  if (shareId) recordId(shareId, "share_id");
+  const exists = await sql(
+    env.DB,
+    "SELECT id FROM sales WHERE business_id=? AND id=?",
+    businessId,
+    saleId
+  ).first();
+  if (!exists) missing("Sale");
+  if (request.method === "GET" && !shareId) {
+    const { results } = await sql(
+      env.DB,
+      "SELECT id,format,locale,created_at,expires_at FROM sale_invoice_shares WHERE business_id=? AND sale_id=? AND revoked_at IS NULL AND expires_at>unixepoch() ORDER BY created_at DESC,id DESC LIMIT 100",
+      businessId,
+      saleId
+    ).all();
+    return respond({ shares: results });
+  }
+  if (request.method === "DELETE" && shareId) {
+    const result = await sql(
+      env.DB,
+      "UPDATE sale_invoice_shares SET revoked_at=unixepoch() WHERE business_id=? AND sale_id=? AND id=? AND revoked_at IS NULL",
+      businessId,
+      saleId,
+      shareId
+    ).run();
+    if (!result.meta.changes) missing("Invoice link");
+    return respond({ ok: true });
+  }
+  if (request.method !== "POST" || shareId)
+    return respond({ error: "Method not allowed" }, 405);
+  const input = await bodyOf(request);
+  const format = choice(input.format, "format", ["a4", "a5", "tax"]);
+  const locale = choice(input.locale ?? "en", "locale", ["en", "km"]);
+  const detail = await (await readBusinessSaleDetail(env.DB, businessId, saleId)).json();
+  const business2 = await sql(
+    env.DB,
+    "SELECT b.name,b.address,b.phone,b.email,b.logo_url,b.logo_media_id,m.object_key,COALESCE(json_extract(b.contact_numbers_json,'$[0].number'),'') AS first_phone FROM businesses b LEFT JOIN media m ON m.id=b.logo_media_id AND m.business_id=b.id WHERE b.id=?",
+    businessId
+  ).first();
+  if (!business2) missing("Business");
+  const snapshot = invoiceSnapshot(
+    detail,
+    {
+      ...pick(business2, "name address email"),
+      phone: business2.phone || business2.first_phone || "",
+      logoUrl: logoUrl(business2, env, new URL(request.url).origin)
+    },
+    format,
+    locale
+  );
+  const token = Array.from(
+    crypto.getRandomValues(new Uint8Array(32)),
+    (byte) => byte.toString(16).padStart(2, "0")
+  ).join("");
+  const id2 = newId("invshare");
+  const createdAt = Math.floor(Date.now() / 1e3);
+  const expiresAt = createdAt + 30 * 86400;
+  await sql(
+    env.DB,
+    "INSERT INTO sale_invoice_shares(id,business_id,sale_id,token_hash,format,locale,snapshot_json,created_by,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+    id2,
+    businessId,
+    saleId,
+    await hashToken(token),
+    format,
+    locale,
+    JSON.stringify(snapshot),
+    userId,
+    createdAt,
+    expiresAt
+  ).run();
+  return respond(
+    { id: id2, token, format, locale, created_at: createdAt, expires_at: expiresAt },
+    201
+  );
+}
+__name(manageInvoiceShares, "manageInvoiceShares");
+async function readPublicInvoice(request, db, token) {
+  const headers = {
+    "cache-control": "no-store",
+    "referrer-policy": "no-referrer",
+    "x-robots-tag": "noindex, nofollow, noarchive"
+  };
+  if (request.method !== "GET")
+    return new Response(JSON.stringify({ error: "Method not allowed" }), {
+      status: 405,
+      headers: { ...headers, "content-type": "application/json", allow: "GET" }
+    });
+  const row = /^[a-f0-9]{64}$/.test(token) ? await sql(
+    db,
+    "SELECT x.snapshot_json FROM sale_invoice_shares x JOIN sales s ON s.id=x.sale_id AND s.business_id=x.business_id JOIN businesses b ON b.id=x.business_id WHERE x.token_hash=? AND x.revoked_at IS NULL AND x.expires_at>unixepoch() AND b.is_active=1",
+    await hashToken(token)
+  ).first() : null;
+  return new Response(
+    row?.snapshot_json ?? JSON.stringify({
+      error: "Invoice link is unavailable or expired",
+      code: "INVOICE_LINK_UNAVAILABLE"
+    }),
+    {
+      status: row ? 200 : 404,
+      headers: {
+        ...headers,
+        "content-type": "application/json; charset=utf-8"
+      }
+    }
+  );
+}
+__name(readPublicInvoice, "readPublicInvoice");
+
+// ../../shared/controlNavigation.ts
+var controlModules = [
+  {
+    id: "menu",
+    label: "Menu",
+    sections: [
+      ["overview", "catalog", "menus", "revenueGroups"],
+      ["appearance", "banners", "qrDesigns"],
+      ["reports"]
+    ],
+    additionalPages: ["priceLists", "managePrices"]
+  },
+  {
+    id: "service",
+    label: "Services",
+    sections: [["orders", "bookings", "tables"]],
+    additionalPages: []
+  },
+  {
+    id: "selling",
+    label: "Selling",
+    sections: [
+      ["sellingOverview", "salesList", "pendingSales", "tablePlan", "workingDays", "cashierShifts", "posCustomers"],
+      ["saleSummaryReport", "saleTransactionReport", "hourlySaleSummary", "topSaleReport", "paymentTypeBreakdown", "voidSaleReport"],
+      [
+        "posProfiles",
+        "documentSeries",
+        "posSaleTypes",
+        "posPaymentTypes",
+        "deliveryCompanies",
+        "printers"
+      ]
+    ],
+    additionalPages: []
+  },
+  {
+    id: "business",
+    label: "Business",
+    sections: [["business", "users", "telegramNotifications"]],
+    additionalPages: []
+  }
+];
+var controlModuleIds = controlModules.map((module) => module.id);
+function controlModulePages(id2) {
+  const module = controlModules.find((module2) => module2.id === id2);
+  return [...module.sections.flat(), ...module.additionalPages];
+}
+__name(controlModulePages, "controlModulePages");
+function hiddenModulePages(modules) {
+  return controlModuleIds.filter((id2) => modules.includes(id2)).flatMap(controlModulePages);
+}
+__name(hiddenModulePages, "hiddenModulePages");
+
+// ../../shared/revenueGroups.ts
+var defaultRevenueGroups = [
+  { id: "general", name: "General", enabled: true }
+];
+
+// worker/posRevenueGroups.ts
+async function businessRevenueGroups(db, businessId) {
+  const json4 = await sql(
+    db,
+    "SELECT selling_settings_json FROM businesses WHERE id=?",
+    businessId
+  ).first("selling_settings_json");
+  if (json4 == null) missing("Business");
+  const groups = JSON.parse(json4).revenue_groups ?? defaultRevenueGroups.map((group) => ({ ...group }));
+  return { json: json4, groups };
+}
+__name(businessRevenueGroups, "businessRevenueGroups");
+async function revision3(json4) {
+  return [
+    ...new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(json4))
+    )
+  ].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+__name(revision3, "revision");
+async function productRevenueGroup(db, businessId, value, existing) {
+  const id2 = recordId(value === void 0 ? existing : value, "revenue group"), { groups } = await businessRevenueGroups(db, businessId);
+  if (!groups.some(
+    (group) => group.id === id2 && (group.enabled || group.id === existing)
+  ))
+    invalid("Select an active revenue group from this business");
+  return id2;
+}
+__name(productRevenueGroup, "productRevenueGroup");
+async function manageRevenueGroups(request, db, businessId, id2) {
+  const saved = await businessRevenueGroups(db, businessId), current = id2 ? saved.groups.find((group2) => group2.id === id2) : null;
+  if (id2 && !current) missing("Revenue group");
+  const view3 = /* @__PURE__ */ __name(async () => {
+    const value = await businessRevenueGroups(db, businessId);
+    return {
+      revenue_groups: value.groups,
+      revision: await revision3(value.json)
+    };
+  }, "view");
+  if (request.method === "GET")
+    return respond(
+      id2 ? { revenue_group: current, revision: await revision3(saved.json) } : await view3()
+    );
+  if (!id2 && request.method !== "POST" || id2 && !["PATCH", "DELETE"].includes(request.method))
+    return respond(
+      { error: "Method not allowed", code: "METHOD_NOT_ALLOWED" },
+      405
+    );
+  const body = await bodyOf(request);
+  if (body.business_id !== void 0 && body.business_id !== businessId)
+    invalid("Use the current business");
+  if (body.revision !== await revision3(saved.json))
+    conflict("Revenue groups changed. Refresh and retry.");
+  const removing = request.method === "DELETE";
+  const group = removing ? void 0 : {
+    id: id2 ?? newId("rg"),
+    name: string(
+      body.name === void 0 ? current?.name : body.name,
+      "revenue group name",
+      100
+    ),
+    enabled: boolean(
+      body.enabled === void 0 ? current?.enabled ?? true : body.enabled,
+      "enabled"
+    )
+  };
+  if (group && saved.groups.some(
+    (row) => row.id !== id2 && row.name.toLowerCase() === group.name.toLowerCase()
+  ))
+    invalid("A revenue group with this name already exists");
+  if (!id2 && saved.groups.length >= 200)
+    invalid("A business can have up to 200 revenue groups");
+  const groups = removing ? saved.groups.filter((group2) => group2.id !== id2) : current ? saved.groups.map((row) => row.id === id2 ? group : row) : [...saved.groups, group];
+  if (!groups.some((group2) => group2.enabled))
+    invalid("Keep at least one active revenue group");
+  const inUse2 = `EXISTS(SELECT 1 FROM products WHERE business_id=?1 AND revenue_group=?4)
+    OR EXISTS(SELECT 1 FROM sale_products line JOIN sales sale ON sale.id=line.sale_id WHERE sale.business_id=?1 AND line.revenue_group=?4)`;
+  const result = await sql(
+    db,
+    `UPDATE businesses SET selling_settings_json=json_set(selling_settings_json,'$.revenue_groups',json(?2)),updated_at=CURRENT_TIMESTAMP
+    WHERE id=?1 AND selling_settings_json=?3${removing ? ` AND NOT (${inUse2})` : ""}`,
+    businessId,
+    JSON.stringify(groups),
+    saved.json,
+    ...removing ? [id2] : []
+  ).run();
+  if (!result.meta.changes) {
+    if (removing && await sql(
+      db,
+      `SELECT 1 WHERE ${inUse2}`,
+      businessId,
+      null,
+      null,
+      id2
+    ).first())
+      conflict(
+        "This revenue group is used by products or sale lines. Disable it instead of deleting it."
+      );
+    conflict("Revenue groups changed. Refresh and retry.");
+  }
+  const updated = await view3();
+  return respond(
+    {
+      ...updated,
+      ...removing ? { deleted: true } : {
+        revenue_group: updated.revenue_groups.find(
+          (row) => row.id === group.id
+        )
+      }
+    },
+    id2 ? 200 : 201
+  );
+}
+__name(manageRevenueGroups, "manageRevenueGroups");
 
 // worker/posApiStaff.ts
 function staffUsername(value) {
@@ -1406,16 +5823,16 @@ function orderMenuSections(rows) {
     siblings.push(row);
     children.set(row.parentId, siblings);
   }
-  const sorted = [];
+  const sorted2 = [];
   function append(parentId) {
     for (const row of children.get(parentId) ?? []) {
-      sorted.push(row);
+      sorted2.push(row);
       append(row.id);
     }
   }
   __name(append, "append");
   append(null);
-  return sorted;
+  return sorted2;
 }
 __name(orderMenuSections, "orderMenuSections");
 
@@ -1966,7 +6383,7 @@ async function processJob(env, job) {
 }
 __name(processJob, "processJob");
 async function drainBranchWebhooks(env, businessId) {
-  const scope = businessId ? "AND e.business_id=?" : "";
+  const scope2 = businessId ? "AND e.business_id=?" : "";
   const query = env.DB.prepare(`
     SELECT d.id, e.id AS eventId, e.business_id AS businessId, e.branch_id AS branchId,
       e.event, e.table_key AS "table", e.created_at AS occurredAt, e.record_json AS recordJson,
@@ -1977,7 +6394,7 @@ async function drainBranchWebhooks(env, businessId) {
     JOIN branch_webhooks rule ON rule.id=d.webhook_id AND rule.enabled=1 AND rule.archived=0
     JOIN branch_webhook_revisions config ON config.webhook_id=d.webhook_id AND config.revision=d.revision
     WHERE d.status='pending' AND d.due_at<=unixepoch() AND e.created_at>unixepoch()-${webhookRetentionSeconds}
-      ${scope} AND NOT ${webhookBlocked}
+      ${scope2} AND NOT ${webhookBlocked}
     ORDER BY e.sequence, d.id LIMIT 8
   `);
   const { results } = await (businessId ? query.bind(businessId) : query).all();
@@ -2055,12 +6472,12 @@ function invalid2(field, message) {
   );
 }
 __name(invalid2, "invalid");
-function object2(value, field) {
+function object3(value, field) {
   if (!value || typeof value !== "object" || Array.isArray(value))
     invalid2(field, "must be an object");
   return value;
 }
-__name(object2, "object");
+__name(object3, "object");
 function knownFields(row, fields2, field) {
   const unknown = Object.keys(row).find((key) => !fields2.includes(key));
   if (unknown)
@@ -2200,7 +6617,7 @@ async function readBody(request, limit = MAX_BYTES) {
 __name(readBody, "readBody");
 function parseJson(raw) {
   try {
-    return object2(JSON.parse(raw), "body");
+    return object3(JSON.parse(raw), "body");
   } catch (error3) {
     if (error3 instanceof SyncError) throw error3;
     throw new SyncError("Request body must contain valid JSON");
@@ -2339,7 +6756,7 @@ function portions(value, field) {
   const result = array(value, field, 20).map((entry, index) => {
     const path = `${field}[${index}]`;
     const row = syncFields(
-      object2(entry, path),
+      object3(entry, path),
       [
         "id",
         "labelKm",
@@ -2374,7 +6791,7 @@ function modifiers(value, field) {
   const result = array(value, field, 12).map((entry, index) => {
     const path = `${field}[${index}]`;
     const row = syncFields(
-      object2(entry, path),
+      object3(entry, path),
       [
         "id",
         "labelKm",
@@ -2389,7 +6806,7 @@ function modifiers(value, field) {
       (entry2, index2) => {
         const optionPath = `${path}.options[${index2}]`;
         const option = syncFields(
-          object2(entry2, optionPath),
+          object3(entry2, optionPath),
           ["id", "labelKm", "labelEn", "labelZh", "priceCents", "prefix"],
           { priceCents: "price" }
         );
@@ -2559,7 +6976,7 @@ function productsForSync(input, existing, gallery, media, priceLists, normalId, 
       (entry, index2) => {
         const path = `${field}.priceEntries[${index2}]`;
         const price = syncFields(
-          object2(entry, path),
+          object3(entry, path),
           ["priceListId", "targetKey", "priceCents"]
         );
         const priceListId = reference(
@@ -2749,9 +7166,9 @@ function rowChunks(rows) {
   return chunks;
 }
 __name(rowChunks, "rowChunks");
-function upsertRows(env, table, rows, businessId, columns) {
+function upsertRows(env, table, rows, businessId, columns2) {
   const storedRows = rows.map(
-    (row) => Object.fromEntries(columns.map((column) => [column, row[column]]))
+    (row) => Object.fromEntries(columns2.map((column) => [column, row[column]]))
   );
   const revenueColumn = table === "products" ? ",revenue_group" : "";
   const revenueValue = table === "products" ? `,(SELECT json_extract(g.value,'$.id')
@@ -2761,13 +7178,13 @@ function upsertRows(env, table, rows, businessId, columns) {
     LIMIT 1)` : "";
   return rowChunks(storedRows).map(
     (chunk) => env.DB.prepare(
-      `INSERT INTO ${table} (business_id,${columns.join(",")}${revenueColumn})
-     SELECT ?,${columns.map(
+      `INSERT INTO ${table} (business_id,${columns2.join(",")}${revenueColumn})
+     SELECT ?,${columns2.map(
         (column) => column === "created_at" ? "COALESCE(json_extract(value,'$.created_at'),CURRENT_TIMESTAMP)" : `json_extract(value,'$.${column}')`
       ).join(",")}${revenueValue}
      FROM json_each(?) WHERE 1
      ON CONFLICT(id) DO UPDATE SET business_id=excluded.business_id,
-     ${columns.filter(
+     ${columns2.filter(
         (column) => !["id", "created_at", "public_token"].includes(column)
       ).map((column) => `${column}=excluded.${column}`).join(",")}
      ${table === "categories" || table === "menus" ? "" : ",updated_at=CURRENT_TIMESTAMP"}`
@@ -2861,7 +7278,7 @@ async function commitTableSync(env, identity, syncId, payloadHash, changes, skip
 __name(commitTableSync, "commitTableSync");
 function tableArchiveWrites(env, businessId, input) {
   const archive = syncFields(
-    object2(input, "archive"),
+    object3(input, "archive"),
     ["tableId", "tableGroupId"]
   );
   const group = has(archive, "tableGroupId");
@@ -2949,13 +7366,13 @@ async function syncTables(env, identity, raw) {
   }
   const groupRows = array(body.tableGroups, "table_groups", 500).map(
     (entry, i) => syncFields(
-      object2(entry, `table_groups[${i}]`),
+      object3(entry, `table_groups[${i}]`),
       ["id", "name", "sortOrder", "isActive", "branchId"]
     )
   );
   const tableRows = array(body.tables, "tables", 1e3).map(
     (entry, i) => syncFields(
-      object2(entry, `tables[${i}]`),
+      object3(entry, `tables[${i}]`),
       ["id", "groupId", "code", "label", "sortOrder", "isActive"]
     )
   );
@@ -3137,13 +7554,13 @@ __name(withPosIdentity, "withPosIdentity");
 async function menuSnapshotWrites(env, businessId, menuInput, linkInput, productIds, media) {
   const rows = array(menuInput, "menus", 1e3).map((entry, index) => {
     const field = `menus[${index}]`;
-    return syncFields(object2(entry, field), CATEGORY_FIELDS.filter((key) => key !== "createdAt"));
+    return syncFields(object3(entry, field), CATEGORY_FIELDS.filter((key) => key !== "createdAt"));
   });
   const menuIds = rows.map((row, index) => uuid(row.id, `menus[${index}].id`));
   unique(menuIds, "menus");
   const links = array(linkInput, "menu_products", 1e4).map((entry, index) => {
     const field = `menu_products[${index}]`;
-    const row = syncFields(object2(entry, field), ["menuId", "productId"]);
+    const row = syncFields(object3(entry, field), ["menuId", "productId"]);
     return { menu_id: uuid(row.menuId, `${field}.menuId`), product_id: uuid(row.productId, `${field}.productId`) };
   });
   unique(links.map((link) => `${link.menu_id}:${link.product_id}`), "menu_products");
@@ -3201,10 +7618,10 @@ async function menuSnapshotWrites(env, businessId, menuInput, linkInput, product
     return existing?.admin_reparented === 1 ? { ...menu, parent_id: existing.parent_id } : menu;
   });
   const ownedMenus = existingMenus.results.filter((row) => row.business_id === businessId);
-  const sorted = validateGraph(effectiveMenus, ownedMenus, [], "menu");
-  validateUnique(sorted, ownedMenus, "slug");
+  const sorted2 = validateGraph(effectiveMenus, ownedMenus, [], "menu");
+  validateUnique(sorted2, ownedMenus, "slug");
   const deletedMenuIds = new Set(existingMenus.results.filter((row) => row.business_id === businessId && row.deleted_in_admin === 1).map(({ id: id2 }) => String(id2)));
-  const storedMenus = sorted.map((menu) => {
+  const storedMenus = sorted2.map((menu) => {
     const id2 = String(menu.id);
     const deleted = deletedMenuIds.has(id2) || deletedMenuIds.has(String(menu.parent_id ?? ""));
     if (deleted) deletedMenuIds.add(id2);
@@ -3278,11 +7695,11 @@ async function productMenuWrites(env, businessId, productId, value, revision4) {
   ];
 }
 __name(productMenuWrites, "productMenuWrites");
-async function handlePosSync(request, env, subscriptionFor, scope) {
+async function handlePosSync(request, env, subscriptionFor, scope2) {
   if (request.method !== "POST")
     return response({ error: "Method not allowed" }, 405, { allow: "POST" });
-  const singleProduct = scope === "product";
-  const success4 = /* @__PURE__ */ __name(() => response({ message: `POS ${scope} synced successfully.` }), "success");
+  const singleProduct = scope2 === "product";
+  const success4 = /* @__PURE__ */ __name(() => response({ message: `POS ${scope2} synced successfully.` }), "success");
   return withPosIdentity(request, env, async (identity) => {
     if (subscriptionFor(identity).readOnly)
       return response(
@@ -3293,7 +7710,7 @@ async function handlePosSync(request, env, subscriptionFor, scope) {
         402
       );
     const raw = await readBody(request);
-    if (scope === "tables")
+    if (scope2 === "tables")
       return await syncTables(env, identity, raw);
     const body = syncFields(
       parseJson(raw),
@@ -3321,10 +7738,10 @@ async function handlePosSync(request, env, subscriptionFor, scope) {
         `must match the business currency (${identity.currency})`
       );
     const categories = singleProduct && !has(body, "categories") ? [] : array(body.categories, "categories", 500).map(
-      (row, index) => object2(row, `categories[${index}]`)
+      (row, index) => object3(row, `categories[${index}]`)
     );
-    const products = singleProduct ? [object2(body.product, "product")] : array(body.products, "products", 1e3).map(
-      (row, index) => object2(row, `products[${index}]`)
+    const products = singleProduct ? [object3(body.product, "product")] : array(body.products, "products", 1e3).map(
+      (row, index) => object3(row, `products[${index}]`)
     );
     const menuSnapshot = has(body, "menus");
     if (menuSnapshot !== has(body, "menuProducts")) invalid2("body", "send menus and menu_products together");
@@ -3618,7 +8035,7 @@ async function handlePosSync(request, env, subscriptionFor, scope) {
 __name(handlePosSync, "handlePosSync");
 
 // worker/posOrders.ts
-var orderColumns = `o.id, o.order_number, o.status, o.posting_date, o.submitted_at,
+var orderColumns2 = `o.id, o.order_number, o.status, o.posting_date, o.submitted_at,
   o.total_quantity, o.total_amount, o.currency, o.table_id,
   o.branch_id, branch.slug AS branch_slug, branch.name AS branch_name, o.menu_id,
   t.code AS table_code, t.label AS table_label, g.id AS table_group_id, g.name AS table_group_name`;
@@ -3643,7 +8060,7 @@ __name(parseProductDecisions, "parseProductDecisions");
 async function orderDetail(db, businessId, orderId, branchId) {
   const [headers, lines] = await db.batch([
     db.prepare(
-      `SELECT ${orderColumns}, o.note ${ordersFrom} WHERE o.business_id=? AND o.id=? ${branchId ? "AND o.branch_id=?" : ""}`
+      `SELECT ${orderColumns2}, o.note ${ordersFrom} WHERE o.business_id=? AND o.id=? ${branchId ? "AND o.branch_id=?" : ""}`
     ).bind(businessId, orderId, ...branchId ? [branchId] : []),
     db.prepare(
       `SELECT line.id, line.line_number, line.product_id, line.status,
@@ -3807,7 +8224,7 @@ async function handleScopedPosOrders(request, env, execution, businessId, readOn
   const offset = (page - 1) * pageSize;
   const [orders, count] = await env.DB.batch([
     env.DB.prepare(
-      `SELECT ${orderColumns} ${filteredOrders}
+      `SELECT ${orderColumns2} ${filteredOrders}
        ORDER BY o.posting_date DESC, o.rowid DESC LIMIT ? OFFSET ?`
     ).bind(...bindings, pageSize, offset),
     env.DB.prepare(`SELECT COUNT(*) AS total_record ${filteredOrders}`).bind(...bindings)
@@ -4629,8 +9046,8 @@ function parseTemplate(template) {
   return root;
 }
 __name(parseTemplate, "parseTemplate");
-function read(scope, path) {
-  let value = scope;
+function read(scope2, path) {
+  let value = scope2;
   for (const part of path) {
     if (value === null) return null;
     if (typeof value !== "object" || Array.isArray(value) || !Object.hasOwn(value, part))
@@ -4661,24 +9078,24 @@ __name(dateText, "dateText");
 function renderTelegramTemplate(template, doc, timezone) {
   let output = "";
   let remaining = 25e3;
-  const visit = /* @__PURE__ */ __name((nodes, scope) => {
+  const visit = /* @__PURE__ */ __name((nodes, scope2) => {
     for (const node of nodes) {
       if (--remaining <= 0 || output.length > outputLimit) return;
       if (node.kind === "text") {
         output += node.text;
         continue;
       }
-      const value = read(scope, node.path);
+      const value = read(scope2, node.path);
       if (value === null) continue;
       if (node.kind === "loop") {
         if (!Array.isArray(value))
           throw new Error(`Loop over a list: ${node.path.join(".")}`);
         for (const item of value) {
           if (--remaining <= 0 || output.length > outputLimit) break;
-          visit(node.body, { ...scope, [node.alias]: item });
+          visit(node.body, { ...scope2, [node.alias]: item });
         }
       } else if (node.format === "format_currency") {
-        const currency = node.currency ? read(scope, node.currency) : doc.currency;
+        const currency = node.currency ? read(scope2, node.currency) : doc.currency;
         if (typeof value !== "number" || typeof currency !== "string" || !/^[A-Z]{3}$/.test(currency))
           throw new Error(
             "Use a numeric amount and currency with format_currency."
@@ -5154,13 +9571,13 @@ function parseHours(value) {
 }
 __name(parseHours, "parseHours");
 function dayLimits(business2, now) {
-  const today = bookingDateAt(now, business2.timezone);
-  return { today, lastDate: addBookingDays(today, business2.advanceDays) };
+  const today2 = bookingDateAt(now, business2.timezone);
+  return { today: today2, lastDate: addBookingDays(today2, business2.advanceDays) };
 }
 __name(dayLimits, "dayLimits");
 function arrivalSlots(date, business2, blockedDates, now) {
-  const { today, lastDate } = dayLimits(business2, now);
-  if (!validBookingDate(date) || date < today || date > lastDate || blockedDates.includes(date))
+  const { today: today2, lastDate } = dayLimits(business2, now);
+  if (!validBookingDate(date) || date < today2 || date > lastDate || blockedDates.includes(date))
     return [];
   const dayStart = Date.parse(`${date}T00:00:00Z`);
   const weekday = new Date(dayStart).getUTCDay();
@@ -5455,14 +9872,14 @@ async function publicBookings(request, url, env, slug2, execution) {
   );
 }
 __name(publicBookings, "publicBookings");
-async function assignBookingTable(db, businessId, id2, body, scope) {
+async function assignBookingTable(db, businessId, id2, body, scope2) {
   const tableId = body?.tableId;
   const expected = body?.expectedTableId;
   const valid = /* @__PURE__ */ __name((value) => value === null || typeof value === "string" && value.length > 0 && value.length <= 250, "valid");
   if (!valid(tableId) || !valid(expected)) return error2(400, "Invalid booking table");
   const assigned = await db.prepare(
     `UPDATE bookings AS bk SET table_id=?1,updated_at=CURRENT_TIMESTAMP
-    WHERE bk.business_id=?2 AND bk.id=?3 AND (?5 IS NULL OR bk.branch_id=?5) AND (${scope?.guard ?? "1"}) AND bk.status='confirmed' AND bk.table_id IS ?4
+    WHERE bk.business_id=?2 AND bk.id=?3 AND (?5 IS NULL OR bk.branch_id=?5) AND (${scope2?.guard ?? "1"}) AND bk.status='confirmed' AND bk.table_id IS ?4
       AND EXISTS (
         SELECT 1 FROM businesses b ${bookingPolicyJoins} WHERE b.id=bk.business_id AND (${bookingEnabled})
       )
@@ -5482,14 +9899,14 @@ async function assignBookingTable(db, businessId, id2, body, scope) {
         )
       ))
     RETURNING table_id AS tableId`
-  ).bind(tableId, businessId, id2, expected, scope?.branchId ?? null).first();
+  ).bind(tableId, businessId, id2, expected, scope2?.branchId ?? null).first();
   return assigned ? json2(assigned) : error2(409, "The table is unavailable or the booking changed");
 }
 __name(assignBookingTable, "assignBookingTable");
-async function adminBookings(request, url, env, path, businessId, access, execution, scope) {
+async function adminBookings(request, url, env, path, businessId, access, execution, scope2) {
   if (!access.visible) return error2(403, "Booking access is required");
   if (path === "/api/admin/bookings" && request.method === "GET") {
-    const from = url.searchParams.get("from"), to = url.searchParams.get("to"), branchId = scope?.branchId ?? url.searchParams.get("branchId");
+    const from = url.searchParams.get("from"), to = url.searchParams.get("to"), branchId = scope2?.branchId ?? url.searchParams.get("branchId");
     const page = Number(url.searchParams.get("page") ?? 1);
     if (from !== null && !validBookingDate(from) || to !== null && !validBookingDate(to) || from && to && from > to || !Number.isSafeInteger(page) || page < 1 || page > 1e5)
       return error2(400, "Enter a valid booking date range and page");
@@ -5515,7 +9932,7 @@ async function adminBookings(request, url, env, path, businessId, access, execut
       ).bind(...bindings2, limit + 1, (page - 1) * limit).all(),
       env.DB.prepare(
         "SELECT id,name,slug FROM branches WHERE business_id=? AND (? IS NULL OR id=?) ORDER BY name,id"
-      ).bind(businessId, scope?.branchId ?? null, scope?.branchId ?? null).all(),
+      ).bind(businessId, scope2?.branchId ?? null, scope2?.branchId ?? null).all(),
       env.DB.prepare("SELECT timezone FROM businesses WHERE id=?").bind(businessId).first()
     ]);
     return json2({
@@ -5539,7 +9956,7 @@ async function adminBookings(request, url, env, path, businessId, access, execut
       ${bookingsJoin}
       LEFT JOIN restaurant_tables rt ON rt.id=bk.table_id AND rt.business_id=bk.business_id AND rt.branch_id=bk.branch_id
       WHERE bk.business_id=? AND bk.id=? AND (? IS NULL OR bk.branch_id=?)`
-    ).bind(businessId, id2, scope?.branchId ?? null, scope?.branchId ?? null).first();
+    ).bind(businessId, id2, scope2?.branchId ?? null, scope2?.branchId ?? null).first();
     if (!booking) return error2(404, "Booking not found");
     const tableOptions = access.canManage && booking.status === "confirmed" ? (await env.DB.prepare(
       `SELECT t.id,t.label,g.name AS groupName
@@ -5555,17 +9972,17 @@ async function adminBookings(request, url, env, path, businessId, access, execut
   if (!access.canManage)
     return error2(403, "Booking changes are unavailable");
   const body = await readBody2(request);
-  if (action === "/table") return assignBookingTable(env.DB, businessId, id2, body, scope);
+  if (action === "/table") return assignBookingTable(env.DB, businessId, id2, body, scope2);
   const current = bookingStatuses.find(
     (status) => status === body?.expectedStatus
   );
   const next = bookingStatuses.find((status) => status === body?.status);
   if (!current || !next || !bookingStatusActions(current).includes(next))
     return error2(400, "Invalid booking status change");
-  const transition = `r.business_id=?2 AND r.id=?3 AND r.status=?4 AND (?5 IS NULL OR r.branch_id=?5) AND (${scope?.guard ?? "1"}) AND EXISTS (
+  const transition = `r.business_id=?2 AND r.id=?3 AND r.status=?4 AND (?5 IS NULL OR r.branch_id=?5) AND (${scope2?.guard ?? "1"}) AND EXISTS (
     SELECT 1 FROM businesses b ${bookingPolicyJoins} WHERE b.id=r.business_id AND (${bookingEnabled})
   )`;
-  const bindings = [next, businessId, id2, current, scope?.branchId ?? null];
+  const bindings = [next, businessId, id2, current, scope2?.branchId ?? null];
   const [, updated] = await env.DB.batch([
     captureWebhook(env.DB, "bookings", "updated", transition, bindings, "?1"),
     env.DB.prepare(`UPDATE bookings AS r SET status=?1,updated_at=CURRENT_TIMESTAMP
@@ -5578,3837 +9995,10 @@ async function adminBookings(request, url, env, path, businessId, access, execut
   }
   const exists = await env.DB.prepare(
     "SELECT 1 FROM bookings WHERE business_id=? AND id=? AND (? IS NULL OR branch_id=?)"
-  ).bind(businessId, id2, scope?.branchId ?? null, scope?.branchId ?? null).first();
+  ).bind(businessId, id2, scope2?.branchId ?? null, scope2?.branchId ?? null).first();
   return exists ? error2(409, "Booking or settings changed. Reload the booking.") : error2(404, "Booking not found");
 }
 __name(adminBookings, "adminBookings");
-
-// worker/posDeliveryCompanies.ts
-async function businessDeliveryCompanies(db, businessId, origin = "") {
-  const json4 = await sql(
-    db,
-    "SELECT selling_settings_json FROM businesses WHERE id=?",
-    businessId
-  ).first("selling_settings_json");
-  if (json4 == null) missing("Business");
-  const rows = JSON.parse(json4).delivery_companies ?? [];
-  return {
-    json: json4,
-    rows,
-    companies: rows.map((company) => ({
-      ...company,
-      logo_url: company.logo_media_id ? origin + "/media/" + encodeURIComponent(company.logo_media_id) : null
-    }))
-  };
-}
-__name(businessDeliveryCompanies, "businessDeliveryCompanies");
-async function revision2(json4) {
-  return [
-    ...new Uint8Array(
-      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(json4))
-    )
-  ].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-__name(revision2, "revision");
-function unavailableDefaultDeliveryCompany(config, business2) {
-  return `${config} IS NOT NULL AND json_extract(${config},'$.default_delivery_company') IS NOT NULL AND NOT EXISTS (
-    SELECT 1 FROM businesses b,json_each(b.selling_settings_json,'$.delivery_companies') company
-    WHERE b.id=${business2} AND json_extract(company.value,'$.enabled')=1
-      AND json_extract(company.value,'$.id')=json_extract(${config},'$.default_delivery_company'))`;
-}
-__name(unavailableDefaultDeliveryCompany, "unavailableDefaultDeliveryCompany");
-async function readDefaultDeliveryCompany(db, businessId, input, saved) {
-  const value = input.default_delivery_company === void 0 ? saved?.default_delivery_company : input.default_delivery_company;
-  if (value == null || value === "") return null;
-  const id2 = recordId(value, "default_delivery_company"), { rows } = await businessDeliveryCompanies(db, businessId);
-  if (!rows.some((company) => company.id === id2 && company.enabled))
-    invalid("Choose an enabled delivery company from this business");
-  return id2;
-}
-__name(readDefaultDeliveryCompany, "readDefaultDeliveryCompany");
-async function chooseDeliveryCompany(db, businessId, saleType, value, fallback, existing, offline = false) {
-  if (saleType !== "delivery") return null;
-  const selected = value === void 0 ? existing ?? fallback : value;
-  if (selected == null || selected === "")
-    invalid("Choose a delivery company for Delivery sales");
-  const id2 = recordId(selected, "delivery_company"), { rows } = await businessDeliveryCompanies(db, businessId);
-  if (!rows.some(
-    (company) => company.id === id2 && (company.enabled || id2 === existing || offline)
-  ))
-    invalid("Choose an enabled delivery company from this business");
-  return id2;
-}
-__name(chooseDeliveryCompany, "chooseDeliveryCompany");
-var deliveryCompanyNameSql = /* @__PURE__ */ __name((sale = "s") => `(SELECT json_extract(company.value,'$.name')
-  FROM businesses b,json_each(b.selling_settings_json,'$.delivery_companies') company
-  WHERE b.id=${sale}.business_id AND json_extract(company.value,'$.id')=${sale}.delivery_company)`, "deliveryCompanyNameSql");
-async function manageDeliveryCompanies(request, db, businessId, id2) {
-  const saved = await businessDeliveryCompanies(
-    db,
-    businessId,
-    new URL(request.url).origin
-  ), current = id2 ? saved.rows.find((row) => row.id === id2) : null;
-  if (id2 && !current) missing("Delivery company");
-  const response2 = /* @__PURE__ */ __name(async () => {
-    const next = await businessDeliveryCompanies(
-      db,
-      businessId,
-      new URL(request.url).origin
-    );
-    return {
-      delivery_companies: next.companies,
-      revision: await revision2(next.json)
-    };
-  }, "response");
-  if (request.method === "GET")
-    return respond(
-      id2 ? {
-        delivery_company: saved.companies.find((row) => row.id === id2),
-        revision: await revision2(saved.json)
-      } : await response2()
-    );
-  if (!id2 && request.method !== "POST" || id2 && !["PATCH", "DELETE"].includes(request.method))
-    return respond(
-      { error: "Method not allowed", code: "METHOD_NOT_ALLOWED" },
-      405
-    );
-  const body = await bodyOf(request);
-  if (body.business_id !== void 0 && body.business_id !== businessId)
-    invalid("Use the current business");
-  if (body.revision !== await revision2(saved.json))
-    conflict("Delivery companies changed. Refresh and retry.");
-  let company;
-  if (request.method !== "DELETE") {
-    const logo = body.logo_media_id === void 0 ? current?.logo_media_id ?? null : body.logo_media_id;
-    const logoId = logo == null || logo === "" ? null : recordId(logo, "logo_media_id");
-    if (logoId && !await sql(
-      db,
-      "SELECT 1 FROM media WHERE business_id=? AND id=? AND content_type IN ('image/jpeg','image/png','image/webp')",
-      businessId,
-      logoId
-    ).first())
-      invalid("Choose an uploaded logo from this business");
-    company = {
-      id: id2 ?? newId("dc"),
-      name: string(body.name ?? current?.name, "company name", 120),
-      logo_media_id: logoId,
-      enabled: boolean(body.enabled ?? current?.enabled ?? true, "enabled")
-    };
-    if (saved.rows.some(
-      (row) => row.id !== id2 && row.name.toLowerCase() === company.name.toLowerCase()
-    ))
-      invalid("A delivery company with this name already exists");
-    if (!id2 && saved.rows.length >= 200)
-      invalid("A business can have up to 200 delivery companies");
-  }
-  const profileReference = `EXISTS (SELECT 1 FROM pos_profiles p,json_each(json_array(p.config_json,p.pending_config_json)) config
-    WHERE p.business_id=?1 AND json_extract(config.value,'$.default_delivery_company')=?4)`;
-  const saleReference = "EXISTS(SELECT 1 FROM sales WHERE business_id=?1 AND delivery_company=?4)";
-  const removing = request.method === "DELETE", disabling = company?.enabled === false;
-  const guard = removing ? ` AND NOT (${profileReference}) AND NOT (${saleReference})` : disabling ? ` AND NOT (${profileReference})` : "";
-  const rows = removing ? saved.rows.filter((row) => row.id !== id2) : current ? saved.rows.map((row) => row.id === id2 ? company : row) : [...saved.rows, company];
-  const result = await sql(
-    db,
-    `UPDATE businesses SET selling_settings_json=json_set(selling_settings_json,'$.delivery_companies',json(?2)),updated_at=CURRENT_TIMESTAMP
-    WHERE id=?1 AND selling_settings_json=?3${guard}`,
-    businessId,
-    JSON.stringify(rows),
-    saved.json,
-    ...guard ? [id2 ?? null] : []
-  ).run();
-  if (!result.meta.changes) {
-    if ((removing || disabling) && await sql(
-      db,
-      `SELECT 1 WHERE ${profileReference}`,
-      businessId,
-      null,
-      null,
-      id2
-    ).first())
-      conflict(
-        "Change the default delivery company in all affected POS profiles, including pending settings, first."
-      );
-    if (removing && await sql(
-      db,
-      `SELECT 1 WHERE ${saleReference}`,
-      businessId,
-      null,
-      null,
-      id2
-    ).first())
-      conflict(
-        "This company is used by sales. Disable it instead of deleting it."
-      );
-    conflict("Delivery companies changed. Refresh and retry.");
-  }
-  const updated = await response2();
-  return respond(
-    {
-      ...updated,
-      ...removing ? { deleted: true } : {
-        delivery_company: updated.delivery_companies.find(
-          (row) => row.id === company.id
-        )
-      }
-    },
-    id2 ? 200 : 201
-  );
-}
-__name(manageDeliveryCompanies, "manageDeliveryCompanies");
-
-// ../../shared/documentSeries.ts
-var documentKinds = ["working_day", "cashier_shift", "sale"];
-
-// ../../shared/managedDocumentSeries.ts
-var seriesTables = [
-  "working_days",
-  "cashier_shifts",
-  "sales",
-  "orders"
-];
-var seriesResets = [
-  "yearly",
-  "monthly",
-  "daily",
-  "continues"
-];
-var seriesConfigFields = {
-  working_day: "working_day_series_id",
-  cashier_shift: "cashier_shift_series_id",
-  sale: "sale_series_id"
-};
-var seriesTableByKind = {
-  working_day: "working_days",
-  cashier_shift: "cashier_shifts",
-  sale: "sales"
-};
-function seriesPeriod(reset, date) {
-  return reset === "continues" ? "" : date.replaceAll("-", "").slice(0, reset === "yearly" ? 4 : reset === "monthly" ? 6 : 8);
-}
-__name(seriesPeriod, "seriesPeriod");
-function renderSeriesTemplate(template, date) {
-  const tokens = {
-    YYYY: date.slice(0, 4),
-    MM: date.slice(5, 7),
-    DD: date.slice(8, 10),
-    YYYYMM: date.slice(0, 7).replaceAll("-", ""),
-    YYYYMMDD: date.replaceAll("-", "")
-  };
-  return template.replace(
-    /\{(YYYYMMDD|YYYYMM|YYYY|MM|DD)\}/g,
-    (_, token) => tokens[token]
-  );
-}
-__name(renderSeriesTemplate, "renderSeriesTemplate");
-function validSeriesTemplate(template) {
-  if (!template.trim() || template.length > 80 || /[{}\u0000-\u001f\u007f]/u.test(
-    template.replace(/\{(YYYYMMDD|YYYYMM|YYYY|MM|DD)\}/g, "")
-  ))
-    return false;
-  return true;
-}
-__name(validSeriesTemplate, "validSeriesTemplate");
-function managedSeriesPreview(series, date, next = 1) {
-  return renderSeriesTemplate(series.template, date) + String(next).padStart(series.digits, "0");
-}
-__name(managedSeriesPreview, "managedSeriesPreview");
-
-// worker/posDocumentSeries.ts
-var select = "SELECT * FROM document_series WHERE business_id=?";
-var inUse = `EXISTS(SELECT 1 FROM pos_profiles p,json_each(json_array(p.config_json,p.pending_config_json)) config
-  WHERE p.business_id=document_series.business_id AND document_series.id IN (
-    json_extract(config.value,'$.working_day_series_id'),json_extract(config.value,'$.cashier_shift_series_id'),json_extract(config.value,'$.sale_series_id')))`;
-async function documentSeriesOptions(db, businessId) {
-  const { results } = await sql(
-    db,
-    select + " ORDER BY table_name,name COLLATE NOCASE,id",
-    businessId
-  ).all();
-  return results.map((row) => ({
-    ...row,
-    allow_duplicate_numbers: Boolean(row.allow_duplicate_numbers)
-  }));
-}
-__name(documentSeriesOptions, "documentSeriesOptions");
-async function bounds(db, row, date) {
-  const prefix = renderSeriesTemplate(row.template, date), period = seriesPeriod(row.reset, date);
-  const kind = Object.keys(seriesTableByKind).find(
-    (key) => seriesTableByKind[key] === row.table_name
-  ) ?? "order";
-  const values = await sql(
-    db,
-    `SELECT
-    COALESCE(max(CASE WHEN r.prefix=?2 THEN r.last_value END),0) AS floor,
-    COALESCE(max(CASE WHEN r.series_id=?3 AND r.series_epoch=?4 AND r.period=?5 THEN r.last_value END),0) AS period_high
-    FROM pos_document_ranges r JOIN branches b ON b.id=r.branch_id WHERE b.business_id=?1 AND r.kind=?6`,
-    row.business_id,
-    prefix,
-    row.id,
-    row.counter_epoch,
-    period,
-    kind
-  ).first();
-  return {
-    floor: values?.floor ?? 0,
-    high: Math.max(
-      row.allow_duplicate_numbers ? 0 : values?.floor ?? 0,
-      values?.period_high ?? 0,
-      row.current_period === period ? row.current : 0
-    )
-  };
-}
-__name(bounds, "bounds");
-async function view(db, row, date) {
-  const { floor, high } = await bounds(db, row, date);
-  const assigned = await sql(
-    db,
-    `SELECT count(*) AS count FROM pos_profiles p WHERE p.business_id=? AND EXISTS(
-    SELECT 1 FROM json_each(json_array(p.config_json,p.pending_config_json)) config WHERE ? IN (
-      json_extract(config.value,'$.working_day_series_id'),json_extract(config.value,'$.cashier_shift_series_id'),json_extract(config.value,'$.sale_series_id')))`,
-    row.business_id,
-    row.id
-  ).first("count");
-  return {
-    ...row,
-    allow_duplicate_numbers: Boolean(row.allow_duplicate_numbers),
-    minimum_current: 0,
-    previous_highest: floor,
-    next_number: high >= 999999999999 ? null : managedSeriesPreview(row, date, high + 1),
-    assigned_profiles: assigned ?? 0
-  };
-}
-__name(view, "view");
-async function manageDocumentSeries(request, db, businessId, date, id2, action) {
-  const existing = id2 ? await sql(db, select + " AND id=?", businessId, id2).first() : null;
-  if (id2 && !existing) missing("Document series");
-  if (request.method === "GET" && !action) {
-    if (existing) return respond(await view(db, existing, date));
-    const rows = await documentSeriesOptions(db, businessId);
-    return respond({
-      document_series: await Promise.all(
-        rows.map((row) => view(db, row, date))
-      ),
-      local_date: date
-    });
-  }
-  if (request.method === "DELETE" && existing && !action) {
-    const deleted = await sql(
-      db,
-      `DELETE FROM document_series WHERE business_id=? AND id=? AND NOT (${inUse})`,
-      businessId,
-      id2
-    ).run();
-    if (!deleted.meta.changes)
-      conflict(
-        "This series is selected by a POS profile. Change active and pending profile settings before deleting it.",
-        "DOCUMENT_SERIES_IN_USE"
-      );
-    return respond({ deleted: true });
-  }
-  if (!id2 && request.method !== "POST" || id2 && request.method !== (action === "reset" ? "POST" : "PATCH") || action && action !== "reset")
-    return respond(
-      { error: "Method not allowed", code: "METHOD_NOT_ALLOWED" },
-      405
-    );
-  const body = await bodyOf(request);
-  if (body.business_id !== void 0 && body.business_id !== businessId)
-    invalid("Use the current business");
-  if (existing && integer(body.revision, "revision", 1) !== existing.revision)
-    conflict(
-      "The series changed. Refresh and retry.",
-      "DOCUMENT_SERIES_CHANGED"
-    );
-  let warning;
-  if (action === "reset" && existing) {
-    const current = integer(body.current, "current", 0, 999999999999);
-    const expected = integer(
-      body.expected_current,
-      "expected_current",
-      0,
-      999999999999
-    );
-    const { floor } = await bounds(db, existing, date);
-    if (current < floor)
-      warning = "This reset may create duplicate document numbers. Records keep their unique internal IDs.";
-    const result = await sql(
-      db,
-      `UPDATE document_series SET current=?,current_period=?,allow_duplicate_numbers=?,counter_epoch=counter_epoch+1,revision=revision+1,updated_at=CURRENT_TIMESTAMP
-      WHERE business_id=? AND id=? AND revision=? AND current=? AND current_period=?`,
-      current,
-      seriesPeriod(existing.reset, date),
-      Number(current < floor),
-      businessId,
-      id2,
-      existing.revision,
-      expected,
-      existing.current_period
-    ).run();
-    if (!result.meta.changes)
-      conflict(
-        "A number was issued or the series changed. Refresh before resetting.",
-        "DOCUMENT_SERIES_CHANGED"
-      );
-  } else {
-    const name = string(body.name ?? existing?.name, "name", 120);
-    const table = choice(
-      body.table_name ?? existing?.table_name,
-      "table_name",
-      seriesTables
-    );
-    const template = string(
-      body.template ?? existing?.template,
-      "template",
-      80
-    );
-    const reset = choice(body.reset ?? existing?.reset, "reset", seriesResets);
-    if (!validSeriesTemplate(template))
-      invalid(
-        "Use a prefix up to 80 characters. Date tokens are optional: {YYYY}, {MM}, {DD}, {YYYYMM} or {YYYYMMDD}."
-      );
-    const digits = integer(body.digits ?? existing?.digits, "digits", 1, 12);
-    if (existing) {
-      if (body.current !== void 0)
-        invalid("Use Reset current number to change the counter");
-      const result = await sql(
-        db,
-        `UPDATE document_series SET name=?,table_name=?,template=?,reset=?,digits=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP
-        WHERE business_id=? AND id=? AND revision=?`,
-        name,
-        table,
-        template,
-        reset,
-        digits,
-        businessId,
-        id2,
-        existing.revision
-      ).run();
-      if (!result.meta.changes)
-        conflict(
-          "The series changed. Refresh and retry.",
-          "DOCUMENT_SERIES_CHANGED"
-        );
-    } else {
-      id2 = newId("ds");
-      const current = integer(body.current ?? 0, "current", 0, 999999999999);
-      await sql(
-        db,
-        `INSERT INTO document_series(id,business_id,name,table_name,template,reset,digits,current,current_period) VALUES (?,?,?,?,?,?,?,?,?)`,
-        id2,
-        businessId,
-        name,
-        table,
-        template,
-        reset,
-        digits,
-        current,
-        seriesPeriod(reset, date)
-      ).run();
-    }
-  }
-  const updated = await sql(
-    db,
-    select + " AND id=?",
-    businessId,
-    id2
-  ).first();
-  return respond(
-    { ...await view(db, updated, date), ...warning ? { warning } : {} },
-    existing ? 200 : 201
-  );
-}
-__name(manageDocumentSeries, "manageDocumentSeries");
-async function readProfileSeries(db, businessId, input, saved, working, shifts) {
-  const config = {
-    allow_close_working_day: boolean(
-      input.allow_close_working_day ?? saved?.allow_close_working_day ?? true,
-      "allow_close_working_day"
-    ),
-    sale_document_number_on: choice(
-      input.sale_document_number_on ?? saved?.sale_document_number_on ?? "print_bill",
-      "sale_document_number_on",
-      ["print_bill", "close_order"]
-    )
-  };
-  for (const kind of Object.keys(
-    seriesConfigFields
-  )) {
-    const field = seriesConfigFields[kind], value = input[field] === void 0 ? saved?.[field] : input[field];
-    const required = kind === "sale" || working || kind === "cashier_shift" && shifts;
-    if (value == null || value === "") {
-      if (required)
-        invalid(`Choose a ${kind.replaceAll("_", " ")} document series`);
-      config[field] = null;
-      continue;
-    }
-    const id2 = recordId(value, field);
-    if (!await sql(
-      db,
-      "SELECT 1 FROM document_series WHERE business_id=? AND id=? AND table_name=?",
-      businessId,
-      id2,
-      seriesTableByKind[kind]
-    ).first())
-      invalid(
-        `Choose a ${kind.replaceAll("_", " ")} series from this business`
-      );
-    config[field] = id2;
-  }
-  return config;
-}
-__name(readProfileSeries, "readProfileSeries");
-function unavailableDocumentSeries(config, business2) {
-  return `${config} IS NOT NULL AND (` + Object.entries(seriesConfigFields).map(([kind, field]) => {
-    const value = `json_extract(${config},'$.${field}')`;
-    const required = kind === "sale" ? "1" : kind === "working_day" ? `json_extract(${config},'$.working_day_enabled')=1` : `(json_extract(${config},'$.working_day_enabled')=1 OR json_extract(${config},'$.cashier_shift_enabled')=1)`;
-    return `(((${required}) OR ${value} IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM document_series s WHERE s.business_id=${business2} AND s.id=${value} AND s.table_name='${seriesTableByKind[kind]}'))`;
-  }).join(" OR ") + ")";
-}
-__name(unavailableDocumentSeries, "unavailableDocumentSeries");
-
-// worker/posDocumentNumbers.ts
-async function profileNumbering(ctx) {
-  const rows = await documentSeriesOptions(ctx.db, ctx.identity.business_id);
-  return {
-    revision: ctx.profile.version,
-    series: Object.fromEntries(
-      documentKinds.flatMap((kind) => {
-        const row = rows.find(
-          (row2) => row2.id === ctx.config[seriesConfigFields[kind]]
-        );
-        return row ? [
-          [
-            kind,
-            {
-              id: row.id,
-              name: row.name,
-              pattern: row.template,
-              digits: row.digits,
-              reset: row.reset,
-              revision: row.revision,
-              allow_duplicate_numbers: row.allow_duplicate_numbers ?? false
-            }
-          ]
-        ] : [];
-      })
-    )
-  };
-}
-__name(profileNumbering, "profileNumbering");
-async function reserveDocumentNumbers(ctx, request) {
-  const body = await bodyOf(request), kind = choice(body.kind, "document kind", documentKinds), id2 = recordId(body.request_id, "range request");
-  const { db, profile, localDate } = ctx, branch2 = profile.branch_id;
-  const date = body.business_date;
-  if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date + "T00:00:00Z")) || (/* @__PURE__ */ new Date(date + "T00:00:00Z")).toISOString().slice(0, 10) !== date)
-    invalid("Invalid working date");
-  const prior = await sql(
-    db,
-    "SELECT * FROM pos_document_ranges WHERE id=?",
-    id2
-  ).first();
-  if (prior) {
-    if (prior.branch_id !== branch2 || prior.profile_id !== profile.id || prior.kind !== kind || prior.period !== date.replaceAll("-", "").slice(0, prior.period.length))
-      conflict(
-        "This range request belongs to another register or period.",
-        "INVALID_DOCUMENT_RANGE"
-      );
-    return respond({ range: prior });
-  }
-  const seriesId = ctx.config[seriesConfigFields[kind]];
-  if (!seriesId)
-    conflict(
-      "Select a document series in this POS profile first.",
-      "DOCUMENT_SERIES_REQUIRED"
-    );
-  if (body.revision !== profile.version || body.series_id !== void 0 && body.series_id !== seriesId)
-    conflict(
-      "Refresh this profile's document series.",
-      "DOCUMENT_SERIES_CHANGED"
-    );
-  const series = await sql(
-    db,
-    "SELECT revision FROM document_series WHERE id=? AND business_id=?",
-    seriesId,
-    ctx.identity.business_id
-  ).first();
-  if (!series)
-    conflict(
-      "Refresh this profile's document series.",
-      "DOCUMENT_SERIES_CHANGED"
-    );
-  const activeDay = await sql(
-    db,
-    "SELECT business_date FROM working_days WHERE branch_id=? AND closed_at IS NULL",
-    branch2
-  ).first("business_date");
-  if (date !== activeDay && (date < localDate.slice(0, 7) + "-01" || date > Number(localDate.slice(0, 4)) + 1 + "-12-31"))
-    invalid("Choose the current or upcoming working period");
-  const size = kind === "sale" ? 256 : kind === "cashier_shift" ? 16 : 8;
-  const batch = await db.batch([
-    sql(
-      db,
-      `INSERT INTO pos_range_requests(id,branch_id,profile_id,kind,business_date,size,series_id)
-      SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM pos_document_ranges WHERE id=?) AND EXISTS(SELECT 1 FROM document_series s JOIN pos_profiles p ON p.business_id=s.business_id
-        WHERE s.id=? AND s.revision=? AND p.id=? AND p.version=?)`,
-      id2,
-      branch2,
-      profile.id,
-      kind,
-      date,
-      size,
-      seriesId,
-      id2,
-      seriesId,
-      series.revision,
-      profile.id,
-      profile.version
-    ),
-    sql(
-      db,
-      "SELECT * FROM pos_document_ranges WHERE id=? AND branch_id=? AND profile_id=? AND kind=? AND period=substr(replace(?,'-',''),1,length(period))",
-      id2,
-      branch2,
-      profile.id,
-      kind,
-      date
-    )
-  ]);
-  const range = batch[1].results[0];
-  if (!range)
-    conflict(
-      "Refresh this profile's document series.",
-      "DOCUMENT_SERIES_CHANGED"
-    );
-  return respond({ range });
-}
-__name(reserveDocumentNumbers, "reserveDocumentNumbers");
-function issueDocuments(ctx, kind, date, documents, event = "submit") {
-  if (kind === "sale" && (event === "submit" || event === "print_bill" && ctx.config.sale_document_number_on === "close_order"))
-    return sql(ctx.db, "SELECT 1");
-  const seriesId = ctx.config[seriesConfigFields[kind]];
-  if (!seriesId)
-    conflict(
-      "Select a document series in this POS profile first.",
-      "DOCUMENT_SERIES_REQUIRED"
-    );
-  const requests = documents.map(({ id: id2, claim }) => {
-    if (claim == null) return { id: id2 };
-    const data = object(claim), range = recordId(data.range_id, "document range");
-    if (!Number.isSafeInteger(data.ordinal) || Number(data.ordinal) < 1)
-      invalid("Invalid document ordinal");
-    return { id: id2, range, ordinal: data.ordinal };
-  });
-  return sql(
-    ctx.db,
-    `INSERT INTO pos_document_requests(resource_id,branch_id,profile_id,kind,business_date,range_id,ordinal,series_id)
-    SELECT json_extract(value,'$.id'),?,?,?,?,json_extract(value,'$.range'),json_extract(value,'$.ordinal'),? FROM json_each(?)`,
-    ctx.profile.branch_id,
-    ctx.profile.id,
-    kind,
-    date,
-    seriesId,
-    JSON.stringify(requests)
-  );
-}
-__name(issueDocuments, "issueDocuments");
-
-// ../../shared/saleTypes.ts
-var defaultSaleTypes = [
-  { code: "dine_in", name: "Dine In", enabled: true, sort_order: 0 },
-  { code: "take_away", name: "Take Away", enabled: true, sort_order: 1 },
-  { code: "delivery", name: "Delivery", enabled: true, sort_order: 2 },
-  { code: "pickup", name: "Pickup", enabled: true, sort_order: 3 }
-];
-function enabledProfileSaleTypes(types, allowed2) {
-  return types.filter(
-    (type) => type.enabled && (allowed2 == null || allowed2.includes(type.code))
-  );
-}
-__name(enabledProfileSaleTypes, "enabledProfileSaleTypes");
-
-// worker/posSaleTypes.ts
-async function businessSaleTypes(db, businessId) {
-  const json4 = await sql(
-    db,
-    "SELECT selling_settings_json FROM businesses WHERE id=?",
-    businessId
-  ).first("selling_settings_json");
-  if (json4 == null) missing("Business");
-  const settings = JSON.parse(json4);
-  const types = settings.sale_types ?? defaultSaleTypes.map((type) => ({ ...type }));
-  return { json: json4, types };
-}
-__name(businessSaleTypes, "businessSaleTypes");
-function codeOf(value) {
-  if (typeof value !== "string" || !/^[a-z][a-z0-9_]{0,39}$/.test(value))
-    invalid(
-      "Sale type code must start with a lowercase letter and contain only lowercase letters, digits or underscores (up to 40 characters)"
-    );
-  return value;
-}
-__name(codeOf, "codeOf");
-async function revision3(json4) {
-  return [
-    ...new Uint8Array(
-      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(json4))
-    )
-  ].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-__name(revision3, "revision");
-function unavailableDefaultSaleType(config, business2) {
-  return `${config} IS NOT NULL AND NOT EXISTS (
-    SELECT 1 FROM businesses b,json_each(b.selling_settings_json,'$.sale_types') type
-    WHERE b.id=${business2} AND json_extract(type.value,'$.enabled')=1
-      AND json_extract(type.value,'$.code')=COALESCE(json_extract(${config},'$.default_sale_type'),'dine_in')
-      AND (json_extract(${config},'$.allowed_sale_types') IS NULL OR EXISTS (
-        SELECT 1 FROM json_each(${config},'$.allowed_sale_types') allowed
-        WHERE allowed.value=json_extract(type.value,'$.code')
-      ))
-  )`;
-}
-__name(unavailableDefaultSaleType, "unavailableDefaultSaleType");
-async function readProfileSaleTypes(db, businessId, input, saved) {
-  const { types } = await businessSaleTypes(db, businessId);
-  const value = input.allowed_sale_types === void 0 ? saved?.allowed_sale_types : input.allowed_sale_types;
-  let allowed2 = null;
-  if (value != null) {
-    allowed2 = list(value, "allowed_sale_types", 50).map(codeOf);
-    if (!allowed2.length || new Set(allowed2).size !== allowed2.length)
-      invalid(
-        "Choose at least one distinct allowed sale type, or allow all enabled sale types"
-      );
-    if (allowed2.some((code2) => !types.some((type) => type.code === code2)))
-      invalid("Choose allowed sale types from this business");
-  }
-  const choices = enabledProfileSaleTypes(types, allowed2);
-  const code = input.default_sale_type === void 0 ? saved?.default_sale_type ?? choices[0]?.code : codeOf(input.default_sale_type);
-  if (!code || !choices.some((type) => type.code === code))
-    invalid("Choose an enabled default sale type allowed by this POS profile");
-  return { default_sale_type: code, allowed_sale_types: allowed2 };
-}
-__name(readProfileSaleTypes, "readProfileSaleTypes");
-async function chooseSaleType(db, businessId, value, fallback, existing, offline = false, allowed2) {
-  const { json: json4, types } = await businessSaleTypes(db, businessId);
-  const code = value === void 0 ? existing ?? fallback ?? "dine_in" : codeOf(value);
-  if (!types.some(
-    (type) => type.code === code && (code === existing || offline || type.enabled && (allowed2 == null || allowed2.includes(code)))
-  ))
-    invalid("Choose an enabled sale type allowed by this POS profile");
-  return { code, json: json4 };
-}
-__name(chooseSaleType, "chooseSaleType");
-function guardSaleTypes(guard, businessId, json4) {
-  guard.query += " AND EXISTS (SELECT 1 FROM businesses WHERE id=? AND selling_settings_json=?)";
-  guard.params.push(businessId, json4);
-}
-__name(guardSaleTypes, "guardSaleTypes");
-var saleTypeNameSql = /* @__PURE__ */ __name((sale = "s") => `COALESCE((
-  SELECT json_extract(type.value,'$.name') FROM businesses business,
-    json_each(business.selling_settings_json,'$.sale_types') type
-  WHERE business.id=${sale}.business_id AND json_extract(type.value,'$.code')=${sale}.sale_type
-),${sale}.sale_type)`, "saleTypeNameSql");
-async function manageSaleTypes(request, db, businessId) {
-  const saved = await businessSaleTypes(db, businessId);
-  if (request.method === "GET")
-    return respond({
-      sale_types: saved.types,
-      revision: await revision3(saved.json)
-    });
-  if (request.method !== "PUT")
-    return respond(
-      { code: "METHOD_NOT_ALLOWED", error: "Method not allowed" },
-      405
-    );
-  const body = await bodyOf(request);
-  if (body.business_id !== void 0 && body.business_id !== businessId)
-    invalid("Use the current business");
-  if (body.revision !== await revision3(saved.json))
-    conflict("Sale types changed. Refresh and retry.");
-  const types = list(body.sale_types, "sale_types", 50).map((value, index) => {
-    const row = object(value);
-    return {
-      code: codeOf(row.code),
-      name: string(row.name, "sale type name", 80),
-      enabled: boolean(row.enabled, "enabled"),
-      sort_order: index
-    };
-  });
-  if (!types.length || !types.some((type) => type.enabled))
-    invalid("Keep at least one enabled sale type");
-  if (new Set(types.map((type) => type.code)).size !== types.length)
-    invalid("Sale type codes must be unique");
-  if (saved.types.some((type) => !types.some((next) => next.code === type.code)))
-    invalid(
-      "Keep existing sale type codes. Disable unused sale types instead of deleting them."
-    );
-  const json4 = JSON.stringify(types);
-  const invalidDefault = `EXISTS (
-    SELECT 1 FROM pos_profiles p,json_each(json_array(p.config_json,p.pending_config_json)) config
-    WHERE p.business_id=?1 AND config.value IS NOT NULL AND NOT EXISTS (
-      SELECT 1 FROM json_each(?2) type WHERE json_extract(type.value,'$.enabled')=1
-        AND json_extract(type.value,'$.code')=COALESCE(json_extract(config.value,'$.default_sale_type'),'dine_in')
-    )
-  )`;
-  const result = await sql(
-    db,
-    `UPDATE businesses SET selling_settings_json=json_set(selling_settings_json,'$.sale_types',json(?2)),
-    updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND selling_settings_json=?3 AND NOT (${invalidDefault})`,
-    businessId,
-    json4,
-    saved.json
-  ).run();
-  if (!result.meta.changes) {
-    if (await sql(
-      db,
-      `SELECT 1 WHERE ${invalidDefault}`,
-      businessId,
-      json4
-    ).first())
-      conflict(
-        "Change the default sale type in all affected POS profiles, including pending settings, before disabling it."
-      );
-    conflict("Sale types changed. Refresh and retry.");
-  }
-  const updated = await businessSaleTypes(db, businessId);
-  return respond({
-    sale_types: updated.types,
-    revision: await revision3(updated.json)
-  });
-}
-__name(manageSaleTypes, "manageSaleTypes");
-
-// worker/posApiCatalog.ts
-function ratio(value) {
-  const match = String(value).match(/^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i);
-  if (!match)
-    conflict(
-      "The configured price or exchange rate is invalid",
-      "INVALID_PRICING"
-    );
-  const [, sign, whole, fraction = "", exponent = "0"] = match;
-  const scale = fraction.length - Number(exponent);
-  if (Math.abs(scale) > 330)
-    conflict(
-      "The configured price or exchange rate is invalid",
-      "INVALID_PRICING"
-    );
-  const numerator = BigInt(sign + whole + fraction);
-  return scale >= 0 ? [numerator, 10n ** BigInt(scale)] : [numerator * 10n ** BigInt(-scale), 1n];
-}
-__name(ratio, "ratio");
-var units = /* @__PURE__ */ __name((currency) => currency === "USD" ? 100n : 1n, "units");
-var rounded = /* @__PURE__ */ __name((numerator, denominator) => numerator < 0n ? -((-2n * numerator + denominator) / (2n * denominator)) : (2n * numerator + denominator) / (2n * denominator), "rounded");
-function bounded(value) {
-  if (value > BigInt(MAX_AMOUNT) || value < -BigInt(MAX_AMOUNT))
-    conflict("The amount exceeds the POS limit", "AMOUNT_LIMIT");
-  return Number(value);
-}
-__name(bounded, "bounded");
-function saleQuantity(value) {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > 999 || Math.round(value * 1e3) / 1e3 !== value)
-    invalid("Enter a quantity from 0.001 to 999 with up to three decimal places");
-  return value;
-}
-__name(saleQuantity, "saleQuantity");
-function lineGross(unitPrice, quantity) {
-  return bounded(rounded(BigInt(unitPrice) * BigInt(Math.round(quantity * 1e3)), 1000n));
-}
-__name(lineGross, "lineGross");
-function priceMinor(value, currency) {
-  const [numerator, denominator] = ratio(value);
-  return bounded(rounded(numerator * units(currency), denominator));
-}
-__name(priceMinor, "priceMinor");
-function secondaryToPrimary(amount, primary, rate) {
-  const [numerator, denominator] = ratio(rate);
-  if (numerator <= 0n)
-    conflict(
-      "The configured exchange rate must be positive",
-      "INVALID_PRICING"
-    );
-  const secondary = primary === "USD" ? "KHR" : "USD";
-  return bounded(
-    rounded(
-      BigInt(amount) * units(primary) * denominator,
-      units(secondary) * numerator
-    )
-  );
-}
-__name(secondaryToPrimary, "secondaryToPrimary");
-function saleLineTotals(gross, mode, bps, rule = null, discount = 0, discountBps = null) {
-  const rates = rule ? [rule.tax_1_rate, rule.tax_2_rate, rule.tax_3_rate].map(ratio) : [[BigInt(bps), 100n], [0n, 1n], [0n, 1n]];
-  const afterDiscount = rule ? [
-    rule.calculate_tax_1_after_discount,
-    rule.calculate_tax_2_after_discount,
-    rule.calculate_tax_3_after_discount
-  ] : [true, true, true];
-  const parents = [
-    [],
-    rule?.calculate_tax_2_after_adding_tax_1 ? [0] : [],
-    [
-      ...rule?.calculate_tax_3_after_adding_tax_1 ? [0] : [],
-      ...rule?.calculate_tax_3_after_adding_tax_2 ? [1] : []
-    ]
-  ];
-  let subtotal = gross;
-  let taxes = [0n, 0n, 0n];
-  const discountFor = /* @__PURE__ */ __name((base) => discountBps == null ? discount : Number(rounded(BigInt(base) * BigInt(discountBps), 10000n)), "discountFor");
-  let amountOff;
-  if (mode === "inclusive") {
-    const scale = rates.reduce((max, [, d]) => d > max ? d : max, 1n) * 100n;
-    const base = scale ** 3n;
-    const coefficients = /* @__PURE__ */ __name((discounted) => {
-      const parts = [];
-      for (const [i, [n, d]] of rates.entries()) {
-        const input = !discounted || afterDiscount[i] ? base : 0n;
-        const prior = parents[i].reduce((sum2, parent) => sum2 + parts[parent], 0n);
-        parts.push((input + prior) * (n * (scale / (d * 100n))) / scale);
-      }
-      return parts;
-    }, "coefficients");
-    const shares = coefficients(false);
-    const denominator = base + shares.reduce((sum2, share) => sum2 + share, 0n);
-    const extract = /* @__PURE__ */ __name((amounts, divisor) => {
-      let running = 0n;
-      let prior = 0n;
-      return amounts.map((amount) => {
-        running += amount;
-        const cumulative = rounded(running, divisor);
-        const component = cumulative - prior;
-        prior = cumulative;
-        return component;
-      });
-    }, "extract");
-    taxes = extract(shares.map((share) => BigInt(gross) * share), denominator);
-    subtotal = gross - Number(taxes.reduce((sum2, tax4) => sum2 + tax4, 0n));
-    amountOff = discountFor(subtotal);
-    if (amountOff > subtotal) invalid("The discount exceeds the line subtotal");
-    if (amountOff) {
-      const grossBase = BigInt(gross) * base;
-      const discountBase = BigInt(amountOff) * denominator;
-      const applied = discountBase > grossBase ? grossBase : discountBase;
-      const reductions = coefficients(true);
-      taxes = extract(
-        shares.map((share, i) => grossBase * share - applied * reductions[i]),
-        denominator * base
-      );
-    }
-  } else {
-    amountOff = discountFor(subtotal);
-    if (amountOff > subtotal) invalid("The discount exceeds the line subtotal");
-    if (mode === "exclusive") {
-      for (const [i, [n, d]] of rates.entries()) {
-        const net = BigInt(subtotal - (afterDiscount[i] ? amountOff : 0));
-        const prior = parents[i].reduce((sum2, parent) => sum2 + taxes[parent], 0n);
-        taxes[i] = rounded((net + prior) * n, d * 100n);
-      }
-    }
-  }
-  const [tax1, tax2, tax3] = taxes.map(bounded);
-  const tax = bounded(taxes.reduce((sum2, amount) => sum2 + amount, 0n));
-  return {
-    subtotal_minor: subtotal,
-    discount_minor: amountOff,
-    tax_1_amount: tax1,
-    tax_2_amount: tax2,
-    tax_3_amount: tax3,
-    tax_minor: tax,
-    total_minor: subtotal - amountOff + tax
-  };
-}
-__name(saleLineTotals, "saleLineTotals");
-function activeCatalogNodes(mode) {
-  const isMenu = mode === "menu";
-  const table = isMenu ? "menus" : "categories";
-  return `WITH RECURSIVE active_nodes AS (
-      SELECT id,parent_id FROM ${table} WHERE business_id=?1 AND is_active=1 AND parent_id IS NULL
-        ${isMenu ? "AND deleted_in_admin=0" : ""}
-      UNION
-      SELECT node.id,node.parent_id FROM ${table} node JOIN active_nodes parent ON parent.id=node.parent_id
-      WHERE node.business_id=?1 AND node.is_active=1 ${isMenu ? "AND node.deleted_in_admin=0" : ""}
-    )`;
-}
-__name(activeCatalogNodes, "activeCatalogNodes");
-function catalogScope(context, menuId) {
-  const mode = context.config.catalog_mode;
-  const isMenu = mode === "menu";
-  const table = isMenu ? "menus" : "categories";
-  const params = [
-    context.identity.business_id,
-    JSON.stringify(context.config.selected_ids)
-  ];
-  let scope = `${activeCatalogNodes(mode)}, selected_nodes(id) AS (
-      SELECT id FROM active_nodes
-      WHERE CASE WHEN ?2='null' THEN parent_id IS NULL ELSE id IN (SELECT value FROM json_each(?2)) END
-      UNION
-      SELECT node.id FROM active_nodes node JOIN selected_nodes parent ON node.parent_id=parent.id
-    )`;
-  let catalogNodes = "selected_nodes";
-  if (menuId) {
-    params.push(menuId);
-    scope += `, menu_subtree(id) AS (
-      SELECT id FROM selected_nodes WHERE id=?3
-      UNION
-      SELECT node.id FROM active_nodes node JOIN menu_subtree parent ON node.parent_id=parent.id
-    )`;
-    catalogNodes = "menu_subtree";
-  }
-  const assignment = `FROM menu_products mp JOIN ${catalogNodes} node ON node.id=mp.menu_id
-      WHERE mp.business_id=p.business_id AND mp.product_id=p.id
-      AND NOT EXISTS (SELECT 1 FROM menu_product_exclusions x
-        WHERE x.business_id=mp.business_id AND x.menu_id=mp.menu_id AND x.product_id=mp.product_id)`;
-  const products = `${scope}
-    SELECT p.id,p.code,p.category_id AS categoryId,p.revenue_group AS revenueGroup,
-      (SELECT COALESCE(NULLIF(c.name_km,''),c.name) FROM categories c WHERE c.id=p.category_id AND c.business_id=p.business_id) AS categoryName,
-      COALESCE(NULLIF(p.name_km,''),p.name) AS name,
-      p.name_km AS nameKm,p.name_en AS nameEn,p.name_zh AS nameZh,p.description,p.unit,p.image_url AS imageUrl,
-      p.price_cents AS priceCents,p.portions_json AS portionsJson,p.modifier_groups_json AS modifierGroupsJson,
-      p.allow_discount AS allowDiscount,p.allow_change_price AS allowChangePrice,
-      p.is_open_product AS isOpenProduct,p.allow_free AS allowFree,
-      p.allow_append_quantity AS allowAppendQuantity,
-      p.is_open_quantity AS isOpenQuantity,p.is_open_price AS isOpenPrice,
-      p.allow_send_to_kitchen AS allowSendToKitchen,
-      ${isMenu ? `(SELECT json_group_array(mp.menu_id) ${assignment})` : "'[]'"} AS menuIds
-    FROM products p WHERE p.business_id=?1 AND p.is_available=1
-      AND ${isMenu ? `EXISTS (SELECT 1 ${assignment})` : "p.category_id IN (SELECT id FROM selected_nodes)"}
-      AND (json_array_length(p.portions_json)=0 OR EXISTS (
-        SELECT 1 FROM json_each(p.portions_json) WHERE json_extract(value,'$.branchId') IS NULL
-          OR json_extract(value,'$.branchId')=?
-      ))`;
-  const nodes = `${scope}
-    SELECT node.id,CASE WHEN node.parent_id IN (SELECT id FROM ${catalogNodes}) THEN node.parent_id END AS parent_id,
-      COALESCE(NULLIF(node.name_km,''),${isMenu ? "NULLIF(node.name_en,''),node.name_zh" : "node.name"}) AS name,
-      node.name_km,node.name_en,node.name_zh,node.sort_order,
-      node.image_url,node.image_media_id,photo.object_key AS image_object_key
-    FROM ${table} node JOIN ${catalogNodes} selected ON selected.id=node.id
-    LEFT JOIN media photo ON photo.id=node.image_media_id AND photo.business_id=node.business_id
-    WHERE node.business_id=?1 ORDER BY node.sort_order,node.id`;
-  return { products, nodes, params };
-}
-__name(catalogScope, "catalogScope");
-async function priced(env, deps, context, products, ruleIds = []) {
-  const identity = context.identity;
-  const pricing = await deps.pricing(
-    env,
-    identity.business_id,
-    context.config.default_price_list_id ? "manual" : identity.pricing_mode,
-    context.config.default_price_list_id ?? identity.default_price_list_id,
-    identity.timezone
-  );
-  const prices = await sql(
-    context.db,
-    `SELECT price_list_id AS priceListId,product_id AS productId,
-      target_key AS targetKey,price_amount AS priceCents FROM product_prices
-    WHERE business_id=? AND price_list_id IN (SELECT value FROM json_each(?))
-      AND product_id IN (SELECT value FROM json_each(?))`,
-    identity.business_id,
-    JSON.stringify([.../* @__PURE__ */ new Set([pricing.normalId, pricing.activeId, ...ruleIds])]),
-    JSON.stringify(products.map((product) => product.id))
-  ).all();
-  const normal = deps.priceMap(prices.results, pricing.normalId);
-  const active = deps.priceMap(prices.results, pricing.activeId);
-  const maps = /* @__PURE__ */ new Map([[pricing.normalId, normal], [pricing.activeId, active]]);
-  const pricesFor = /* @__PURE__ */ __name((id2) => {
-    let map = maps.get(id2);
-    if (!map) {
-      map = deps.priceMap(prices.results, id2);
-      maps.set(id2, map);
-    }
-    return map;
-  }, "pricesFor");
-  const productAtPrice = /* @__PURE__ */ __name((product, listId) => deps.pricedProduct(product, normal, pricesFor(listId), context.profile.branch_id), "productAtPrice");
-  return {
-    active,
-    priceRows: prices.results,
-    pricing,
-    pricesFor,
-    productAtPrice,
-    products: products.flatMap((product) => {
-      const entry = productAtPrice(product, pricing.activeId);
-      return entry ? [entry] : [];
-    })
-  };
-}
-__name(priced, "priced");
-function registerPriceLists(context, ids) {
-  return sql(
-    context.db,
-    `SELECT id,name,is_normal FROM price_lists WHERE business_id=? AND is_archived=0
-      ${ids ? "AND id IN (SELECT value FROM json_each(?))" : ""}
-      ORDER BY is_normal DESC,name COLLATE NOCASE,id`,
-    context.identity.business_id,
-    ...ids ? [JSON.stringify(ids)] : []
-  ).all().then((result) => result.results);
-}
-__name(registerPriceLists, "registerPriceLists");
-function modifierGroups(value, currency) {
-  return value.map((group) => ({
-    id: group.id,
-    required: Boolean(group.required),
-    multiple: Boolean(group.multiple),
-    label_km: group.labelKm,
-    label_en: group.labelEn,
-    label_zh: group.labelZh,
-    options: group.options.map((option) => ({
-      id: String(option.id),
-      label_km: String(option.labelKm ?? ""),
-      label_en: String(option.labelEn ?? ""),
-      label_zh: String(option.labelZh ?? ""),
-      prefix: String(option.prefix ?? ""),
-      price_minor: priceMinor(Number(option.priceCents ?? 0), currency)
-    }))
-  }));
-}
-__name(modifierGroups, "modifierGroups");
-async function getCatalog(env, deps, context, url) {
-  const rawMenuId = url.searchParams.get("menu_id");
-  const menuId = rawMenuId === null ? void 0 : recordId(rawMenuId, "menu_id");
-  if (menuId && context.config.catalog_mode !== "menu")
-    invalid("menu_id requires a menu-based POS profile");
-  const { products, nodes, params } = catalogScope(context, menuId);
-  const { limit, offset, page } = pagination(url);
-  const [productRows2, nodeRows] = await context.db.batch([
-    sql(
-      context.db,
-      products + " ORDER BY p.sort_order,p.id LIMIT ? OFFSET ?",
-      ...params,
-      context.profile.branch_id,
-      limit + 1,
-      offset
-    ),
-    sql(context.db, nodes, ...params)
-  ]);
-  if (menuId && !nodeRows.results.length) missing("Menu");
-  const { currency, catalog_version } = context.identity;
-  const publicMediaBase = env.PUBLIC_MEDIA_BASE?.trim().replace(/\/$/, "");
-  const publicAssetBase = env.PUBLIC_ASSET_BASE?.trim().replace(/\/$/, "");
-  const [priceLists, printersByProduct, labelsByProduct] = await Promise.all([
-    registerPriceLists(context),
-    readProductPrinters(
-      context.db,
-      context.identity.business_id,
-      productRows2.results.slice(0, limit).map((product) => String(product.id))
-    ),
-    readProductPrinters(
-      context.db,
-      context.identity.business_id,
-      productRows2.results.slice(0, limit).map((product) => String(product.id)),
-      "Label Printer"
-    )
-  ]);
-  const result = await priced(
-    env,
-    deps,
-    context,
-    productRows2.results.slice(0, limit),
-    priceLists.map((rule) => rule.id)
-  );
-  const normalProducts = new Map(productRows2.results.slice(0, limit).map((product) => [
-    product.id,
-    result.productAtPrice(product, result.pricing.normalId)
-  ]));
-  const priceVariants = /* @__PURE__ */ new Map();
-  for (const row of result.priceRows) {
-    const key = `${row.productId}:${row.targetKey}`;
-    const variants = priceVariants.get(key) ?? [];
-    variants.push([String(row.priceListId), priceMinor(Number(row.priceCents), currency)]);
-    priceVariants.set(key, variants);
-  }
-  const variantsFor = /* @__PURE__ */ __name((key) => Object.fromEntries(priceVariants.get(key) ?? []), "variantsFor");
-  return respond({
-    catalog_version,
-    currency,
-    price_list_id: result.pricing.activeId,
-    normal_price_list_id: result.pricing.normalId,
-    price_lists: priceLists.map(({ id: id2, name, is_normal }) => ({ id: id2, name, is_normal: Boolean(is_normal) })),
-    mode: context.config.catalog_mode,
-    nodes: nodeRows.results.map(({ image_media_id, image_object_key, ...node }) => ({
-      ...node,
-      image_url: publicMediaBase && image_object_key ? `${publicMediaBase}/${String(image_object_key).split("/").map(encodeURIComponent).join("/")}` : node.image_url || (publicAssetBase && image_media_id ? `${publicAssetBase}/${image_media_id}` : null)
-    })),
-    page,
-    page_size: limit,
-    has_more: productRows2.results.length > limit,
-    products: result.products.map((product) => ({
-      id: product.id,
-      code: product.code,
-      name: product.name,
-      name_km: product.nameKm,
-      name_en: product.nameEn,
-      name_zh: product.nameZh,
-      description: product.description,
-      unit: product.unit,
-      allow_discount: Boolean(product.allowDiscount),
-      allow_change_price: Boolean(product.allowChangePrice),
-      is_open_product: Boolean(product.isOpenProduct),
-      allow_free: Boolean(product.allowFree),
-      allow_append_quantity: Boolean(product.allowAppendQuantity),
-      is_open_quantity: Boolean(product.isOpenQuantity),
-      is_open_price: Boolean(product.isOpenPrice),
-      allow_send_to_kitchen: Boolean(product.allowSendToKitchen),
-      label_printers: labelsByProduct.get(String(product.id)) ?? [],
-      printers: product.allowSendToKitchen ? printersByProduct.get(String(product.id)) ?? [] : [],
-      image_url: product.imageUrl,
-      category_id: product.categoryId,
-      revenue_group: product.revenueGroup,
-      category_name: product.categoryName,
-      menu_ids: JSON.parse(String(product.menuIds)),
-      price_minor: priceMinor(product.priceCents, currency),
-      normal_price_minor: priceMinor(normalProducts.get(product.id)?.priceCents ?? product.priceCents, currency),
-      prices_by_list: variantsFor(`${product.id}:base`),
-      price_list_id: result.active.has(`${product.id}:base`) ? result.pricing.activeId : result.pricing.normalId,
-      portions: product.portions.map((portion) => ({
-        id: portion.id,
-        label: portion.label,
-        label_km: portion.labelKm,
-        label_en: portion.labelEn,
-        label_zh: portion.labelZh,
-        price_minor: priceMinor(Number(portion.priceCents), currency),
-        normal_price_minor: priceMinor(Number(
-          normalProducts.get(product.id)?.portions.find((entry) => entry.id === portion.id)?.priceCents ?? portion.priceCents
-        ), currency),
-        prices_by_list: variantsFor(`${product.id}:${portion.id}`),
-        price_list_id: result.active.has(`${product.id}:${portion.id}`) ? result.pricing.activeId : result.pricing.normalId
-      })),
-      modifier_groups: modifierGroups(product.modifierGroups, currency)
-    }))
-  });
-}
-__name(getCatalog, "getCatalog");
-function saleLineEdits(line) {
-  const free = line.is_free === void 0 ? false : boolean(line.is_free, "is_free");
-  const discount = integer(line.discount_minor ?? 0, "discount_minor", 0);
-  const discountBps = line.discount_bps == null ? null : integer(line.discount_bps, "discount_bps", 1, 1e4);
-  const discountNote = optionalText(line.discount_note, "discount note", 250);
-  const freeReason = optionalText(line.free_reason, "free item reason", 250);
-  if (free && (discount !== 0 || discountBps != null)) invalid("A free item cannot have a line discount");
-  if (discountNote != null && discount === 0 && discountBps == null)
-    invalid("A discount note requires a line discount");
-  if (!free && freeReason != null) invalid("A free item reason requires a free item");
-  return {
-    base_price_override_minor: line.base_price_override_minor == null ? null : integer(line.base_price_override_minor, "base_price_override_minor", 0),
-    is_free: free,
-    free_reason: freeReason,
-    discount_minor: discount,
-    discount_bps: discountBps,
-    discount_note: discountNote,
-    note: optionalText(line.note, "line note"),
-    price_change_reason: optionalText(line.price_change_reason, "price change reason", 250)
-  };
-}
-__name(saleLineEdits, "saleLineEdits");
-async function saleLines(env, deps, context, value, currency, taxMode, taxRate, taxRule, saved = []) {
-  const inputs = list(value, "lines", 60).map((entry) => {
-    const line = object(entry);
-    const previous = saved.find((old) => line.line_key != null && old.line_key === line.line_key);
-    requireLinePermissions(context, line, previous);
-    const modifiers2 = list(line.modifier_ids ?? [], "modifier_ids", 120).map(
-      (id2) => recordId(id2, "modifier ID")
-    );
-    if (new Set(modifiers2).size !== modifiers2.length)
-      invalid("Modifier IDs must be distinct");
-    return {
-      productId: recordId(line.product_id, "product_id"),
-      productName: line.product_name,
-      portionId: line.portion_id == null ? null : recordId(line.portion_id, "portion_id"),
-      modifiers: modifiers2,
-      quantity: saleQuantity(line.quantity),
-      edits: saleLineEdits(line),
-      priceListId: line.price_list_id == null ? void 0 : line.price_list_id === "" ? "" : recordId(line.price_list_id, "price_list_id"),
-      previous
-    };
-  });
-  if (!inputs.length) invalid("A bill needs at least one line");
-  const scope = catalogScope(context);
-  const rows = await sql(
-    context.db,
-    scope.products + " AND p.id IN (SELECT value FROM json_each(?4))",
-    ...scope.params,
-    context.profile.branch_id,
-    JSON.stringify([...new Set(inputs.map((line) => line.productId))])
-  ).all();
-  const ruleIds = [...new Set(inputs.flatMap((input) => input.priceListId ? [input.priceListId] : []))];
-  if (ruleIds.length > 0) {
-    const available = new Set((await registerPriceLists(context, ruleIds)).map((rule) => rule.id));
-    for (const input of inputs) {
-      const id2 = input.priceListId;
-      if (id2 && !available.has(id2) && !(input.previous?.price_list_id === id2 && input.previous.product_id === input.productId && input.previous.portion_id === input.portionId)) {
-        conflict("The selected price list is no longer available", "PRICE_LIST_UNAVAILABLE");
-      }
-    }
-  }
-  const result = await priced(env, deps, context, rows.results, ruleIds);
-  const products = new Map(rows.results.map((product) => [product.id, product]));
-  return inputs.map((input, index) => {
-    const raw = products.get(input.productId);
-    const activeId = input.priceListId ?? result.pricing.activeId;
-    const product = raw && result.productAtPrice(raw, activeId);
-    if (!product)
-      conflict(
-        "A product is unavailable for this profile",
-        "SELECTION_CHANGED"
-      );
-    let productName = product.name;
-    if (product.isOpenProduct) {
-      const customName = optionalText(input.productName ?? input.previous?.product_name, "open product name", 250);
-      if (!customName || input.edits.base_price_override_minor == null && !input.previous)
-        invalid("An open product needs a name and a price");
-      productName = customName;
-    }
-    const portion = product.portions.find(
-      (entry) => entry.id === input.portionId
-    );
-    if ((product.portions.length || input.portionId) && !portion) {
-      conflict("Choose an available portion", "SELECTION_CHANGED");
-    }
-    const modifiers2 = modifierGroups(product.modifierGroups, currency).flatMap(
-      (group) => {
-        const selected = group.options.filter(
-          (option) => input.modifiers.includes(option.id)
-        );
-        if (group.required && !selected.length || !group.multiple && selected.length > 1) {
-          conflict(
-            "Modifier selections do not satisfy this product's rules",
-            "SELECTION_CHANGED"
-          );
-        }
-        return selected.map((option) => ({ ...option, group_id: group.id }));
-      }
-    );
-    if (modifiers2.length !== input.modifiers.length)
-      conflict("A modifier is unavailable", "SELECTION_CHANGED");
-    const base = priceMinor(
-      Number(portion?.priceCents ?? product.priceCents),
-      currency
-    );
-    const unitPrice = input.edits.is_free ? 0 : (input.edits.base_price_override_minor ?? base) + modifiers2.reduce((sum2, option) => sum2 + option.price_minor, 0);
-    const gross = lineGross(unitPrice, input.quantity);
-    if (unitPrice < 0)
-      conflict(
-        "The selected options produce a negative line price",
-        "INVALID_PRICING"
-      );
-    if (gross > MAX_AMOUNT)
-      conflict("The line amount exceeds the POS limit", "AMOUNT_LIMIT");
-    const key = `${input.productId}:${input.portionId ?? "base"}`;
-    return {
-      id: newId("posl"),
-      line_number: index + 1,
-      product_id: input.productId,
-      product_code: product.code,
-      product_name: productName,
-      allow_discount: input.previous && input.previous.product_id === input.productId ? Number(input.previous.allow_discount) : Number(Boolean(product.allowDiscount)),
-      portion_id: input.portionId,
-      portion_name: portion ? String(
-        portion.label || portion.labelKm || portion.labelEn || portion.labelZh || ""
-      ) : null,
-      price_list_id: result.pricesFor(activeId).has(key) ? activeId : result.pricing.normalId,
-      modifiers: modifiers2,
-      quantity: input.quantity,
-      unit_price_minor: unitPrice,
-      ...input.edits,
-      ...saleLineTotals(gross, taxMode, taxRate, taxRule, input.edits.discount_minor, input.edits.discount_bps)
-    };
-  });
-}
-__name(saleLines, "saleLines");
-
-// worker/posApiTaxRules.ts
-function readTaxRules(value) {
-  if (!Array.isArray(value)) invalid("tax_rules must be an array");
-  const ids = /* @__PURE__ */ new Set();
-  return value.map((entry, index) => {
-    const rule = object(entry);
-    const prefix = "tax_rules[" + index + "].";
-    const id2 = rule.id === void 0 ? newId("tax") : recordId(rule.id, prefix + "id");
-    if (ids.has(id2)) invalid("Tax rule IDs must be unique within the profile");
-    ids.add(id2);
-    const name = /* @__PURE__ */ __name((key) => {
-      const value2 = rule[key];
-      return typeof value2 === "string" && !value2.trim() ? "" : string(value2, prefix + key);
-    }, "name");
-    const rate = /* @__PURE__ */ __name((key) => {
-      const value2 = rule[key];
-      if (typeof value2 !== "number" || !Number.isFinite(value2) || value2 < 0 || value2 > 100) {
-        invalid(prefix + key + " must be between 0 and 100");
-      }
-      return value2;
-    }, "rate");
-    const flag2 = /* @__PURE__ */ __name((key) => boolean(rule[key], prefix + key), "flag");
-    return {
-      id: id2,
-      tax_name: string(rule.tax_name, prefix + "tax_name"),
-      tax_mode: choice(rule.tax_mode === void 0 ? "disabled" : rule.tax_mode, prefix + "tax_mode", posTaxModes),
-      tax_1_name: name("tax_1_name"),
-      tax_1_rate: rate("tax_1_rate"),
-      calculate_tax_1_after_discount: flag2("calculate_tax_1_after_discount"),
-      tax_2_name: name("tax_2_name"),
-      tax_2_rate: rate("tax_2_rate"),
-      calculate_tax_2_after_adding_tax_1: flag2("calculate_tax_2_after_adding_tax_1"),
-      calculate_tax_2_after_discount: flag2("calculate_tax_2_after_discount"),
-      tax_3_name: name("tax_3_name"),
-      tax_3_rate: rate("tax_3_rate"),
-      calculate_tax_3_after_adding_tax_1: flag2("calculate_tax_3_after_adding_tax_1"),
-      calculate_tax_3_after_adding_tax_2: flag2("calculate_tax_3_after_adding_tax_2"),
-      calculate_tax_3_after_discount: flag2("calculate_tax_3_after_discount")
-    };
-  });
-}
-__name(readTaxRules, "readTaxRules");
-
-// worker/posApiShiftReports.ts
-var registerManager = /* @__PURE__ */ __name((role) => role === "manager" || role === "owner", "registerManager");
-function shiftNameColumns(alias) {
-  return `(SELECT display_name FROM users WHERE id=${alias}.opened_by) AS opened_by_name,
-    (SELECT display_name FROM users WHERE id=${alias}.closed_by) AS closed_by_name`;
-}
-__name(shiftNameColumns, "shiftNameColumns");
-function saleTotals(context, column, id2) {
-  return sql(
-    context.db,
-    `SELECT currency,secondary_exchange_rate AS exchange_rate,sum(total_minor) AS amount_minor,sum(tip_minor) AS tip_minor,
-      sum(CASE WHEN reverses_sale_id IS NULL THEN 1 ELSE 0 END) AS paid_bills,
-      sum(CASE WHEN reverses_sale_id IS NULL THEN total_minor ELSE 0 END) AS billed_minor,
-      sum(CASE WHEN reverses_sale_id IS NOT NULL THEN -total_minor ELSE 0 END) AS refunds_minor,
-      sum(CASE WHEN reverses_sale_id IS NOT NULL THEN 1 ELSE 0 END) AS refund_count,
-      sum(subtotal_minor) AS subtotal_minor,sum(discount_minor) AS discount_minor,sum(tax_minor) AS tax_minor
-    FROM sales WHERE ${column}=? AND status='paid' GROUP BY currency,secondary_exchange_rate`,
-    id2
-  );
-}
-__name(saleTotals, "saleTotals");
-function reportBills(context, column, id2) {
-  const shift = column === "shift_id";
-  const fields2 = `s.id,s.document_number,s.currency,s.total_minor,COALESCE(s.table_label,s.table_code) AS table_label,
-    s.reverses_sale_id,s.reason`;
-  return sql(context.db, `SELECT ${fields2},s.status,COALESCE(s.settled_at,s.created_at) AS at
-    FROM sales s WHERE s.${column}=? AND s.status='paid'
-    UNION ALL
-    SELECT ${fields2},s.status,s.updated_at AS at FROM ${shift ? "cashier_shifts" : "working_days"} p
-    JOIN sales s ON s.business_id=p.business_id AND s.branch_id=p.branch_id
-      ${shift ? "AND s.profile_id=p.profile_id" : ""}
-    WHERE p.id=? AND s.status='cancelled' AND julianday(s.updated_at)>=julianday(p.opened_at)
-      AND (p.closed_at IS NULL OR julianday(s.updated_at)<julianday(p.closed_at))
-      AND julianday(s.updated_at)<=julianday(?)`, id2, id2, context.now);
-}
-__name(reportBills, "reportBills");
-function reportProducts(context, column, id2) {
-  return sql(context.db, `SELECT s.currency,l.category_id,max(l.category_name) AS category_name,
-      l.product_id,max(l.product_name) AS product_name,l.portion_id,max(l.portion_name) AS portion_name,
-      max(l.modifiers_json) AS modifiers_json,sum(CAST(round(l.quantity*1000) AS INTEGER)) AS quantity_units,
-      sum(l.subtotal_minor) AS subtotal_minor
-    FROM sales s JOIN sale_products l ON l.sale_id=s.id
-    WHERE s.${column}=? AND s.status='paid' AND l.status<>'void'
-    GROUP BY s.currency,l.category_id,l.product_id,l.portion_id,
-      (SELECT json_group_array(json_extract(m.value,'$.id') ORDER BY json_extract(m.value,'$.id'))
-       FROM json_each(l.modifiers_json) m)`, id2);
-}
-__name(reportProducts, "reportProducts");
-function productRows(result) {
-  return result?.results.map(({ modifiers_json, ...row }) => ({
-    ...row,
-    modifiers: JSON.parse(String(modifiers_json))
-  }));
-}
-__name(productRows, "productRows");
-function periodPayments(context, column, id2) {
-  return sql(
-    context.db,
-    `SELECT p.payment_type_id,max(p.payment_type_name) AS payment_type_name,p.payment_kind,p.currency,
-      sum(p.amount_minor) AS amount_minor,
-      sum(CASE WHEN s.reverses_sale_id IS NULL THEN p.amount_minor ELSE 0 END) AS payments_minor,
-      sum(CASE WHEN s.reverses_sale_id IS NOT NULL THEN p.amount_minor ELSE 0 END) AS reversals_minor
-    FROM sales s JOIN active_sale_payments p ON p.sale_id=s.id
-    WHERE s.${column}=? AND s.status='paid'
-    GROUP BY p.payment_type_id,p.payment_kind,p.currency ORDER BY p.payment_type_id,p.currency`,
-    id2
-  );
-}
-__name(periodPayments, "periodPayments");
-async function shiftSummary(context, id2, includeBills, includeProducts, drawerCounts) {
-  const results = await context.db.batch([
-    saleTotals(context, "shift_id", id2),
-    periodPayments(context, "shift_id", id2),
-    sql(
-      context.db,
-      `SELECT currency,kind,sum(amount_minor) AS amount_minor FROM cash_floats
-      WHERE shift_id=? GROUP BY currency,kind`,
-      id2
-    ),
-    sql(
-      context.db,
-      `SELECT f.*,u.display_name AS created_by_name FROM cash_floats f
-      LEFT JOIN users u ON u.id=f.created_by WHERE f.shift_id=? AND f.kind<>'opening'
-      ORDER BY f.created_at DESC,f.id DESC LIMIT 10`,
-      id2
-    ),
-    ...drawerCounts == null ? [] : [drawerCounts],
-    ...includeBills ? [reportBills(context, "shift_id", id2)] : [],
-    ...includeProducts ? [reportProducts(context, "shift_id", id2)] : []
-  ]);
-  const products = includeProducts ? productRows(results.pop()) : void 0;
-  const billRows = includeBills ? results.pop().results : void 0;
-  const [sales, payments, cash, activity, drawer] = results;
-  return {
-    bill_rows: billRows,
-    product_rows: products,
-    sales: sales.results,
-    payments: payments.results,
-    cash: cash.results.filter((row) => row.kind !== "opening" || registerManager(context.identity.role)),
-    movements: activity.results,
-    drawer_counts: drawer?.results ?? []
-  };
-}
-__name(shiftSummary, "shiftSummary");
-async function daySummary(context, id2, includeBills, includeProducts) {
-  requireManager(context.identity.role);
-  const db = context.db;
-  const results = await db.batch([
-    saleTotals(context, "working_day_id", id2),
-    periodPayments(context, "working_day_id", id2),
-    sql(db, `SELECT f.currency,f.kind,sum(f.amount_minor) AS amount_minor FROM cash_floats f
-      JOIN cashier_shifts s ON s.id=f.shift_id WHERE s.working_day_id=? GROUP BY f.currency,f.kind`, id2),
-    sql(
-      db,
-      `SELECT s.id,s.profile_id,p.name AS profile_name,s.opened_at,s.closed_at,s.opened_by,s.closed_by,
-        ${shiftNameColumns("s")}
-      FROM cashier_shifts s JOIN pos_profiles p ON p.id=s.profile_id
-      WHERE s.working_day_id=? ORDER BY s.opened_at,s.id`,
-      id2
-    ),
-    sql(
-      db,
-      `SELECT s.id,s.profile_id,p.name AS profile_name,s.table_code,s.table_label,
-        s.currency,s.total_minor,s.customer_name FROM sales s
-      JOIN pos_profiles p ON p.id=s.profile_id WHERE s.working_day_id=? AND s.status IN ('open','submitted','bill_requested')
-      ORDER BY p.name,s.id`,
-      id2
-    ),
-    sql(
-      db,
-      `SELECT c.* FROM cashier_shift_closing_counts c
-      JOIN cashier_shifts s ON s.id=c.shift_id WHERE s.working_day_id=?
-      ORDER BY s.opened_at,s.id,c.payment_type_id,c.currency`,
-      id2
-    ),
-    sql(db, `SELECT profile_id FROM sales WHERE working_day_id=? AND status='paid' GROUP BY profile_id`, id2),
-    ...includeBills ? [reportBills(context, "working_day_id", id2)] : [],
-    ...includeProducts ? [reportProducts(context, "working_day_id", id2)] : []
-  ]);
-  const products = includeProducts ? productRows(results.pop()) : void 0;
-  const [sales, payments, cash, shifts, bills, counts, registers, detail] = results;
-  return {
-    bill_rows: detail?.results,
-    product_rows: products,
-    sales: sales.results,
-    shifts: shifts.results,
-    payments: payments.results,
-    cash: cash.results,
-    closing_counts: counts.results,
-    open_bills: bills.results,
-    register_count: new Set([...shifts.results, ...bills.results, ...registers.results].map((row) => row.profile_id)).size,
-    discrepancies: counts.results.filter((row) => row.variance_minor !== 0)
-  };
-}
-__name(daySummary, "daySummary");
-async function readShiftAudit(db, url, businessId) {
-  return respond(await pageOf(db, url, "events", `
-    WITH lifecycle AS MATERIALIZED (
-      SELECT id||':open' AS id,'open_day' AS action,opened_at AS occurred_at,opened_by AS actor_id,
-        branch_id,NULL AS profile_id,id AS reference,NULL AS reason,NULL AS reason_code,
-        NULL AS currency,NULL AS amount_minor,NULL AS counts_json,NULL AS original_actor_id
-      FROM working_days WHERE business_id=?1
-      UNION ALL SELECT id||':close','close_day',closed_at,closed_by,branch_id,NULL,id,NULL,NULL,NULL,NULL,NULL,NULL
-      FROM working_days WHERE business_id=?1 AND closed_at IS NOT NULL
-      UNION ALL SELECT id||':open','open_shift',opened_at,opened_by,branch_id,profile_id,id,NULL,NULL,NULL,NULL,NULL,NULL
-      FROM cashier_shifts WHERE business_id=?1
-      UNION ALL SELECT s.id||':close','close_shift',s.closed_at,s.closed_by,s.branch_id,s.profile_id,s.id,NULL,NULL,NULL,NULL,
-        (SELECT json_group_array(json_object('payment_type_id',payment_type_id,'payment_type_name',payment_type_name,'currency',currency,
-          'expected_minor',expected_minor,'declared_minor',declared_minor,'variance_minor',variance_minor,'note',note))
-          FROM cashier_shift_closing_counts WHERE shift_id=s.id),NULL
-      FROM cashier_shifts s WHERE s.business_id=?1 AND s.closed_at IS NOT NULL
-    ), adjustments AS MATERIALIZED (
-      SELECT r.id||':close','close_shift',r.previous_closed_at,r.previous_closed_by,s.branch_id,s.profile_id,s.id,
-        NULL,NULL,NULL,NULL,r.previous_counts_json,NULL
-      FROM cashier_shift_reopens r JOIN cashier_shifts s ON s.id=r.shift_id WHERE s.business_id=?1
-      UNION ALL SELECT r.id,'reopen_shift',r.reopened_at,r.reopened_by,s.branch_id,s.profile_id,s.id,r.reason,NULL,NULL,NULL,NULL,NULL
-      FROM cashier_shift_reopens r JOIN cashier_shifts s ON s.id=r.shift_id WHERE s.business_id=?1
-      UNION ALL SELECT f.id,f.kind,f.created_at,f.created_by,s.branch_id,s.profile_id,s.id,f.reason,f.reason_code,f.currency,f.amount_minor,NULL,NULL
-      FROM cash_floats f JOIN cashier_shifts s ON s.id=f.shift_id WHERE s.business_id=?1
-      UNION ALL SELECT r.command_id||':approve','recover_sync',r.approved_at,r.approved_by,r.branch_id,r.profile_id,
-        r.command_id,r.reason,NULL,NULL,NULL,NULL,r.operator_id
-      FROM pos_store_recoveries r WHERE r.business_id=?1
-    ), audit AS (
-      SELECT * FROM lifecycle UNION ALL SELECT * FROM adjustments
-    )
-    SELECT a.*,u.display_name AS actor_name,o.display_name AS original_actor_name,
-      b.name AS branch_name,p.name AS profile_name,business.timezone
-    FROM audit a LEFT JOIN users u ON u.id=a.actor_id LEFT JOIN users o ON o.id=a.original_actor_id
-    JOIN branches b ON b.id=a.branch_id LEFT JOIN pos_profiles p ON p.id=a.profile_id
-    JOIN businesses business ON business.id=b.business_id
-    ORDER BY a.occurred_at DESC,a.id DESC`, [businessId]));
-}
-__name(readShiftAudit, "readShiftAudit");
-
-// worker/posApiShifts.ts
-var dayColumns = "id document_number branch_id business_date timezone opened_at opened_by closed_at closed_by base_currency";
-var shiftColumns = "id document_number branch_id profile_id working_day_id opened_at opened_by closed_at closed_by activity_revision base_currency exchange_rate note";
-var dayJson = jsonRow("d", dayColumns);
-var shiftJson = jsonRow("s", shiftColumns);
-function selectDay(context, id2) {
-  return sql(
-    context.db,
-    `SELECT d.*, ${shiftNameColumns("d")} FROM working_days d WHERE business_id=? AND branch_id=?
-    AND ${id2 ? "id=?" : "closed_at IS NULL"}`,
-    context.identity.business_id,
-    context.profile.branch_id,
-    ...id2 ? [id2] : []
-  ).first();
-}
-__name(selectDay, "selectDay");
-function selectShift(context, id2, branch2 = false) {
-  return sql(
-    context.db,
-    `SELECT * FROM cashier_shifts WHERE business_id=? AND ${branch2 ? "branch_id" : "profile_id"}=?
-    AND ${id2 ? "id=?" : "closed_at IS NULL"}`,
-    context.identity.business_id,
-    branch2 ? context.profile.branch_id : context.profile.id,
-    ...id2 ? [id2] : []
-  ).first();
-}
-__name(selectShift, "selectShift");
-async function operatingContext(context, requireShift = true) {
-  const [day, shift] = await Promise.all([
-    context.config.working_day_enabled ? selectDay(context) : null,
-    context.config.cashier_shift_enabled && requireShift ? selectShift(context) : null
-  ]);
-  if (context.config.working_day_enabled && !day)
-    conflict("Open the working day first", "WORKING_DAY_REQUIRED");
-  if (context.config.cashier_shift_enabled && requireShift && (!shift || shift.working_day_id !== (day?.id ?? null))) {
-    conflict("Open a cashier shift first", "CASHIER_SHIFT_REQUIRED");
-  }
-  return { day, shift, businessDate: day?.business_date ?? context.localDate };
-}
-__name(operatingContext, "operatingContext");
-function openGuard(day, shift) {
-  return {
-    query: `(? IS NULL OR EXISTS (SELECT 1 FROM working_days WHERE id=? AND closed_at IS NULL))
-      AND (? IS NULL OR EXISTS (SELECT 1 FROM cashier_shifts WHERE id=? AND closed_at IS NULL))`,
-    params: [
-      day?.id ?? null,
-      day?.id ?? null,
-      shift?.id ?? null,
-      shift?.id ?? null
-    ]
-  };
-}
-__name(openGuard, "openGuard");
-function updateShiftActivity(context, shift) {
-  return shift ? [
-    sql(
-      context.db,
-      "UPDATE cashier_shifts SET activity_revision=activity_revision+1 WHERE id=?",
-      shift.id
-    )
-  ] : [];
-}
-__name(updateShiftActivity, "updateShiftActivity");
-var dayResult = /* @__PURE__ */ __name((id2) => ({
-  query: `SELECT ${dayJson} FROM working_days d WHERE d.id=?`,
-  params: [id2]
-}), "dayResult");
-var closingCounts = `SELECT payment_type_id,payment_type_name,currency,
-  expected_minor,declared_minor,variance_minor,note FROM cashier_shift_closing_counts`;
-var shiftResult = /* @__PURE__ */ __name((id2) => ({
-  query: `SELECT ${jsonRow("s", shiftColumns, {
-    business_date: "coalesce(d.business_date,s.business_date,date(s.opened_at))",
-    opened_by_name: "(SELECT display_name FROM users WHERE id=s.opened_by)",
-    closed_by_name: "(SELECT display_name FROM users WHERE id=s.closed_by)",
-    profile_name: "p.name",
-    closing_counts: `json((SELECT json_group_array(json_object('payment_type_id',payment_type_id,
-      'payment_type_name',payment_type_name,'currency',currency,'expected_minor',expected_minor,
-      'declared_minor',declared_minor,'variance_minor',variance_minor,'note',note) ORDER BY payment_type_id,currency)
-      FROM cashier_shift_closing_counts WHERE shift_id=s.id))`
-  })} AS value FROM cashier_shifts s JOIN pos_profiles p ON p.id=s.profile_id
-    LEFT JOIN working_days d ON d.id=s.working_day_id WHERE s.id=?`,
-  params: [id2]
-}), "shiftResult");
-async function currentOperations(context) {
-  const { db, identity, profile, config } = context;
-  const [day, shift] = await Promise.all([
-    config.working_day_enabled ? sql(
-      db,
-      `SELECT d.*, ${shiftNameColumns("d")} FROM working_days d
-      WHERE business_id=? AND branch_id=? AND closed_at IS NULL`,
-      identity.business_id,
-      profile.branch_id
-    ).first() : null,
-    config.cashier_shift_enabled ? sql(
-      db,
-      `SELECT ${shiftColumns.replaceAll(" ", ",")}, ${shiftNameColumns("s")} FROM cashier_shifts s
-      WHERE business_id=? AND profile_id=? AND closed_at IS NULL`,
-      identity.business_id,
-      profile.id
-    ).first() : null
-  ]);
-  return { working_day: day, cashier_shift: shift };
-}
-__name(currentOperations, "currentOperations");
-var latestShift = `s.id=(SELECT newer.id FROM cashier_shifts newer
-  WHERE newer.business_id=s.business_id AND newer.profile_id=s.profile_id
-  ORDER BY newer.opening_sequence DESC,newer.opened_at DESC,newer.id DESC LIMIT 1)`;
-var reopenEligible = `s.closed_at IS NOT NULL AND ${latestShift}
-  AND NOT EXISTS(SELECT 1 FROM cashier_shifts active
-    WHERE active.profile_id=s.profile_id AND active.closed_at IS NULL)
-  AND (s.working_day_id IS NULL OR EXISTS(SELECT 1 FROM working_days d
-    WHERE d.id=s.working_day_id AND d.closed_at IS NULL))`;
-async function readOperations(context, url, resource, id2, action) {
-  const { db, identity, profile } = context;
-  const days = resource === "working-days";
-  const manager = registerManager(identity.role);
-  const branch2 = manager && url.searchParams.get("scope") === "branch";
-  const includeBills = url.searchParams.get("include_bills") === "true";
-  const includeProducts = url.searchParams.get("include_products") === "true";
-  if (!id2) {
-    const table = days ? "working_days" : "cashier_shifts";
-    const date = url.searchParams.get("business_date");
-    if (days && url.searchParams.has("closed")) {
-      requireManager(identity.role);
-      if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) invalid("Choose a valid business date");
-      return respond(await pageOf(
-        db,
-        url,
-        table,
-        `SELECT d.*, ${shiftNameColumns("d")} FROM working_days d
-        WHERE d.business_id=? AND d.branch_id=? AND d.closed_at IS NOT NULL ${date ? "AND d.business_date=?" : ""}
-        ORDER BY d.opened_at DESC,d.id DESC`,
-        [identity.business_id, profile.branch_id, ...date ? [date] : []]
-      ));
-    }
-    const businessDate = "coalesce(d.business_date,s.business_date,(SELECT min(business_date) FROM sales WHERE shift_id=s.id),date(s.opened_at))";
-    if (!days && (date || branch2 || url.searchParams.has("closed"))) {
-      const filters = [`s.business_id=? AND s.${branch2 ? "branch_id" : "profile_id"}=?`];
-      const params = [identity.business_id, branch2 ? profile.branch_id : profile.id];
-      if (date) {
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) invalid("Choose a valid business date");
-        filters.push(`${businessDate}=?`);
-        params.push(date);
-      }
-      if (url.searchParams.has("closed")) filters.push("s.closed_at IS NOT NULL");
-      for (const column of ["profile_id", "opened_by"]) {
-        const filter = url.searchParams.get(column);
-        if (branch2 && filter) {
-          filters.push(`s.${column}=?`);
-          params.push(recordId(filter, column));
-        }
-      }
-      const data = await pageOf(
-        db,
-        url,
-        table,
-        `SELECT s.id,s.document_number,s.profile_id,s.working_day_id,s.opened_at,s.opened_by,s.closed_at,s.closed_by,s.note,
-          ${businessDate} AS business_date,p.name AS profile_name,${shiftNameColumns("s")},
-          (SELECT count(*) FROM cashier_shift_closing_counts c WHERE c.shift_id=s.id) AS count_rows,
-          (SELECT count(*) FROM cashier_shift_closing_counts c WHERE c.shift_id=s.id AND c.variance_minor<>0) AS variance_rows
-        FROM cashier_shifts s JOIN pos_profiles p ON s.profile_id=p.id
-        LEFT JOIN working_days d ON s.working_day_id=d.id
-        WHERE ${filters.join(" AND ")} ORDER BY s.opened_at DESC,s.id DESC`,
-        params
-      );
-      if (!branch2) return respond(data);
-      const [registers, operators] = await db.batch([
-        sql(
-          db,
-          "SELECT id,name FROM pos_profiles WHERE business_id=? AND branch_id=? ORDER BY name,id",
-          identity.business_id,
-          profile.branch_id
-        ),
-        sql(
-          db,
-          `SELECT DISTINCT s.opened_by AS id,u.display_name AS name FROM cashier_shifts s
-          LEFT JOIN users u ON u.id=s.opened_by WHERE s.business_id=? AND s.branch_id=? ORDER BY u.display_name,s.opened_by`,
-          identity.business_id,
-          profile.branch_id
-        )
-      ]);
-      return respond({ ...data, registers: registers.results, operators: operators.results });
-    }
-    const columns = (days ? dayColumns : shiftColumns).replaceAll(" ", ",");
-    return respond(
-      await pageOf(
-        db,
-        url,
-        table,
-        `SELECT ${columns} FROM ${table}
-      WHERE business_id=? AND ${days ? "branch_id" : "profile_id"}=? ORDER BY opened_at DESC,id DESC`,
-        [identity.business_id, days ? profile.branch_id : profile.id]
-      )
-    );
-  }
-  if (days && action === "summary") {
-    const day = await selectDay(context, id2);
-    if (!day) missing("Working day");
-    return respond({ ...day, ...await daySummary(context, id2, includeBills, includeProducts) });
-  }
-  if (days && !action) {
-    const row2 = await sql(
-      db,
-      `SELECT ${dayColumns.replaceAll(" ", ",")} FROM working_days
-      WHERE business_id=? AND branch_id=? AND id=?`,
-      identity.business_id,
-      profile.branch_id,
-      id2
-    ).first();
-    if (!row2) missing("Working day");
-    return respond(row2);
-  }
-  if (days) missing("Endpoint");
-  const shift = await selectShift(context, id2, branch2 && action === "summary");
-  if (!shift) missing("Cashier shift");
-  if (action === "summary") {
-    if (branch2 && !shift.closed_at && !await selectShift(context, id2)) missing("Cashier shift");
-    const result2 = shiftResult(id2);
-    const [details, summary, eligible] = await Promise.all([
-      sql(db, result2.query, ...result2.params).first("value"),
-      shiftSummary(context, id2, includeBills, includeProducts, manager && !shift.closed_at ? expectedCounts(db, id2) : void 0),
-      manager && context.config.cashier_shift_enabled && context.config.working_day_enabled === Boolean(shift.working_day_id) ? sql(
-        db,
-        `SELECT 1 FROM cashier_shifts s WHERE s.id=? AND s.profile_id=? AND ${reopenEligible}`,
-        id2,
-        profile.id
-      ).first() : null
-    ]);
-    return respond({ ...JSON.parse(details), ...summary, tenders: shiftTenders(shift), can_reopen: eligible !== null });
-  }
-  if (action === "cash-floats") {
-    return respond(
-      await pageOf(
-        db,
-        url,
-        "cash_floats",
-        `SELECT f.*,u.display_name AS created_by_name FROM cash_floats f
-        LEFT JOIN users u ON u.id=f.created_by
-        WHERE f.shift_id=? ORDER BY f.created_at,f.id`,
-        [id2]
-      )
-    );
-  }
-  if (action === "reconciliation") {
-    if (shift.closed_at) {
-      const { results } = await sql(
-        db,
-        `${closingCounts} WHERE shift_id=? ORDER BY payment_type_id,currency`,
-        id2
-      ).all();
-      return respond({
-        shift_id: id2,
-        activity_revision: shift.activity_revision,
-        counts: results
-      });
-    }
-    const { revision: revision4, rows, pendingBillIds } = await reconciliationSnapshot(db, id2);
-    return respond({
-      shift_id: id2,
-      activity_revision: revision4.activity_revision,
-      pending_bill_ids: pendingBillIds,
-      counts: manager || context.config.show_cash_float_closing_amount !== false ? rows : rows.map(({ payment_type_id, payment_type_name, currency, payment_kind }) => ({ payment_type_id, payment_type_name, currency, payment_kind }))
-    });
-  }
-  if (action) missing("Endpoint");
-  const result = shiftResult(id2);
-  const row = await sql(db, result.query, ...result.params).first(
-    "value"
-  );
-  return respond(JSON.parse(row));
-}
-__name(readOperations, "readOperations");
-async function writeDay(context, command, id2) {
-  const { db, identity, profile, now } = context;
-  const { business_id: businessId, user_id: actor } = identity;
-  requirePosPermission(context, id2 ? "allow_close_working_day" : "allow_start_working_day");
-  if (id2 && context.config.allow_close_working_day === false)
-    throw new PosError(403, "PROFILE_WORKING_DAY_CLOSE_FORBIDDEN", "This POS profile is not allowed to close the working day");
-  if (!id2) {
-    if (!context.config.working_day_enabled)
-      conflict("Working days are disabled on this profile", "FEATURE_DISABLED");
-    if (await selectDay(context))
-      conflict(
-        "A working day is already open for this branch",
-        "WORKING_DAY_OPEN"
-      );
-    const day2 = context.storeImport?.resourceId ?? newId("posd");
-    return command.commit(
-      201,
-      { query: "1", params: [] },
-      [
-        sql(
-          db,
-          `INSERT INTO working_days(id,business_id,branch_id,business_date,timezone,opened_at,opened_by,base_currency)
-        VALUES (?,?,?,?,?,?,?,?)`,
-          day2,
-          businessId,
-          profile.branch_id,
-          context.localDate,
-          identity.timezone,
-          now,
-          actor,
-          context.storeImport?.baseCurrency ?? identity.currency
-        ),
-        issueDocuments(context, "working_day", context.localDate, [{ id: day2, claim: command.body.document_claim }])
-      ],
-      dayResult(day2)
-    );
-  }
-  const day = await selectDay(context, id2);
-  if (!day) missing("Working day");
-  if (day.closed_at) conflict("This working day is already closed");
-  const canClose = `NOT EXISTS (SELECT 1 FROM cashier_shifts WHERE working_day_id=? AND closed_at IS NULL)
-    AND NOT EXISTS (SELECT 1 FROM sales WHERE working_day_id=? AND status IN ('open','submitted','bill_requested'))`;
-  const allowed2 = await sql(
-    db,
-    "SELECT " + canClose + " AS allowed",
-    id2,
-    id2
-  ).first("allowed");
-  if (!allowed2)
-    conflict(
-      "Close the working day's shifts and settle or cancel its open bills",
-      "WORKING_DAY_HAS_ACTIVITY"
-    );
-  return command.commit(
-    200,
-    {
-      query: `EXISTS (SELECT 1 FROM working_days WHERE id=? AND closed_at IS NULL) AND ${canClose}`,
-      params: [id2, id2, id2],
-      allowReadOnly: true
-    },
-    [
-      sql(
-        db,
-        "UPDATE working_days SET closed_at=?,closed_by=? WHERE id=?",
-        now,
-        actor,
-        id2
-      )
-    ],
-    dayResult(id2)
-  );
-}
-__name(writeDay, "writeDay");
-var countKey = /* @__PURE__ */ __name((row) => `${row.payment_type_id}:${row.currency}`, "countKey");
-function expectedCounts(db, shiftId) {
-  return sql(
-    db,
-    `WITH configured(payment_type_id,payment_type_name,payment_kind,currency) AS (
-      SELECT json_extract(t.value,'$.id'),json_extract(t.value,'$.name'),json_extract(t.value,'$.kind'),currency.value
-      FROM cashier_shifts s,json_each(s.payment_types_json) t,
-        json_each(CASE WHEN json_type(t.value,'$.currency')='text'
-          THEN json_array(json_extract(t.value,'$.currency'))
-          ELSE json_extract(t.value,'$.currencies') END) currency WHERE s.id=?1
-    ), payments AS (
-      SELECT coalesce(t.payment_type_id, CASE WHEN p.payment_kind='cash' THEN (
-        SELECT min(d.payment_type_id) FROM configured d WHERE d.payment_kind='cash' AND d.currency=p.currency
-      ) END, p.payment_type_id) AS tender_id, p.*
-      FROM sales s JOIN active_sale_payments p ON p.sale_id=s.id
-      LEFT JOIN configured t ON t.payment_type_id=p.payment_type_id AND t.currency=p.currency
-      WHERE s.shift_id=?1 AND s.status='paid'
-    ), entries(payment_type_id,payment_type_name,payment_kind,currency,kind,amount) AS (
-      SELECT payment_type_id,payment_type_name,payment_kind,currency,'configured',0 FROM configured
-      UNION ALL
-      SELECT f.payment_type_id,t.payment_type_name,t.payment_kind,f.currency,f.kind,f.amount_minor
-      FROM cash_floats f JOIN configured t ON t.payment_type_id=f.payment_type_id AND t.currency=f.currency
-      WHERE f.shift_id=?1
-      UNION ALL
-      SELECT p.tender_id,coalesce(t.payment_type_name,p.payment_type_name),p.payment_kind,p.currency,'sale',p.amount_minor
-      FROM payments p LEFT JOIN configured t ON t.payment_type_id=p.tender_id AND t.currency=p.currency
-    ) SELECT payment_type_id,max(payment_type_name) AS payment_type_name,max(payment_kind) AS payment_kind,currency,
-      sum(CASE WHEN kind='opening' THEN amount ELSE 0 END) AS opening_minor,
-      sum(CASE WHEN kind='sale' THEN amount ELSE 0 END) AS sales_minor,
-      sum(CASE WHEN kind='cash_in' THEN amount ELSE 0 END) AS cash_in_minor,
-      sum(CASE WHEN kind='cash_out' THEN amount ELSE 0 END) AS cash_out_minor,
-      sum(CASE WHEN kind='cash_out' THEN -amount ELSE amount END) AS expected_minor
-      FROM entries GROUP BY payment_type_id,currency ORDER BY payment_type_id,currency`,
-    shiftId
-  );
-}
-__name(expectedCounts, "expectedCounts");
-var pendingShiftBills = `SELECT sale.id FROM sales sale JOIN cashier_shifts shift ON shift.profile_id=sale.profile_id
-  WHERE shift.id=? AND sale.status IN ('open','submitted','bill_requested')`;
-async function reconciliationSnapshot(db, id2) {
-  const [revision4, totals, pending] = await db.batch([
-    sql(db, "SELECT activity_revision,closed_at FROM cashier_shifts WHERE id=?", id2),
-    expectedCounts(db, id2),
-    sql(db, pendingShiftBills, id2)
-  ]);
-  return {
-    pendingBillIds: pending.results.map((row) => row.id),
-    revision: revision4.results[0],
-    rows: totals.results
-  };
-}
-__name(reconciliationSnapshot, "reconciliationSnapshot");
-function declaredCounts(body, rows, requireVarianceNotes = false, fallbackNote = null) {
-  const input = list(body.counts, "counts", 1e3).map((raw) => {
-    const count = object(raw);
-    return {
-      payment_type_id: recordId(count.payment_type_id, "payment_type_id"),
-      currency: currencyOf(count.currency),
-      declared_minor: integer(count.declared_minor, "declared_minor", -MAX_AMOUNT),
-      expected_minor: count.expected_minor,
-      note: optionalText(typeof count.note === "string" ? count.note.trim() : count.note, "closing count note", 500)
-    };
-  });
-  const declared = new Map(input.map((entry) => [countKey(entry), entry]));
-  if (input.length !== rows.length || declared.size !== input.length || rows.some((row) => !declared.has(countKey(row))))
-    invalid("Send one declared amount for every payment type and currency in the reconciliation");
-  if (rows.some((row) => row.payment_kind === "cash" && declared.get(countKey(row)).declared_minor < 0))
-    invalid("Declared cash amounts must be zero or positive");
-  if (requireVarianceNotes) {
-    for (const row of rows) {
-      const entry = declared.get(countKey(row));
-      if (entry.declared_minor !== row.expected_minor && !entry.note && fallbackNote)
-        entry.note = fallbackNote;
-    }
-    const unexplained = rows.find((row) => {
-      const entry = declared.get(countKey(row));
-      return entry.declared_minor !== row.expected_minor && !entry.note;
-    });
-    if (unexplained)
-      invalid(`A note explaining the variance is required for ${unexplained.payment_type_name} (${unexplained.currency})`);
-  }
-  return declared;
-}
-__name(declaredCounts, "declaredCounts");
-async function reviewShift(context, id2, body) {
-  if (!await selectShift(context, id2)) missing("Cashier shift");
-  const { revision: revision4, rows, pendingBillIds } = await reconciliationSnapshot(context.db, id2);
-  if (revision4.closed_at) conflict("This cashier shift is closed", "CASHIER_SHIFT_CLOSED");
-  if (integer(body.activity_revision, "activity_revision", 1) !== revision4.activity_revision)
-    conflict("Refresh the shift reconciliation", "RECONCILIATION_CHANGED");
-  const declared = declaredCounts(body, rows);
-  return respond({
-    shift_id: id2,
-    activity_revision: revision4.activity_revision,
-    pending_bill_ids: pendingBillIds,
-    counts: rows.map((row) => {
-      const { declared_minor: amount, note } = declared.get(countKey(row));
-      return { ...row, declared_minor: amount, variance_minor: amount - row.expected_minor, note };
-    })
-  });
-}
-__name(reviewShift, "reviewShift");
-function validateFloatTender(entry, types) {
-  const currency = currencyOf(entry.currency);
-  const id2 = recordId(entry.payment_type_id, "payment_type_id");
-  const type = types.find(
-    (type2) => type2.id === id2 && type2.currency === currency
-  );
-  if (!type || !allowsCashFloat(type))
-    invalid("Choose a payment type and currency that allow cash floats");
-  return { currency, payment_type_id: id2 };
-}
-__name(validateFloatTender, "validateFloatTender");
-function shiftTenders(shift) {
-  const types = JSON.parse(shift.payment_types_json);
-  return types.flatMap((type) => (type.currency ? [type.currency] : type.currencies ?? []).map((currency) => ({ payment_type_id: type.id, payment_type_name: type.name, currency })));
-}
-__name(shiftTenders, "shiftTenders");
-async function writeShift(context, command, id2, action) {
-  if (!id2) requirePosPermission(context, "allow_start_cashier_shift");
-  if (action === "close") requirePosPermission(context, "allow_close_cashier_shift");
-  const { db, identity, profile, config, now } = context;
-  const actor = identity.user_id;
-  if (!id2) {
-    if (!config.cashier_shift_enabled)
-      conflict(
-        "Cashier shifts are disabled on this profile",
-        "FEATURE_DISABLED"
-      );
-    if (await selectShift(context))
-      conflict(
-        "A cashier shift is already open on this profile",
-        "CASHIER_SHIFT_OPEN"
-      );
-    const [{ day }, types] = await Promise.all([
-      operatingContext(context, false),
-      context.storeImport?.shiftPaymentTypes ?? paymentTypes(context)
-    ]);
-    const opening = list(
-      command.body.opening_cash ?? [],
-      "opening_cash",
-      40
-    ).map((raw) => {
-      const entry = object(raw);
-      return {
-        ...validateFloatTender(entry, types),
-        amount_minor: integer(entry.amount_minor, "amount_minor", 0)
-      };
-    });
-    const keys = new Set(opening.map(countKey));
-    if (keys.size !== opening.length)
-      invalid("Provide one opening balance per payment type and currency");
-    const rawNote = command.body.note;
-    const note = optionalText(
-      typeof rawNote === "string" ? rawNote.trim() : rawNote,
-      "shift note"
-    );
-    const shift2 = context.storeImport?.resourceId ?? newId("poss");
-    const writes = [
-      sql(
-        db,
-        `INSERT INTO cashier_shifts
-      (id,business_id,branch_id,profile_id,working_day_id,opened_at,opened_by,payment_types_json,base_currency,exchange_rate,business_date,note,opening_sequence)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,(
-        SELECT coalesce(max(opening_sequence),0)+1 FROM cashier_shifts WHERE business_id=? AND profile_id=?
-      ))`,
-        shift2,
-        identity.business_id,
-        profile.branch_id,
-        profile.id,
-        day?.id ?? null,
-        now,
-        actor,
-        JSON.stringify(types),
-        context.storeImport?.baseCurrency ?? identity.currency,
-        context.storeImport?.exchangeRate ?? String(identity.secondary_exchange_rate),
-        day?.business_date ?? context.localDate,
-        note,
-        identity.business_id,
-        profile.id
-      )
-    ];
-    for (const type of types.filter(allowsCashFloat)) {
-      const amount = opening.find(
-        (entry) => entry.payment_type_id === type.id && entry.currency === type.currency
-      )?.amount_minor ?? 0;
-      writes.push(
-        sql(
-          db,
-          `INSERT INTO cash_floats(id,shift_id,payment_type_id,currency,kind,amount_minor,created_at,created_by)
-          VALUES (?,?,?,?,'opening',?,?,?)`,
-          newId("posf"),
-          shift2,
-          type.id,
-          type.currency,
-          amount,
-          now,
-          actor
-        )
-      );
-    }
-    return command.commit(
-      201,
-      openGuard(day, null),
-      [...writes, issueDocuments(context, "cashier_shift", day?.business_date ?? context.localDate, [{ id: shift2, claim: command.body.document_claim }])],
-      shiftResult(shift2)
-    );
-  }
-  const shift = await selectShift(context, id2);
-  if (!shift) missing("Cashier shift");
-  if (action === "reopen") {
-    requireManager(identity.role);
-    const reason = string(command.body.reason, "reason", 500);
-    const guard = `EXISTS(SELECT 1 FROM cashier_shifts s WHERE s.id=? AND ${reopenEligible})`;
-    if (!config.cashier_shift_enabled || config.working_day_enabled !== Boolean(shift.working_day_id) || !await sql(db, `SELECT ${guard} AS allowed`, id2).first("allowed"))
-      conflict("Only the latest eligible shift can be reopened", "SHIFT_REOPEN_UNAVAILABLE");
-    return command.commit(200, { query: guard, params: [id2], manager: true }, [
-      sql(db, `INSERT INTO cashier_shift_reopens
-        (id,shift_id,reopened_at,reopened_by,reason,previous_closed_at,previous_closed_by,previous_counts_json)
-        SELECT ?,s.id,?,?,?,s.closed_at,s.closed_by,
-          (SELECT json_group_array(json_object('payment_type_id',payment_type_id,'payment_type_name',payment_type_name,
-            'currency',currency,'expected_minor',expected_minor,'declared_minor',declared_minor,'variance_minor',variance_minor,'note',note))
-            FROM cashier_shift_closing_counts WHERE shift_id=s.id)
-        FROM cashier_shifts s WHERE s.id=?`, newId("posr"), now, actor, reason, id2),
-      sql(db, "DELETE FROM cashier_shift_closing_counts WHERE shift_id=?", id2),
-      sql(db, "UPDATE cashier_shifts SET closed_at=NULL,closed_by=NULL,activity_revision=activity_revision+1 WHERE id=?", id2)
-    ], shiftResult(id2));
-  }
-  if (shift.closed_at)
-    conflict("This cashier shift is closed", "CASHIER_SHIFT_CLOSED");
-  if (action === "cash-floats") {
-    const snapshot = JSON.parse(shift.payment_types_json);
-    const { currency, payment_type_id } = validateFloatTender(
-      command.body,
-      snapshot.flatMap(
-        ({ currency: currency2, currencies, ...type }) => (currency2 ? [currency2] : currencies ?? []).map((currency3) => ({ ...type, currency: currency3 }))
-      )
-    );
-    const kind = choice(command.body.kind, "kind", [
-      "cash_in",
-      "cash_out"
-    ]);
-    const amount = integer(command.body.amount_minor, "amount_minor", 1);
-    const reason = string(command.body.reason, "reason", 500);
-    const reasonCode = command.body.reason_code == null ? null : choice(command.body.reason_code, "reason_code", ["add_change", "safe_drop", "petty_cash", "correction", "other"]);
-    const float = context.storeImport?.resourceId ?? newId("posf");
-    return command.commit(
-      201,
-      openGuard(null, shift),
-      [
-        sql(
-          db,
-          `INSERT INTO cash_floats(id,shift_id,payment_type_id,currency,kind,amount_minor,reason,created_at,created_by,reason_code)
-        VALUES (?,?,?,?,?,?,?,?,?,?)`,
-          float,
-          id2,
-          payment_type_id,
-          currency,
-          kind,
-          amount,
-          reason,
-          now,
-          actor,
-          reasonCode
-        ),
-        ...updateShiftActivity(context, shift)
-      ],
-      {
-        query: `SELECT ${jsonRow("f", "id shift_id payment_type_id currency kind amount_minor reason created_at created_by")}
-      FROM cash_floats f WHERE id=?`,
-        params: [float]
-      }
-    );
-  }
-  const revision4 = integer(
-    command.body.activity_revision,
-    "activity_revision",
-    1
-  );
-  if (revision4 !== shift.activity_revision)
-    conflict("Refresh the shift reconciliation", "RECONCILIATION_CHANGED");
-  const { rows: results, pendingBillIds } = await reconciliationSnapshot(db, id2);
-  const acknowledged = context.storeImport ? null : command.body.acknowledged_pending_bill_ids ?? [];
-  if (acknowledged != null && (!Array.isArray(acknowledged) || acknowledged.some((value) => typeof value !== "string")))
-    invalid("Invalid pending bills");
-  if (Array.isArray(acknowledged) && pendingBillIds.some((bill) => !acknowledged.includes(bill)))
-    conflict("Review the pending bills before closing.", "SHIFT_PENDING_BILLS_CHANGED");
-  const rawClosingNote = command.body.closing_note;
-  const closingNote = optionalText(
-    typeof rawClosingNote === "string" ? rawClosingNote.trim() : rawClosingNote,
-    "closing note",
-    500
-  );
-  const declared = declaredCounts(command.body, results, true, closingNote);
-  if (context.storeImport) {
-    if (results.some((row) => declared.get(countKey(row)).expected_minor !== row.expected_minor)) {
-      conflict(
-        "The saved drawer amounts differ from the server ledger",
-        "RECONCILIATION_CHANGED"
-      );
-    }
-  }
-  return command.commit(
-    200,
-    {
-      query: "EXISTS (SELECT 1 FROM cashier_shifts WHERE id=? AND closed_at IS NULL AND activity_revision=?)" + (acknowledged == null ? "" : ` AND NOT EXISTS (${pendingShiftBills} AND sale.id NOT IN (SELECT value FROM json_each(?)))`),
-      params: acknowledged == null ? [id2, revision4] : [id2, revision4, id2, JSON.stringify(acknowledged)],
-      allowReadOnly: true
-    },
-    [
-      sql(
-        db,
-        "UPDATE cashier_shifts SET closed_at=?,closed_by=? WHERE id=?",
-        now,
-        actor,
-        id2
-      ),
-      sql(
-        db,
-        `INSERT INTO cashier_shift_closing_counts
-      (shift_id,payment_type_id,payment_type_name,currency,expected_minor,declared_minor,note)
-      SELECT ?,json_extract(value,'$.payment_type_id'),json_extract(value,'$.payment_type_name'),json_extract(value,'$.currency'),
-        json_extract(value,'$.expected_minor'),json_extract(value,'$.declared_minor'),json_extract(value,'$.note') FROM json_each(?)`,
-        id2,
-        JSON.stringify(
-          results.map((row) => ({
-            ...row,
-            declared_minor: declared.get(countKey(row)).declared_minor,
-            note: declared.get(countKey(row)).note
-          }))
-        )
-      ),
-      promoteProfile(context)
-    ],
-    shiftResult(id2)
-  );
-}
-__name(writeShift, "writeShift");
-
-// worker/posApiSales.ts
-var amountColumns = [
-  "subtotal_minor",
-  "discount_minor",
-  "tax_1_amount",
-  "tax_2_amount",
-  "tax_3_amount",
-  "tax_minor",
-  "total_minor"
-];
-var amountFields = amountColumns.join(" ");
-var amountInserts = amountColumns.map(() => "?").join(",");
-var amountReversal = amountColumns.map((column) => "-" + column).join(",");
-var calculatedAmounts = "total_tax_amount total_amount";
-var salesColumns = `id sale_type delivery_company document_number branch_id profile_id working_day_id shift_id reverses_sale_id status revision business_date
-  currency secondary_exchange_rate tax_mode tax_rate_bps ${amountFields} ${calculatedAmounts} tip_minor table_id table_code
-  table_label guest_cover customer_id customer_name note reason created_at created_by updated_at updated_by settled_at settled_by
-  split_root_id split_rounding_minor`;
-var lineColumns = `id line_number product_id revenue_group product_code product_name portion_id portion_name
-  price_list_id quantity unit_price_minor ${amountFields} note price_change_reason free_reason discount_bps discount_note`;
-var savedLineColumns = `${lineColumns} base_price_override_minor is_free allow_discount`;
-var paymentColumns = `id line_number payment_type_id payment_type_name payment_kind currency
-  entry_type amount_minor reference reverses_payment_id`;
-var reversalId = "(SELECT r.id FROM sales r WHERE r.reverses_sale_id=s.id)";
-var orderColumns2 = "line_key order_session ordered_at ordered_by ordered_by_name";
-var lineJson = jsonRow("l", `${lineColumns} ${calculatedAmounts} status ${orderColumns2} void_reason`, {
-  sale_id: "l.sale_id",
-  category_id: "l.category_id",
-  category_name: "l.category_name",
-  modifiers: "json(l.modifiers_json)",
-  base_price_override_minor: "l.base_price_override_minor",
-  allow_discount: "json(CASE WHEN l.allow_discount=1 THEN 'true' ELSE 'false' END)",
-  is_free: "json(CASE WHEN l.is_free=1 THEN 'true' ELSE 'false' END)"
-});
-var paymentJson = jsonRow("p", paymentColumns, { sale_id: "p.sale_id" });
-var actorNames = {
-  created_by_name: "COALESCE(NULLIF(json_extract(s.receipt_json,'$.created_by_name'),''),(SELECT display_name FROM users WHERE id=s.created_by))",
-  closed_by_name: "json_extract(s.receipt_json,'$.closed_by_name')"
-};
-var actorNameColumns = Object.entries(actorNames).map(([name, expression]) => expression + " AS " + name).join(",");
-var openingShiftSql = `CASE
-  WHEN json_type(s.receipt_json,'$.opening_shift_id') IS NOT NULL THEN json_extract(s.receipt_json,'$.opening_shift_id')
-  WHEN s.shift_id IS NOT NULL OR s.status NOT IN ('open','submitted','bill_requested') THEN s.shift_id
-  ELSE (SELECT CASE WHEN COUNT(*)=1 THEN MIN(h.id) END FROM cashier_shifts h
-    WHERE h.business_id=s.business_id AND h.profile_id=s.profile_id AND h.working_day_id IS s.working_day_id
-      AND julianday(s.created_at)>=julianday(h.opened_at)
-      AND (h.closed_at IS NULL OR julianday(s.created_at)<julianday(h.closed_at))
-      AND EXISTS (SELECT 1 FROM sale_products l WHERE l.sale_id=s.id AND l.ordered_at IS NOT NULL)
-      AND NOT EXISTS (SELECT 1 FROM sale_products l WHERE l.sale_id=s.id AND
-        (julianday(l.ordered_at) IS NULL OR julianday(l.ordered_at)<julianday(h.opened_at))))
-  END`;
-var saleJson = jsonRow("s", salesColumns, {
-  opening_shift_id: openingShiftSql,
-  ...actorNames,
-  business_id: "s.business_id",
-  sale_type_name: saleTypeNameSql(),
-  delivery_company_name: deliveryCompanyNameSql(),
-  additional_table_bill: "json(CASE WHEN s.additional_table_bill=1 THEN 'true' ELSE 'false' END)",
-  tax_rule: "json(s.tax_rule_json)",
-  bill_discount: "json(s.bill_discount_json)",
-  bill_discount_amount_minor: `CASE WHEN s.bill_discount_json IS NOT NULL THEN
-    s.discount_minor - COALESCE((SELECT SUM(l.discount_minor) FROM sale_products l
-      WHERE l.sale_id=s.id AND l.status<>'void'), 0) END`,
-  reversed_by_sale_id: reversalId,
-  receipt: "json(s.receipt_json)",
-  lines: `json((SELECT json_group_array(${lineJson} ORDER BY l.line_number) FROM sale_products l WHERE l.sale_id=s.id AND l.status<>'void'))`,
-  voided_lines: `json((SELECT json_group_array(${lineJson} ORDER BY l.ordered_at,l.rowid) FROM sale_products l WHERE l.sale_id=s.id AND l.status='void'))`,
-  payments: `json((SELECT json_group_array(${paymentJson} ORDER BY p.line_number) FROM active_sale_payments p WHERE p.sale_id=s.id))`
-});
-var resultOf = /* @__PURE__ */ __name((id2) => ({
-  query: `SELECT ${saleJson} AS value FROM sales s WHERE s.id=?`,
-  params: [id2]
-}), "resultOf");
-var saleStatuses = ["open", "submitted", "bill_requested", "paid", "cancelled"];
-function sumAmounts(lines) {
-  return Object.fromEntries(
-    amountColumns.map((column) => [column, lines.reduce((sum2, line) => sum2 + line[column], 0)])
-  );
-}
-__name(sumAmounts, "sumAmounts");
-function saleDiscount(context, value, existing) {
-  const saved = JSON.parse(existing?.bill_discount_json ?? "null");
-  if (value === void 0) return { discount: saved, changed: false };
-  let discount = null;
-  if (value !== null) {
-    const input = object(value);
-    const hasAmount = input.amount_minor != null;
-    if (hasAmount === (input.percent_bps != null)) invalid("Choose a bill discount amount or percentage");
-    const note = string(input.note, "bill discount note", 500);
-    discount = hasAmount ? { amount_minor: integer(input.amount_minor, "bill discount amount", 1), note } : { percent_bps: integer(input.percent_bps, "bill discount percentage", 1, 1e4), note };
-  }
-  const changed = JSON.stringify(discount) !== JSON.stringify(saved);
-  if (changed) requirePosPermission(context, "allow_discount_on_bill");
-  return { discount, changed };
-}
-__name(saleDiscount, "saleDiscount");
-function billDiscountBase(line) {
-  return line.allow_discount === 1 && line.discount_minor === 0 && line.discount_bps == null ? line.subtotal_minor : 0;
-}
-__name(billDiscountBase, "billDiscountBase");
-function discountedSaleAmounts(lines, discount, mode, bps, rule) {
-  const base = lines.reduce((sum2, line) => sum2 + billDiscountBase(line), 0);
-  if (!discount || !base) return sumAmounts(lines);
-  const allocate = /* @__PURE__ */ __name((numerator, denominator) => Number((2n * numerator + denominator) / (2n * denominator)), "allocate");
-  const amount = "amount_minor" in discount ? Math.min(discount.amount_minor, base) : allocate(BigInt(base) * BigInt(discount.percent_bps), 10000n);
-  let netThroughLine = 0;
-  let allocated = 0;
-  return sumAmounts(lines.map((line) => {
-    const eligible = billDiscountBase(line);
-    if (eligible === 0) return line;
-    netThroughLine += eligible;
-    const cumulative = allocate(BigInt(amount) * BigInt(netThroughLine), BigInt(base));
-    const share = cumulative - allocated;
-    allocated = cumulative;
-    return share === 0 ? line : saleLineTotals(
-      lineGross(line.unit_price_minor, line.quantity),
-      mode,
-      bps,
-      rule,
-      line.discount_minor + share
-    );
-  }));
-}
-__name(discountedSaleAmounts, "discountedSaleAmounts");
-function findSale(context, id2) {
-  return sql(
-    context.db,
-    "SELECT * FROM sales WHERE id=? AND business_id=? AND profile_id=?",
-    id2,
-    context.identity.business_id,
-    context.profile.id
-  ).first();
-}
-__name(findSale, "findSale");
-function checkSplitState(body, sale) {
-  if (body.split_root_id !== void 0 && body.split_root_id !== (sale?.split_root_id ?? null)) {
-    conflict("The split bills changed. Sync the split before editing or paying.", "BILL_CHANGED");
-  }
-}
-__name(checkSplitState, "checkSplitState");
-function validateBusinessDate(value) {
-  const parsed = /* @__PURE__ */ new Date(value + "T00:00:00Z");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(parsed.valueOf()) || parsed.toISOString().slice(0, 10) !== value)
-    invalid("Invalid business_date");
-}
-__name(validateBusinessDate, "validateBusinessDate");
-function billPostingDate(context, input, operatingDate) {
-  if (input == null) return operatingDate;
-  const value = string(input, "posting_date", 10);
-  validateBusinessDate(value);
-  if (value.startsWith("0000-")) invalid("Invalid posting_date");
-  if (context.config.cashier_shift_enabled && value !== operatingDate)
-    conflict("Posting date follows the required cashier shift", "POSTING_DATE_LOCKED");
-  return value;
-}
-__name(billPostingDate, "billPostingDate");
-async function readBusinessSales(db, url, businessId) {
-  const filters = ["s.business_id=?"];
-  const values = [businessId];
-  const status = url.searchParams.get("status");
-  const saleType = url.searchParams.get("sale_type");
-  if (saleType !== null) {
-    recordId(saleType, "sale_type");
-    filters.push("s.sale_type=?");
-    values.push(saleType);
-  }
-  const date = url.searchParams.get("business_date");
-  if (status !== null) {
-    choice(status, "status", saleStatuses);
-    filters.push("s.status=?");
-    values.push(status);
-  }
-  if (date !== null) {
-    validateBusinessDate(date);
-    filters.push("s.business_date=?");
-    values.push(date);
-  }
-  return respond(await pageOf(db, url, "sales", `
-    SELECT s.id,s.sale_type,s.delivery_company,${deliveryCompanyNameSql()} AS delivery_company_name,${saleTypeNameSql()} AS sale_type_name,s.document_number,s.business_date,s.created_at,s.customer_name,s.table_label,s.status,
-      s.currency,s.total_minor,s.total_amount,s.total_tax_amount,s.tip_minor,s.reverses_sale_id,${reversalId} AS reversed_by_sale_id,
-      b.name AS branch_name,p.name AS profile_name
-    FROM sales s
-    JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id
-    JOIN branches b ON b.id=s.branch_id AND b.business_id=s.business_id
-    WHERE ${filters.join(" AND ")}
-    ORDER BY s.created_at DESC,s.id DESC
-  `, values));
-}
-__name(readBusinessSales, "readBusinessSales");
-async function readSellingOverview(db, businessId, date, branchId) {
-  const { results } = await sql(db, `
-    SELECT currency,
-      COUNT(CASE WHEN status='paid' AND reverses_sale_id IS NULL THEN 1 END) AS completed_count,
-      COUNT(CASE WHEN status IN ('open','submitted','bill_requested') THEN 1 END) AS open_count,
-      SUM(CASE WHEN status='paid' THEN total_minor ELSE 0 END) AS net_minor
-    FROM sales WHERE business_id=? AND (status IN ('open','submitted','bill_requested') OR (status='paid' AND business_date=?)) AND (? IS NULL OR branch_id=?)
-    GROUP BY currency ORDER BY currency
-  `, businessId, date, branchId ?? null, branchId ?? null).all();
-  return respond({ business_date: date, currencies: results });
-}
-__name(readSellingOverview, "readSellingOverview");
-async function readSales(context, url, id2) {
-  const { db, identity, profile } = context;
-  if (id2) {
-    const result = resultOf(id2);
-    const row = await sql(
-      db,
-      result.query + " AND s.business_id=? AND s.profile_id=?",
-      id2,
-      identity.business_id,
-      profile.id
-    ).first("value");
-    if (!row) missing("Sale");
-    return respond(JSON.parse(row));
-  }
-  if (url.searchParams.has("history")) {
-    if (url.searchParams.get("history") !== "active" || ["status", "business_date", "table_id", "shift_id", "working_day_id", "sale_type"].some((field) => url.searchParams.has(field))) {
-      invalid("Use history=active without other sales filters");
-    }
-    return readActiveSales(context, url);
-  }
-  const filters = ["s.business_id=?", "s.profile_id=?"];
-  const values = [identity.business_id, profile.id];
-  for (const field of [
-    "status",
-    "business_date",
-    "table_id",
-    "shift_id",
-    "working_day_id",
-    "sale_type"
-  ]) {
-    const value = url.searchParams.get(field);
-    if (value === null) continue;
-    if (field === "status")
-      choice(value, "status", saleStatuses);
-    else if (field === "business_date") validateBusinessDate(value);
-    else recordId(value, field);
-    filters.push(`s.${field}=?`);
-    values.push(value);
-  }
-  const columns = salesColumns.split(/\s+/).map((column) => "s." + column).join(",");
-  return respond(
-    await pageOf(
-      db,
-      url,
-      "sales",
-      `SELECT ${columns},${actorNameColumns},${deliveryCompanyNameSql()} AS delivery_company_name,${saleTypeNameSql()} AS sale_type_name,${reversalId} AS reversed_by_sale_id
-    FROM sales s WHERE ${filters.join(" AND ")} ORDER BY s.created_at DESC,s.id DESC`,
-      values
-    )
-  );
-}
-__name(readSales, "readSales");
-async function readActiveSales(context, url) {
-  const { db, profile, identity, config } = context;
-  const { working_day: day, cashier_shift: shift } = await currentOperations(context);
-  const kind = config.cashier_shift_enabled ? "shift" : config.working_day_enabled ? "working_day" : "business_date";
-  const period = kind === "shift" ? shift : kind === "working_day" ? day : null;
-  const scopeId = kind === "business_date" ? context.localDate : period?.id;
-  const start = kind === "business_date" ? context.localDateStart : period?.opened_at;
-  const scope = typeof scopeId === "string" && typeof start === "string" && (kind !== "shift" || (shift?.working_day_id ?? null) === (day?.id ?? null)) && (!config.working_day_enabled || day) ? { profile_id: profile.id, kind, id: scopeId, opened_at: start } : null;
-  const paidScope = kind === "shift" ? "s.shift_id" : kind === "working_day" ? "s.working_day_id" : "s.business_date";
-  const columns = salesColumns.split(/\s+/).map((column) => "s." + column).join(",");
-  const from = url.searchParams.get("history_from");
-  const to = url.searchParams.get("history_to");
-  const ranged = from !== null || to !== null;
-  if (ranged) {
-    if (!from || !to || from > to) invalid("Invalid business date range");
-    validateBusinessDate(from);
-    validateBusinessDate(to);
-  }
-  const shiftSearch = url.searchParams.get("history_shift")?.trim();
-  const daySearch = url.searchParams.get("history_day")?.trim();
-  const clauses = [];
-  const bindings = [];
-  if (ranged) {
-    clauses.push("s.business_date BETWEEN ? AND ?");
-    bindings.push(from, to);
-  }
-  for (const [term, column, table] of [
-    [shiftSearch, "shift_id", "cashier_shifts"],
-    [daySearch, "working_day_id", "working_days"]
-  ]) {
-    if (!term) continue;
-    if (term.length > 120) invalid("Invalid period number");
-    clauses.push(`(instr(lower(s.${column}),lower(?))>0 OR s.${column} IN
-      (SELECT p.id FROM ${table} p WHERE p.business_id=? AND instr(lower(p.document_number),lower(?))>0))`);
-    bindings.push(term, identity.business_id, term);
-  }
-  const periodFilter = clauses.length ? clauses.join(" AND ") : `(s.status IN ('open','submitted','bill_requested') OR (s.status='paid' AND ${paidScope}=?)
-        OR (s.status='cancelled' AND julianday(s.updated_at)>=julianday(?) AND julianday(s.updated_at)<=julianday(?)))`;
-  const periodValues = clauses.length ? bindings : [scope?.id ?? null, scope?.opened_at ?? null, context.now];
-  const requestedIds = url.searchParams.get("history_ids")?.split(",") ?? [];
-  if (requestedIds.length > 20) invalid("Request up to 20 sales");
-  for (const id2 of requestedIds) recordId(id2, "history_id");
-  const idFilter = requestedIds.length ? ` AND s.id IN (${requestedIds.map(() => "?").join(",")})` : "";
-  const where = `FROM sales s WHERE s.business_id=? AND s.profile_id=? AND ? IS NOT NULL AND ${periodFilter}${idFilter}`;
-  const args = [identity.business_id, profile.id, scope?.id ?? null, ...periodValues, ...requestedIds];
-  const historyFields = `${deliveryCompanyNameSql()} AS delivery_company_name,${saleTypeNameSql()} AS sale_type_name,
-      (SELECT h.document_number FROM cashier_shifts h WHERE h.id=s.shift_id AND h.business_id=s.business_id) AS shift_number,
-      (SELECT d.document_number FROM working_days d WHERE d.id=s.working_day_id AND d.business_id=s.business_id) AS working_day_number,
-      (SELECT g.name FROM restaurant_tables t JOIN table_groups g ON g.id=t.group_id AND g.business_id=t.business_id
-        WHERE t.id=s.table_id AND t.business_id=s.business_id) AS table_group_name,
-      (SELECT json_group_array(DISTINCT p.payment_type_name) FROM active_sale_payments p WHERE p.sale_id=s.id AND p.entry_type<>'change') AS history_payment_names`;
-  const page = await pageOf(db, url, "sales", `
-    SELECT ${columns},${actorNameColumns},${historyFields},${reversalId} AS reversed_by_sale_id,
-      (SELECT COALESCE(SUM(l.quantity),0) FROM sale_products l WHERE l.sale_id=s.id AND l.status<>'void') AS item_quantity
-    ${where}
-    ORDER BY CASE s.status WHEN 'paid' THEN COALESCE(s.settled_at,s.created_at)
-      ELSE s.updated_at END DESC,s.id DESC
-  `, args);
-  const overview = page.has_more && page.page === 1 && url.searchParams.get("overview") === "1" ? (await sql(db, `SELECT s.id,s.revision,s.document_number,s.status,s.currency,s.total_minor,s.reverses_sale_id,s.created_at,
-        s.settled_at,s.updated_at,s.business_date,s.working_day_id,s.shift_id,s.table_id,s.table_label,s.table_code,
-        s.sale_type,s.delivery_company,s.customer_id,s.customer_name,${historyFields}
-        ${where}`, ...args).all()).results : void 0;
-  return respond({ ...page, history_scope: scope, history_overview: overview, history_ids: requestedIds.length ? requestedIds : void 0, history_filters: Object.fromEntries(
-    [...url.searchParams].filter(([key]) => ["history_from", "history_to", "history_shift", "history_day"].includes(key))
-  ) });
-}
-__name(readActiveSales, "readActiveSales");
-function allowsTablelessSale(code) {
-  return code.length > 0 && code !== "dine_in";
-}
-__name(allowsTablelessSale, "allowsTablelessSale");
-async function chooseTable(context, input, previous, saleType) {
-  const tableId = input === void 0 ? previous?.table_id ?? null : input === null ? null : recordId(input, "table_id");
-  if (!tableId) {
-    if (context.config.table_mode === "required" && !allowsTablelessSale(saleType))
-      invalid("This profile requires a table");
-    return { id: null, code: null, label: null, check: false };
-  }
-  if (context.config.table_mode === "disabled")
-    invalid("Tables are disabled on this profile");
-  if (tableId === previous?.table_id)
-    return {
-      id: tableId,
-      code: previous.table_code,
-      label: previous.table_label,
-      check: false
-    };
-  const row = await sql(
-    context.db,
-    `SELECT t.id,t.code,t.label,t.group_id FROM restaurant_tables t JOIN table_groups g
-    ON g.id=t.group_id AND g.business_id=t.business_id AND g.branch_id=t.branch_id
-    WHERE t.business_id=?1 AND t.branch_id=?2 AND t.id=?3 AND t.is_active=1 AND g.is_active=1
-      AND (?4 IS NULL OR g.id IN (SELECT value FROM json_each(?4)))`,
-    context.identity.business_id,
-    context.profile.branch_id,
-    tableId,
-    context.config.table_group_ids ? JSON.stringify(context.config.table_group_ids) : null
-  ).first();
-  if (!row) missing("Table");
-  return { ...row, check: true };
-}
-__name(chooseTable, "chooseTable");
-async function chooseCustomer(context, input, previous) {
-  if (input === void 0 && previous)
-    return { id: previous.customer_id, name: previous.customer_name };
-  const id2 = input == null ? context.config.default_customer_id : recordId(input, "customer_id");
-  const customer = await sql(
-    context.db,
-    "SELECT id,name FROM pos_customers WHERE business_id=? AND id=?",
-    context.identity.business_id,
-    id2
-  ).first();
-  if (!customer) missing("Customer");
-  return customer;
-}
-__name(chooseCustomer, "chooseCustomer");
-function openSaleGuard(guard, sale, revision4) {
-  return {
-    ...guard,
-    query: `${guard.query} AND EXISTS (SELECT 1 FROM sales WHERE id=? AND status IN ('open','submitted','bill_requested') AND revision=?)`,
-    params: [...guard.params, sale.id, revision4]
-  };
-}
-__name(openSaleGuard, "openSaleGuard");
-function assertRevision(sale, body, allowRequested = false) {
-  const revision4 = integer(body.revision, "revision", 1);
-  if (sale.status !== "open" && sale.status !== "submitted" && !(allowRequested && sale.status === "bill_requested"))
-    conflict("This bill is no longer open", "BILL_CLOSED");
-  if (revision4 !== sale.revision)
-    conflict("Refresh the bill and use its current revision", "BILL_CHANGED");
-  return revision4;
-}
-__name(assertRevision, "assertRevision");
-function assertExpectedContext(body, operating) {
-  if (body.expected_context === void 0) return;
-  const expected = object(body.expected_context);
-  const date = string(expected.business_date, "business_date", 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) invalid("Invalid business date");
-  const day = expected.working_day_id === null ? null : recordId(expected.working_day_id, "working_day_id");
-  const shift = expected.shift_id === null ? null : recordId(expected.shift_id, "shift_id");
-  if (date !== operating.businessDate || day !== (operating.day?.id ?? null) || shift !== (operating.shift?.id ?? null)) {
-    conflict(
-      "The expected working day or cashier shift has changed",
-      "SALE_CONTEXT_CHANGED"
-    );
-  }
-}
-__name(assertExpectedContext, "assertExpectedContext");
-function useSubmittedBusinessDate(body, operating) {
-  if (operating.day || operating.shift || body.expected_context === void 0) return;
-  const date = string(object(body.expected_context).business_date, "business_date", 10);
-  validateBusinessDate(date);
-  if (date <= operating.businessDate) operating.businessDate = date;
-}
-__name(useSubmittedBusinessDate, "useSubmittedBusinessDate");
-async function tableMerge(context, body, targetId, targetTable, workingDay) {
-  if (body.merge_bill !== true || !targetTable || body.move_table === true)
-    invalid("Select a destination table bill to merge");
-  if (body.merge_source_id == null) return null;
-  const sourceId = recordId(body.merge_source_id, "merge_source_id");
-  if (sourceId === targetId)
-    conflict("Cannot merge a bill into itself", "MERGE_SAME_BILL");
-  const source = await findSale(context, sourceId);
-  if (!source || source.working_day_id !== workingDay || !["open", "submitted", "bill_requested"].includes(source.status)) {
-    conflict("The original bill is no longer available to merge", "BILL_CHANGED");
-  }
-  if (source.status === "bill_requested")
-    requirePosPermission(context, "allow_cancel_print_bill");
-  const keys = object(body.merge_line_keys ?? {});
-  if (Object.keys(keys).length > 60) invalid("Too many merged line keys");
-  const replacements = new Map(Object.entries(keys).map(([next, old]) => [
-    recordId(old, "original line key"),
-    recordId(next, "merged line key")
-  ]));
-  const { results } = await sql(
-    context.db,
-    "SELECT *,json(modifiers_json) AS modifiers FROM sale_products WHERE sale_id=? AND status<>'void'",
-    source.id
-  ).all();
-  const lines = results.filter((line) => replacements.has(String(line.line_key))).map((line) => ({
-    ...line,
-    line_key: replacements.get(String(line.line_key)) ?? line.line_key,
-    modifiers: JSON.parse(String(line.modifiers))
-  }));
-  return { source, lines };
-}
-__name(tableMerge, "tableMerge");
-function voidMergedSource(context, guard, source, targetId) {
-  guard.query += " AND EXISTS (SELECT 1 FROM sales WHERE id=? AND status=? AND revision=?)";
-  guard.params.push(source.id, source.status, source.revision);
-  return sql(
-    context.db,
-    "UPDATE sales SET status='cancelled',reason=?,revision=revision+1,updated_at=?,updated_by=? WHERE id=?",
-    `Merge bill into ${targetId}`,
-    context.now,
-    context.identity.user_id,
-    source.id
-  );
-}
-__name(voidMergedSource, "voidMergedSource");
-async function moveRequestedTable(context, command, sale, additional) {
-  const body = command.body;
-  if (body.request_bill !== true || body.merge_bill === true)
-    invalid("Move a requested bill without changing its status");
-  const operating = await operatingContext(context);
-  if (!context.storeImport) useSubmittedBusinessDate(body, operating);
-  assertExpectedContext(body, operating);
-  if ((operating.day?.id ?? null) !== sale.working_day_id)
-    conflict("The bill belongs to a different working day", "BILL_WORKING_DAY_CHANGED");
-  const expected = integer(body.expected_total_minor ?? body.total_minor, "expected total", 0);
-  if (expected !== sale.total_minor) conflict("Refresh the saved bill", "BILL_CHANGED");
-  const table = await chooseTable(context, body.table_id, sale, sale.sale_type);
-  if (table.id == null || table.id === sale.table_id)
-    invalid("Select another table");
-  const guard = openSaleGuard(openGuard(operating.day, operating.shift), sale, sale.revision);
-  return command.commit(200, guard, [sql(
-    context.db,
-    `UPDATE sales SET table_id=?,table_code=?,table_label=?,additional_table_bill=?,
-       receipt_json=json_set(receipt_json,'$.table_label',?),revision=revision+1,updated_at=?,updated_by=?
-     WHERE id=?`,
-    table.id,
-    table.code,
-    table.label,
-    Number(additional),
-    table.label,
-    context.now,
-    context.identity.user_id,
-    sale.id
-  )], resultOf(sale.id));
-}
-__name(moveRequestedTable, "moveRequestedTable");
-async function appendOrderItems(env, deps, context, command, id2, edit = false) {
-  const sale = await findSale(context, id2);
-  if (!sale) missing("Sale");
-  const revision4 = assertRevision(sale, command.body);
-  const operating = await operatingContext(context);
-  assertExpectedContext(command.body, operating);
-  if (sale.working_day_id !== (operating.day?.id ?? null))
-    conflict("The working day changed", "SALE_CONTEXT_CHANGED");
-  if (sale.currency !== context.identity.currency) conflict("The bill currency changed", "CURRENCY_CHANGED");
-  const rule = JSON.parse(sale.tax_rule_json ?? "null");
-  const voids = /* @__PURE__ */ new Map();
-  if (edit) {
-    for (const raw of list(command.body.voided_items, "voided_items", 60)) {
-      const item = object(raw);
-      const key = recordId(item.line_key, "line_key");
-      if (voids.has(key)) invalid("Duplicate item");
-      voids.set(key, string(item.reason, "reason", 250));
-    }
-  }
-  const inputs = list(command.body.lines, "lines", 60);
-  if (!inputs.length && !voids.size) invalid("Select an item to edit");
-  const lines = inputs.length ? await saleLines(env, deps, context, inputs, sale.currency, sale.tax_mode, sale.tax_rate_bps, rule) : [];
-  const saved = await sql(context.db, "SELECT * FROM sale_products WHERE sale_id=? AND status<>'void' ORDER BY line_number", id2).all();
-  const remaining = saved.results.filter((row) => !voids.has(row.line_key));
-  if (saved.results.length - remaining.length !== voids.size) conflict("The order item changed", "BILL_CHANGED");
-  if (remaining.length + lines.length > 60) invalid("A bill supports up to 60 items");
-  const amounts = discountedSaleAmounts(
-    [...remaining, ...lines],
-    JSON.parse(sale.bill_discount_json ?? "null"),
-    sale.tax_mode,
-    sale.tax_rate_bps,
-    rule
-  );
-  amounts.total_minor = remaining.length || lines.length ? Math.max(0, amounts.total_minor + sale.split_rounding_minor) : 0;
-  if (amounts.total_minor > MAX_AMOUNT) conflict("The bill exceeds the POS amount limit", "AMOUNT_LIMIT");
-  const guard = openSaleGuard(openGuard(operating.day, operating.shift), sale, revision4);
-  guard.query += " AND EXISTS (SELECT 1 FROM businesses WHERE id=? AND menu_cache_version=?)";
-  guard.params.push(context.identity.business_id, context.identity.catalog_version);
-  return command.commit(200, guard, [
-    ...Array.from(voids, ([key, reason]) => sql(
-      context.db,
-      "UPDATE sale_products SET status='void',void_reason=? WHERE sale_id=? AND line_key=? AND status<>'void'",
-      reason,
-      id2,
-      key
-    )),
-    ...lines.length ? await writeOrderLines(context, id2, lines, { lines: inputs }, sale.tax_mode, sale.tax_rate_bps, rule, [], true) : [],
-    sql(
-      context.db,
-      `UPDATE sales SET status='submitted',revision=revision+1,updated_at=?,updated_by=?,receipt_json=json_set(receipt_json,'$.last_item_edit_id',?),
-      ${amountColumns.map((c) => c + "=?").join(",")} WHERE id=?`,
-      context.now,
-      context.identity.user_id,
-      command.key,
-      ...amountColumns.map((c) => amounts[c]),
-      id2
-    )
-  ], resultOf(id2));
-}
-__name(appendOrderItems, "appendOrderItems");
-function matchesSubmittedLines(value, saved) {
-  if (!Array.isArray(value) || !value.length || value.length !== saved.length) return false;
-  return value.every((raw, index) => {
-    const line = object(raw), original = saved[index];
-    if (!line.line_key || line.line_key !== original.line_key || line.product_id !== original.product_id || line.quantity !== original.quantity || (line.portion_id ?? null) !== original.portion_id || line.price_list_id !== original.price_list_id || line.product_name != null && line.product_name !== original.product_name) return false;
-    for (const field of ["order_session", "ordered_at", "ordered_by", "ordered_by_name"]) {
-      if (line[field] != null && line[field] !== original[field]) return false;
-    }
-    const edits = saleLineEdits(line);
-    if (!Object.entries(edits).every(([field, next]) => {
-      if (field === "is_free") return next === Boolean(original.is_free);
-      if (field === "discount_minor" && edits.discount_bps != null && next === 0) return true;
-      return next === original[field];
-    })) return false;
-    const modifiers2 = line.modifier_ids ?? [];
-    const stored = original.modifiers;
-    return Array.isArray(modifiers2) && modifiers2.length === stored.length && new Set(modifiers2).size === modifiers2.length && stored.every((modifier) => modifiers2.includes(modifier.id));
-  });
-}
-__name(matchesSubmittedLines, "matchesSubmittedLines");
-async function saveSale(env, deps, context, command, id2, submit = false) {
-  const { db, identity, profile, config, now } = context;
-  const actor = identity.user_id;
-  const body = command.body;
-  if (body.tip_minor != null && body.tip_minor !== 0) invalid("Enter the tip at checkout");
-  const additionalTableBill = boolean(body.additional_table_bill ?? false, "additional_table_bill");
-  const existing = id2 ? await findSale(context, id2) : null;
-  const saleType = await chooseSaleType(db, identity.business_id, body.sale_type, config.default_sale_type, existing?.sale_type, false, config.allowed_sale_types);
-  const deliveryCompany = await chooseDeliveryCompany(db, identity.business_id, saleType.code, body.delivery_company, config.default_delivery_company, existing?.delivery_company);
-  if (existing?.status === "bill_requested" && (saleType.code !== existing.sale_type || deliveryCompany !== existing.delivery_company))
-    conflict("Cancel Print Bill before editing this bill.", "BILL_REQUESTED");
-  if (body.hosted_revision !== void 0 && (!existing || existing.revision !== integer(body.hosted_revision, "hosted_revision", 1)))
-    conflict("The bill changed on another register", "BILL_CHANGED");
-  checkSplitState(body, existing);
-  const moving = body.move_table === true;
-  const merging = body.merge_bill === true;
-  if ((moving || merging) && (!id2 || !submit)) invalid("Submit the table change");
-  if (moving && existing?.status === "bill_requested")
-    return moveRequestedTable(context, command, existing, additionalTableBill);
-  if (body.cancel_print_bill === true && existing)
-    return saleAction(context, command, existing.id, "cancel-print-bill");
-  const { discount, changed: discountChanged } = saleDiscount(context, body.bill_discount, existing);
-  if (id2 && !existing && !submit) missing("Sale");
-  if (merging && existing?.status === "bill_requested")
-    requirePosPermission(context, "allow_cancel_print_bill");
-  const revision4 = existing ? assertRevision(existing, submit ? { revision: existing.revision } : body, merging) : 1;
-  const operating = await operatingContext(context);
-  if (submit || body.document_claim != null) useSubmittedBusinessDate(body, operating);
-  assertExpectedContext(body, operating);
-  const { day, shift, businessDate } = operating;
-  const receiptData = existing ? object(JSON.parse(existing.receipt_json)) : {};
-  const requestedPostingDate = body.posting_date === void 0 ? config.cashier_shift_enabled ? null : receiptData.posting_date : body.posting_date;
-  const postingDate = billPostingDate(context, requestedPostingDate, businessDate);
-  if (existing && (day?.id ?? null) !== existing.working_day_id)
-    conflict("The bill belongs to a different working day", "BILL_WORKING_DAY_CHANGED");
-  const currency = existing?.currency ?? identity.currency;
-  const taxSettings = registerTaxSettings(profile);
-  const savedLines = existing ? (await sql(
-    db,
-    "SELECT *,json(modifiers_json) AS modifiers FROM sale_products WHERE sale_id=? AND status<>'void' ORDER BY line_number",
-    existing.id
-  ).all()).results.map((line) => ({
-    ...line,
-    modifiers: JSON.parse(String(line.modifiers))
-  })) : [];
-  const selectedTaxRuleId = body.tax_rule_id === void 0 ? receiptData.tax_rule_id : recordId(body.tax_rule_id, "tax_rule_id");
-  const previousTaxRule = existing ? JSON.parse(existing.tax_rule_json ?? "null") : taxSettings.default_tax_rule;
-  const replayedLines = submit && existing?.status === "submitted" && body.hosted_revision === existing.revision && body.expected_total_minor === existing.total_minor && !moving && !merging && !discountChanged && (body.voided_lines === void 0 || Array.isArray(body.voided_lines) && body.voided_lines.length === 0) && (body.tax_rule_id === void 0 || selectedTaxRuleId === previousTaxRule?.id) && matchesSubmittedLines(body.lines, savedLines);
-  const keepSavedQuote = existing != null && (body.lines === void 0 || replayedLines);
-  if (body.tax_rule_id !== void 0 && selectedTaxRuleId !== previousTaxRule?.id) {
-    requirePosPermission(context, "allow_change_tax_rule");
-    if (keepSavedQuote) invalid("Include sale lines when changing the tax rule");
-  }
-  const selectedTaxRule = selectedTaxRuleId == null ? null : taxSettings.tax_rules.find((rule) => rule.id === selectedTaxRuleId);
-  if (!keepSavedQuote && selectedTaxRuleId != null && !selectedTaxRule)
-    invalid("The selected tax rule is no longer available");
-  const taxRule = keepSavedQuote ? JSON.parse(existing.tax_rule_json ?? "null") : selectedTaxRule ?? taxSettings.default_tax_rule;
-  if (selectedTaxRuleId != null) receiptData.tax_rule_id = selectedTaxRuleId;
-  const taxMode = keepSavedQuote ? existing.tax_mode : taxRule?.tax_mode ?? taxSettings.tax_mode;
-  const taxRate = keepSavedQuote ? existing.tax_rate_bps : taxSettings.tax_rate_bps;
-  const note = body.note === void 0 ? existing?.note ?? null : optionalText(body.note, "note");
-  if (body.lines !== void 0 && currency !== identity.currency) {
-    conflict(
-      "The business currency changed. Settle the existing quote or cancel the bill before starting another.",
-      "CURRENCY_CHANGED"
-    );
-  }
-  const sale = id2 ?? newId("possale");
-  const table = await chooseTable(context, body.table_id, existing, saleType.code);
-  if (merging && existing && table.id !== existing.table_id)
-    conflict("The destination bill changed tables", "BILL_CHANGED");
-  const merged = merging ? await tableMerge(context, body, sale, table.id, day?.id ?? null) : null;
-  const [customer, lines] = await Promise.all([
-    chooseCustomer(context, body.customer_id, existing),
-    !keepSavedQuote ? existing?.status === "submitted" && Array.isArray(body.lines) && !body.lines.length ? [] : saleLines(
-      env,
-      deps,
-      context,
-      body.lines,
-      currency,
-      taxMode,
-      taxRate,
-      taxRule,
-      [...savedLines, ...merged?.lines ?? []]
-    ) : null
-  ]);
-  const keepsCounterCover = existing?.table_id == null && existing?.guest_cover != null && (body.guest_cover === void 0 || body.guest_cover === existing.guest_cover);
-  const cover = table.id == null ? inputGuestCover(body.guest_cover === void 0 && existing?.table_id == null ? existing?.guest_cover : body.guest_cover, null, config.prompt_guest_cover === true || keepsCounterCover) : body.guest_cover === void 0 ? existing?.table_id === table.id ? existing.guest_cover : null : inputGuestCover(body.guest_cover, table.id);
-  const pricingLines = lines ?? (discountChanged ? savedLines.map((line) => {
-    const unit = Number(line.unit_price_minor);
-    const quantity = Number(line.quantity);
-    return {
-      ...saleLineTotals(lineGross(unit, quantity), taxMode, taxRate, taxRule, Number(line.discount_minor)),
-      allow_discount: Number(line.allow_discount),
-      discount_bps: line.discount_bps == null ? null : Number(line.discount_bps),
-      unit_price_minor: unit,
-      quantity
-    };
-  }) : null);
-  const amounts = pricingLines ? discountedSaleAmounts(pricingLines, discount, taxMode, taxRate, taxRule) : null;
-  const rounding = (existing?.split_rounding_minor ?? 0) + (merged?.source.split_rounding_minor ?? 0);
-  if (amounts && pricingLines?.length) amounts.total_minor = Math.max(0, amounts.total_minor + rounding);
-  if (amounts && amounts.total_minor > MAX_AMOUNT)
-    conflict("The bill exceeds the POS amount limit", "AMOUNT_LIMIT");
-  if (body.expected_total_minor !== void 0 && integer(body.expected_total_minor, "expected_total_minor", 0) !== (amounts?.total_minor ?? existing?.total_minor))
-    conflict("The sale total changed. Refresh the bill and review the total.", "PRICE_CHANGED");
-  if (merging && (!lines?.length || body.request_bill === true))
-    invalid("Submit the merged bill with its items");
-  const allowAdditional = table.id != null && (table.id === existing?.table_id ? existing.additional_table_bill === 1 : (!existing || moving) && additionalTableBill);
-  const guard = existing ? openSaleGuard(openGuard(day, shift), existing, revision4) : openGuard(day, shift);
-  if (lines) {
-    guard.query += " AND EXISTS (SELECT 1 FROM businesses WHERE id=? AND menu_cache_version=?)";
-    guard.params.push(identity.business_id, identity.catalog_version);
-    guard.query += " AND EXISTS (SELECT 1 FROM pos_profiles WHERE id=? AND config_json IS ? AND pending_config_json IS ?)";
-    guard.params.push(profile.id, profile.config_json, profile.pending_config_json);
-  }
-  if (table.check) {
-    guard.query += ` AND EXISTS (SELECT 1 FROM restaurant_tables t JOIN table_groups g
-      ON g.id=t.group_id AND g.business_id=t.business_id AND g.branch_id=t.branch_id
-      WHERE t.id=? AND t.business_id=? AND t.branch_id=? AND t.is_active=1 AND g.is_active=1
-        AND t.code=? AND t.label=? AND g.id=?)`;
-    guard.params.push(
-      table.id,
-      identity.business_id,
-      profile.branch_id,
-      table.code,
-      table.label,
-      table.group_id
-    );
-  }
-  guardSaleTypes(guard, identity.business_id, saleType.json);
-  const writes = [];
-  if (existing) {
-    writes.push(
-      sql(
-        db,
-        `UPDATE sales SET sale_type=?,delivery_company=?,status=?,table_id=?,table_code=?,table_label=?,guest_cover=?,customer_id=?,customer_name=?,note=?,business_date=?,receipt_json=?,
-      tax_mode=?,tax_rate_bps=?,tax_rule_json=?,additional_table_bill=?,bill_discount_json=?,split_rounding_minor=?,
-      ${amountColumns.map((column) => `${column}=COALESCE(?,${column})`).join(",")},
-      revision=revision+1,updated_at=?,updated_by=? WHERE id=?`,
-        saleType.code,
-        deliveryCompany,
-        submit ? body.request_bill === true ? "bill_requested" : "submitted" : existing.status,
-        table.id,
-        table.code,
-        table.label,
-        cover,
-        customer.id,
-        customer.name,
-        note,
-        requestedPostingDate == null && body.posting_date === void 0 ? existing.business_date : postingDate,
-        JSON.stringify({ ...receiptData, posting_date: requestedPostingDate == null ? null : postingDate }),
-        taxMode,
-        taxRate,
-        keepSavedQuote ? existing.tax_rule_json : taxRule ? JSON.stringify(taxRule) : null,
-        Number(allowAdditional),
-        discount == null ? null : JSON.stringify(discount),
-        rounding,
-        ...amountColumns.map((column) => amounts?.[column] ?? null),
-        now,
-        actor,
-        sale
-      )
-    );
-  } else {
-    const receipt = JSON.stringify({
-      opening_shift_id: shift?.id ?? null,
-      ...selectedTaxRuleId == null ? {} : { tax_rule_id: selectedTaxRuleId },
-      ...requestedPostingDate == null ? {} : { posting_date: postingDate },
-      created_by_name: identity.display_name,
-      business_name: identity.business_name,
-      profile_name: profile.name,
-      branch_name: profile.branch_name
-    });
-    writes.push(
-      sql(
-        db,
-        `INSERT INTO sales (id,sale_type,delivery_company,business_id,branch_id,profile_id,working_day_id,status,business_date,
-      currency,secondary_exchange_rate,tax_mode,tax_rate_bps,tax_rule_json,${amountColumns.join(",")},table_id,table_code,
-      table_label,guest_cover,customer_id,customer_name,receipt_json,note,created_at,created_by,updated_at,updated_by,additional_table_bill,bill_discount_json)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,${amountInserts},?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        sale,
-        saleType.code,
-        deliveryCompany,
-        identity.business_id,
-        profile.branch_id,
-        profile.id,
-        day?.id ?? null,
-        submit ? body.request_bill === true ? "bill_requested" : "submitted" : "open",
-        postingDate,
-        currency,
-        String(identity.secondary_exchange_rate),
-        taxMode,
-        taxRate,
-        taxRule ? JSON.stringify(taxRule) : null,
-        ...amountColumns.map((column) => amounts[column]),
-        table.id,
-        table.code,
-        table.label,
-        cover,
-        customer.id,
-        customer.name,
-        receipt,
-        note,
-        now,
-        actor,
-        now,
-        actor,
-        Number(allowAdditional),
-        discount == null ? null : JSON.stringify(discount)
-      )
-    );
-  }
-  if (lines) {
-    writes.push(...await writeOrderLines(context, sale, lines, body, taxMode, taxRate, taxRule, merged?.lines));
-  }
-  if (submit && body.request_bill === true && !existing?.document_number)
-    writes.push(issueDocuments(context, "sale", businessDate, [{ id: sale, claim: body.document_claim }], "print_bill"));
-  if (merged) writes.push(voidMergedSource(context, guard, merged.source, sale));
-  return command.commit(existing ? 200 : 201, guard, writes, resultOf(sale));
-}
-__name(saveSale, "saveSale");
-async function writeOrderLines(context, sale, lines, body, taxMode, taxRate, taxRule, mergedLines = [], append = false) {
-  const { db, identity, now } = context;
-  const session = newId("order");
-  const inputs = list(body.lines, "lines", 60);
-  const { results: prior } = await sql(db, `SELECT l.line_key,l.line_number,l.product_id,l.revenue_group,l.status,l.unit_price_minor
-    FROM sale_products l JOIN sales s ON s.id=l.sale_id
-    WHERE s.id=? AND s.business_id=? AND s.profile_id=?`, sale, identity.business_id, context.profile.id).all();
-  const priorKeys = new Map(prior.map((row) => [row.line_key, row]));
-  const mergedKeys = new Map(mergedLines.map((row) => [row.line_key, row]));
-  const keys = /* @__PURE__ */ new Set();
-  const lastNumber = append ? prior.reduce((max, line) => Math.max(max, line.line_number), 0) : 0;
-  const serialized = JSON.stringify(lines.map((line, i) => {
-    const input = object(inputs[i]);
-    const legacyKey = `legacy_${i + 1}`;
-    const samePosition = prior.find((row) => row.line_number === i + 1 && row.product_id === line.product_id);
-    const key = append ? newId("line") : input.line_key == null ? samePosition?.line_key ?? (priorKeys.has(legacyKey) ? newId("line") : legacyKey) : recordId(input.line_key, "line_key");
-    if (priorKeys.get(key)?.status === "void") conflict("This order line was voided", "BILL_CHANGED");
-    if (keys.has(key)) invalid("Duplicate order line");
-    keys.add(key);
-    const merged = mergedKeys.get(key);
-    const date = input.ordered_at == null ? now : string(input.ordered_at, "ordered_at", 40);
-    if (!Number.isFinite(Date.parse(date))) invalid("Invalid order date");
-    return {
-      ...line,
-      line_number: append ? lastNumber + i + 1 : line.line_number,
-      revenue_group: priorKeys.get(key)?.revenue_group ?? merged?.revenue_group ?? null,
-      category_id: merged?.category_id,
-      category_name: merged?.category_name,
-      line_key: key,
-      order_session: recordId(input.order_session ?? session, "order_session"),
-      ordered_at: date,
-      ordered_by: merged?.ordered_by ?? identity.user_id,
-      ordered_by_name: merged?.ordered_by_name ?? identity.display_name
-    };
-  }));
-  if (new TextEncoder().encode(serialized).length > 384e3) invalid("The bill contains too much product and modifier data");
-  const columns = savedLineColumns.trim().split(/\s+/);
-  const insert = [...columns, ...orderColumns2.split(" "), "category_id", "category_name"];
-  if (append) {
-    return [sql(db, `INSERT INTO sale_products(sale_id,${insert.join(",")},modifiers_json)
-      SELECT ?,${insert.map((c) => `json_extract(value,'$.${c}')`).join(",")},json_extract(value,'$.modifiers')
-      FROM json_each(?)`, sale, serialized)];
-  }
-  const voidWrites = [];
-  const removedKeys = /* @__PURE__ */ new Set();
-  for (const raw of list(body.voided_lines ?? [], "voided_lines", 5e3)) {
-    const change = object(raw);
-    const key = recordId(change.line_key, "line_key");
-    const sourceKey = recordId(change.source_line_key, "source_line_key");
-    if (removedKeys.has(key) || keys.has(key)) invalid("Duplicate voided line");
-    removedKeys.add(key);
-    if (priorKeys.get(key)?.status === "void") continue;
-    const source = priorKeys.get(sourceKey);
-    if (!source || source.status !== "submitted" || key !== sourceKey && priorKeys.has(key)) {
-      conflict("The submitted item changed", "BILL_CHANGED");
-    }
-    const quantity = saleQuantity(change.quantity);
-    const reason = string(change.void_reason, "void_reason", 250);
-    const edits = saleLineEdits(change);
-    const amounts = saleLineTotals(
-      lineGross(source.unit_price_minor, quantity),
-      taxMode,
-      taxRate,
-      taxRule,
-      edits.discount_minor,
-      edits.discount_bps
-    );
-    const values = {
-      quantity,
-      ...amounts,
-      void_reason: reason,
-      discount_bps: edits.discount_bps,
-      discount_note: edits.discount_note
-    };
-    if (key === sourceKey) {
-      voidWrites.push(sql(db, `UPDATE sale_products SET ${Object.keys(values).map((c) => c + "=?").join(",")}
-        WHERE sale_id=? AND line_key=?`, ...Object.values(values), sale, key));
-    } else {
-      const fields2 = [...insert, "modifiers_json", "void_reason", "status"];
-      Object.assign(values, { id: newId("posl"), line_key: key, status: "void" });
-      const expressions = fields2.map((c) => c === "line_number" ? "-(SELECT MAX(rowid)+1 FROM sale_products)" : Object.hasOwn(values, c) ? "?" : c);
-      voidWrites.push(sql(
-        db,
-        `INSERT INTO sale_products(sale_id,${fields2.join(",")})
-        SELECT sale_id,${expressions.join(",")} FROM sale_products WHERE sale_id=? AND line_key=?`,
-        ...fields2.filter((c) => Object.hasOwn(values, c)).map((c) => values[c]),
-        sale,
-        sourceKey
-      ));
-    }
-  }
-  return [
-    sql(db, `DELETE FROM sale_products WHERE sale_id=? AND status='new'
-      AND line_key NOT IN (SELECT value FROM json_each(?))`, sale, JSON.stringify([...keys])),
-    sql(db, `UPDATE sale_products SET line_number=-rowid,
-      status=CASE WHEN line_key IN (SELECT value FROM json_each(?)) THEN status ELSE 'void' END
-      WHERE sale_id=? AND status<>'void'`, JSON.stringify([...keys]), sale),
-    ...voidWrites,
-    sql(
-      db,
-      `INSERT INTO sale_products(sale_id,${insert.join(",")},modifiers_json)
-      SELECT ?,${insert.map((c) => `json_extract(value,'$.${c}')`).join(",")},json_extract(value,'$.modifiers')
-      FROM json_each(?) WHERE true ON CONFLICT(sale_id,line_key) DO UPDATE SET
-      ${columns.filter((c) => c !== "id").map((c) => `${c}=excluded.${c}`).join(",")}, modifiers_json=excluded.modifiers_json`,
-      sale,
-      serialized
-    )
-  ];
-}
-__name(writeOrderLines, "writeOrderLines");
-function salePayments(input, types, sale, tip) {
-  const entries = list(input, "payments", 60).map((raw, index) => {
-    const entry = object(raw);
-    const id2 = recordId(entry.payment_type_id, "payment_type_id");
-    const currency = currencyOf(entry.currency);
-    const type = types.find(
-      (type2) => type2.id === id2 && type2.currency === currency
-    );
-    if (!type)
-      invalid("Use a payment type and currency accepted by this profile");
-    const entryType = choice(entry.entry_type ?? "tender", "entry_type", [
-      "tender",
-      "change"
-    ]);
-    if (entryType === "change" && type.kind !== "cash")
-      invalid("Change requires a cash payment type");
-    const amount = integer(entry.amount_minor, "amount_minor", 1);
-    return {
-      id: newId("pospay"),
-      line_number: index + 1,
-      payment_type_id: type.id,
-      payment_type_name: type.name,
-      payment_kind: type.kind,
-      currency,
-      entry_type: entryType,
-      amount_minor: entryType === "change" ? -amount : amount,
-      reference: optionalText(entry.reference, "payment reference", 160),
-      reverses_payment_id: null
-    };
-  });
-  const net = { USD: 0, KHR: 0 };
-  const cash = { USD: 0, KHR: 0 };
-  const billOnly = { USD: 0, KHR: 0 };
-  for (const entry of entries) {
-    net[entry.currency] += entry.amount_minor;
-    if (entry.payment_kind === "cash")
-      cash[entry.currency] += entry.amount_minor;
-    if (entry.payment_kind === "other")
-      billOnly[entry.currency] += entry.amount_minor;
-  }
-  if (cash.USD < 0 || cash.KHR < 0)
-    invalid("Change cannot exceed cash tendered in that currency");
-  const secondary = sale.currency === "USD" ? "KHR" : "USD";
-  const inBaseCurrency = /* @__PURE__ */ __name((amounts) => amounts[sale.currency] + secondaryToPrimary(
-    amounts[secondary],
-    sale.currency,
-    sale.secondary_exchange_rate
-  ), "inBaseCurrency");
-  if (inBaseCurrency(net) !== sale.total_minor + tip)
-    conflict(
-      "Net payments must match the bill plus any tip",
-      "PAYMENT_TOTAL_MISMATCH"
-    );
-  if (tip > 0 && inBaseCurrency(billOnly) > sale.total_minor)
-    conflict("Tips must be paid with cash, card, or QR", "TIP_PAYMENT_REQUIRED");
-  return entries;
-}
-__name(salePayments, "salePayments");
-async function requirePaymentCustomer(context, types, entries, customerId, allowNewCustomer = false) {
-  const required = entries.find((entry) => entry.entry_type === "tender" && entry.amount_minor > 0 && types.some((type) => type.id === entry.payment_type_id && type.currency === entry.currency && type.require_customer));
-  if (!required) return;
-  const customer = await sql(
-    context.db,
-    "SELECT is_walk_in FROM pos_customers WHERE business_id=? AND id=?",
-    context.identity.business_id,
-    customerId
-  ).first();
-  if (customer?.is_walk_in || customerId === `walkin_${context.identity.business_id}` || !customer && !allowNewCustomer)
-    invalid(`Select a customer before using ${required.payment_type_name}`);
-}
-__name(requirePaymentCustomer, "requirePaymentCustomer");
-function insertSalePayments(db, id2, entries) {
-  return sql(
-    db,
-    `INSERT INTO sale_payments(sale_id,${paymentColumns.replaceAll(/\s+/g, ",")})
-    SELECT ?,${paymentColumns.split(/\s+/).map((column) => column === "line_number" ? `(SELECT COALESCE(MAX(line_number),0) FROM sale_payments WHERE sale_id=?) + json_extract(value,'$.line_number')` : `json_extract(value,'$.${column}')`).join(",")}
-    FROM json_each(?)`,
-    id2,
-    id2,
-    JSON.stringify(entries)
-  );
-}
-__name(insertSalePayments, "insertSalePayments");
-async function checkout(context, command, sale, revision4) {
-  requirePosPermission(context, "allow_process_payment");
-  checkSplitState(command.body, sale);
-  const { db, identity, now } = context;
-  const saleType = await chooseSaleType(db, identity.business_id, command.body.sale_type, context.config.default_sale_type, sale.sale_type, false, context.config.allowed_sale_types);
-  if (command.body.sale_type !== void 0 && saleType.code !== sale.sale_type && context.config.table_mode === "required" && !sale.table_id && !allowsTablelessSale(saleType.code))
-    invalid("This profile requires a table");
-  const deliveryCompany = await chooseDeliveryCompany(db, identity.business_id, saleType.code, command.body.delivery_company, context.config.default_delivery_company, sale.delivery_company);
-  if (sale.status === "bill_requested" && (saleType.code !== sale.sale_type || deliveryCompany !== sale.delivery_company))
-    conflict("Cancel Print Bill before editing this bill.", "BILL_REQUESTED");
-  const expected = integer(
-    command.body.expected_total_minor,
-    "expected_total_minor",
-    0
-  );
-  if (expected !== sale.total_minor)
-    conflict("Refresh the bill and confirm its saved total", "BILL_CHANGED");
-  const operating = await operatingContext(context);
-  if (command.body.document_claim != null) useSubmittedBusinessDate(command.body, operating);
-  assertExpectedContext(command.body, operating);
-  const { day, shift, businessDate } = operating;
-  const savedPostingDate = object(JSON.parse(sale.receipt_json)).posting_date;
-  const postingDate = billPostingDate(context, command.body.posting_date === void 0 ? context.config.cashier_shift_enabled ? null : savedPostingDate : command.body.posting_date, businessDate);
-  if ((day?.id ?? null) !== sale.working_day_id)
-    conflict("The bill belongs to a different working day", "BILL_WORKING_DAY_CHANGED");
-  const tip = integer(command.body.tip_minor ?? 0, "tip_minor", 0, MAX_AMOUNT - sale.total_minor);
-  const types = await paymentTypes(context);
-  const entries = salePayments(
-    command.body.payments,
-    types,
-    sale,
-    tip
-  );
-  await requirePaymentCustomer(context, types, entries, sale.customer_id);
-  const guard = openSaleGuard(openGuard(day, shift), sale, revision4);
-  guardSaleTypes(guard, identity.business_id, saleType.json);
-  return command.commit(
-    200,
-    guard,
-    [
-      sql(
-        db,
-        `UPDATE sales SET sale_type=?,delivery_company=?,status='paid',revision=revision+1,shift_id=?,business_date=?,tip_minor=?,
-      updated_at=?,updated_by=?,settled_at=?,settled_by=?,receipt_json=json_set(receipt_json,'$.closed_by_name',?) WHERE id=?`,
-        saleType.code,
-        deliveryCompany,
-        shift?.id ?? null,
-        postingDate,
-        tip,
-        now,
-        identity.user_id,
-        now,
-        identity.user_id,
-        identity.display_name,
-        sale.id
-      ),
-      issueDocuments(context, "sale", businessDate, [{ id: sale.id, claim: command.body.document_claim }], "close_order"),
-      insertSalePayments(db, sale.id, entries),
-      ...updateShiftActivity(context, shift),
-      promoteProfile(context)
-    ],
-    resultOf(sale.id)
-  );
-}
-__name(checkout, "checkout");
-async function receiptActorName(context) {
-  if (!context.storeImport?.recovery) return context.identity.display_name;
-  return sql(context.db, "SELECT display_name FROM users WHERE id=?", context.identity.user_id).first("display_name");
-}
-__name(receiptActorName, "receiptActorName");
-async function importStoreSale(context, command, types, status = "paid") {
-  const { db, identity, profile, now } = context;
-  if (status === "paid") requirePosPermission(context, "allow_process_payment");
-  const body = command.body;
-  const additionalTableBill = boolean(body.additional_table_bill ?? false, "additional_table_bill");
-  const id2 = context.storeImport.resourceId;
-  if (status === "submitted" && body.request_bill === true) status = "bill_requested";
-  if (status !== "paid" && body.tip_minor != null && body.tip_minor !== 0) {
-    invalid("Enter the tip at checkout");
-  }
-  const previous = await findSale(context, id2);
-  const saleType = await chooseSaleType(db, identity.business_id, body.sale_type, context.config.default_sale_type, previous?.sale_type, true, context.config.allowed_sale_types);
-  const deliveryCompany = await chooseDeliveryCompany(db, identity.business_id, saleType.code, body.delivery_company, context.config.default_delivery_company, previous?.delivery_company, true);
-  if (previous?.status === "bill_requested" && (saleType.code !== previous.sale_type || deliveryCompany !== previous.delivery_company))
-    conflict("Cancel Print Bill before editing this bill.", "BILL_REQUESTED");
-  checkSplitState(body, previous);
-  const moving = body.move_table === true;
-  const merging = body.merge_bill === true;
-  if (merging && status !== "submitted" || moving && status === "paid")
-    invalid("Submit the table change");
-  if (moving && previous?.status === "bill_requested")
-    return moveRequestedTable(context, command, previous, additionalTableBill);
-  if (previous?.status === "bill_requested" && merging)
-    requirePosPermission(context, "allow_cancel_print_bill");
-  const savedLines = previous ? (await sql(
-    db,
-    "SELECT *,json(modifiers_json) AS modifiers FROM sale_products WHERE sale_id=? AND status<>'void' ORDER BY line_number",
-    id2
-  ).all()).results.map((line) => ({
-    ...line,
-    modifiers: JSON.parse(String(line.modifiers))
-  })) : [];
-  if (previous?.status === "bill_requested" && status !== "paid" && !merging)
-    conflict("Cancel Print Bill before editing this bill.", "BILL_REQUESTED");
-  const currency = currencyOf(body.currency);
-  const rate = string(body.exchange_rate, "exchange_rate", 80);
-  const taxMode = choice(body.tax_mode, "tax_mode", [
-    "disabled",
-    "inclusive",
-    "exclusive"
-  ]);
-  const taxRate = integer(body.tax_rate_bps, "tax_rate_bps", 0, 1e4);
-  const taxRule = body.tax_rule == null ? null : readTaxRules([body.tax_rule])[0];
-  if (taxRule && taxMode !== taxRule.tax_mode)
-    invalid("The saved tax rule must match tax_mode");
-  const operating = await operatingContext(context);
-  if (body.expected_context === void 0)
-    invalid("The saved sale needs its operating context");
-  assertExpectedContext(body, operating);
-  const { day, shift, businessDate } = operating;
-  if (previous && (day?.id ?? null) !== previous.working_day_id)
-    conflict("The bill belongs to a different working day", "BILL_WORKING_DAY_CHANGED");
-  const postingDate = billPostingDate(context, body.posting_date, businessDate);
-  const table = body.table_id == null ? null : recordId(body.table_id, "table_id");
-  if (merging && previous && table !== previous.table_id)
-    conflict("The destination bill changed tables", "BILL_CHANGED");
-  const merged = merging ? await tableMerge(context, body, id2, table, day?.id ?? null) : null;
-  const pricingHistory = [...savedLines, ...merged?.lines ?? []];
-  const inputs = list(body.lines, "lines", 60).map(object);
-  const productIds = [...new Set(inputs.map((line) => recordId(line.product_id, "product_id")))];
-  const catalogFlags = new Map(productIds.length ? (await sql(
-    db,
-    "SELECT id,allow_discount FROM products WHERE business_id=? AND id IN (SELECT value FROM json_each(?))",
-    identity.business_id,
-    JSON.stringify(productIds)
-  ).all()).results.map((row) => [row.id, row.allow_discount]) : []);
-  const lines = inputs.map((line, index) => {
-    const quantity = saleQuantity(line.quantity);
-    const unit = integer(line.unit_price_minor, "unit_price_minor", 0);
-    const gross = lineGross(unit, quantity);
-    const edits = saleLineEdits(line);
-    const previousLine = pricingHistory.find((old) => line.line_key != null && old.line_key === line.line_key);
-    requireLinePermissions(context, { ...line, ...edits }, previousLine);
-    const amounts2 = saleLineTotals(gross, taxMode, taxRate, taxRule, edits.discount_minor, edits.discount_bps);
-    if (amounts2.subtotal_minor !== line.subtotal_minor || amounts2.discount_minor !== edits.discount_minor || amounts2.tax_minor !== line.tax_minor || amounts2.total_minor !== line.total_minor || ["tax_1_amount", "tax_2_amount", "tax_3_amount"].some(
-      (column) => line[column] !== void 0 && amounts2[column] !== line[column]
-    ) || line.total_tax_amount !== void 0 && amounts2.tax_minor !== line.total_tax_amount || line.total_amount !== void 0 && amounts2.total_minor !== line.total_amount) {
-      invalid("The saved line amounts do not match the saved price and tax");
-    }
-    const modifiers2 = list(line.modifiers ?? [], "modifiers", 120).map(
-      (rawModifier) => {
-        const modifier = object(rawModifier);
-        return {
-          id: recordId(modifier.id, "modifier_id"),
-          group_id: recordId(modifier.group_id, "group_id"),
-          label_km: optionalText(modifier.label_km, "modifier label", 250) ?? "",
-          label_en: optionalText(modifier.label_en, "modifier label", 250) ?? "",
-          label_zh: optionalText(modifier.label_zh, "modifier label", 250) ?? "",
-          price_minor: integer(
-            modifier.price_minor,
-            "modifier price",
-            -MAX_AMOUNT
-          )
-        };
-      }
-    );
-    if (new Set(modifiers2.map((modifier) => modifier.id)).size !== modifiers2.length) {
-      invalid("Use distinct modifiers for each line");
-    }
-    const editedUnit = edits.is_free ? 0 : edits.base_price_override_minor == null ? unit : edits.base_price_override_minor + modifiers2.reduce((sum2, option) => sum2 + option.price_minor, 0);
-    if (editedUnit !== unit) invalid("The saved unit price does not match the line edits");
-    return {
-      id: newId("posl"),
-      line_number: index + 1,
-      product_id: recordId(line.product_id, "product_id"),
-      product_code: optionalText(line.product_code, "product code", 250),
-      product_name: string(line.product_name, "product name", 250),
-      allow_discount: previousLine && previousLine.product_id === line.product_id ? Number(previousLine.allow_discount) : Number(catalogFlags.get(String(line.product_id)) === 1 && line.allow_discount !== false),
-      portion_id: line.portion_id == null ? null : recordId(line.portion_id, "portion_id"),
-      portion_name: optionalText(line.portion_name, "portion name", 250),
-      price_list_id: line.price_list_id === "" ? "" : recordId(line.price_list_id, "price_list_id"),
-      quantity,
-      unit_price_minor: unit,
-      ...edits,
-      ...amounts2,
-      modifiers: modifiers2
-    };
-  });
-  if (!lines.length && (merging || !["submitted", "bill_requested"].includes(previous?.status ?? "")))
-    invalid("A bill needs at least one line");
-  const { discount, changed: discountChanged } = saleDiscount(context, body.bill_discount, previous);
-  const amounts = discountedSaleAmounts(lines, discount, taxMode, taxRate, taxRule);
-  const rounding = (previous?.split_rounding_minor ?? 0) + (merged?.source.split_rounding_minor ?? 0);
-  if (lines.length) amounts.total_minor = Math.max(0, amounts.total_minor + rounding);
-  if (amounts.total_minor > MAX_AMOUNT || amounts.total_minor !== body.total_minor) {
-    invalid("The saved total must match the lines");
-  }
-  const tip = integer(body.tip_minor ?? 0, "tip_minor", 0, status === "paid" ? MAX_AMOUNT - amounts.total_minor : 0);
-  const entries = status !== "paid" ? [] : salePayments(body.payments, types, {
-    currency,
-    secondary_exchange_rate: rate,
-    total_minor: amounts.total_minor
-  }, tip);
-  const tableMode = choice(body.table_mode, "table_mode", [
-    "disabled",
-    "optional",
-    "required"
-  ]);
-  const allowAdditional = table != null && (table === previous?.table_id ? previous.additional_table_bill === 1 : (!previous || moving) && additionalTableBill);
-  if (tableMode === "required" && !table && !allowsTablelessSale(saleType.code) || tableMode === "disabled" && table) {
-    invalid("The table does not match the saved profile mode");
-  }
-  const keepsCounterCover = previous?.table_id == null && previous?.guest_cover != null && previous.guest_cover === body.guest_cover;
-  const cover = inputGuestCover(body.guest_cover, table, context.config.prompt_guest_cover === true || keepsCounterCover);
-  const customer = recordId(body.customer_id, "customer_id");
-  if (status === "paid") await requirePaymentCustomer(context, types, entries, customer, true);
-  const note = optionalText(body.note, "sale note", 500);
-  const receipt = object(body.receipt);
-  const template = object(receipt.template);
-  const priorReceipt = previous ? object(JSON.parse(previous.receipt_json)) : null;
-  const cancelPrintReason = priorReceipt?.cancel_print_reason;
-  const actorName = await receiptActorName(context);
-  const savedReceipt = {
-    ...!priorReceipt || Object.hasOwn(priorReceipt, "opening_shift_id") ? { opening_shift_id: priorReceipt ? priorReceipt.opening_shift_id : shift?.id ?? null } : {},
-    created_by_name: priorReceipt ? priorReceipt.created_by_name : actorName,
-    ...status === "paid" ? { closed_by_name: actorName } : {},
-    ...typeof cancelPrintReason === "string" ? { cancel_print_reason: cancelPrintReason } : {},
-    business_name: string(receipt.business_name, "business name", 250),
-    profile_name: optionalText(receipt.profile_name, "profile name", 250) ?? profile.name,
-    branch_name: optionalText(receipt.branch_name, "branch name", 250) ?? profile.branch_name,
-    template: {
-      title: optionalText(template.title, "receipt title", 500) ?? "",
-      footer: optionalText(template.footer, "receipt footer", 500) ?? "",
-      show_tax: boolean(template.show_tax, "show_tax")
-    },
-    copies: integer(receipt.copies, "copies", 1, 10)
-  };
-  if (previous?.status === "bill_requested" && !merging) {
-    const equal = /* @__PURE__ */ __name((a, b) => {
-      if (a === b) return true;
-      if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((value, i) => equal(value, b[i]));
-      if (a && b && typeof a === "object" && typeof b === "object") {
-        const left = a, right = b;
-        const keys = Object.keys(left).sort();
-        return keys.join() === Object.keys(right).sort().join() && keys.every((key) => equal(left[key], right[key]));
-      }
-      return false;
-    }, "equal");
-    const columns = [
-      "product_id",
-      "product_name",
-      "portion_id",
-      "price_list_id",
-      "quantity",
-      "unit_price_minor",
-      "subtotal_minor",
-      "discount_minor",
-      "discount_bps",
-      "tax_minor",
-      "total_minor",
-      "note",
-      "base_price_override_minor",
-      "price_change_reason",
-      "free_reason",
-      "discount_note"
-    ];
-    const unchanged = lines.length === savedLines.length && lines.every((line, i) => {
-      const old = savedLines[i], next = line;
-      return columns.every((key) => (next[key] ?? null) === (old[key] ?? null)) && Boolean(next.is_free) === Boolean(old.is_free) && equal(next.modifiers, old.modifiers) && object(body.lines[i]).line_key === old.line_key;
-    });
-    const voids = list(body.voided_lines ?? [], "voided_lines", 120).map(object);
-    const oldVoids = (await sql(db, "SELECT * FROM sale_products WHERE sale_id=? AND status='void'", id2).all()).results;
-    const unchangedVoids = voids.every((line) => {
-      const old = oldVoids.find((row) => row.line_key === line.line_key);
-      return old != null && ["quantity", "discount_minor", "discount_bps", "discount_note", "void_reason"].every((key) => (line[key] ?? null) === (old[key] ?? null));
-    });
-    if (!unchanged || !unchangedVoids || discountChanged || currency !== previous.currency || rate !== previous.secondary_exchange_rate || taxMode !== previous.tax_mode || taxRate !== previous.tax_rate_bps || !equal(taxRule, JSON.parse(previous.tax_rule_json ?? "null")) || table !== previous.table_id || cover !== previous.guest_cover || customer !== previous.customer_id || note !== previous.note || postingDate !== previous.business_date || saleType.code !== previous.sale_type || deliveryCompany !== previous.delivery_company)
-      conflict("Cancel Print Bill before editing this bill.", "BILL_REQUESTED");
-  }
-  const guard = openGuard(day, shift);
-  guardSaleTypes(guard, identity.business_id, saleType.json);
-  guard.query += previous ? " AND EXISTS (SELECT 1 FROM sales WHERE id=? AND revision=? AND status=?)" : " AND NOT EXISTS (SELECT 1 FROM sales WHERE id=?)";
-  guard.params.push(...previous ? [id2, previous.revision, previous.status] : [id2]);
-  guard.query += ` AND NOT EXISTS (
-    SELECT 1 FROM restaurant_tables WHERE id=? AND (business_id<>? OR branch_id<>?)
-  ) AND NOT EXISTS (
-    SELECT 1 FROM pos_customers WHERE id=? AND business_id<>?
-  ) AND NOT EXISTS (
-    SELECT 1 FROM products WHERE id IN (SELECT value FROM json_each(?)) AND business_id<>?
-  ) AND NOT EXISTS (
-    SELECT 1 FROM sales WHERE id=?
-      AND (business_id<>? OR profile_id<>? OR status NOT IN ('submitted','bill_requested') OR working_day_id IS NOT ?)
-  )`;
-  guard.params.push(
-    table,
-    identity.business_id,
-    profile.branch_id,
-    customer,
-    identity.business_id,
-    JSON.stringify(lines.map((line) => line.product_id)),
-    identity.business_id,
-    id2,
-    identity.business_id,
-    profile.id,
-    day?.id ?? null
-  );
-  const sourceVoid = merged ? voidMergedSource(context, guard, merged.source, id2) : null;
-  return command.commit(
-    201,
-    guard,
-    [
-      sql(
-        db,
-        `INSERT INTO sales (id,sale_type,delivery_company,business_id,branch_id,profile_id,working_day_id,shift_id,status,business_date,
-        currency,secondary_exchange_rate,tax_mode,tax_rate_bps,tax_rule_json,${amountColumns.join(",")},
-        table_id,table_code,table_label,guest_cover,customer_id,customer_name,receipt_json,note,
-        created_at,created_by,updated_at,updated_by,settled_at,settled_by,additional_table_bill,bill_discount_json,tip_minor,split_rounding_minor)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,${amountInserts},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(id) DO UPDATE SET sale_type=excluded.sale_type,delivery_company=excluded.delivery_company,status=excluded.status,revision=sales.revision+1,
-          shift_id=excluded.shift_id,business_date=excluded.business_date,
-          tax_mode=excluded.tax_mode,tax_rate_bps=excluded.tax_rate_bps,tax_rule_json=excluded.tax_rule_json,
-          ${amountColumns.map((column) => `${column}=excluded.${column}`).join(",")},
-          table_id=excluded.table_id,table_code=excluded.table_code,table_label=excluded.table_label,
-          guest_cover=excluded.guest_cover,customer_id=excluded.customer_id,customer_name=excluded.customer_name,
-          ${body.note === void 0 ? "" : "note=excluded.note,"}
-          additional_table_bill=excluded.additional_table_bill,
-          bill_discount_json=excluded.bill_discount_json,
-          tip_minor=excluded.tip_minor,
-          split_rounding_minor=excluded.split_rounding_minor,
-          receipt_json=excluded.receipt_json,updated_at=excluded.updated_at,updated_by=excluded.updated_by,
-          settled_at=excluded.settled_at,settled_by=excluded.settled_by`,
-        id2,
-        saleType.code,
-        deliveryCompany,
-        identity.business_id,
-        profile.branch_id,
-        profile.id,
-        day?.id ?? null,
-        status === "paid" ? shift?.id ?? null : null,
-        status,
-        postingDate,
-        currency,
-        rate,
-        taxMode,
-        taxRate,
-        taxRule ? JSON.stringify(taxRule) : null,
-        ...amountColumns.map((column) => amounts[column]),
-        table,
-        optionalText(body.table_code, "table code", 250),
-        optionalText(body.table_label, "table label", 250),
-        cover,
-        customer,
-        string(body.customer_name, "customer name", 250),
-        JSON.stringify(savedReceipt),
-        note,
-        now,
-        identity.user_id,
-        now,
-        identity.user_id,
-        status === "paid" ? now : null,
-        status === "paid" ? identity.user_id : null,
-        Number(allowAdditional),
-        discount == null ? null : JSON.stringify(discount),
-        tip,
-        rounding
-      ),
-      ...await writeOrderLines(context, id2, lines, body, taxMode, taxRate, taxRule, merged?.lines),
-      issueDocuments(context, "sale", businessDate, [{ id: id2, claim: body.document_claim }], status === "paid" ? "close_order" : status === "bill_requested" ? "print_bill" : "submit"),
-      ...sourceVoid ? [sourceVoid] : [],
-      ...status === "paid" ? [
-        insertSalePayments(db, id2, entries),
-        ...updateShiftActivity(context, shift),
-        promoteProfile(context)
-      ] : []
-    ],
-    resultOf(id2)
-  );
-}
-__name(importStoreSale, "importStoreSale");
-function inputGuestCover(value, tableId, acceptsCounter = false) {
-  if (value == null) return null;
-  if (tableId == null && !acceptsCounter) invalid("A guest count requires a table or guest-cover profile");
-  return integer(value, "guest_cover", 1, 1e3);
-}
-__name(inputGuestCover, "inputGuestCover");
-async function paidCorrection(context, original) {
-  if (original.status !== "paid" || original.reverses_sale_id)
-    conflict("Choose an original paid bill", "SALE_NOT_REVERSIBLE");
-  const operating = await operatingContext(context);
-  const guard = openGuard(operating.day, operating.shift);
-  guard.query += " AND EXISTS (SELECT 1 FROM sales WHERE id=? AND status='paid' AND revision=?) AND NOT EXISTS (SELECT 1 FROM sales WHERE reverses_sale_id=?)";
-  guard.params.push(original.id, original.revision, original.id);
-  return { operating, guard };
-}
-__name(paidCorrection, "paidCorrection");
-async function reopenPaidSale(context, command, original) {
-  requirePosPermission(context, "allow_edit_closed_bill");
-  const reason = string(command.body.reason, "reason", 500);
-  const { operating, guard } = await paidCorrection(context, original);
-  if (operating.shift && original.shift_id !== operating.shift.id || operating.day && original.working_day_id !== operating.day.id)
-    conflict("Use the working day and shift in which the bill was paid", "BILL_CORRECTION_PERIOD_CLOSED");
-  assertExpectedContext(command.body, operating);
-  let paidRevision = command.body.revision;
-  if (context.storeImport && command.body.checkout_command !== void 0) {
-    const source = string(command.body.checkout_command, "checkout command", 128);
-    paidRevision = await sql(
-      context.db,
-      `SELECT json_extract(response_json,'$.revision') AS revision FROM pos_commands
-      WHERE business_id=? AND profile_id=? AND idempotency_key=? AND json_extract(response_json,'$.id')=?
-        AND json_extract(response_json,'$.status')='paid'`,
-      context.identity.business_id,
-      context.profile.id,
-      source,
-      original.id
-    ).first("revision");
-    if (paidRevision == null) conflict("The original checkout has changed", "BILL_CHANGED");
-  }
-  if (integer(paidRevision, "revision", 1) !== original.revision)
-    conflict("The paid bill has changed", "BILL_CHANGED");
-  const { db, identity, now } = context;
-  return command.commit(200, guard, [
-    sql(
-      db,
-      `INSERT INTO pos_sale_reopens(sale_id,paid_revision,reopened_at,reopened_by,reason,paid_snapshot_json)
-      SELECT s.id,s.revision,?,?,?,${saleJson} FROM sales s WHERE s.id=?`,
-      now,
-      identity.user_id,
-      reason,
-      original.id
-    ),
-    sql(
-      db,
-      "UPDATE sale_payments SET cancelled_at_revision=? WHERE sale_id=? AND cancelled_at_revision IS NULL",
-      original.revision,
-      original.id
-    ),
-    sql(
-      db,
-      `UPDATE sales SET status='submitted',revision=revision+1,tip_minor=0,settled_at=NULL,settled_by=NULL,
-      working_day_id=?,shift_id=?,updated_at=?,updated_by=?,
-      additional_table_bill=CASE WHEN table_id IS NULL THEN 0 ELSE 1 END,
-      receipt_json=json_set(json_remove(receipt_json,'$.closed_by_name'),'$.opening_shift_id',?,
-        '$.last_reopen_reason',?,'$.reopened_paid_revision',revision) WHERE id=?`,
-      operating.day?.id ?? null,
-      operating.shift?.id ?? null,
-      now,
-      identity.user_id,
-      operating.shift?.id ?? null,
-      reason,
-      original.id
-    ),
-    ...updateShiftActivity(context, operating.shift)
-  ], resultOf(original.id));
-}
-__name(reopenPaidSale, "reopenPaidSale");
-async function reverse(context, command, original) {
-  const { db, identity, now } = context;
-  requirePosPermission(context, "allow_void_closed_bill");
-  const reason = string(command.body.reason, "reason", 500);
-  const { operating, guard } = await paidCorrection(context, original);
-  if (command.body.revision !== void 0 && integer(command.body.revision, "revision", 1) !== original.revision)
-    conflict("The paid bill has changed", "BILL_CHANGED");
-  if (context.storeImport && (command.body.expected_context === void 0 || command.body.expected_total_minor === void 0)) {
-    invalid("The reversal needs its operating context and original total");
-  }
-  if (command.body.document_claim != null) useSubmittedBusinessDate(command.body, operating);
-  assertExpectedContext(command.body, operating);
-  if (command.body.expected_total_minor !== void 0 && integer(command.body.expected_total_minor, "expected_total_minor", 0) !== original.total_minor) {
-    conflict("The original paid total does not match", "BILL_CHANGED");
-  }
-  if (command.body.expected_tip_minor !== void 0 && integer(command.body.expected_tip_minor, "expected_tip_minor", 0) !== original.tip_minor) {
-    conflict("The original tip does not match", "BILL_CHANGED");
-  }
-  if (await sql(
-    db,
-    "SELECT 1 FROM sales WHERE reverses_sale_id=?",
-    original.id
-  ).first()) {
-    conflict("This sale already has a reversal", "SALE_ALREADY_REVERSED");
-  }
-  const { day, shift, businessDate } = operating;
-  const sale = context.storeImport?.resourceId ?? newId("possale");
-  const actorName = await receiptActorName(context);
-  return command.commit(
-    201,
-    guard,
-    [
-      sql(
-        db,
-        `INSERT INTO sales(id,sale_type,delivery_company,business_id,branch_id,profile_id,working_day_id,shift_id,reverses_sale_id,status,
-      business_date,currency,secondary_exchange_rate,tax_mode,tax_rate_bps,tax_rule_json,${amountColumns.join(",")},
-      table_id,table_code,table_label,guest_cover,customer_id,customer_name,receipt_json,note,reason,created_at,created_by,
-      updated_at,updated_by,settled_at,settled_by,bill_discount_json,tip_minor)
-      SELECT ?,sale_type,delivery_company,business_id,branch_id,profile_id,?,?,id,'paid',?,currency,secondary_exchange_rate,tax_mode,tax_rate_bps,
-        tax_rule_json,${amountReversal},table_id,table_code,table_label,guest_cover,customer_id,customer_name,
-        json_set(receipt_json,'$.created_by_name',?,'$.closed_by_name',?),note,?,?,?,?,?,?,?,bill_discount_json,-tip_minor FROM sales WHERE id=?`,
-        sale,
-        day?.id ?? null,
-        shift?.id ?? null,
-        businessDate,
-        actorName,
-        actorName,
-        reason,
-        now,
-        identity.user_id,
-        now,
-        identity.user_id,
-        now,
-        identity.user_id,
-        original.id
-      ),
-      sql(
-        db,
-        `INSERT INTO sale_products(id,sale_id,line_number,product_id,revenue_group,product_code,product_name,portion_id,portion_name,category_id,category_name,
-      price_list_id,modifiers_json,quantity,unit_price_minor,${amountColumns.join(",")},note,base_price_override_minor,is_free,price_change_reason,free_reason,discount_bps,discount_note,allow_discount)
-      SELECT 'posl_'||lower(hex(randomblob(16))),?,line_number,product_id,revenue_group,product_code,product_name,portion_id,portion_name,category_id,category_name,
-        price_list_id,modifiers_json,-quantity,unit_price_minor,${amountReversal},note,base_price_override_minor,is_free,price_change_reason,free_reason,discount_bps,discount_note,allow_discount
-      FROM sale_products WHERE sale_id=? AND status<>'void'`,
-        sale,
-        original.id
-      ),
-      sql(
-        db,
-        `INSERT INTO sale_payments(id,sale_id,line_number,payment_type_id,payment_type_name,payment_kind,currency,
-      entry_type,amount_minor,reference,reverses_payment_id)
-      SELECT 'pospay_'||lower(hex(randomblob(16))),?,line_number,payment_type_id,payment_type_name,payment_kind,currency,
-        'reversal',-amount_minor,reference,id FROM active_sale_payments WHERE sale_id=?`,
-        sale,
-        original.id
-      ),
-      issueDocuments(context, "sale", businessDate, [{ id: sale, claim: command.body.document_claim }], "close_order"),
-      ...updateShiftActivity(context, shift)
-    ],
-    resultOf(sale)
-  );
-}
-__name(reverse, "reverse");
-async function saleAction(context, command, id2, action) {
-  if (action === "cancel") requirePosPermission(context, "allow_void_bill");
-  const sale = await findSale(context, id2);
-  if (!sale) missing("Sale");
-  if (action === "reopen") return reopenPaidSale(context, command, sale);
-  if (action === "reverse") return reverse(context, command, sale);
-  if (action === "request-bill" || action === "cancel-print-bill") {
-    if (action === "cancel-print-bill") requirePosPermission(context, "allow_cancel_print_bill");
-    const revision5 = context.storeImport ? sale.revision : integer(command.body.revision, "revision", 1);
-    const allowed2 = action === "request-bill" ? ["open", "submitted"] : ["bill_requested"];
-    if (!allowed2.includes(sale.status) || revision5 !== sale.revision)
-      conflict("The bill status changed. Refresh the bill.", "BILL_CHANGED");
-    const next = action === "request-bill" ? "bill_requested" : "submitted";
-    const reason2 = action === "cancel-print-bill" ? optionalText(command.body.reason, "print cancellation reason") : null;
-    return command.commit(200, {
-      query: "EXISTS (SELECT 1 FROM sales WHERE id=? AND status=? AND revision=?)",
-      params: [id2, sale.status, revision5]
-    }, [
-      sql(
-        context.db,
-        `UPDATE sales SET status=?,revision=revision+1,updated_at=?,updated_by=?,
-         receipt_json=CASE WHEN ? IS NULL THEN receipt_json
-                           ELSE json_set(receipt_json,'$.cancel_print_reason',?) END
-       WHERE id=?`,
-        next,
-        context.now,
-        context.identity.user_id,
-        reason2,
-        reason2,
-        id2
-      ),
-      ...action === "request-bill" ? [issueDocuments(context, "sale", sale.business_date, [{ id: id2, claim: command.body.document_claim }], "print_bill")] : []
-    ], resultOf(id2));
-  }
-  const revision4 = assertRevision(sale, context.storeImport && action === "cancel" ? { revision: sale.revision } : command.body, action === "checkout" || action === "cancel");
-  if (action === "checkout") return checkout(context, command, sale, revision4);
-  const reason = string(command.body.reason, "reason", 500);
-  const guard = openSaleGuard(
-    { query: "1", params: [], allowReadOnly: true },
-    sale,
-    revision4
-  );
-  return command.commit(
-    200,
-    guard,
-    [
-      sql(
-        context.db,
-        `UPDATE sales SET status='cancelled',revision=revision+1,reason=?,updated_at=?,updated_by=? WHERE id=?`,
-        reason,
-        context.now,
-        context.identity.user_id,
-        id2
-      ),
-      promoteProfile(context)
-    ],
-    resultOf(id2)
-  );
-}
-__name(saleAction, "saleAction");
 
 // worker/miniApps.ts
 var joins = `FROM pos_sessions s
@@ -10206,21 +10796,21 @@ function groupCondition(businessId, group) {
 }
 __name(groupCondition, "groupCondition");
 function customerWrite(db, businessId, record, creating, fields2) {
-  const columns = Object.keys(fields2);
-  if (!columns.length) return null;
+  const columns2 = Object.keys(fields2);
+  if (!columns2.length) return null;
   const values = Object.values(fields2);
   const group = groupCondition(businessId, fields2.customer_group_id);
   return creating ? sql(
     db,
-    `INSERT INTO pos_customers (id,business_id,${columns.join(",")})
-        SELECT ?,?,${columns.map(() => "?").join(",")} WHERE ${group.query}`,
+    `INSERT INTO pos_customers (id,business_id,${columns2.join(",")})
+        SELECT ?,?,${columns2.map(() => "?").join(",")} WHERE ${group.query}`,
     record,
     businessId,
     ...values,
     ...group.params
   ) : sql(
     db,
-    `UPDATE pos_customers SET ${columns.map((field) => field + "=?").join(",")}
+    `UPDATE pos_customers SET ${columns2.map((field) => field + "=?").join(",")}
         WHERE business_id=? AND id=? AND ${group.query}`,
     ...values,
     businessId,
@@ -10428,7 +11018,7 @@ async function adminCustomerPage(db, url, businessId) {
   const search = (url.searchParams.get("search") ?? "").trim();
   if (search.length > 120) invalid("Customer search must be at most 120 characters");
   const params = [businessId];
-  let filter = "";
+  let filter2 = "";
   if (search) {
     const matches = [
       "instr(lower(c.name),lower(?))>0",
@@ -10441,10 +11031,10 @@ async function adminCustomerPage(db, url, businessId) {
       matches.push(`instr(${customerPhoneDigits},?)>0`);
       params.push(digits);
     }
-    filter = ` AND (${matches.join(" OR ")})`;
+    filter2 = ` AND (${matches.join(" OR ")})`;
   }
   const order = sortBy === "name" ? `c.name COLLATE NOCASE ${direction},c.id` : `nullif(c.${sortBy},'') COLLATE NOCASE ${direction} NULLS LAST,${customerOrder}`;
-  return pageOf(db, url, "customers", `${customerSelect}${filter} ORDER BY ${order}`, params);
+  return pageOf(db, url, "customers", `${customerSelect}${filter2} ORDER BY ${order}`, params);
 }
 __name(adminCustomerPage, "adminCustomerPage");
 async function manageCustomerDirectory(request, url, db, businessId, resource, id2) {
@@ -10832,8 +11422,8 @@ function priceParts(sale, lines, parts) {
   const discounts = portions2.map(
     (_, index) => discount && "amount_minor" in discount ? fixed[index] > 0 ? { ...discount, amount_minor: fixed[index] } : null : discount
   );
-  const amounts = portions2.map((rows, index) => discountedSaleAmounts(rows, discounts[index], sale.tax_mode, sale.tax_rate_bps, rule));
-  const totals = amounts.map((amount) => amount.total_minor);
+  const amounts2 = portions2.map((rows, index) => discountedSaleAmounts(rows, discounts[index], sale.tax_mode, sale.tax_rate_bps, rule));
+  const totals = amounts2.map((amount) => amount.total_minor);
   const targets2 = sum(totals) === sale.total_minor ? totals : divide(sale.total_minor, totals);
   return parts.map((part, index) => {
     if (part.total !== void 0 && targets2[index] !== part.total) conflict("The split pricing changed", "PRICE_CHANGED");
@@ -10843,9 +11433,9 @@ function priceParts(sale, lines, parts) {
       id: part.id,
       guests: guests || null,
       discount: discounts[index] ? JSON.stringify(discounts[index]) : null,
-      billDiscount: amounts[index].discount_minor - sum(portions2[index].map((line) => line.discount_minor)),
+      billDiscount: amounts2[index].discount_minor - sum(portions2[index].map((line) => line.discount_minor)),
       rounding: targets2[index] - totals[index],
-      amounts: { ...amounts[index], total_minor: targets2[index] },
+      amounts: { ...amounts2[index], total_minor: targets2[index] },
       lines: portions2[index].map((line) => ({ ...line, sale_id: part.id }))
     };
   });
@@ -10907,16 +11497,16 @@ function combineParts(id2, sale, portions2) {
   const useRate = rate !== null && "percent_bps" in rate && portions2.every((part) => part.discount === portions2[0].discount) && amountsFor(rate).discount_minor - itemDiscount === discountAmount;
   const notes = [...new Set(discounts.flatMap((discount2) => discount2 ? [discount2.note] : []))].join(" / ").slice(0, 500);
   const discount = discountAmount === 0 ? null : useRate ? rate : { amount_minor: discountAmount, note: notes };
-  const amounts = amountsFor(discount);
+  const amounts2 = amountsFor(discount);
   const total = sum(portions2.map((part) => part.amounts.total_minor));
   const guests = sum(portions2.map((part) => part.guests ?? 0));
   return {
     id: id2,
     guests: Math.min(1e3, guests) || null,
     discount: discount ? JSON.stringify(discount) : null,
-    billDiscount: amounts.discount_minor - itemDiscount,
-    rounding: total - amounts.total_minor,
-    amounts: { ...amounts, total_minor: total },
+    billDiscount: amounts2.discount_minor - itemDiscount,
+    rounding: total - amounts2.total_minor,
+    amounts: { ...amounts2, total_minor: total },
     lines: lines.map((line, index) => ({ ...line, line_number: index + 1 }))
   };
 }
@@ -10954,13 +11544,13 @@ async function saveTableSplit(context, command, current, guard, date) {
     }
     return { bill, lines };
   }));
-  const columns = sum(sources.map((source) => source.lines.length));
+  const columns2 = sum(sources.map((source) => source.lines.length));
   const parts = list(layout.parts, "table bills", 50).map((raw) => {
     const part = object(raw);
-    const quantities = Array(columns).fill(0);
+    const quantities = Array(columns2).fill(0);
     for (const item of list(part.items, "bill items", 60)) {
       const pair = list(item, "item quantity", 2);
-      const column = integer(pair[0], "source item", 0, columns - 1);
+      const column = integer(pair[0], "source item", 0, columns2 - 1);
       if (pair.length !== 2 || quantities[column] !== 0) invalid("Choose each source item once");
       quantities[column] = integer(pair[1], "quantity in thousandths", 1, 999e3);
     }
@@ -11165,6 +11755,198 @@ async function splitSale(context, command, id2) {
 }
 __name(splitSale, "splitSale");
 
+// worker/posAdminTablePlan.ts
+function today(timezone) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).formatToParts(/* @__PURE__ */ new Date());
+  return ["year", "month", "day"].map((key) => parts.find((part) => part.type === key).value).join("-");
+}
+__name(today, "today");
+function amounts(rows) {
+  const totals = /* @__PURE__ */ new Map();
+  for (const row of rows) {
+    const next = (totals.get(row.currency) || 0) + row.amount_minor;
+    if (!Number.isSafeInteger(next))
+      invalid(
+        "Table plan totals exceed the safe monetary limit. Choose a branch or group."
+      );
+    totals.set(row.currency, next);
+  }
+  return [...totals].sort(([a], [b]) => a.localeCompare(b)).map(([currency, amount_minor]) => ({ currency, amount_minor }));
+}
+__name(amounts, "amounts");
+async function readAdminTablePlan(db, url, businessId) {
+  const business2 = await sql(
+    db,
+    "SELECT timezone FROM businesses WHERE id=?",
+    businessId
+  ).first();
+  if (!business2) missing("Business");
+  const timezone = business2.timezone || "Asia/Phnom_Penh", date = today(timezone), now = (/* @__PURE__ */ new Date()).toISOString();
+  const branch2 = url.searchParams.get("branch_id") || "", group = url.searchParams.get("group_id") || "";
+  if (branch2) {
+    recordId(branch2, "branch_id");
+    if (!await sql(
+      db,
+      "SELECT id FROM branches WHERE business_id=? AND id=? AND is_active=1",
+      businessId,
+      branch2
+    ).first())
+      missing("Branch");
+  }
+  if (group) {
+    recordId(group, "group_id");
+    if (!await sql(
+      db,
+      "SELECT id FROM table_groups WHERE business_id=? AND id=? AND is_active=1 AND (?='' OR branch_id=?)",
+      businessId,
+      group,
+      branch2,
+      branch2
+    ).first())
+      missing("Table group");
+  }
+  const tableScope = "t.business_id=? AND t.is_active=1 AND g.is_active=1 AND b.is_active=1 AND (?='' OR t.branch_id=?) AND (?='' OR t.group_id=?)";
+  const values = [businessId, branch2, branch2, group, group];
+  const joins2 = "FROM restaurant_tables t JOIN table_groups g ON g.business_id=t.business_id AND g.branch_id=t.branch_id AND g.id=t.group_id JOIN branches b ON b.business_id=t.business_id AND b.id=t.branch_id";
+  const [branches, groups, tables2, bills, completed] = await db.batch([
+    sql(
+      db,
+      "SELECT id,name FROM branches WHERE business_id=? AND is_active=1 ORDER BY name,id",
+      businessId
+    ),
+    sql(
+      db,
+      `SELECT g.id,g.branch_id,g.name,b.name AS branch_name,g.table_layout_config
+      FROM table_groups g JOIN branches b ON b.business_id=g.business_id AND b.id=g.branch_id
+      WHERE g.business_id=? AND g.is_active=1 AND b.is_active=1 AND (?='' OR g.branch_id=?) ORDER BY b.name,g.sort_order,g.name,g.id`,
+      businessId,
+      branch2,
+      branch2
+    ),
+    sql(
+      db,
+      `SELECT t.id,t.group_id,t.branch_id,t.code,t.label,
+      bk.arrival_at AS booking_arrival_at,bk.pax AS booking_pax ${joins2}
+      LEFT JOIN bookings bk ON bk.id=(SELECT r.id FROM bookings r WHERE r.business_id=t.business_id AND r.branch_id=t.branch_id AND r.table_id=t.id AND r.status='confirmed'
+        AND julianday(r.arrival_at)>julianday(?,'-2 hours') AND julianday(r.arrival_at)<=julianday(?,'+30 minutes') ORDER BY julianday(r.arrival_at),r.id LIMIT 1)
+      WHERE ${tableScope} ORDER BY b.name,g.sort_order,g.name,t.sort_order,t.code,t.id`,
+      now,
+      now,
+      ...values
+    ),
+    sql(
+      db,
+      `SELECT s.id,s.table_id,s.document_number,s.status,s.customer_name,p.name AS profile_name,s.currency,s.total_minor,s.tip_minor,s.guest_cover,s.created_at,
+      COALESCE((SELECT SUM(l.quantity) FROM sale_products l WHERE l.sale_id=s.id AND l.status NOT IN ('void','cancelled')),0) AS item_quantity
+      ${joins2} JOIN sales s ON s.business_id=t.business_id AND s.branch_id=t.branch_id AND s.table_id=t.id
+      JOIN pos_profiles p ON p.business_id=s.business_id AND p.id=s.profile_id
+      WHERE ${tableScope} AND s.status IN ('open','submitted','bill_requested') ORDER BY julianday(s.created_at),s.id`,
+      ...values
+    ),
+    sql(
+      db,
+      `SELECT t.id AS table_id,s.currency,SUM(s.total_minor) AS amount_minor,
+      SUM(CASE WHEN s.reverses_sale_id IS NULL THEN 1 ELSE 0 END) AS served_count
+      ${joins2} JOIN sales s ON s.business_id=t.business_id AND s.branch_id=t.branch_id AND s.table_id=t.id
+      WHERE ${tableScope} AND s.status='paid' AND s.business_date=? GROUP BY t.id,s.currency`,
+      ...values,
+      date
+    )
+  ]);
+  const pending = bills.results;
+  const closed = completed.results;
+  const planTables = tables2.results.map((table) => {
+    const sales = pending.filter((bill) => bill.table_id === table.id);
+    return {
+      ...table,
+      sales,
+      served_count: closed.filter((row) => row.table_id === table.id).reduce((sum2, row) => sum2 + row.served_count, 0),
+      status: sales.length ? sales.some((bill) => bill.status === "bill_requested") ? "bill_requested" : "occupied" : table.booking_arrival_at ? "booked" : "available"
+    };
+  });
+  const report = {
+    date,
+    timezone,
+    updated_at: now,
+    branches: branches.results,
+    groups: groups.results.map(({ table_layout_config, ...row }) => ({
+      ...row,
+      layout: table_layout_config ? JSON.parse(String(table_layout_config)) : null
+    })),
+    tables: planTables,
+    summary: {
+      tables: planTables.length,
+      occupied: planTables.filter((table) => table.sales.length).length,
+      available: planTables.filter((table) => table.status === "available").length,
+      booked: planTables.filter((table) => table.status === "booked").length,
+      bill_requested: planTables.filter(
+        (table) => table.status === "bill_requested"
+      ).length,
+      open_bills: pending.length,
+      served_count: closed.reduce((sum2, row) => sum2 + row.served_count, 0),
+      outstanding: amounts(
+        pending.map((bill) => ({
+          currency: bill.currency,
+          amount_minor: bill.total_minor + bill.tip_minor
+        }))
+      ),
+      net_sales: amounts(closed)
+    }
+  };
+  const response2 = respond(report);
+  response2.headers.set("cache-control", "private, no-store");
+  return response2;
+}
+__name(readAdminTablePlan, "readAdminTablePlan");
+async function readAdminTablePlanImage(env, businessId, groupId, imageId2) {
+  recordId(groupId, "group_id");
+  if (!/^[0-9a-f]{64}$/.test(imageId2)) missing("Floor plan");
+  const group = await sql(
+    env.DB,
+    `SELECT g.id FROM table_groups g JOIN branches b ON b.business_id=g.business_id AND b.id=g.branch_id
+    WHERE g.business_id=? AND g.id=? AND g.is_active=1 AND b.is_active=1 AND json_extract(g.table_layout_config,'$.canvas.image.id')=?`,
+    businessId,
+    groupId,
+    imageId2
+  ).first();
+  if (!group) missing("Floor plan");
+  const storageKey = "private/table-plans/" + businessId + "/" + groupId + "/" + imageId2 + ".bin";
+  const stored = await env.MEDIA.get(storageKey);
+  if (!stored) missing("Floor plan");
+  const packed = new Uint8Array(await stored.arrayBuffer());
+  if (packed.length < 29 || packed.length > 2 * 1024 * 1024 + 28)
+    missing("Floor plan");
+  const raw = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode("floor-plan-image:v1:" + env.AUTH_PEPPER)
+  );
+  const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, [
+    "decrypt"
+  ]);
+  const image = await crypto.subtle.decrypt(
+    {
+      name: "AES-GCM",
+      iv: packed.slice(0, 12),
+      additionalData: new TextEncoder().encode(storageKey)
+    },
+    key,
+    packed.slice(12)
+  );
+  return new Response(image, {
+    headers: {
+      "content-type": "image/png",
+      "cache-control": "private, no-store",
+      "x-content-type-options": "nosniff"
+    }
+  });
+}
+__name(readAdminTablePlanImage, "readAdminTablePlanImage");
+
 // worker/posApiPrinterProducts.ts
 var categoryScope = `WITH RECURSIVE selected_categories(id) AS (
   SELECT id FROM categories WHERE business_id=?1 AND id IN (SELECT value FROM json_each(?2))
@@ -11194,7 +11976,7 @@ async function managePrinterProducts(request, url, db, businessId, printerId) {
     const query = (url.searchParams.get("query") ?? "").trim();
     if (query.length > 120) invalid("Search must be 120 characters or less");
     const { page, limit, offset } = pagination(url);
-    const scope = `${categoryScope} SELECT p.id FROM products p WHERE p.business_id=?1
+    const scope2 = `${categoryScope} SELECT p.id FROM products p WHERE p.business_id=?1
       AND (?3='' OR instr(lower(p.name),lower(?3))>0 OR instr(lower(COALESCE(p.name_km,'')),lower(?3))>0
         OR instr(lower(COALESCE(p.name_en,'')),lower(?3))>0 OR instr(lower(COALESCE(p.name_zh,'')),lower(?3))>0
         OR instr(lower(COALESCE(p.code,'')),lower(?3))>0)
@@ -11204,12 +11986,12 @@ async function managePrinterProducts(request, url, db, businessId, printerId) {
       sql(db, `SELECT c.id,c.name,c.parent_id,
         (SELECT COUNT(*) FROM products p WHERE p.business_id=c.business_id AND p.category_id=c.id) AS product_count
         FROM categories c WHERE c.business_id=? ORDER BY c.sort_order,c.name COLLATE NOCASE,c.id`, businessId),
-      sql(db, `SELECT COUNT(*) AS total FROM (${scope})`, ...bindings2),
+      sql(db, `SELECT COUNT(*) AS total FROM (${scope2})`, ...bindings2),
       sql(db, `SELECT p.id,COALESCE(NULLIF(p.name_km,''),p.name) AS name,p.code,p.category_id,
         c.name AS category_name,EXISTS (SELECT 1 FROM product_printers link
           WHERE link.business_id=p.business_id AND link.product_id=p.id AND link.printer_id=?5) AS assigned
         FROM products p JOIN categories c ON c.business_id=p.business_id AND c.id=p.category_id
-        WHERE p.business_id=?1 AND p.id IN (${scope})
+        WHERE p.business_id=?1 AND p.id IN (${scope2})
         ORDER BY name COLLATE NOCASE,p.id LIMIT ?6 OFFSET ?7`, ...bindings2, printerId, limit, offset)
     ]);
     const total = Number(count.results[0]?.total ?? 0);
@@ -11249,6 +12031,1471 @@ async function managePrinterProducts(request, url, db, businessId, printerId) {
   return respond({ matched, added, already_assigned: matched - added });
 }
 __name(managePrinterProducts, "managePrinterProducts");
+
+// worker/posAdminOperations.ts
+function operationNames(alias) {
+  return ["opened", "closed"].map(
+    (event) => `(SELECT u.display_name FROM users u
+    JOIN memberships m ON m.user_id=u.id AND m.business_id=${alias}.business_id
+    WHERE u.id=${alias}.${event}_by) AS ${event}_by_name`
+  ).join(",");
+}
+__name(operationNames, "operationNames");
+function operationQuery(kind) {
+  const days = kind === "working-days";
+  const alias = days ? "d" : "s";
+  const date = days ? "d.business_date" : "coalesce(d.business_date,s.business_date,date(s.opened_at))";
+  const from = days ? "FROM working_days d JOIN branches b ON b.id=d.branch_id AND b.business_id=d.business_id JOIN businesses business ON business.id=d.business_id" : `FROM cashier_shifts s JOIN branches b ON b.id=s.branch_id AND b.business_id=s.business_id
+       JOIN businesses business ON business.id=s.business_id
+       JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id
+       LEFT JOIN working_days d ON d.id=s.working_day_id AND d.business_id=s.business_id`;
+  const fields2 = `${alias}.id,${alias}.document_number,${alias}.branch_id,b.name AS branch_name,
+    ${date} AS business_date,${days ? "d.timezone" : "coalesce(d.timezone,business.timezone)"} AS timezone,
+    ${alias}.opened_at,${alias}.closed_at,${alias}.base_currency,
+    ${operationNames(alias)},${days ? `(SELECT count(*) FROM cashier_shifts h WHERE h.working_day_id=d.id) AS shift_count,
+         (SELECT count(*) FROM cashier_shifts h WHERE h.working_day_id=d.id AND h.closed_at IS NULL) AS open_shift_count` : `s.profile_id,p.name AS profile_name,s.working_day_id,d.document_number AS working_day_number,
+         s.exchange_rate,s.note,(SELECT count(*) FROM cashier_shift_closing_counts c WHERE c.shift_id=s.id AND c.variance_minor<>0) AS variance_rows`}`;
+  return { alias, date, from, fields: fields2 };
+}
+__name(operationQuery, "operationQuery");
+async function readOperationOptions(db, businessId) {
+  const [branches, profiles] = await db.batch([
+    sql(
+      db,
+      "SELECT id,name FROM branches WHERE business_id=? ORDER BY name,id",
+      businessId
+    ),
+    sql(
+      db,
+      "SELECT id,name,branch_id FROM pos_profiles WHERE business_id=? ORDER BY name,id",
+      businessId
+    )
+  ]);
+  return respond({ branches: branches.results, profiles: profiles.results });
+}
+__name(readOperationOptions, "readOperationOptions");
+function validDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(Date.parse(value + "T00:00:00Z")) || (/* @__PURE__ */ new Date(value + "T00:00:00Z")).toISOString().slice(0, 10) !== value)
+    invalid("Choose a valid business date");
+}
+__name(validDate, "validDate");
+async function readBusinessOperations(db, url, businessId, kind) {
+  const { alias, date, from, fields: fields2 } = operationQuery(kind);
+  const filters = [`${alias}.business_id=?`];
+  const values = [businessId];
+  const params = url.searchParams;
+  const status = params.get("status");
+  if (status !== null) {
+    choice(status, "status", ["open", "closed"]);
+    filters.push(
+      `${alias}.closed_at IS ${status === "open" ? "NULL" : "NOT NULL"}`
+    );
+  }
+  const start = params.get("business_date_from"), end = params.get("business_date_to");
+  for (const [value, comparison] of [
+    [start, ">="],
+    [end, "<="]
+  ]) {
+    if (value !== null) {
+      validDate(value);
+      filters.push(`${date}${comparison}?`);
+      values.push(value);
+    }
+  }
+  if (start && end && start > end)
+    invalid("The start date must be on or before the end date");
+  for (const field of [
+    "branch_id",
+    ...kind === "cashier-shifts" ? ["profile_id", "working_day_id"] : []
+  ]) {
+    const value = params.get(field);
+    if (value !== null) {
+      recordId(value, field);
+      filters.push(`${alias}.${field}=?`);
+      values.push(value);
+    }
+  }
+  const query = (params.get("query") ?? "").trim();
+  if (query.length > 120) invalid("Search must be 120 characters or less");
+  if (query) {
+    filters.push(`instr(lower(coalesce(${alias}.document_number,'')||' '||${alias}.id||' '||b.name||' '||
+      coalesce((SELECT u.display_name FROM users u JOIN memberships m ON m.user_id=u.id AND m.business_id=${alias}.business_id WHERE u.id=${alias}.opened_by),'')||' '||
+      coalesce((SELECT u.display_name FROM users u JOIN memberships m ON m.user_id=u.id AND m.business_id=${alias}.business_id WHERE u.id=${alias}.closed_by),'')${kind === "cashier-shifts" ? "||' '||p.name||' '||coalesce(s.note,'')||' '||coalesce(d.document_number,'')" : ""}),lower(?))>0`);
+    values.push(query);
+  }
+  const where = `${from} WHERE ${filters.join(" AND ")}`;
+  const [page, total] = await Promise.all([
+    pageOf(
+      db,
+      url,
+      "records",
+      `SELECT ${fields2} ${where} ORDER BY ${alias}.opened_at DESC,${alias}.id DESC`,
+      values
+    ),
+    sql(db, `SELECT count(*) AS total ${where}`, ...values).first(
+      "total"
+    )
+  ]);
+  return respond({ ...page, total: total ?? 0 });
+}
+__name(readBusinessOperations, "readBusinessOperations");
+async function readBusinessOperationDetail(db, businessId, role, kind, id2) {
+  const { alias, from, fields: fields2 } = operationQuery(kind);
+  const record = await sql(
+    db,
+    `SELECT ${fields2} ${from} WHERE ${alias}.business_id=? AND ${alias}.id=?`,
+    businessId,
+    id2
+  ).first();
+  if (!record)
+    missing(kind === "working-days" ? "Working day" : "Cashier shift");
+  const context = { db, now: (/* @__PURE__ */ new Date()).toISOString(), identity: { role } };
+  if (kind === "working-days") {
+    const shiftQuery = operationQuery("cashier-shifts");
+    const [summary2, shifts] = await Promise.all([
+      daySummary(context, id2, false, false),
+      sql(
+        db,
+        `SELECT ${shiftQuery.fields} ${shiftQuery.from} WHERE s.business_id=? AND s.working_day_id=? ORDER BY s.opened_at,s.id`,
+        businessId,
+        id2
+      ).all()
+    ]);
+    return respond({
+      record,
+      summary: {
+        ...summary2,
+        shifts: shifts.results,
+        drawer_counts: [],
+        movements: []
+      }
+    });
+  }
+  const [summary, counts, movements] = await Promise.all([
+    shiftSummary(context, id2, false, false, expectedCounts(db, id2)),
+    sql(
+      db,
+      "SELECT * FROM cashier_shift_closing_counts WHERE shift_id=? ORDER BY payment_type_id,currency",
+      id2
+    ).all(),
+    sql(
+      db,
+      `SELECT f.id,f.kind,f.currency,f.amount_minor,f.created_at,f.reason,u.display_name AS created_by_name
+      FROM cash_floats f LEFT JOIN memberships m ON m.user_id=f.created_by AND m.business_id=?
+      LEFT JOIN users u ON u.id=m.user_id WHERE f.shift_id=? ORDER BY f.created_at,f.id`,
+      businessId,
+      id2
+    ).all()
+  ]);
+  return respond({
+    record,
+    summary: {
+      ...summary,
+      closing_counts: counts.results,
+      movements: movements.results,
+      shifts: [],
+      open_bills: []
+    }
+  });
+}
+__name(readBusinessOperationDetail, "readBusinessOperationDetail");
+
+// worker/posDashboardMath.ts
+function decimalRatio(value) {
+  const match = /^(\d+)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(value.trim());
+  if (!match || value.length > 40) return null;
+  const power = Number(match[3] || 0) - (match[2]?.length || 0);
+  if (Math.abs(power) > 18) return null;
+  const digits = BigInt(match[1] + (match[2] || ""));
+  if (digits <= 0n) return null;
+  return power >= 0 ? [digits * 10n ** BigInt(power), 1n] : [digits, 10n ** BigInt(-power)];
+}
+__name(decimalRatio, "decimalRatio");
+function roundRatio(numerator, denominator) {
+  if (denominator <= 0n) throw new Error("Invalid money denominator");
+  const sign = numerator < 0n ? -1n : 1n;
+  const absolute = numerator * sign;
+  const value = Number(sign * ((2n * absolute + denominator) / (2n * denominator)));
+  if (!Number.isSafeInteger(value)) throw new Error("The reporting amount exceeds the safe monetary limit");
+  return value;
+}
+__name(roundRatio, "roundRatio");
+function convertDashboardMoney(amount, source, target, saleCurrency, savedRate) {
+  if (!Number.isSafeInteger(amount)) throw new Error("Invalid monetary amount");
+  if (source === target) return amount;
+  const rate = decimalRatio(savedRate);
+  if (!rate) return null;
+  const [n, d] = source === saleCurrency ? rate : [rate[1], rate[0]];
+  const sourceUnits = source === "USD" ? 100n : 1n;
+  const targetUnits = target === "USD" ? 100n : 1n;
+  return roundRatio(BigInt(amount) * n * targetUnits, d * sourceUnits);
+}
+__name(convertDashboardMoney, "convertDashboardMoney");
+function allocateDashboardNet(lines, saleDiscount2) {
+  const lineDiscount = lines.reduce((sum2, line) => sum2 + line.discount_minor, 0);
+  const billDiscount = saleDiscount2 - lineDiscount;
+  const weights = lines.map((line) => line.allow_discount === 1 && line.discount_minor === 0 && line.discount_bps == null ? Math.abs(line.subtotal_minor) : 0);
+  const weight = weights.reduce((sum2, value) => sum2 + value, 0);
+  let through = 0, allocated = 0;
+  const amounts2 = lines.map((line, index) => {
+    through += weights[index];
+    const cumulative = weight ? roundRatio(BigInt(billDiscount) * BigInt(through), BigInt(weight)) : 0;
+    const share = cumulative - allocated;
+    allocated = cumulative;
+    return line.subtotal_minor - line.discount_minor - share;
+  });
+  return amounts2;
+}
+__name(allocateDashboardNet, "allocateDashboardNet");
+function convertDashboardLines(amounts2, convert) {
+  let through = 0, allocated = 0;
+  const result = [];
+  for (const amount of amounts2) {
+    through += amount;
+    const converted = convert(through);
+    if (converted === null) return null;
+    result.push(converted - allocated);
+    allocated = converted;
+  }
+  return result;
+}
+__name(convertDashboardLines, "convertDashboardLines");
+function emptyDashboardSummary() {
+  return {
+    gross_minor: 0,
+    discounts_minor: 0,
+    refunds_minor: 0,
+    net_minor: 0,
+    tax_minor: 0,
+    tips_minor: 0,
+    currency_rounding_minor: 0,
+    rounding_minor: 0,
+    collected_minor: 0,
+    completed_count: 0,
+    refund_count: 0,
+    guests: 0,
+    covered_bills: 0,
+    average_minor: 0,
+    conversion_rounding_minor: 0
+  };
+}
+__name(emptyDashboardSummary, "emptyDashboardSummary");
+function dashboardTaxes(row, convert) {
+  let rule = null;
+  try {
+    rule = JSON.parse(row.tax_rule_json || "null");
+  } catch {
+  }
+  const native = [row.tax_1_amount, row.tax_2_amount, row.tax_3_amount];
+  const residual = row.tax_minor - native.reduce((sum2, value) => sum2 + value, 0);
+  const amounts2 = convertDashboardLines([...native, residual], convert);
+  if (!amounts2) return [];
+  const result = [];
+  for (const [index, slot] of [1, 2, 3].entries()) {
+    if (!native[index]) continue;
+    const name = rule?.[`tax_${slot}_name`];
+    const rate = rule?.[`tax_${slot}_rate`] ?? (slot === 1 && row.tax_rate_bps > 0 ? row.tax_rate_bps / 100 : null);
+    result.push({ name: typeof name === "string" ? name : "", rate: typeof rate === "number" && Number.isFinite(rate) ? rate : null, slot, amount_minor: amounts2[index] });
+  }
+  if (residual) result.push({ name: "", rate: null, slot: null, amount_minor: amounts2[3] });
+  return result;
+}
+__name(dashboardTaxes, "dashboardTaxes");
+
+// worker/posDashboard.ts
+var DAY = 864e5;
+var OPEN = "('open','submitted','bill_requested')";
+var reviewKinds = ["reversals", "cancelled", "merged", "voids", "complimentary", "overrides", "reopened", "cash", "variance"];
+var saleJoins = `FROM sales s JOIN branches b ON b.id=s.branch_id AND b.business_id=s.business_id
+  JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id`;
+var saleFields = `s.id,s.document_number,s.business_date,s.created_at,s.settled_at,s.updated_at,s.status,
+  s.branch_id,s.profile_id,b.name AS branch_name,p.name AS profile_name,s.customer_name,
+  COALESCE(s.table_label,s.table_code) AS table_label,s.sale_type,${saleTypeNameSql()} AS sale_type_name,
+  s.currency,s.total_minor,s.secondary_exchange_rate,s.reverses_sale_id,s.reason,
+  (SELECT r.id FROM sales r WHERE r.reverses_sale_id=s.id AND r.business_id=s.business_id) AS reversed_by_sale_id`;
+function dashboardDate(value) {
+  const date = /* @__PURE__ */ new Date(value + "T00:00:00Z");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(date.valueOf()) || date.toISOString().slice(0, 10) !== value)
+    invalid("Invalid business date");
+  return value;
+}
+__name(dashboardDate, "dashboardDate");
+function shiftDate(value, days) {
+  return new Date(Date.parse(value + "T00:00:00Z") + days * DAY).toISOString().slice(0, 10);
+}
+__name(shiftDate, "shiftDate");
+function localDate(value, timezone) {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(value);
+  return ["year", "month", "day"].map((key) => parts.find((part) => part.type === key).value).join("-");
+}
+__name(localDate, "localDate");
+function midnight(date, timezone) {
+  const target = Date.parse(date + "T00:00:00Z");
+  let instant = target;
+  const formatter = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+  for (let index = 0; index < 3; index++) {
+    const parts = formatter.formatToParts(new Date(instant));
+    const part = /* @__PURE__ */ __name((key) => parts.find((item) => item.type === key).value, "part");
+    const wall = Date.parse(`${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}:${part("second")}Z`);
+    instant += target - wall;
+  }
+  return new Date(instant).toISOString();
+}
+__name(midnight, "midnight");
+async function dashboardScope(db, url, businessId) {
+  const business2 = await sql(db, "SELECT currency,timezone,selling_settings_json FROM businesses WHERE id=?", businessId).first();
+  if (!business2) missing("Business");
+  const now = /* @__PURE__ */ new Date();
+  const timezone = business2.timezone || "Asia/Phnom_Penh";
+  const today2 = localDate(now, timezone);
+  const from = dashboardDate(url.searchParams.get("from") || today2.slice(0, 8) + "01");
+  const to = dashboardDate(url.searchParams.get("to") || (url.searchParams.has("from") ? from : today2));
+  const days = (Date.parse(to) - Date.parse(from)) / DAY + 1;
+  if (days < 1 || days > 366) invalid("Choose a date range of 1 to 366 days");
+  const comparison = choice(url.searchParams.get("comparison") || "previous", "comparison", ["previous", "week", "off"]);
+  const previousFrom = comparison === "off" ? null : shiftDate(from, comparison === "week" ? -7 : -days);
+  const previousTo = comparison === "off" ? null : shiftDate(to, comparison === "week" ? -7 : -days);
+  const branch2 = url.searchParams.get("branch_id") || "";
+  const profile = url.searchParams.get("profile_id") || "";
+  if (branch2) {
+    recordId(branch2, "branch_id");
+    if (!await sql(db, "SELECT id FROM branches WHERE business_id=? AND id=?", businessId, branch2).first()) missing("Branch");
+  }
+  if (profile) {
+    recordId(profile, "profile_id");
+    const found = await sql(db, "SELECT branch_id FROM pos_profiles WHERE business_id=? AND id=?", businessId, profile).first();
+    if (!found) missing("POS profile");
+    if (branch2 && branch2 !== found.branch_id) invalid("The POS profile does not belong to the selected branch");
+  }
+  return {
+    businessId,
+    currency: business2.currency,
+    timezone,
+    today: today2,
+    from,
+    to,
+    days,
+    comparison,
+    previousFrom,
+    previousTo,
+    branch: branch2,
+    profile,
+    now: now.toISOString(),
+    start: midnight(from, timezone),
+    end: midnight(shiftDate(to, 1), timezone),
+    settings: JSON.parse(business2.selling_settings_json)
+  };
+}
+__name(dashboardScope, "dashboardScope");
+function filter(scope2, alias = "s") {
+  return {
+    where: `${alias}.business_id=? AND (?='' OR ${alias}.branch_id=?) AND (?='' OR ${alias}.profile_id=?)`,
+    values: [scope2.businessId, scope2.branch, scope2.branch, scope2.profile, scope2.profile]
+  };
+}
+__name(filter, "filter");
+function money2(row, scope2, amount, source = row.currency) {
+  return convertDashboardMoney(amount, source, scope2.currency, row.currency, row.secondary_exchange_rate);
+}
+__name(money2, "money");
+function saleView(row, scope2) {
+  const { secondary_exchange_rate: rate, methods, ...sale } = row;
+  return { ...sale, reporting_minor: money2(row, scope2, row.total_minor), payment_methods: JSON.parse(methods || "[]") };
+}
+__name(saleView, "saleView");
+function add(map, id2, name, amount, count = 0, quantity = 0, refunds = 0) {
+  const key = id2 || "__unknown";
+  let row = map.get(key);
+  if (!row) {
+    row = { id: key, name: name || "", net_minor: 0, count: 0, quantity: 0, refund_count: 0 };
+    map.set(key, row);
+  }
+  row.net_minor += amount;
+  row.count += count;
+  row.quantity += quantity;
+  row.refund_count += refunds;
+  row.billed_minor = (row.billed_minor || 0) + (count > 0 ? amount : 0);
+  if (!Number.isSafeInteger(row.net_minor) || !Number.isSafeInteger(row.billed_minor)) invalid("Reporting totals exceed the safe monetary limit; choose a smaller period");
+  return row;
+}
+__name(add, "add");
+function sorted(map) {
+  return [...map.values()].sort((a, b) => b.net_minor - a.net_minor || a.id.localeCompare(b.id));
+}
+__name(sorted, "sorted");
+function summarize(summary, row, payments, scope2) {
+  const reverse2 = Boolean(row.reverses_sale_id);
+  const converted = /* @__PURE__ */ __name((amount) => money2(row, scope2, amount) ?? 0, "converted");
+  const net = converted(row.subtotal_minor - row.discount_minor);
+  if (reverse2) {
+    summary.refunds_minor -= net;
+    summary.refund_count++;
+  } else {
+    summary.gross_minor += converted(row.subtotal_minor);
+    summary.discounts_minor += converted(row.subtotal_minor) - net;
+    summary.completed_count++;
+    if (row.guest_cover != null) {
+      summary.guests += row.guest_cover;
+      summary.covered_bills++;
+    }
+  }
+  summary.net_minor += net;
+  summary.tax_minor += converted(row.tax_minor);
+  summary.tips_minor += converted(row.tip_minor);
+  summary.currency_rounding_minor += converted(row.currency_rounding_minor);
+  summary.rounding_minor += converted(row.total_minor - (row.subtotal_minor - row.discount_minor + row.tax_minor));
+  let collected = 0;
+  for (const payment of payments) collected += money2(row, scope2, payment.amount_minor, payment.currency) ?? 0;
+  summary.collected_minor += collected;
+  summary.conversion_rounding_minor += collected - net - converted(row.tax_minor) - converted(row.tip_minor) - converted(row.currency_rounding_minor) - converted(row.total_minor - (row.subtotal_minor - row.discount_minor + row.tax_minor));
+  for (const value of Object.values(summary)) if (!Number.isSafeInteger(value)) invalid("Reporting totals exceed the safe monetary limit; choose a smaller period");
+}
+__name(summarize, "summarize");
+function finish(summary) {
+  summary.average_minor = summary.completed_count ? roundRatio(BigInt(summary.net_minor + summary.refunds_minor), BigInt(summary.completed_count)) : 0;
+  for (const value of Object.values(summary)) if (!Number.isSafeInteger(value)) invalid("Reporting totals exceed the safe monetary limit; choose a smaller period");
+}
+__name(finish, "finish");
+async function readPosDashboard(db, url, businessId) {
+  const scope2 = await dashboardScope(db, url, businessId);
+  const scoped = filter(scope2);
+  const periodWhere = `${scoped.where} AND s.status='paid' AND (s.business_date BETWEEN ? AND ? OR s.business_date BETWEEN ? AND ?)`;
+  const periodValues = [...scoped.values, scope2.from, scope2.to, scope2.previousFrom, scope2.previousTo];
+  const summary = emptyDashboardSummary(), previous = emptyDashboardSummary();
+  const maps = {
+    sale_types: /* @__PURE__ */ new Map(),
+    payments: /* @__PURE__ */ new Map(),
+    products: /* @__PURE__ */ new Map(),
+    categories: /* @__PURE__ */ new Map(),
+    revenue_groups: /* @__PURE__ */ new Map(),
+    branches: /* @__PURE__ */ new Map(),
+    cashiers: /* @__PURE__ */ new Map(),
+    delivery: /* @__PURE__ */ new Map()
+  };
+  const previousBranches = /* @__PURE__ */ new Map();
+  const taxes = /* @__PURE__ */ new Map();
+  const hourly = scope2.days === 1;
+  const hour = new Intl.DateTimeFormat("en", { timeZone: scope2.timezone, hour: "2-digit", hourCycle: "h23" });
+  const trend = Array.from({ length: hourly ? 24 : scope2.days }, (_, index) => ({
+    label: hourly ? String(index).padStart(2, "0") + ":00" : shiftDate(scope2.from, index),
+    net_minor: 0,
+    count: 0,
+    previous_minor: 0,
+    previous_count: 0
+  }));
+  const dailyTrend = Array.from({ length: scope2.days }, (_, index) => ({
+    label: shiftDate(scope2.from, index),
+    net_minor: 0,
+    count: 0,
+    previous_minor: 0,
+    previous_count: 0
+  }));
+  let incomplete = 0, unknownHours = 0, cursor = "", cursorDate = "";
+  const fingerprint = /* @__PURE__ */ __name(() => sql(db, `SELECT COUNT(*) AS count,COALESCE(SUM(s.revision),0) AS revision,
+    COALESCE(SUM(s.rowid),0) AS identities,MAX(s.updated_at) AS updated FROM sales s WHERE ${periodWhere}`, ...periodValues).first(), "fingerprint");
+  const before = await fingerprint();
+  if ((before?.count || 0) > 5e4) invalid("This report exceeds 50,000 paid records. Choose a smaller period or a branch/register");
+  while (true) {
+    const rows = (await sql(db, `SELECT ${saleFields},s.subtotal_minor,s.discount_minor,s.tax_minor,s.tip_minor,s.currency_rounding_minor,s.guest_cover,
+      s.tax_1_amount,s.tax_2_amount,s.tax_3_amount,s.tax_rule_json,s.tax_rate_bps,
+      s.settled_by,(SELECT display_name FROM users WHERE id=s.settled_by) AS cashier_name,s.delivery_company,
+      ${deliveryCompanyNameSql()} AS delivery_name ${saleJoins} WHERE ${periodWhere} AND (s.business_date,s.id)>(?,?)
+      ORDER BY s.business_date,s.id LIMIT 500`, ...periodValues, cursorDate, cursor).all()).results;
+    if (!rows.length) break;
+    const ids = JSON.stringify(rows.map((row) => row.id));
+    const currentIds = JSON.stringify(rows.filter((row) => row.business_date >= scope2.from && row.business_date <= scope2.to).map((row) => row.id));
+    const [paymentResult, lineResult] = await db.batch([
+      sql(db, `SELECT sale_id,payment_type_id,payment_type_name,currency,SUM(amount_minor) AS amount_minor FROM active_sale_payments
+        WHERE sale_id IN (SELECT value FROM json_each(?)) GROUP BY sale_id,payment_type_id,payment_type_name,currency`, ids),
+      sql(db, `SELECT id,sale_id,line_number,product_id,product_name,portion_id,portion_name,category_id,category_name,revenue_group,
+        quantity,subtotal_minor,discount_minor,allow_discount,discount_bps FROM sale_products
+        WHERE sale_id IN (SELECT value FROM json_each(?)) AND status<>'void' ORDER BY sale_id,line_number,id`, currentIds)
+    ]);
+    const paymentsBySale = /* @__PURE__ */ new Map(), linesBySale = /* @__PURE__ */ new Map();
+    for (const p of paymentResult.results) {
+      const values = paymentsBySale.get(p.sale_id) || [];
+      values.push(p);
+      paymentsBySale.set(p.sale_id, values);
+    }
+    for (const line of lineResult.results) {
+      const values = linesBySale.get(line.sale_id) || [];
+      values.push(line);
+      linesBySale.set(line.sale_id, values);
+    }
+    for (const row of rows) {
+      const current = row.business_date >= scope2.from && row.business_date <= scope2.to;
+      const prior = scope2.previousFrom != null && row.business_date >= scope2.previousFrom && row.business_date <= scope2.previousTo;
+      const payments = paymentsBySale.get(row.id) || [];
+      const reverse2 = Boolean(row.reverses_sale_id), bills = reverse2 ? 0 : 1, refunds = reverse2 ? 1 : 0;
+      const net = money2(row, scope2, row.subtotal_minor - row.discount_minor);
+      if (net === null || payments.some((p) => money2(row, scope2, p.amount_minor, p.currency) === null)) incomplete++;
+      if (current) summarize(summary, row, payments, scope2);
+      if (prior) summarize(previous, row, payments, scope2);
+      const at = row.settled_at;
+      const hourIndex = at && Number.isFinite(Date.parse(at)) ? Number(hour.format(new Date(at))) : null;
+      if (hourly && hourIndex === null) unknownHours++;
+      for (const isPrevious of [false, true]) {
+        if (isPrevious ? !prior : !current) continue;
+        const dayIndex = (Date.parse(row.business_date) - Date.parse(isPrevious ? scope2.previousFrom : scope2.from)) / DAY;
+        dailyTrend[dayIndex][isPrevious ? "previous_minor" : "net_minor"] += net ?? 0;
+        dailyTrend[dayIndex][isPrevious ? "previous_count" : "count"] += bills;
+        const index = hourly ? hourIndex : (Date.parse(row.business_date) - Date.parse(isPrevious ? scope2.previousFrom : scope2.from)) / DAY;
+        if (index !== null && trend[index]) {
+          trend[index][isPrevious ? "previous_minor" : "net_minor"] += net ?? 0;
+          trend[index][isPrevious ? "previous_count" : "count"] += bills;
+        }
+      }
+      if (prior) add(previousBranches, row.branch_id, row.branch_name, net ?? 0, bills);
+      if (!current) continue;
+      for (const tax of dashboardTaxes(row, (value) => money2(row, scope2, value))) {
+        const key = JSON.stringify([tax.name, tax.rate, tax.name ? null : tax.slot]);
+        const existing = taxes.get(key);
+        if (existing) existing.amount_minor += tax.amount_minor;
+        else taxes.set(key, tax);
+        if (!Number.isSafeInteger(taxes.get(key).amount_minor)) invalid("Reporting totals exceed the safe monetary limit; choose a smaller period");
+      }
+      add(maps.sale_types, row.sale_type, row.sale_type_name, net ?? 0, bills, 0, refunds);
+      add(maps.branches, row.branch_id, row.branch_name, net ?? 0, bills, 0, refunds);
+      add(maps.cashiers, row.settled_by, row.cashier_name, net ?? 0, bills, 0, refunds);
+      if (row.delivery_company) add(maps.delivery, row.delivery_company, row.delivery_name, net ?? 0, bills, 0, refunds);
+      for (const p of payments) {
+        const payment = add(maps.payments, p.payment_type_id, p.payment_type_name, money2(row, scope2, p.amount_minor, p.currency) ?? 0);
+        payment.original ??= [];
+        let original = payment.original.find((value) => value.currency === p.currency);
+        if (!original) {
+          original = { currency: p.currency, amount_minor: 0 };
+          payment.original.push(original);
+        }
+        original.amount_minor += p.amount_minor;
+      }
+      const lines = linesBySale.get(row.id) || [];
+      const nativeAmounts = allocateDashboardNet(lines, row.discount_minor);
+      const amounts2 = convertDashboardLines(nativeAmounts, (value) => money2(row, scope2, value));
+      lines.forEach((line, index) => {
+        const amount = amounts2?.[index] ?? 0;
+        const quantity = Math.round(line.quantity * 1e3);
+        add(maps.products, JSON.stringify([line.product_id, line.portion_id]), [line.product_name, line.portion_name].filter(Boolean).join(" \xB7 "), amount, 0, quantity);
+        add(maps.categories, line.category_id, line.category_name, amount, 0, quantity);
+        add(maps.revenue_groups, line.revenue_group, scope2.settings.revenue_groups?.find((g) => g.id === line.revenue_group)?.name || line.revenue_group, amount, 0, quantity);
+      });
+      const adjustment = (net ?? 0) - (amounts2?.reduce((sum2, amount) => sum2 + amount, 0) ?? 0);
+      if (adjustment) for (const key of ["products", "categories", "revenue_groups"]) add(maps[key], "__adjustment", "", adjustment);
+    }
+    cursor = rows[rows.length - 1].id;
+    cursorDate = rows[rows.length - 1].business_date;
+    if (rows.length < 500) break;
+  }
+  finish(summary);
+  finish(previous);
+  for (const row of maps.branches.values()) row.previous_minor = previousBranches.get(row.id)?.net_minor || 0;
+  for (const [id2, row] of previousBranches) if (!maps.branches.has(id2)) maps.branches.set(id2, { ...row, net_minor: 0, count: 0, billed_minor: 0, previous_minor: row.net_minor });
+  for (const key of ["products", "categories", "revenue_groups"]) for (const row of maps[key].values()) row.quantity /= 1e3;
+  const controlsQueries = reviewKinds.map((kind) => {
+    const query = reviewQuery(scope2, kind);
+    return sql(db, `SELECT COUNT(*) AS count FROM (${query.query})`, ...query.values);
+  });
+  const results = await db.batch([
+    sql(db, "SELECT id,name FROM branches WHERE business_id=? ORDER BY name,id", businessId),
+    sql(db, "SELECT id,name,branch_id FROM pos_profiles WHERE business_id=? ORDER BY name,id", businessId),
+    sql(db, `SELECT ${saleFields} ${saleJoins} WHERE ${scoped.where} AND s.status IN ${OPEN} ORDER BY s.created_at,s.id LIMIT 10`, ...scoped.values),
+    sql(db, `SELECT s.status,s.currency,s.secondary_exchange_rate,1 AS count,s.total_minor AS amount_minor
+      FROM sales s WHERE ${scoped.where} AND s.status IN ${OPEN}`, ...scoped.values),
+    sql(db, `SELECT COUNT(DISTINCT s.table_id) AS count FROM sales s WHERE ${scoped.where} AND s.status IN ${OPEN}`, ...scoped.values),
+    sql(db, `SELECT COUNT(*) AS count FROM restaurant_tables t WHERE t.business_id=? AND t.is_active=1 AND (?='' OR t.branch_id=?)
+      AND (?='' OR EXISTS(SELECT 1 FROM pos_profiles p WHERE p.id=? AND p.business_id=t.business_id AND p.branch_id=t.branch_id
+        AND COALESCE(json_extract(p.config_json,'$.table_mode'),'optional')<>'disabled'
+        AND (json_type(p.config_json,'$.table_group_ids') IS NULL OR json_type(p.config_json,'$.table_group_ids')='null'
+          OR t.group_id IN (SELECT value FROM json_each(p.config_json,'$.table_group_ids')))))`, businessId, scope2.branch, scope2.branch, scope2.profile, scope2.profile),
+    sql(db, `SELECT s.id,s.document_number,b.name AS branch_name,p.name AS profile_name,u.display_name AS cashier,s.opened_at
+      FROM cashier_shifts s JOIN branches b ON b.id=s.branch_id JOIN pos_profiles p ON p.id=s.profile_id LEFT JOIN users u ON u.id=s.opened_by
+      WHERE ${scoped.where} AND s.closed_at IS NULL ORDER BY s.opened_at,s.id`, ...scoped.values),
+    sql(db, `SELECT ${saleFields},(SELECT json_group_array(DISTINCT payment_type_name) FROM active_sale_payments a WHERE a.sale_id=s.id) AS methods
+      ${saleJoins} WHERE ${scoped.where} AND s.business_date BETWEEN ? AND ?
+      ORDER BY CASE WHEN s.status='paid' THEN COALESCE(s.settled_at,s.created_at) ELSE s.created_at END DESC,s.id DESC LIMIT 10`, ...scoped.values, scope2.from, scope2.to),
+    ...controlsQueries
+  ]);
+  const liveStatuses = /* @__PURE__ */ new Map();
+  let liveIncomplete = 0;
+  for (const row of results[3].results) {
+    const status = liveStatuses.get(row.status) || { status: row.status, count: 0, amount_minor: 0 };
+    const converted = money2(row, scope2, row.amount_minor);
+    if (converted === null) liveIncomplete += row.count;
+    status.count += row.count;
+    status.amount_minor += converted ?? 0;
+    liveStatuses.set(row.status, status);
+  }
+  const live = [...liveStatuses.values()];
+  const report = {
+    meta: {
+      generated_at: scope2.now,
+      timezone: scope2.timezone,
+      currency: scope2.currency,
+      today: scope2.today,
+      from: scope2.from,
+      to: scope2.to,
+      comparison: scope2.comparison,
+      previous_from: scope2.previousFrom,
+      previous_to: scope2.previousTo,
+      branch_id: scope2.branch,
+      profile_id: scope2.profile,
+      incomplete_sales: incomplete,
+      unknown_hours: unknownHours
+    },
+    options: { branches: results[0].results, profiles: results[1].results },
+    summary,
+    previous: scope2.comparison === "off" ? null : previous,
+    trend,
+    daily_trend: dailyTrend,
+    tax_breakdown: [...taxes.values()].sort((a, b) => (a.slot ?? 4) - (b.slot ?? 4) || a.name.localeCompare(b.name) || (a.rate ?? -1) - (b.rate ?? -1)),
+    breakdowns: {
+      ...Object.fromEntries(Object.entries(maps).map(([key, map]) => [key, sorted(map)])),
+      products: sorted(maps.products).slice(0, 10),
+      products_by_quantity: [...maps.products.values()].filter((row) => row.id !== "__adjustment").sort((a, b) => b.quantity - a.quantity || a.id.localeCompare(b.id)).slice(0, 10)
+    },
+    live: {
+      open_count: live.reduce((sum2, row) => sum2 + row.count, 0),
+      outstanding_minor: live.reduce((sum2, row) => sum2 + row.amount_minor, 0),
+      incomplete_sales: liveIncomplete,
+      occupied_tables: Number(results[4].results[0].count),
+      total_tables: Number(results[5].results[0].count),
+      statuses: live,
+      oldest: results[2].results.map((row) => saleView(row, scope2)),
+      shifts: results[6].results
+    },
+    controls: Object.fromEntries(reviewKinds.map((key, index) => [key, Number(results[8 + index].results[0].count)])),
+    recent: results[7].results.map((row) => saleView(row, scope2))
+  };
+  if (JSON.stringify(before) !== JSON.stringify(await fingerprint()))
+    conflict("Sales changed while preparing this report. Refresh to see the latest figures.", "DASHBOARD_CHANGED");
+  return respond(report);
+}
+__name(readPosDashboard, "readPosDashboard");
+function reviewQuery(scope2, kind) {
+  const scoped = filter(scope2);
+  const selected = `${scoped.where} AND s.business_date BETWEEN ? AND ?`;
+  const values = [...scoped.values, scope2.from, scope2.to];
+  const ref = "COALESCE(s.document_number,s.id)";
+  const names = "b.name AS branch_name,p.name AS profile_name";
+  const actor = "(SELECT display_name FROM users WHERE id=s.updated_by) AS actor";
+  const core = `s.id AS sale_id,${ref} AS reference,${names}`;
+  if (["reversals", "cancelled", "merged"].includes(kind)) {
+    const condition = kind === "reversals" ? "s.status='paid' AND s.reverses_sale_id IS NOT NULL" : `s.status='cancelled' AND ${kind === "merged" ? "" : "NOT "}(COALESCE(s.reason,'') LIKE 'Merge bill into %')`;
+    return { query: `SELECT s.id,${core},COALESCE(s.settled_at,s.updated_at) AS at,${actor},s.reason,NULL AS name,s.currency,s.total_minor AS amount_minor ${saleJoins} WHERE ${selected} AND ${condition}`, values };
+  }
+  if (["voids", "complimentary", "overrides"].includes(kind)) {
+    const condition = kind === "voids" ? "l.status='void'" : `l.status<>'void' AND s.status<>'cancelled' AND s.reverses_sale_id IS NULL AND ${kind === "complimentary" ? "l.is_free=1" : "l.base_price_override_minor IS NOT NULL"}`;
+    const reason = kind === "voids" ? "l.void_reason" : kind === "complimentary" ? "l.free_reason" : "l.price_change_reason";
+    return { query: `SELECT l.id,${core},s.updated_at AS at,${actor},${reason} AS reason,l.product_name AS name,s.currency,
+      ${kind === "complimentary" ? "NULL" : "l.total_minor"} AS amount_minor ${saleJoins} JOIN sale_products l ON l.sale_id=s.id WHERE ${selected} AND ${condition}`, values };
+  }
+  if (kind === "reopened") return { query: `SELECT r.sale_id||':'||r.paid_revision AS id,${core},r.reopened_at AS at,
+    (SELECT display_name FROM users WHERE id=r.reopened_by) AS actor,r.reason,NULL AS name,s.currency,NULL AS amount_minor
+    ${saleJoins} JOIN pos_sale_reopens r ON r.sale_id=s.id WHERE ${scoped.where} AND julianday(r.reopened_at)>=julianday(?) AND julianday(r.reopened_at)<julianday(?)`, values: [...scoped.values, scope2.start, scope2.end] };
+  const shifts = `FROM cashier_shifts s JOIN branches b ON b.id=s.branch_id JOIN pos_profiles p ON p.id=s.profile_id`;
+  if (kind === "cash") return { query: `SELECT f.id,NULL AS sale_id,${ref} AS reference,${names},f.created_at AS at,
+    (SELECT display_name FROM users WHERE id=f.created_by) AS actor,f.reason,f.kind AS name,f.currency,f.amount_minor
+    ${shifts} JOIN cash_floats f ON f.shift_id=s.id WHERE ${scoped.where} AND f.kind<>'opening'
+    AND julianday(f.created_at)>=julianday(?) AND julianday(f.created_at)<julianday(?)`, values: [...scoped.values, scope2.start, scope2.end] };
+  return { query: `SELECT s.id||':'||c.payment_type_id||':'||c.currency AS id,NULL AS sale_id,${ref} AS reference,${names},s.closed_at AS at,
+    (SELECT display_name FROM users WHERE id=s.closed_by) AS actor,c.note AS reason,c.payment_type_name AS name,c.currency,
+    c.variance_minor AS amount_minor,c.expected_minor,c.declared_minor ${shifts} JOIN cashier_shift_closing_counts c ON c.shift_id=s.id
+    WHERE ${scoped.where} AND s.closed_at IS NOT NULL AND c.variance_minor<>0 AND julianday(s.closed_at)>=julianday(?) AND julianday(s.closed_at)<julianday(?)`, values: [...scoped.values, scope2.start, scope2.end] };
+}
+__name(reviewQuery, "reviewQuery");
+async function readDashboardReview(db, url, businessId) {
+  const scope2 = await dashboardScope(db, url, businessId);
+  const kind = choice(url.searchParams.get("kind"), "kind", reviewKinds);
+  const query = reviewQuery(scope2, kind);
+  const { page, limit, offset } = pagination(url);
+  const [rows, count] = await db.batch([
+    sql(db, `SELECT * FROM (${query.query}) ORDER BY at DESC,id DESC LIMIT ? OFFSET ?`, ...query.values, limit, offset),
+    sql(db, `SELECT COUNT(*) AS count FROM (${query.query})`, ...query.values)
+  ]);
+  const total = Number(count.results[0].count);
+  return respond({ rows: rows.results, total, page, page_size: limit, has_more: offset + rows.results.length < total });
+}
+__name(readDashboardReview, "readDashboardReview");
+async function readDashboardSale(db, url, businessId, id2) {
+  recordId(id2, "sale_id");
+  const scope2 = await dashboardScope(db, url, businessId);
+  const scoped = filter(scope2);
+  const row = await sql(db, `SELECT ${saleFields},s.subtotal_minor,s.discount_minor,s.tax_minor,s.tip_minor,s.currency_rounding_minor,s.guest_cover,s.note,
+    (SELECT display_name FROM users WHERE id=s.settled_by) AS settled_by_name ${saleJoins} WHERE ${scoped.where} AND s.id=?`, ...scoped.values, id2).first();
+  if (!row) missing("Sale");
+  const [lines, payments, reopens] = await db.batch([
+    sql(db, `SELECT id,product_name,portion_name,quantity,subtotal_minor,discount_minor,total_minor,status,void_reason FROM sale_products WHERE sale_id=? ORDER BY line_number,id`, id2),
+    sql(db, `SELECT id,payment_type_name,currency,amount_minor,entry_type,reference FROM active_sale_payments WHERE sale_id=? ORDER BY line_number,id`, id2),
+    sql(db, `SELECT r.reopened_at,u.display_name AS reopened_by_name,r.reason FROM pos_sale_reopens r LEFT JOIN users u ON u.id=r.reopened_by WHERE r.sale_id=? ORDER BY r.reopened_at DESC`, id2)
+  ]);
+  return respond({ sale: {
+    ...row,
+    ...saleView(row, scope2),
+    secondary_exchange_rate: row.secondary_exchange_rate,
+    reporting_payable_minor: money2(row, scope2, row.total_minor + row.tip_minor + row.currency_rounding_minor)
+  }, lines: lines.results, payments: payments.results, reopens: reopens.results });
+}
+__name(readDashboardSale, "readDashboardSale");
+
+// worker/saleSummaryMath.ts
+var emptyMetrics = /* @__PURE__ */ __name(() => ({
+  bills: 0,
+  quantity: 0,
+  guest_cover: 0,
+  tax_minor: 0,
+  total_minor: 0,
+  gross_minor: 0,
+  discount_minor: 0,
+  net_minor: 0,
+  average_minor: 0
+}), "emptyMetrics");
+function createSummaryAccumulator(group, currency, revenueGroups = [], revenueGroup = "") {
+  const summary = {
+    ...emptyMetrics(),
+    guest_cover: 0,
+    tax_minor: 0,
+    total_minor: 0
+  };
+  const rows = /* @__PURE__ */ new Map();
+  const days = /* @__PURE__ */ new Map();
+  function add3(target, gross, net, quantity, bills, guestCover = 0, tax = 0, total = 0) {
+    target.gross_minor += gross;
+    target.net_minor += net;
+    target.discount_minor += gross - net;
+    target.quantity = Math.round((target.quantity + quantity) * 1e3) / 1e3;
+    target.bills += bills;
+    target.guest_cover += guestCover;
+    target.tax_minor += tax;
+    target.total_minor += total;
+    for (const key of [
+      "gross_minor",
+      "net_minor",
+      "discount_minor",
+      "bills",
+      "guest_cover",
+      "tax_minor",
+      "total_minor"
+    ])
+      if (!Number.isSafeInteger(target[key]))
+        throw new Error(
+          "Report exceeds the safe monetary limit. Choose a smaller period."
+        );
+  }
+  __name(add3, "add");
+  function row(id2, label2) {
+    if (!rows.has(id2)) rows.set(id2, { id: id2, label: label2, ...emptyMetrics() });
+    return rows.get(id2);
+  }
+  __name(row, "row");
+  function accept(sale, lines) {
+    const included = lines.map(
+      (line) => !revenueGroup || line.revenue_group === revenueGroup
+    );
+    if (revenueGroup && !included.some(Boolean)) return;
+    const convert = /* @__PURE__ */ __name((value) => {
+      const converted = convertDashboardMoney(
+        value,
+        sale.currency,
+        currency,
+        sale.currency,
+        sale.secondary_exchange_rate
+      );
+      if (converted === null)
+        throw new Error(
+          "A sale has no valid saved exchange rate. The report cannot be calculated."
+        );
+      return converted;
+    }, "convert");
+    const nativeNet = allocateDashboardNet(lines, sale.discount_minor);
+    const grossLines = convertDashboardLines(
+      lines.map((line) => line.subtotal_minor),
+      convert
+    );
+    const netLines = convertDashboardLines(nativeNet, convert);
+    const selectedSum = /* @__PURE__ */ __name((values) => values.reduce(
+      (sum2, value, index) => sum2 + (included[index] ? value : 0),
+      0
+    ), "selectedSum");
+    const gross = revenueGroup ? selectedSum(grossLines) : convert(sale.subtotal_minor), net = revenueGroup ? selectedSum(netLines) : convert(sale.subtotal_minor - sale.discount_minor);
+    const bills = sale.reverses_sale_id ? 0 : 1;
+    const guestCover = bills ? sale.guest_cover ?? 0 : 0;
+    const quantity = selectedSum(lines.map((line) => line.quantity));
+    add3(summary, gross, net, quantity, bills);
+    summary.guest_cover += guestCover;
+    let convertedTaxLines = [];
+    let convertedTotalLines = [];
+    let filteredTax = 0;
+    let filteredTotal = 0;
+    if (lines.length) {
+      const rule = JSON.parse(sale.tax_rule_json || "null");
+      const taxes = lines.map((line, index) => {
+        const discount = line.subtotal_minor - nativeNet[index];
+        if (discount === line.discount_minor) return line.tax_minor;
+        const sign = line.quantity < 0 ? -1 : 1;
+        return sign * saleLineTotals(
+          lineGross(line.unit_price_minor, Math.abs(line.quantity)),
+          sale.tax_mode,
+          sale.tax_rate_bps,
+          rule,
+          Math.abs(discount)
+        ).tax_minor;
+      });
+      const reconcile = /* @__PURE__ */ __name((amounts2, total) => {
+        const remainder = total - amounts2.reduce((sum2, amount) => sum2 + amount, 0);
+        let weights = nativeNet.map(Math.abs);
+        if (!weights.some(Boolean))
+          weights = lines.map((line) => Math.abs(line.subtotal_minor));
+        if (!weights.some(Boolean)) weights = lines.map(() => 1);
+        const weight = weights.reduce((sum2, value) => sum2 + value, 0);
+        let through = 0, allocated = 0;
+        return amounts2.map((amount, index) => {
+          through += weights[index];
+          const cumulative = roundRatio(
+            BigInt(remainder) * BigInt(through),
+            BigInt(weight)
+          );
+          const result = amount + cumulative - allocated;
+          allocated = cumulative;
+          return result;
+        });
+      }, "reconcile");
+      const taxLines = reconcile(taxes, sale.tax_minor);
+      convertedTaxLines = convertDashboardLines(taxLines, convert);
+      filteredTax = selectedSum(convertedTaxLines);
+      const totalLines = reconcile(
+        nativeNet.map((value, index) => value + taxLines[index]),
+        sale.total_minor
+      );
+      convertedTotalLines = convertDashboardLines(totalLines, convert);
+      filteredTotal = selectedSum(convertedTotalLines);
+      if (revenueGroup) {
+        summary.tax_minor += filteredTax;
+        summary.total_minor += filteredTotal;
+      }
+    }
+    if (!revenueGroup) {
+      summary.tax_minor += convert(sale.tax_minor);
+      summary.total_minor += convert(sale.total_minor);
+    }
+    for (const key of ["guest_cover", "tax_minor", "total_minor"])
+      if (!Number.isSafeInteger(summary[key]))
+        throw new Error(
+          "Report exceeds the safe monetary limit. Choose a smaller period."
+        );
+    const day = days.get(sale.business_date) || emptySaleSummaryChartDay(sale.business_date);
+    add3(
+      day,
+      gross,
+      net,
+      quantity,
+      bills,
+      guestCover,
+      revenueGroup ? filteredTax : convert(sale.tax_minor),
+      revenueGroup ? filteredTotal : convert(sale.total_minor)
+    );
+    days.set(day.date, day);
+    if (group === "product" || group === "category" || group === "revenue_group") {
+      const counted = /* @__PURE__ */ new Set();
+      lines.forEach((line, index) => {
+        if (!included[index]) return;
+        const id2 = group === "category" ? line.category_id || "__unknown" : group === "revenue_group" ? line.revenue_group || "__unknown" : line.product_id;
+        const label2 = group === "category" ? line.category_name || "" : group === "revenue_group" ? revenueGroups.find((item) => item.id === line.revenue_group)?.name || line.revenue_group || "" : line.product_name;
+        add3(
+          row(id2, label2),
+          grossLines[index],
+          netLines[index],
+          line.quantity,
+          counted.has(id2) ? 0 : bills,
+          counted.has(id2) ? 0 : guestCover,
+          convertedTaxLines[index],
+          convertedTotalLines[index]
+        );
+        counted.add(id2);
+      });
+      const grossRemainder = gross - selectedSum(grossLines);
+      const netRemainder = net - selectedSum(netLines);
+      const taxRemainder = revenueGroup ? 0 : convert(sale.tax_minor) - filteredTax;
+      const totalRemainder = revenueGroup ? 0 : convert(sale.total_minor) - filteredTotal;
+      if (grossRemainder || netRemainder || taxRemainder || totalRemainder || !lines.length)
+        add3(
+          row("__adjustment", ""),
+          grossRemainder,
+          netRemainder,
+          0,
+          bills,
+          lines.length ? 0 : guestCover,
+          taxRemainder,
+          totalRemainder
+        );
+    } else {
+      const dimension2 = {
+        date: [sale.business_date, sale.business_date],
+        month: [sale.business_date.slice(0, 7), sale.business_date.slice(0, 7)],
+        year: [sale.business_date.slice(0, 4), sale.business_date.slice(0, 4)],
+        pos_profile: [sale.profile_id, sale.profile_name],
+        sale_type: [
+          sale.sale_type || "__unknown",
+          sale.sale_type_name || sale.sale_type || ""
+        ],
+        table: [sale.table_id || "__unknown", sale.table_name || ""],
+        table_group: [
+          sale.table_group_id || "__unknown",
+          sale.table_group_name || ""
+        ]
+      };
+      const [id2, label2] = dimension2[group];
+      add3(
+        row(id2, label2),
+        gross,
+        net,
+        quantity,
+        bills,
+        guestCover,
+        revenueGroup ? filteredTax : convert(sale.tax_minor),
+        revenueGroup ? filteredTotal : convert(sale.total_minor)
+      );
+    }
+  }
+  __name(accept, "accept");
+  function finish2() {
+    for (const metric of [summary, ...rows.values()])
+      metric.average_minor = metric.bills ? roundRatio(BigInt(metric.net_minor), BigInt(metric.bills)) : 0;
+    return { summary, rows: [...rows.values()], days };
+  }
+  __name(finish2, "finish");
+  return { accept, finish: finish2 };
+}
+__name(createSummaryAccumulator, "createSummaryAccumulator");
+
+// worker/saleReports.ts
+function sortSaleReportRows(rows, key, direction) {
+  return rows.sort((a, b) => {
+    const left = a[key], right = b[key];
+    const difference = typeof left === "number" && typeof right === "number" ? left - right : String(left ?? "").localeCompare(String(right ?? ""));
+    return difference * (direction === "asc" ? 1 : -1) || a.id.localeCompare(b.id);
+  });
+}
+__name(sortSaleReportRows, "sortSaleReportRows");
+function add2(target, value) {
+  for (const key of [
+    "bills",
+    "quantity",
+    "guest_cover",
+    "gross_minor",
+    "discount_minor",
+    "net_minor",
+    "tax_minor",
+    "total_minor"
+  ]) {
+    target[key] += value[key];
+    if (key === "quantity") target[key] = Math.round(target[key] * 1e3) / 1e3;
+    else if (!Number.isSafeInteger(target[key]))
+      throw Error(
+        "Report exceeds the safe numeric limit. Narrow your filters."
+      );
+  }
+}
+__name(add2, "add");
+function createSaleReportAccumulator(kind, group, currency, timezone, revenueGroups, revenueGroup, paymentType) {
+  const base = createSummaryAccumulator(
+    kind === "top-sale" ? "product" : group,
+    currency,
+    revenueGroups,
+    revenueGroup
+  );
+  const summary = emptyMetrics(), rows = /* @__PURE__ */ new Map(), days = /* @__PURE__ */ new Map();
+  if (kind === "hourly-sale-summary")
+    for (let hour = 0; hour < 24; hour++) {
+      const label2 = String(hour).padStart(2, "0") + ":00";
+      rows.set(label2, { ...emptyMetrics(), id: label2, label: label2 });
+    }
+  const calculate = /* @__PURE__ */ __name((sale, lines, filter2 = revenueGroup) => {
+    const accumulator = createSummaryAccumulator(
+      "date",
+      currency,
+      revenueGroups,
+      filter2
+    );
+    accumulator.accept(sale, lines);
+    return accumulator.finish().summary;
+  }, "calculate");
+  const addDay = /* @__PURE__ */ __name((date, value) => {
+    const day = days.get(date) || emptySaleSummaryChartDay(date);
+    add2(day, value);
+    days.set(date, day);
+  }, "addDay");
+  const details = /* @__PURE__ */ __name((sale) => ({
+    business_date: sale.business_date,
+    closed_at: sale.settled_at,
+    branch_name: sale.branch_name,
+    profile_name: sale.profile_name,
+    customer_name: sale.customer_name || "",
+    sale_type_name: sale.sale_type_name || sale.sale_type || "",
+    cashier_name: sale.cashier_name || ""
+  }), "details");
+  function accept(sale, allLines, payments) {
+    const lines = allLines.filter((line) => line.status !== "void");
+    if (kind === "sale-summary" || kind === "top-sale") {
+      base.accept(sale, lines);
+      return;
+    }
+    const metric = calculate(sale, lines);
+    if (kind === "sale-transaction") {
+      rows.set(sale.id, {
+        ...metric,
+        ...details(sale),
+        id: sale.id,
+        label: sale.document_number || sale.id
+      });
+      add2(summary, metric);
+      addDay(sale.business_date, metric);
+      return;
+    }
+    if (kind === "hourly-sale-summary") {
+      const stamp = sale.settled_at ? new Date(
+        /(?:Z|[+-]\d{2}:?\d{2})$/i.test(sale.settled_at) ? sale.settled_at : sale.settled_at.replace(" ", "T") + "Z"
+      ) : null;
+      const hour = stamp && Number.isFinite(stamp.getTime()) ? new Intl.DateTimeFormat("en-GB", {
+        timeZone: timezone,
+        hour: "2-digit",
+        hourCycle: "h23"
+      }).format(stamp) + ":00" : "Unknown";
+      const row = rows.get(hour) || {
+        ...emptyMetrics(),
+        id: hour,
+        label: hour
+      };
+      add2(row, metric);
+      rows.set(hour, row);
+      add2(summary, metric);
+      addDay(sale.business_date, metric);
+      return;
+    }
+    if (kind === "payment-type-breakdown") {
+      const full = revenueGroup ? calculate(sale, lines, "") : metric;
+      if (revenueGroup && !full.total_minor && metric.total_minor)
+        throw Error("Cannot allocate payments for a bill with a zero total.");
+      const counted = /* @__PURE__ */ new Set();
+      const billMetric = emptyMetrics();
+      const cumulative = /* @__PURE__ */ new Map();
+      for (const payment of payments) {
+        if (paymentType && payment.payment_type_id !== paymentType) continue;
+        const through = cumulative.get(payment.currency) || {
+          native: 0,
+          allocated: 0
+        };
+        through.native += payment.amount_minor;
+        const converted = convertDashboardMoney(
+          through.native,
+          payment.currency,
+          currency,
+          sale.currency,
+          sale.secondary_exchange_rate
+        );
+        if (converted === null)
+          throw Error("A payment has no valid saved exchange rate.");
+        const allocated = revenueGroup ? full.total_minor ? roundRatio(
+          BigInt(converted) * BigInt(metric.total_minor) * (full.total_minor < 0 ? -1n : 1n),
+          BigInt(Math.abs(full.total_minor))
+        ) : 0 : converted;
+        const amount = allocated - through.allocated;
+        cumulative.set(payment.currency, { native: through.native, allocated });
+        const value = emptyMetrics();
+        value.quantity = payment.entry_type === "change" ? 0 : 1;
+        if (payment.entry_type === "reversal" && amount < 0)
+          value.discount_minor = -amount;
+        else value.gross_minor = amount;
+        value.total_minor = value.net_minor = amount;
+        const row = rows.get(payment.payment_type_id) || {
+          ...emptyMetrics(),
+          id: payment.payment_type_id,
+          label: payment.payment_type_name
+        };
+        add2(row, value);
+        add2(billMetric, value);
+        if (!sale.reverses_sale_id && payment.entry_type !== "change" && !counted.has(row.id)) {
+          row.bills++;
+          counted.add(row.id);
+        }
+        rows.set(row.id, row);
+      }
+      billMetric.bills = counted.size ? 1 : 0;
+      add2(summary, billMetric);
+      addDay(sale.business_date, billMetric);
+      return;
+    }
+    let countedBill = false;
+    const event = /* @__PURE__ */ __name((id2, value, type, product, reason) => {
+      rows.set(id2, {
+        ...value,
+        ...details(sale),
+        id: id2,
+        label: sale.document_number || sale.id,
+        event_type: type,
+        product_name: product,
+        reason
+      });
+      const unique2 = {
+        ...value,
+        bills: countedBill ? 0 : 1,
+        guest_cover: countedBill ? 0 : sale.guest_cover || 0
+      };
+      countedBill = true;
+      add2(summary, unique2);
+      addDay(sale.business_date, unique2);
+    }, "event");
+    if (sale.status === "cancelled" && (!revenueGroup || lines.some((line) => line.revenue_group === revenueGroup)))
+      event(
+        sale.id + ":cancelled",
+        metric,
+        "cancelled_bill",
+        "",
+        sale.reason || ""
+      );
+    for (const line of allLines) {
+      if (line.status !== "void" || revenueGroup && line.revenue_group !== revenueGroup)
+        continue;
+      const value = calculate(
+        {
+          ...sale,
+          subtotal_minor: line.subtotal_minor,
+          discount_minor: line.discount_minor,
+          tax_minor: line.tax_minor,
+          total_minor: line.total_minor,
+          guest_cover: 0,
+          reverses_sale_id: null
+        },
+        [line]
+      );
+      event(
+        sale.id + ":" + line.id,
+        value,
+        "voided_item",
+        line.product_name,
+        line.void_reason || ""
+      );
+    }
+  }
+  __name(accept, "accept");
+  function finish2() {
+    if (kind === "sale-summary" || kind === "top-sale") return base.finish();
+    return { summary, rows: [...rows.values()], days };
+  }
+  __name(finish2, "finish");
+  return {
+    accept,
+    finish: finish2,
+    columns: saleReportColumns(kind),
+    group: kind === "sale-summary" ? group : saleReportDefinitions[kind].group
+  };
+}
+__name(createSaleReportAccumulator, "createSaleReportAccumulator");
+
+// worker/saleSummaryReport.ts
+async function readSaleSummaryOptions(db, businessId) {
+  const [
+    response2,
+    groups,
+    revenue,
+    historicalRevenue,
+    workingDays,
+    cashierShifts
+  ] = await Promise.all([
+    readBusinessSaleFilterOptions(db, businessId),
+    sql(
+      db,
+      "SELECT id,name,branch_id FROM table_groups WHERE business_id=? ORDER BY name,id",
+      businessId
+    ).all(),
+    businessRevenueGroups(db, businessId),
+    sql(
+      db,
+      `SELECT DISTINCT l.revenue_group AS id FROM sale_products l JOIN sales s ON s.id=l.sale_id
+      WHERE s.business_id=? AND l.revenue_group IS NOT NULL AND l.revenue_group<>''`,
+      businessId
+    ).all(),
+    sql(
+      db,
+      `SELECT d.id,d.branch_id,
+      d.business_date || ' \xB7 ' || COALESCE(NULLIF(d.document_number,''),d.id) || ' \xB7 ' || b.name AS name
+      FROM working_days d JOIN branches b ON b.id=d.branch_id AND b.business_id=d.business_id
+      WHERE d.business_id=? ORDER BY d.business_date DESC,d.opened_at DESC,d.id`,
+      businessId
+    ).all(),
+    sql(
+      db,
+      `SELECT s.id,s.branch_id,s.profile_id,s.working_day_id,
+      COALESCE(d.business_date,s.business_date,substr(s.opened_at,1,10)) || ' \xB7 ' ||
+      COALESCE(NULLIF(s.document_number,''),s.id) || ' \xB7 ' || p.name || ' \xB7 ' || COALESCE(u.display_name,s.opened_by) AS name
+      FROM cashier_shifts s JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id
+      LEFT JOIN working_days d ON d.id=s.working_day_id AND d.business_id=s.business_id
+      LEFT JOIN users u ON u.id=s.opened_by
+      WHERE s.business_id=? ORDER BY s.opened_at DESC,s.id`,
+      businessId
+    ).all()
+  ]);
+  const options = await response2.json();
+  const revenueGroups = new Map(
+    revenue.groups.map((group) => [
+      group.id,
+      { id: group.id, name: group.name }
+    ])
+  );
+  for (const group of historicalRevenue.results)
+    if (!revenueGroups.has(group.id))
+      revenueGroups.set(group.id, { id: group.id, name: group.id });
+  return respond({
+    ...options,
+    table_groups: groups.results,
+    working_days: workingDays.results,
+    cashier_shifts: cashierShifts.results,
+    revenue_groups: [...revenueGroups.values()].sort(
+      (a, b) => a.name.localeCompare(b.name)
+    )
+  });
+}
+__name(readSaleSummaryOptions, "readSaleSummaryOptions");
+async function readSaleSummary(db, url, businessId, kind = "sale-summary") {
+  const p = url.searchParams;
+  const business2 = await sql(
+    db,
+    "SELECT currency,timezone FROM businesses WHERE id=?",
+    businessId
+  ).first();
+  if (!business2) missing("Business");
+  const timezone = business2.timezone || "Asia/Phnom_Penh";
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).formatToParts(/* @__PURE__ */ new Date());
+  const today2 = ["year", "month", "day"].map((key) => parts.find((part) => part.type === key).value).join("-");
+  const from = dashboardDate(p.get("from") || today2.slice(0, 8) + "01"), to = dashboardDate(p.get("to") || today2);
+  const days = (Date.parse(to) - Date.parse(from)) / 864e5 + 1;
+  if (days < 1 || days > SALE_SUMMARY_MAX_DAYS)
+    invalid(`Choose a date range of 1 to ${SALE_SUMMARY_MAX_DAYS} days`);
+  const group = kind === "sale-summary" ? choice(p.get("group_by") || "category", "group_by", saleSummaryGroups) : kind === "top-sale" ? "product" : "date";
+  const columns2 = saleReportColumns(kind);
+  const sortBy = choice(
+    p.get("sort_by") || saleReportDefinitions[kind].sort,
+    "sort_by",
+    columns2.map((column) => column.key)
+  );
+  const sortDir = choice(
+    p.get("sort_dir") || (kind === "hourly-sale-summary" ? "asc" : "desc"),
+    "sort_dir",
+    ["asc", "desc"]
+  );
+  const page = Number(p.get("page") || 1), pageSize = Number(p.get("page_size") || 25);
+  const fullOutput = choice(p.get("output") || "paged", "output", [
+    "paged",
+    "print",
+    "export"
+  ]) !== "paged";
+  if (!Number.isSafeInteger(page) || page < 1 || ![10, 25, 50, 100].includes(pageSize))
+    invalid("Invalid report pagination");
+  const filters = {
+    from,
+    to,
+    branch_id: "",
+    profile_id: "",
+    customer_id: "",
+    table_id: "",
+    table_group_id: "",
+    sale_type: "",
+    payment_type_id: "",
+    working_day_id: "",
+    shift_id: "",
+    revenue_group: p.get("revenue_group") || "",
+    reversals: choice(p.get("reversals") || "include", "reversals", [
+      "include",
+      "exclude",
+      "only"
+    ])
+  };
+  const where = [
+    "s.business_id=?",
+    // Closing/checkout stores 'paid'; all report sections share this fixed scope.
+    kind === "void-sale" ? "(s.status='cancelled' OR EXISTS (SELECT 1 FROM sale_products v WHERE v.sale_id=s.id AND v.status='void'))" : "s.status='paid'",
+    "s.business_date BETWEEN ? AND ?"
+  ];
+  const values = [businessId, from, to];
+  if (filters.revenue_group) {
+    recordId(filters.revenue_group, "revenue_group");
+    where.push(
+      `EXISTS (SELECT 1 FROM sale_products rg WHERE rg.sale_id=s.id ${kind === "void-sale" ? "" : "AND rg.status<>'void'"} AND rg.revenue_group=?)`
+    );
+    values.push(filters.revenue_group);
+  }
+  for (const key of [
+    "branch_id",
+    "profile_id",
+    "customer_id",
+    "table_id",
+    "sale_type",
+    "table_group_id",
+    "payment_type_id",
+    "working_day_id",
+    "shift_id"
+  ]) {
+    const value = p.get(key) || "";
+    filters[key] = value;
+    if (!value) continue;
+    recordId(value, key);
+    if (key === "payment_type_id")
+      where.push(
+        "EXISTS (SELECT 1 FROM active_sale_payments pay WHERE pay.sale_id=s.id AND pay.payment_type_id=? AND pay.entry_type<>'change')"
+      );
+    else
+      where.push(`${key === "table_group_id" ? "rt.group_id" : "s." + key}=?`);
+    values.push(value);
+  }
+  if (filters.reversals !== "include")
+    where.push(
+      `s.reverses_sale_id IS ${filters.reversals === "only" ? "NOT " : ""}NULL`
+    );
+  const joins2 = `FROM sales s JOIN pos_profiles pp ON pp.id=s.profile_id AND pp.business_id=s.business_id
+    JOIN branches b ON b.id=s.branch_id AND b.business_id=s.business_id
+    LEFT JOIN restaurant_tables rt ON rt.id=s.table_id AND rt.business_id=s.business_id
+    LEFT JOIN table_groups tg ON tg.id=rt.group_id AND tg.business_id=s.business_id`;
+  const clause = where.join(" AND ");
+  const fingerprint = /* @__PURE__ */ __name(() => sql(
+    db,
+    `SELECT COUNT(*) AS count,COALESCE(SUM(s.revision),0) AS revision,
+    COALESCE(SUM(s.rowid),0) AS identities,MAX(s.updated_at) AS updated ${joins2} WHERE ${clause}`,
+    ...values
+  ).first(), "fingerprint");
+  const before = await fingerprint();
+  if ((before?.count || 0) > 5e4)
+    invalid(
+      "This report exceeds 50,000 sale records. Narrow the dates, branch or POS profile."
+    );
+  const revenue = await businessRevenueGroups(db, businessId);
+  const accumulator = createSaleReportAccumulator(
+    kind,
+    group,
+    business2.currency,
+    timezone,
+    revenue.groups,
+    filters.revenue_group,
+    filters.payment_type_id
+  );
+  let cursorDate = "", cursorId = "", scanned = 0;
+  while (true) {
+    const sales = (await sql(
+      db,
+      `SELECT s.id,s.business_date,s.currency,s.secondary_exchange_rate,s.subtotal_minor,s.discount_minor,
+      s.guest_cover,s.tax_minor,s.total_minor,s.tax_mode,s.tax_rate_bps,s.tax_rule_json,
+      s.document_number,s.status,s.settled_at,s.reason,s.customer_name,b.name AS branch_name,
+      COALESCE(NULLIF(json_extract(s.receipt_json,'$.closed_by_name'),''),
+        (SELECT u.display_name FROM users u JOIN memberships m ON m.user_id=u.id AND m.business_id=s.business_id WHERE u.id=s.settled_by),s.settled_by) AS cashier_name,
+      s.sale_type,${saleTypeNameSql()} AS sale_type_name,
+      s.reverses_sale_id,s.profile_id,pp.name AS profile_name,s.table_id,COALESCE(s.table_label,s.table_code) AS table_name,
+      tg.id AS table_group_id,tg.name AS table_group_name ${joins2} WHERE ${clause} AND (s.business_date,s.id)>(?,?)
+      ORDER BY s.business_date,s.id LIMIT 500`,
+      ...values,
+      cursorDate,
+      cursorId
+    ).all()).results;
+    if (!sales.length) break;
+    scanned += sales.length;
+    if (scanned > 5e4)
+      invalid("The report grew beyond 50,000 records. Narrow your filters.");
+    const lines = (await sql(
+      db,
+      `SELECT id,sale_id,line_number,product_id,product_name,portion_id,portion_name,category_id,category_name,revenue_group,
+      quantity,unit_price_minor,tax_minor,total_minor,subtotal_minor,discount_minor,allow_discount,discount_bps,status,void_reason FROM sale_products
+      WHERE sale_id IN (SELECT value FROM json_each(?)) ${kind === "void-sale" ? "" : "AND status<>'void'"} ORDER BY sale_id,line_number,id`,
+      JSON.stringify(sales.map((s) => s.id))
+    ).all()).results;
+    const bySale = /* @__PURE__ */ new Map();
+    for (const line of lines) {
+      const entries = bySale.get(line.sale_id) || [];
+      entries.push(line);
+      bySale.set(line.sale_id, entries);
+    }
+    const paymentRows = kind === "payment-type-breakdown" ? (await sql(
+      db,
+      "SELECT sale_id,payment_type_id,payment_type_name,currency,entry_type,amount_minor FROM active_sale_payments WHERE sale_id IN (SELECT value FROM json_each(?)) ORDER BY sale_id,line_number,id",
+      JSON.stringify(sales.map((sale) => sale.id))
+    ).all()).results : [];
+    const payments = /* @__PURE__ */ new Map();
+    for (const payment of paymentRows) {
+      const entries = payments.get(payment.sale_id) || [];
+      entries.push(payment);
+      payments.set(payment.sale_id, entries);
+    }
+    try {
+      for (const sale of sales)
+        accumulator.accept(
+          sale,
+          bySale.get(sale.id) || [],
+          payments.get(sale.id) || []
+        );
+    } catch (error3) {
+      invalid(
+        error3 instanceof Error ? error3.message : "Cannot calculate report"
+      );
+    }
+    const last = sales[sales.length - 1];
+    cursorDate = last.business_date;
+    cursorId = last.id;
+    if (sales.length < 500) break;
+  }
+  if (JSON.stringify(before) !== JSON.stringify(await fingerprint()))
+    conflict(
+      "REPORT_CHANGED",
+      "Sales changed while the report was loading. Run the report again."
+    );
+  const result = accumulator.finish();
+  const rows = sortSaleReportRows(
+    result.rows.map((row) => ({ ...row })),
+    sortBy,
+    sortDir
+  );
+  if (fullOutput && rows.length > 1e4)
+    invalid(
+      "Printing and exporting are limited to 10,000 rows. Narrow the report filters."
+    );
+  const outputPageSize = fullOutput ? Math.max(1, rows.length) : pageSize;
+  const pages = Math.max(1, Math.ceil(rows.length / outputPageSize)), currentPage = fullOutput ? 1 : Math.min(page, pages);
+  const chartRows = kind === "hourly-sale-summary" ? [...rows].sort((a, b) => a.label.localeCompare(b.label)) : kind === "top-sale" ? rows.filter((row) => row.id !== "__adjustment").slice(0, 10) : kind === "payment-type-breakdown" ? rows : void 0;
+  const report = {
+    meta: {
+      currency: business2.currency,
+      timezone,
+      generated_at: (/* @__PURE__ */ new Date()).toISOString(),
+      filters,
+      group_by: accumulator.group,
+      report_kind: kind
+    },
+    columns: columns2,
+    chart_rows: chartRows?.map((row) => ({
+      ...row,
+      period: row.label,
+      value: row.net_minor
+    })),
+    chart_interval: kind === "hourly-sale-summary" ? "hour" : kind === "top-sale" ? "product" : kind === "payment-type-breakdown" ? "payment_type" : void 0,
+    summary: result.summary,
+    chart: Array.from({ length: days }, (_, index) => {
+      const date = new Date(Date.parse(from) + index * 864e5).toISOString().slice(0, 10);
+      return result.days.get(date) || emptySaleSummaryChartDay(date);
+    }),
+    rows: rows.slice(
+      (currentPage - 1) * outputPageSize,
+      currentPage * outputPageSize
+    ),
+    pagination: {
+      page: currentPage,
+      page_size: outputPageSize,
+      total: rows.length,
+      pages
+    },
+    sort: { by: sortBy, direction: sortDir }
+  };
+  return respond(report);
+}
+__name(readSaleSummary, "readSaleSummary");
 
 // worker/posApiSetup.ts
 async function findProfile(db, businessId, profileId) {
@@ -11628,7 +13875,7 @@ async function profileSetup(request, url, db, businessId, id2) {
     ]);
     if (!result.meta.changes) conflict("A payment type, default customer, price list or sale type changed. Refresh and retry.");
   } else {
-    const editedConfig = "json_patch(?3, json_object('pos_receipt', json_extract(config_json,'$.pos_receipt')))";
+    const editedConfig = "json_patch(?3, json_object('pos_receipt', json_extract(config_json,'$.pos_receipt'), 'currency_rounding_enabled', json_extract(config_json,'$.currency_rounding_enabled')))";
     const canDeactivate = `${idleProfile} AND NOT EXISTS (
       SELECT 1 FROM pos_store_authorities a
       WHERE a.business_id=pos_profiles.business_id AND a.branch_id=pos_profiles.branch_id
@@ -11840,8 +14087,7 @@ __name(profileOptions, "profileOptions");
 async function handlePosSetup(request, url, db, auth, path, businessDate, env) {
   try {
     requireManager(auth.role);
-    const support = auth.sessionType === "support";
-    if (auth.sessionType !== "customer" && !(support && path === "/profiles" && request.method === "GET")) {
+    if (auth.sessionType !== "customer" && auth.sessionType !== "support") {
       return respond(
         { error: "Use a business staff session", code: "FORBIDDEN" },
         403
@@ -11861,10 +14107,32 @@ async function handlePosSetup(request, url, db, auth, path, businessDate, env) {
     const deliveryPath = path.match(/^\/delivery-companies(?:\/([a-zA-Z0-9_-]{1,80}))?$/);
     if (deliveryPath) return await manageDeliveryCompanies(request, db, auth.businessId, deliveryPath[1]);
     if (path === "/sale-types") return await manageSaleTypes(request, db, auth.businessId);
+    const invoiceShares = path.match(/^\/sales\/([a-zA-Z0-9_-]{1,80})\/invoice-shares(?:\/([a-zA-Z0-9_-]{1,80}))?$/);
+    if (invoiceShares) return await manageInvoiceShares(request, env, auth.businessId, auth.userId, invoiceShares[1], invoiceShares[2]);
     if (request.method === "GET") {
+      for (const kind of saleReportKinds) {
+        if (path === `/reports/${kind}`) return await readSaleSummary(db, url, auth.businessId, kind);
+        if (path === `/reports/${kind}/options`) return await readSaleSummaryOptions(db, auth.businessId);
+      }
+      if (path === "/dashboard") return await readPosDashboard(db, url, auth.businessId);
+      if (path === "/dashboard/review") return await readDashboardReview(db, url, auth.businessId);
+      const dashboardSale = path.match(/^\/dashboard\/sales\/([a-zA-Z0-9_-]{1,80})$/);
+      if (dashboardSale) return await readDashboardSale(db, url, auth.businessId, dashboardSale[1]);
+      if (path === "/table-plan") return await readAdminTablePlan(db, url, auth.businessId);
+      const tablePlanImage = path.match(/^\/table-plan\/groups\/([a-zA-Z0-9_-]{1,80})\/images\/([0-9a-f]{64})$/);
+      if (tablePlanImage) return await readAdminTablePlanImage(env, auth.businessId, tablePlanImage[1], tablePlanImage[2]);
       if (path === "/overview") return await readSellingOverview(db, auth.businessId, businessDate());
       if (path === "/sales") return await readBusinessSales(db, url, auth.businessId);
+      if (path === "/sales/filter-options") return await readBusinessSaleFilterOptions(db, auth.businessId);
+      const saleDetail = path.match(/^\/sales\/([a-zA-Z0-9_-]{1,80})$/);
+      if (saleDetail) return await readBusinessSaleDetail(db, auth.businessId, saleDetail[1]);
       if (path === "/shift-audit") return await readShiftAudit(db, url, auth.businessId);
+      const operations = path.match(/^\/(working-days|cashier-shifts)(?:\/([a-zA-Z0-9_-]{1,80}))?$/);
+      if (operations) {
+        const kind = operations[1];
+        if (operations[2] === "filter-options") return await readOperationOptions(db, auth.businessId);
+        return operations[2] ? await readBusinessOperationDetail(db, auth.businessId, auth.role, kind, operations[2]) : await readBusinessOperations(db, url, auth.businessId, kind);
+      }
       if (path === "/profile-options") return await profileOptions(db, auth.businessId, url.origin);
       if (path === "/profile-users") {
         const { results } = await sql(
@@ -11963,7 +14231,7 @@ async function manageStoreAuthority(context, request) {
       "Use an owner's enrolled POS device"
     );
   }
-  const scope = [
+  const scope2 = [
     identity.business_id,
     profile.branch_id,
     device.device_id,
@@ -11978,7 +14246,7 @@ async function manageStoreAuthority(context, request) {
           (business_id,branch_id,device_id,public_key,epoch,timezone,enrolled_at,enrolled_by)
           SELECT ?1,?2,?3,?5,?6,?7,?8,?9 WHERE ${branchIsIdle} AND ${ownerSession}
           ON CONFLICT (business_id,branch_id) DO NOTHING`,
-        ...scope,
+        ...scope2,
         newId("posstore"),
         identity.timezone,
         context.now,
@@ -12022,7 +14290,7 @@ async function manageStoreAuthority(context, request) {
     `DELETE FROM pos_store_authorities WHERE business_id=?1 AND branch_id=?2 AND device_id=?3
       AND (public_key IS NULL OR public_key=?5) AND epoch=?6 AND last_sequence=?7 AND ${branchIsIdle} AND ${ownerSession}
       RETURNING epoch`,
-    ...scope,
+    ...scope2,
     epoch,
     sequence
   ).first();
@@ -12420,6 +14688,239 @@ async function redeemSetupAdmin(request, env, fromSettings = false) {
   return respond({ token });
 }
 __name(redeemSetupAdmin, "redeemSetupAdmin");
+
+// worker/posTableLayouts.ts
+function dimension(value, field, minimum, maximum = 1e4) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < minimum || value > maximum)
+    invalid(`${field} must be a number from ${minimum} to ${maximum}`);
+  return value;
+}
+__name(dimension, "dimension");
+function layoutConfig(value) {
+  if (value === null) return null;
+  const config = object(value);
+  if (config.version !== 1) invalid("Unsupported table layout version");
+  const canvas = object(config.canvas);
+  const width = dimension(canvas.width, "canvas.width", 1);
+  const height = dimension(canvas.height, "canvas.height", 1);
+  const image = canvas.image === void 0 ? void 0 : imageReference(canvas.image);
+  const background = canvas.background;
+  if (background !== void 0 && (typeof background !== "string" || !["plain", "wood", "tile", "brick", "concrete", "terrazzo", "garden"].includes(background)))
+    invalid("Unsupported table plan background");
+  if (!Array.isArray(config.tables) || config.tables.length > 500)
+    invalid("Send up to 500 table placements");
+  const ids = /* @__PURE__ */ new Set();
+  const tables2 = config.tables.map((entry) => {
+    const table = object(entry);
+    const table_id = recordId(table.table_id, "table_id");
+    if (ids.has(table_id)) invalid("Table placements must have unique table IDs");
+    ids.add(table_id);
+    const x = dimension(table.x, "x", 0);
+    const y = dimension(table.y, "y", 0);
+    const tableWidth = dimension(table.width, "width", 1);
+    const tableHeight = dimension(table.height, "height", 1);
+    if (x + tableWidth > width || y + tableHeight > height)
+      invalid("Table placements must fit inside the logical canvas");
+    if (typeof table.shape !== "string" || !["rectangle", "rounded_rectangle", "circle", "oval"].includes(table.shape))
+      invalid("Unsupported table shape");
+    if (table.shape === "circle" && tableWidth !== tableHeight)
+      invalid("Circle width and height must match");
+    const backgroundColor = table.background_color;
+    if (backgroundColor !== void 0 && (typeof backgroundColor !== "string" || !/^#[0-9a-fA-F]{6}$/.test(backgroundColor)))
+      invalid("Table background color must be #RRGGBB");
+    return {
+      table_id,
+      x,
+      y,
+      width: tableWidth,
+      height: tableHeight,
+      shape: table.shape,
+      ...backgroundColor === void 0 ? {} : { background_color: backgroundColor.toUpperCase() }
+    };
+  });
+  return { version: 1, canvas: {
+    width,
+    height,
+    ...background === void 0 ? {} : { background },
+    ...image ? { image } : {}
+  }, tables: tables2 };
+}
+__name(layoutConfig, "layoutConfig");
+var columns = "g.id,g.name,g.branch_id,g.table_layout_config,g.table_layout_revision";
+function scope(context) {
+  return {
+    query: `g.business_id=? AND g.branch_id=? AND g.is_active=1
+      AND (? IS NULL OR g.id IN (SELECT value FROM json_each(?)))`,
+    params: [
+      context.identity.business_id,
+      context.profile.branch_id,
+      context.config.table_group_ids ? JSON.stringify(context.config.table_group_ids) : null,
+      context.config.table_group_ids ? JSON.stringify(context.config.table_group_ids) : null
+    ]
+  };
+}
+__name(scope, "scope");
+function view2(row) {
+  return { ...row, table_layout_config: row.table_layout_config === null ? null : JSON.parse(row.table_layout_config) };
+}
+__name(view2, "view");
+async function readTableGroups(context, url) {
+  if (context.config.table_mode === "disabled") {
+    const { page, limit } = pagination(url);
+    return respond({ table_groups: [], page, page_size: limit, has_more: false });
+  }
+  const filter2 = scope(context);
+  const result = await pageOf(
+    context.db,
+    url,
+    "table_groups",
+    `SELECT ${columns} FROM table_groups g WHERE ${filter2.query}
+      ORDER BY (SELECT key FROM json_each(?) WHERE value=g.id),g.sort_order,g.name,g.id`,
+    [...filter2.params, filter2.params[2]]
+  );
+  return respond({ ...result, table_groups: result.table_groups.map(view2) });
+}
+__name(readTableGroups, "readTableGroups");
+async function tableGroupLayout(context, request, id2, readOnly, env) {
+  if (context.config.table_mode === "disabled") missing("Table group");
+  const { db } = context;
+  const filter2 = scope(context);
+  const query = `SELECT ${columns} FROM table_groups g WHERE ${filter2.query} AND g.id=?`;
+  const params = [...filter2.params, id2];
+  const group = await sql(db, query, ...params).first();
+  if (!group) missing("Table group");
+  if (request.method === "GET") return respond(view2(group));
+  if (readOnly) throw new PosError(402, "READ_ONLY", "The profile is read only.");
+  const command = await Command.read(request, context);
+  if (command instanceof Response) return command;
+  const revision4 = integer(command.body.revision, "revision", 0, Number.MAX_SAFE_INTEGER - 1);
+  const config = layoutConfig(command.body.table_layout_config);
+  if (config?.canvas.image) {
+    const image = config.canvas.image;
+    const stored = await env.MEDIA.head(imageKey(context, id2, image.id));
+    if (!stored || stored.customMetadata?.width !== String(image.width) || stored.customMetadata?.height !== String(image.height))
+      invalid("Use a floor-plan image uploaded for this table group");
+  }
+  if (group.table_layout_revision !== revision4)
+    conflict("The table layout changed. Reload it before saving.", "TABLE_LAYOUT_CONFLICT");
+  const ids = JSON.stringify(config?.tables.map((table) => table.table_id) ?? []);
+  const validTables = `NOT EXISTS (SELECT 1 FROM json_each(?) placement WHERE NOT EXISTS (
+    SELECT 1 FROM restaurant_tables t WHERE t.id=placement.value AND t.group_id=?
+      AND t.business_id=? AND t.branch_id=? AND t.is_active=1))`;
+  const tableParams = [ids, id2, context.identity.business_id, context.profile.branch_id];
+  const valid = await sql(db, `SELECT ${validTables} AS valid`, ...tableParams).first("valid");
+  if (!valid) invalid("Every placement must reference an active table in this group");
+  return command.commit(200, {
+    query: `EXISTS (${query} AND g.table_layout_revision=?) AND ${validTables}`,
+    params: [...params, revision4, ...tableParams],
+    // This is an online setting, independent of the branch's offline sales authority.
+    allowStoreAuthority: true
+  }, [sql(
+    db,
+    `UPDATE table_groups SET table_layout_config=?,table_layout_revision=table_layout_revision+1,
+      updated_at=? WHERE business_id=? AND id=?`,
+    config === null ? null : JSON.stringify(config),
+    context.now,
+    context.identity.business_id,
+    id2
+  )], {
+    query: `SELECT ${jsonRow("g", "id name branch_id table_layout_revision", {
+      table_layout_config: "json(g.table_layout_config)"
+    })} FROM table_groups g WHERE g.business_id=? AND g.id=?`,
+    params: [context.identity.business_id, id2]
+  });
+}
+__name(tableGroupLayout, "tableGroupLayout");
+function imageReference(value) {
+  const image = object(value);
+  if (typeof image.id !== "string" || !/^[0-9a-f]{64}$/.test(image.id)) invalid("Invalid floor-plan image ID");
+  return { id: image.id, width: integer(image.width, "image.width", 1, 2400), height: integer(image.height, "image.height", 1, 2400) };
+}
+__name(imageReference, "imageReference");
+function imageKey(context, group, id2) {
+  return "private/table-plans/" + context.identity.business_id + "/" + group + "/" + id2 + ".bin";
+}
+__name(imageKey, "imageKey");
+function floorPlanPng(bytes) {
+  if (bytes.length < 57 || bytes.length > 2 * 1024 * 1024) invalid("Floor-plan PNG must be at most 2 MiB");
+  const view3 = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view3.getUint32(0) !== 2303741511 || view3.getUint32(4) !== 218765834 || view3.getUint32(8) !== 13 || view3.getUint32(12) !== 1229472850) invalid("Choose a valid PNG image");
+  const width = view3.getUint32(16), height = view3.getUint32(20);
+  if (width < 1 || height < 1 || width > 2400 || height > 2400) invalid("Floor-plan images must be at most 2400 pixels per side");
+  let position = 8, data = false, ended = false;
+  while (position + 12 <= bytes.length) {
+    const length = view3.getUint32(position), kind = view3.getUint32(position + 4);
+    if (position + length + 12 > bytes.length || kind === 1633899596) invalid("Invalid or animated floor-plan PNG");
+    if (kind === 1229209940 && length > 0) data = true;
+    position += length + 12;
+    if (kind === 1229278788) {
+      ended = length === 0 && position === bytes.length;
+      break;
+    }
+  }
+  if (!data || !ended) invalid("Invalid floor-plan PNG");
+  return { width, height };
+}
+__name(floorPlanPng, "floorPlanPng");
+async function tableGroupImage(context, request, group, imageId2, readOnly, env) {
+  if (context.config.table_mode === "disabled") missing("Table group");
+  const filter2 = scope(context);
+  const allowed2 = await sql(context.db, "SELECT 1 FROM table_groups g WHERE " + filter2.query + " AND g.id=?", ...filter2.params, group).first();
+  if (!allowed2) missing("Table group");
+  if (request.method === "GET" && imageId2) {
+    const stored = await env.MEDIA.get(imageKey(context, group, imageId2));
+    if (!stored) missing("Floor-plan image");
+    if (stored.size > 2 * 1024 * 1024 + 28) invalid("Floor-plan image is too large");
+    const packed = new Uint8Array(await stored.arrayBuffer());
+    const bytes2 = new Uint8Array(await crypto.subtle.decrypt(
+      {
+        name: "AES-GCM",
+        iv: packed.slice(0, 12),
+        additionalData: new TextEncoder().encode(imageKey(context, group, imageId2))
+      },
+      await imageEncryptionKey(env),
+      packed.slice(12)
+    ));
+    let text2 = "";
+    for (let i = 0; i < bytes2.length; i += 4096) text2 += String.fromCharCode(...bytes2.subarray(i, i + 4096));
+    return respond({ image: btoa(text2) });
+  }
+  if (request.method !== "POST" || imageId2) return respond({ error: "Method not allowed", code: "METHOD_NOT_ALLOWED" }, 405);
+  if (readOnly) throw new PosError(402, "READ_ONLY", "The profile is read only.");
+  const body = await bodyOf(request, 28e5);
+  if (typeof body.image !== "string" || body.image.length > 2796204) invalid("Floor-plan PNG must be at most 2 MiB");
+  let bytes;
+  try {
+    bytes = Uint8Array.from(atob(body.image), (c) => c.charCodeAt(0));
+  } catch {
+    invalid("Invalid floor-plan image encoding");
+  }
+  const dimensions = floorPlanPng(bytes);
+  const id2 = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const key = imageKey(context, group, id2);
+  if (!await env.MEDIA.head(key)) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const encrypted = new Uint8Array(await crypto.subtle.encrypt({
+      name: "AES-GCM",
+      iv,
+      additionalData: new TextEncoder().encode(key)
+    }, await imageEncryptionKey(env), bytes));
+    const packed = new Uint8Array(iv.length + encrypted.length);
+    packed.set(iv);
+    packed.set(encrypted, iv.length);
+    await env.MEDIA.put(key, packed, {
+      httpMetadata: { contentType: "application/octet-stream" },
+      customMetadata: { width: String(dimensions.width), height: String(dimensions.height), encryption: "aes-gcm-v1" }
+    });
+  }
+  return respond({ id: id2, ...dimensions }, 201);
+}
+__name(tableGroupImage, "tableGroupImage");
+async function imageEncryptionKey(env) {
+  const raw = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("floor-plan-image:v1:" + env.AUTH_PEPPER));
+  return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+__name(imageEncryptionKey, "imageEncryptionKey");
 
 // worker/posApi.ts
 function unauthenticated() {
@@ -13062,6 +15563,29 @@ async function handlePosApi(request, env, deps, execution) {
       if (readOnly) throw new PosError(402, "READ_ONLY", "The profile is read only.");
       return path.endsWith("/images") ? await uploadReceiptImage(request, env, identity.business_id) : respond(await migrateProfileReceiptImages(env, identity.business_id, profile.id));
     }
+    if (path === "/settings/currency-rounding") {
+      if (identity.role !== "owner") throw new PosError(403, "OWNER_REQUIRED", "Only the owner may change currency rounding.");
+      if (request.method === "GET") return respond({ enabled: context.config.currency_rounding_enabled === true, version: profile.version });
+      if (request.method !== "PUT") return methodNotAllowed();
+      if (readOnly) throw new PosError(402, "READ_ONLY", "The profile is read only.");
+      const body = await bodyOf(request);
+      const enabled = boolean(body.enabled, "enabled");
+      const version = integer(body.version, "version", 0);
+      const saved = await sql(
+        db,
+        `UPDATE pos_profiles SET
+        config_json=json_set(config_json,'$.currency_rounding_enabled',json(?)),
+        pending_config_json=CASE WHEN pending_config_json IS NULL THEN NULL ELSE json_set(pending_config_json,'$.currency_rounding_enabled',json(?)) END,
+        version=version+1 WHERE id=? AND business_id=? AND version=? RETURNING version`,
+        JSON.stringify(enabled),
+        JSON.stringify(enabled),
+        profile.id,
+        identity.business_id,
+        version
+      ).first();
+      if (!saved) throw new PosError(409, "SETTINGS_CHANGED", "Refresh settings and try again.");
+      return respond({ enabled, version: saved.version });
+    }
     if (path === "/settings/pos-receipt") {
       if (request.method === "GET") {
         const receipt2 = JSON.parse(profile.config_json).pos_receipt;
@@ -13168,6 +15692,7 @@ async function handlePosApi(request, env, deps, execution) {
         capabilities: {
           mini_apps: true,
           additional_table_bills: true,
+          table_layout_config: true,
           table_bill_changes: true,
           split_bill: true,
           repeat_bill_split: true,
@@ -13195,6 +15720,7 @@ async function handlePosApi(request, env, deps, execution) {
           item_discount_details: true,
           bill_discount: true,
           sale_tips: true,
+          currency_rounding: true,
           sale_notes: true,
           shift_management: true,
           customer_directory: true,
@@ -13215,6 +15741,13 @@ async function handlePosApi(request, env, deps, execution) {
       return request.method === "DELETE" ? await revokeDevice(context, device[1]) : methodNotAllowed();
     if (path === "/catalog")
       return request.method === "GET" ? await getCatalog(env, deps, context, url) : methodNotAllowed();
+    const layoutImage = path.match(/^\/table-groups\/([a-zA-Z0-9_-]{1,80})\/layout\/images(?:\/([0-9a-f]{64}))?$/);
+    if (layoutImage) return await tableGroupImage(context, request, layoutImage[1], layoutImage[2], readOnly, env);
+    if (path === "/table-groups")
+      return request.method === "GET" ? await readTableGroups(context, url) : methodNotAllowed();
+    const tableLayout = path.match(/^\/table-groups\/([a-zA-Z0-9_-]{1,80})\/layout$/);
+    if (tableLayout)
+      return ["GET", "PUT"].includes(request.method) ? await tableGroupLayout(context, request, tableLayout[1], readOnly, env) : methodNotAllowed();
     if (path === "/tables")
       return request.method === "GET" ? await tables(context, url) : methodNotAllowed();
     const customerPhoto2 = path.match(/^\/customers\/([a-zA-Z0-9_-]{1,80})\/photo$/);
@@ -13446,11 +15979,11 @@ var sourceBookings = "SELECT id FROM bookings";
 var quote = /* @__PURE__ */ __name((name) => '"' + name.replaceAll('"', '""') + '"', "quote");
 var fail = /* @__PURE__ */ __name((status, error3, code) => ({ ok: false, status, error: error3, code }), "fail");
 var success2 = /* @__PURE__ */ __name((data) => ({ ok: true, data }), "success");
-function targetsFor(scope, selections) {
+function targetsFor(scope2, selections) {
   const selected = /* @__PURE__ */ __name((key) => selections.has(key), "selected");
   const targets2 = [];
-  const add = /* @__PURE__ */ __name((name, where = own) => targets2.push({ name, where }), "add");
-  const resetScope = scope === "business" ? own : branchOnly;
+  const add3 = /* @__PURE__ */ __name((name, where = own) => targets2.push({ name, where }), "add");
+  const resetScope = scope2 === "business" ? own : branchOnly;
   const workingDays = selected("workingDays");
   const cashierShifts = selected("cashierShifts") || workingDays;
   const dayIds = `SELECT id FROM working_days WHERE ${resetScope}`;
@@ -13469,20 +16002,20 @@ function targetsFor(scope, selections) {
   const bookingIds = `${sourceBookings} WHERE ${branchOnly}`;
   const logOrders = selected("telegramLogs") ? `${sourceOrders} WHERE ${branchOnly}` : orderIds;
   const logs = selected("telegramLogs");
-  const allLogs = logs && scope === "business";
+  const allLogs = logs && scope2 === "business";
   if (logs || orders || tables2 || bookings) {
     const sources = [];
     if (logs || orders || tables2) sources.push(`(source='Order' AND source_id IN (${logOrders}))`);
     if (logs || bookings) sources.push(`(source='Booking' AND source_id IN (${bookingIds}))`);
-    add("telegram_notification_deliveries", allLogs ? own : `${own} AND (${sources.join(" OR ")})`);
+    add3("telegram_notification_deliveries", allLogs ? own : `${own} AND (${sources.join(" OR ")})`);
   }
   if (logs || orders || tables2)
-    add("telegram_order_deliveries", `${own} AND order_id IN (${allLogs ? `${sourceOrders} WHERE ${own}` : logOrders})`);
+    add3("telegram_order_deliveries", `${own} AND order_id IN (${allLogs ? `${sourceOrders} WHERE ${own}` : logOrders})`);
   if (logs || bookings)
-    add("telegram_booking_deliveries", `booking_id IN (${allLogs ? `${sourceBookings} WHERE ${own}` : bookingIds})`);
+    add3("telegram_booking_deliveries", `booking_id IN (${allLogs ? `${sourceBookings} WHERE ${own}` : bookingIds})`);
   if (orders || tables2) {
-    add("order_products", `order_id IN (${orderIds})`);
-    add("orders", ordersWhere);
+    add3("order_products", `order_id IN (${orderIds})`);
+    add3("orders", ordersWhere);
   }
   if (selected("sales") || cashierShifts) {
     const saleIds = `SELECT id FROM sales WHERE ${salesWhere}`;
@@ -13500,21 +16033,21 @@ function targetsFor(scope, selections) {
     }
     if (workingDays) commands.push(`json_extract(pos_commands.response_json,'$.id') IN (${dayIds})
       AND profile_id IN (SELECT id FROM pos_profiles WHERE ${resetScope})`);
-    add("pos_commands", `${own} AND (${commands.map((condition) => `(${condition})`).join(" OR ")})`);
-    add("sale_products", `sale_id IN (${saleIds})`);
-    add("sale_payments", `sale_id IN (${saleIds})`);
-    add("sales", salesWhere);
+    add3("pos_commands", `${own} AND (${commands.map((condition) => `(${condition})`).join(" OR ")})`);
+    add3("sale_products", `sale_id IN (${saleIds})`);
+    add3("sale_payments", `sale_id IN (${saleIds})`);
+    add3("sales", salesWhere);
   }
   if (cashierShifts) {
     for (const name of ["cash_floats", "cashier_shift_closing_counts", "cashier_shift_reopens"])
-      add(name, `shift_id IN (${shiftIds})`);
-    add("cashier_shifts", shiftsWhere);
+      add3(name, `shift_id IN (${shiftIds})`);
+    add3("cashier_shifts", shiftsWhere);
   }
-  if (workingDays) add("working_days", resetScope);
-  if (bookings) add("bookings", branchOnly);
-  if (tables2) add("restaurant_tables", branchOnly);
-  if (selected("tableGroups")) add("table_groups", branchOnly);
-  if (selected("analytics")) add("analytics_events", branchOnly);
+  if (workingDays) add3("working_days", resetScope);
+  if (bookings) add3("bookings", branchOnly);
+  if (tables2) add3("restaurant_tables", branchOnly);
+  if (selected("tableGroups")) add3("table_groups", branchOnly);
+  if (selected("analytics")) add3("analytics_events", branchOnly);
   const products = selected("products") || selected("categories");
   const menus = selected("menus");
   if (products || menus) {
@@ -13522,26 +16055,26 @@ function targetsFor(scope, selections) {
     if (products) references.push(`product_id IN (SELECT id FROM products WHERE ${own})`);
     if (menus) references.push(`menu_id IN (SELECT id FROM menus WHERE ${own})`);
     const assignments = `${own} AND (${references.join(" OR ")})`;
-    add("menu_products", assignments);
-    add("menu_product_exclusions", assignments);
+    add3("menu_products", assignments);
+    add3("menu_product_exclusions", assignments);
   }
   if (products) {
     const productIds = `${own} AND product_id IN (SELECT id FROM products WHERE ${own})`;
-    add("product_images", productIds);
-    add("product_prices", productIds);
-    add("products");
+    add3("product_images", productIds);
+    add3("product_prices", productIds);
+    add3("products");
   }
-  if (menus) add("menus");
-  if (selected("categories")) add("categories");
-  if (selected("banners")) add("banners");
-  if (selected("qrDesigns")) add("qr_designs");
+  if (menus) add3("menus");
+  if (selected("categories")) add3("categories");
+  if (selected("banners")) add3("banners");
+  if (selected("qrDesigns")) add3("qr_designs");
   return targets2;
 }
 __name(targetsFor, "targetsFor");
-function snapshotQuery(target, columns) {
+function snapshotQuery(target, columns2) {
   const groups = [];
-  for (let offset = 0; offset < columns.length; offset += 32)
-    groups.push(`json_array(${columns.slice(offset, offset + 32).map(quote).join(",")})`);
+  for (let offset = 0; offset < columns2.length; offset += 32)
+    groups.push(`json_array(${columns2.slice(offset, offset + 32).map(quote).join(",")})`);
   return `WITH reset_rows AS MATERIALIZED (
     SELECT rowid AS position, json_array(${groups.join(",")}) AS value
     FROM ${target.name} WHERE ${target.where} ORDER BY rowid LIMIT ${maxTableRows + 1}
@@ -13557,8 +16090,8 @@ async function readSnapshot(db, targets2, businessId, branchId) {
     targets2.map(({ name }) => db.prepare(`PRAGMA table_info(${name})`))
   );
   const tables2 = targets2.map((target, index) => {
-    const columns = schemas[index].results.map(({ name }) => name);
-    return { ...target, columns, query: snapshotQuery(target, columns) };
+    const columns2 = schemas[index].results.map(({ name }) => name);
+    return { ...target, columns: columns2, query: snapshotQuery(target, columns2) };
   });
   const values = await db.batch(
     tables2.map(({ query }) => db.prepare(query).bind(...scopeBindings(query, businessId, branchId)))
@@ -13584,7 +16117,7 @@ async function snapshotSignature(secret3, metadata, snapshots, signature) {
   const content = encoder3.encode(JSON.stringify([
     "business-data-reset-v1",
     metadata,
-    snapshots.map(({ name, columns, content: content2 }) => [name, columns, content2])
+    snapshots.map(({ name, columns: columns2, content: content2 }) => [name, columns2, content2])
   ]));
   if (signature) {
     const bytes = Uint8Array.from(signature.match(/../g) ?? [], (part) => Number.parseInt(part, 16));
@@ -13615,14 +16148,14 @@ function tenantChecks(targets2) {
 }
 __name(tenantChecks, "tenantChecks");
 async function resetBusinessData(env, actor, businessId, action, input) {
-  const { branchId, scope, selection, confirmation, token } = input;
+  const { branchId, scope: scope2, selection, confirmation, token } = input;
   const sendDeletedWebhooks = input.sendDeletedWebhooks === true;
   if (input.sendDeletedWebhooks !== void 0 && typeof input.sendDeletedWebhooks !== "boolean")
     return fail(400, "Invalid Deleted webhook selection.");
   if (typeof branchId !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(branchId))
     return fail(400, "Select a valid branch");
-  if (scope !== "branch" && scope !== "business") return fail(400, "Select a reset scope");
-  const options = scope === "branch" ? branchResetOptions : businessResetOptions;
+  if (scope2 !== "branch" && scope2 !== "business") return fail(400, "Select a reset scope");
+  const options = scope2 === "branch" ? branchResetOptions : businessResetOptions;
   if (!Array.isArray(selection) || !selection.length || selection.some((value) => typeof value !== "string" || !Object.hasOwn(options, value)) || new Set(selection).size !== selection.length)
     return fail(400, "Select valid data for this reset scope");
   if (typeof env.AUTH_PEPPER !== "string" || env.AUTH_PEPPER.length < 32)
@@ -13633,15 +16166,15 @@ async function resetBusinessData(env, actor, businessId, action, input) {
   const deleting = action === "delete";
   if (deleting && confirmation !== branch2.name) return fail(400, "Type the exact branch name to confirm");
   if (deleting && input.backupSaved !== true) return fail(400, "Confirm that the CSV ZIP backup was saved");
-  if (deleting && scope === "business" && input.confirmBusinessWide !== true)
+  if (deleting && scope2 === "business" && input.confirmBusinessWide !== true)
     return fail(400, "Confirm that this reset applies across the whole business");
   const stale = /* @__PURE__ */ __name(() => fail(409, "The backup expired or the data changed. Prepare and download a new backup.", "RESET_BACKUP_STALE"), "stale");
   const proof = typeof token === "string" ? /^(\d{13})\.([a-f0-9]{64})$/.exec(token) : null;
   if (deleting && (!proof || Number(proof[1]) <= Date.now())) return stale();
   const selected = new Set(selection);
   const menus = selected.has("menus");
-  const remainingMenuOrders = menuOrderReference(scope === "business" && selected.has("orders"));
-  const targets2 = targetsFor(scope, selected);
+  const remainingMenuOrders = menuOrderReference(scope2 === "business" && selected.has("orders"));
+  const targets2 = targetsFor(scope2, selected);
   const sales = targets2.find(({ name }) => name === "sales");
   const resettingOperations = selected.has("workingDays") || selected.has("cashierShifts");
   const commandReset = JSON.stringify({
@@ -13672,7 +16205,7 @@ async function resetBusinessData(env, actor, businessId, action, input) {
     actor,
     businessId,
     branch2,
-    scope,
+    scope2,
     [...selection].sort(),
     expiresAt,
     ...sendDeletedWebhooks ? ["send-deleted-webhooks"] : []
@@ -13683,9 +16216,9 @@ async function resetBusinessData(env, actor, businessId, action, input) {
       expiresAt,
       blockers,
       token: hasRows && !blockers.length ? `${expiresAt}.${await snapshotSignature(env.AUTH_PEPPER, metadata, snapshots)}` : null,
-      tables: snapshots.map(({ name, columns, content }) => ({
+      tables: snapshots.map(({ name, columns: columns2, content }) => ({
         name,
-        columns,
+        columns: columns2,
         rows: JSON.parse(content).map((row) => row.flat())
       }))
     };
@@ -13711,7 +16244,7 @@ async function resetBusinessData(env, actor, businessId, action, input) {
     JSON.stringify({
       branchId,
       branchName: branch2.name,
-      scope,
+      scope: scope2,
       selection,
       tables: counts,
       ...sendDeletedWebhooks ? { sendDeletedWebhooks } : {}
@@ -13875,9 +16408,9 @@ function validateRule(env, input) {
   if (!["json", "text", "none"].includes(bodyFormat) || bodyless && bodyFormat !== "none")
     throw new Error("Select a valid body format. GET and HEAD require no body.");
   const body = bodyFormat === "none" ? null : input.body;
-  const filter = filterConditions(input.filter ?? [], table, event, contact);
+  const filter2 = filterConditions(input.filter ?? [], table, event, contact);
   validateWebhookTemplate(body, table, event, contact, bodyFormat);
-  return { name: input.name.trim(), table, event, method, contact, filter, body, bodyFormat, ...destination };
+  return { name: input.name.trim(), table, event, method, contact, filter: filter2, body, bodyFormat, ...destination };
 }
 __name(validateRule, "validateRule");
 async function manageBranchWebhooks(env, actor, businessId, branchId, action, id2, input) {
@@ -13915,14 +16448,14 @@ async function manageBranchWebhooks(env, actor, businessId, branchId, action, id
     return success3({ deliveries: results });
   }
   if (action === "retry") {
-    const scope = `FROM branch_webhook_deliveries d JOIN branch_webhook_events e ON e.sequence=d.event_sequence
+    const scope2 = `FROM branch_webhook_deliveries d JOIN branch_webhook_events e ON e.sequence=d.event_sequence
       JOIN branch_webhooks rule ON rule.id=d.webhook_id WHERE d.id=? AND e.business_id=? AND e.branch_id=?`;
-    const current2 = await db.prepare(`SELECT d.status, rule.enabled ${scope}`).bind(id2, businessId, branchId).first();
+    const current2 = await db.prepare(`SELECT d.status, rule.enabled ${scope2}`).bind(id2, businessId, branchId).first();
     if (!current2) return fail2(404, "Delivery not found.");
     if (current2.status !== "failed" || !current2.enabled) return fail2(409, "Only failed deliveries for enabled rules can be retried.");
     const [updated2] = await db.batch([
       db.prepare(`UPDATE branch_webhook_deliveries SET status='pending', retry_count=0, due_at=unixepoch()
-        WHERE id IN (SELECT d.id ${scope} AND d.status='failed' AND rule.enabled=1 AND rule.archived=0
+        WHERE id IN (SELECT d.id ${scope2} AND d.status='failed' AND rule.enabled=1 AND rule.archived=0
           AND e.created_at>unixepoch()-${webhookRetentionSeconds} AND NOT ${webhookBlocked})`).bind(id2, businessId, branchId),
       audit2("retry", id2)
     ]);
@@ -14639,12 +17172,12 @@ async function qrCategoryBrowsingEnabled(db, businessId) {
   return enabled === 1;
 }
 __name(qrCategoryBrowsingEnabled, "qrCategoryBrowsingEnabled");
-async function hashToken(token) {
+async function hashToken2(token) {
   return bytesToHex(
     await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))
   );
 }
-__name(hashToken, "hashToken");
+__name(hashToken2, "hashToken");
 function authConfigured(env) {
   return typeof env.AUTH_PEPPER === "string" && env.AUTH_PEPPER.length >= 32;
 }
@@ -14764,13 +17297,13 @@ function parseLocalDate(value) {
   return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value ? null : parsed;
 }
 __name(parseLocalDate, "parseLocalDate");
-function shiftDate(value, days) {
+function shiftDate2(value, days) {
   const parsed = parseLocalDate(value);
   if (!parsed) return "";
   parsed.setUTCDate(parsed.getUTCDate() + days);
   return parsed.toISOString().slice(0, 10);
 }
-__name(shiftDate, "shiftDate");
+__name(shiftDate2, "shiftDate");
 function analyticsFilter(businessId, from, to, language, tableId, groupId, branchId, alias = "event") {
   return {
     sql: `${alias}.business_id=? AND ${alias}.local_date BETWEEN ? AND ?
@@ -14804,12 +17337,12 @@ function csvCell(value) {
 }
 __name(csvCell, "csvCell");
 function csvResponse(rows, filename) {
-  const columns = rows.length ? Object.keys(rows[0]) : ["message"];
+  const columns2 = rows.length ? Object.keys(rows[0]) : ["message"];
   const data = rows.length ? rows : [{ message: "No data for the selected period" }];
   const csv = [
-    columns.map(csvCell).join(","),
+    columns2.map(csvCell).join(","),
     ...data.map(
-      (row) => columns.map((column) => csvCell(row[column])).join(",")
+      (row) => columns2.map((column) => csvCell(row[column])).join(",")
     )
   ].join("\r\n");
   return new Response(`\uFEFF${csv}`, {
@@ -14841,7 +17374,7 @@ async function analyticsReport(env, businessId, range) {
     range.branchId,
     "event"
   );
-  const summarySql = /* @__PURE__ */ __name((filter) => `SELECT
+  const summarySql = /* @__PURE__ */ __name((filter2) => `SELECT
     SUM(CASE WHEN event.event_type='menu_open' THEN 1 ELSE 0 END) AS menuOpens,
     COUNT(DISTINCT CASE WHEN event.event_type='menu_open' THEN event.session_id END) AS menuSessions,
     COUNT(DISTINCT CASE WHEN event.event_type IN
@@ -14850,7 +17383,7 @@ async function analyticsReport(env, businessId, range) {
       THEN event.session_id END) AS engagedSessions,
     SUM(CASE WHEN event.event_type='product_view' THEN 1 ELSE 0 END) AS productViews,
     SUM(CASE WHEN event.event_type='favourite_add' THEN 1 ELSE 0 END) AS favouriteAdds
-    FROM analytics_events event WHERE ${filter}`, "summarySql");
+    FROM analytics_events event WHERE ${filter2}`, "summarySql");
   const [
     summaryResult,
     previousResult,
@@ -15425,7 +17958,7 @@ __name(productPriceRange, "productPriceRange");
 async function sessionFrom(request, env) {
   const token = sessionTokenFrom(request);
   if (!token) return null;
-  const tokenHash = await hashToken(token);
+  const tokenHash = await hashToken2(token);
   return env.DB.prepare(
     `
     SELECT s.user_id AS userId, m.business_id AS businessId, m.role AS role,
@@ -15484,8 +18017,13 @@ function controlPagesForResource(path, method) {
       return ["reports"];
     case "pos":
       if (path.startsWith("/api/admin/pos/document-series")) return ["documentSeries"];
+      if (path === `${posAdminPath}/table-plan` || path.startsWith(`${posAdminPath}/table-plan/`)) return ["tablePlan"];
       if (path === `${posAdminPath}/overview`) return ["sellingOverview"];
-      if (path === `${posAdminPath}/sales` || path === `${posAdminPath}/shift-audit`) return ["salesList"];
+      for (const kind of saleReportKinds) if (path === `${posAdminPath}/reports/${kind}` || path === `${posAdminPath}/reports/${kind}/options`) return [saleReportDefinitions[kind].page];
+      if (path === `${posAdminPath}/dashboard` || path.startsWith(`${posAdminPath}/dashboard/`)) return ["sellingOverview"];
+      if (path === `${posAdminPath}/sales` || path.startsWith(`${posAdminPath}/sales/`) || path === `${posAdminPath}/shift-audit`) return ["salesList"];
+      if (/^\/api\/admin\/pos\/working-days(?:\/|$)/.test(path)) return ["workingDays"];
+      if (/^\/api\/admin\/pos\/cashier-shifts(?:\/|$)/.test(path)) return ["cashierShifts"];
       if (/^\/api\/admin\/pos\/revenue-groups(?:\/|$)/.test(path)) return ["revenueGroups"];
       if (/^\/api\/admin\/pos\/delivery-companies(?:\/|$)/.test(path)) return ["deliveryCompanies"];
       if (path === `${posAdminPath}/sale-types`) return ["posSaleTypes"];
@@ -15523,7 +18061,7 @@ async function createSession(userId, env) {
   const expires = new Date(Date.now() + 30 * 864e5).toISOString();
   await env.DB.prepare(
     "INSERT INTO sessions (id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)"
-  ).bind(id("ses"), userId, await hashToken(token), expires).run();
+  ).bind(id("ses"), userId, await hashToken2(token), expires).run();
   return { token, expires };
 }
 __name(createSession, "createSession");
@@ -15731,8 +18269,8 @@ var adminProductFilters = {
         AND missing_image.product_id = product.id
     )`
 };
-function adminProductFilter(filter) {
-  return Object.hasOwn(adminProductFilters, filter) ? adminProductFilters[filter] : "";
+function adminProductFilter(filter2) {
+  return Object.hasOwn(adminProductFilters, filter2) ? adminProductFilters[filter2] : "";
 }
 __name(adminProductFilter, "adminProductFilter");
 var adminProductCounts = `COUNT(*) AS "all",
@@ -15763,9 +18301,9 @@ async function matchingProductIds(db, sql2, bindings) {
 __name(matchingProductIds, "matchingProductIds");
 async function listAdminMenuProducts(env, url, businessId, menuId, isRoot, orderOnly, unassigned) {
   const categoryId = orderOnly ? "" : (url.searchParams.get("categoryId") ?? "").trim();
-  const filter = orderOnly ? "" : url.searchParams.get("filter") ?? "";
-  const filterPredicate = filter === "unassigned-menu" ? adminUnassignedMenuProduct : adminProductFilter(filter);
-  const needsVisibleCategories = filter === "missing-photos";
+  const filter2 = orderOnly ? "" : url.searchParams.get("filter") ?? "";
+  const filterPredicate = filter2 === "unassigned-menu" ? adminUnassignedMenuProduct : adminProductFilter(filter2);
+  const needsVisibleCategories = filter2 === "missing-photos";
   const idMode = url.searchParams.get("ids");
   const assignmentIds = !orderOnly && !isRoot && idMode === "1";
   const catalog = !orderOnly && !unassigned && !assignmentIds && url.searchParams.get("catalog") === "1";
@@ -15782,7 +18320,7 @@ async function listAdminMenuProducts(env, url, businessId, menuId, isRoot, order
     categoryId ? adminCategoryScope : "",
     needsVisibleCategories ? adminVisibleCategoryScope : ""
   ].filter(Boolean);
-  const scope = scopes.length ? `WITH RECURSIVE ${scopes.join(", ")}` : "";
+  const scope2 = scopes.length ? `WITH RECURSIVE ${scopes.join(", ")}` : "";
   const descendantAssignment = `EXISTS (SELECT 1 FROM menu_products child_placement
     JOIN sections ON sections.id=child_placement.menu_id
     WHERE child_placement.business_id=product.business_id AND child_placement.product_id=product.id)`;
@@ -15808,10 +18346,10 @@ async function listAdminMenuProducts(env, url, businessId, menuId, isRoot, order
     ...query ? [`%${query}%`] : []
   ];
   if (assignmentIds || !orderOnly && idMode === "matches")
-    return matchingProductIds(env.DB, `${scope} SELECT product.id ${from} ${where}`, bindings);
+    return matchingProductIds(env.DB, `${scope2} SELECT product.id ${from} ${where}`, bindings);
   const page = Math.min(1e6, Math.max(1, Number.parseInt(url.searchParams.get("page") ?? "", 10) || 1));
   const pageSize = 48;
-  const select2 = `${scope}
+  const select2 = `${scope2}
     SELECT product.id,product.code,product.name,product.name_km AS nameKm,
       product.name_en AS nameEn,product.name_zh AS nameZh,product.price_cents AS priceCents,
       product.unit,product.is_available AS isAvailable,product.image_url AS imageUrl,
@@ -15827,7 +18365,7 @@ async function listAdminMenuProducts(env, url, businessId, menuId, isRoot, order
     ORDER BY sortOrder,product.sort_order,product.name,product.id`;
   const statements = [
     orderOnly ? env.DB.prepare(select2).bind(...bindings) : env.DB.prepare(`${select2} LIMIT ? OFFSET ?`).bind(...bindings, pageSize, (page - 1) * pageSize),
-    env.DB.prepare(`${scope} SELECT COUNT(*) AS total ${from} ${where}`).bind(...bindings)
+    env.DB.prepare(`${scope2} SELECT COUNT(*) AS total ${from} ${where}`).bind(...bindings)
   ];
   if (!orderOnly && !unassigned && url.searchParams.get("includeCounts") === "1") {
     statements.push(countAdminCatalogProducts(env.DB, businessId, true));
@@ -16742,6 +19280,8 @@ async function handle(request, env, execution) {
     ).bind(publicBusiness[1]).first("slug");
     if (canonical2) path = `/api/public/businesses/${canonical2}${publicBusiness[2]}`;
   }
+  const publicInvoice = path.match(/^\/api\/public\/invoices\/([^/]+)$/);
+  if (publicInvoice) return readPublicInvoice(request, env.DB, publicInvoice[1]);
   if (path === "/health")
     return json3({ ok: true, service: "angkor-emenu-api" });
   if (path.startsWith("/api/mini-apps/")) return handleMiniAppApi(request, env, execution);
@@ -17168,7 +19708,7 @@ async function handle(request, env, execution) {
   if (request.method === "POST" && path === "/api/auth/logout") {
     const token = sessionTokenFrom(request);
     if (token) {
-      await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(await hashToken(token)).run();
+      await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(await hashToken2(token)).run();
     }
     return json3({ ok: true }, 200, {
       "set-cookie": "mf_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0"
@@ -17229,8 +19769,12 @@ async function handle(request, env, execution) {
     for (const page of controlPageIds)
       if (page !== "users" && !sellingControlPages.includes(page) && !included.has(page)) disabledControlPages.add(page);
   }
+  if (disabledControlPages.has("salesList")) {
+    disabledControlPages.add("pendingSales");
+    disabledControlPages.add("tablePlan");
+  }
   const canViewBusinessActivity = auth.role === "owner" || auth.role === "manager";
-  const canAccessSelling = canViewBusinessActivity && auth.sessionType === "customer" && Boolean(auth.posEnabled);
+  const canAccessSelling = canViewBusinessActivity && (auth.sessionType === "customer" || auth.sessionType === "support") && Boolean(auth.posEnabled);
   const workspaceAccessPath = ["/api/admin/workspace", "/api/admin/workspace-access", "/api/admin/overview"].includes(path);
   const bookingPath = path === "/api/admin/bookings" || path.startsWith("/api/admin/bookings/");
   const bookingAccess = bookingPath || workspaceAccessPath ? await bookingWorkspaceAccess(env.DB, auth) : { visible: false, canManage: false };
@@ -17241,7 +19785,7 @@ async function handle(request, env, execution) {
   const telegramAccess = !hiddenControlPages.has("telegramNotifications") && (telegramPath || workspaceAccessPath) && await canManageTelegramNotifications(env.DB, auth);
   if (telegramPath) return telegramAccess ? adminTelegramNotifications(request, env, path, auth.businessId) : json3({ error: "Telegram notifications are unavailable for this account or plan" }, 403);
   const accessibleControlPages = controlPageIds.filter(
-    (page) => page === "users" ? !hiddenControlPages.has(page) && auth.role === "owner" && auth.sessionType === "customer" : page === "posProfiles" && auth.sessionType === "support" ? Boolean(auth.posEnabled) && !disabledControlPages.has(page) : page === "bookings" ? !hiddenControlPages.has(page) && bookingAccess.visible : page === "telegramNotifications" ? telegramAccess : sellingControlPages.includes(page) ? canAccessSelling && !disabledControlPages.has(page) : !disabledControlPages.has(page) && (page !== "orders" && page !== "reports" || canViewBusinessActivity)
+    (page) => page === "users" ? !hiddenControlPages.has(page) && auth.role === "owner" && auth.sessionType === "customer" : page === "bookings" ? !hiddenControlPages.has(page) && bookingAccess.visible : page === "telegramNotifications" ? telegramAccess : sellingControlPages.includes(page) ? canAccessSelling && !disabledControlPages.has(page) && (page !== "pendingSales" || !disabledControlPages.has("salesList")) : !disabledControlPages.has(page) && (page !== "orders" && page !== "reports" || canViewBusinessActivity)
   );
   if (request.method === "GET" && path === "/api/admin/workspace-access")
     return json3({ accessibleControlPages });
@@ -17478,20 +20022,20 @@ async function handle(request, env, execution) {
       SELECT id, source FROM subtree
       WHERE ?3=1 OR NOT EXISTS (SELECT 1 FROM subtree WHERE id<>?2 AND deleted_in_admin=0)
     )`;
-    const scope = [businessId, menuId, Number(includeSubmenus)];
+    const scope2 = [businessId, menuId, Number(includeSubmenus)];
     const [, , , removed] = await db.batch([
       db.prepare(`${eligible}
         UPDATE businesses SET menu_cache_version=menu_cache_version+1, updated_at=CURRENT_TIMESTAMP
-        WHERE id=?1 AND EXISTS (SELECT 1 FROM eligible)`).bind(...scope),
+        WHERE id=?1 AND EXISTS (SELECT 1 FROM eligible)`).bind(...scope2),
       db.prepare(`${eligible}
         UPDATE pos_integrations SET catalog_version=catalog_version+1
-        WHERE business_id=?1 AND EXISTS (SELECT 1 FROM eligible WHERE source='pos')`).bind(...scope),
+        WHERE business_id=?1 AND EXISTS (SELECT 1 FROM eligible WHERE source='pos')`).bind(...scope2),
       db.prepare(`${eligible}
         UPDATE orders SET menu_id=NULL
-        WHERE business_id=?1 AND menu_id IN (SELECT id FROM eligible)`).bind(...scope),
+        WHERE business_id=?1 AND menu_id IN (SELECT id FROM eligible)`).bind(...scope2),
       db.prepare(`${eligible}
         DELETE FROM menus
-        WHERE business_id=?1 AND id IN (SELECT id FROM eligible) RETURNING id`).bind(...scope)
+        WHERE business_id=?1 AND id IN (SELECT id FROM eligible) RETURNING id`).bind(...scope2)
     ]);
     const deleted = removed.results;
     if (!deleted.length)
@@ -17700,9 +20244,9 @@ async function handle(request, env, execution) {
   if (request.method === "GET" && (path === "/api/admin/reports/menu-analytics" || path === "/api/admin/reports/menu-analytics.csv")) {
     if (!(/* @__PURE__ */ new Set(["owner", "manager"])).has(auth.role))
       return json3({ error: "Owner or manager access is required" }, 403);
-    const today = localDateKey(/* @__PURE__ */ new Date(), auth.timezone || "UTC");
-    const from = url.searchParams.get("from") || shiftDate(today, -29);
-    const to = url.searchParams.get("to") || today;
+    const today2 = localDateKey(/* @__PURE__ */ new Date(), auth.timezone || "UTC");
+    const from = url.searchParams.get("from") || shiftDate2(today2, -29);
+    const to = url.searchParams.get("to") || today2;
     const fromDate = parseLocalDate(from);
     const toDate = parseLocalDate(to);
     if (!fromDate || !toDate || fromDate > toDate)
@@ -17721,8 +20265,8 @@ async function handle(request, env, execution) {
     const report = await analyticsReport(env, auth.businessId, {
       from,
       to,
-      previousFrom: shiftDate(from, -duration),
-      previousTo: shiftDate(from, -1),
+      previousFrom: shiftDate2(from, -duration),
+      previousTo: shiftDate2(from, -1),
       language,
       tableId,
       groupId,
@@ -17958,7 +20502,7 @@ async function handle(request, env, execution) {
       if (!logo) return json3({ error: "Business logo was not found" }, 404);
       logoObjectKey = logo.objectKey;
     }
-    const logoUrl = logoMediaId ? mediaUrl(
+    const logoUrl2 = logoMediaId ? mediaUrl(
       env,
       logoObjectKey,
       `${env.PUBLIC_ASSET_BASE.replace(/\/$/, "")}/${logoMediaId}`
@@ -18005,7 +20549,7 @@ async function handle(request, env, execution) {
       body.enableEn ? 1 : 0,
       body.enableZh ? 1 : 0,
       String(body.themeColor ?? "#de3c2f"),
-      logoUrl,
+      logoUrl2,
       logoMediaId || null,
       timezone,
       pricingMode,
@@ -18707,7 +21251,7 @@ async function handle(request, env, execution) {
     const categoryId = String(url.searchParams.get("categoryId") || "").trim();
     const revenueGroup = (url.searchParams.get("revenueGroup") ?? "").trim();
     const productId = (url.searchParams.get("productId") ?? "").trim();
-    const filter = String(url.searchParams.get("filter") || "all");
+    const filter2 = String(url.searchParams.get("filter") || "all");
     const requestedSort = String(
       url.searchParams.get("sortBy") || "sort-order"
     );
@@ -18749,7 +21293,7 @@ async function handle(request, env, execution) {
       ) LIKE ?`);
       whereBindings.push(`%${search}%`);
     }
-    const filterPredicate = adminProductFilter(filter);
+    const filterPredicate = adminProductFilter(filter2);
     if (filterPredicate) where.push(filterPredicate);
     const whereSql = where.join(" AND ");
     const commonBindings = [...filterCteBindings, ...whereBindings];
@@ -21567,7 +24111,7 @@ var SuperAdminService = class extends WorkerEntrypoint {
       ).bind(
         id("ses"),
         owner.userId,
-        await hashToken(token),
+        await hashToken2(token),
         expiresAt,
         businessId,
         normalizedAdminEmail(actorEmail)
@@ -21602,7 +24146,7 @@ var index_default = {
         headers.set("cache-control", "private, no-store");
       }
       headers.set("x-content-type-options", "nosniff");
-      headers.set("referrer-policy", "strict-origin-when-cross-origin");
+      if (!headers.has("referrer-policy")) headers.set("referrer-policy", "strict-origin-when-cross-origin");
       return new Response(response2.body, { status: response2.status, headers });
     } catch (error3) {
       if (error3 instanceof PosError) return json3({ error: error3.message, code: error3.code }, error3.status, { ...cors(request, env), "cache-control": "private, no-store" });

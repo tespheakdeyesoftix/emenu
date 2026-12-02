@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../core/app_language.dart';
 import '../shared/forms/app_text_form_field.dart';
 import '../shared/register_toast.dart';
 
@@ -29,19 +30,47 @@ class RegisterButton extends StatelessWidget {
   }
 }
 
-class LanguageButton extends StatelessWidget {
-  const LanguageButton({super.key, this.iconOnly = false, this.withIcon = false});
+class LanguageButton extends StatefulWidget {
+  const LanguageButton({
+    super.key,
+    this.iconOnly = false,
+    this.withIcon = false,
+  });
 
   final bool iconOnly;
   final bool withIcon;
 
   @override
+  State<LanguageButton> createState() => _LanguageButtonState();
+}
+
+class _LanguageButtonState extends State<LanguageButton> {
+  bool _saving = false;
+
+  Future<void> _toggle() async {
+    if (_saving) return;
+    final locale = Locale(Get.locale?.languageCode == 'km' ? 'en' : 'km');
+    setState(() => _saving = true);
+    try {
+      await const AppLanguage().save(locale);
+      await Get.updateLocale(locale);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('language_save_failed'.tr)));
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final khmer = Get.locale?.languageCode == 'km';
     final label = khmer ? 'EN' : 'ខ្មែរ';
-    void toggle() => Get.updateLocale(Locale(khmer ? 'en' : 'km'));
+    final toggle = _saving ? null : _toggle;
 
-    if (iconOnly) {
+    if (widget.iconOnly) {
       return IconButton(
         onPressed: toggle,
         tooltip: label,
@@ -54,7 +83,7 @@ class LanguageButton extends StatelessWidget {
         icon: const Icon(Icons.translate),
       );
     }
-    if (withIcon) {
+    if (widget.withIcon) {
       return TextButton.icon(
         onPressed: toggle,
         icon: const Icon(Icons.translate),

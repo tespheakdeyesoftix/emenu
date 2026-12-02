@@ -16,13 +16,18 @@ class CustomerService extends GetxService {
   CustomerDirectory get directory =>
       CustomerDirectory(jsonRows(register.snapshot.value?['customers']));
 
-  bool get canWrite {
+  bool get canWrite => writeBlocker == null;
+
+  String? get writeBlocker {
     final context = register.snapshot.value?['context'] as Map?;
-    return (context?['capabilities'] as Map?)?['customer_directory'] == true &&
-        (!register.paired.value ||
-            context?['store_customer_directory'] == true) &&
-        context?['read_only'] != true &&
-        register.online.value;
+    if (!register.online.value) return 'customer_create_offline';
+    if (context?['read_only'] == true) return 'READ_ONLY';
+    if ((context?['capabilities'] as Map?)?['customer_directory'] != true ||
+        (register.paired.value &&
+            context?['store_customer_directory'] != true)) {
+      return 'customer_create_unsupported';
+    }
+    return null;
   }
 
   bool canDelete(Json row) =>

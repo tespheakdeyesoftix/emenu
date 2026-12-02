@@ -1750,6 +1750,12 @@ class RegisterAuthority {
       throw const FormatException('PAYMENT_CUSTOMER_REQUIRED');
     }
     final tip = input['tip_minor'] ?? 0;
+    final rounding = input['currency_rounding_minor'] ?? 0;
+    if (rounding is! int || (rounding != 0 &&
+        (input['currency_rounding_rule'] != currencyRoundingRule ||
+        (context['capabilities'] as Map?)?['currency_rounding'] != true))) {
+      throw const FormatException('INVALID_CURRENCY_ROUNDING');
+    }
     if (tip is! int) throw const FormatException('INVALID_TIP');
     if (tip != 0 && (context['capabilities'] as Map?)?['sale_tips'] != true) {
       throw const FormatException('SERVER_UPGRADE_REQUIRED');
@@ -1761,6 +1767,8 @@ class RegisterAuthority {
       rate: rate,
       billTotal: total,
       tip: tip,
+      currencyRounding: rounding,
+      roundingEnabled: jsonObject(jsonObject(context['profile'])['config'])['currency_rounding_enabled'] == true,
     );
     await database.queueSale(
       id: id,
@@ -1808,6 +1816,8 @@ class RegisterAuthority {
         'exchange_rate': rate,
         'payments': payments,
         if (tip != 0) 'tip_minor': tip,
+        if (rounding != 0) 'currency_rounding_minor': rounding,
+        if (rounding != 0) 'currency_rounding_rule': currencyRoundingRule,
         'receipt': receipt,
       },
     );
@@ -1816,6 +1826,8 @@ class RegisterAuthority {
         ...storeSale(),
         'payments': payments,
         if (tip != 0) 'tip_minor': tip,
+        if (rounding != 0) 'currency_rounding_minor': rounding,
+        if (rounding != 0) 'currency_rounding_rule': currencyRoundingRule,
       });
     }
   }

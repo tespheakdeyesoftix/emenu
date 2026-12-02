@@ -9,9 +9,11 @@ import android.media.RingtoneManager
 
 class MainActivity : FlutterActivity() {
     private var notificationTone: Ringtone? = null
+    private var receiptPrinter: AndroidReceiptPrinter? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        receiptPrinter = AndroidReceiptPrinter(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "emenu/notification_sound")
             .setMethodCallHandler { call, result ->
                 if (call.method != "play") {
@@ -38,8 +40,15 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        receiptPrinter?.dispose()
+        receiptPrinter = null
         notificationTone?.stop()
         notificationTone = null
         super.onDestroy()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        receiptPrinter?.onPermissionResult(requestCode, grantResults)
     }
 }

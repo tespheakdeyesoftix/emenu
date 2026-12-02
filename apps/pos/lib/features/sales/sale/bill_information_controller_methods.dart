@@ -25,10 +25,7 @@ extension BillInformationMethods on SaleController {
     } else {
       if (service.tableMode == 'required' && service.tableId.value == null &&
           !allowsTablelessSale(code)) {
-        final target = await showDialog<Json>(
-          context: context,
-          builder: (_) => const SelectTableNumberWidget(selectDestination: true),
-        );
+        final target = await SelectTableNumberWidget.open(context, selectDestination: true);
         if (target == null || !context.mounted || isClosed ||
             generation != service.billGeneration || !service.cartEditable ||
             !service.saleTypes.allows(code)) {

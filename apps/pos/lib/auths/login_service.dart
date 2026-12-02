@@ -5,6 +5,7 @@ import 'package:get/get.dart';
 import '../core/api_endpoint.dart';
 import '../core/pos_api.dart';
 import '../core/register_database.dart' show RegisterOperator;
+import '../core/store_transport.dart';
 import '../features/register/register_controller.dart';
 import '../features/sales/sale/sale_service.dart';
 
@@ -175,6 +176,48 @@ class LoginService extends GetxService {
   String? _discoveryToken;
   String? _email;
   String? _slug;
+
+  /// Activate and join a store from a fresh login screen. Never trust QR
+  /// metadata for authorization or use it to choose the authentication server.
+  Future<void> pairFromLogin({required String code, required String label,
+    required String identifier, required String password}) async {
+    if (register.installation.value != null || register.network.isTill ||
+        register.network.host != null) {
+      throw const FormatException('STORE_ALREADY_CONFIGURED');
+    }
+    final invite = StoreInvitation.parse(code);
+    final setup = invite.setup;
+    if (setup == null) throw const FormatException('pairing_new_qr_required');
+    if (label.trim().isEmpty || label.trim().length > 64) {
+      throw const FormatException('pairing_name_required');
+    }
+    final selectedSlug = register.pendingBusiness?.slug ??
+        register.businessRegisters?.slug;
+    if (selectedSlug != null && selectedSlug != setup.businessSlug) {
+      throw const FormatException('WRONG_PROFILE');
+    }
+    final (api, login, email) = await _authenticatePassword(
+      activationOrigin, setup.businessSlug, identifier, password);
+    final discovery = login['token'] as String?;
+    try {
+      if (login['business_id'] != setup.businessId ||
+          login['business_slug'] != setup.businessSlug || discovery == null) {
+        throw const FormatException('WRONG_PROFILE');
+      }
+      final available = await api.pages(ApiEndpoint.profiles, 'profiles', discovery);
+      if (!available.any((p) => p['id'] == setup.profileId &&
+          p['branch_id'] == setup.branchId)) {
+        throw const FormatException('WRONG_PROFILE');
+      }
+      await _activateProfile(api, discovery, setup.profileId,
+        email: email, slug: setup.businessSlug,
+        pairing: invite, pairingLabel: label.trim());
+      _clearDiscovery();
+    } finally {
+      if (discovery != null) await _logout(api, discovery);
+      api.close();
+    }
+  }
 
   Future<void> signIn(
     String origin,
@@ -444,6 +487,8 @@ class LoginService extends GetxService {
     required String slug,
     String? expectedOperatorId,
     int? destination,
+    StoreInvitation? pairing,
+    String? pairingLabel,
   }) async {
     final previous = register.installation.value;
     final changingProfile = previous != null && previous.profileId != profileId;
@@ -463,6 +508,8 @@ class LoginService extends GetxService {
       profileId,
       email: email,
       slug: slug,
+      pairing: pairing,
+      pairingLabel: pairingLabel,
       beforeEnroll: (operatorId) async {
         if (expectedOperatorId != null &&
             (operatorId != expectedOperatorId ||
@@ -532,6 +579,8 @@ class LoginService extends GetxService {
     required String email,
     required String slug,
     Future<void> Function(String operatorId)? beforeEnroll,
+    StoreInvitation? pairing,
+    String? pairingLabel,
     required Future<void> Function(
       String operatorId,
       bool firstSignIn,
@@ -543,7 +592,7 @@ class LoginService extends GetxService {
     final token = session['token'] as String;
     var enrolled = false;
     try {
-      final isTill = register.network.isTill;
+      var isTill = register.network.isTill;
       final data = isTill
           ? {'context': await api.request(ApiEndpoint.context, token: token)}
           : await register.access.prepareProfile(api, token);
@@ -553,10 +602,22 @@ class LoginService extends GetxService {
       }
       final operatorId =
           jsonObject(jsonObject(data['context'])['operator'])['id'] as String;
+      if (pairing != null) {
+        final expected = pairing.setup!;
+        final context = jsonObject(data['context']);
+        if (jsonObject(context['operator'])['role'] != 'owner') {
+          throw const FormatException('OWNER_REQUIRED');
+        }
+        if (jsonObject(context['business'])['id'] != expected.businessId ||
+            jsonObject(context['profile'])['branch_id'] != expected.branchId ||
+            profileId != expected.profileId) {
+          throw const FormatException('WRONG_PROFILE');
+        }
+      }
       if (beforeEnroll != null) await beforeEnroll(operatorId);
       final firstSignIn = !await register.access.hasSignedIn(operatorId);
       if (isTill) await register.network.enroll(operatorId, token);
-      await register.access.enroll(
+      Future<void> enroll() => register.access.enroll(
         api: api,
         slug: slug,
         email: email,
@@ -565,11 +626,68 @@ class LoginService extends GetxService {
         updateSnapshot: !isTill,
         allowProfileSwitch: !isTill,
       );
+      if (pairing == null) {
+        await enroll();
+      } else {
+        // A failed/expired invitation must not leave a standalone installation
+        // behind. The DB setup and LAN pairing commit together.
+        await register.database.transaction(() async {
+          await enroll();
+          await register.network.pair(code: pairing.encode(),
+            label: pairingLabel!, operatorId: operatorId, posToken: token);
+        });
+        isTill = true;
+      }
       enrolled = true;
       await finish(operatorId, firstSignIn, isTill);
     } catch (_) {
       if (!enrolled) await _logout(api, token);
       rethrow;
+    }
+  }
+
+  /// Verifies the active cashier without switching users or replacing sessions.
+  Future<void> verifyCurrentOperator({String? pin, String? password}) async {
+    final actor = register.operator.value;
+    final setup = register.installation.value;
+    if (register.stage.value != RegisterStage.ready ||
+        actor == null || actor.accessRevoked || setup == null) {
+      throw const FormatException('SIGN_IN_REQUIRED');
+    }
+    if (pin != null) {
+      await register.access.unlock(actor.id, pin);
+    } else {
+      final (api, login, _) = await _authenticatePassword(
+        setup.apiOrigin, setup.businessSlug, actor.email, password ?? '',
+      );
+      final discovery = login['token'] as String;
+      String? token;
+      try {
+        final session = await api.startSession(discovery, setup.profileId);
+        token = session['token'] as String;
+        final context = await api.request(ApiEndpoint.context, token: token);
+        if (context['operator']?['id'] != actor.id ||
+            context['business']?['id'] != setup.businessId ||
+            context['profile']?['id'] != setup.profileId) {
+          throw const FormatException('WRONG_REGISTER_SESSION');
+        }
+      } finally {
+        try {
+          if (token != null) await _logout(api, token);
+        } finally {
+          try {
+            await _logout(api, discovery);
+          } finally {
+            api.close();
+          }
+        }
+      }
+    }
+    if (register.stage.value != RegisterStage.ready ||
+        register.operator.value?.id != actor.id ||
+        register.operator.value?.accessRevoked != false ||
+        register.installation.value != setup) {
+      throw const FormatException('WRONG_REGISTER_SESSION');
     }
   }
 

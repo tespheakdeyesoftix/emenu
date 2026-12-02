@@ -3973,6 +3973,290 @@
           }
         }
       }
+    },
+    "/api/integrations/pos/v1/table-groups": {
+      "get": {
+        "tags": [
+          "POS context and catalog"
+        ],
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
+        "summary": "List accessible table groups and saved layouts",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableLayoutGroupPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/integrations/pos/v1/table-groups/{id}/layout": {
+      "get": {
+        "tags": [
+          "POS context and catalog"
+        ],
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
+        "summary": "Read the latest table group layout",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]{1,80}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableLayoutGroup"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "POS context and catalog"
+        ],
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
+        "summary": "Replace or clear a table group layout online",
+        "description": "Send the last fetched revision. Layouts are shared across profiles and devices. Requires ordinary profile access and a writable subscription. Idempotent retries must reuse the exact body and key. Stale revisions return TABLE_LAYOUT_CONFLICT (409); concurrent state changes can return STATE_CONFLICT (409). Every placed table must be active in this group. Body limit: 128000 bytes. Never enqueue as an offline store operation.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]{1,80}$"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{8,128}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TableLayoutWrite"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableLayoutGroup"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/integrations/pos/v1/table-groups/{id}/layout/images": {
+      "post": {
+        "summary": "Upload an optimized floor-plan PNG for this group",
+        "description": "Requires an active authorized profile and writable subscription. PNG up to 2 MiB, each side 1–2400 pixels. Content-hash deduplication makes retries safe. Upload does not change the layout revision; save the returned reference in canvas.image with the normal layout PUT.",
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "image"
+                ],
+                "properties": {
+                  "image": {
+                    "type": "string",
+                    "contentEncoding": "base64",
+                    "maxLength": 2796204
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Uploaded image reference",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TablePlanImage"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/integrations/pos/v1/table-groups/{id}/layout/images/{imageId}": {
+      "get": {
+        "summary": "Read a floor-plan image using the current profile session",
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "imageId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PNG bytes as base64; no public URL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "image"
+                  ],
+                  "properties": {
+                    "image": {
+                      "type": "string",
+                      "contentEncoding": "base64",
+                      "maxLength": 2796204
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/integrations/pos/v1/settings/currency-rounding": {
+      "get": {
+        "summary": "Read profile currency rounding (owner only)",
+        "responses": {
+          "200": {
+            "description": "Profile currency rounding settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CurrencyRoundingSettings"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner required"
+          }
+        }
+      },
+      "put": {
+        "summary": "Set profile currency rounding (owner only)",
+        "description": "Online profile-scoped update with optimistic version check. Synchronize pending sales before disabling; stale-policy offline settlements remain queued for review rather than being rewritten. Refresh store hosts and paired tills after changing.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CurrencyRoundingSettings"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Profile currency rounding settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CurrencyRoundingSettings"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner required"
+          },
+          "409": {
+            "description": "SETTINGS_CHANGED: reload current profile version"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5826,6 +6110,20 @@
             ],
             "pattern": "^[a-zA-Z0-9_-]{1,80}$",
             "description": "Business-owned delivery company ID. Required for effective sale_type delivery; omission preserves the saved company or uses the active profile default. Other sale types clear it."
+          },
+          "currency_rounding_minor": {
+            "$ref": "#/components/schemas/CurrencyRounding"
+          },
+          "currency_rounding_rule": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "cash_secondary_v1",
+              null
+            ],
+            "description": "Required when the adjustment is nonzero. Preserved with the sale and its reversal; cleared on reopen."
           }
         }
       },
@@ -7815,6 +8113,13 @@
               },
               "shift_management": {
                 "type": "boolean"
+              },
+              "table_layout_config": {
+                "type": "boolean"
+              },
+              "currency_rounding": {
+                "type": "boolean",
+                "description": "Server validates, persists and reports currency rounding; requires migration 0126."
               }
             }
           },
@@ -9054,6 +9359,20 @@
             ],
             "pattern": "^[a-zA-Z0-9_-]{1,80}$",
             "description": "Business-owned delivery company ID. Required for effective sale_type delivery; omission preserves the saved company or uses the active profile default. Other sale types clear it."
+          },
+          "currency_rounding_minor": {
+            "$ref": "#/components/schemas/CurrencyRounding"
+          },
+          "currency_rounding_rule": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "cash_secondary_v1",
+              null
+            ],
+            "description": "Required when the adjustment is nonzero. Preserved with the sale and its reversal; cleared on reopen."
           }
         }
       },
@@ -9095,6 +9414,9 @@
           "reason": {
             "type": "string",
             "maxLength": 500
+          },
+          "expected_currency_rounding_minor": {
+            "$ref": "#/components/schemas/CurrencyRounding"
           }
         }
       },
@@ -10069,6 +10391,20 @@
             ],
             "readOnly": true,
             "description": "Current name of the company referenced by delivery_company."
+          },
+          "currency_rounding_minor": {
+            "$ref": "#/components/schemas/CurrencyRounding"
+          },
+          "currency_rounding_rule": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "cash_secondary_v1",
+              null
+            ],
+            "description": "Required when the adjustment is nonzero. Preserved with the sale and its reversal; cleared on reopen."
           }
         }
       },
@@ -10856,6 +11192,236 @@
                 }
               }
             }
+          }
+        }
+      },
+      "TableLayoutConfig": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "description": "Versioned logical canvas geometry. Null restores the grid. Circles require equal dimensions; placements must fit inside the canvas.",
+        "required": [
+          "version",
+          "canvas",
+          "tables"
+        ],
+        "properties": {
+          "version": {
+            "const": 1
+          },
+          "canvas": {
+            "type": "object",
+            "required": [
+              "width",
+              "height"
+            ],
+            "properties": {
+              "width": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 10000
+              },
+              "height": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 10000
+              },
+              "background": {
+                "type": "string",
+                "enum": [
+                  "plain",
+                  "wood",
+                  "tile",
+                  "brick",
+                  "concrete",
+                  "terrazzo",
+                  "garden"
+                ],
+                "description": "Optional background preset. Omit for plain. Stored with the shared layout."
+              },
+              "image": {
+                "$ref": "#/components/schemas/TablePlanImage"
+              }
+            }
+          },
+          "tables": {
+            "type": "array",
+            "maxItems": 500,
+            "items": {
+              "type": "object",
+              "required": [
+                "table_id",
+                "x",
+                "y",
+                "width",
+                "height",
+                "shape"
+              ],
+              "properties": {
+                "table_id": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9_-]{1,80}$"
+                },
+                "x": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 10000
+                },
+                "y": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 10000
+                },
+                "width": {
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                "height": {
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                "shape": {
+                  "type": "string",
+                  "enum": [
+                    "rectangle",
+                    "rounded_rectangle",
+                    "circle",
+                    "oval"
+                  ]
+                },
+                "background_color": {
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}$",
+                  "description": "Optional vacant-table fill, normalized to uppercase. Active tables retain live status colors. Omit to restore the configured default."
+                }
+              }
+            }
+          }
+        }
+      },
+      "TableLayoutGroup": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "branch_id",
+          "table_layout_config",
+          "table_layout_revision"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "branch_id": {
+            "type": "string"
+          },
+          "table_layout_config": {
+            "$ref": "#/components/schemas/TableLayoutConfig"
+          },
+          "table_layout_revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "TableLayoutGroupPage": {
+        "type": "object",
+        "required": [
+          "table_groups",
+          "page",
+          "page_size",
+          "has_more"
+        ],
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "table_groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TableLayoutGroup"
+            }
+          }
+        }
+      },
+      "TableLayoutWrite": {
+        "type": "object",
+        "required": [
+          "revision",
+          "table_layout_config"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740990
+          },
+          "table_layout_config": {
+            "$ref": "#/components/schemas/TableLayoutConfig"
+          }
+        }
+      },
+      "TablePlanImage": {
+        "type": "object",
+        "required": [
+          "id",
+          "width",
+          "height"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2400
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2400
+          }
+        },
+        "description": "Reference to an image uploaded for this exact business and table group. No external URLs. Omit canvas.image to remove it."
+      },
+      "CurrencyRounding": {
+        "type": "integer",
+        "minimum": -100000000000,
+        "maximum": 100000000000,
+        "default": 0,
+        "description": "Signed settlement adjustment in sale-currency minor units, separate from invoice/tax/tip. Nonzero only with owner-enabled policy and a full secondary-currency cash tender equal to the exactly rounded conversion of invoice + tip. Mixed, digital and change payments are excluded; the server recomputes and validates the adjustment."
+      },
+      "CurrencyRoundingSettings": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "version"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "default": false
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       }

@@ -182,6 +182,7 @@ extension SaleReversalMethods on SaleService {
             'revision': paid['revision'],
             'expected_total_minor': paid['total_minor'],
             'expected_tip_minor': paid['tip_minor'] ?? 0,
+            'expected_currency_rounding_minor': paid['currency_rounding_minor'] ?? 0,
           },
         ),
       );

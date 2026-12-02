@@ -168,6 +168,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.text('Counter'), findsOneWidget);
+    await tester.ensureVisible(find.text('Change device name'));
     await tester.tap(find.text('Change device name'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Patio');
@@ -620,6 +621,43 @@ void main() {
     expect(printer.jobs, isEmpty);
   });
 
+  test('drawer pulse targets one assigned receipt device without a paper job', () async {
+    final mappings = await store();
+    const raw = ReceiptPrinterSettings(name: 'Counter', transport: 'bluetooth', host: '00:11:22:33:44:55');
+    await mappings.save('bakery', 'receipt', [raw]);
+    await mappings.save('bakery', 'duplicate', [raw]);
+    await mappings.save('bakery', 'kot', [kitchen]);
+    final calls = <MethodCall>[];
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(WindowsReceiptPrinter.channel, (call) async {
+      calls.add(call);
+      return 5;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(WindowsReceiptPrinter.channel, null));
+    final printing = ReceiptPrinting(mappings: mappings);
+    expect(await printing.openCashDrawer({'_printer_scope': 'other', '_printer_directory': directory}), false);
+    expect(await printing.openCashDrawer({'_printer_scope': 'bakery', '_printer_directory': directory}), true);
+    expect(calls.single.method, 'bluetoothPrint');
+    expect(calls.single.arguments['address'], raw.host);
+    expect(calls.single.arguments['bytes'], [27, 112, 0, 25, 250]);
+  });
+
+  test('Windows driver drawer uses a separate RAW job only on a supported queue', () async {
+    final calls = <MethodCall>[];
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(WindowsReceiptPrinter.channel, (call) async {
+      calls.add(call);
+      if (call.method == 'drawerOption') return call.arguments['name'] == cashier.name ? 'Option1' : '';
+      return 1;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(WindowsReceiptPrinter.channel, null));
+    final printer = WindowsReceiptPrinter();
+    expect(await printer.openCashDrawer(const ReceiptPrinterSettings(name: 'PDF')), false);
+    expect(await printer.openCashDrawer(cashier), true);
+    expect(calls.map((call) => call.method), ['drawerOption', 'drawerOption', 'raw']);
+    expect(calls.last.arguments['bytes'], [27, 112, 0, 25, 250]);
+  }, skip: !Platform.isWindows);
+
   test('older Windows runner can discover and assign its installed USB queue', () async {
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     const channel = WindowsReceiptPrinter.channel;
@@ -705,6 +743,24 @@ void main() {
       expect(find.text('Cashier USB'), findsOneWidget);
       expect(find.text('Office LAN'), findsOneWidget);
       expect(find.text('Assign printers'), findsNWidgets(2));
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(WindowsReceiptPrinter.channel, (call) async {
+        calls.add(call);
+        if (call.method == 'drawerOption') return '';
+        throw PlatformException(code: 'PRINT_FAILED', message: 'Queue offline');
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(WindowsReceiptPrinter.channel, null));
+      await tester.tap(find.descendant(
+        of: find.widgetWithText(ListTile, cashier.name),
+        matching: find.widgetWithText(TextButton, 'Test print'),
+      ));
+      await tester.pumpAndSettle();
+      expect(calls.single.method, 'geometry');
+      expect(calls.single.arguments['name'], cashier.name);
+      expect(find.text('Could not send the test print to Cashier USB.\nQueue offline'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Close'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Printer alias').first);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField), 'Front counter');
@@ -718,6 +774,30 @@ void main() {
       expect(find.text('Office LAN'), findsOneWidget);
       expect(memory.saved['receipt']!.single.name, office.name);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'test print sends one short page to the selected Windows driver',
+    () async {
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(WindowsReceiptPrinter.channel, (call) async {
+        calls.add(call);
+        if (call.method == 'geometry') return {'dpi': 203, 'widthDots': 384};
+        if (call.method == 'drawerOption') return 'Option1';
+        return 1;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(WindowsReceiptPrinter.channel, null));
+      await WindowsReceiptPrinter().printTest(cashier);
+      expect(calls.map((call) => call.method), ['geometry', if (Platform.isWindows) 'drawerOption', 'raster']);
+      final job = calls.last.arguments as Map;
+      expect(job['name'], cashier.name);
+      expect(job['copies'], 1);
+      expect(job['title'], 'ePOS printer test');
+      expect(job['height'], inInclusiveRange(10, 110));
+      final bands = job['bands'] as List;
+      expect((bands.single['rgba'] as Uint8List).any((byte) => byte == 0), isTrue);
     },
   );
 

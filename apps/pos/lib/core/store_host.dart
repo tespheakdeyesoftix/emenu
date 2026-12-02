@@ -11,6 +11,7 @@ import 'register_authority.dart';
 import 'register_database.dart';
 import 'register_history_scope.dart';
 import 'register_shift_reports.dart';
+import 'store_discovery.dart';
 import 'store_transport.dart';
 
 class StoreHost {
@@ -22,6 +23,7 @@ class StoreHost {
     this.reloadProfile,
     this.readServerSaleHistory,
     this.requestCustomerDirectory,
+    this.discoveryName,
     this.onError,
   });
 
@@ -43,9 +45,11 @@ class StoreHost {
   final Future<Json> Function(String operatorId, String profileId, Json input)?
   requestCustomerDirectory;
   final void Function(Object error)? onError;
+  final Future<String?> Function()? discoveryName;
 
   RegisterDatabase get _db => authority.database;
   HttpServer? _server;
+  RawDatagramSocket? _discovery;
   _Pairing? _pairing;
   int? get port => _server?.port;
 
@@ -59,21 +63,37 @@ class StoreHost {
     server.idleTimeout = const Duration(seconds: 25);
     _server = server;
     server.listen(_handle, onError: (Object error) => onError?.call(error));
+    if (discoveryName case final name?) {
+      try {
+        _discovery = await StoreDiscovery.serve(
+          activeServerName: name,
+          address: address,
+          tlsPort: server.port,
+          discoveryPort: server.port,
+          fingerprint: certificate.fingerprint,
+        );
+      } on SocketException {
+        // The QR and manual pairing flows still work without broadcast.
+      }
+    }
   }
 
   Future<void> close() async {
     final server = _server;
     _server = null;
     _pairing = null;
+    _discovery?.close();
+    _discovery = null;
     await server?.close(force: true);
   }
 
-  StoreInvitation invitation(String ipv4) {
+  StoreInvitation invitation(String ipv4, {StorePairingSetup? setup}) {
     final port = _server?.port;
     if (port == null) throw StateError('The store register is stopped.');
     final invite = StoreInvitation(
       StoreEndpoint('https://$ipv4:$port', certificate.fingerprint),
       storeSecret(),
+      setup: setup,
     );
     _pairing = _Pairing(
       storeCredentialHash(invite.secret),
@@ -81,6 +101,12 @@ class StoreHost {
     );
     return invite;
   }
+
+  bool invitationActive(StoreInvitation invite) =>
+      _pairing != null &&
+      _pairing!.hash == storeCredentialHash(invite.secret) &&
+      _pairing!.result == null &&
+      DateTime.now().isBefore(_pairing!.expires);
 
   Future<List<StoreDevice>> devices() =>
       (_db.select(_db.storeDevices)
@@ -382,6 +408,7 @@ class StoreHost {
       'store_item_discount_details': true,
       'store_bill_discount': true,
       'store_sale_tips': true,
+      'store_currency_rounding': true,
       'store_bill_information': true,
       'store_additional_table_bills': true,
       'store_table_bill_changes': true,
@@ -397,7 +424,10 @@ class StoreHost {
         'id': actor.operatorId,
         'name': actor.displayName,
         'role': actor.role,
-        'permissions': await _db.operatorPermissions(profileId, actor.operatorId),
+        'permissions': await _db.operatorPermissions(
+          profileId,
+          actor.operatorId,
+        ),
       },
     };
     final version =

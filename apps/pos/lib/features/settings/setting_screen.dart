@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../ui/store_view.dart';
+import '../../shared/detail_dialog.dart';
+import '../../shared/app_version_label.dart';
 import '../sales/sale_controller.dart';
 import 'operator_admin_screen.dart';
 import 'setting_controller.dart';
@@ -10,6 +12,8 @@ import 'widgets/pos_receipt_setting.dart';
 import 'widgets/kitchen_order_setting.dart';
 import 'widgets/label_sticker_setting.dart';
 import 'widgets/station_name_card.dart';
+import 'widgets/device_mode_card.dart';
+import 'widgets/currency_rounding_card.dart';
 
 class SettingScreen extends GetView<SettingController> {
   const SettingScreen({super.key});
@@ -26,9 +30,13 @@ class SettingScreen extends GetView<SettingController> {
         child: SizedBox(
           width: 520,
           child: Obx(
-            () => Column(
+            () => !controller.service.register.canAccessSettings
+                ? const SizedBox.shrink()
+                : Column(
               spacing: 12,
               children: [
+                DeviceModeCard(register: controller.service.register),
+                CurrencyRoundingCard(register: controller.service.register),
                 for (final (icon, title, hint, open) in [
                   if (OperatorAdminScreen.canOpen(controller.service.register))
                     (
@@ -57,27 +65,27 @@ class SettingScreen extends GetView<SettingController> {
                     Icons.print_outlined,
                     'printer_settings',
                     'printer_settings_hint',
-                    () => openDialog(PrinterSetting(controller: controller)),
+                    () => showDetailDialog(context, (_) => PrinterSetting(controller: controller)),
                   ),
                   (
                     Icons.receipt_long_outlined,
                     'pos_receipt_settings',
                     'pos_receipt_hint',
-                    () => openDialog(PosReceiptSetting(controller: controller)),
+                    () => showDetailDialog(context, (_) => PosReceiptSetting(controller: controller)),
                   ),
                   (
                     Icons.soup_kitchen_outlined,
                     'kot_settings',
                     'kot_settings_hint',
                     () =>
-                        openDialog(KitchenOrderSetting(controller: controller)),
+                        showDetailDialog(context, (_) => KitchenOrderSetting(controller: controller)),
                   ),
                   (
                     Icons.sell_outlined,
                     'label_settings',
                     'label_hint',
                     () =>
-                        openDialog(LabelStickerSetting(controller: controller)),
+                        showDetailDialog(context, (_) => LabelStickerSetting(controller: controller)),
                   ),
                 ])
                   Card(
@@ -98,6 +106,10 @@ class SettingScreen extends GetView<SettingController> {
                     ),
                   ),
                 StationNameCard(database: controller.service.register.database),
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: AppVersionLabel(),
+                ),
               ],
             ),
           ),

@@ -233,19 +233,21 @@ class _OpenProductDialogWidgetState extends State<OpenProductDialogWidget> {
           errorText: invalid && amount == null ? 'INVALID_AMOUNT'.tr : null,
         ),
       ),
-      NumberPad(
-        enterDigit: saving ? null : insert,
-        backspace: saving ? null : backspace,
-        clear: saving ? null : price.clear,
-      ),
-      if (widget.currency == 'USD')
-        SizedBox(
-          width: double.infinity,
-          child: OutlinedButton(
-            onPressed: saving ? null : () => insert('.'),
-            child: const Text('.'),
-          ),
+      if (!usesMobileNumberKeyboard(context)) ...[
+        NumberPad(
+          enterDigit: saving ? null : insert,
+          backspace: saving ? null : backspace,
+          clear: saving ? null : price.clear,
         ),
+        if (widget.currency == 'USD')
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton(
+              onPressed: saving ? null : () => insert('.'),
+              child: const Text('.'),
+            ),
+          ),
+      ],
     ],
   );
 

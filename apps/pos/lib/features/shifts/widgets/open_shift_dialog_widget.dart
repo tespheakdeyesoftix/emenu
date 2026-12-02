@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../core/api_endpoint.dart';
 import '../../../core/bill_information.dart';
 import '../../../core/pos_api.dart';
 import '../../../core/pricing.dart';
@@ -11,6 +12,76 @@ import '../../../ui/shared_widgets.dart';
 import '../../register/register_controller.dart';
 
 typedef _FloatTender = ({String id, String name, String currency});
+
+Future<void> openRegisterOperatingSetup(
+  BuildContext context,
+  RegisterController controller, {
+  bool confirmShift = false,
+}) async {
+  if (!context.mounted ||
+      controller.snapshot.value == null ||
+      !controller.needsOperatingSetup) {
+    return;
+  }
+  final openShift = controller.needsCashierShift;
+  String? blocker() {
+    if (controller.mobileOrderMode) return 'device_mode_wait_for_pos';
+    if (!controller.canOpenOperatingSession) return 'shift_open_unavailable';
+    if (openShift) return controller.shiftOpeningPermissionMessage;
+    return controller.allowsStartingWorkingDay
+        ? null
+        : 'shift_wait_for_day_operator';
+  }
+
+  if (blocker() case final warning?) {
+    controller.message.value = warning;
+    return;
+  }
+  if (confirmShift || !openShift) {
+    final actor = controller.operator.value?.id;
+    final profile = controller.installation.value?.profileId;
+    final generation = controller.sales.billGeneration;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        content: Text(
+          (openShift ? 'shift_confirm_open_for_sale' : 'shift_confirm_open_day')
+              .tr,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text('cancel'.tr),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text((openShift ? 'open_shift' : 'open_day').tr),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true ||
+        !context.mounted ||
+        controller.snapshot.value == null ||
+        actor != controller.operator.value?.id ||
+        profile != controller.installation.value?.profileId ||
+        generation != controller.sales.billGeneration ||
+        (openShift ? !controller.needsCashierShift : !controller.needsWorkingDay)) {
+      return;
+    }
+    if (blocker() case final warning?) {
+      controller.message.value = warning;
+      return;
+    }
+  }
+
+  if (openShift) {
+    await OpenShiftDialogWidget.open(context, controller);
+  } else {
+    await controller.operation(ApiEndpoint.workingDays, {});
+  }
+}
 
 class OpenShiftDialogWidget extends StatefulWidget {
   const OpenShiftDialogWidget._({

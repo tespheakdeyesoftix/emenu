@@ -89,6 +89,13 @@ export function secondaryToPrimary(
   );
 }
 
+export function primaryToSecondary(amount: number, primary: PosCurrency, rate: string) {
+  const [numerator, denominator] = ratio(rate);
+  if (numerator <= 0n) conflict("Invalid exchange rate", "INVALID_PRICING");
+  const secondary = primary === "USD" ? "KHR" : "USD";
+  return bounded(rounded(BigInt(amount) * units(secondary) * numerator, units(primary) * denominator));
+}
+
 export function saleLineTotals(
   gross: number,
   mode: string,

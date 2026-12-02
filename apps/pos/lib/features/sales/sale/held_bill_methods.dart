@@ -325,21 +325,23 @@ extension HeldBillMethods on SaleService {
     return started;
   }
 
-  Future<bool> submitOrder({bool startNew = false}) async {
+  Future<bool> submitOrder({bool startNew = false, bool showLoading = true}) async {
     if (startNew ? !canSubmitAndNew : !canSubmit) return false;
     return _saveOpenOrder(
       billRequested ? 'bill_requested' : 'occupied',
       returnToTables: !startNew && tableMode == 'required',
       submit: true,
       keepTable: startNew,
+      showLoading: showLoading,
     );
   }
 
-  Future<bool> holdCart({String tableStatus = 'hold'}) async {
+  Future<bool> holdCart({String tableStatus = 'hold', bool showLoading = true}) async {
     if (!cancelTableMove()) return false;
     return _saveOpenOrder(
       tableStatus,
       returnToTables: tableMode == 'required' || tableStatus != 'hold',
+      showLoading: showLoading,
     );
   }
 
@@ -348,6 +350,7 @@ extension HeldBillMethods on SaleService {
     required bool returnToTables,
     bool submit = false,
     bool keepTable = false,
+    bool showLoading = true,
   }) async {
     var saved = false;
     Json? printResult;
@@ -380,7 +383,7 @@ extension HeldBillMethods on SaleService {
       };
       saved = true;
       if (submit) register.wakeSaleSync();
-    });
+    }, showLoading: showLoading);
     if (printResult != null) await _printRequested(printResult, printContext);
     return saved;
   }
@@ -391,6 +394,28 @@ extension HeldBillMethods on SaleService {
       return Future.value(false);
     }
     return openPendingOrder(bill.id, refresh: true);
+  }
+
+  Future<bool> _refreshPendingBills(
+    Set<String> ids, {
+    required bool Function() isCurrent,
+  }) async {
+    final profile = installation.value?.profileId;
+    final actor = operator.value;
+    if (profile == null || actor == null) return false;
+    try {
+      final bills = await register.readPendingBills(profile, actor.id, ids);
+      if (!isCurrent() || busy.value || commandPending.value) return false;
+      heldBills.assignAll([
+        for (final bill in heldBills)
+          if (bill.profileId != profile || !ids.contains(bill.id)) bill,
+        ...bills,
+      ]);
+      return true;
+    } catch (error) {
+      if (isCurrent()) register.showError(error);
+      return false;
+    }
   }
 
   /// Opens a closing-shift order directly without losing the current draft.
@@ -406,21 +431,7 @@ extension HeldBillMethods on SaleService {
         bill.id == key && bill.profileId == profile).firstOrNull;
     final active = _activeBill.value;
     final ids = {id, ?active?.id};
-    Future<bool> refreshBills() async {
-      try {
-        final bills = await register.readPendingBills(profile, actor.id, ids);
-        if (!isCurrent() || busy.value || commandPending.value) return false;
-        heldBills.assignAll([
-          for (final bill in heldBills)
-            if (bill.profileId != profile || !ids.contains(bill.id)) bill,
-          ...bills,
-        ]);
-        return true;
-      } catch (error) {
-        if (isCurrent()) register.showError(error);
-        return false;
-      }
-    }
+    Future<bool> refreshBills() => _refreshPendingBills(ids, isCurrent: isCurrent);
     final stale = active != null && find(active.id)?.revision != active.revision;
     if ((refresh || stale || find(id) == null) && !await refreshBills()) return false;
     if (_activeBill.value != active) return false;
@@ -430,7 +441,7 @@ extension HeldBillMethods on SaleService {
       return false;
     }
     if (active?.id == id && active?.revision == target.revision) {
-      selectTab(SaleService.sellTab);
+      showOpenedBill();
       return true;
     }
     if (hasTableMove) {
@@ -505,7 +516,7 @@ extension HeldBillMethods on SaleService {
       jsonRows(saved['voided_lines']).map(CartLine.fromHeldSnapshot),
     );
     message.value = null;
-    selectTab(SaleService.sellTab);
+    showOpenedBill();
     _saveCart();
   }
 

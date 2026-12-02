@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 import '../../core/pos_api.dart';
+import 'receipt_assets.dart' show receiptDirectory;
+import 'receipt_data.dart';
 import 'receipt_renderer.dart';
 
 class ReceiptPrinterSettings {
@@ -32,7 +34,9 @@ class ReceiptPrinterSettings {
   final String transport;
   final String? host;
   final int port, baudRate;
-  String get identity => transport == 'network'
+  String get identity => transport == 'bluetooth'
+      ? 'bluetooth:${host?.toLowerCase()}'
+      : transport == 'network'
       ? 'network:${host?.toLowerCase()}:$port'
       : '$transport:${name.toLowerCase()}';
   // Windows label jobs need the driver's media size and label command language.
@@ -138,6 +142,86 @@ class TicketPrintTarget {
 
 class WindowsReceiptPrinter implements ReceiptPrinter {
   static const channel = MethodChannel('emenu/receipt_printer');
+
+  /// The XP driver can pulse on every GDI job. Disable its queue option before
+  /// printing, and send drawer pulses as separate RAW jobs after checkout.
+  Future<bool> prepareDriverDrawer(ReceiptPrinterSettings device) async {
+    if (device.raw || !Platform.isWindows) return false;
+    final args = {'name': device.name};
+    final String? option;
+    try {
+      option = await channel.invokeMethod<String>('drawerOption', args);
+    } on MissingPluginException {
+      // Native Windows changes require a full rebuild/restart. Older runners
+      // can still print receipts even without this optional drawer capability.
+      return false;
+    } on PlatformException catch (error) {
+      // Older runners report unknown methods as PRINT_FAILED instead of
+      // NotImplemented. Only ignore that specific compatibility response.
+      if (error.code == 'PRINT_FAILED' &&
+          error.message == 'Unsupported print operation') {
+        return false;
+      }
+      rethrow;
+    }
+    if (option == null || option.isEmpty) return false;
+    if (option != 'Option1') {
+      final result = await Process.run(
+        '${Platform.environment['SystemRoot']}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command',
+          r"Set-PrinterProperty -PrinterName $env:EPOS_DRAWER_QUEUE -PropertyName 'Config:xpCashDrawer' -Value 'Option1' -ErrorAction Stop"],
+        environment: {'EPOS_DRAWER_QUEUE': device.name},
+      );
+      if (result.exitCode != 0 ||
+          await channel.invokeMethod<String>('drawerOption', args) != 'Option1') {
+        throw const FormatException('printer_disable_auto_drawer');
+      }
+    }
+    return true;
+  }
+
+  Future<bool> openCashDrawer(ReceiptPrinterSettings device) async {
+    if (device.transport == 'sunmi') {
+      await channel.invokeMethod<bool>('sunmiOpenDrawer');
+      return true;
+    }
+    if (!device.raw && !await prepareDriverDrawer(device)) return false;
+    // ESC p, connector pin 2, 50 ms on and 500 ms off. No feed or cut.
+    await _sendRaw(device, Uint8List.fromList([0x1b, 0x70, 0, 25, 250]),
+        'ePOS open cash drawer');
+    return true;
+  }
+
+  /// Sends one short line directly to this endpoint, including unassigned devices.
+  Future<String?> printTest(ReceiptPrinterSettings device) async {
+    const text = 'ePOS printer test';
+    if (device.raw) {
+      final bytes = Uint8List.fromList([
+        0x1b, 0x40, ...ascii.encode(text), 0x0a, 0x1b, 0x64, 2,
+      ]);
+      await _sendRaw(device, bytes, text);
+      return null;
+    }
+    final target = await TicketPrintTarget.open(
+      this, device, 58, heightMm: device.labelHeightMm,
+    );
+    final output = device.name == 'Microsoft Print to PDF'
+        ? '${(await receiptDirectory()).path}/printer-test-${DateTime.now().microsecondsSinceEpoch}.pdf'
+        : null;
+    await target.printPage(
+      (geometry) => ReceiptRenderer().render(
+        printer: geometry,
+        data: ReceiptData({'sale': {'status': 'printer_test'}}),
+        layout: const {
+          'version': 1,
+          'blocks': [{'text': text, 'fit_width': true}],
+        },
+      ),
+      title: text,
+      outputPath: output,
+    );
+    return output;
+  }
   @override
   Future<List<String>> printers() async =>
       (await channel.invokeListMethod<String>('printers')) ?? [];
@@ -146,6 +230,17 @@ class WindowsReceiptPrinter implements ReceiptPrinter {
     ReceiptPrinterSettings settings,
     int paperMm,
   ) async {
+    if (settings.transport == 'sunmi') {
+      final caps = await channel.invokeMapMethod<String, dynamic>('sunmiGeometry');
+      if (caps == null) throw const FormatException('printer_sunmi_unavailable');
+      final dpi = caps['dpi'] as int;
+      return PrinterGeometry(
+        dpi: dpi,
+        widthDots: (paperMm * dpi / 25.4).floor().clamp(
+          0, (caps['widthDots'] as int).clamp(0, settings.widthDots)),
+        leftMarginDots: settings.leftMarginDots,
+      );
+    }
     if (settings.raw) {
       return PrinterGeometry(
         dpi: settings.dpi,
@@ -201,32 +296,12 @@ class WindowsReceiptPrinter implements ReceiptPrinter {
           copies: copies,
         ),
       });
-    } else if (settings.transport == 'network') {
-      final socket = await Socket.connect(
-        settings.host!,
-        settings.port,
-        timeout: const Duration(seconds: 3),
-      );
-      try {
-        socket.add(encodeEscPos(bands, copies: copies));
-        await socket.flush().timeout(const Duration(seconds: 15));
-        await socket.close().timeout(const Duration(seconds: 3));
-      } finally {
-        socket.destroy();
-      }
-    } else if (settings.transport == 'serial') {
-      await channel.invokeMethod<int>('serial', {
-        'name': settings.name,
-        'baudRate': settings.baudRate,
-        'bytes': encodeEscPos(bands, copies: copies),
-      });
     } else if (settings.raw) {
-      await channel.invokeMethod<int>('raw', {
-        'name': settings.name,
-        'title': title,
-        'bytes': encodeEscPos(bands, copies: copies),
-      });
+      await _sendRaw(settings, encodeEscPos(bands, copies: copies), title);
     } else {
+      if (outputPath == null && settings.labelHeightMm == null) {
+        await prepareDriverDrawer(settings);
+      }
       await channel.invokeMethod<int>('raster', {
         'name': settings.name,
         'title': title,
@@ -241,6 +316,46 @@ class WindowsReceiptPrinter implements ReceiptPrinter {
           for (final band in bands)
             {'top': band.top, 'height': band.height, 'rgba': band.rgba},
         ],
+      });
+    }
+  }
+
+  Future<void> _sendRaw(
+    ReceiptPrinterSettings settings, Uint8List bytes, String title,
+  ) async {
+    if (settings.transport == 'network') {
+      final socket = await Socket.connect(
+        settings.host!,
+        settings.port,
+        timeout: const Duration(seconds: 3),
+      );
+      try {
+        socket.add(bytes);
+        await socket.flush().timeout(const Duration(seconds: 15));
+        await socket.close().timeout(const Duration(seconds: 3));
+      } finally {
+        socket.destroy();
+      }
+    } else if (settings.transport == 'sunmi') {
+      await channel.invokeMethod<int>('sunmiPrint', {
+        'bytes': bytes,
+      });
+    } else if (settings.transport == 'bluetooth') {
+      await channel.invokeMethod<int>('bluetoothPrint', {
+        'address': settings.host,
+        'bytes': bytes,
+      });
+    } else if (settings.transport == 'serial') {
+      await channel.invokeMethod<int>('serial', {
+        'name': settings.name,
+        'baudRate': settings.baudRate,
+        'bytes': bytes,
+      });
+    } else {
+      await channel.invokeMethod<int>('raw', {
+        'name': settings.name,
+        'title': title,
+        'bytes': bytes,
       });
     }
   }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../features/settings/admin_control_view.dart';
+import '../shared/app_version_label.dart';
 import 'login_controller.dart';
 import 'widgets/access_layout.dart';
 import 'widgets/login_header.dart';
@@ -9,6 +10,7 @@ import 'widgets/login_password_form.dart';
 import 'widgets/login_pin_form.dart';
 import 'widgets/login_profile_form.dart';
 import 'widgets/login_status.dart';
+import 'widgets/pair_from_login_dialog.dart';
 import 'widgets/switch_business_dialog.dart';
 
 class LoginScreen extends GetView<LoginController> {
@@ -63,6 +65,26 @@ class LoginScreen extends GetView<LoginController> {
           ),
           Obx(() => LoginStatus(message: controller.register.message.value)),
           Obx(
+            () =>
+                controller.register.installation.value == null &&
+                    !controller.choosingProfile &&
+                    !controller.needsPosProfile
+                ? OutlinedButton.icon(
+                    onPressed: controller.busy
+                        ? null
+                        : () => showDialog<void>(
+                            context: context,
+                            barrierDismissible: false,
+                            builder: (_) => PairFromLoginDialog(
+                              service: controller.service,
+                            ),
+                          ),
+                    icon: const Icon(Icons.qr_code_scanner),
+                    label: Text('pairing_first_open'.tr),
+                  )
+                : const SizedBox.shrink(),
+          ),
+          Obx(
             () => controller.needsPosProfile
                 ? const _ProfileSetup()
                 : controller.choosingProfile
@@ -101,6 +123,7 @@ class LoginScreen extends GetView<LoginController> {
               ],
             ),
           ),
+          const AppVersionLabel(),
         ],
       ),
     ),

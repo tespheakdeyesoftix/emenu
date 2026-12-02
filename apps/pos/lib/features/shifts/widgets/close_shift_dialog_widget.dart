@@ -8,6 +8,7 @@ import '../../../core/pricing.dart';
 import '../../../core/register_shift_reports.dart';
 import '../../../global.dart';
 import '../../../helpers/helper.dart';
+import '../../../shared/detail_dialog.dart';
 import '../../../shared/forms/app_text_field.dart';
 import '../../../ui/shared_widgets.dart';
 
@@ -73,11 +74,12 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
     if (!widget.review) {
       for (final row in widget.rows) {
         final key = shiftCountKey(row);
-        final previous = widget.initial[key];
+        final initialCount = widget.initial[key] ??
+            (widget.showClosingAmounts && row['expected_minor'] == 0 ? 0 : null);
         inputs[key] = TextEditingController(
-          text: previous == null
+          text: initialCount == null
               ? ''
-              : amountInputValue(previous, row['currency'] as String),
+              : amountInputValue(initialCount, row['currency'] as String),
         );
       }
     }
@@ -183,7 +185,6 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
       onChanged: (_) => setState(() {}),
       decoration: InputDecoration(
         isDense: true,
-        hintText: currency == 'USD' ? '0.00' : '0',
         errorText: invalid && actual(row) == null ? 'INVALID_AMOUNT'.tr : null,
         suffixIconConstraints: const BoxConstraints(
           minHeight: 40,
@@ -437,6 +438,66 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
   Widget build(BuildContext context) {
     final pending = widget.pendingBills > 0;
     final colors = Theme.of(context).colorScheme;
+    final fullScreen = usesFullScreenDetail(context);
+    final title = (widget.review ? 'shift_review_count' : 'close_shift').tr;
+    final subtitle = Text(
+      widget.subtitle,
+      style: Theme.of(context).textTheme.bodyMedium,
+    );
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        if (fullScreen && widget.subtitle.isNotEmpty) subtitle,
+        if (widget.changed) const RegisterNotice('RECONCILIATION_CHANGED'),
+        if (pending) pendingWarning(colors),
+        if (!widget.review) Text('shift_count_instructions'.tr),
+        LayoutBuilder(builder: (_, constraints) => breakdown(constraints.maxWidth)),
+        if (widget.review && pending)
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: Text('shift_acknowledge_unpaid'.tr),
+            value: acknowledged,
+            onChanged: (value) => setState(() => acknowledged = value == true),
+          ),
+      ],
+    );
+    final actions = [
+      if (!fullScreen)
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text('back'.tr),
+        ),
+      if (widget.review)
+        OutlinedButton(
+          onPressed: () => Navigator.pop(context, result(confirmed: false)),
+          child: Text('shift_recount'.tr),
+        ),
+      FilledButton(
+        style: widget.review && pending
+            ? FilledButton.styleFrom(
+                backgroundColor: colors.error,
+                foregroundColor: colors.onError,
+              )
+            : null,
+        onPressed: widget.review && pending && !acknowledged ? null : proceed,
+        child: Text(
+          (widget.review
+                  ? (pending ? 'shift_close_anyway' : 'close_shift')
+                  : 'shift_review_count')
+              .tr,
+        ),
+      ),
+    ];
+    if (fullScreen) {
+      return ResponsiveFormDialog(
+        title: Text(title),
+        content: content,
+        actions: actions,
+        scrollable: true,
+      );
+    }
     return Dialog(
       insetPadding: const EdgeInsets.all(16),
       child: ConstrainedBox(
@@ -451,76 +512,20 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                (widget.review ? 'shift_review_count' : 'close_shift').tr,
+                title,
                 style: Theme.of(context).textTheme.titleLarge,
               ),
-              if (widget.subtitle.isNotEmpty)
-                Text(
-                  widget.subtitle,
-                  style: Theme.of(context).textTheme.bodyMedium,
-                ),
+              if (widget.subtitle.isNotEmpty) subtitle,
               const SizedBox(height: 12),
               Flexible(
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    spacing: 12,
-                    children: [
-                      if (widget.changed)
-                        const RegisterNotice('RECONCILIATION_CHANGED'),
-                      if (pending) pendingWarning(colors),
-                      if (!widget.review) Text('shift_count_instructions'.tr),
-                      LayoutBuilder(
-                        builder: (_, constraints) =>
-                            breakdown(constraints.maxWidth),
-                      ),
-                      if (widget.review && pending)
-                        CheckboxListTile(
-                          contentPadding: EdgeInsets.zero,
-                          controlAffinity: ListTileControlAffinity.leading,
-                          title: Text('shift_acknowledge_unpaid'.tr),
-                          value: acknowledged,
-                          onChanged: (value) =>
-                              setState(() => acknowledged = value == true),
-                        ),
-                    ],
-                  ),
-                ),
+                child: SingleChildScrollView(child: content),
               ),
               const SizedBox(height: 12),
               Wrap(
                 alignment: WrapAlignment.end,
                 spacing: 8,
                 runSpacing: 4,
-                children: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: Text('back'.tr),
-                  ),
-                  if (widget.review)
-                    OutlinedButton(
-                      onPressed: () =>
-                          Navigator.pop(context, result(confirmed: false)),
-                      child: Text('shift_recount'.tr),
-                    ),
-                  FilledButton(
-                    style: widget.review && pending
-                        ? FilledButton.styleFrom(
-                            backgroundColor: colors.error,
-                            foregroundColor: colors.onError,
-                          )
-                        : null,
-                    onPressed: widget.review && pending && !acknowledged
-                        ? null
-                        : proceed,
-                    child: Text(
-                      (widget.review
-                              ? (pending ? 'shift_close_anyway' : 'close_shift')
-                              : 'shift_review_count')
-                          .tr,
-                    ),
-                  ),
-                ],
+                children: actions,
               ),
             ],
           ),

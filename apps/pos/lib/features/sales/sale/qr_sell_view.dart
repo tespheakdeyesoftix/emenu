@@ -149,7 +149,12 @@ class _QrSellViewState extends State<QrSellView> {
                     child: SaleCart(
                       sheetHeader: const SizedBox.shrink(),
                       alwaysPinFooter: true,
-                      onOrderFinished: () => Navigator.of(context).pop(),
+                      onOrderFinished: () {
+                        if (context.mounted &&
+                            ModalRoute.of(context)?.isCurrent == true) {
+                          Navigator.of(context).pop();
+                        }
+                      },
                     ),
                   ),
                 ),

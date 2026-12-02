@@ -38,7 +38,7 @@ class SaleListService extends GetxService {
   Timer? _timer;
   StreamSubscription<RegisterHistory>? _watch;
   RegisterHistoryScope? _scope;
-  (String?, (String, RegisterHistoryPeriod, String)?, bool)? _selection;
+  (String?, (String, RegisterHistoryPeriod, String)?, bool, bool)? _selection;
   Object _generation = Object();
   RegisterHistory? _local;
   List<Json> _server = const [];
@@ -71,6 +71,7 @@ class SaleListService extends GetxService {
 
   HistorySelection? historySelection;
   void selectPeriod(HistorySelection? next) {
+    if (sales.mobileOrderMode) return;
     if (historySelection == next) return;
     historySelection = next;
     _updateScope(force: true);
@@ -86,7 +87,7 @@ class SaleListService extends GetxService {
             register.context,
             register.operatingContext,
           );
-    final selection = (actor, scope?.key, paired);
+    final selection = (actor, scope?.key, paired, sales.mobileOrderMode);
     if (!force && _selection == selection) return;
     if (_selection != selection) historySelection = null;
     unawaited(_watch?.cancel());
@@ -317,7 +318,16 @@ class SaleListService extends GetxService {
       rows.isEmpty && ((_local == null && !_localUnavailable) || loadingServer);
   bool get loadingServer => _readingServer && _server.isEmpty && !partial;
   List<SaleHistoryEntry>? _cachedRows;
-  List<SaleHistoryEntry> get rows => _cachedRows ??= _scope == null
+  bool isPendingOrder(SaleHistoryEntry entry) => const {
+    SaleHistoryStatus.hold, SaleHistoryStatus.submitted, SaleHistoryStatus.billRequested,
+  }.contains(entry.status);
+
+  List<SaleHistoryEntry> get rows {
+    final all = _allRows;
+    return sales.mobileOrderMode ? all.where(isPendingOrder).toList() : all;
+  }
+
+  List<SaleHistoryEntry> get _allRows => _cachedRows ??= _scope == null
       ? []
       : buildSalesHistory(
           _local ?? const RegisterHistory(),
@@ -327,6 +337,9 @@ class SaleListService extends GetxService {
           businessDate: (time) => registerLocalDate(register.context, time),
         );
   Future<Json> loadDetail(SaleHistoryEntry entry, Object generation) async {
+    if (sales.mobileOrderMode && !isPendingOrder(entry)) {
+      throw const FormatException('device_mode_order_only');
+    }
     final actor = operatorId;
     if (actor == null || !isCurrent(generation)) {
       throw StateError('Sales scope changed');

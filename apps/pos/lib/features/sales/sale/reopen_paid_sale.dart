@@ -93,6 +93,8 @@ Future<Json> reopenStoreOrder(
     'settled_by': null,
     'closed_by_name': null,
     'tip_minor': 0,
+    'currency_rounding_minor': 0,
+    'currency_rounding_rule': null,
     'working_day_id': current['working_day_id'],
     'shift_id': current['shift_id'],
     'opening_shift_id': current['shift_id'],

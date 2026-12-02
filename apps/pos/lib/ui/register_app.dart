@@ -18,7 +18,6 @@ import '../auths/login_screen.dart';
 import '../auths/login_service.dart';
 import '../auths/widgets/switch_user_dialog_widget.dart';
 import '../auths/widgets/profile_switch_button.dart';
-import '../core/api_endpoint.dart';
 import '../core/pos_api.dart';
 import '../features/customers/customer_binding.dart';
 import '../features/customers/customer_controller.dart';
@@ -29,10 +28,16 @@ import '../features/settings/setting_services.dart';
 import '../features/settings/setting_screen.dart';
 import '../features/register/register_controller.dart';
 import '../features/sales/sale_binding.dart';
+import '../features/table_plan/table_plan_binding.dart';
 import '../features/sales/sale_controller.dart';
 import '../features/sales/sale_screen.dart';
 import '../features/sales/sale/qr_sell_view.dart';
 import '../features/sales/sale/cart_action.dart';
+import '../features/sales/sale/widgets/sale_cart_screen.dart';
+import '../features/sales/sale/sell_view.dart';
+import '../features/sales/sale/widgets/sale_screen_settings_menu.dart';
+import '../features/sales/table/order_desk_history.dart';
+import '../shared/forms/search_input_field.dart';
 import '../features/sales/table/pending_orders_button.dart';
 import '../features/sale_list/sale_list_screen.dart';
 import '../features/sale_list/sale_list_binding.dart';
@@ -42,7 +47,6 @@ import '../features/sales/sale/sale_service.dart';
 import '../features/sales/table/widgets/table_status_label.dart';
 import '../features/sales/sale/widgets/confirm_exit_sale_dialog_widget.dart';
 import '../features/shifts/widgets/open_shift_dialog_widget.dart';
-import '../global.dart';
 import '../helpers/helper.dart';
 import '../shared/app_theme.dart';
 import '../shared/brand_mark.dart';
@@ -84,7 +88,7 @@ class _PosAppState extends State<PosApp> {
     }),
     title: 'ePOS',
     debugShowCheckedModeBanner: false,
-    locale: widget.initialLocale,
+    locale: Get.locale ?? widget.initialLocale,
     fallbackLocale: const Locale('en'),
     supportedLocales: const [Locale('km'), Locale('en')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -128,6 +132,169 @@ class _RegisterShellState extends State<RegisterShell> {
   RegisterController get controller => widget.controller;
   bool _choosingExit = false;
   bool _drawerOpen = false;
+  bool _billCartOpen = false;
+  bool _tableSaleOpening = false;
+  Route<void>? _tableSaleRoute;
+  Worker? _tableSaleWatcher;
+  late final NotificationController _notifications;
+
+  void _requestBillCart() {
+    if (!mounted) return;
+    if (MediaQuery.sizeOf(context).width >= 800) {
+      controller.selectTab(RegisterController.sellTab);
+      return;
+    }
+    if (_billCartOpen) return;
+    _billCartOpen = true;
+    final sales = controller.sales;
+    final billId = sales.activeBillId;
+    final actor = controller.operator.value;
+    final profile = controller.installation.value?.profileId;
+    final fromCatalog = _tableSaleRoute != null || controller.tab.value == RegisterController.sellTab;
+    // Let bill choosers and loading dialogs close before presenting the cart.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || sales.activeBillId != billId ||
+          controller.operator.value != actor ||
+          controller.installation.value?.profileId != profile) {
+        _billCartOpen = false;
+        return;
+      }
+      if (MediaQuery.sizeOf(context).width >= 800) {
+        _billCartOpen = false;
+        controller.selectTab(RegisterController.sellTab);
+        return;
+      }
+      final navigator = Navigator.of(context, rootNavigator: true);
+      FocusManager.instance.primaryFocus?.unfocus();
+      try {
+        await navigator.push<void>(MaterialPageRoute<void>(
+          fullscreenDialog: true,
+          builder: (cartContext) => SaleCartScreen(
+            onBack: () => _leaveSale(!fromCatalog, () {
+              if (cartContext.mounted) Navigator.of(cartContext).pop();
+            }),
+            onAddProducts: () {
+              Navigator.of(cartContext).pop();
+              if (_tableSaleRoute == null) _requestTableSale();
+            },
+            onOrderFinished: () {
+              if (!cartContext.mounted ||
+                  ModalRoute.of(cartContext)?.isCurrent != true) {
+                return;
+              }
+              Navigator.of(cartContext).pop();
+              if (sales.tableId.value == null) _closeTableSale();
+            },
+          ),
+        ));
+      } finally {
+        _billCartOpen = false;
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _closeTableSale() {
+    final route = _tableSaleRoute;
+    if (route == null || !route.isActive) return;
+    route.navigator?.removeRoute(route);
+  }
+
+  void _requestTableSale() {
+    if (!mounted || _tableSaleRoute != null || _tableSaleOpening) return;
+    if (MediaQuery.sizeOf(context).width >= 800 ||
+        controller.tab.value != RegisterController.tablesTab) {
+      controller.selectTab(RegisterController.sellTab);
+      return;
+    }
+    _tableSaleOpening = true;
+    final actor = controller.operator.value;
+    final profile = controller.installation.value?.profileId;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || actor != controller.operator.value ||
+          profile != controller.installation.value?.profileId ||
+          controller.tab.value != RegisterController.tablesTab) {
+        _tableSaleOpening = false;
+        return;
+      }
+      if (MediaQuery.sizeOf(context).width >= 800) {
+        _tableSaleOpening = false;
+        controller.selectTab(RegisterController.sellTab);
+        return;
+      }
+      final route = MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        settings: const RouteSettings(name: 'table-sale'),
+        builder: _buildTableSale,
+      );
+      _tableSaleRoute = route;
+      _tableSaleOpening = false;
+      Get.find<SaleController>().selectedLine.value = null;
+      FocusManager.instance.primaryFocus?.unfocus();
+      try {
+        await Navigator.of(context, rootNavigator: true).push(route);
+      } finally {
+        if (identical(_tableSaleRoute, route)) _tableSaleRoute = null;
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Widget _buildTableSale(BuildContext pageContext) {
+    final sale = Get.find<SaleController>();
+    void back() => _leaveSale(true, () {
+      if (pageContext.mounted) Navigator.of(pageContext).pop();
+    });
+    return OrderDeskHistory(
+      sales: controller.sales,
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) { if (!didPop) back(); },
+        child: Scaffold(
+          key: const ValueKey('table-sale-stack'),
+          body: SafeArea(child: Obx(() => RegisterToastHost(
+            message: controller.message.value,
+            onDismissed: (message) {
+              if (controller.message.value == message) controller.message.value = null;
+            },
+            child: _withOperatingSetupOverlay(
+              visible: controller.needsOperatingSetup,
+              child: Column(children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                  child: RegisterAppBar(
+                    leading: IconButton(tooltip: 'back_to_table_plan'.tr,
+                      onPressed: back, icon: const BackButtonIcon()),
+                    title: _SaleHeading(controller.sales),
+                    search: SearchInputField(
+                      controller: sale.search, onChanged: sale.searchChanged,
+                      onClear: sale.clearSearch,
+                      onSubmitted: (input) {
+                        final product = sale.searchSubmitted(input);
+                        if (product != null) sale.addProduct(pageContext, product);
+                      },
+                    ),
+                    onCloseProductSearch: sale.clearSearch,
+                    actions: [
+                      if (Theme.of(pageContext).platform == TargetPlatform.android ||
+                          Theme.of(pageContext).platform == TargetPlatform.iOS)
+                        IconButton(tooltip: 'qr_sell'.tr, icon: const Icon(Icons.qr_code_scanner_rounded),
+                          onPressed: () => Navigator.of(pageContext).push<void>(
+                            MaterialPageRoute(builder: (_) => const QrSellView()))),
+                      if (controller.tableMode != 'required') const PendingOrdersButton(),
+                      const SaleScreenSettingsMenu(),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                const Expanded(child: SellView()),
+              ]),
+            ),
+          ))),
+        ),
+      ),
+    );
+  }
 
   Future<void> _switchUser() async {
     if (!mounted || controller.busy.value) return;
@@ -139,34 +306,61 @@ class _RegisterShellState extends State<RegisterShell> {
     );
   }
 
-  Future<void> _openOperatingSetup() async {
-    if (controller.needsCashierShift) {
-      await OpenShiftDialogWidget.open(context, controller);
-      return;
-    }
-    if (!controller.needsWorkingDay) return;
-    if (!controller.allowsStartingWorkingDay) {
-      controller.message.value = 'shift_wait_for_day_operator';
-      return;
-    }
-    final operatorId = controller.operator.value?.id;
-    final profileId = controller.installation.value?.profileId;
-    if (await app.onConfirm('shift_confirm_open_day'.tr) &&
-        mounted &&
-        operatorId == controller.operator.value?.id &&
-        profileId == controller.installation.value?.profileId &&
-        controller.canOpenOperatingSession &&
-        controller.needsWorkingDay) {
-      if (!controller.allowsStartingWorkingDay) {
-        controller.message.value = 'shift_wait_for_day_operator';
-        return;
-      }
-      await controller.operation(ApiEndpoint.workingDays, {});
-    }
-  }
+  Widget _withOperatingSetupOverlay({
+    required bool visible,
+    required Widget child,
+  }) => Stack(
+    fit: StackFit.expand,
+    children: [
+      child,
+      if (visible)
+        PositionedDirectional(
+          top: 12,
+          start: 12,
+          end: 12,
+          child: _operatingSetupButton(),
+        ),
+    ],
+  );
+
+  Widget _operatingSetupButton() => Center(
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 440),
+      child: FilledButton.tonal(
+        style: FilledButton.styleFrom(
+          shape: const StadiumBorder(),
+          elevation: 4,
+          backgroundColor: AppColors.warning,
+          foregroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        ),
+        onPressed: controller.canOpenOperatingSession
+            ? () => openRegisterOperatingSetup(context, controller)
+            : null,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 8,
+          children: [
+            const Icon(Icons.schedule, size: 18),
+            Flexible(
+              child: Text(
+                (controller.mobileOrderMode
+                        ? 'device_mode_wait_for_pos'
+                        : controller.needsCashierShift
+                        ? 'open_shift'
+                        : 'open_day')
+                    .tr,
+              ),
+            ),
+            const Icon(Icons.chevron_right, size: 18),
+          ],
+        ),
+      ),
+    ),
+  );
 
   Future<void> _leaveSale(bool selling, VoidCallback navigate) async {
-    if (_choosingExit) return;
+    if (_choosingExit || Get.find<SaleController>().openingTable.value) return;
     final service = controller.sales;
     if (!selling || !service.hasNewOrderItems) {
       navigate();
@@ -184,8 +378,9 @@ class _RegisterShellState extends State<RegisterShell> {
       if (!mounted ||
           choice == null ||
           generation != service.billGeneration ||
-          !service.cartEditable)
+          !service.cartEditable) {
         return;
+      }
       final saved = await switch (choice) {
         SaleExitChoice.hold => service.holdCart(),
         SaleExitChoice.submit => service.submitOrder(),
@@ -201,6 +396,18 @@ class _RegisterShellState extends State<RegisterShell> {
   void initState() {
     super.initState();
     SaleBinding(controller).dependencies();
+    controller.sales.onOpenBillCart = _requestBillCart;
+    controller.sales.onOpenTableSale = _requestTableSale;
+    _tableSaleWatcher = ever(controller.sales.tableId, (_) {
+      if (_tableSaleRoute == null) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && controller.sales.tableId.value == null &&
+            (controller.sales.cart.isEmpty || controller.sales.needsTableSelection)) {
+          _closeTableSale();
+        }
+      });
+    });
+    TablePlanBinding(controller).dependencies();
     SaleListBinding(controller).dependencies();
     CustomerBinding(controller).dependencies();
     SettingBinding(controller).dependencies();
@@ -208,6 +415,7 @@ class _RegisterShellState extends State<RegisterShell> {
     if (!Get.isRegistered<NotificationController>()) {
       Get.put(NotificationController(controller, Get.find<OnlineOrderService>()));
     }
+    _notifications = Get.find<NotificationController>();
     if (controller.offerPinSetup) {
       controller.offerPinSetup = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -218,6 +426,14 @@ class _RegisterShellState extends State<RegisterShell> {
 
   @override
   void dispose() {
+    _tableSaleWatcher?.dispose();
+    if (controller.sales.onOpenBillCart == _requestBillCart) {
+      controller.sales.onOpenBillCart = null;
+    }
+    if (controller.sales.onOpenTableSale == _requestTableSale) {
+      controller.sales.onOpenTableSale = null;
+    }
+    TablePlanBinding.dispose();
     Get.delete<NotificationController>(force: true);
     Get.delete<OnlineOrderController>(force: true);
     Get.delete<OnlineOrderService>(force: true);
@@ -242,9 +458,18 @@ class _RegisterShellState extends State<RegisterShell> {
       final requiredTable = mode == 'required';
       final profileConfig = controller.config;
       final showOnlineOrders = profileConfig['accept_online_order'] == true;
-      final showShiftManagement = profileConfig['working_day_enabled'] == true ||
-          profileConfig['cashier_shift_enabled'] == true;
+      // Read badge state in the shell observer, before ListTile lays out its
+      // leading widget. Keep the icon subtree and its footprint stable at boot.
+      final notificationCount = _notifications.count;
+      final onlineOrderCount = _notifications.onlineOrders.unaccepted;
+      final showShiftManagement = !controller.mobileOrderMode &&
+          (profileConfig['working_day_enabled'] == true ||
+          profileConfig['cashier_shift_enabled'] == true);
       final selected = switch (controller.tab.value) {
+        RegisterController.settingsTab when !controller.canAccessSettings =>
+          controller.landingTab,
+        RegisterController.historyTab when controller.mobileOrderMode =>
+          controller.landingTab,
         RegisterController.onlineOrdersTab when !showOnlineOrders =>
           controller.landingTab,
         RegisterController.shiftTab when !showShiftManagement =>
@@ -281,24 +506,26 @@ class _RegisterShellState extends State<RegisterShell> {
         final target = id == RegisterController.sellTab
             ? controller.landingTab
             : id;
-        if (target != selected)
+        if (target != selected) {
           _leaveSale(selling, () => controller.selectTab(target));
+        }
       }
 
       final primaryDestinations = [
         (RegisterController.sellTab, Icons.point_of_sale_outlined, 'sell'),
         if (mode == 'optional')
           (RegisterController.tablesTab, Icons.grid_view_rounded, 'table_plan'),
-        (RegisterController.historyTab, Icons.receipt_long_outlined, 'history'),
+        if (!controller.mobileOrderMode)
+          (RegisterController.historyTab, Icons.receipt_long_outlined, 'history'),
         if (showOnlineOrders)
           (RegisterController.onlineOrdersTab, Icons.shopping_bag_outlined, 'online_orders'),
         if (showShiftManagement)
           (RegisterController.shiftTab, Icons.schedule, 'shift'),
       ];
-      const apps = (RegisterController.miniAppsTab, Icons.apps_outlined, 'mini_apps');
-      final destinations = [
-        ...primaryDestinations.where((row) => row.$1 != RegisterController.onlineOrdersTab), apps,
-      ];
+      final bottomDestinations = primaryDestinations
+          .where((row) => row.$1 != RegisterController.onlineOrdersTab)
+          .toList();
+      final bottomIndex = bottomDestinations.indexWhere((row) => row.$1 == navSelection);
       final table = selling ? controller.sales.selectedTable : null;
       final mobileTableSale = !wide && selling && (tableSale || table != null);
       final billCount = table == null
@@ -306,12 +533,13 @@ class _RegisterShellState extends State<RegisterShell> {
           : controller.sales.pendingTableBills([table])[table['id']]?.length ??
                 0;
       final title = switch (selected) {
+        RegisterController.miniAppsTab => 'mini_apps'.tr,
         RegisterController.onlineOrdersTab => 'online_orders'.tr,
         RegisterController.settingsTab => 'settings'.tr,
         RegisterController.profileTab => 'user_profile'.tr,
         RegisterController.customersTab => 'customers'.tr,
         RegisterController.tablesTab => 'table_plan'.tr,
-        _ => destinations.firstWhere((row) => row.$1 == selected).$3.tr,
+        _ => primaryDestinations.firstWhere((row) => row.$1 == selected).$3.tr,
       };
       final colors = Theme.of(context).colorScheme;
       final notice = controller.commandPending.value
@@ -425,7 +653,7 @@ class _RegisterShellState extends State<RegisterShell> {
                     icon: const BackButtonIcon(),
                     onPressed: () => selectDestination(RegisterController.sellTab),
                   ),
-                if (wide && !online)
+                if (wide && !online && selected != RegisterController.shiftTab)
                   ConnectionStatusWidget(
                     connected: false,
                     label: offlineLabel.tr,
@@ -458,54 +686,9 @@ class _RegisterShellState extends State<RegisterShell> {
             color: colors.outlineVariant.withValues(alpha: .65),
           ),
           Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                KeyedSubtree(key: ValueKey(controller.installation.value?.profileId), child: body),
-                if (showOperatingSetup)
-                  Positioned(
-                    top: 8,
-                    left: 12,
-                    right: 12,
-                    child: Align(
-                      alignment: Alignment.topCenter,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 440),
-                        child: FilledButton.tonal(
-                          style: FilledButton.styleFrom(
-                            shape: const StadiumBorder(),
-                            elevation: 4,
-                            backgroundColor: AppColors.warning,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 8,
-                            ),
-                          ),
-                          onPressed: controller.canOpenOperatingSession
-                              ? _openOperatingSetup
-                              : null,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            spacing: 8,
-                            children: [
-                              const Icon(Icons.schedule, size: 18),
-                              Flexible(
-                                child: Text(
-                                  (controller.needsCashierShift
-                                          ? 'open_shift'
-                                          : 'open_day')
-                                      .tr,
-                                ),
-                              ),
-                              const Icon(Icons.chevron_right, size: 18),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
+            child: KeyedSubtree(
+              key: ValueKey(controller.installation.value?.profileId),
+              child: body,
             ),
           ),
         ],
@@ -516,13 +699,18 @@ class _RegisterShellState extends State<RegisterShell> {
         RegisterController.miniAppsTab => pane(MiniAppsScreen(controller)),
         RegisterController.settingsTab => pane(SettingScreen(key: ValueKey(actor?.id))),
         RegisterController.historyTab => SaleListScreen(layout: pane),
-        RegisterController.shiftTab => pane(ShiftView(controller, showConnection: wide)),
+        RegisterController.shiftTab => ShiftView(
+          controller,
+          key: ValueKey(controller.installation.value?.profileId),
+          layout: pane,
+        ),
         RegisterController.profileTab => pane(OperatorProfileView(controller)),
         RegisterController.customersTab => pane(const CustomerScreen()),
         _ => SaleScreen(layout: pane),
       };
       final guardBack =
           selling && (tableSale || mobileTableSale || controller.sales.hasNewOrderItems);
+      final openingTable = Get.find<SaleController>().openingTable.value;
       final scaffold = Scaffold(
         onDrawerChanged: (open) => setState(() => _drawerOpen = open),
         drawer: wide || mobileTableSale
@@ -559,8 +747,9 @@ class _RegisterShellState extends State<RegisterShell> {
                         ),
                         ListTile(
                           key: const ValueKey('notification-drawer-entry'),
-                          leading: _notificationIcon(),
-                          title: Text('online_notifications'.tr),
+                          leading: _notificationIcon(notificationCount),
+                          title: Text('online_notifications'.tr,
+                              maxLines: 2, overflow: TextOverflow.ellipsis),
                           onTap: () {
                             Navigator.pop(context);
                             showNotifications(this.context);
@@ -568,14 +757,16 @@ class _RegisterShellState extends State<RegisterShell> {
                         ),
                         for (final (id, icon, label) in [
                           ...primaryDestinations,
-                          (RegisterController.settingsTab, Icons.settings_outlined, 'settings'),
+                          if (controller.canAccessSettings)
+                            (RegisterController.settingsTab, Icons.settings_outlined, 'settings'),
                         ])
                           ListTile(
                             selected: navSelection == id,
                             selectedTileColor: colors.secondaryContainer,
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                            leading: _navIcon(id, icon, waiting),
-                            title: Text(label.tr),
+                            leading: _navIcon(id, icon, waiting, onlineOrderCount),
+                            title: Text(label.tr,
+                                maxLines: 2, overflow: TextOverflow.ellipsis),
                             onTap: () {
                               Navigator.pop(context);
                               selectDestination(id);
@@ -633,19 +824,16 @@ class _RegisterShellState extends State<RegisterShell> {
                   ]),
                 ),
               ),
-        bottomNavigationBar:
-            wide || selected == RegisterController.onlineOrdersTab || selected == RegisterController.profileTab || showCustomers || selected == RegisterController.settingsTab
+        bottomNavigationBar: wide || bottomIndex < 0 || bottomDestinations.length < 2
             ? null
             : NavigationBar(
-                selectedIndex: destinations.indexWhere(
-                  (row) => row.$1 == navSelection,
-                ),
+                selectedIndex: bottomIndex,
                 onDestinationSelected: (index) =>
-                    selectDestination(destinations[index].$1),
+                    selectDestination(bottomDestinations[index].$1),
                 destinations: [
-                  for (final (id, icon, label) in destinations)
+                  for (final (id, icon, label) in bottomDestinations)
                     NavigationDestination(
-                      icon: _navIcon(id, icon, waiting),
+                      icon: _navIcon(id, icon, waiting, onlineOrderCount),
                       label: label.tr,
                     ),
                 ],
@@ -692,14 +880,14 @@ class _RegisterShellState extends State<RegisterShell> {
                         Padding(padding: const EdgeInsets.only(bottom: 12), child: IconButton(
                           tooltip: 'online_notifications'.tr,
                           onPressed: () => showNotifications(context),
-                          icon: _notificationIcon(),
+                          icon: _notificationIcon(notificationCount),
                         )),
                         Expanded(
                           child: ListView(
                             children: [
                               for (final (id, icon, label) in primaryDestinations)
                                 _RailItem(
-                                  icon: _navIcon(id, icon, waiting),
+                                  icon: _navIcon(id, icon, waiting, onlineOrderCount),
                                   label: label.tr,
                                   selected: navSelection == id,
                                   onTap: () => selectDestination(id),
@@ -715,7 +903,8 @@ class _RegisterShellState extends State<RegisterShell> {
                             ],
                           ),
                         ),
-                        _RailItem(icon: const Icon(Icons.settings_outlined),
+                        if (controller.canAccessSettings)
+                          _RailItem(icon: const Icon(Icons.settings_outlined),
                           label: 'settings'.tr,
                           selected: selected == RegisterController.settingsTab,
                           onTap: () => selectDestination(RegisterController.settingsTab)),
@@ -749,16 +938,15 @@ class _RegisterShellState extends State<RegisterShell> {
                           onTap: () =>
                               selectDestination(RegisterController.profileTab),
                         ),
-                        _RailItem(
-                          icon: Icon(apps.$2),
-                          label: apps.$3.tr,
-                          selected: selected == apps.$1,
-                          onTap: () => selectDestination(apps.$1),
-                        ),
                       ],
                     ),
                   ),
-                Expanded(child: screen),
+                Expanded(
+                  child: _withOperatingSetupOverlay(
+                    visible: showOperatingSetup,
+                    child: screen,
+                  ),
+                ),
               ],
             ),
             ),
@@ -766,17 +954,18 @@ class _RegisterShellState extends State<RegisterShell> {
         ),
       );
       return PopScope(
-        canPop: !guardBack || _drawerOpen,
+        canPop: (!guardBack && !openingTable) || _drawerOpen,
         onPopInvokedWithResult: (didPop, _) {
-          if (didPop || !guardBack) return;
+          if (didPop || openingTable || !guardBack) return;
           if (tableSale || mobileTableSale) {
             selectDestination(RegisterController.tablesTab);
           } else {
             _leaveSale(
               selling,
               () => WidgetsBinding.instance.addPostFrameCallback((_) async {
-                if (mounted && !await Navigator.of(context).maybePop())
+                if (mounted && !await Navigator.of(context).maybePop()) {
                   await SystemNavigator.pop();
+                }
               }),
             );
           }
@@ -786,21 +975,31 @@ class _RegisterShellState extends State<RegisterShell> {
     }),
   );
 
-  Widget _notificationIcon() => Obx(() {
-    final count = Get.find<NotificationController>().count;
-    const icon = Icon(Icons.notifications_outlined);
-    return count > 0 ? Badge.count(count: count, child: icon) : icon;
-  });
+  Widget _notificationIcon(int count) =>
+      _navigationIcon(Icons.notifications_outlined, count);
 
-  Widget _navIcon(int id, IconData icon, int waiting) =>
-      id == RegisterController.onlineOrdersTab
-      ? Obx(() {
-          final count = Get.find<OnlineOrderService>().unaccepted;
-          return count > 0 ? Badge.count(count: count, child: Icon(icon)) : Icon(icon);
-        })
-      : id == RegisterController.historyTab && waiting > 0
-      ? Badge.count(count: waiting, child: Icon(icon))
-      : Icon(icon);
+  Widget _navIcon(int id, IconData icon, int waiting, int onlineOrders) =>
+      _navigationIcon(icon, switch (id) {
+        RegisterController.onlineOrdersTab => onlineOrders,
+        RegisterController.historyTab => waiting,
+        _ => 0,
+      });
+
+  Widget _navigationIcon(IconData icon, int count) => SizedBox.square(
+    dimension: 32,
+    child: Center(
+      // The badge overlays an icon; scaling it can overlap the adjacent label.
+      // Navigation labels retain the user's full accessibility text scale.
+      child: MediaQuery.withClampedTextScaling(
+        maxScaleFactor: 1,
+        child: Badge.count(
+          count: count,
+          isLabelVisible: count > 0,
+          child: Icon(icon, size: 24),
+        ),
+      ),
+    ),
+  );
 }
 
 class _SaleHeading extends StatelessWidget {

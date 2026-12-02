@@ -292,24 +292,10 @@ extension TableMethods on SaleService {
     String? billId,
     bool preferDraft = false,
     bool startNew = false,
+    Future<bool> Function()? confirmStaleCart,
   }) async {
     if (!canOpenTable) return;
     if (startNew && !canStartTableBill(id)) return;
-    final previousTable = tableId.value;
-    if (!startNew &&
-        previousTable == id &&
-        (billId == null
-            ? !preferDraft || isStartingAdditionalTableBill
-            : billId == _activeBill.value?.id)) {
-      message.value = null;
-      tab.value = SaleService.sellTab;
-      return;
-    }
-    if (hasTableMove) {
-      message.value = 'SUBMIT_TABLE_CHANGE_FIRST';
-      tab.value = SaleService.sellTab;
-      return;
-    }
 
     HeldBill? findHeld() => startNew || preferDraft
         ? null
@@ -319,37 +305,96 @@ extension TableMethods on SaleService {
                     bill.tableId == id && (billId == null || bill.id == billId),
               )
               .firstOrNull;
-    var held = findHeld();
-    if (billId != null && held == null) {
-      message.value = 'BILL_CHANGED';
-      return;
-    }
-    final parked = hasParkedTable(id);
-    if (!startNew && held == null && !parked && !canAssignTable(id)) {
+
+    bool checkDestination(HeldBill? held) {
+      if (startNew) return canStartTableBill(id);
+      if (held != null) return true;
+      if (billId != null) {
+        message.value = 'pending_bill_no_longer_open';
+        return false;
+      }
+      if (hasParkedTable(id) || canAssignTable(id)) return true;
       message.value = 'TABLE_OCCUPIED';
+      return false;
+    }
+
+    final active = _activeBill.value;
+    if (active != null && activeHeldBill == null) {
+      final actor = operator.value;
+      final profile = installation.value?.profileId;
+      final generation = billGeneration;
+      final wasPaired = paired.value;
+      bool isCurrent() =>
+          canOpenTable &&
+          identical(operator.value, actor) &&
+          installation.value?.profileId == profile &&
+          paired.value == wasPaired &&
+          billGeneration == generation &&
+          _activeBill.value == active;
+
+      if (!await _refreshPendingBills(
+        {active.id, ?billId},
+        isCurrent: isCurrent,
+      )) {
+        return;
+      }
+      if (activeHeldBill == null) {
+        if (!checkDestination(findHeld())) return;
+        final confirmed = await (confirmStaleCart ?? _confirmStaleTableCart)();
+        if (!confirmed || !isCurrent() || !checkDestination(findHeld())) {
+          return;
+        }
+        // Release only this device's draft. The latest saved bill is untouched.
+        if (!await discardCart(showLoading: false) ||
+            !canOpenTable ||
+            !identical(operator.value, actor) ||
+            installation.value?.profileId != profile) {
+          return;
+        }
+      }
+    }
+
+    final previousTable = tableId.value;
+    if (!startNew &&
+        previousTable == id &&
+        (billId == null
+            ? !preferDraft || isStartingAdditionalTableBill
+            : billId == _activeBill.value?.id)) {
+      message.value = null;
+      if (activeBillId != null) {
+        showOpenedBill();
+      } else {
+        showTableSale();
+      }
       return;
     }
+    if (hasTableMove) {
+      message.value = 'SUBMIT_TABLE_CHANGE_FIRST';
+      showTableSale();
+      return;
+    }
+
+    var held = findHeld();
+    if (!checkDestination(held)) return;
+    final parked = hasParkedTable(id);
 
     if (emptyCounterSelection) clearCart();
     final activeBill = _activeBill.value;
     var keptLocally = false;
     if (activeBill != null && billRequested) {
-      if (!heldBills.any(
-        (bill) =>
-            bill.id == activeBill.id && bill.revision == activeBill.revision,
-      )) {
+      if (activeHeldBill == null) {
         message.value = 'BILL_CHANGED';
         return;
       }
       // Close the local cart for the saved bill before switching tables.
-      if (!await discardCart()) return;
+      if (!await discardCart(showLoading: false)) return;
     } else if (activeBill != null && !hasUnsavedBillChanges) {
       // The held bill already contains this revision. Switching tables only
       // needs to release the local cart, even if the bill can't be edited now.
-      if (!await discardCart()) return;
+      if (!await discardCart(showLoading: false)) return;
     } else if (activeBill != null && cart.isEmpty) {
       message.value = 'EMPTY_CART';
-      tab.value = SaleService.sellTab;
+      showTableSale();
       return;
     } else if ((cart.isNotEmpty || saleNote.value != null) &&
         (previousTable != null || held != null || parked || startNew)) {
@@ -360,10 +405,10 @@ extension TableMethods on SaleService {
       if (activeBill == null) {
         if (previousTable == null) {
           message.value = 'FINISH_CURRENT_ORDER';
-          tab.value = SaleService.sellTab;
+          showTableSale();
           return;
         }
-        keptLocally = await _parkTableDraft(previousTable);
+        keptLocally = await _parkTableDraft(previousTable, showLoading: false);
         if (!keptLocally) return;
       } else {
         final current = heldBills
@@ -376,13 +421,13 @@ extension TableMethods on SaleService {
             : jsonObject(jsonDecode(current.payload))['table_status']
                       as String? ??
                   'hold';
-        if (!await holdCart(tableStatus: status)) return;
+        if (!await holdCart(tableStatus: status, showLoading: false)) return;
       }
     }
     if (!canOpenTable || !cartEditable) return;
     held = findHeld();
     if (billId != null && held == null) {
-      message.value = 'BILL_CHANGED';
+      message.value = 'pending_bill_no_longer_open';
       return;
     }
 
@@ -394,7 +439,7 @@ extension TableMethods on SaleService {
       guestCover.value = cover;
       _saveCart();
       message.value = keptLocally ? 'TABLE_DRAFT_KEPT' : null;
-      tab.value = SaleService.sellTab;
+      showTableSale();
       return;
     }
     if (held != null) {
@@ -412,8 +457,8 @@ extension TableMethods on SaleService {
           id,
         );
         await loadCart(actor);
-        tab.value = SaleService.sellTab;
-      });
+        showTableSale();
+      }, showLoading: false);
       return;
     }
     if (!canAssignTable(id)) {
@@ -422,10 +467,19 @@ extension TableMethods on SaleService {
     }
     selectTable(id, cover: cover);
     message.value = keptLocally ? 'TABLE_DRAFT_KEPT' : null;
-    tab.value = SaleService.sellTab;
+    showTableSale();
   }
 
-  Future<bool> _parkTableDraft(String id) async {
+  Future<bool> _confirmStaleTableCart() async {
+    final context = Get.overlayContext;
+    if (context == null || !context.mounted) {
+      message.value = 'BILL_CHANGED';
+      return false;
+    }
+    return confirmDiscard(context, 'table_discard_stale_cart');
+  }
+
+  Future<bool> _parkTableDraft(String id, {bool showLoading = true}) async {
     if (hasParkedTable(id)) {
       message.value = 'FINISH_CURRENT_ORDER';
       return false;
@@ -441,7 +495,7 @@ extension TableMethods on SaleService {
       _parkedTableIds.add(id);
       clearCart();
       saved = true;
-    });
+    }, showLoading: showLoading);
     return saved;
   }
 

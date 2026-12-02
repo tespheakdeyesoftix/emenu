@@ -10,6 +10,9 @@ import 'widgets/table_card.dart';
 import 'order_desk.dart';
 import 'widgets/table_elapsed_clock.dart';
 import 'widgets/table_status_label.dart';
+import '../../table_plan/table_plan_controller.dart';
+import '../../table_plan/table_plan_models.dart';
+import '../../table_plan/widgets/spatial_table_plan.dart';
 
 class TablePlanView extends GetView<SaleController> {
   const TablePlanView({super.key});
@@ -20,20 +23,36 @@ class TablePlanView extends GetView<SaleController> {
     final tables = service.tables;
     return OrderDesk(
       controller: controller,
-      tables: GroupedTableCards(
-        bottomInset:
-            service.saleTypes.types.any((t) => allowsTablelessSale(t['code']))
-            ? 80
-            : 0,
-        tables: tables,
-        totals: service.tableSaleTotals(tables),
-        pendingBills: service.pendingTableBills(tables),
-        currency: service.currency,
-        configuredColors: service.config['table_status_colors'],
-        initialGroupId: service.tableGroupId.value,
-        onGroupChanged: (id) => service.tableGroupId.value = id,
-        tableStatus: service.tableStatus,
-        onTableTap: service.canOpenTable ? controller.openTable : null,
+      tables: LayoutBuilder(
+        builder: (context, box) => Obx(() {
+          final plan = Get.isRegistered<TablePlanController>()
+              ? Get.find<TablePlanController>()
+              : null;
+          final large = box.maxWidth >= tablePlanBreakpoint;
+          // Read an existing observable even on installations without layout support.
+          final groupId = service.tableGroupId.value;
+          return GroupedTableCards(
+            showAllTables: controller.tablePlanGrid.value,
+            layoutGroups: large && plan != null && plan.supported.value
+                ? plan.groups.toList()
+                : const [],
+            bottomInset:
+                service.saleTypes.types.any(
+                  (t) => allowsTablelessSale(t['code']),
+                )
+                ? 80
+                : 0,
+            tables: tables,
+            totals: service.tableSaleTotals(tables),
+            pendingBills: service.pendingTableBills(tables),
+            currency: service.currency,
+            configuredColors: service.config['table_status_colors'],
+            initialGroupId: groupId,
+            onGroupChanged: (id) => service.tableGroupId.value = id,
+            tableStatus: service.tableStatus,
+            onTableTap: service.canOpenTable ? controller.openTable : null,
+          );
+        }),
       ),
     );
   });
@@ -53,9 +72,13 @@ class GroupedTableCards extends StatelessWidget {
     this.selectedTableId,
     this.onTableTap,
     this.bottomInset = 0,
+    this.layoutGroups = const [],
+    this.showAllTables = false,
   });
 
   final List<Json> tables;
+  final List<TablePlanGroup> layoutGroups;
+  final bool showAllTables;
   final double bottomInset;
   final Map<String, TableSaleTotals> totals;
   final Map<String, List<TablePendingBill>> pendingBills;
@@ -69,7 +92,7 @@ class GroupedTableCards extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (tables.isEmpty) {
+    if (tables.isEmpty && layoutGroups.isEmpty) {
       return EmptyStateWidget(
         icon: Icons.table_restaurant_outlined,
         title: 'no_tables'.tr,
@@ -78,6 +101,7 @@ class GroupedTableCards extends StatelessWidget {
     final colors = configuredColors;
     final configured = colors is Map ? jsonObject(colors) : <String, dynamic>{};
     final groups = <String, String>{
+      for (final group in layoutGroups) group.id: group.name,
       for (final table in tables)
         table['group_id'] as String? ?? '':
             table['group_name'] as String? ?? 'tables'.tr,
@@ -89,7 +113,12 @@ class GroupedTableCards extends StatelessWidget {
       initialIndex: initialIndex < 0 ? 0 : initialIndex,
       length: groups.length,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+        padding: EdgeInsets.fromLTRB(
+          24,
+          16,
+          24,
+          !showAllTables && layoutGroups.any((g) => g.layout != null) ? 0 : 24,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 14,
@@ -196,6 +225,44 @@ class GroupedTableCards extends StatelessWidget {
         .where((row) => (row['group_id'] ?? '') == group)
         .toList();
     final tap = onTableTap;
+    final layout = layoutGroups.where((g) => g.id == group).firstOrNull?.layout;
+    if (layout != null) {
+      return SpatialTablePlan(
+        groupId: group,
+        showAllTables: showAllTables,
+        key: ValueKey('spatial-$group'),
+        layout: layout,
+        tables: visible,
+        bottomInset: bottomInset,
+        tableBuilder: (table, placement) => Obx(() {
+          final value =
+              totals[table['id']] ??
+              (guests: 0, amount: 0, pendingBills: 0, openedAt: null);
+          final status = tableStatus(table);
+          if (placement != null) {
+            return PlanTableCard(
+              placement: placement,
+              table: table,
+              totals: value,
+              now: now,
+              currency: currency,
+              status: status,
+              colors: configured,
+              onTap: tap == null ? null : () => tap(context, table),
+            );
+          }
+          return TableCard(
+            table: table,
+            totals: value,
+            now: now,
+            currency: currency,
+            status: status,
+            configuredColors: configured,
+            onTap: tap == null ? null : () => tap(context, table),
+          );
+        }),
+      );
+    }
     return GridView.builder(
       key: PageStorageKey(group),
       padding: EdgeInsets.only(bottom: bottomInset),

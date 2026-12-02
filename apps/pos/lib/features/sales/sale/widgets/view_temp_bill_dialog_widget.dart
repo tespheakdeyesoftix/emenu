@@ -8,6 +8,7 @@ import '../../../../core/bill_information.dart';
 import '../../../../core/pos_api.dart';
 import '../../../../core/pricing.dart';
 import '../../../../helpers/helper.dart';
+import '../../../../shared/detail_dialog.dart';
 import '../cart_line.dart';
 import '../sale_history_entry.dart' show displaySaleReference;
 import '../sale_service.dart';
@@ -35,16 +36,15 @@ class ViewTempBillDialogWidget extends StatelessWidget {
     final currency = service.currency;
     final note = service.saleNote.value?.trim();
 
-    return Dialog(
-      clipBehavior: Clip.antiAlias,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+    return DetailDialog(
+      title: 'sale_view_bill'.tr,
       child: SizedBox(
         width: 880,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
+            if (!usesFullScreenDetail(context)) Padding(
               padding: const EdgeInsets.fromLTRB(20, 6, 8, 6),
               child: Row(
                 children: [

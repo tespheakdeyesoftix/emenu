@@ -14,6 +14,12 @@ class CartCustomer extends GetView<SaleController> {
   Widget build(BuildContext context) => Obx(() {
     final service = controller.service;
     final customer = service.selectedCustomer;
+    final String? waiting = service.commandPending.value
+        ? 'STORE_COMMAND_PENDING'.tr
+        : service.busy.value
+        ? 'loading'.tr
+        : null;
+    final canOpen = waiting == null;
     final editor = Get.isRegistered<CustomerController>()
         ? Get.find<CustomerController>()
         : null;
@@ -29,9 +35,7 @@ class CartCustomer extends GetView<SaleController> {
           Expanded(
             child: InkWell(
               key: const ValueKey('cart-customer-picker'),
-              onTap: service.cartEditable
-                  ? () => controller.chooseCustomer(context)
-                  : null,
+              onTap: canOpen ? () => controller.chooseCustomer(context) : null,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                 child: Row(
@@ -40,6 +44,7 @@ class CartCustomer extends GetView<SaleController> {
                     CustomerAvatar(customer: customer, size: 30),
                     Expanded(
                       child: _CustomerIdentity(
+                        label: waiting ?? 'customer'.tr,
                         name: customer == null
                             ? 'default_customer'.tr
                             : catalogLabel(customer),
@@ -63,23 +68,14 @@ class CartCustomer extends GetView<SaleController> {
                 _CustomerAction(
                   icon: Icons.add_rounded,
                   tooltip: 'add_customer',
-                  onPressed:
-                      editor != null &&
-                          service.cartEditable &&
-                          editor.service.canWrite
-                      ? () async {
-                          final saved = await editor.edit(context);
-                          final id = saved?['id'];
-                          if (context.mounted && id is String) {
-                            service.selectCustomer(id);
-                          }
-                        }
+                  onPressed: editor != null && canOpen
+                      ? () => controller.addCustomer(context, editor)
                       : null,
                 ),
                 _CustomerAction(
                   icon: Icons.qr_code_scanner_rounded,
                   tooltip: 'scan_customer',
-                  onPressed: service.cartEditable
+                  onPressed: canOpen
                       ? () => controller.scanCustomer(context)
                       : null,
                 ),
@@ -101,9 +97,13 @@ class CartCustomer extends GetView<SaleController> {
 }
 
 class _CustomerIdentity extends StatelessWidget {
-  const _CustomerIdentity({required this.name, this.reference});
+  const _CustomerIdentity({
+    required this.label,
+    required this.name,
+    this.reference,
+  });
 
-  final String name;
+  final String label, name;
   final String? reference;
 
   @override
@@ -113,7 +113,7 @@ class _CustomerIdentity extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'customer'.tr,
+          label,
           style: type.bodySmall?.copyWith(color: AppColors.cardMuted),
         ),
         Text(
@@ -151,7 +151,7 @@ class _CustomerAction extends StatelessWidget {
     onPressed: onPressed,
     icon: Icon(icon, size: 19),
     padding: const EdgeInsets.all(8),
-    constraints: const BoxConstraints(minWidth: 36, minHeight: 40),
-    visualDensity: VisualDensity.compact,
+    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+    visualDensity: VisualDensity.standard,
   );
 }

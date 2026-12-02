@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../printing/receipt_printer.dart';
+import '../../../shared/detail_dialog.dart';
 import '../setting_controller.dart';
 import 'discover_printer_dialog_widget.dart';
+import 'printer_test_button.dart';
 
 class PrinterSetting extends StatefulWidget {
   const PrinterSetting({super.key, required this.controller});
@@ -22,7 +24,7 @@ class _PrinterSettingState extends State<PrinterSetting> {
 
   Future<void> assign(String id) async {
     final scope = controller.service.scope;
-    final selected = await showDialog<List<ReceiptPrinterSettings>>(
+    final selected = await showResponsiveDialog<List<ReceiptPrinterSettings>>(
       context: context,
       builder: (_) =>
           DiscoverPrinterDialogWidget(initial: controller.mappings[id] ?? []),
@@ -69,12 +71,16 @@ class _PrinterSettingState extends State<PrinterSetting> {
   }
 
   @override
-  Widget build(BuildContext context) => Dialog(
+  Widget build(BuildContext context) => DetailDialog(
+    title: 'printer_settings'.tr,
+    actions: [Obx(() => IconButton(tooltip: 'refresh'.tr,
+      onPressed: controller.busy.value ? null : () => controller.load(refresh: true),
+      icon: const Icon(Icons.refresh)))],
     child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 900, maxHeight: 700),
       child: Column(
         children: [
-          Padding(
+          if (!usesFullScreenDetail(context)) Padding(
             padding: const EdgeInsets.fromLTRB(24, 16, 12, 12),
             child: Row(
               children: [
@@ -125,6 +131,7 @@ class _PrinterSettingState extends State<PrinterSetting> {
                           Text('printer_directory_empty'.tr),
                         for (final printer in controller.printers)
                           Card(
+                            key: ValueKey(printer['id']),
                             child: Padding(
                               padding: const EdgeInsets.all(16),
                               child: Column(
@@ -158,9 +165,10 @@ class _PrinterSettingState extends State<PrinterSetting> {
                                       in controller.mappings[printer['id']] ??
                                           <ReceiptPrinterSettings>[])
                                     ListTile(
+                                      key: ValueKey(device.identity),
                                       contentPadding: EdgeInsets.zero,
                                       dense: true,
-                                      leading: Icon(
+                                      leading: usesFullScreenDetail(context) ? null : Icon(
                                         device.transport == 'network'
                                             ? Icons.lan_outlined
                                             : Icons.print_outlined,
@@ -176,6 +184,7 @@ class _PrinterSettingState extends State<PrinterSetting> {
                                       trailing: Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
+                                          PrinterTestButton(device: device),
                                           IconButton(
                                             tooltip: 'kot_printer_alias'.tr,
                                             icon: const Icon(

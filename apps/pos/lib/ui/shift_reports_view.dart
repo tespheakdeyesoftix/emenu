@@ -14,6 +14,7 @@ import '../features/sales/sale/sale_history_entry.dart'
 import '../features/shifts/thermal_report_paper.dart';
 import '../features/shifts/sale_products_summary.dart';
 import '../shared/app_theme.dart';
+import '../shared/detail_dialog.dart';
 import '../shared/forms/app_selection_field.dart';
 import '../shared/surface_card.dart';
 import 'shared_widgets.dart';
@@ -67,17 +68,11 @@ class ShiftTotals {
       0,
       (total, row) => total + (row['paid_bills'] as int),
     );
-    netSales = _sum(
-      saleRows,
-      (row) => row['exchange_rate']?.toString(),
-      rateUsesSourceCurrency: true,
-    );
-    tips = _sum(
-      saleRows,
-      (row) => row['exchange_rate']?.toString(),
-      rateUsesSourceCurrency: true,
-      amountField: 'tip_minor',
-    );
+    netSales = _sum(saleRows, 'amount_minor');
+    tips = _sum(saleRows, 'tip_minor');
+    currencyRounding = _sum(saleRows.map((row) => <String, dynamic>{
+      ...row, 'currency_rounding_minor': row['currency_rounding_minor'] ?? 0,
+    }).toList(), 'currency_rounding_minor');
     _breakdown = {
       for (final key in [
         'billed_minor',
@@ -87,17 +82,13 @@ class ShiftTotals {
       ])
         key: saleRows.any((row) => row[key] is! int)
             ? null
-            : _sum(
-                saleRows,
-                (row) => row['exchange_rate']?.toString(),
-                rateUsesSourceCurrency: true,
-                amountField: key,
-              ),
+            : _sum(saleRows, key),
     };
     refundCount = saleRows.fold(
       0,
       (total, row) => total + (row['refund_count'] as int? ?? 0),
     );
+    taxLines = _taxLines(jsonRows(report['tax_rows']));
   }
 
   final String currency;
@@ -106,7 +97,9 @@ class ShiftTotals {
   late final int refundCount;
   late final int? netSales;
   late final int? tips;
+  late final int? currencyRounding;
   late final Map<String, int?> _breakdown;
+  late final Map<String, int> taxLines;
   bool estimated = false;
 
   int? get refunds => _breakdown['refunds_minor'];
@@ -120,32 +113,61 @@ class ShiftTotals {
     ('shift_sales_discounts', _breakdown['discount_minor']),
     ('shift_sales_tax', _breakdown['tax_minor']),
     ('shift_tips', tips),
+    ('currency_rounding', currencyRounding),
   ];
 
-  int? _sum(
-    Iterable<Json> rows,
-    String? Function(Json) rateOf, {
-    bool rateUsesSourceCurrency = false,
-    String amountField = 'amount_minor',
-  }) {
-    var total = 0;
-    for (final row in rows) {
-      final amount = (row[amountField] as int?) ?? 0;
-      if (amount == 0 || row['currency'] == currency) {
-        total += amount;
-        continue;
-      }
-      final rate = rateOf(row);
-      if (rate == null) estimated = true;
-      try {
-        total += rateUsesSourceCurrency && rate != null
-            ? primaryToSecondary(amount, row['currency'] as String, rate)
-            : secondaryToPrimary(amount, currency, rate ?? _fallbackRate);
-      } on FormatException {
-        return null;
+  Map<String, int> _taxLines(List<Json> snapshots) {
+    final byCurrency = <(String, String?), Map<String, int>>{};
+    for (final row in snapshots) {
+      final key = (row['currency'] as String, row['exchange_rate']?.toString());
+      final amounts = byCurrency.putIfAbsent(key, () => {});
+      for (final line in saleTaxLines(
+        row,
+        taxLabel: 'receipt_tax'.tr,
+        unitemizedLabel: 'shift_unitemized_tax'.tr,
+        labelWithRate: (name, percent) => '$name ($percent%)',
+      )) {
+        final label = line['label'] as String;
+        amounts[label] = (amounts[label] ?? 0) + (line['amount_minor'] as int);
       }
     }
+    final totals = <String, int>{};
+    for (final group in byCurrency.entries) {
+      final (source, rate) = group.key;
+      var native = 0, converted = 0;
+      // Convert running subtotals so rounded components add up to the net tax.
+      for (final line in group.value.entries) {
+        native += line.value;
+        final next = _convert(native, source, rate);
+        if (next == null) return {};
+        totals[line.key] = (totals[line.key] ?? 0) + next - converted;
+        converted = next;
+      }
+    }
+    return totals;
+  }
+
+  int? _sum(Iterable<Json> rows, String amountField) {
+    var total = 0;
+    for (final row in rows) {
+      final amount = _convert(row[amountField] as int? ?? 0,
+          row['currency'] as String, row['exchange_rate']?.toString());
+      if (amount == null) return null;
+      total += amount;
+    }
     return total;
+  }
+
+  int? _convert(int amount, String source, String? rate) {
+    if (amount == 0 || source == currency) return amount;
+    if (rate == null) estimated = true;
+    try {
+      return rate == null
+          ? secondaryToPrimary(amount, currency, _fallbackRate)
+          : primaryToSecondary(amount, source, rate);
+    } on FormatException {
+      return null;
+    }
   }
 
   String amount(int? value) =>
@@ -316,107 +338,119 @@ class ShiftDayReview extends StatelessWidget {
     final totals = ShiftTotals(details, business);
     final timezone = business['timezone'] as String? ?? 'UTC';
     final date = details['business_date'] as String?;
-    return AlertDialog(
+    final fullScreen = usesFullScreenDetail(context);
+    final metrics = [
+      ShiftMetric(
+        'shift_net_sales',
+        totals.amount(totals.netSales),
+        emphasized: true,
+      ),
+      ShiftMetric('shift_paid_bills', totals.paidBills.toString()),
+      if (totals.refunds != null)
+        ShiftMetric('shift_refunds', totals.amount(totals.refunds)),
+    ];
+    return ResponsiveFormDialog(
       title: Text('shift_day_report'.tr),
+      scrollable: true,
       content: SizedBox(
         width: 560,
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 8,
-            children: [
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 8,
+          children: [
+            Text(
+              shiftBusinessDate(context, date),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            if (details['sales'] != null) ...[
+              if (fullScreen)
+                shiftPanels(metrics, minWidth: 150)
+              else
+                Row(
+                  spacing: 12,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final metric in metrics) Expanded(child: metric),
+                  ],
+                ),
+              _ShiftValue('shift_tips'.tr, totals.amount(totals.tips)),
+              _ShiftValue('currency_rounding'.tr, totals.amount(totals.currencyRounding)),
+              if (totals.estimated) Text('shift_estimated_currency'.tr),
               Text(
-                shiftBusinessDate(context, date),
-                style: Theme.of(context).textTheme.titleMedium,
+                '${details['register_count']} ${'shift_registers'.tr} · ${shifts.length} ${'shift_shifts'.tr}',
               ),
-              if (details['sales'] != null) ...[
-                shiftPanels([
-                  ShiftMetric(
-                    'shift_net_sales',
-                    totals.amount(totals.netSales),
-                    emphasized: true,
-                  ),
-                  ShiftMetric('shift_paid_bills', totals.paidBills.toString()),
-                  if (totals.refunds != null)
-                    ShiftMetric('shift_refunds', totals.amount(totals.refunds)),
-                ], minWidth: 150),
-                _ShiftValue('shift_tips'.tr, totals.amount(totals.tips)),
-                if (totals.estimated) Text('shift_estimated_currency'.tr),
-                Text(
-                  '${details['register_count']} ${'shift_registers'.tr} · ${shifts.length} ${'shift_shifts'.tr}',
-                ),
-              ],
-              const Divider(),
-              ShiftStatusPill(
-                (incomplete
-                        ? 'shift_day_incomplete'
-                        : blocked
-                        ? 'shift_day_blocked'
-                        : 'shift_day_ready')
-                    .tr,
-                incomplete || blocked
-                    ? Icons.info_outline
-                    : Icons.check_circle_outline,
-                tone: incomplete || blocked
-                    ? ShiftStatusTone.warning
-                    : ShiftStatusTone.positive,
-              ),
-              if (shifts.isNotEmpty)
-                Text(
-                  'cashier_shift'.tr,
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-              for (final row in shifts)
-                _ShiftValue(
-                  (row['profile_name'] ?? 'shift_register'.tr).toString(),
-                  (row['closed_at'] == null ? 'open' : 'closed').tr,
-                  detail:
-                      "${shiftPerson(row, 'opened_by')} · ${shiftTimestamp(context, row['opened_at'], timezone, businessDate: date)}",
-                ),
-              if (bills.isNotEmpty)
-                Text(
-                  'shift_resolve_open_bill'.tr,
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-              for (final row in bills)
-                _ShiftValue(
-                  "${row['profile_name'] ?? 'shift_register'.tr} · ${row['table_label'] ?? row['table_code'] ?? row['id']}",
-                  row['total_minor'] is int && row['currency'] is String
-                      ? shiftAmount(row, 'total_minor')
-                      : 'shift_unavailable'.tr,
-                  detail: row['customer_name'] as String?,
-                ),
-              if (unsent)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.sync_problem),
-                  title: Text(register ?? 'shift_register'.tr),
-                  subtitle: Text('UNSYNCED_DAY_SALES'.tr),
-                ),
-              for (final row in jsonRows(details['discrepancies']))
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.balance),
-                  title: Text(
-                    '${row['payment_type_name']} · ${shiftVariance(row)}',
-                  ),
-                  subtitle: Text(
-                    (shifts
-                                .where((item) => item['id'] == row['shift_id'])
-                                .firstOrNull?['profile_name'] ??
-                            row['shift_id'])
-                        .toString(),
-                  ),
-                ),
             ],
-          ),
+            const Divider(),
+            ShiftStatusPill(
+              (incomplete
+                      ? 'shift_day_incomplete'
+                      : blocked
+                      ? 'shift_day_blocked'
+                      : 'shift_day_ready')
+                  .tr,
+              incomplete || blocked
+                  ? Icons.info_outline
+                  : Icons.check_circle_outline,
+              tone: incomplete || blocked
+                  ? ShiftStatusTone.warning
+                  : ShiftStatusTone.positive,
+            ),
+            if (shifts.isNotEmpty)
+              Text(
+                'cashier_shift'.tr,
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+            for (final row in shifts)
+              _ShiftValue(
+                (row['profile_name'] ?? 'shift_register'.tr).toString(),
+                (row['closed_at'] == null ? 'open' : 'closed').tr,
+                detail:
+                    "${shiftPerson(row, 'opened_by')} · ${shiftTimestamp(context, row['opened_at'], timezone, businessDate: date)}",
+              ),
+            if (bills.isNotEmpty)
+              Text(
+                'shift_resolve_open_bill'.tr,
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+            for (final row in bills)
+              _ShiftValue(
+                "${row['profile_name'] ?? 'shift_register'.tr} · ${row['table_label'] ?? row['table_code'] ?? row['id']}",
+                row['total_minor'] is int && row['currency'] is String
+                    ? shiftAmount(row, 'total_minor')
+                    : 'shift_unavailable'.tr,
+                detail: row['customer_name'] as String?,
+              ),
+            if (unsent)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.sync_problem),
+                title: Text(register ?? 'shift_register'.tr),
+                subtitle: Text('UNSYNCED_DAY_SALES'.tr),
+              ),
+            for (final row in jsonRows(details['discrepancies']))
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.balance),
+                title: Text(
+                  '${row['payment_type_name']} · ${shiftVariance(row)}',
+                ),
+                subtitle: Text(
+                  (shifts
+                              .where((item) => item['id'] == row['shift_id'])
+                              .firstOrNull?['profile_name'] ??
+                          row['shift_id'])
+                      .toString(),
+                ),
+              ),
+          ],
         ),
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text('back'.tr),
-        ),
+        if (!fullScreen)
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text('back'.tr),
+          ),
         if (onReports != null && !incomplete && details['sales'] != null)
           OutlinedButton.icon(
             onPressed: onReports,
@@ -463,16 +497,24 @@ class ShiftActivity extends StatelessWidget {
             child: Column(
               children: [
                 for (final (label, value) in totals.salesBreakdown)
-                  if (value != null)
+                  if (value != null) ...[
+                    if (label == 'shift_sales_tax')
+                      for (final line in totals.taxLines.entries)
+                        Padding(
+                          padding: const EdgeInsetsDirectional.only(start: 12),
+                          child: _ShiftValue(line.key, totals.amount(line.value)),
+                        ),
                     _ShiftValue(
                       label.tr,
                       totals.amount(value),
+                      strong: label == 'shift_sales_tax',
                       detail: label == 'shift_refunds' && totals.refundCount > 0
                           ? 'shift_refunded_bills'.trParams({
                               'count': '${totals.refundCount}',
                             })
                           : null,
                     ),
+                  ],
                 const Divider(height: 15),
                 _ShiftValue(
                   'shift_net_sales'.tr,
@@ -903,7 +945,7 @@ class _ShiftHistoryViewState extends State<ShiftHistoryView> {
   }
 
   Future<void> _report(Json row) async {
-    final reopened = await showDialog<bool>(
+    final reopened = await showResponsiveDialog<bool>(
       context: context,
       builder: (_) => ShiftReportDialog(
         controller,
@@ -1269,7 +1311,7 @@ class _ShiftReportDialogState extends State<ShiftReportDialog> {
               ),
               identifier: data['document_number'] as String? ?? '#${widget.id}',
             );
-      return AlertDialog(
+      return ResponsiveFormDialog(
         scrollable: true,
         title: Text(title),
         content: SizedBox(
@@ -1280,10 +1322,14 @@ class _ShiftReportDialogState extends State<ShiftReportDialog> {
             children: [
               AppSelectionField<_ReportType>(
                 initialValue: type,
+                isExpanded: true,
                 decoration: InputDecoration(labelText: 'report_type'.tr),
                 items: [
                   for (final item in _ReportType.values)
-                    DropdownMenuItem(value: item, child: Text(item.label.tr)),
+                    DropdownMenuItem(
+                      value: item,
+                      child: Text(item.label.tr, overflow: TextOverflow.ellipsis),
+                    ),
                 ],
                 onChanged: printing
                     ? null
@@ -1313,10 +1359,11 @@ class _ShiftReportDialogState extends State<ShiftReportDialog> {
           ),
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('back'.tr),
-          ),
+          if (!usesFullScreenDetail(context))
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text('back'.tr),
+            ),
           if (data?['can_reopen'] == true)
             OutlinedButton(
               onPressed: printing || widget.controller.commandPending.value
@@ -1464,8 +1511,12 @@ List<TicketLine> _ticketLines(
         for (final (key, value) in totals.salesBreakdown)
           if (value != null &&
               (key != 'shift_tips' ||
-                  jsonRows(data['sales']).every((r) => r['tip_minor'] is int)))
+                  jsonRows(data['sales']).every((r) => r['tip_minor'] is int))) ...[
+            if (key == 'shift_sales_tax')
+              for (final line in totals.taxLines.entries)
+                TicketLine(line.key, totals.amount(line.value)),
             TicketLine(key.tr, totals.amount(value)),
+          ],
         TicketLine(
           'shift_net_sales'.tr,
           totals.amount(totals.netSales),

@@ -7,6 +7,7 @@ import '../../../core/pos_api.dart';
 import '../../../core/pricing.dart';
 import '../../../core/sale_item_grouping.dart';
 import '../../../shared/note_dialog_widget.dart';
+import '../../../shared/detail_dialog.dart';
 import '../../../helpers/helper.dart' show catalogLabel;
 import '../../sales/sale/cart_line.dart';
 import '../../sales/sale/sale_history_entry.dart';
@@ -268,16 +269,15 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
               return _details(snapshot.requireData);
             },
           );
-    return Dialog(
-      clipBehavior: Clip.antiAlias,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+    return DetailDialog(
+      title: '${'sales_details'.tr} ${_entry.displayReference}',
       child: SizedBox(
         width: 880,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
+            if (!usesFullScreenDetail(context)) Padding(
               padding: const EdgeInsets.fromLTRB(20, 6, 8, 6),
               child: Row(
                 children: [
@@ -533,6 +533,7 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
     final currency = data['currency'] as String? ?? _entry.currency;
     final total = data['total_minor'] as int? ?? _entry.amount;
     final tip = (data['tip_minor'] as int?) ?? 0;
+    final currencyRounding = (data['currency_rounding_minor'] as int?) ?? 0;
     final reason = data['reason'] as String?;
     final cancelPrintReason =
         (data['cancel_print_reason'] ?? receipt['cancel_print_reason'])
@@ -724,12 +725,13 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
                     tax['label'] as String,
                     (tax['amount_minor'] as int).toMinorCurrency(currency),
                   ),
-                if (tip != 0) ...[
+                if (tip != 0 || currencyRounding != 0) ...[
                   _detailRow(
                     'payment_bill_total'.tr,
                     total.toMinorCurrency(currency),
                   ),
-                  _detailRow('payment_tip'.tr, tip.toMinorCurrency(currency)),
+                  if (tip != 0) _detailRow('payment_tip'.tr, tip.toMinorCurrency(currency)),
+                  if (currencyRounding != 0) _detailRow('currency_rounding'.tr, currencyRounding.toMinorCurrency(currency)),
                 ],
                 Container(
                   margin: const EdgeInsets.only(top: 8),
@@ -740,7 +742,7 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
                   ),
                   child: _detailRow(
                     'total'.tr,
-                    (total + tip).toMinorCurrency(currency),
+                    (total + tip + currencyRounding).toMinorCurrency(currency),
                     emphasized: true,
                   ),
                 ),

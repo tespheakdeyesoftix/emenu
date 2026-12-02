@@ -1,3 +1,5 @@
+import { saleReportKinds, saleReportDefinitions } from "../../../shared/saleReports";
+import { readPublicInvoice } from "./saleInvoiceShares";
 import { controlModuleIds, hiddenModulePages, type ControlModule } from "../../../shared/controlNavigation";
 import { businessRevenueGroups, productRevenueGroup } from "./posRevenueGroups";
 import { labelPrinterAssignments, productPrinterAssignments, readProductPrinters } from "./productPrinters";
@@ -1968,8 +1970,13 @@ function controlPagesForResource(
       return ["reports"];
     case "pos":
       if (path.startsWith("/api/admin/pos/document-series")) return ["documentSeries"];
+      if (path === `${posAdminPath}/table-plan` || path.startsWith(`${posAdminPath}/table-plan/`)) return ["tablePlan"];
       if (path === `${posAdminPath}/overview`) return ["sellingOverview"];
-      if (path === `${posAdminPath}/sales` || path === `${posAdminPath}/shift-audit`) return ["salesList"];
+      for (const kind of saleReportKinds) if (path === `${posAdminPath}/reports/${kind}` || path === `${posAdminPath}/reports/${kind}/options`) return [saleReportDefinitions[kind].page];
+      if (path === `${posAdminPath}/dashboard` || path.startsWith(`${posAdminPath}/dashboard/`)) return ["sellingOverview"];
+      if (path === `${posAdminPath}/sales` || path.startsWith(`${posAdminPath}/sales/`) || path === `${posAdminPath}/shift-audit`) return ["salesList"];
+      if (/^\/api\/admin\/pos\/working-days(?:\/|$)/.test(path)) return ["workingDays"];
+      if (/^\/api\/admin\/pos\/cashier-shifts(?:\/|$)/.test(path)) return ["cashierShifts"];
       if (/^\/api\/admin\/pos\/revenue-groups(?:\/|$)/.test(path)) return ["revenueGroups"];
       if (/^\/api\/admin\/pos\/delivery-companies(?:\/|$)/.test(path)) return ["deliveryCompanies"];
       if (path === `${posAdminPath}/sale-types`) return ["posSaleTypes"];
@@ -3506,6 +3513,8 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     ).bind(publicBusiness[1]).first<string>("slug");
     if (canonical) path = `/api/public/businesses/${canonical}${publicBusiness[2]}`;
   }
+  const publicInvoice = path.match(/^\/api\/public\/invoices\/([^/]+)$/);
+  if (publicInvoice) return readPublicInvoice(request, env.DB, publicInvoice[1]);
   if (path === "/health")
     return json({ ok: true, service: "angkor-emenu-api" });
 
@@ -4116,9 +4125,15 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     for (const page of controlPageIds)
       if (page !== "users" && !sellingControlPages.includes(page) && !included.has(page)) disabledControlPages.add(page);
   }
+  // Table operations and Pending Sales inherit the Sales permission.
+  if (disabledControlPages.has("salesList")) {
+    disabledControlPages.add("pendingSales");
+    disabledControlPages.add("tablePlan");
+  }
   const canViewBusinessActivity =
     auth.role === "owner" || auth.role === "manager";
-  const canAccessSelling = canViewBusinessActivity && auth.sessionType === "customer" && Boolean(auth.posEnabled);
+  const canAccessSelling = canViewBusinessActivity &&
+    (auth.sessionType === "customer" || auth.sessionType === "support") && Boolean(auth.posEnabled);
   const workspaceAccessPath = ["/api/admin/workspace", "/api/admin/workspace-access", "/api/admin/overview"].includes(path);
   const bookingPath = path === "/api/admin/bookings" || path.startsWith("/api/admin/bookings/");
   const bookingAccess = bookingPath || workspaceAccessPath
@@ -4135,10 +4150,10 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   const accessibleControlPages = controlPageIds.filter(
     (page) =>
       page === "users" ? !hiddenControlPages.has(page) && auth.role === "owner" && auth.sessionType === "customer" :
-      page === "posProfiles" && auth.sessionType === "support" ? Boolean(auth.posEnabled) && !disabledControlPages.has(page) :
       page === "bookings" ? !hiddenControlPages.has(page) && bookingAccess.visible :
         page === "telegramNotifications" ? telegramAccess :
-        sellingControlPages.includes(page) ? canAccessSelling && !disabledControlPages.has(page) :
+        sellingControlPages.includes(page) ? canAccessSelling && !disabledControlPages.has(page) &&
+          (page !== "pendingSales" || !disabledControlPages.has("salesList")) :
         !disabledControlPages.has(page) && ((page !== "orders" && page !== "reports") || canViewBusinessActivity),
   );
   if (request.method === "GET" && path === "/api/admin/workspace-access")
@@ -9257,7 +9272,7 @@ export default {
         headers.set("cache-control", "private, no-store");
       }
       headers.set("x-content-type-options", "nosniff");
-      headers.set("referrer-policy", "strict-origin-when-cross-origin");
+      if (!headers.has("referrer-policy")) headers.set("referrer-policy", "strict-origin-when-cross-origin");
       return new Response(response.body, { status: response.status, headers });
     } catch (error) {
       if (error instanceof PosError) return json({error:error.message,code:error.code},error.status,{...cors(request,env),"cache-control":"private, no-store"});

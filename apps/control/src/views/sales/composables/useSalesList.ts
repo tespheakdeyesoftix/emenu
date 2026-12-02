@@ -1,0 +1,139 @@
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
+import { toast } from "frappe-ui";
+import { useAdminStore } from "../../../stores/admin";
+import type { SaleRow, SalesPage } from "../../../utils/salesTable";
+import { useSalesFilters } from "./useSalesFilters";
+import { useSalesColumns } from "./useSalesColumns";
+import { useSalesExport } from "./useSalesExport";
+import { useSaleNavigation } from "./useSaleNavigation";
+
+export function useSalesList(pendingOnly = false) {
+  const { t } = useI18n();
+  const store = useAdminStore();
+  const filters = useSalesFilters(pendingOnly);
+  const columns = useSalesColumns();
+  const sales = ref<SaleRow[]>([]);
+  const pageSize = 25;
+  const page = ref(1);
+  const total = ref(0);
+  const hasMore = ref(false);
+  const loading = ref(true);
+  const error = ref("");
+  const viewQuery = ref("");
+  let listRequest: AbortController | undefined;
+
+  const filterQuery = filters.filterQuery;
+
+  function applyPage(result: SalesPage, query: URLSearchParams) {
+    sales.value = result.sales;
+    page.value = result.page;
+    total.value = result.total;
+    hasMore.value = result.has_more;
+    viewQuery.value = query.toString();
+  }
+  const navigation = useSaleNavigation({
+    rows: sales,
+    page,
+    hasMore,
+    viewQuery,
+    loading,
+    requestPage: (query, signal) =>
+      store.request("/api/admin/pos/sales?" + query, { signal }),
+    applyPage,
+    unavailableMessage: () => t("saleDetail.navigationUnavailable"),
+  });
+  const saleListOptions = {
+    ...columns.saleListOptions,
+    getRowRoute: null,
+    onRowClick: (row: SaleRow) => navigation.openSaleDetail(row.id),
+  };
+
+  async function load(nextPage: number) {
+    listRequest?.abort();
+    const controller = new AbortController();
+    listRequest = controller;
+    const query = filterQuery();
+    query.set("page", String(nextPage));
+    query.set("page_size", String(pageSize));
+    loading.value = true;
+    error.value = "";
+    try {
+      const result: SalesPage = await store.request(
+        "/api/admin/pos/sales?" + query,
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
+      applyPage(result, query);
+    } catch (cause) {
+      if (!controller.signal.aborted)
+        error.value =
+          cause instanceof Error ? cause.message : t("selling.loadFailed");
+    } finally {
+      if (!controller.signal.aborted) loading.value = false;
+    }
+  }
+
+  const exporter = useSalesExport({
+    sales,
+    total,
+    page,
+    loading,
+    error,
+    viewQuery,
+    searchPending: filters.searchPending,
+    visibleColumns: columns.visibleColumns,
+  });
+
+  const pageActions = computed(() => [
+    {
+      label: t("sales.showHideColumns"),
+      icon: "lucide-columns-3",
+      onClick: () => {
+        columns.columnsOpen.value = true;
+      },
+    },
+    {
+      label: t("sales.exportTitle"),
+      icon: "lucide-download",
+      disabled:
+        loading.value ||
+        filters.searchPending.value ||
+        Boolean(error.value) ||
+        !sales.value.length,
+      onClick: exporter.openExport,
+    },
+  ]);
+
+  function showNewSaleNotice() {
+    toast.info(t("sales.newSaleSoon"));
+  }
+
+  watch(filters.queryString, () => {
+    void load(1);
+  });
+  onMounted(() => {
+    void load(1);
+  });
+  onBeforeUnmount(() => {
+    listRequest?.abort();
+  });
+
+  return {
+    ...filters,
+    ...columns,
+    ...exporter,
+    ...navigation,
+    saleListOptions,
+    sales,
+    pageSize,
+    page,
+    total,
+    hasMore,
+    loading,
+    error,
+    load,
+    pageActions,
+    showNewSaleNotice,
+  };
+}

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import '../../../shared/detail_dialog.dart';
 import 'package:get/get.dart' show Trans;
 
 import '../../../core/pos_api.dart';
@@ -32,7 +33,7 @@ class _KitchenOrderSettingState extends State<KitchenOrderSetting> {
     future: loaded,
     builder: (context, snapshot) {
       if (service.register.paired.value || snapshot.hasError) {
-        return AlertDialog(
+        return ResponsiveFormDialog(
           title: Text('kot_settings'.tr),
           content: Text(
             snapshot.hasError
@@ -48,7 +49,9 @@ class _KitchenOrderSettingState extends State<KitchenOrderSetting> {
         );
       }
       if (!snapshot.hasData) {
-        return const Center(child: CircularProgressIndicator());
+        return DetailDialog(title: 'kot_settings'.tr,
+          child: const SizedBox(width: 900, height: 680,
+            child: Center(child: CircularProgressIndicator())));
       }
       return _KitchenEditor(
         initial: snapshot.requireData,
@@ -193,6 +196,7 @@ class _KitchenEditorState extends State<_KitchenEditor> {
         onChanged: (v) => edit(() => title = v),
       ),
       DropdownButtonFormField<String>(
+        isExpanded: true,
         initialValue: language,
         decoration: InputDecoration(labelText: 'receipt_product_language'.tr),
         items: const [
@@ -202,6 +206,7 @@ class _KitchenEditorState extends State<_KitchenEditor> {
         onChanged: (v) => edit(() => language = v!),
       ),
       DropdownButtonFormField<int>(
+        isExpanded: true,
         initialValue: size,
         decoration: InputDecoration(labelText: 'kot_row_size'.tr),
         items: [
@@ -240,6 +245,7 @@ class _KitchenEditorState extends State<_KitchenEditor> {
         ),
         if (field == KitchenField.date && fields.contains(field))
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: dateFormat,
             decoration: InputDecoration(labelText: 'kot_date_format'.tr),
             items: [
@@ -251,6 +257,7 @@ class _KitchenEditorState extends State<_KitchenEditor> {
       ],
       if (fields.contains(KitchenField.printer))
         DropdownButtonFormField<bool>(
+          isExpanded: true,
           initialValue: actual,
           decoration: InputDecoration(labelText: 'kot_printer_source'.tr),
           items: [
@@ -324,14 +331,15 @@ class _KitchenEditorState extends State<_KitchenEditor> {
   );
 
   @override
-  Widget build(BuildContext context) => Dialog(
-    insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+  Widget build(BuildContext context) => DetailDialog(
+    title: 'kot_settings'.tr,
+    canPop: !saving,
     child: SizedBox(
       width: 900,
       height: 680,
       child: Column(
         children: [
-          ListTile(
+          if (!usesFullScreenDetail(context)) ListTile(
             title: Text(
               'kot_settings'.tr,
               style: Theme.of(context).textTheme.titleLarge,

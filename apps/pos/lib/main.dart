@@ -5,6 +5,7 @@ import 'package:get/get.dart';
 import 'package:timezone/data/latest_all.dart' as timezones;
 
 import 'core/business_registers.dart';
+import 'core/app_language.dart';
 import 'core/register_access.dart';
 import 'core/register_directory.dart';
 import 'features/register/register_controller.dart';
@@ -99,5 +100,6 @@ Future<void> _initializePos(ValueNotifier<Widget> screen) async {
     return controller;
   }
 
-  mount(await registers.open(), const Locale('km'));
+  final locale = await const AppLanguage().restore();
+  mount(await registers.open(), locale);
 }

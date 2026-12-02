@@ -45,12 +45,12 @@ class CartFooter extends GetView<SaleController> {
       // Keep the primary amount available if the alternate currency is invalid.
     }
     Future<void> checkout({required bool pay}) async {
-      final generation = service.billGeneration;
       if (pay) {
-        await controller.pay(context, total);
-      } else {
-        await controller.submitOrder(context);
+        await controller.pay(context, total, onCompleted: onOrderFinished);
+        return;
       }
+      final generation = service.billGeneration;
+      await controller.submitOrder(context);
       if (context.mounted && generation != service.billGeneration) {
         onOrderFinished?.call();
       }
@@ -112,11 +112,12 @@ class CartFooter extends GetView<SaleController> {
                   ],
                   totals,
                   _CartCheckoutActions(
+                    showPayment: !service.mobileOrderMode,
                     compact: inSheet,
                     onPay: service.canStartPayment
                         ? () => checkout(pay: true)
                         : null,
-                    onSubmit: service.canSubmit
+                    onSubmit: service.canStartSubmit
                         ? () => checkout(pay: false)
                         : null,
                   ),
@@ -246,10 +247,12 @@ class _CartCheckoutActions extends StatelessWidget {
     this.onPay,
     this.onSubmit,
     required this.compact,
+    this.showPayment = true,
   });
 
   final VoidCallback? onPay, onSubmit;
   final bool compact;
+  final bool showPayment;
 
   @override
   Widget build(BuildContext context) {
@@ -278,6 +281,7 @@ class _CartCheckoutActions extends StatelessWidget {
     return Row(
       spacing: 8,
       children: [
+        if (showPayment)
         Expanded(
           child: FilledButton.icon(
             style: actionStyle(primary: true),

@@ -7,6 +7,7 @@ import 'package:emenu_pos/core/pos_api.dart';
 import 'package:emenu_pos/core/register_authority.dart';
 import 'package:emenu_pos/core/register_database.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
+import 'package:emenu_pos/features/sales/sale/sale_service.dart';
 import 'package:emenu_pos/features/sales/sale_controller.dart';
 import 'package:emenu_pos/global.dart';
 import 'package:emenu_pos/shared/app_theme.dart';
@@ -60,6 +61,13 @@ class DelayedRegister extends RegisterController {
   final completion = Completer<void>();
   int commands = 0;
   String? billId;
+  Object? error;
+
+  @override
+  void showError(Object error) {
+    this.error = error;
+    super.showError(error);
+  }
 
   @override
   Json get operatingContext => {'business_date': '2026-11-17'};
@@ -309,11 +317,30 @@ void main() {
 
   for (final failure in [false, true]) {
     testWidgets(
-      'switching from a submitted order closes its loader after ${failure ? 'failure' : 'success'}',
+      'table tap saves the current order without a loader on ${failure ? 'failure' : 'success'}',
       (tester) async {
         final database = RegisterDatabase(NativeDatabase.memory());
-        addTearDown(database.close);
-        final register = DelayedRegister(database);
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(390, 900);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        final register = DelayedRegister(database)
+          ..installation.value = const RegisterInstallation(
+            id: 1,
+            apiOrigin: 'https://pos.example.test',
+            businessSlug: 'fixture',
+            businessId: 'business',
+            branchId: 'branch',
+            profileId: 'counter',
+          )
+          ..operator.value = const RegisterOperator(
+            id: 'owner',
+            email: 'owner@example.test',
+            displayName: 'Owner',
+            role: 'owner',
+            failedPins: 0,
+            accessRevoked: false,
+          );
         register.snapshot.value = {
           'context': {
             'profile': {
@@ -347,16 +374,43 @@ void main() {
           }),
         );
         register.heldBills.add(bill);
-        register.resumeBill(bill);
+        await tester.runAsync(() async {
+          await database
+              .into(database.registerOperators)
+              .insert(register.operator.value!);
+          register.resumeBill(bill);
+          register.sales.selectCustomer('customer');
+          await register.sales.flushCart();
+        });
+        expect(register.sales.hasUnsavedBillChanges, isTrue);
         register.tab.value = RegisterController.tablesTab;
         await mount(tester, home: RegisterShell(register));
+
+        Future<void> pumpUntil(bool Function() ready) async {
+          for (var attempt = 0; attempt < 20 && !ready(); attempt++) {
+            await tester.pump();
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 20)),
+            );
+          }
+        }
+
         await tester.tap(find.text('Table B'));
-        await tester.pump();
-        expect(register.commands, 1);
+        await pumpUntil(() => register.commands != 0);
+        expect(
+          register.commands,
+          1,
+          reason: '${register.error ?? register.message.value}',
+        );
         expect(register.billId, bill.id);
         expect(register.busy.value, isTrue);
-        expect(find.byType(LoadingDialogWidget), findsOneWidget);
+        expect(find.byType(LoadingDialogWidget), findsNothing);
+        expect(app.isLoading, isFalse);
         expect(find.byType(LinearProgressIndicator), findsNothing);
+
+        await tester.tap(find.text('history'.tr));
+        await tester.pump();
+        expect(register.tab.value, RegisterController.tablesTab);
 
         final controller = Get.find<SaleController>();
         await controller.openTable(
@@ -377,7 +431,21 @@ void main() {
         expect(register.busy.value, isFalse);
         expect(register.tableId.value, failure ? 'a' : 'b');
         if (failure) expect(register.message.value, 'TABLE_OCCUPIED');
+        expect(
+          find.byKey(const ValueKey('table-sale-stack')),
+          failure ? findsNothing : findsOneWidget,
+        );
         expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpAndSettle();
+        var closed = false;
+        final close = register.sales
+            .flushCart()
+            .then((_) => database.close())
+            .then((_) => closed = true);
+        await pumpUntil(() => closed);
+        expect(closed, isTrue);
+        await close;
       },
     );
   }

@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import '../../sale_controller.dart';
 import '../sale_service.dart';
 import 'view_temp_bill_dialog_widget.dart';
+import '../../../../shared/detail_dialog.dart';
 
 class DesktopSaleActionWidget extends GetView<SaleController> {
   const DesktopSaleActionWidget({
@@ -42,9 +43,9 @@ class DesktopSaleActionWidget extends GetView<SaleController> {
       _Action(
         'sale_view_bill',
         Icons.receipt_long_outlined,
-        () => showDialog<void>(
-          context: context,
-          builder: (_) => ViewTempBillDialogWidget(service: service),
+        () => showDetailDialog(
+          context,
+          (_) => ViewTempBillDialogWidget(service: service),
         ),
       ),
       if (service.canSwitchCatalogMenu)
@@ -107,7 +108,7 @@ class DesktopSaleActionWidget extends GetView<SaleController> {
             ? () => controller.changeTaxRule(context)
             : null,
       ),
-      _Action(
+      if (!service.mobileOrderMode) _Action(
         'sale_void_bill',
         Icons.block_rounded,
         billAction(
@@ -130,6 +131,7 @@ class DesktopSaleActionWidget extends GetView<SaleController> {
     final canDiscount = service.canEditBillDiscount;
     final canStartNew = cancelling || service.canSubmitAndNew;
     final canQuickPay = service.canStartPayment;
+    final showPayment = !service.mobileOrderMode;
     return Align(
       alignment: Alignment.bottomCenter,
       child: ConstrainedBox(
@@ -179,15 +181,18 @@ class DesktopSaleActionWidget extends GetView<SaleController> {
                       : null,
                 ),
               ),
-              _DockActionButton(
+              if (showPayment) _DockActionButton(
                 inline: iconOnly,
                 showLabel: labels,
                 label: 'sale_quick_pay'.tr,
                 icon: Icons.bolt_rounded,
                 background: colors.onInverseSurface.withValues(alpha: .16),
-                onPressed: billAction(
-                  canQuickPay ? () => controller.quickPay(context) : null,
-                ),
+                onPressed: canQuickPay
+                    ? () => controller.quickPay(
+                        context,
+                        onCompleted: onOrderFinished,
+                      )
+                    : null,
               ),
               for (final action in pinned)
                 _DockActionButton(

@@ -38,6 +38,23 @@ class ReceiptPrinting {
   final ReceiptAssets assets;
   Future<void> _queue = Future.value();
 
+  Future<bool> openCashDrawer(Json config) {
+    final job = _queue.then((_) async {
+      final scope = config['_printer_scope'] as String?;
+      final directory = jsonRows(config['_printer_directory']);
+      if (scope == null || directory.isEmpty) return false;
+      final devices = await mappings.receiptTargets(scope, directory);
+      final printer = WindowsReceiptPrinter();
+      for (final device in devices) {
+        // A register opens one drawer, even if it prints several receipt copies.
+        if (await printer.openCashDrawer(device)) return true;
+      }
+      return false;
+    });
+    _queue = job.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return job;
+  }
+
   Future<void> printBatch(
     List<ReceiptData> bills,
     Json config,
@@ -143,7 +160,8 @@ class ReceiptPrinting {
             final reason = switch (error) {
               FormatException(:final message) => message.tr,
               FlutterError(:final message) => message.split('\n').first,
-              PlatformException(:final message, :final code) => message ?? code,
+              PlatformException(:final message, :final code) =>
+                code.startsWith('printer_sunmi_') ? code.tr : message ?? code,
               SocketException(:final message) => message,
               _ => error.runtimeType.toString(),
             };

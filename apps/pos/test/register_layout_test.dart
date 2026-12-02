@@ -111,6 +111,96 @@ class _CustomerRegister extends RegisterController {
 }
 
 void main() {
+  testWidgets('shift connection and refresh stay in the app bar across sizes', (tester) async {
+    final db = RegisterDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    addTearDown(Get.reset);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    final register = RegisterController(db);
+    final data = _tableSnapshot('disabled');
+    data['context']['profile']['config']['cashier_shift_enabled'] = true;
+    register.snapshot.value = data;
+    register.tab.value = RegisterController.shiftTab;
+    register.online.value = true;
+    await tester.pumpWidget(GetMaterialApp(
+      translations: PosTranslations(),
+      locale: const Locale('en'),
+      home: RegisterShell(register),
+    ));
+    for (final width in [1440.0, 390.0]) {
+      tester.view.physicalSize = Size(width, 900);
+      for (final connected in [true, false]) {
+        register.online.value = connected;
+        await tester.pumpAndSettle();
+        final toolbar = find.byKey(const ValueKey('register-toolbar'));
+        final wifi = find.byIcon(connected ? Icons.wifi : Icons.wifi_off);
+        final refresh = find.byTooltip('refresh'.tr);
+        expect(find.descendant(of: toolbar, matching: wifi), findsOneWidget);
+        expect(find.descendant(of: toolbar, matching: refresh).hitTestable(), findsOneWidget);
+        expect(refresh, findsOneWidget);
+      }
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('add and scan customer from the full-screen cart', (tester) async {
+    final database = RegisterDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    addTearDown(Get.reset);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 812);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final register = _CustomerRegister(database);
+    final data = _tableSnapshot('optional');
+    data['context']['capabilities'] = {'customer_directory': true};
+    data['customers'] = [
+      {'id': 'walk', 'name': 'Walk-in', 'is_walk_in': 1},
+      {'id': 'member', 'name': 'Member', 'customer_code': 'MEM-123'},
+    ];
+    register.snapshot.value = data;
+    register.online.value = true;
+    register.add(const CartLine({'id': 'coffee', 'name': 'Coffee', 'price_minor': 300}));
+    await tester.pumpWidget(GetMaterialApp(
+      theme: AppTheme.light.copyWith(platform: TargetPlatform.windows),
+      locale: const Locale('en'), translations: PosTranslations(),
+      home: RegisterShell(register),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(CartFooter));
+    await tester.pumpAndSettle();
+    final addCustomer = find.byTooltip('Add customer');
+    final scanCustomer = find.byTooltip('Scan customer code');
+    expect(tester.getSize(addCustomer).width, greaterThanOrEqualTo(48));
+    expect(tester.getSize(scanCustomer).width, greaterThanOrEqualTo(48));
+    register.online.value = false;
+    await tester.pump();
+    await tester.tap(addCustomer);
+    await tester.pumpAndSettle();
+    expect(find.text('Reconnect to add a customer.'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    register.online.value = true;
+    await tester.pump();
+    await tester.tap(addCustomer);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextFormField, 'Customer name *'), 'New diner');
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    expect(register.customerId.value, 'added-customer');
+    await tester.tap(scanCustomer);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'MEM-123');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(register.customerId.value, 'member');
+    expect(find.byKey(const ValueKey('sale-cart-modal')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'Customers rail opens a searchable directory with customer CRUD',
     (tester) async {
@@ -1021,7 +1111,7 @@ void main() {
       final labels = navigation.destinations.cast<NavigationDestination>().map(
         (destination) => destination.label,
       );
-      expect(labels, ['Sell', 'Sales', 'Apps']);
+      expect(labels, ['Sell', 'Sales']);
       expect(navigation.selectedIndex, 0);
       await tester.tap(find.byTooltip('Back to table plan'));
       await tester.pumpAndSettle();
@@ -1202,6 +1292,7 @@ void main() {
       of: rail,
       matching: find.byTooltip('Table plan'),
     );
+    expect(find.descendant(of: rail, matching: find.byTooltip('Apps')), findsNothing);
     expect(tablePlanDestination, findsOneWidget);
     await tester.tap(tablePlanDestination);
     await tester.pumpAndSettle();
@@ -1216,7 +1307,7 @@ void main() {
       navigation.destinations.cast<NavigationDestination>().map(
         (destination) => destination.label,
       ),
-      ['Sell', 'Table plan', 'Sales', 'Apps'],
+      ['Sell', 'Table plan', 'Sales'],
     );
     expect(navigation.selectedIndex, 1);
     await tester.tap(
@@ -1268,7 +1359,7 @@ void main() {
     await tester.tap(tables);
     await tester.pumpAndSettle();
     expect(current, findsOneWidget);
-    await tester.tap(inDialog(find.byTooltip('Close')));
+    await tester.tap(inDialog(find.byType(BackButton)));
     await tester.pumpAndSettle();
     expect(controller.tableId.value, 'a1');
     expect(controller.guestCover.value, isNull);

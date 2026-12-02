@@ -1,6 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+bool usesMobileNumberKeyboard(BuildContext context) {
+  final platform = Theme.of(context).platform;
+  return platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+}
+
 /// Touch keypad shared by PIN and numeric inputs.
 class NumberPad extends StatelessWidget {
   const NumberPad({

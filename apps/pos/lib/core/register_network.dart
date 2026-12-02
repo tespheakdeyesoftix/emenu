@@ -52,8 +52,20 @@ class RegisterNetwork {
     await _db
         .into(_db.storeNetworkSettings)
         .insertOnConflictUpdate(
-          StoreNetworkSettingsCompanion.insert(mode: 'host'),
+          StoreNetworkSettingsCompanion.insert(id: const Value(1), mode: 'host'),
         );
+  }
+
+  Future<void> disableHost() async {
+    await (_db.delete(_db.storeNetworkSettings)
+          ..where((row) => row.mode.equals('host')))
+        .go();
+    _staffValidation?.cancel();
+    _staffValidation = null;
+    final server = host;
+    host = null;
+    await server?.close();
+    await _validatingStaff?.future;
   }
 
   Future<void> _startHost(PosApi api, {required bool createIdentity}) async {
@@ -122,6 +134,10 @@ class RegisterNetwork {
               ),
       requestCustomerDirectory: (operatorId, profileId, input) =>
           _cloudCustomerDirectory(api, operatorId, profileId, input),
+      discoveryName: () async {
+        if ((await _db.storeOperatingState())?.phase != 'active') return null;
+        return (await _db.installation())?.businessSlug;
+      },
       onVerified: (context, token) async {
         final profileId = jsonObject(context['profile'])['id'] as String;
         if (profileId != (await _db.installation())!.profileId) {
@@ -275,6 +291,7 @@ class RegisterNetwork {
           .into(_db.storeNetworkSettings)
           .insertOnConflictUpdate(
             StoreNetworkSettingsCompanion.insert(
+              id: const Value(1),
               mode: 'till',
               endpoint: Value(client.endpoint.uri.toString()),
               fingerprint: Value(client.endpoint.fingerprint),

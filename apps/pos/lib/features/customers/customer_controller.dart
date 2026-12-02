@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../core/pos_api.dart';
+import '../../shared/detail_dialog.dart';
 import 'customer_service.dart';
 import 'widgets/add_customer_dialog_widget.dart';
 
@@ -38,9 +39,24 @@ class CustomerController extends GetxController {
     }
   }
 
-  Future<Json?> edit(BuildContext context, {Json? customer}) {
-    if (customer == null && !service.canWrite) return Future.value();
-    return showDialog<Json>(
+  Future<Json?> edit(BuildContext context, {Json? customer}) async {
+    if (customer == null && !service.canWrite) {
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('add_customer'.tr),
+          content: Text((service.writeBlocker ?? 'READ_ONLY').tr),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text('close'.tr),
+            ),
+          ],
+        ),
+      );
+      return null;
+    }
+    return showResponsiveDialog<Json>(
       context: context,
       barrierDismissible: false,
       builder: (_) =>

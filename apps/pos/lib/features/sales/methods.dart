@@ -42,7 +42,13 @@ extension SaleMethods on SaleController {
   }
 
   Future<void> addProduct(BuildContext context, Json product) async {
-    if (!service.cartEditable) return;
+    if (!service.cartEditable) {
+      if (service.billRequested && !service.busy.value &&
+          !service.commandPending.value) {
+        await _explainRequestedBill(context);
+      }
+      return;
+    }
     final generation = service.billGeneration;
     final line =
         product['is_open_product'] != true && jsonRows(product['portions']).isEmpty &&
@@ -57,8 +63,53 @@ extension SaleMethods on SaleController {
     if (added != null) selectedLine.value = added;
   }
 
-  Future<void> pay(BuildContext context, int total) async {
-    if (!_validatePayment(total)) return;
+  Future<void> _explainRequestedBill(
+    BuildContext context, {
+    String messageKey = 'requested_bill_edit_message',
+  }) async {
+    if (_requestedBillPromptOpen || isClosed) return;
+    _requestedBillPromptOpen = true;
+    final generation = service.billGeneration;
+    final actor = service.operator.value?.id;
+    final profile = service.installation.value?.profileId;
+    try {
+      final cancelPrint = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text('requested_bill_edit_title'.tr),
+          content: Text(messageKey.tr),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text('cancel'.tr),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text('cancel_print_bill'.tr),
+            ),
+          ],
+        ),
+      );
+      if (cancelPrint == true && context.mounted && !isClosed &&
+          generation == service.billGeneration &&
+          actor == service.operator.value?.id &&
+          profile == service.installation.value?.profileId &&
+          service.billRequested) {
+        await cancelPrintBill(context);
+      }
+    } finally {
+      _requestedBillPromptOpen = false;
+    }
+  }
+
+  Future<void> pay(
+    BuildContext context,
+    int total, {
+    VoidCallback? onCompleted,
+  }) async {
+    if (!await _validatePayment(context, total) || !context.mounted || isClosed) {
+      return;
+    }
     final generation = service.billGeneration;
     final operator = service.operator.value;
     final profileId = service.installation.value?.profileId;
@@ -76,6 +127,7 @@ extension SaleMethods on SaleController {
       types: service.quotePaymentTypes,
       defaultType: service.config['default_payment_type_id'] as String?,
       tipsEnabled: service.supportsSaleTips,
+      currencyRoundingEnabled: service.currencyRoundingEnabled,
       receiptTemplates: PosReceiptSettings.templates(service.config),
       requestedTemplateName: service.requestedTemplateName,
       customer: service.selectedCustomer,
@@ -93,15 +145,23 @@ extension SaleMethods on SaleController {
         generation != service.billGeneration ||
         operator.id != service.operator.value?.id ||
         profileId != service.installation.value?.profileId ||
-        !_validatePayment(total)) {
+        !await _validatePayment(context, total)) {
       return;
     }
-    await service.checkout(payment.entries, tip: payment.tip, printReceipt: payment.printReceipt, receiptTemplate: payment.receiptTemplate);
+    await service.checkout(
+      payment.entries,
+      tip: payment.tip,
+      printReceipt: payment.printReceipt,
+      receiptTemplate: payment.receiptTemplate,
+      onCompleted: onCompleted,
+    );
   }
 
-  Future<void> quickPay(BuildContext context) async {
+  Future<void> quickPay(BuildContext context, {VoidCallback? onCompleted}) async {
     final total = service.cartPreviewTotal;
-    if (!_validatePayment(total)) return;
+    if (!await _validatePayment(context, total) || !context.mounted || isClosed) {
+      return;
+    }
     final generation = service.billGeneration;
     final operatorId = service.operator.value?.id;
     final profileId = service.installation.value?.profileId;
@@ -109,7 +169,7 @@ extension SaleMethods on SaleController {
 
     try {
       final tender = _quickPayTender(total);
-      final confirmation = tender == null
+      var confirmation = tender == null
           ? 'payment_settle_confirm'.trParams({
               'amount': total.toMinorCurrency(service.currency),
             })
@@ -117,6 +177,13 @@ extension SaleMethods on SaleController {
               'amount': tender.amount.toMinorCurrency(tender.currency),
               'method': tender.name,
             });
+      if (tender != null) {
+        final rounding = service.paymentRounding([{
+          'payment_type_id': tender.id, 'currency': tender.currency,
+          'amount_minor': tender.amount,
+        }]);
+        if (rounding != 0) confirmation += '\n${'currency_rounding'.tr}: ${rounding.toMinorCurrency(service.currency)}';
+      }
       final templates = PosReceiptSettings.templates(service.config);
       var selected = preferredReceiptTemplate(templates, service.requestedTemplateName);
       final printReceipt = await showDialog<bool>(
@@ -152,7 +219,7 @@ extension SaleMethods on SaleController {
           generation != service.billGeneration ||
           operatorId != service.operator.value?.id ||
           profileId != service.installation.value?.profileId ||
-          !_validatePayment(total)) {
+          !await _validatePayment(context, total)) {
         return;
       }
       if (_quickPayTender(total) != tender) {
@@ -168,7 +235,9 @@ extension SaleMethods on SaleController {
             'entry_type': 'tender',
           },
       ], closeSaleOnSuccess: true, printReceipt: printReceipt,
-        receiptTemplate: templates.length > 1 && printReceipt ? selected.toJson() : null);
+        receiptTemplate: templates.length > 1 && printReceipt ? selected.toJson() : null,
+        onCompleted: onCompleted,
+      );
     } on FormatException catch (error) {
       service.register.showError(error);
     }
@@ -203,17 +272,39 @@ extension SaleMethods on SaleController {
         throw const FormatException('quick_pay_amount_unavailable');
       }
     }
-    if (amount <= 0 || amount > maxPosAmount || baseAmount != total) {
+    if (amount <= 0 || amount > maxPosAmount ||
+        (baseAmount != total && (!service.currencyRoundingEnabled || type['kind'] != 'cash'))) {
       throw const FormatException('quick_pay_amount_unavailable');
     }
     return (id: id, name: name, currency: currency, amount: amount);
   }
 
-  bool _validatePayment(int total) {
+  Future<void> _promptOperatingSetup(BuildContext context) async {
+    if (!context.mounted || isClosed || _confirmingOperatingSetup) return;
+    final open = onOpenOperatingSetup;
+    if (open == null) {
+      service.message.value = service.requiresCashierShift
+          ? 'CASHIER_SHIFT_REQUIRED'
+          : 'WORKING_DAY_REQUIRED';
+      return;
+    }
+    _confirmingOperatingSetup = true;
+    try {
+      await open(context);
+    } finally {
+      _confirmingOperatingSetup = false;
+    }
+  }
+
+  Future<bool> _validatePayment(BuildContext context, int total) async {
     if (service.cart.isEmpty || service.busy.value) return false;
     final blocker = service.paymentBlocker;
     if (blocker != null) {
-      service.message.value = blocker;
+      if (blocker == 'WORKING_DAY_REQUIRED' || blocker == 'CASHIER_SHIFT_REQUIRED') {
+        await _promptOperatingSetup(context);
+      } else {
+        service.message.value = blocker;
+      }
       return false;
     }
     if (total != service.cartTotal) {
@@ -232,17 +323,25 @@ extension SaleMethods on SaleController {
     bool startNew = false,
   }) async {
     final alreadyRequested = startNew && service.billRequested;
-    final canSubmit = startNew ? service.canSubmitAndNew : service.canSubmit;
+    final canSubmit = startNew ? service.canSubmitAndNew : service.canStartSubmit;
     if (_confirmingSubmit || (!alreadyRequested && !canSubmit)) return;
     final generation = service.billGeneration;
     _confirmingSubmit = true;
     try {
+      if (!alreadyRequested && service.register.needsOperatingSetup) {
+        await _promptOperatingSetup(context);
+        return;
+      }
       if (!alreadyRequested && !await app.onConfirm('cart_submit_confirm'.tr)) {
         return;
       }
       if (!context.mounted ||
           isClosed ||
           generation != service.billGeneration) {
+        return;
+      }
+      if (!alreadyRequested && service.register.needsOperatingSetup) {
+        await _promptOperatingSetup(context);
         return;
       }
       final started = alreadyRequested
@@ -761,6 +860,7 @@ extension SaleMethods on SaleController {
     if (!line.canEditQuantity || !service.cartEditable) return;
     final value = await app.input_number(
       title: 'cart_qty'.tr,
+      useDeviceKeyboardOnMobile: true,
       value: line.quantity,
       isFloat: true,
       decimalPlaces: 3,

@@ -9,6 +9,7 @@ import 'package:emenu_pos/features/register/register_controller.dart';
 import 'package:emenu_pos/features/sales/sale_binding.dart';
 import 'package:emenu_pos/features/sales/sale_controller.dart';
 import 'package:emenu_pos/features/sales/sale/sale_service.dart';
+import 'package:emenu_pos/shared/forms/number_pad.dart';
 import 'package:emenu_pos/ui/translations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -263,9 +264,13 @@ void main() {
     },
   );
 
-  for (final size in [const Size(1100, 850), const Size(390, 844)]) {
+  for (final (platform, size) in [
+    (TargetPlatform.windows, const Size(1100, 850)),
+    (TargetPlatform.android, const Size(390, 844)),
+    (TargetPlatform.iOS, const Size(1100, 850)),
+  ]) {
     testWidgets(
-      'product tap, preset matching, keypad edits and deletion at ${size.width}',
+      'product tap, preset matching, price edits and deletion on ${platform.name}',
       (tester) async {
         final db = RegisterDatabase(NativeDatabase.memory());
         final register = RegisterController(db);
@@ -296,6 +301,7 @@ void main() {
         final controller = Get.find<SaleController>();
         await tester.pumpWidget(
           GetMaterialApp(
+            theme: ThemeData(platform: platform),
             translations: PosTranslations(),
             locale: Locale(size.width < 600 ? 'km' : 'en'),
             supportedLocales: const [Locale('en'), Locale('km')],
@@ -349,8 +355,17 @@ void main() {
         );
         await tester.tap(find.widgetWithText(ListTile, 'Special soup'));
         await tester.pumpAndSettle();
-        await tester.ensureVisible(find.widgetWithText(OutlinedButton, '7'));
-        await tester.tap(find.widgetWithText(OutlinedButton, '7'));
+        if (platform == TargetPlatform.windows) {
+          await tester.ensureVisible(find.widgetWithText(OutlinedButton, '7'));
+          await tester.tap(find.widgetWithText(OutlinedButton, '7'));
+        } else {
+          expect(find.byType(NumberPad), findsNothing);
+          expect(find.widgetWithText(OutlinedButton, '.'), findsNothing);
+          final field = find.byKey(const ValueKey('open-product-price'));
+          expect(tester.widget<TextField>(field).keyboardType.decimal, isTrue);
+          await tester.ensureVisible(field);
+          await tester.enterText(field, '7');
+        }
         await tester.tap(find.text('confirm'.tr));
         await tester.pumpAndSettle();
         expect(register.sales.cart.last.name('en'), 'Special soup');

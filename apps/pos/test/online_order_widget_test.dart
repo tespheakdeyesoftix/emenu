@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:drift/native.dart';
 import 'package:emenu_pos/core/register_database.dart';
+import 'package:emenu_pos/core/device_mode.dart';
 import 'package:emenu_pos/core/register_authority.dart';
 import 'package:emenu_pos/core/pos_api.dart';
 import 'package:emenu_pos/features/notifications/notification_controller.dart';
@@ -112,6 +113,7 @@ void main() {
     Size size, {
     bool shell = false,
     Locale locale = const Locale('en'),
+    bool settle = true,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -147,7 +149,7 @@ void main() {
               ),
       ),
     );
-    await tester.pumpAndSettle();
+    if (settle) await tester.pumpAndSettle();
   }
 
   Future<void> capture(WidgetTester tester, String name) async {
@@ -162,6 +164,54 @@ void main() {
       await file.parent.create(recursive: true);
       await file.writeAsBytes(bytes!.buffer.asUint8List());
       image.dispose();
+    });
+  }
+
+  for (final onlineEnabled in [false, true]) {
+    testWidgets('Khmer mobile drawer fits on first frame with online=$onlineEnabled', (tester) async {
+      register.tab.value = RegisterController.sellTab;
+      register.snapshot.value!['context']['profile']['config']['accept_online_order'] = onlineEnabled;
+      await mount(tester, const Size(360, 800), shell: true,
+          locale: const Locale('km'), settle: false);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byIcon(Icons.menu));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.takeException(), isNull);
+      final row = find.byKey(const ValueKey('notification-drawer-entry'));
+      void expectDrawerFits() {
+        final tile = tester.widget<ListTile>(row);
+        final leading = find.descendant(of: row, matching: find.byWidget(tile.leading!));
+        final title = find.descendant(of: row, matching: find.byWidget(tile.title!));
+        expect(tester.getSize(leading).width, lessThanOrEqualTo(48));
+        expect(tester.getSize(title).width, greaterThan(120));
+        expect(tester.getSize(row).height, lessThan(112));
+        expect(find.byType(ErrorWidget), findsNothing);
+        for (final badgeText in find.descendant(of: leading,
+            matching: find.byType(Text)).evaluate()) {
+          expect(tester.getRect(find.byWidget(badgeText.widget)).right,
+              lessThanOrEqualTo(tester.getRect(title).left));
+        }
+      }
+      expectDrawerFits();
+      await capture(tester, 'drawer-first-frame-$onlineEnabled');
+      Get.find<NotificationController>().jobs.assignAll([
+        for (var i = 0; i < 1000; i++) {'bill_id': 'bill_$i'},
+      ]);
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expectDrawerFits();
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expectDrawerFits();
+      await capture(tester, 'drawer-large-text-$onlineEnabled');
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(find.byType(NotificationScreen), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
     });
   }
 
@@ -545,9 +595,10 @@ void main() {
       },
     );
   }
-  testWidgets(
-    'mobile details select items and stage POS without accepting remotely',
+  for (final mobileOrderMode in [false, true]) testWidgets(
+    'mobile details select items and stage POS without accepting remotely (order mode=$mobileOrderMode)',
     (tester) async {
+      register.deviceMode.value = mobileOrderMode ? DeviceMode.mobileOrder : DeviceMode.pos;
       await mount(tester, const Size(390, 844));
       await tester.tap(find.text('#261111-001'));
       await tester.pumpAndSettle();
@@ -567,7 +618,8 @@ void main() {
       expect(register.sales.cart.single.submitted, isFalse);
       expect(register.tab.value, RegisterController.sellTab);
       expect(await service.store.records('store'), isEmpty);
-      expect(register.sales.paymentBlocker, 'online_submit_first');
+      expect(register.sales.paymentBlocker,
+          mobileOrderMode ? 'device_mode_order_only' : 'online_submit_first');
       await tester.pumpWidget(const SizedBox());
     },
   );

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../shared/detail_dialog.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
@@ -84,7 +85,8 @@ class _SaleScreenSettingDialogWidgetState
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: !_saving,
-    child: AlertDialog(
+    child: ResponsiveFormDialog(
+      canPop: !_saving,
       scrollable: true,
       title: Text('sell_screen_settings'.tr),
       content: SizedBox(

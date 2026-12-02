@@ -1,6 +1,11 @@
 import 'pos_api.dart';
+import 'device_mode.dart';
 
 bool allowsUserAction(Json context, String role, String permission) {
+  if (isMobileOrderContext(context) &&
+      mobileOrderBlockedPermissions.contains(permission)) {
+    return false;
+  }
   if (role == 'owner') return true;
   final settings = jsonObject(jsonObject(context['operator'] ?? const {})['permissions'] ?? const {});
   final value = settings[permission];

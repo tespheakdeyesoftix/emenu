@@ -242,7 +242,9 @@ before(async () => {
             const input=await request.json();
             const result=input.action==='detail'
               ? await env.ADMIN.businessDetail(input.actor??'super@example.test',input.business)
-              : await env.ADMIN.updateBusinessControlPages(input.actor??'super@example.test',input.business,input.settings);
+              : input.action==='support'
+                ? await env.ADMIN.createSupportSession(input.actor??'super@example.test',input.business)
+                : await env.ADMIN.updateBusinessControlPages(input.actor??'super@example.test',input.business,input.settings);
             return Response.json(result.ok?result.data:{error:result.error},{status:result.ok?200:result.status});
           }}`,
         },
@@ -485,7 +487,7 @@ test("POS subscription limits apply across branches and use the paid sale date",
     assert.deepEqual(await checkout(first, 200, checkoutKey), paid);
     assert.deepEqual(
       (await status(await request("/api/admin/workspace-access", admin), 200)).accessibleControlPages,
-      ["users", "sellingOverview", "posProfiles", "documentSeries", "revenueGroups", "deliveryCompanies", "posSaleTypes", "posPaymentTypes", "printers", "posCustomers", "salesList"],
+      ["users", "sellingOverview", "posProfiles", "documentSeries", "revenueGroups", "deliveryCompanies", "posSaleTypes", "posPaymentTypes", "printers", "posCustomers", "salesList", "pendingSales", "tablePlan", "workingDays", "cashierShifts", "saleSummaryReport", "saleTransactionReport", "hourlySaleSummary", "topSaleReport", "paymentTypeBreakdown", "voidSaleReport"],
     );
     const choices = await adminWrite("/profile-options", "GET", undefined, 200);
     assert.ok(choices.branches.some((branch) => branch.id === main));
@@ -2668,6 +2670,7 @@ test("POS profiles restrict table groups to their branch and apply the saved gro
   const token = await start(profile);
   const tableIds = async (query = "") => (await read(token, "/tables" + query)).tables.map(({ id }) => id);
   assert.deepEqual(await tableIds(), ["table-bar", "table-room"]);
+  assert.deepEqual((await read(token, "/table-groups")).table_groups.map(g => g.id), groups);
   assert.deepEqual(await tableIds("?page_size=1&page=2"), ["table-room"]);
   await write(token, "/sales", { lines: [coffee()], table_id: "table-a" }, 404);
   const bill = await write(token, "/sales", { lines: [coffee()], table_id: "table-bar" });
@@ -2679,12 +2682,80 @@ test("POS profiles restrict table groups to their branch and apply the saved gro
   assert.deepEqual(await tableIds(), ["table-bar", "table-room"]);
   await write(token, `/sales/${bill.id}/cancel`, { revision: bill.revision, reason: "Test" }, 200);
   assert.deepEqual(await tableIds(), ["table-room", "table-bar"]);
+  assert.deepEqual((await read(token, "/table-groups")).table_groups.map(g => g.id), nextGroups);
 
   const legacy = await newProfile("Legacy table groups");
   await prepare("UPDATE pos_profiles SET config_json=json_remove(config_json,'$.table_group_ids') WHERE id=?", legacy.id).run();
   const legacyTables = (await read(await start(legacy), "/tables")).tables.map(({ id }) => id);
   assert.ok(legacyTables.includes("table-a"));
   assert.deepEqual(legacyTables.filter((id) => ["table-room", "table-bar"].includes(id)), ["table-room", "table-bar"]);
+});
+
+test("table layouts round-trip JSON with scoped access, validation, revision checks and safe retries", async () => {
+  await prepare("INSERT INTO table_groups(id,business_id,branch_id,name) VALUES ('layout-excluded','cafe',?,'Excluded layout')", main).run();
+  const profile = await newProfile("Layout editor", { table_group_ids: ["patio"] });
+  const token = await start(profile);
+  const endpoint = "/table-groups/patio/layout";
+  assert.equal((await read(token, "/context")).capabilities.table_layout_config, true);
+  const groups = await read(token, "/table-groups?page_size=1");
+  assert.deepEqual(groups.table_groups.map(g => g.id), ["patio"]);
+  assert.equal(groups.table_groups[0].table_layout_config, null);
+  assert.equal(groups.table_groups[0].table_layout_revision, 0);
+  assert.equal((await read(token, "/table-groups?page_size=1&page=2")).table_groups.length, 0);
+  await read(token, "/table-groups/other-patio/layout", 404);
+  await read(discovery, "/table-groups", 403);
+  await status(await request(prefix + endpoint, null), 401);
+  const config = { version: 1, canvas: { width: 1200, height: 800 }, tables: [
+    { table_id: "table-a", x: 40.5, y: 60, width: 160, height: 100, shape: "rounded_rectangle" },
+  ] };
+  const payload = { revision: 0, table_layout_config: config };
+  const key = randomUUID();
+  const saved = await write(token, endpoint, payload, 200, key, "PUT");
+  assert.deepEqual(saved.table_layout_config, config);
+  assert.equal(saved.table_layout_revision, 1);
+  assert.deepEqual(await read(token, endpoint), saved);
+  assert.deepEqual((await read(token, "/table-groups")).table_groups[0], saved);
+  assert.deepEqual(await write(token, endpoint, payload, 200, key, "PUT"), saved);
+  assert.equal((await write(token, endpoint, payload, 409, randomUUID(), "PUT")).code, "TABLE_LAYOUT_CONFLICT");
+  await write(token, endpoint, { ...payload, revision: 1 }, 409, key, "PUT");
+  await status(await request(prefix + endpoint, token, "PUT", { ...payload, revision: 1 }), 400);
+  for (const bad of [
+    "{}", [], { ...config, version: 2 }, { ...config, canvas: { width: 0, height: 800 } },
+    { ...config, tables: [...config.tables, ...config.tables] },
+    ...[{ x: -1 }, { width: 0 }, { y: 790 }, { shape: "triangle" }, { shape: "circle" },
+      { table_id: "table-b" }, { table_id: "missing" }, { x: "40" }, { shape: ["circle"] }]
+      .map(overrides => ({ ...config, tables: [{ ...config.tables[0], ...overrides }] })),
+  ]) await write(token, endpoint, { revision: 1, table_layout_config: bad }, 400, randomUUID(), "PUT");
+  assert.equal((await read(token, endpoint)).table_layout_revision, 1);
+  const shared = await start(await newProfile("Shared layout reader", { table_group_ids: ["patio"] }));
+  assert.deepEqual((await read(shared, endpoint)).table_layout_config, config);
+  const disabled = await start(await newProfile("No table layouts", { table_mode: "disabled" }));
+  assert.deepEqual((await read(disabled, "/table-groups")).table_groups, []);
+  await write(disabled, endpoint, { revision: 1, table_layout_config: null }, 404, randomUUID(), "PUT");
+  const excluded = await start(await newProfile("Other layout group", { table_group_ids: ["layout-excluded"] }));
+  await read(excluded, endpoint, 404);
+  await write(excluded, endpoint, { revision: 1, table_layout_config: null }, 404, randomUUID(), "PUT");
+  const foreign = await start(await newProfile("Foreign layout", {}, "other-branch"));
+  await write(foreign, endpoint, { revision: 1, table_layout_config: null }, 404, randomUUID(), "PUT");
+  const cleared = await write(token, endpoint, { revision: 1, table_layout_config: null }, 200, randomUUID(), "PUT");
+  assert.equal(cleared.table_layout_config, null);
+  assert.equal(cleared.table_layout_revision, 2);
+  const race = await Promise.all(["circle", "oval"].map(shape => request(prefix + endpoint, token, "PUT", {
+    revision: 2,
+    table_layout_config: { ...config, tables: [{ ...config.tables[0], width: 100, height: 100, shape }] },
+  }, randomUUID())));
+  assert.deepEqual(race.map(response => response.status).sort(), [200, 409]);
+  for (const response of race) await response.json();
+  assert.equal((await read(token, endpoint)).table_layout_revision, 3);
+  await prepare("UPDATE restaurant_tables SET is_active=0 WHERE id='table-a'").run();
+  try {
+    await write(token, endpoint, { revision: 3, table_layout_config: config }, 400, randomUUID(), "PUT");
+  } finally {
+    await prepare("UPDATE restaurant_tables SET is_active=1 WHERE id='table-a'").run();
+  }
+  assert.equal((await read(excluded, "/table-groups")).table_groups[0].id, "layout-excluded", "empty groups are listed");
+  await write(token, endpoint, { revision: 3, table_layout_config: null }, 200, randomUUID(), "PUT");
+  assert.equal((await read(token, "/tables")).tables[0].id, "table-a");
 });
 
 test("payment types keep their selected currency in profiles and at checkout", async () => {
@@ -3860,9 +3931,15 @@ test("POS profile cash float closing amount visibility defaults safely and round
   const token = await start(hidden);
   assert.equal(hidden.config[flag], false);
   assert.equal((await read(token, "/context")).profile.config[flag], false);
-  const listed = await read(discovery, "/profiles");
-  assert.equal(listed.profiles.find(row => row.id === hidden.id).config[flag], false);
-  assert.equal(listed.profiles.find(row => row.id === legacy.id).config[flag], true);
+  // Earlier tests create enough profiles to span multiple discovery pages.
+  const listed = [];
+  for (let page = 1; ; page++) {
+    const result = await read(discovery, "/profiles?page_size=100&page=" + page);
+    listed.push(...result.profiles);
+    if (!result.has_more) break;
+  }
+  assert.equal(listed.find(row => row.id === hidden.id).config[flag], false);
+  assert.equal(listed.find(row => row.id === legacy.id).config[flag], true);
 
   const config = { table_mode: "disabled", cashier_shift_enabled: true };
   const preserved = await adminWrite("/profiles/" + hidden.id, "PATCH", {
@@ -4819,6 +4896,152 @@ test("register thermal receipt settings round trip and survive profile edits", a
   const changed = await put({...bilingual,expected_variants_version:0},200);
   assert.equal(changed.pos_receipt.variants_version,1);
   await put({...bilingual,expected_variants_version:0},409);
+});
+
+test('sales dashboard reconciles currencies, discounts, reversals, live bills and scoped review records', async () => {
+  const f = await saleTypeFixture('dashboard-fixture');
+  const profile = await f.profile('Dashboard register');
+  const other = await f.profile('Other register');
+  const day = '2026-11-18';
+  const now = day + 'T05:00:00.000Z';
+  async function sale(id, changes = {}) {
+    const data = { id: 'dash-' + id, business_id: f.business, branch_id: f.branch, profile_id: profile.id,
+      status: 'paid', business_date: day, currency: 'USD', secondary_exchange_rate: '4000', tax_mode: 'exclusive', tax_rate_bps: 1000,
+      subtotal_minor: 1000, discount_minor: 200, tax_minor: 80, tax_1_amount: 80, total_minor: 881, tip_minor: 50,
+      customer_id: 'walk-in', customer_name: 'Guest', receipt_json: '{}', created_at: now, updated_at: now, settled_at: now,
+      created_by: f.owner, updated_by: f.owner, settled_by: f.owner, guest_cover: 2, ...changes };
+    const keys = Object.keys(data); await prepare(`INSERT INTO sales(${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`, ...Object.values(data)).run();
+    return data;
+  }
+  async function line(id, bill, subtotal, discount = 0, extra = {}) {
+    const data = { id, sale_id: bill.id, line_number: 1, product_id: f.product, product_name: 'Coffee', quantity: 1,
+      unit_price_minor: Math.abs(subtotal), price_list_id: 'normal', modifiers_json: '[]', subtotal_minor: subtotal,
+      discount_minor: discount, tax_minor: 0, total_minor: subtotal - discount, allow_discount: 1, ...extra };
+    await prepare(`INSERT INTO sale_products(${Object.keys(data).join(',')}) VALUES (${Object.keys(data).map(() => '?').join(',')})`, ...Object.values(data)).run();
+  }
+  async function payment(id, bill, amount, currency = bill.currency, extra = {}) {
+    const data = { id, sale_id: bill.id, line_number: 1, payment_type_id: f.tender(1).payment_type_id, payment_type_name: 'Cash', payment_kind: 'cash', currency,
+      entry_type: amount < 0 ? bill.reverses_sale_id ? 'reversal' : 'change' : 'tender', amount_minor: amount, ...extra };
+    await prepare(`INSERT INTO sale_payments(${Object.keys(data).join(',')}) VALUES (${Object.keys(data).map(() => '?').join(',')})`, ...Object.values(data)).run();
+  }
+  const a = await sale('a');
+  await line('dash-line-a1', a, 600);
+  await line('dash-line-a2', a, 400, 100, { line_number: 2, base_price_override_minor: 400, price_change_reason: 'Manager price' });
+  await line('dash-line-free', a, 0, 0, { line_number: 3, is_free: 1, free_reason: 'Service recovery' });
+  await line('dash-line-void', a, 900, 0, { line_number: 4, status: 'void', void_reason: 'Wrong item' });
+  await payment('dash-payment-a1', a, 1000);
+  await payment('dash-payment-a2', a, -69, 'USD', { line_number: 2 });
+  const b = await sale('b', { profile_id: other.id, currency: 'KHR', secondary_exchange_rate: '0.00025', subtotal_minor: 8000, discount_minor: 0, tax_minor: 0, tax_1_amount: 0, total_minor: 8000, tip_minor: 0, guest_cover: null });
+  await line('dash-line-b', b, 8000, 0, { quantity: 0.5 }); await payment('dash-payment-b', b, 8000);
+  const original = await sale('original', { business_date: '2026-11-17', subtotal_minor: 300, discount_minor: 30, tax_minor: 27, tax_1_amount: 27, total_minor: 297, tip_minor: 0, guest_cover: null });
+  await line('dash-line-original', original, 300, 30); await payment('dash-payment-original', original, 297);
+  const reversal = await sale('reverse', { reverses_sale_id: original.id, subtotal_minor: -300, discount_minor: -30, tax_minor: -27, tax_1_amount: -27, total_minor: -297, tip_minor: 0, guest_cover: null, reason: 'Returned order' });
+  await line('dash-line-reverse', reversal, -300, -30, { quantity: -1 }); await payment('dash-payment-reverse', reversal, -297);
+  const open = await sale('open', { status: 'open', business_date: '2026-11-15', settled_at: null, settled_by: null });
+  await payment('dash-payment-cancelled', open, 931, 'USD', { cancelled_at_revision: 2 });
+  await prepare("INSERT INTO pos_sale_reopens(sale_id,paid_revision,reopened_at,reopened_by,reason,paid_snapshot_json) VALUES (?,1,?,?,'Fix bill','{}')", open.id, now, f.owner).run();
+  await sale('merged', { status: 'cancelled', reason: 'Merge bill into dash-a', settled_at: null });
+  await sale('cancelled', { status: 'cancelled', reason: 'Customer left', settled_at: null });
+  await prepare(`INSERT INTO cashier_shifts(id,business_id,branch_id,profile_id,opened_at,opened_by,closed_at,closed_by,payment_types_json,business_date)
+    VALUES ('dash-closed',?,?,?, ?,?, ?,?,'[]',?)`, f.business, f.branch, profile.id, day + 'T01:00:00Z', f.owner, day + 'T04:00:00Z', f.owner, day).run();
+  await prepare(`INSERT INTO cashier_shifts(id,business_id,branch_id,profile_id,opened_at,opened_by,payment_types_json,business_date)
+    VALUES ('dash-active',?,?,?, ?,?,'[]',?)`, f.business, f.branch, profile.id, now, f.owner, day).run();
+  await prepare("INSERT INTO cashier_shift_closing_counts(shift_id,payment_type_id,payment_type_name,currency,expected_minor,declared_minor,note) VALUES ('dash-closed',?,'Cash','USD',1000,900,'Recount needed')", f.tender(1).payment_type_id).run();
+  await prepare("INSERT INTO cash_floats(id,shift_id,payment_type_id,currency,kind,amount_minor,reason,created_at,created_by) VALUES ('dash-cash','dash-closed',?,'USD','cash_out',100,'Supplies',?,?)", f.tender(1).payment_type_id, now, f.owner).run();
+  const path = '/dashboard?from=' + day + '&to=' + day;
+  const get = (suffix = '', expected = 200) => adminWrite(path + suffix, 'GET', undefined, expected, f.token);
+  const report = await get();
+
+  assert.deepEqual(report.summary, { gross_minor: 1200, discounts_minor: 200, refunds_minor: 270, net_minor: 730, tax_minor: 53,
+    tips_minor: 50, currency_rounding_minor: 0, rounding_minor: 1, collected_minor: 834, completed_count: 2, refund_count: 1, guests: 2, covered_bills: 1, average_minor: 500, conversion_rounding_minor: 0 });
+  assert.equal(report.previous.net_minor, 270);
+  assert.deepEqual(report.tax_breakdown, [{ name: '', rate: 10, slot: 1, amount_minor: 53 }]);
+  assert.deepEqual(report.daily_trend, [{ label: day, net_minor: 730, count: 2, previous_minor: 270, previous_count: 1 }]);
+  const mtd = await adminWrite('/dashboard', 'GET', undefined, 200, f.token);
+  assert.equal(mtd.meta.from, mtd.meta.today.slice(0, 8) + '01');
+  assert.equal(mtd.meta.to, mtd.meta.today);
+  assert.equal(mtd.daily_trend.length, Number(mtd.meta.today.slice(8)));
+  assert.equal(report.trend[12].net_minor, 730);
+  assert.equal(report.trend.reduce((sum, row) => sum + row.net_minor, 0), 730);
+  for (const key of ['products', 'categories', 'revenue_groups', 'branches', 'cashiers', 'sale_types']) assert.equal(report.breakdowns[key].reduce((sum, row) => sum + row.net_minor, 0), 730, key);
+  assert.equal(report.breakdowns.products.reduce((sum, row) => sum + row.quantity, 0), 2.5);
+  assert.equal(report.breakdowns.payments[0].net_minor, 834);
+  assert.equal(report.live.open_count, 1); assert.equal(report.live.outstanding_minor, 881);
+  assert.equal(report.live.oldest[0].id, open.id); assert.equal(report.live.shifts.length, 1);
+  assert.deepEqual(report.controls, { reversals: 1, cancelled: 1, merged: 1, voids: 1, complimentary: 1, overrides: 1, reopened: 1, cash: 1, variance: 1 });
+  const scoped = await get('&profile_id=' + other.id); assert.equal(scoped.summary.net_minor, 200); assert.equal(scoped.live.open_count, 0);
+  assert.deepEqual(scoped.tax_breakdown, []);
+  await prepare('UPDATE sales SET tax_1_amount=60,tax_2_amount=20,tax_rule_json=? WHERE id=?',
+    JSON.stringify({ tax_1_name: 'VAT', tax_1_rate: 7.5, tax_2_name: 'Service tax', tax_2_rate: 2.5 }), a.id).run();
+  const withTaxes = await get();
+  assert.equal(withTaxes.tax_breakdown.reduce((sum, tax) => sum + tax.amount_minor, 0), withTaxes.summary.tax_minor);
+  assert.ok(withTaxes.tax_breakdown.some(tax => tax.name === 'VAT' && tax.rate === 7.5 && tax.amount_minor === 60));
+  assert.ok(withTaxes.tax_breakdown.some(tax => tax.name === 'Service tax' && tax.rate === 2.5 && tax.amount_minor === 20));
+  assert.equal((await get('&comparison=off')).previous, null);
+  const empty = await adminWrite('/dashboard?from=2025-01-01&to=2025-01-01', 'GET', undefined, 200, f.token); assert.equal(empty.summary.net_minor, 0); assert.equal(empty.live.open_count, 1);
+  for (const kind of Object.keys(report.controls)) {
+    const review = await adminWrite('/dashboard/review?from=' + day + '&to=' + day + '&kind=' + kind, 'GET', undefined, 200, f.token);
+    assert.equal(review.total, 1, kind);
+    if (kind === 'variance') assert.equal(review.rows[0].amount_minor, -100);
+  }
+  const detail = await adminWrite('/dashboard/sales/' + open.id, 'GET', undefined, 200, f.token);
+  assert.equal(detail.payments.length, 0); assert.equal(detail.reopens.length, 1);
+  await adminWrite('/dashboard/sales/' + open.id + '?profile_id=' + other.id, 'GET', undefined, 404, f.token);
+  const sales = await adminWrite('/sales?business_date_from=' + day + '&business_date_to=' + day + '&profile_id=' + other.id + '&sort_by=activity_at', 'GET', undefined, 200, f.token);
+  assert.deepEqual(sales.sales.map(row => row.id), [b.id]);
+  // In-range unpaid bills (even with payments/guest covers) must not leak into KPIs.
+  // Move the existing reopened bill into the selected period to cover that case too.
+  await prepare('UPDATE sales SET business_date=? WHERE id=?', day, open.id).run();
+  for (const businessDate of [day, '2026-11-17']) {
+    for (const pendingStatus of ['open', 'submitted', 'bill_requested']) {
+      const key = 'pending-' + businessDate + '-' + pendingStatus;
+      const pending = await sale(key, { status: pendingStatus, business_date: businessDate, settled_at: null, settled_by: null,
+        subtotal_minor: 100000, discount_minor: 0, tax_minor: 10000, tax_1_amount: 10000, total_minor: 110000, tip_minor: 500, guest_cover: 99 });
+      await line(key + '-line', pending, 100000);
+      await payment(key + '-payment', pending, 110500);
+    }
+  }
+  const closedOnly = await get();
+  for (const key of ['summary', 'previous', 'daily_trend', 'tax_breakdown', 'breakdowns']) {
+    assert.deepEqual(closedOnly[key], withTaxes[key], 'Unpaid bills excluded from ' + key);
+  }
+  assert.equal(closedOnly.live.open_count, 7);
+  await get('&branch_id=other-branch', 404);
+  for (const query of ['from=2026-02-30', 'from=2024-01-01&to=2026-01-01', 'from=2026-12-01&to=2026-11-01', 'comparison=bad']) await adminWrite('/dashboard?' + query, 'GET', undefined, 400, f.token);
+  await status(await request(setup + path, null), 401);
+  await adminWrite('/dashboard/sales/' + a.id, 'GET', undefined, 404, admin);
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[\"sellingOverview\"]' WHERE id=?", f.business).run();
+  for (const suffix of ['/dashboard', '/dashboard/review?kind=cash', '/dashboard/sales/' + a.id]) await adminWrite(suffix, 'GET', undefined, 403, f.token);
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[]' WHERE id=?", f.business).run();
+  await account('dashboard-editor', f.business, 'editor');
+  const editor = (await status(await request('/api/auth/login', null, 'POST', { email: emailFor('dashboard-editor'), passwordProof: proofFor(emailFor('dashboard-editor')), authVersion: version }), 200)).token;
+  await adminWrite('/dashboard', 'GET', undefined, 403, editor);
+  await sale('invalid-rate', { currency: 'KHR', secondary_exchange_rate: '', subtotal_minor: 1000, discount_minor: 0, tax_minor: 0, total_minor: 1000, tip_minor: 0, guest_cover: null });
+  const incomplete = await get(); assert.equal(incomplete.meta.incomplete_sales, 1); assert.equal(incomplete.summary.net_minor, 730); assert.equal(incomplete.summary.completed_count, 3);
+});
+
+test('sales dashboard keyset paging includes every bill across business dates', async () => {
+  const f = await saleTypeFixture('dashboard-paging');
+  const profile = await f.profile('Paging register');
+  await prepare(`WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM numbers WHERE n<606)
+    INSERT INTO sales(id,business_id,branch_id,profile_id,status,business_date,currency,secondary_exchange_rate,
+      tax_mode,tax_rate_bps,subtotal_minor,tax_minor,total_minor,customer_id,customer_name,receipt_json,
+      created_at,updated_at,settled_at,created_by,updated_by,settled_by)
+    SELECT 'dashboard-page-'||printf('%04d',607-n),?,?,?,'paid',CASE WHEN n%2=0 THEN '2026-11-18' ELSE '2026-11-17' END,
+      'USD','4000','disabled',0,1,0,1,'walk-in','Guest','{}','2026-11-18T01:00:00Z','2026-11-18T01:00:00Z',
+      '2026-11-18T01:00:00Z',?,?,? FROM numbers`, f.business, f.branch, profile.id, f.owner, f.owner, f.owner).run();
+  await prepare(`INSERT INTO sale_products(id,sale_id,line_number,product_id,product_name,price_list_id,modifiers_json,
+    quantity,unit_price_minor,subtotal_minor,tax_minor,total_minor)
+    SELECT id||'-line',id,1,?,'Coffee','normal','[]',1,1,1,0,1 FROM sales WHERE business_id=?`, f.product, f.business).run();
+  await prepare(`INSERT INTO sale_payments(id,sale_id,line_number,payment_type_id,payment_type_name,payment_kind,currency,entry_type,amount_minor)
+    SELECT id||'-pay',id,1,?,'Cash','cash','USD','tender',1 FROM sales WHERE business_id=?`, f.tender(1).payment_type_id, f.business).run();
+  const report = await adminWrite('/dashboard?from=2026-11-18&to=2026-11-18', 'GET', undefined, 200, f.token);
+  assert.equal(report.summary.completed_count, 303); assert.equal(report.previous.completed_count, 303);
+  assert.equal(report.summary.net_minor, 303); assert.equal(report.previous.net_minor, 303);
+  assert.equal(report.breakdowns.products[0].net_minor, 303); assert.equal(report.summary.conversion_rounding_minor, 0);
+  const range = await adminWrite('/dashboard?from=2026-11-17&to=2026-11-18&comparison=off', 'GET', undefined, 200, f.token);
+  assert.equal(range.summary.completed_count, 606); assert.equal(range.trend.length, 2);
+  assert.deepEqual(range.trend.map(row => row.net_minor), [303, 303]);
 });
 
 async function saleTypeFixture(business) {
@@ -6084,4 +6307,1017 @@ test('Control module visibility persists independently of pages and blocks modul
   assert.deepEqual(await access(other.token),otherBefore);
   await set([]);detail=await rpc('detail');assert.deepEqual(detail.business.disabledControlPages,['priceLists']);
   assert.ok((await access()).includes('users'));assert.ok((await access()).includes('bookings'));assert.ok((await access()).includes('telegramNotifications'));
+});
+
+
+async function supportSessionFor(business) {
+  const proxy=await runtime.getWorker("sidebar-test");
+  const result=await status(await proxy.fetch("http://test/",{method:"POST",headers:{"content-type":"application/json"},
+    body:JSON.stringify({action:"support",business})}),200);
+  const token=new URLSearchParams(new URL(result.handoffUrl).hash.slice(1)).get("auth");
+  assert.ok(token);return token;
+}
+
+const supportSellingPages=["sellingOverview","salesList","posCustomers","posProfiles","documentSeries","posSaleTypes","posPaymentTypes","deliveryCompanies","printers"];
+const supportSellingPaths=["/overview","/sales","/customers","/profiles","/document-series","/sale-types","/payment-types","/delivery-companies","/printers"];
+
+test("Super Admin support sessions access enabled Selling pages and manage their business settings",async()=>{
+  const f=await saleTypeFixture("support-selling-crud");
+  const profile=await f.profile("Existing register");
+  const native=await start(profile,f.discovery);
+  const bill=await write(native,"/sales",{lines:[f.line]});
+  const token=await supportSessionFor(f.business);
+  const api=(path,method="GET",body,expected=200)=>adminWrite(path,method,body,expected,token);
+  const access=await status(await request("/api/admin/workspace-access",token),200);
+  assert.deepEqual(access.accessibleControlPages.filter(p=>supportSellingPages.includes(p)).toSorted(),supportSellingPages.toSorted());
+  const workspace=await status(await request("/api/admin/workspace",token),200);
+  assert.equal(workspace.business.id,f.business);assert.equal(workspace.supportSession.actorEmail,"super@example.test");
+  assert.equal(access.accessibleControlPages.includes("users"),false);
+  for(const path of supportSellingPaths)await api(path);
+  assert.ok((await api("/sales")).sales.some(sale=>sale.id===bill.id));
+  await api("/shift-audit");
+  await api("/profile-options");await api("/profile-quota");
+  assert.deepEqual((await api("/profile-users")).users.map(user=>user.id),[f.owner]);
+  const created=await api("/profiles","POST",{name:"Support register",branch_id:f.branch,config:f.settings},201);
+  const edited=await api("/profiles/"+created.id,"PATCH",{name:"Edited support register"});
+  assert.equal(edited.name,"Edited support register");
+  assert.equal((await api("/profiles/"+created.id)).id,created.id);
+  const staff=f.business+"-staff";await account(staff,f.business,"editor");
+  assert.deepEqual(await api("/profiles/"+created.id+"/grants","PUT",{user_ids:[staff]}),{user_ids:[staff]});
+  assert.deepEqual(await api("/profiles/"+created.id+"/grants"),{user_ids:[staff]});
+  const payment=await api("/payment-types","POST",{name:"Support QR",payment_type_group:"QR Payment",currency:"USD"},201);
+  assert.equal((await api("/payment-types/"+payment.id,"PATCH",{name:"Edited support QR"})).name,"Edited support QR");
+  const group=await api("/customer-groups","POST",{name:"Support customers"},201);
+  const customer=await api("/customers","POST",{name:"Support customer",customer_group_id:group.id},201);
+  assert.equal((await api("/customers/"+customer.id,"PATCH",{name:"Edited support customer"})).name,"Edited support customer");
+  await api("/customers/"+customer.id,"DELETE");await api("/customer-groups/"+group.id,"DELETE");
+  const series=await api("/document-series","POST",{name:"Support numbering",table_name:"sales",template:"SUP-{YYYY}-",reset:"yearly",digits:4},201);
+  const changedSeries=await api("/document-series/"+series.id,"PATCH",{revision:series.revision,name:"Edited support numbering"});
+  await api("/document-series/"+series.id+"/reset","POST",{revision:changedSeries.revision,expected_current:changedSeries.current,current:0});
+  await api("/document-series/"+series.id,"DELETE");
+  const types=await api("/sale-types");
+  const updatedTypes=await api("/sale-types","PUT",{revision:types.revision,sale_types:[...types.sale_types,{code:"support_sale",name:"Support sale",enabled:true,sort_order:4}]});
+  assert.ok(updatedTypes.sale_types.some(type=>type.code==="support_sale"));
+  const companies=await api("/delivery-companies");
+  const company=await api("/delivery-companies","POST",{revision:companies.revision,name:"Support courier"},201);
+  const editedCompany=await api("/delivery-companies/"+company.delivery_company.id,"PATCH",{revision:company.revision,name:"Edited support courier"});
+  await api("/delivery-companies/"+company.delivery_company.id,"DELETE",{revision:editedCompany.revision});
+  const printer=await api("/printers","POST",{printer_name:"Support kitchen",printer_type:"KOT Printer",group_item_by:"Order"},201);
+  assert.equal((await api("/printers/"+printer.id,"PATCH",{printer_name:"Edited support kitchen"})).printer_name,"Edited support kitchen");
+  await api("/printers/"+printer.id+"/products");
+  assert.deepEqual(await api("/printers/"+printer.id+"/products","POST",{product_ids:[f.product]}),{matched:1,added:1,already_assigned:0});
+  assert.equal((await api("/printers/"+printer.id+"/products","POST",{product_ids:[f.product]})).already_assigned,1);
+  await api("/printers/"+printer.id,"DELETE",undefined,409);
+  await prepare("DELETE FROM product_printers WHERE business_id=? AND printer_id=?",f.business,printer.id).run();
+  await api("/printers/"+printer.id,"DELETE");
+  await api("/profiles/"+created.id,"PATCH",{is_active:false});
+  await status(await request("/api/admin/users",token),403);
+  await read(token,"/context",401);
+  assert.equal((await read(native,"/sales/"+bill.id)).id,bill.id);
+  assert.equal(await prepare("SELECT COUNT(*) AS n FROM super_admin_audit_log WHERE business_id=? AND action='support_session.created'",f.business).first("n"),1);
+});
+
+test("support Selling management keeps tenant, hidden page, module and session boundaries",async()=>{
+  const f=await saleTypeFixture("support-selling-scopes"),other=await saleTypeFixture("support-selling-foreign");
+  const token=await supportSessionFor(f.business);
+  const api=(path,method="GET",body,expected=200)=>adminWrite(path,method,body,expected,token);
+  const foreignProfile=await other.profile("Foreign register");
+  const foreignCustomer=await adminWrite("/customers","POST",{name:"Foreign customer"},201,other.token);
+  const foreignPrinter=await adminWrite("/printers","POST",{printer_name:"Foreign kitchen",printer_type:"KOT Printer",group_item_by:"Order"},201,other.token);
+  const foreignSeries=(await other.options()).document_series[0];
+  const snapshot=await prepare("SELECT selling_settings_json FROM businesses WHERE id=?",other.business).first("selling_settings_json");
+  for(const path of ["/profiles/"+foreignProfile.id,"/payment-types/"+other.settings.default_payment_type_id,
+    "/customers/"+foreignCustomer.id,"/printers/"+foreignPrinter.id,"/document-series/"+foreignSeries.id,
+    "/delivery-companies/"+other.deliveryCompany.id]){
+    await api(path,"GET",undefined,404);await api(path,"PATCH",{name:"Wrong business",printer_name:"Wrong business"},404);
+  }
+  await api("/profiles/"+foreignProfile.id+"/grants","PUT",{user_ids:[]},404);
+  await api("/printers/"+foreignPrinter.id+"/products","POST",{product_ids:[f.product]},404);
+  await api("/profiles","POST",{name:"Wrong branch",branch_id:other.branch,config:f.settings},400);
+  await api("/printers","POST",{business_id:other.business,printer_name:"Wrong owner"},400);
+  assert.equal(await prepare("SELECT selling_settings_json FROM businesses WHERE id=?",other.business).first("selling_settings_json"),snapshot);
+  assert.equal(await prepare("SELECT name FROM pos_profiles WHERE id=?",foreignProfile.id).first("name"),"Foreign register");
+  assert.equal(await prepare("SELECT name FROM pos_customers WHERE id=?",foreignCustomer.id).first("name"),"Foreign customer");
+  assert.equal(await prepare("SELECT printer_name FROM printers WHERE id=?",foreignPrinter.id).first("printer_name"),"Foreign kitchen");
+  for(let i=0;i<supportSellingPages.length;i++){
+    const page=supportSellingPages[i],path=supportSellingPaths[i];
+    await prepare("UPDATE businesses SET disabled_control_pages_json=? WHERE id=?",JSON.stringify([page]),f.business).run();
+    const visible=(await status(await request("/api/admin/workspace-access",token),200)).accessibleControlPages;
+    assert.equal(visible.includes(page),false,page);
+    assert.equal((await api(path,"GET",undefined,403)).code,"CONTROL_PAGE_DISABLED");
+    assert.equal((await api(path,"POST",{},403)).code,"CONTROL_PAGE_DISABLED");
+  }
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[]',disabled_control_modules_json=? WHERE id=?",JSON.stringify(["selling"]),f.business).run();
+  assert.equal((await status(await request("/api/admin/workspace-access",token),200)).accessibleControlPages.some(p=>supportSellingPages.includes(p)),false);
+  for(const path of supportSellingPaths){assert.equal((await api(path,"GET",undefined,403)).code,"CONTROL_PAGE_DISABLED");assert.equal((await api(path,"POST",{},403)).code,"CONTROL_PAGE_DISABLED");}
+  await prepare("UPDATE businesses SET disabled_control_modules_json='[]' WHERE id=?",f.business).run();
+  await api("/payment-types");
+  await prepare("UPDATE memberships SET role='editor' WHERE business_id=? AND user_id=?",f.business,f.owner).run();
+  assert.equal((await status(await request("/api/admin/workspace-access",token),200)).accessibleControlPages.some(p=>supportSellingPages.includes(p)),false);
+  await api("/payment-types","POST",{name:"Denied",currency:"USD"},403);
+  await prepare("UPDATE memberships SET role='owner' WHERE business_id=? AND user_id=?",f.business,f.owner).run();
+  await prepare("UPDATE sessions SET expires_at=datetime('now','-1 minute') WHERE token_hash=?",createHash('sha256').update(token).digest('hex')).run();
+  await status(await request("/api/admin/workspace-access",token),401);
+  await api("/printers","POST",{printer_name:"Expired"},401);
+  const replacement=await supportSessionFor(f.business);
+  await prepare("DELETE FROM sessions WHERE token_hash=?",createHash('sha256').update(replacement).digest('hex')).run();
+  await status(await request("/api/admin/workspace-access",replacement),401);
+});
+
+test("support Selling sessions still enforce POS plan eligibility and active profile quotas",async()=>{
+  const f=await saleTypeFixture("support-selling-plan");
+  await f.profile("Only allowed register");
+  await db.batch([
+    prepare("INSERT INTO subscription_plans(id,code,name,pos_enabled,max_pos_profiles) VALUES (?,?,?,1,1)",f.business,f.business,"Support quota"),
+    prepare("INSERT INTO business_subscriptions(id,business_id,plan_id,status) VALUES (?,?,?,'active') ON CONFLICT(business_id) DO UPDATE SET plan_id=excluded.plan_id,status='active'",f.business,f.business,f.business),
+  ]);
+  const token=await supportSessionFor(f.business);
+  assert.equal((await adminWrite("/profiles","POST",{name:"Excess register",branch_id:f.branch,config:f.settings},409,token)).code,"PLAN_POS_PROFILE_LIMIT");
+  assert.equal((await adminWrite("/profile-quota","GET",undefined,200,token)).active,1);
+  await prepare("UPDATE subscription_plans SET pos_enabled=0 WHERE id=?",f.business).run();
+  assert.equal((await status(await request("/api/admin/workspace-access",token),200)).accessibleControlPages.some(p=>supportSellingPages.includes(p)),false);
+  assert.equal((await adminWrite("/printers","GET",undefined,403,token)).code,"PLAN_POS_DISABLED");
+  assert.equal((await adminWrite("/printers","POST",{printer_name:"Plan disabled"},403,token)).code,"PLAN_POS_DISABLED");
+});
+
+
+test("Admin operation lists filter before pagination and isolate business records and options", async () => {
+  const f = await saleTypeFixture("admin-operations-list");
+  const other = await saleTypeFixture("admin-operations-foreign");
+  const profile = await f.profile("Till 100%_ Main");
+  const foreignProfile = await other.profile("Foreign till");
+  const statements = [];
+  for (let index = 0; index < 28; index++) {
+    const day = f.business + "_day_" + String(index).padStart(2, "0");
+    const shift = f.business + "_shift_" + String(index).padStart(2, "0");
+    const date = index === 27 ? "2026-12-01" : "2026-11-30";
+    const closed = index === 27 ? null : "2026-11-30T18:00:00Z";
+    statements.push(
+      prepare(`INSERT INTO working_days(id,business_id,branch_id,business_date,timezone,opened_at,opened_by,closed_at,closed_by,document_number,base_currency)
+        VALUES (?,?,?,?,'Asia/Phnom_Penh','2026-11-30T08:00:00Z',?,?,? ,?,'USD')`,
+        day, f.business, f.branch, date, f.owner, closed, closed ? f.owner : null, "WD-" + index),
+      prepare(`INSERT INTO cashier_shifts(id,business_id,branch_id,profile_id,working_day_id,business_date,opened_at,opened_by,closed_at,closed_by,payment_types_json,base_currency,exchange_rate,document_number,note)
+        VALUES (?,?,?,?,?,?,'2026-11-30T09:00:00Z',?,?,?,'[]','USD','4100',?,'Morning 100%_')`,
+        shift, f.business, f.branch, profile.id, day, date, f.owner, closed, closed ? f.owner : null, "SHIFT-" + index),
+    );
+  }
+  await db.batch(statements);
+  const get = (path, expected = 200, token = f.token) => adminWrite(path, "GET", undefined, expected, token);
+  for (const kind of ["working-days", "cashier-shifts"]) {
+    const first = await get("/" + kind);
+    const second = await get("/" + kind + "?page=2");
+    assert.equal(first.total, 28);
+    assert.equal(first.records.length, 25);
+    assert.equal(first.has_more, true);
+    assert.equal(second.records.length, 3);
+    assert.equal(second.has_more, false);
+    assert.equal(new Set([...first.records, ...second.records].map(row => row.id)).size, 28);
+    const filtered = await get("/" + kind + "?business_date_from=2026-11-30&business_date_to=2026-11-30&status=closed&branch_id=" + f.branch + "&page_size=10&page=2");
+    assert.equal(filtered.total, 27);
+    assert.equal(filtered.records.length, 10);
+    assert.ok(filtered.records.every(row => row.business_date === "2026-11-30" && row.closed_at));
+    assert.equal((await get("/" + kind + "?status=open")).total, 1);
+    assert.equal((await get("/" + kind, 200, other.token)).total, 0);
+    const options = await get("/" + kind + "/filter-options");
+    assert.ok(options.profiles.some(row => row.id === profile.id));
+    assert.equal(options.profiles.some(row => row.id === foreignProfile.id), false);
+    assert.equal((await get("/" + kind + "?branch_id=" + other.branch)).total, 0);
+    assert.equal((await get("/" + kind + "?query=" + encodeURIComponent("100%_X"))).total, 0);
+    for (const query of ["status=paid", "business_date_from=2026-02-30", "business_date_to=bad", "business_date_from=2026-12-02&business_date_to=2026-12-01", "page_size=101", "query=" + "x".repeat(121), "branch_id=%27bad"])
+      await get("/" + kind + "?" + query, 400);
+  }
+  assert.equal((await get("/cashier-shifts?query=" + encodeURIComponent("100%_"))).total, 28);
+  assert.equal((await get("/cashier-shifts?query=SHIFT-27")).records[0].document_number, "SHIFT-27");
+  assert.equal((await get("/cashier-shifts?working_day_id=" + f.business + "_day_00")).total, 1);
+  assert.equal((await get("/cashier-shifts?profile_id=" + foreignProfile.id)).total, 0);
+});
+
+test("Admin operation details reconcile live and closed shifts and enforce page, tenant and support access", async () => {
+  const f = await saleTypeFixture("admin-operations-detail");
+  const other = await saleTypeFixture("admin-operations-detail-other");
+  const paymentId = f.settings.payment_types[0].id;
+  const profile = await f.profile("Detail register", {
+    working_day_enabled: true, cashier_shift_enabled: true,
+    payment_types: [{ id: paymentId, currency: "USD", allow_cash_float: true }],
+  });
+  const native = await start(profile, f.discovery);
+  const day = await write(native, "/working-days", {});
+  const shift = await write(native, "/cashier-shifts", { opening_cash: [f.tender(1000)], note: "Morning shift" });
+  await write(native, "/cashier-shifts/" + shift.id + "/cash-floats", { ...f.tender(250), kind: "cash_in", reason: "Top up" });
+  const bill = await write(native, "/sales", { lines: [f.line] });
+  await write(native, "/sales/" + bill.id + "/checkout", { revision: bill.revision, expected_total_minor: bill.total_minor, payments: [f.tender(bill.total_minor)] }, 200);
+  const get = (path, expected = 200, token = f.token) => adminWrite(path, "GET", undefined, expected, token);
+  const detail = await get("/cashier-shifts/" + shift.id);
+  assert.equal(detail.record.note, "Morning shift");
+  assert.equal(detail.record.profile_name, "Detail register");
+  assert.equal(detail.record.working_day_id, day.id);
+  assert.equal(detail.record.opened_by_name, f.owner);
+  assert.equal(detail.summary.sales[0].amount_minor, bill.total_minor);
+  assert.equal(detail.summary.payments[0].amount_minor, bill.total_minor);
+  assert.equal(detail.summary.drawer_counts[0].expected_minor, 1250 + bill.total_minor);
+  assert.equal(detail.summary.movements.length, 2);
+  assert.equal(detail.summary.closing_counts.length, 0);
+  let dayDetail = await get("/working-days/" + day.id);
+  assert.equal(dayDetail.record.open_shift_count, 1);
+  assert.equal(dayDetail.summary.shifts[0].document_number, shift.document_number);
+  assert.equal(dayDetail.summary.sales[0].amount_minor, bill.total_minor);
+  const preview = await reconciliation(native, shift);
+  await write(native, "/cashier-shifts/" + shift.id + "/close", {
+    activity_revision: preview.activity_revision,
+    counts: preview.counts.map(row => ({ payment_type_id: row.payment_type_id, currency: row.currency, declared_minor: row.expected_minor - 5, note: "Short five cents" })),
+  }, 200);
+  const closed = await get("/cashier-shifts/" + shift.id);
+  assert.ok(closed.record.closed_at);
+  assert.equal(closed.record.variance_rows, 1);
+  assert.equal(closed.summary.closing_counts[0].variance_minor, -5);
+  assert.equal(closed.summary.closing_counts[0].note, "Short five cents");
+  await write(native, "/working-days/" + day.id + "/close", {}, 200);
+  dayDetail = await get("/working-days/" + day.id);
+  assert.equal(dayDetail.record.open_shift_count, 0);
+  assert.equal(dayDetail.summary.closing_counts[0].variance_minor, -5);
+  const support = await supportSessionFor(f.business);
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[\"salesList\",\"posProfiles\"]' WHERE id=?", f.business).run();
+  for (const path of ["/working-days/" + day.id, "/cashier-shifts/" + shift.id]) {
+    await get(path);
+    await get(path, 200, support);
+    await get(path, 404, other.token);
+    await adminWrite(path, "POST", {}, 404, f.token);
+  }
+  await get("/working-days/missing", 404);
+  await get("/cashier-shifts/missing", 404);
+  await db.batch([
+    prepare("UPDATE working_days SET closed_by=? WHERE id=?", other.owner, day.id),
+    prepare("UPDATE cashier_shifts SET closed_by=? WHERE id=?", other.owner, shift.id),
+    prepare("UPDATE cash_floats SET created_by=? WHERE shift_id=?", other.owner, shift.id),
+  ]);
+  assert.equal((await get("/working-days/" + day.id)).record.closed_by_name, null);
+  const privateShift = await get("/cashier-shifts/" + shift.id);
+  assert.equal(privateShift.record.closed_by_name, null);
+  assert.ok(privateShift.summary.movements.every(row => row.created_by_name === null));
+  assert.equal((await get("/cashier-shifts?query=" + other.owner)).total, 0);
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[\"workingDays\"]' WHERE id=?", f.business).run();
+  assert.equal((await get("/working-days/" + day.id, 403)).code, "CONTROL_PAGE_DISABLED");
+  await get("/working-days/filter-options", 403, support);
+  await get("/cashier-shifts/" + shift.id);
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[]',disabled_control_modules_json='[\"selling\"]' WHERE id=?", f.business).run();
+  await get("/working-days", 403);
+  await get("/cashier-shifts/" + shift.id, 403, support);
+});
+
+test("Admin Sales filters combine date range, search, status, customer and table before pagination",async()=>{
+  const f=await saleTypeFixture("admin-sales-filters");
+  const profile=await f.profile("Filter register"),native=await start(profile,f.discovery);
+  const bills=[];
+  for(let i=0;i<28;i++){
+    const bill=await write(native,"/sales",{lines:[f.line]});bills.push(bill);
+    await prepare("UPDATE sales SET document_number=?,business_date=?,created_at=?,status='paid',customer_id=?,customer_name=?,table_id=?,table_code=?,table_label=?,total_minor=? WHERE business_id=? AND id=?",
+      "INV-"+String(i+1).padStart(4,"0"),i<27?"2026-11-30":"2026-12-01","2026-11-30T10:00:00.000Z",f.business+"_customer","Alice 100%_ Shop",f.business+"_table","T01","Window",100+i,f.business,bill.id).run();
+  }
+  const get=async(params="",expected=200)=>adminWrite("/sales?"+params,"GET",undefined,expected,f.token);
+  const all=await get();assert.equal(all.total,28);assert.equal(all.sales.length,25);assert.equal(all.has_more,true);
+  const ordered=await get("sort_by=total_minor&sort_direction=asc&page_size=10&page=2");
+  assert.equal(ordered.total,28);assert.equal(ordered.sales[0].total_minor,110);assert.equal(ordered.sales.at(-1).total_minor,119);
+  assert.equal((await get("sort_by=total_minor&sort_direction=desc&page_size=1")).sales[0].id,bills[27].id);
+  const params=new URLSearchParams({business_date_from:"2026-11-30",business_date_to:"2026-11-30",status:"paid",customer_id:f.business+"_customer",table_id:f.business+"_table",query:"alice 100%_",sort_by:"total_minor",sort_direction:"desc",page_size:"25"});
+  const first=await get(params);assert.equal(first.total,27);assert.equal(first.sales.length,25);assert.equal(first.sales[0].id,bills[26].id);assert.equal(first.has_more,true);
+  params.set("page","2");const second=await get(params);assert.equal(second.total,27);assert.equal(second.has_more,false);assert.deepEqual(second.sales.map(s=>s.id),[bills[1].id,bills[0].id]);
+  assert.equal((await get("business_date=2026-12-01")).total,1);
+  assert.equal((await get("business_date_from=2026-12-01")).total,1);
+  assert.equal((await get("business_date_to=2026-11-30")).total,27);
+  assert.equal((await get("query="+bills[0].id.slice(-8))).sales[0].id,bills[0].id);
+  assert.equal((await get("query=inv-0028")).sales[0].document_number,"INV-0028");
+  assert.equal((await get("query=window")).total,28);assert.equal((await get("query=filter%20register")).total,28);
+  assert.equal((await get("query=100%25_")).total,28);assert.equal((await get("query=100%25_X")).total,0);
+  assert.equal((await get("status=open")).total,0);
+  const tie1=await get("page_size=10"),tie2=await get("page_size=10&page=2");
+  assert.equal(new Set([...tie1.sales,...tie2.sales].map(s=>s.id)).size,20);
+  assert.deepEqual((await get("page_size=10")).sales.map(s=>s.id),tie1.sales.map(s=>s.id));
+  for(const invalid of ["business_date_from=2026-02-30","business_date_to=bad","business_date_from=2026-12-02&business_date_to=2026-12-01","business_date=2026-11-30&business_date_from=2026-11-01","sort_by=total_minor%20DESC","sort_direction=random","status=unknown","customer_id=%27bad","page_size=101","query="+"x".repeat(121)])await get(invalid,400);
+});
+
+test("Admin Sales filter options include tenant directories and historical snapshots with Sales page access",async()=>{
+  const f=await saleTypeFixture("admin-sales-options"),other=await saleTypeFixture("admin-sales-options-foreign");
+  const profile=await f.profile("Options register"),native=await start(profile,f.discovery);
+  const bill=await write(native,"/sales",{lines:[f.line]});
+  const customer=await adminWrite("/customers","POST",{name:"Current customer"},201,f.token);
+  const foreignCustomer=await adminWrite("/customers","POST",{name:"Foreign customer"},201,other.token);
+  const group=f.business+"_group",table=f.business+"_table";
+  await db.batch([
+    prepare("INSERT INTO table_groups(id,business_id,branch_id,name) VALUES (?,?,?,'Main')",group,f.business,f.branch),
+    prepare("INSERT INTO restaurant_tables(id,business_id,branch_id,group_id,code,label,public_token) VALUES (?,?,?,?,'T01','Garden',?)",table,f.business,f.branch,group,randomUUID()),
+    prepare("UPDATE sales SET customer_id=?,customer_name='Historical customer',table_id=?,table_code='T99',table_label='Removed table' WHERE business_id=? AND id=?",f.business+"_old_customer",f.business+"_old_table",f.business,bill.id),
+  ]);
+  const api=async(path,expected=200,token=f.token)=>adminWrite(path,"GET",undefined,expected,token);
+  const options=await api("/sales/filter-options");
+  assert.ok(options.customers.some(c=>c.id===customer.id&&c.name==="Current customer"));
+  assert.ok(options.customers.some(c=>c.id===f.business+"_old_customer"&&c.name==="Historical customer"));
+  assert.ok(options.tables.some(t=>t.id===table&&t.code==="T01"&&t.branch_name==="Sale types"));
+  assert.ok(options.tables.some(t=>t.id===f.business+"_old_table"&&t.label==="Removed table"));
+  assert.equal(options.customers.some(c=>c.id===foreignCustomer.id),false);
+  await prepare("UPDATE sales SET customer_id=?,customer_name='Old name',table_id=?,table_code='OLD',table_label='Old label' WHERE business_id=? AND id=?",customer.id,table,f.business,bill.id).run();
+  const updated=await api("/sales/filter-options");
+  assert.equal(updated.customers.filter(c=>c.id===customer.id).length,1);assert.equal(updated.customers.find(c=>c.id===customer.id).name,"Current customer");
+  assert.equal(updated.tables.filter(t=>t.id===table).length,1);assert.equal(updated.tables.find(t=>t.id===table).label,"Garden");
+  assert.equal((await api("/sales?customer_id="+foreignCustomer.id)).total,0);
+  const foreignSales=await api("/sales",200,other.token);assert.equal(foreignSales.total,0);
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[\"posProfiles\",\"posCustomers\",\"tables\"]' WHERE id=?",f.business).run();
+  await api("/sales/filter-options");
+  const support=await supportSessionFor(f.business);await api("/sales/filter-options",200,support);
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[\"salesList\"]' WHERE id=?",f.business).run();
+  assert.equal((await api("/sales/filter-options",403)).code,"CONTROL_PAGE_DISABLED");await api("/sales",403);await api("/sales/filter-options",403,support);
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[]',disabled_control_modules_json='[\"selling\"]' WHERE id=?",f.business).run();
+  await api("/sales/filter-options",403);
+});
+
+test("Sales reference labels shorten fallback IDs without changing document numbers or full references",async()=>{
+  const result=await build({entryPoints:[resolve(root,"apps/control/src/utils/saleReference.ts")],bundle:true,write:false,format:"esm",platform:"node"});
+  const {saleReferenceLabel,fullSaleReference}=await import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].text).toString("base64"));
+  const id="08193dc4-9a25-4d9d-9952-6f2dbcee79ab";
+  for(const document_number of [null,"","  ",id])assert.equal(saleReferenceLabel({id,document_number}),"bcee79ab");
+  assert.equal(saleReferenceLabel({id,document_number:"INV-0813"}),"INV-0813");
+  assert.equal(fullSaleReference({id}),id);assert.equal(fullSaleReference({id,document_number:"INV-0813"}),"INV-0813");
+});
+
+
+test("Admin Sales column data includes close/create timestamps and selected sale fields without receipt payloads or foreign member names",async()=>{
+  const f=await saleTypeFixture("admin-sales-column-data"),other=await saleTypeFixture("admin-sales-column-foreign");
+  const profile=await f.profile("Export register"),native=await start(profile,f.discovery);
+  const closed=await write(native,"/sales",{lines:[f.line]}),open=await write(native,"/sales",{lines:[f.line]});
+  await db.batch([
+    prepare("UPDATE sales SET status='paid',created_at='2026-11-30T01:00:00.000Z',settled_at='2026-12-01T02:00:00.000Z',settled_by=?,guest_cover=2,note='Export note',reason='Test reason',discount_minor=10,tip_minor=5 WHERE business_id=? AND id=?",f.owner,f.business,closed.id),
+    prepare("UPDATE users SET display_name='Foreign private member name' WHERE id=?",other.owner),
+    prepare("UPDATE sales SET created_by=? WHERE business_id=? AND id=?",other.owner,f.business,open.id),
+  ]);
+  const result=await adminWrite("/sales?sort_by=document_number&sort_direction=asc&page_size=100","GET",undefined,200,f.token);
+  assert.equal(result.total,2);
+  const paid=result.sales.find(row=>row.id===closed.id),pending=result.sales.find(row=>row.id===open.id);
+  assert.equal(paid.settled_at,"2026-12-01T02:00:00.000Z");assert.equal(paid.created_at,"2026-11-30T01:00:00.000Z");
+  assert.equal(paid.settled_by_name,f.owner);assert.equal(paid.created_by_name,f.owner);
+  assert.equal(paid.note,"Export note");assert.equal(paid.reason,"Test reason");assert.equal(paid.guest_cover,2);
+  assert.equal(paid.discount_minor,10);assert.equal(paid.tip_minor,5);assert.equal(typeof paid.subtotal_minor,"number");assert.equal(typeof paid.tax_1_amount,"number");
+  assert.equal(paid.working_day_number,null);assert.equal(paid.cashier_shift_number,null);
+  assert.equal(pending.settled_at,null);assert.ok(pending.created_at);assert.equal(pending.created_by_name,other.owner);
+  assert.equal(result.sales.some(row=>Object.values(row).includes("Foreign private member name")),false);
+  assert.equal("receipt_json" in paid,false);assert.equal("tax_rule_json" in paid,false);
+  assert.equal((await adminWrite("/sales","GET",undefined,200,other.token)).total,0);
+});
+
+
+test("Admin Sales payment type filter matches active split payments, excludes change and reopened payments, and isolates tenant options",async()=>{
+  const f=await saleTypeFixture("admin-sales-payment-filter"),other=await saleTypeFixture("admin-sales-payment-foreign");
+  const cash=f.settings.default_payment_type_id;
+  const qr=await adminWrite("/payment-types","POST",{name:"QR USD",payment_type_group:"QR Payment",currency:"USD"},201,f.token);
+  const riel=await adminWrite("/payment-types","POST",{name:"Cash KHR",payment_type_group:"Cash",currency:"KHR"},201,f.token);
+  const foreignCash=other.settings.default_payment_type_id;
+  const profile=await f.profile("Payment filter register",{payment_types:[{id:cash,currency:"USD",allow_cash_float:false},{id:qr.id,currency:"USD",allow_cash_float:false},{id:riel.id,currency:"KHR",allow_cash_float:false}]});
+  const native=await start(profile,f.discovery);
+  const tender=(id,amount)=>({payment_type_id:id,currency:"USD",amount_minor:amount});
+  async function paid(payments){
+    const bill=await write(native,"/sales",{lines:[f.line]});
+    return await write(native,"/sales/"+bill.id+"/checkout",{revision:bill.revision,expected_total_minor:bill.total_minor,payments},200);
+  }
+  const split=await paid([tender(cash,100),tender(qr.id,100)]);
+  const cashOnly=await paid([tender(cash,200)]);
+  const qrOnly=await paid([tender(qr.id,200)]);
+  const reopenedPaid=await paid([tender(cash,200)]);
+  await write(native,"/sales/"+reopenedPaid.id+"/reopen",{revision:reopenedPaid.revision,reason:"Correct payment"},200);
+  const refund=await write(native,"/sales/"+qrOnly.id+"/reverse",{reason:"Refund customer"});
+  // Legacy/imported ledgers can contain several entries for the same tender.
+  await db.batch([
+    prepare("UPDATE sale_payments SET amount_minor=100 WHERE sale_id=? AND entry_type='tender'",cashOnly.id),
+    prepare("INSERT INTO sale_payments(id,sale_id,line_number,payment_type_id,payment_type_name,payment_kind,currency,entry_type,amount_minor) VALUES (?,?,99,?,'Cash USD','cash','USD','tender',100)",randomUUID(),cashOnly.id,cash),
+    prepare("INSERT INTO sale_payments(id,sale_id,line_number,payment_type_id,payment_type_name,payment_kind,currency,entry_type,amount_minor) VALUES (?,?,100,?,'Cash KHR','cash','KHR','change',-1)",randomUUID(),cashOnly.id,riel.id),
+  ]);
+  const get=async(params="",expected=200,who=f.token)=>adminWrite("/sales?"+params,"GET",undefined,expected,who);
+  const cashSales=await get("payment_type_id="+cash);
+  assert.equal(cashSales.total,2);assert.deepEqual(cashSales.sales.map(s=>s.id).toSorted(),[split.id,cashOnly.id].toSorted());
+  assert.equal(cashSales.sales.some(s=>s.id===reopenedPaid.id),false);
+  const qrSales=await get("payment_type_id="+qr.id);assert.equal(qrSales.total,3);assert.ok(qrSales.sales.some(s=>s.id===refund.id));
+  assert.equal((await get("payment_type_id="+riel.id)).total,0);
+  assert.equal((await get("payment_type_id="+cash+"&status=open")).total,0);
+  const scoped=new URLSearchParams({payment_type_id:cash,status:"paid",business_date:split.business_date,query:"Payment filter register",sort_by:"total_minor",sort_direction:"desc",page_size:"1"});
+  const first=await get(scoped);scoped.set("page","2");const second=await get(scoped);
+  assert.equal(first.total,2);assert.equal(first.has_more,true);assert.equal(second.has_more,false);assert.notEqual(first.sales[0].id,second.sales[0].id);
+  assert.equal((await get("payment_type_id="+foreignCash)).total,0);
+  assert.equal((await get("payment_type_id="+cash,200,other.token)).total,0);
+  await get("payment_type_id=%27invalid",400);
+  let options=await adminWrite("/sales/filter-options","GET",undefined,200,f.token);
+  assert.ok(options.payment_types.some(p=>p.id===cash&&p.currency==="USD"));assert.ok(options.payment_types.some(p=>p.id===qr.id));
+  assert.equal(options.payment_types.some(p=>p.id===foreignCash),false);
+  await prepare("UPDATE pos_payment_types SET name='Renamed QR' WHERE business_id=? AND id=?",f.business,qr.id).run();
+  options=await adminWrite("/sales/filter-options","GET",undefined,200,f.token);
+  assert.equal(options.payment_types.find(p=>p.id===qr.id).name,"Renamed QR");assert.equal(options.payment_types.filter(p=>p.id===qr.id).length,1);
+  await prepare("DELETE FROM pos_payment_types WHERE business_id=? AND id=?",f.business,qr.id).run();
+  options=await adminWrite("/sales/filter-options","GET",undefined,200,f.token);
+  assert.equal(options.payment_types.find(p=>p.id===qr.id).name,"QR USD");assert.equal(options.payment_types.filter(p=>p.id===qr.id).length,1);
+  assert.equal((await get("payment_type_id="+qr.id)).total,3);
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[\"posPaymentTypes\"]' WHERE id=?",f.business).run();
+  await adminWrite("/sales/filter-options","GET",undefined,200,f.token);
+});
+
+
+test("Admin Sale detail returns saved items, payments and corrections without embedded receipts",async()=>{
+  const f=await saleTypeFixture("admin-sale-detail");const profile=await f.profile("Details register"),native=await start(profile,f.discovery);
+  let bill=await write(native,"/sales",{lines:[f.line],note:"Customer note",bill_discount:{amount_minor:10,note:"Manager approval"}});
+  bill=await write(native,"/sales/"+bill.id+"/checkout",{revision:bill.revision,expected_total_minor:bill.total_minor,payments:[f.tender(bill.total_minor)]},200);
+  const voidId=randomUUID();
+  await db.batch([
+    prepare("UPDATE sale_products SET modifiers_json=?,note='No ice',price_change_reason='Manager price',ordered_at='2026-12-01T01:00:00Z',ordered_by_name='Saved operator',order_session='detail-order-batch' WHERE sale_id=?",JSON.stringify([{id:"less-sugar",label_en:"Less sugar",label_km:"ស្ករតិច",price_minor:0}]),bill.id),
+    prepare("INSERT INTO sale_products(id,sale_id,line_number,product_id,product_name,price_list_id,modifiers_json,quantity,unit_price_minor,subtotal_minor,tax_minor,total_minor,status,void_reason,line_key) VALUES (?,?,99,?,'Voided coffee',?,'[]',1,100,100,0,100,'void','Customer changed mind','voided-detail')",voidId,bill.id,f.product,f.business+"_normal"),
+  ]);
+  const get=()=>adminWrite("/sales/"+bill.id,"GET",undefined,200,f.token);
+  let detail=await get();assert.equal(detail.sale.id,bill.id);assert.equal(detail.sale.profile_name,"Details register");assert.equal(detail.sale.branch_name,"Sale types");assert.equal(detail.sale.timezone,"Asia/Phnom_Penh");
+  assert.equal(detail.sale.bill_discount_note,"Manager approval");assert.equal(detail.sale.bill_discount_amount_minor,10);assert.equal(detail.lines.length,1);assert.equal(detail.lines[0].note,"No ice");assert.equal(detail.lines[0].ordered_by_name,"Saved operator");assert.equal(detail.lines[0].order_session,"detail-order-batch");assert.ok(detail.sale.updated_by_name);assert.equal(detail.lines[0].price_list_name,"Normal Rate");assert.equal(detail.lines[0].modifiers[0].label_en,"Less sugar");
+  assert.equal(detail.voided_lines[0].id,voidId);assert.equal(detail.voided_lines[0].void_reason,"Customer changed mind");assert.equal(detail.payments.length,1);assert.equal(detail.previous_payments.length,0);
+  assert.equal("receipt_json" in detail.sale,false);assert.equal("receipt" in detail.sale,false);assert.equal("modifiers_json" in detail.lines[0],false);
+  bill=await write(native,"/sales/"+bill.id+"/reopen",{revision:bill.revision,reason:"Correct bill"},200);
+  detail=await get();assert.equal(detail.payments.length,0);assert.equal(detail.previous_payments.length,1);assert.equal(detail.reopens.length,1);assert.equal(detail.reopens[0].reason,"Correct bill");assert.ok(detail.reopens[0].reopened_by_name);
+  bill=await write(native,"/sales/"+bill.id+"/checkout",{revision:bill.revision,expected_total_minor:bill.total_minor,payments:[f.tender(bill.total_minor)]},200);
+  const reversal=await write(native,"/sales/"+bill.id+"/reverse",{reason:"Void closed bill"});
+  detail=await get();assert.equal(detail.payments.length,1);assert.equal(detail.previous_payments.length,1);assert.ok(detail.related_sales.some(s=>s.id===reversal.id&&s.relationship==="reversal"));
+  const refund=await adminWrite("/sales/"+reversal.id,"GET",undefined,200,f.token);assert.equal(refund.sale.total_minor,-bill.total_minor);assert.ok(refund.related_sales.some(s=>s.id===bill.id&&s.relationship==="original"));
+  await prepare("DELETE FROM products WHERE business_id=? AND id=?",f.business,f.product).run();assert.equal((await get()).lines[0].product_name,"Coffee");
+});
+
+test('Sale reports expose independent endpoints with closed sales, payments and both void event types', async () => {
+  const f = await saleTypeFixture('sale-reports');
+  const profile = await f.profile('Reports register');
+  const kinds = ['sale-transaction','hourly-sale-summary','top-sale','payment-type-breakdown','void-sale'];
+  const get = (kind, suffix = '', expected = 200, token = f.token) => adminWrite(`/reports/${kind}?from=2026-11-01&to=2026-11-30${suffix}`, 'GET', undefined, expected, token);
+  const insert = (table, data) => prepare(`INSERT INTO ${table}(${Object.keys(data).join(',')}) VALUES (${Object.keys(data).map(() => '?').join(',')})`, ...Object.values(data)).run();
+  async function bill(id, status, subtotal, tax, extra = {}) {
+    await insert('sales', { id, business_id:f.business, branch_id:f.branch, profile_id:profile.id, document_number:id,
+      status, business_date:'2026-11-01', currency:'USD', secondary_exchange_rate:'4000', tax_mode:'exclusive', tax_rate_bps:2000,
+      subtotal_minor:subtotal, discount_minor:0, tax_minor:tax, total_minor:subtotal+tax, guest_cover:2,
+      customer_id:'guest',customer_name:'Guest',receipt_json:'{}',created_at:'2026-11-01T01:00:00Z',updated_at:'2026-11-01T05:00:00Z',
+      settled_at:status==='paid'?'2026-11-01T05:00:00Z':null,created_by:f.owner,updated_by:f.owner,settled_by:f.owner,...extra });
+  }
+  async function line(id, sale, subtotal, tax, extra = {}) {
+    await insert('sale_products', { id,sale_id:sale,line_number:Number(id.slice(-1))||1,product_id:f.product,product_name:'Coffee',category_id:'drinks',category_name:'Drinks',
+      revenue_group:'general',quantity:1,unit_price_minor:Math.abs(subtotal),price_list_id:'normal',modifiers_json:'[]',subtotal_minor:subtotal,discount_minor:0,tax_minor:tax,total_minor:subtotal+tax,allow_discount:1,...extra });
+  }
+  await bill('sr-paid','paid',1000,200);
+  await line('sr-line1','sr-paid',600,120); await line('sr-line2','sr-paid',400,80,{revenue_group:'other',product_id:'other-product',product_name:'Tea'});
+  await bill('sr-khr','paid',4000,400,{currency:'KHR',secondary_exchange_rate:'0.00025'}); await line('sr-khr1','sr-khr',4000,400);
+  await bill('sr-refund','paid',-4000,-400,{currency:'KHR',secondary_exchange_rate:'0.00025',reverses_sale_id:'sr-khr'}); await line('sr-refund1','sr-refund',-4000,-400,{quantity:-1});
+  await bill('sr-cancelled','cancelled',200,0,{reason:'Customer left'}); await line('sr-cancelled1','sr-cancelled',200,0);
+  await line('sr-cancelled2','sr-cancelled',50,0,{status:'void',void_reason:'Mistake'});
+  await line('sr-paid3','sr-paid',20,0,{status:'void',void_reason:'Changed order'});
+  await bill('sr-open','submitted',70,0); await line('sr-open1','sr-open',70,0,{status:'void',void_reason:'No stock'});
+  let paymentNumber = 0;
+  const pay = (sale, type, amount, entry = 'tender', currency = 'USD') => insert('sale_payments', {id:'sr-pay-'+(++paymentNumber),sale_id:sale,line_number:paymentNumber,payment_type_id:type,payment_type_name:type,payment_kind:type==='Cash'?'cash':'qr',currency,entry_type:entry,amount_minor:amount});
+  await pay('sr-paid','Cash',700); await pay('sr-paid','QR',600); await pay('sr-paid','Cash',-100,'change');
+  await pay('sr-khr','Cash',4400,'tender','KHR'); await pay('sr-refund','Cash',-4400,'reversal','KHR');
+  // Reopened payment history never appears in collections.
+  await pay('sr-paid','Old',999); await prepare("UPDATE sale_payments SET cancelled_at_revision=2 WHERE payment_type_id='Old' AND sale_id='sr-paid'").run();
+  for (const kind of kinds) {
+    const report = await get(kind);
+    assert.equal(report.meta.report_kind,kind);
+    assert.equal((await get(kind,'',200,admin)).summary.total_minor,0,'tenant isolation');
+    const options = await adminWrite(`/reports/${kind}/options`,'GET',undefined,200,f.token);
+    assert.ok(options.profiles.some(row => row.id===profile.id));
+    await get(kind,'&sort_by=unknown',400); await get(kind,'&page_size=999',400);
+    await status(await request(setup+`/reports/${kind}`,null),401);
+  }
+  const transactions=await get('sale-transaction','&sort_by=label&sort_dir=asc');
+  assert.equal(transactions.rows.length,3); assert.equal(transactions.summary.total_minor,1200);
+  assert.equal(transactions.summary.bills,2); assert.equal(transactions.summary.quantity,2);
+  assert.ok(!transactions.columns.some(column => column.key === 'bills'));
+  assert.ok(transactions.rows.every(row=>row.closed_at));
+  assert.equal((await get('sale-transaction','&status=open')).summary.total_minor,1200);
+  const filtered=await get('sale-transaction','&revenue_group=other');
+  assert.equal(filtered.rows.length,1); assert.equal(filtered.summary.total_minor,480); assert.equal(filtered.summary.quantity,1);
+  const hourly=await get('hourly-sale-summary','&page_size=100');
+  assert.equal(hourly.rows.length,24); assert.equal(hourly.rows.find(row=>row.id==='12:00').total_minor,1200);
+  assert.equal(hourly.chart_rows.length,24); assert.equal(hourly.rows[0].label,'00:00');
+  const hourlyPage=await get('hourly-sale-summary','&page_size=10&page=2');
+  assert.equal(hourlyPage.rows.length,10); assert.equal(hourlyPage.pagination.total,24);
+  assert.equal(hourlyPage.chart_rows.length,24); assert.deepEqual(hourlyPage.summary,hourly.summary);
+  assert.equal((await get('hourly-sale-summary','&page_size=10&output=print')).rows.length,24);
+  const top=await get('top-sale'); assert.equal(top.rows[0].label,'Coffee'); assert.equal(top.rows[0].total_minor,720);
+  assert.equal(top.rows[1].total_minor,480); assert.equal(top.chart_interval,'product');
+  const payment=await get('payment-type-breakdown');
+  assert.equal(payment.rows.length,2); assert.equal(payment.summary.total_minor,1200); assert.equal(payment.summary.quantity,4);
+  assert.equal(payment.summary.gross_minor,1310); assert.equal(payment.summary.discount_minor,110);
+  assert.equal(payment.rows.find(row=>row.label==='Cash').total_minor,600); assert.equal(payment.rows.find(row=>row.label==='QR').total_minor,600);
+  assert.equal((await get('payment-type-breakdown','&payment_type_id=QR')).summary.total_minor,600);
+  const allocated=await get('payment-type-breakdown','&revenue_group=other');
+  assert.equal(allocated.summary.total_minor,480); assert.equal(allocated.rows.find(row=>row.label==='Cash').total_minor,240);
+  assert.equal((await get('payment-type-breakdown','&revenue_group=other&payment_type_id=QR')).summary.total_minor,240);
+  const refund=await get('payment-type-breakdown','&revenue_group=general&reversals=only');
+  assert.equal(refund.summary.total_minor,-110); assert.equal(refund.summary.discount_minor,110);
+  const voids=await get('void-sale');
+  assert.equal(voids.rows.length,4); assert.equal(voids.summary.total_minor,340); assert.equal(voids.summary.bills,3);
+  assert.equal(voids.rows.filter(row=>row.event_type==='cancelled_bill').length,1);
+  assert.equal(voids.rows.filter(row=>row.event_type==='voided_item').length,3);
+  assert.ok(voids.rows.some(row=>row.reason==='No stock'));
+  assert.equal(voids.chart.reduce((sum,row)=>sum+row.total_minor,0),340);
+  const printed=await get('void-sale','&output=print'); assert.deepEqual(printed.rows,voids.rows);
+  const exportRows=await get('sale-transaction','&output=export&sort_by=label&sort_dir=asc'); assert.deepEqual(exportRows.rows,transactions.rows);
+  for (const [kind,page] of [['sale-transaction','saleTransactionReport'],['hourly-sale-summary','hourlySaleSummary'],['top-sale','topSaleReport'],['payment-type-breakdown','paymentTypeBreakdown'],['void-sale','voidSaleReport']]) {
+    await prepare('UPDATE businesses SET disabled_control_pages_json=? WHERE id=?',JSON.stringify([page]),f.business).run();
+    await get(kind,'',403); await adminWrite(`/reports/${kind}/options`,'GET',undefined,403,f.token);
+    await get('sale-summary');
+  }
+});
+
+test('Sale Summary report reconciles all dimensions, pages, filters and access', async () => {
+  const f = await saleTypeFixture('sale-summary');
+  const profile = await f.profile('Summary register');
+  const base = '/reports/sale-summary?from=2026-11-01&to=2026-11-30';
+  const get = (suffix = '', expected = 200, token = f.token) => adminWrite(base + suffix, 'GET', undefined, expected, token);
+  async function insert(table, data) {
+    await prepare(`INSERT INTO ${table}(${Object.keys(data).join(',')}) VALUES (${Object.keys(data).map(() => '?').join(',')})`, ...Object.values(data)).run();
+  }
+  for (let index = 1; index <= 12; index++) {
+    const date = `2026-11-${String(index).padStart(2, '0')}`;
+    await insert('sales', { id: 'summary-' + index, business_id: f.business, branch_id: f.branch, profile_id: profile.id,
+      sale_type: index === 12 ? 'take_away' : 'dine_in',
+      status: 'paid', business_date: date, currency: index === 12 ? 'KHR' : 'USD', secondary_exchange_rate: index === 12 ? '0.00025' : '4000',
+      tax_mode: 'exclusive', tax_rate_bps: 1000, subtotal_minor: index === 12 ? 4000 : 100, discount_minor: 0, tax_minor: index === 12 ? 400 : 10, total_minor: index === 12 ? 4400 : 110,
+      guest_cover: index === 1 ? 2 : null,
+      customer_id: index === 1 ? 'vip' : 'walk-in', customer_name: 'Guest', receipt_json: '{}',
+      created_at: date + 'T05:00:00Z', updated_at: date + 'T05:00:00Z', created_by: f.owner, updated_by: f.owner });
+    await insert('sale_products', { id: 'summary-line-' + index, sale_id: 'summary-' + index, line_number: 1, product_id: f.product,
+      product_name: 'Coffee', revenue_group: index === 12 ? 'other' : 'general', category_id: 'drinks', category_name: 'Drinks', quantity: 1, unit_price_minor: index === 12 ? 4000 : 100,
+      price_list_id: 'normal', modifiers_json: '[]', subtotal_minor: index === 12 ? 4000 : 100, discount_minor: 0,
+      tax_minor: 0, total_minor: index === 12 ? 4000 : 100, allow_discount: 1 });
+  }
+  // Non-closed bills have real amounts and lines, but must not contribute to any report section.
+  for (const state of ['open', 'submitted', 'bill_requested', 'cancelled', 'reopened']) {
+    const id = 'summary-' + state;
+    await prepare(`INSERT INTO sales(id,business_id,branch_id,profile_id,status,business_date,currency,secondary_exchange_rate,
+      tax_mode,tax_rate_bps,subtotal_minor,discount_minor,tax_minor,total_minor,guest_cover,
+      customer_id,customer_name,receipt_json,created_at,updated_at,created_by,updated_by)
+      SELECT ?,business_id,branch_id,profile_id,?,business_date,currency,secondary_exchange_rate,
+        tax_mode,tax_rate_bps,subtotal_minor,discount_minor,tax_minor,total_minor,guest_cover,
+        customer_id,customer_name,receipt_json,created_at,updated_at,created_by,updated_by FROM sales WHERE id='summary-1'`,
+      id, state === 'reopened' ? 'paid' : state).run();
+    await prepare(`INSERT INTO sale_products(id,sale_id,line_number,product_id,product_name,price_list_id,modifiers_json,
+      quantity,unit_price_minor,subtotal_minor,discount_minor,tax_minor,total_minor,allow_discount)
+      SELECT ?,?,line_number,product_id,product_name,price_list_id,modifiers_json,
+        quantity,unit_price_minor,subtotal_minor,discount_minor,tax_minor,total_minor,allow_discount
+      FROM sale_products WHERE sale_id='summary-1'`, id + '-line', id).run();
+    if (state === 'reopened') await prepare("UPDATE sales SET status='open',revision=revision+1 WHERE id=?", id).run();
+  }
+  const report = await get();
+  for (const index of [1, 2]) {
+    await insert('working_days', { id: 'summary-day-' + index, business_id: f.business, branch_id: f.branch,
+      business_date: '2026-11-0' + index, timezone: 'Asia/Phnom_Penh', opened_at: '2026-11-0' + index + 'T01:00:00Z',
+      opened_by: f.owner, closed_at: '2026-11-0' + index + 'T12:00:00Z', closed_by: f.owner, document_number: 'WD-' + index });
+    await insert('cashier_shifts', { id: 'summary-shift-' + index, business_id: f.business, branch_id: f.branch,
+      profile_id: profile.id, working_day_id: 'summary-day-' + index, opened_at: '2026-11-0' + index + 'T01:00:00Z',
+      opened_by: f.owner, closed_at: '2026-11-0' + index + 'T12:00:00Z', closed_by: f.owner,
+      payment_types_json: '[]', business_date: '2026-11-0' + index, document_number: 'CS-' + index });
+    await prepare('UPDATE sales SET working_day_id=?,shift_id=? WHERE id=?', 'summary-day-' + index, 'summary-shift-' + index, 'summary-' + index).run();
+  }
+  const byDay = await get('&working_day_id=summary-day-1');
+  assert.equal(byDay.summary.bills, 1); assert.equal(byDay.summary.total_minor, 110);
+  assert.equal(byDay.meta.filters.working_day_id, 'summary-day-1');
+  const byShift = await get('&shift_id=summary-shift-2');
+  assert.equal(byShift.summary.bills, 1); assert.equal(byShift.summary.total_minor, 110);
+  assert.equal(byShift.meta.filters.shift_id, 'summary-shift-2');
+  assert.equal((await get('&working_day_id=summary-day-1&shift_id=summary-shift-2')).summary.bills, 0);
+  assert.equal((await get('&working_day_id=missing')).summary.bills, 0);
+  assert.equal((await get('&shift_id=missing')).summary.bills, 0);
+  assert.equal(report.summary.net_minor, 1200); assert.equal(report.summary.bills, 12); assert.equal(report.summary.quantity, 12);
+  assert.equal(report.summary.guest_cover, 2); assert.equal(report.summary.tax_minor, 120); assert.equal(report.summary.total_minor, 1320);
+  assert.equal(report.summary.average_minor, 100); assert.equal(report.chart.length, 30);
+  assert.equal(report.chart.reduce((sum, day) => sum + day.net_minor, 0), 1200);
+  assert.equal(report.chart.reduce((sum, day) => sum + day.bills, 0), 12);
+  for (const key of ['quantity','guest_cover','gross_minor','discount_minor','tax_minor','total_minor']) assert.equal(report.chart.reduce((sum, day) => sum + day[key], 0), report.summary[key], key);
+  const multiYear = await adminWrite('/reports/sale-summary?from=2025-01-01&to=2027-01-01', 'GET', undefined, 200, f.token);
+  assert.equal(multiYear.chart.length, 731);
+  assert.equal(multiYear.summary.net_minor, report.summary.net_minor);
+  await adminWrite('/reports/sale-summary?from=2010-01-01&to=2027-01-01', 'GET', undefined, 400, f.token);
+  assert.equal((await get('&status=open')).summary.bills, 12, 'query parameters cannot widen the closed-only scope');
+  for (const group of ['category', 'product', 'date', 'month', 'year', 'table_group', 'table', 'pos_profile', 'revenue_group', 'sale_type']) {
+    const result = await get('&group_by=' + group);
+    assert.equal(result.rows.reduce((sum, row) => sum + row.net_minor, 0), 1200, group);
+    assert.equal(result.meta.group_by, group);
+    assert.equal(result.summary.guest_cover, 2); assert.equal(result.summary.tax_minor, 120); assert.equal(result.summary.total_minor, 1320);
+  }
+  const first = await get('&group_by=date&page_size=10&sort_by=label&sort_dir=asc');
+  const second = await get('&group_by=date&page_size=10&page=2&sort_by=label&sort_dir=asc');
+  assert.equal(first.rows.length, 10); assert.equal(second.rows.length, 2); assert.equal(second.pagination.total, 12);
+  assert.equal(first.rows[0].label, '2026-11-01'); assert.equal(second.rows[0].label, '2026-11-11');
+  const printed = await get('&group_by=date&page_size=10&page=2&sort_by=label&sort_dir=asc&output=print');
+  assert.deepEqual(printed.rows, [...first.rows, ...second.rows]);
+  assert.equal(printed.pagination.pages, 1); assert.equal(printed.pagination.page, 1);
+  assert.equal(printed.pagination.page_size, 12); assert.deepEqual(printed.summary, first.summary);
+  assert.deepEqual(printed.chart, first.chart);
+  const excel = await get('&group_by=date&page_size=10&page=2&sort_by=label&sort_dir=asc&output=export');
+  assert.deepEqual(excel.rows, printed.rows); assert.deepEqual(excel.summary, printed.summary);
+  assert.equal((await get('&output=print&customer_id=vip')).summary.bills, 1);
+  assert.equal((await get('&output=print&status=open')).summary.bills, 12);
+  assert.equal((await get('&output=print', 200, admin)).rows.length, 0);
+  await get('&output=unknown', 400);
+  assert.equal(first.summary.net_minor, second.summary.net_minor);
+  assert.equal(first.summary.total_minor, second.summary.total_minor);
+  for (const column of report.columns) assert.equal((await get('&sort_by=' + column.key)).sort.by, column.key);
+  assert.ok(!report.columns.some(column => column.key === 'average_minor'));
+  assert.ok(report.columns.some(column => column.key === 'guest_cover'));
+  assert.ok(report.columns.some(column => column.key === 'tax_minor'));
+  assert.deepEqual(report.columns.map(column => column.key), ['label','bills','quantity','guest_cover','gross_minor','discount_minor','tax_minor','total_minor']);
+  assert.equal(report.rows.reduce((sum, row) => sum + row.total_minor, 0), report.summary.total_minor);
+  assert.equal(report.rows.reduce((sum, row) => sum + row.tax_minor, 0), report.summary.tax_minor);
+  assert.equal(report.rows[0].guest_cover, 2);
+  assert.equal((await get('&customer_id=vip')).summary.net_minor, 100);
+  const saleTypes = await get('&group_by=sale_type');
+  assert.equal(saleTypes.rows.find(row => row.id === 'dine_in').label, 'Dine In');
+  assert.equal(saleTypes.rows.find(row => row.id === 'dine_in').bills, 11);
+  const takeAway = await get('&group_by=sale_type&sale_type=take_away');
+  assert.equal(takeAway.rows.length, 1); assert.equal(takeAway.rows[0].label, 'Take Away');
+  assert.equal(takeAway.summary.bills, 1); assert.equal(takeAway.summary.total_minor, 110);
+  assert.equal((await get('&sale_type=delivery')).summary.bills, 0);
+  const vip = await get('&customer_id=vip');
+  assert.equal(vip.summary.guest_cover, 2); assert.equal(vip.summary.tax_minor, 10); assert.equal(vip.summary.total_minor, 110);
+  assert.equal((await get('&profile_id=missing')).summary.net_minor, 0);
+  assert.equal((await get('&branch_id=missing')).rows.length, 0);
+  assert.equal((await get('&reversals=only')).summary.net_minor, 0);
+  await prepare("UPDATE sales SET discount_minor=20,total_minor=90 WHERE id='summary-1'").run();
+  const discount = await get('&customer_id=vip');
+  assert.equal(discount.summary.net_minor, 80); assert.equal(discount.rows[0].discount_minor, 20);
+  // No matching lines must remain visible as an explicit adjustment, preserving totals.
+  await prepare("DELETE FROM sale_products WHERE sale_id='summary-1'").run();
+  const adjustment = await get('&customer_id=vip');
+  assert.equal(adjustment.rows[0].id, '__adjustment'); assert.equal(adjustment.rows[0].net_minor, 80);
+  assert.equal(adjustment.rows[0].tax_minor, 10); assert.equal(adjustment.rows[0].guest_cover, 2);
+  for (const query of ['&group_by=bad', '&sort_by=bad', '&sort_dir=bad', '&page=0', '&page_size=1000', '&reversals=bad', '&from=2026-02-30']) {
+    // Replace rather than duplicate the default from parameter.
+    if (query.includes('from=')) await adminWrite('/reports/sale-summary?from=2026-02-30&to=2026-03-01', 'GET', undefined, 400, f.token);
+    else await get(query, 400);
+  }
+  assert.equal((await get('', 200, admin)).summary.net_minor, 0);
+  await status(await request(setup + base, null), 401);
+  const options = await adminWrite('/reports/sale-summary/options', 'GET', undefined, 200, f.token);
+  assert.ok(options.profiles.some(row => row.id === profile.id)); assert.ok(Array.isArray(options.table_groups));
+  assert.ok(options.working_days.some(row => row.id === 'summary-day-1' && row.name.includes('WD-1') && row.branch_id === f.branch));
+  assert.ok(options.cashier_shifts.some(row => row.id === 'summary-shift-2' && row.name.includes('CS-2') && row.working_day_id === 'summary-day-2' && row.profile_id === profile.id));
+  const otherOptions = await adminWrite('/reports/sale-summary/options', 'GET', undefined, 200, admin);
+  assert.ok(!otherOptions.working_days.some(row => row.id === 'summary-day-1'));
+  assert.ok(!otherOptions.cashier_shifts.some(row => row.id === 'summary-shift-2'));
+  assert.ok(options.sale_types.some(row => row.id === 'take_away' && row.name === 'Take Away'));
+  assert.ok(options.revenue_groups.some(row => row.id === 'general' && row.name === 'General'));
+  assert.ok(options.revenue_groups.some(row => row.id === 'other'));
+  const byRevenue = await get('&group_by=revenue_group');
+  assert.ok(byRevenue.rows.some(row => row.id === 'general' && row.label === 'General'));
+  const filteredRevenue = await get('&revenue_group=other');
+  assert.equal(filteredRevenue.summary.net_minor, 100); assert.equal(filteredRevenue.summary.bills, 1);
+  assert.equal(filteredRevenue.summary.tax_minor, 10); assert.equal(filteredRevenue.summary.total_minor, 110);
+  assert.equal((await get('&revenue_group=missing')).rows.length, 0);
+  // A mixed bill contributes only the selected non-void items in every dimension.
+  await prepare("UPDATE sale_products SET subtotal_minor=3000,unit_price_minor=3000,tax_minor=300,total_minor=3300 WHERE id='summary-line-12'").run();
+  await prepare(`INSERT INTO sale_products(id,sale_id,line_number,product_id,product_name,revenue_group,price_list_id,modifiers_json,
+    quantity,unit_price_minor,subtotal_minor,discount_minor,tax_minor,total_minor,allow_discount)
+    SELECT 'summary-mixed-line',sale_id,2,product_id,'Other item','general',price_list_id,modifiers_json,
+      1,1000,1000,0,100,1100,1 FROM sale_products WHERE id='summary-line-12'`).run();
+  for (const group of ['product', 'revenue_group', 'date']) {
+    const mixed = await get('&revenue_group=other&group_by=' + group);
+    assert.equal(mixed.summary.net_minor, 75); assert.equal(mixed.summary.quantity, 1);
+    assert.equal(mixed.summary.tax_minor, 8); assert.equal(mixed.summary.total_minor, 83);
+    assert.equal(mixed.rows.reduce((sum, row) => sum + row.net_minor, 0), 75);
+    assert.equal(mixed.rows.reduce((sum, row) => sum + row.tax_minor, 0), 8);
+    assert.equal(mixed.rows.reduce((sum, row) => sum + row.total_minor, 0), 83);
+    assert.equal(mixed.chart.reduce((sum, day) => sum + day.net_minor, 0), 75);
+    for (const key of ['quantity','guest_cover','gross_minor','discount_minor','tax_minor','total_minor']) assert.equal(mixed.chart.reduce((sum, day) => sum + day[key], 0), mixed.summary[key], key);
+  }
+  await prepare("UPDATE sale_products SET status='void' WHERE id='summary-line-12'").run();
+  assert.equal((await get('&revenue_group=other')).summary.bills, 0);
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[\"salesList\",\"sellingOverview\"]' WHERE id=?", f.business).run();
+  await get(); await adminWrite('/reports/sale-summary/options', 'GET', undefined, 200, f.token);
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[\"saleSummaryReport\"]' WHERE id=?", f.business).run();
+  await get('', 403); await adminWrite('/reports/sale-summary/options', 'GET', undefined, 403, f.token);
+});
+
+test("Admin Sale detail enforces tenant, Sales page and support-session access",async()=>{
+  const f=await saleTypeFixture("admin-sale-detail-access"),other=await saleTypeFixture("admin-sale-detail-other");
+  const profile=await f.profile("Own detail register"),native=await start(profile,f.discovery),bill=await write(native,"/sales",{lines:[f.line]});
+  await adminWrite("/sales/"+bill.id,"GET",undefined,404,other.token);
+  await adminWrite("/sales/missing-sale","GET",undefined,404,f.token);
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[\"sellingOverview\",\"posProfiles\"]' WHERE id=?",f.business).run();
+  assert.equal((await adminWrite("/sales/"+bill.id,"GET",undefined,200,f.token)).sale.id,bill.id);
+  const support=await supportSessionFor(f.business);assert.equal((await adminWrite("/sales/"+bill.id,"GET",undefined,200,support)).sale.id,bill.id);
+  await adminWrite("/sales/"+bill.id,"POST",{},404,f.token);
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[\"salesList\"]' WHERE id=?",f.business).run();
+  assert.equal((await adminWrite("/sales/"+bill.id,"GET",undefined,403,f.token)).code,"CONTROL_PAGE_DISABLED");
+  await adminWrite("/sales/"+bill.id,"GET",undefined,403,support);
+});
+
+
+test("Invoice shares publish a safe immutable snapshot through an expiring anonymous link", async()=>{
+ const f=await saleTypeFixture("invoice-share"),profile=await f.profile("Invoice Register"),native=await start(profile,f.discovery);
+ const bill=await write(native,"/sales",{lines:[{...f.line,note:"internal item note"}],note:"private bill note"});
+ const path="/sales/"+bill.id+"/invoice-shares";
+ const share=await adminWrite(path,"POST",{format:"a4",locale:"en"},201,f.token);
+ assert.match(share.token,/^[a-f0-9]{64}$/);assert.ok(share.expires_at-share.created_at===30*86400);
+ const response=await request("/api/public/invoices/"+share.token,null);const snapshot=await status(response,200);
+ assert.equal(response.headers.get("cache-control"),"no-store");assert.equal(response.headers.get("referrer-policy"),"no-referrer");assert.equal(response.headers.get("access-control-allow-origin"),"*");assert.ok(response.headers.get("x-robots-tag").includes("noindex"));
+ assert.equal(snapshot.format,"a4");assert.equal(snapshot.locale,"en");assert.equal(snapshot.detail.sale.id,bill.id);assert.equal(snapshot.detail.lines[0].product_name,"Coffee");
+ assert.equal(snapshot.detail.sale.note,null);assert.equal(snapshot.detail.lines[0].note,null);assert.equal(snapshot.detail.sale.created_by_name,null);
+ for(const key of ["receipt_json","business_id","customer_id","created_by","profile_id"])assert.equal(snapshot.detail.sale[key],undefined,key);
+ assert.deepEqual(snapshot.detail.previous_payments,[]);assert.deepEqual(snapshot.detail.reopens,[]);assert.deepEqual(snapshot.detail.related_sales,[]);
+ const saved=await prepare("SELECT token_hash,snapshot_json FROM sale_invoice_shares WHERE id=?",share.id).first();assert.equal(saved.token_hash,createHash("sha256").update(share.token).digest("hex"));assert.ok(!JSON.stringify(saved).includes(share.token));
+ await prepare("UPDATE sales SET total_minor=total_minor+100,note='changed private note' WHERE id=?",bill.id).run();
+ assert.equal((await status(await request("/api/public/invoices/"+share.token,null),200)).detail.sale.total_minor,snapshot.detail.sale.total_minor);
+ const listed=await adminWrite(path,"GET",undefined,200,f.token);assert.equal(listed.shares[0].id,share.id);assert.equal(listed.shares[0].token,undefined);assert.equal(listed.shares[0].token_hash,undefined);assert.equal(listed.shares[0].snapshot_json,undefined);
+ await adminWrite(path+"/"+share.id,"DELETE",undefined,200,f.token);await status(await request("/api/public/invoices/"+share.token,null),404);assert.equal((await adminWrite(path,"GET",undefined,200,f.token)).shares.length,0);
+});
+
+test("Invoice share management enforces tenant, manager and enabled Sales access", async()=>{
+ const f=await saleTypeFixture("invoice-share-access"),other=await saleTypeFixture("invoice-share-foreign");
+ const profile=await f.profile("Share register"),native=await start(profile,f.discovery),bill=await write(native,"/sales",{lines:[f.line]});const path="/sales/"+bill.id+"/invoice-shares";
+ await status(await request(setup+path,null,"POST",{format:"a4"}),401);await adminWrite(path,"GET",undefined,404,other.token);await adminWrite(path,"POST",{format:"a4"},404,other.token);
+ await adminWrite(path,"POST",{format:"unknown"},400,f.token);await adminWrite(path,"POST",{format:"a4",locale:"unknown"},400,f.token);
+ const share=await adminWrite(path,"POST",{format:"tax",locale:"km"},201,await supportSessionFor(f.business));
+ await adminWrite(path+"/"+share.id,"DELETE",undefined,404,other.token);
+ await assert.rejects(prepare("INSERT INTO sale_invoice_shares(id,business_id,sale_id,token_hash,format,locale,snapshot_json,created_by,expires_at) VALUES (?,?,?,?,'a4','en','{}','test',unixepoch()+100)",randomUUID(),other.business,bill.id,randomUUID()).run(),/FOREIGN KEY/);
+ await prepare("UPDATE businesses SET disabled_control_pages_json='[\"salesList\"]' WHERE id=?",f.business).run();await adminWrite(path,"GET",undefined,403,f.token);await adminWrite(path,"POST",{format:"a4"},403,f.token);await adminWrite(path+"/"+share.id,"DELETE",undefined,403,f.token);
+ await status(await request("/api/public/invoices/"+share.token,null,"POST",{}),405);
+});
+
+test("Public invoice links reject invalid tokens, expiry, revoked access and inactive businesses",async()=>{
+ const f=await saleTypeFixture("invoice-share-expiry"),profile=await f.profile("Expiry register"),native=await start(profile,f.discovery),bill=await write(native,"/sales",{lines:[f.line]});const path="/sales/"+bill.id+"/invoice-shares";
+ const share=await adminWrite(path,"POST",{format:"a5"},201,f.token);
+ await status(await request("/api/public/invoices/"+bill.id,null),404);await status(await request("/api/public/invoices/"+"f".repeat(64),null),404);
+ await prepare("UPDATE businesses SET is_active=0 WHERE id=?",f.business).run();await status(await request("/api/public/invoices/"+share.token,null),404);await prepare("UPDATE businesses SET is_active=1 WHERE id=?",f.business).run();
+ await prepare("UPDATE sale_invoice_shares SET created_at=unixepoch()-100,expires_at=unixepoch()-1 WHERE id=?",share.id).run();await status(await request("/api/public/invoices/"+share.token,null),404);
+ assert.equal((await adminWrite(path,"GET",undefined,200,f.token)).shares.length,0);
+ const next=await adminWrite(path,"POST",{format:"a4"},201,f.token);await prepare("DELETE FROM sales WHERE id=?",bill.id).run();await status(await request("/api/public/invoices/"+next.token,null),404);assert.equal(await prepare("SELECT COUNT(*) AS n FROM sale_invoice_shares WHERE sale_id=?",bill.id).first("n"),0);
+});
+
+test("table layout appearance persists presets and colors and rejects invalid styles", async () => {
+  const token = await start(await newProfile("Layout appearance", { table_group_ids: ["patio"] }));
+  const endpoint = "/table-groups/patio/layout";
+  let revision = (await read(token, endpoint)).table_layout_revision;
+  const base = { version: 1, canvas: { width: 1200, height: 800 }, tables: [
+    { table_id: "table-a", x: 40, y: 60, width: 80, height: 80, shape: "circle" },
+  ] };
+  for (const background of ["plain", "wood", "tile", "brick", "concrete", "terrazzo", "garden"]) {
+    const config = { ...base, canvas: { ...base.canvas, background },
+      tables: [{ ...base.tables[0], background_color: "#D9B99B" }] };
+    const result = await write(token, endpoint, { revision, table_layout_config: config }, 200, randomUUID(), "PUT");
+    assert.deepEqual(result.table_layout_config, config);
+    assert.deepEqual((await read(token, endpoint)).table_layout_config, config);
+    revision = result.table_layout_revision;
+  }
+  for (const background of ["unknown", "https://example.test/image.png", {}, null]) {
+    await write(token, endpoint, { revision, table_layout_config: { ...base, canvas: { ...base.canvas, background } } }, 400, randomUUID(), "PUT");
+  }
+  for (const background_color of ["red", "#FFF", "#GGFFFF", {}, null]) {
+    await write(token, endpoint, { revision, table_layout_config: { ...base,
+      tables: [{ ...base.tables[0], background_color }] } }, 400, randomUUID(), "PUT");
+  }
+  const restored = await write(token, endpoint, { revision, table_layout_config: base }, 200, randomUUID(), "PUT");
+  assert.deepEqual(restored.table_layout_config, base);
+});
+
+test("table layout uploaded images are scoped, bounded, shared and saved by reference", async () => {
+  const token = await start(await newProfile("Uploaded floor plans", { table_group_ids: ["patio"] }));
+  const endpoint = "/table-groups/patio/layout";
+  const uploadPath = endpoint + "/images";
+  const image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQS0AAAAASUVORK5CYII=";
+  const before = await read(token, endpoint);
+  const uploaded = await status(await request(prefix + uploadPath, token, "POST", { image }), 201);
+  assert.match(uploaded.id, /^[0-9a-f]{64}$/);
+  const stored = await (await runtime.getR2Bucket("MEDIA")).get("private/table-plans/cafe/patio/" + uploaded.id + ".bin");
+  assert.equal(stored.customMetadata.encryption, "aes-gcm-v1");
+  assert.notDeepEqual(Buffer.from(await stored.arrayBuffer()), Buffer.from(image, "base64"));
+  assert.equal(uploaded.width, 1);
+  assert.deepEqual(await status(await request(prefix + uploadPath, token, "POST", { image }), 201), uploaded);
+  assert.equal((await read(token, endpoint)).table_layout_revision, before.table_layout_revision);
+  assert.equal((await read(token, uploadPath + "/" + uploaded.id)).image, image);
+  await status(await request(prefix + uploadPath + "/" + uploaded.id, null), 401);
+  const publicResponse = await runtime.dispatchFetch("http://localhost/media/" + uploaded.id);
+  assert.equal(publicResponse.status, 404);
+  const disabled = await start(await newProfile("No image layouts", { table_mode: "disabled" }));
+  await status(await request(prefix + uploadPath, disabled, "POST", { image }), 404);
+  await prepare("INSERT INTO table_groups(id,business_id,branch_id,name) VALUES ('image-excluded','cafe',?,'Other floor')", main).run();
+  const excluded = await start(await newProfile("Excluded image group", { table_group_ids: ["image-excluded"] }));
+  await read(excluded, "/table-groups/image-excluded/layout/images/" + uploaded.id, 404);
+  const otherLayout = await read(excluded, "/table-groups/image-excluded/layout");
+  await write(excluded, "/table-groups/image-excluded/layout", { revision: otherLayout.table_layout_revision,
+    table_layout_config: { version: 1, canvas: { width: 1200, height: 800, image: uploaded }, tables: [] } }, 400, randomUUID(), "PUT");
+  await read(excluded, uploadPath + "/" + uploaded.id, 404);
+  const foreign = await start(await newProfile("Foreign image group", {}, "other-branch"));
+  await read(foreign, uploadPath + "/" + uploaded.id, 404);
+  const shared = await start(await newProfile("Shared image reader", { table_group_ids: ["patio"] }));
+  assert.equal((await read(shared, uploadPath + "/" + uploaded.id)).image, image);
+  const config = { version: 1, canvas: { width: 1200, height: 800, image: uploaded }, tables: [] };
+  for (const bad of [{ ...uploaded, id: "f".repeat(64) }, { ...uploaded, width: 2 }, { ...uploaded, width: 2401 }]) {
+    await write(token, endpoint, { revision: before.table_layout_revision, table_layout_config: { ...config, canvas: { ...config.canvas, image: bad } } }, 400, randomUUID(), "PUT");
+  }
+  for (const bad of ["invalid base64", Buffer.from("not a PNG").toString("base64"), Buffer.alloc(2 * 1024 * 1024 + 1).toString("base64")]) {
+    await status(await request(prefix + uploadPath, token, "POST", { image: bad }), 400);
+  }
+  const tooWide = Buffer.from(image, "base64"); tooWide.writeUInt32BE(2401, 16);
+  await status(await request(prefix + uploadPath, token, "POST", { image: tooWide.toString("base64") }), 400);
+  await status(await request(prefix + uploadPath, token, "POST", { image: "a".repeat(2800001) }), 413);
+  const saved = await write(token, endpoint, { revision: before.table_layout_revision, table_layout_config: config }, 200, randomUUID(), "PUT");
+  assert.deepEqual((await read(shared, endpoint)).table_layout_config.canvas.image, uploaded);
+  await write(token, endpoint, { revision: saved.table_layout_revision, table_layout_config: { ...config, canvas: { width: 1200, height: 800 } } }, 200, randomUUID(), "PUT");
+  assert.equal((await read(token, endpoint)).table_layout_config.canvas.image, undefined);
+});
+
+
+async function roundingFixture(name, shifts=false) {
+  const f=await saleTypeFixture(name);
+  await prepare("UPDATE businesses SET currency='KHR',secondary_exchange_rate=0.00025 WHERE id=?",f.business).run();
+  await prepare('UPDATE products SET price_cents=417950 WHERE id=?',f.product).run();
+  const khr=await adminWrite('/payment-types','POST',{name:'Cash KHR',kind:'cash',currency:'KHR'},201,f.token);
+  const card=await adminWrite('/payment-types','POST',{name:'Card USD',kind:'card',currency:'USD'},201,f.token);
+  const profile=await f.profile('Rounding',{cashier_shift_enabled:shifts,
+    payment_types:[...f.settings.payment_types,{id:khr.id,currency:'KHR'},{id:card.id,currency:'USD'}]});
+  const token=await start(profile,f.discovery);
+  const settings=()=>read(token,'/settings/currency-rounding');
+  const enable=async(enabled)=>write(token,'/settings/currency-rounding',{enabled,version:(await settings()).version},200,randomUUID(),'PUT');
+  const sale=()=>write(token,'/sales',{lines:[f.line]});
+  const body=(bill,adjustment=10,payments=[f.tender(10449)])=>({revision:bill.revision,expected_total_minor:bill.total_minor,
+    payments,currency_rounding_minor:adjustment,currency_rounding_rule:'cash_secondary_v1'});
+  return {...f,admin:f.token,profile,token,khr,card,settings,enable,sale,body};
+}
+
+test('currency rounding owner policy, strict settlement, receipts, reports and reversals',async()=>{
+  const f=await roundingFixture('rounding-live',true);
+  assert.equal((await f.settings()).enabled,false);
+  assert.equal((await read(f.token,'/context')).capabilities.currency_rounding,true);
+  for(const role of ['editor','manager']) {
+    const user=f.business+'-'+role;await account(user,f.business,role);
+    await prepare('INSERT INTO pos_profile_grants(business_id,profile_id,user_id) VALUES (?,?,?)',f.business,f.profile.id,user).run();
+    const token=await start(f.profile,await login(user,f.business));
+    await read(token,'/settings/currency-rounding',403);
+    await write(token,'/settings/currency-rounding',{enabled:true,version:1},403,randomUUID(),'PUT');
+  }
+  const shift=await write(f.token,'/cashier-shifts',{});
+  const sale=await f.sale();assert.equal(sale.total_minor,417950);
+  const close='/sales/'+sale.id+'/checkout',body=f.body(sale);
+  assert.equal((await write(f.token,close,body,409)).code,'INVALID_CURRENCY_ROUNDING');
+  const old=await f.settings();await f.enable(true);
+  await write(f.token,'/settings/currency-rounding',{enabled:false,version:old.version},409,randomUUID(),'PUT');
+  const invalid=[
+    {...body,currency_rounding_minor:11},
+    {...body,payments:[f.tender(10448)]},
+    {...body,payments:[{...f.tender(10449),payment_type_id:f.card.id}]},
+    {...body,payments:[f.tender(10448),{payment_type_id:f.khr.id,currency:'KHR',amount_minor:40}]},
+    {...body,payments:[f.tender(10450),{...f.tender(1),entry_type:'change'}]},
+  ];
+  for(const payload of invalid) assert.equal((await write(f.token,close,payload,409)).code,'INVALID_CURRENCY_ROUNDING');
+  await write(f.token,close,{...body,currency_rounding_rule:'forged'},400);
+  const key=randomUUID();const paid=await write(f.token,close,body,200,key);
+  assert.deepEqual(await write(f.token,close,body,200,key),paid);
+  assert.equal(paid.total_minor,417950);assert.equal(paid.tip_minor,0);
+  assert.equal(paid.currency_rounding_minor,10);assert.equal(paid.currency_rounding_rule,'cash_secondary_v1');
+  assert.equal(paid.payments[0].amount_minor,10449);
+  const detail=await read(f.token,'/sales/'+sale.id);assert.equal(detail.currency_rounding_minor,10);
+  assert.equal((await read(f.token,'/sales')).sales.find(row=>row.id===sale.id).currency_rounding_minor,10);
+  const report=await read(f.token,'/cashier-shifts/'+shift.id+'/summary');
+  assert.equal(report.sales[0].currency_rounding_minor,10);assert.equal(report.sales[0].amount_minor,417950);
+  const dashboard=await adminWrite('/dashboard?from='+paid.business_date+'&to='+paid.business_date,'GET',undefined,200,f.admin);
+  assert.equal(dashboard.summary.net_minor,417950);assert.equal(dashboard.summary.currency_rounding_minor,10);
+  assert.equal(dashboard.summary.collected_minor,417960);assert.equal(dashboard.summary.conversion_rounding_minor,0);
+  const dashboardDetail=await adminWrite('/dashboard/sales/'+sale.id,'GET',undefined,200,f.admin);
+  assert.equal(dashboardDetail.sale.reporting_payable_minor,417960);
+  const share=await adminWrite('/sales/'+sale.id+'/invoice-shares','POST',{format:'a4'},201,f.admin);
+  const invoice=await status(await request('/api/public/invoices/'+share.token,null),200);
+  assert.equal(invoice.detail.sale.currency_rounding_minor,10);
+  const counts=await reconciliation(f.token,shift);
+  assert.equal(counts.counts.find(row=>row.currency==='USD'&&row.payment_type_id===f.tender(0).payment_type_id).expected_minor,10449);
+  await f.enable(false); // Refunds must preserve the original rule, even after disabling it.
+  await write(f.token,'/sales/'+sale.id+'/reverse',{reason:'Return',expected_currency_rounding_minor:9},409);
+  const reversed=await write(f.token,'/sales/'+sale.id+'/reverse',{reason:'Return',expected_currency_rounding_minor:10});
+  assert.equal(reversed.currency_rounding_minor,-10);assert.equal(reversed.total_minor,-417950);
+  assert.equal(reversed.payments[0].amount_minor,-10449);
+  assert.equal((await read(f.token,'/cashier-shifts/'+shift.id+'/summary')).sales[0].currency_rounding_minor,0);
+});
+
+test('currency rounding losses and reopened bills keep an auditable paid snapshot',async()=>{
+  const f=await roundingFixture('rounding-reopen');await f.enable(true);
+  await prepare('UPDATE products SET price_cents=417970 WHERE id=?',f.product).run();
+  const sale=await f.sale();
+  const paid=await write(f.token,'/sales/'+sale.id+'/checkout',f.body(sale,-10),200);
+  assert.equal(paid.currency_rounding_minor,-10);
+  const reopened=await write(f.token,'/sales/'+sale.id+'/reopen',{reason:'Correct order',revision:paid.revision},200);
+  assert.equal(reopened.currency_rounding_minor,0);assert.equal(reopened.currency_rounding_rule,null);
+  const snapshot=JSON.parse(await prepare('SELECT paid_snapshot_json FROM pos_sale_reopens WHERE sale_id=?',sale.id).first('paid_snapshot_json'));
+  assert.equal(snapshot.currency_rounding_minor,-10);
+  await f.enable(false);
+  const exact=await write(f.token,'/sales/'+sale.id+'/checkout',{
+    revision:reopened.revision,expected_total_minor:417970,
+    payments:[{payment_type_id:f.khr.id,currency:'KHR',amount_minor:417970}],
+  },200);
+  assert.equal(exact.currency_rounding_minor,0);assert.equal(exact.payments.length,1);
+});
+
+test('currency rounding store imports verify cash, saved rate and sequence before committing',async()=>{
+  const f=await roundingFixture('rounding-store');await f.enable(true);
+  const publicKey=generateKeyPairSync('ed25519').publicKey.export({format:'jwk'}).x;
+  await write(f.token,'/devices',{device_id:randomUUID(),device_name:'Rounding store',public_key:Buffer.from(publicKey,'base64url').toString('hex')});
+  const {epoch}=await write(f.token,'/store-authority',{}),context=await read(f.token,'/context');
+  const id=randomUUID(),key=randomUUID();
+  const payload={currency:'KHR',exchange_rate:'0.00025',tax_mode:'disabled',tax_rate_bps:0,table_mode:'disabled',
+    customer_id:'walkin_'+f.business,customer_name:'Walk-in',
+    expected_context:{business_date:context.local_date,working_day_id:null,shift_id:null},
+    lines:[{line_key:'rounding-line',product_id:f.product,product_name:'Coffee',price_list_id:'',quantity:1,
+      unit_price_minor:417950,subtotal_minor:417950,discount_minor:0,tax_minor:0,total_minor:417950}],
+    total_minor:417950,payment_types:context.payment_types,payments:[f.tender(10449)],
+    currency_rounding_minor:10,currency_rounding_rule:'cash_secondary_v1',receipt:{business_name:f.business,template:{show_tax:false},copies:1}};
+  const event={epoch,sequence:1,kind:'checkout',resource_id:id,occurred_at:new Date().toISOString(),
+    settings:{working_day_enabled:false,cashier_shift_enabled:false},payload};
+  await write(f.token,'/store-operations',{...event,payload:{...payload,currency_rounding_minor:11}},409);
+  assert.equal((await read(f.token,'/store-authority')).authority.last_sequence,0);
+  const forgedCash={...event,payload:{...payload,
+    payment_types:context.payment_types.filter(type=>type.id===f.card.id).map(type=>({...type,kind:'cash'})),
+    payments:[{...f.tender(10449),payment_type_id:f.card.id}]}};
+  assert.equal((await write(f.token,'/store-operations',forgedCash,409)).code,'INVALID_CURRENCY_ROUNDING');
+  assert.equal((await read(f.token,'/store-authority')).authority.last_sequence,0);
+  const paid=await write(f.token,'/store-operations',event,201,key);
+  assert.equal(paid.currency_rounding_minor,10);assert.equal(paid.secondary_exchange_rate,'0.00025');
+  assert.deepEqual(await write(f.token,'/store-operations',event,201,key),paid);
+  assert.equal((await read(f.token,'/store-authority')).authority.last_sequence,1);
+});
+
+
+test("Pending Sales filters unclosed bills before counting and pagination and inherits Sales access",async()=>{
+  const f=await saleTypeFixture("admin-pending-sales"),other=await saleTypeFixture("admin-pending-foreign");
+  const profile=await f.profile("Pending register"),native=await start(profile,f.discovery);
+  const states=["open","submitted","bill_requested","paid","cancelled","open","submitted","bill_requested"];
+  const saved=[];
+  for(let index=0;index<states.length;index++){
+    const bill=await write(native,"/sales",{lines:[f.line]});
+    await prepare("UPDATE sales SET status=?,document_number=?,total_minor=? WHERE business_id=? AND id=?",states[index],"PEND-"+index,100+index,f.business,bill.id).run();
+    saved.push({...bill,status:states[index]});
+  }
+  const get=(params="",expected=200,token=f.token)=>adminWrite("/sales?scope=pending&"+params,"GET",undefined,expected,token);
+  const first=await get("sort_by=total_minor&sort_direction=asc&page_size=2"),second=await get("sort_by=total_minor&sort_direction=asc&page_size=2&page=2"),last=await get("sort_by=total_minor&sort_direction=asc&page_size=2&page=3");
+  assert.equal(first.total,6);assert.equal(first.has_more,true);assert.equal(last.has_more,false);
+  assert.deepEqual([...first.sales,...second.sales,...last.sales].map(s=>s.id),[0,1,2,5,6,7].map(index=>saved[index].id));
+  assert.equal((await get("status=submitted")).total,2);
+  assert.equal((await get("status=paid")).total,0);assert.equal((await get("status=cancelled")).total,0);
+  assert.equal((await get("query=PEND-7")).sales[0].id,saved[7].id);
+  assert.equal((await get("profile_id="+profile.id+"&business_date_from="+saved[0].business_date)).total,6);
+  assert.equal((await get("",200,other.token)).total,0);
+  const all=await adminWrite("/sales","GET",undefined,200,f.token);assert.equal(all.total,8);
+  await adminWrite("/sales?scope=unknown","GET",undefined,400,f.token);
+  const access=async()=> (await status(await request("/api/admin/workspace-access",f.token),200)).accessibleControlPages;
+  assert.ok((await access()).includes("pendingSales"));
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[\"pendingSales\"]' WHERE id=?",f.business).run();
+  assert.equal((await access()).includes("pendingSales"),false);assert.ok((await access()).includes("salesList"));
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[\"salesList\"]' WHERE id=?",f.business).run();
+  assert.equal((await access()).includes("pendingSales"),false);await get("",403);
+});
+
+test("Admin table plan separates live occupancy from today's table totals and scopes tables, bills and layouts",async()=>{
+  const f=await saleTypeFixture('admin-table-plan'),other=await saleTypeFixture('admin-table-plan-foreign');
+  const group=f.business+'_group',otherGroup=f.business+'_other_group',inactiveGroup=f.business+'_inactive_group';
+  await db.batch([
+    prepare("INSERT INTO table_groups(id,business_id,branch_id,name) VALUES (?,?,?,'Main floor')",group,f.business,f.branch),
+    prepare("INSERT INTO table_groups(id,business_id,branch_id,name) VALUES (?,?,?,'Terrace')",otherGroup,f.business,f.branch),
+    prepare("INSERT INTO table_groups(id,business_id,branch_id,name,is_active) VALUES (?,?,?,'Inactive',0)",inactiveGroup,f.business,f.branch),
+  ]);
+  const tableIds=Array.from({length:7},(_,i)=>f.business+'_table_'+i);
+  await db.batch(tableIds.map((id,i)=>prepare("INSERT INTO restaurant_tables(id,business_id,branch_id,group_id,code,label,public_token,is_active) VALUES (?,?,?,?,?,?,?,?)",id,f.business,f.branch,i===5?otherGroup:i===6?inactiveGroup:group,'T0'+i,'Table '+i,randomUUID(),i===4?0:1)));
+  const profile=await f.profile('Table plan register',{table_mode:'optional'}),native=await start(profile,f.discovery);
+  const get=(query='',expected=200,token=f.token)=>adminWrite('/table-plan'+(query?'?'+query:''),'GET',undefined,expected,token);
+  const initial=await get(),today=initial.date;
+  const ids=[];
+  async function bill(table,index,status,amount,currency='USD',date=today,extra={}){
+    const created=await write(native,'/sales',{lines:[f.line]});ids[index]=created.id;
+    await prepare("UPDATE sales SET additional_table_bill=1,table_id=?,table_code=?,table_label=?,status=?,total_minor=?,currency=?,business_date=?,created_at=?,reverses_sale_id=? WHERE business_id=? AND id=?",table,table?'T':null,table?'Table':null,status,amount,currency,date,date+'T01:00:00Z',extra.reverses||null,f.business,created.id).run();return created.id;
+  }
+  await bill(tableIds[0],0,'open',200,'USD','2026-01-01');
+  await bill(tableIds[0],1,'bill_requested',300);
+  await bill(tableIds[1],2,'submitted',10000,'KHR');
+  const paid=await bill(tableIds[2],3,'paid',1000);
+  await bill(tableIds[2],4,'paid',-250,'USD',today,{reverses:paid});
+  await bill(tableIds[2],5,'paid',4000,'KHR');
+  await bill(tableIds[2],6,'paid',9000,'USD','2026-01-01');
+  await bill(tableIds[3],7,'cancelled',700);
+  await bill(null,8,'paid',50000);
+  await bill(tableIds[4],9,'paid',80000);
+  for(const tableId of [tableIds[0],tableIds[3]])await prepare("INSERT INTO bookings(id,business_id,branch_id,submission_id,request_hash,arrival_date,arrival_time,arrival_at,timezone,pax,guest_name,guest_phone,preference,preference_text,note,status,terms_language,terms_version,terms_text,table_id) VALUES (?,?,?,?,?,?,'12:00',?,'Asia/Phnom_Penh',2,'Fixture guest','000','none','','','confirmed','en','v1','Fixture terms',?)",randomUUID(),f.business,f.branch,randomUUID(),'fixture',today,new Date().toISOString(),tableId).run();
+  const report=await get();
+  assert.equal(report.timezone,'Asia/Phnom_Penh');assert.equal(report.summary.tables,5);
+  assert.equal(report.summary.occupied,2);assert.equal(report.summary.open_bills,3);assert.equal(report.summary.available,2);assert.equal(report.summary.booked,1);assert.equal(report.summary.bill_requested,1);
+  assert.deepEqual(report.summary.outstanding,[{currency:'KHR',amount_minor:10000},{currency:'USD',amount_minor:500}]);
+  assert.deepEqual(report.summary.net_sales,[{currency:'KHR',amount_minor:4000},{currency:'USD',amount_minor:750}]);assert.equal(report.summary.served_count,2);
+  const occupied=report.tables.find(table=>table.id===tableIds[0]);assert.equal(occupied.status,'bill_requested');assert.deepEqual(occupied.sales.map(sale=>sale.id),[ids[0],ids[1]]);assert.equal(occupied.sales[0].item_quantity,1);
+  assert.equal(report.tables.find(table=>table.id===tableIds[2]).served_count,2);assert.equal(report.tables.some(table=>table.id===tableIds[4]||table.id===tableIds[6]),false);
+  assert.equal((await get('group_id='+otherGroup)).summary.tables,1);
+  assert.equal((await get('branch_id='+f.branch+'&group_id='+group)).summary.tables,4);
+  assert.equal((await get('',200,other.token)).tables.length,0);await get('branch_id='+other.branch,404);
+  const foreignGroup=other.business+'_group';await prepare("INSERT INTO table_groups(id,business_id,branch_id,name) VALUES (?,?,?,'Private group')",foreignGroup,other.business,other.branch).run();await get('group_id='+foreignGroup,404);
+  const image='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQS0AAAAASUVORK5CYII=';
+  const uploaded=await status(await request(prefix+'/table-groups/'+group+'/layout/images',native,'POST',{image}),201);
+  const layout={version:1,canvas:{width:800,height:600,image:uploaded},tables:[{table_id:tableIds[0],x:20,y:20,width:100,height:100,shape:'circle'}]};
+  await write(native,'/table-groups/'+group+'/layout',{revision:0,table_layout_config:layout},200,randomUUID(),'PUT');
+  assert.deepEqual((await get()).groups.find(row=>row.id===group).layout,layout);
+  const imagePath=setup+'/table-plan/groups/'+group+'/images/'+uploaded.id;
+  const response=await request(imagePath,f.token);assert.equal(response.status,200);assert.equal(response.headers.get('content-type'),'image/png');assert.match(response.headers.get('cache-control'),/no-store/);assert.deepEqual(Buffer.from(await response.arrayBuffer()),Buffer.from(image,'base64'));
+  await status(await request(imagePath,null),401);await status(await request(imagePath,other.token),404);
+  const access=async()=> (await status(await request('/api/admin/workspace-access',f.token),200)).accessibleControlPages;
+  assert.ok((await access()).includes('tablePlan'));
+  for(const disabled of [['tablePlan'],['salesList']]){
+    await prepare('UPDATE businesses SET disabled_control_pages_json=? WHERE id=?',JSON.stringify(disabled),f.business).run();
+    await get('',403);await status(await request(imagePath,f.token),403);assert.equal((await access()).includes('tablePlan'),false);
+  }
 });

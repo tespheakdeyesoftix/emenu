@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import '../../../../core/currency_format.dart';
 import '../../../../core/pos_api.dart';
 import '../../../../ui/shared_widgets.dart';
+import '../../../../shared/detail_dialog.dart';
 import '../../sale/sale_history_entry.dart' show displaySaleReference;
 import '../../sale/sale_service.dart' show TablePendingBill;
 import 'table_elapsed_clock.dart';
@@ -42,7 +43,8 @@ class TableBillsDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    return AlertDialog(
+    final fullScreen = canMerge != null && usesFullScreenDetail(context);
+    final dialog = AlertDialog(
       scrollable: true,
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       titlePadding: const EdgeInsets.fromLTRB(24, 20, 16, 0),
@@ -73,7 +75,7 @@ class TableBillsDialog extends StatelessWidget {
               ],
             ),
           ),
-          IconButton(
+          if (!fullScreen) IconButton(
             tooltip: 'close'.tr,
             onPressed: () => Navigator.pop(context),
             icon: const Icon(Icons.close),
@@ -172,6 +174,15 @@ class TableBillsDialog extends StatelessWidget {
         ),
       ],
     );
+    if (fullScreen) {
+      return ResponsiveFormDialog(
+        title: dialog.title!,
+        content: dialog.content!,
+        actions: dialog.actions!,
+        scrollable: true,
+      );
+    }
+    return dialog;
   }
 }
 
