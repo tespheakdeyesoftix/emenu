@@ -1,13 +1,24 @@
 <template>
   <section :aria-label="t('saleDetail.items')" class="min-w-0">
     <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-      <h3 class="m-0 text-base-semibold text-ink-gray-9">
-        {{ t("saleDetail.items") }}
-      </h3>
+      <div class="flex items-center gap-3">
+        <Checkbox
+          class="sm:hidden"
+          :model-value="allPageSelected"
+          :indeterminate="somePageSelected"
+          :disabled="disabled"
+          :aria-label="t('saleForm.selectItemsOnPage')"
+          @update:model-value="selectPage(Boolean($event))"
+        />
+        <h3 class="m-0 text-base-semibold text-ink-gray-9">
+          {{ t("saleDetail.items") }}
+        </h3>
+      </div>
       <span class="text-sm text-ink-gray-5">{{
         t("saleDetail.itemCount", { count: itemCount })
       }}</span>
     </div>
+    <SaleItemSelectionActions :actions="bulkActions" />
     <div class="overflow-x-auto rounded-lg border border-outline-gray-2">
       <table
         class="block w-full border-collapse text-sm sm:table sm:min-w-[780px]"
@@ -21,7 +32,15 @@
           class="hidden border-b border-outline-gray-2 bg-surface-gray-2 text-left text-ink-gray-6 sm:table-header-group"
         >
           <tr>
-            <th scope="col" class="w-10 p-2">#</th>
+            <th scope="col" class="w-16 p-2">
+              <Checkbox
+                :model-value="allPageSelected"
+                :indeterminate="somePageSelected"
+                :disabled="disabled"
+                :aria-label="t('saleForm.selectItemsOnPage')"
+                @update:model-value="selectPage(Boolean($event))"
+              />
+            </th>
             <th scope="col" class="min-w-[260px] p-2">
               {{ t("saleDetail.invoiceDescription") }}
             </th>
@@ -48,6 +67,8 @@
             :key="row.line.key"
             :line="row.line"
             :index="row.index"
+            :selected="selectedKeys.has(row.line.key)"
+            @select="selectRow(row.line.key, $event)"
           />
         </tbody>
       </table>
@@ -99,15 +120,21 @@
         />
       </div>
     </div>
+    <SaleItemsBulkEditor :actions="bulkActions" />
   </section>
 </template>
 <script setup lang="ts">
-import { Button, Select } from "frappe-ui";
+import { computed } from "vue";
+import { Button, Checkbox, Select } from "frappe-ui";
 import { Plus } from "lucide-vue-next";
 import { useSaleFormContext } from "../../composables/useSaleForm";
 import SaleItemRow from "./SaleItemRow.vue";
 import { useSaleItemsPaging } from "../../composables/useSaleItemsPaging";
-const { t, draft, disabled, itemCount, addLine } = useSaleFormContext();
+import { useSaleItemsBulkActions } from "../../composables/useSaleItemsBulkActions";
+import SaleItemSelectionActions from "./SaleItemSelectionActions.vue";
+import SaleItemsBulkEditor from "./SaleItemsBulkEditor.vue";
+const { t, draft, currency, disabled, quote, itemCount, addLine } =
+  useSaleFormContext();
 const {
   pagedItems,
   itemPage,
@@ -119,4 +146,18 @@ const {
   setItemPageSize,
   addPagedItem,
 } = useSaleItemsPaging(draft, addLine);
+const bulkActions = useSaleItemsBulkActions({
+  draft,
+  currency,
+  disabled,
+  quote,
+  pageLines: computed(() => pagedItems.value.map((row) => row.line)),
+});
+const {
+  selectedKeys,
+  allPageSelected,
+  somePageSelected,
+  selectRow,
+  selectPage,
+} = bulkActions;
 </script>

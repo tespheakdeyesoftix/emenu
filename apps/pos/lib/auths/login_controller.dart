@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:get/get.dart';
 
+import '../core/register_database.dart' show RegisterOperator;
 import '../features/register/register_controller.dart';
 import 'login_service.dart';
 
@@ -15,6 +16,8 @@ class LoginController extends GetxController {
 
   final LoginService service;
   final activationBusiness = RxnString();
+  final _businessNames = <String, String>{}.obs;
+  final _businessNamesLoading = <String>{};
   final account = TextEditingController();
   final password = TextEditingController();
   final pin = TextEditingController();
@@ -24,8 +27,10 @@ class LoginController extends GetxController {
   Worker? _stageWorker;
   Worker? _installationWorker;
   String? _staffBusinessId;
+  String? _accountBusinessId;
   int _staffRevision = 0;
   int _methodRevision = 0;
+  int _accountRevision = 0;
   bool _unlocking = false;
   String _previousPin = '';
 
@@ -36,8 +41,37 @@ class LoginController extends GetxController {
       register.pendingBusiness?.slug ??
       register.businessRegisters?.slug;
 
+  String? get _businessId =>
+      register.installation.value?.businessId ?? register.pendingBusiness?.id;
+
+  bool get _canPrefillAccount =>
+      register.stage.value == RegisterStage.locked ||
+      register.stage.value == RegisterStage.activation;
+
   bool get canSwitchBusiness =>
       register.openBusiness != null && businessSlug != null && !choosingProfile;
+
+  String businessLabel(String slug) => _businessNames[slug] ?? slug;
+
+  void _loadBusinessNames() {
+    for (final slug in {
+      if (businessSlug case final String current) current,
+      ...?register.businessRegisters?.alternatives,
+    }) {
+      if (_businessNamesLoading.add(slug)) unawaited(_loadBusinessName(slug));
+    }
+  }
+
+  Future<void> _loadBusinessName(String slug) async {
+    try {
+      final name = await service.businessDisplayName(slug);
+      if (name != null && !isClosed) _businessNames[slug] = name;
+    } catch (_) {
+      // The slug remains available when the display name cannot be loaded.
+    } finally {
+      _businessNamesLoading.remove(slug);
+    }
+  }
 
   Future<void> switchBusiness(
     String slug, {
@@ -105,7 +139,9 @@ class LoginController extends GetxController {
   bool get showPassword =>
       register.installation.value == null ||
       usePassword.value ||
-      register.staff.isEmpty;
+      pinStaff.isEmpty;
+  List<RegisterOperator> get pinStaff =>
+      register.staff.where((user) => user.role != 'owner').toList();
   String get title => needsPosProfile
       ? 'setup_no_profiles'
       : choosingProfile
@@ -116,9 +152,10 @@ class LoginController extends GetxController {
 
   String? get selectedStaffId {
     final selected = staffId.value;
-    return register.staff.any((user) => user.id == selected)
+    final staff = pinStaff;
+    return staff.any((user) => user.id == selected)
         ? selected
-        : register.staff.firstOrNull?.id;
+        : staff.firstOrNull?.id;
   }
 
   String? get selectedProfileId {
@@ -132,12 +169,20 @@ class LoginController extends GetxController {
   void onInit() {
     super.onInit();
     _resetForm(prefill: true);
+    _loadBusinessNames();
     pin.addListener(_pinChanged);
     unawaited(_loadLoginMethod());
-    _installationWorker = ever(
-      register.installation,
-      (_) => _loadSelectedStaff(),
-    );
+    _installationWorker = ever(register.installation, (_) {
+      unawaited(_loadSelectedStaff());
+      _loadBusinessNames();
+      if (_canPrefillAccount && _businessId != _accountBusinessId) {
+        _accountBusinessId = _businessId;
+        _accountRevision++;
+        account.clear();
+        password.clear();
+        unawaited(_prefillAccount());
+      }
+    });
     unawaited(_loadSelectedStaff());
     _stageWorker = ever(register.stage, (stage) {
       if (stage == RegisterStage.ready) {
@@ -145,8 +190,11 @@ class LoginController extends GetxController {
       } else if (stage == RegisterStage.locked ||
           stage == RegisterStage.activation) {
         _resetForm(prefill: true);
+        _loadBusinessNames();
       } else if (stage == RegisterStage.selectProfile) {
         profileId.value = null;
+      } else if (stage == RegisterStage.needsPosProfile) {
+        _loadBusinessNames();
       }
     });
   }
@@ -194,6 +242,11 @@ class LoginController extends GetxController {
   void resetBusinessSelection() {
     activationBusiness.value = null;
     service.activationBusinesses.clear();
+  }
+
+  void accountChanged(String _) {
+    _accountRevision++;
+    if (register.installation.value == null) resetBusinessSelection();
   }
 
   static const _registrationPage = 'https://angkor-emenu.pages.dev/#register';
@@ -285,7 +338,7 @@ class LoginController extends GetxController {
   }
 
   void selectStaff(String? id) {
-    if (busy || id == null || !register.staff.any((user) => user.id == id)) {
+    if (busy || id == null || !pinStaff.any((user) => user.id == id)) {
       return;
     }
     _staffRevision++;
@@ -374,18 +427,35 @@ class LoginController extends GetxController {
   }
 
   void _resetForm({bool prefill = false}) {
+    _accountRevision++;
+    _accountBusinessId = _businessId;
     resetBusinessSelection();
     for (final input in [account, password, pin]) {
       input.clear();
     }
     profileId.value = null;
-    if (!prefill || !kDebugMode) return;
-    final setup = register.installation.value;
-    final apiHost = Uri.tryParse(setup?.apiOrigin ?? '')?.host;
-    if (setup?.businessSlug == 'pheakdey-backery' &&
-        const {'localhost', '127.0.0.1', '::1'}.contains(apiHost)) {
-      account.text = 'cashier@pheakdey-backery.example.test';
-      password.text = '12345678';
+    if (prefill) unawaited(_prefillAccount());
+  }
+
+  Future<void> _prefillAccount() async {
+    final businessId = _accountBusinessId;
+    if (businessId == null || !_canPrefillAccount) return;
+    final revision = _accountRevision;
+    try {
+      final saved = await service.lastPasswordAccount(businessId);
+      if (!isClosed &&
+          revision == _accountRevision &&
+          _businessId == businessId &&
+          _canPrefillAccount &&
+          account.text.isEmpty &&
+          saved != null) {
+        account.value = TextEditingValue(
+          text: saved,
+          selection: TextSelection.collapsed(offset: saved.length),
+        );
+      }
+    } catch (_) {
+      // The account field remains editable when storage is unavailable.
     }
   }
 

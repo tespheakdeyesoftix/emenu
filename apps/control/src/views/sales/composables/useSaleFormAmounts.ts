@@ -29,13 +29,20 @@ export function useSaleFormAmounts(source: {
   quote: Ref<SaleFormQuote | null>;
   money: (value: number) => string;
   currency: Readonly<Ref<"USD" | "KHR">>;
-  t: (key: string) => string;
+  t: (key: string, values?: Record<string, string>) => string;
 }) {
   const taxPopoverOpen = ref(false);
   const taxRules = computed(() =>
     (source.context.value?.taxes.tax_rules ?? []).filter(
       (rule) => rule.tax_mode !== "disabled",
     ),
+  );
+  const branchTaxRulesNeedingSetup = computed(() =>
+    source.draft.value.profileId
+      ? []
+      : (source.context.value?.taxes.tax_rules ?? []).filter(
+          (rule) => !["inclusive", "exclusive"].includes(rule.tax_mode),
+        ),
   );
   const taxChoices = computed(() =>
     taxRules.value.map((rule) => ({ value: rule.id, label: rule.tax_name })),
@@ -58,6 +65,11 @@ export function useSaleFormAmounts(source: {
     ...taxChoices.value.map((choice) => ({
       ...choice,
       value: "rule:" + choice.value,
+    })),
+    ...branchTaxRulesNeedingSetup.value.map((rule) => ({
+      value: "setup:" + rule.id,
+      label: source.t("saleForm.taxRuleNeedsMode", { name: rule.tax_name }),
+      disabled: true,
     })),
     ...(taxAvailable.value && !taxChoices.value.length
       ? [
@@ -97,6 +109,12 @@ export function useSaleFormAmounts(source: {
       (source.quote.value?.totals.discount_minor ?? 0) -
         itemDiscountMinor.value,
     ),
+  );
+  const billDiscountEligibleSubtotalMinor = computed(
+    () => source.quote.value?.bill_discount_base_minor ?? null,
+  );
+  const noBillDiscountEligibleItems = computed(
+    () => billDiscountEligibleSubtotalMinor.value === 0,
   );
   function setApplyTax(value: boolean) {
     if (value && !taxAvailable.value) return;
@@ -148,6 +166,7 @@ export function useSaleFormAmounts(source: {
   }
   return {
     taxChoices,
+    branchTaxRulesNeedingSetup,
     taxPopoverChoices,
     taxSelection,
     taxPopoverOpen,
@@ -159,6 +178,8 @@ export function useSaleFormAmounts(source: {
     setApplyTax,
     itemDiscountMinor,
     billDiscountMinor,
+    billDiscountEligibleSubtotalMinor,
+    noBillDiscountEligibleItems,
     lineDiscountLabel,
   };
 }

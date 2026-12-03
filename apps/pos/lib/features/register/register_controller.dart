@@ -1073,6 +1073,10 @@ class RegisterController extends GetxController implements SalesRegister {
     }
   }
 
+  Future<List<Json>> readTablesForSyncReview(String actorId, String profileId) =>
+      access.withSession(api, actorId, (token) => api.pages(ApiEndpoint.tables, 'tables', token),
+          profileId: profileId);
+
   Future<void> retryStoreSync() => run(() async {
     await database.retryStoreEvent();
     unawaited(_sync?.wake());
@@ -1384,12 +1388,17 @@ class RegisterController extends GetxController implements SalesRegister {
     unawaited(reportPrinting.printAfterClose(
       database: database, installation: setup, id: id, day: day, context: context,
       manager: const {'owner', 'manager'}.contains(actor.role),
-      readSummary: () {
+      readReport: ({required includeBills, required includeProducts}) {
         if (installation.value != setup || operator.value?.id != actor.id) {
           throw const FormatException('SIGN_IN_REQUIRED');
         }
-        return readShiftManagement({'kind': day ? 'day' : 'summary', 'id': id,
-            'historical': true, 'include_bills': true});
+        return readShiftManagement({
+          'kind': day ? 'day' : 'summary',
+          'id': id,
+          'historical': true,
+          if (includeBills) 'include_bills': true,
+          if (includeProducts) 'include_products': true,
+        });
       },
     ).catchError((Object error) {
       if (isClosed) return;
@@ -1591,6 +1600,90 @@ class RegisterController extends GetxController implements SalesRegister {
         .map(HeldBill.fromJson)
         .where((bill) => bill.profileId == profileId)
         .toList();
+  }
+
+  Future<Json> readWorkingDayBill(
+    String dayId,
+    String billId, {
+    String? profileId,
+  }) async {
+    requirePosMode();
+    final actor = operator.value;
+    final setup = installation.value;
+    if (actor == null || setup == null || !shiftManager(actor.role)) {
+      throw const FormatException('PERMISSION_DENIED');
+    }
+    bool sameDay() =>
+        identical(operator.value, actor) &&
+        installation.value == setup &&
+        (context['working_day'] as Map?)?['id'] == dayId;
+    if (!sameDay()) throw const FormatException('SALE_CONTEXT_CHANGED');
+    final target = profileId ?? setup.profileId;
+    final store = storeOperations;
+    final Json detail;
+    if (store && network.isTill && target != setup.profileId) {
+      detail = await readShiftManagement({
+        'kind': 'day_bill',
+        'id': dayId,
+        'bill_id': billId,
+        'profile_id': target,
+      });
+    } else {
+      final held = network.isTill
+          ? (await readPendingBills(target, actor.id, {billId})).firstOrNull
+          : await database.heldBill(target, billId);
+      if (!sameDay()) throw const FormatException('SALE_CONTEXT_CHANGED');
+      if (held != null && held.workingDayId == dayId) {
+        detail = shiftDayBillDetail(held);
+      } else if (store) {
+        throw const FormatException('pending_bill_no_longer_open');
+      } else {
+        detail = target == setup.profileId
+            ? await readSalesHistory(actor.id, saleId: billId)
+            : await _readWorkingDayBillOnRegister(actor.id, target, billId);
+      }
+    }
+    if (!sameDay()) throw const FormatException('SALE_CONTEXT_CHANGED');
+    if (detail['id'] != billId ||
+        detail['profile_id'] != target ||
+        detail['working_day_id'] != dayId ||
+        !const {'open', 'submitted', 'bill_requested'}.contains(detail['status'])) {
+      throw const FormatException('pending_bill_no_longer_open');
+    }
+    return detail;
+  }
+
+  Future<Json> _readWorkingDayBillOnRegister(
+    String operatorId,
+    String profileId,
+    String billId,
+  ) async {
+    final api = this.api;
+    final path = ApiEndpoint.saleById(billId);
+    try {
+      return await access.withSession(
+        api,
+        operatorId,
+        (token) => api.request(path, token: token),
+        profileId: profileId,
+      );
+    } on PosApiError catch (error) {
+      if (error.code != 'SIGN_IN_REQUIRED') rethrow;
+    }
+    final passwordSession = await access.passwordSessionForOperator(operatorId);
+    if (passwordSession == null) {
+      throw const FormatException('shift_day_bill_other_register');
+    }
+    final session = await api.startSession(passwordSession, profileId);
+    final token = session['token'] as String;
+    try {
+      return await api.request(path, token: token);
+    } finally {
+      unawaited(
+        api.request(ApiEndpoint.currentSession, method: 'DELETE', token: token)
+            .then<void>((_) {}, onError: (Object _) {}),
+      );
+    }
   }
 
   @override

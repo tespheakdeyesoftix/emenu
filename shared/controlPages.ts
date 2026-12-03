@@ -2,6 +2,7 @@ export const controlPages = {
   overview: { path: "/", label: "Overview" },
   users: { path: "/users", label: "Users and Permissions" },
   business: { path: "/business", label: "Business Information" },
+  tags: { path: "/tags", label: "Tags" },
   branches: { path: "/business/branches", label: "Branches" },
   appearance: { path: "/appearance", label: "Menu Appearance" },
   catalog: { path: "/catalog", label: "Product Catalog" },
@@ -9,6 +10,7 @@ export const controlPages = {
   priceLists: { path: "/price-lists", label: "Price lists" },
   managePrices: { path: "/manage-prices", label: "Manage prices" },
   sellingOverview: { path: "/selling", label: "Dashboard" },
+  cashierShiftOverview: { path: "/selling/shift-overview", label: "Cashier Shift Overview" },
   posProfiles: { path: "/selling/pos-profiles", label: "POS profile settings" },
   documentSeries: { path: "/selling/document-series", label: "Document Series" },
   revenueGroups: { path: "/selling/revenue-groups", label: "Revenue Groups" },
@@ -28,6 +30,7 @@ export const controlPages = {
   topSaleReport: { path: "/selling/reports/top-sale", label: "Top Sale Report" },
   paymentTypeBreakdown: { path: "/selling/reports/payment-type-breakdown", label: "Payment Type Breakdown Summary Report" },
   voidSaleReport: { path: "/selling/reports/void-sale", label: "Void Sale Report" },
+  saleAnalyticsReport: { path: "/selling/reports/sale-analytics", label: "Sale Analytics Report" },
   orders: { path: "/orders", label: "Online Orders" },
   bookings: { path: "/bookings", label: "Bookings" },
   telegramNotifications: { path: "/telegram-notifications", label: "Telegram notifications" },
@@ -42,8 +45,8 @@ export const controlPageIds = Object.keys(controlPages) as ControlPage[];
 
 // These pages use the plan's POS setting instead of its menu feature list.
 export const sellingControlPages: readonly ControlPage[] = [
-  "workingDays", "cashierShifts",
-  "saleSummaryReport", "saleTransactionReport", "hourlySaleSummary", "topSaleReport", "paymentTypeBreakdown", "voidSaleReport",
+  "workingDays", "cashierShifts", "cashierShiftOverview",
+  "saleSummaryReport", "saleTransactionReport", "hourlySaleSummary", "topSaleReport", "paymentTypeBreakdown", "voidSaleReport", "saleAnalyticsReport",
   "sellingOverview", "posProfiles", "posSaleTypes", "deliveryCompanies", "revenueGroups", "posPaymentTypes", "printers", "posCustomers", "salesList", "pendingSales", "tablePlan", "documentSeries",
 ];
 

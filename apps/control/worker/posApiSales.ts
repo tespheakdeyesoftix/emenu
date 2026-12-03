@@ -1,4 +1,5 @@
 import { pendingSaleStatuses } from "../../../shared/pendingSales";
+import { readSaleActivity } from "../../../shared/saleActivity";
 import { duplicateSaleDocuments } from "./adminSaleNumbering";
 import { salePaymentFieldsSql } from "./adminSalePayments";
 import { chooseDeliveryCompany, deliveryCompanyNameSql } from "./posDeliveryCompanies";
@@ -306,6 +307,11 @@ export async function readBusinessSales(db: D1Database, url: URL, businessId: st
   }
   const status = params.get("status");
   const saleType = params.get("sale_type");
+  const createdSource = params.get("created_source");
+  if (createdSource !== null) {
+    choice(createdSource, "created_source", ["pos", "admin"] as const);
+    filters.push("s.created_source=?"); values.push(createdSource);
+  }
   if (saleType !== null) { recordId(saleType,"sale_type"); filters.push("s.sale_type=?"); values.push(saleType); }
   const date = params.get("business_date");
   const from = params.get("business_date_from"), to = params.get("business_date_to");
@@ -344,7 +350,7 @@ export async function readBusinessSales(db: D1Database, url: URL, businessId: st
     JOIN branches b ON b.id=s.branch_id AND b.business_id=s.business_id WHERE ${filters.join(" AND ")}`;
   const [rows,count]=await db.batch([
     sql(db,`SELECT s.id,s.sale_type,s.delivery_company,${deliveryCompanyNameSql()} AS delivery_company_name,${saleTypeNameSql()} AS sale_type_name,
-      s.document_number,s.business_date,s.created_at,s.updated_at,s.settled_at,s.customer_id,s.customer_name,s.table_id,s.table_code,s.table_label,s.status,s.origin,${salePaymentFieldsSql()},
+      s.document_number,s.business_date,s.created_at,s.updated_at,s.settled_at,s.customer_id,s.customer_name,s.table_id,s.table_code,s.table_label,s.status,s.origin,s.created_source,${salePaymentFieldsSql()},
       s.currency,s.subtotal_minor,s.discount_minor,s.tax_1_amount,s.tax_2_amount,s.tax_3_amount,s.tax_mode,s.tax_rate_bps,
       s.guest_cover,s.note,s.reason,
       (SELECT w.document_number FROM working_days w WHERE w.id=s.working_day_id AND w.business_id=s.business_id) AS working_day_number,
@@ -380,7 +386,7 @@ export async function readBusinessSaleDetail(
   >([
     sql(
       db,
-      `SELECT ${selected},s.origin,s.document_series_id,${salePaymentFieldsSql()},b.name AS branch_name,p.name AS profile_name,z.timezone,
+      `SELECT ${selected},s.origin,s.created_source,s.document_series_id,s.activity_json,${salePaymentFieldsSql()},b.name AS branch_name,p.name AS profile_name,z.timezone,
       ${saleTypeNameSql()} AS sale_type_name,${deliveryCompanyNameSql()} AS delivery_company_name,
       (SELECT w.document_number FROM working_days w WHERE w.id=s.working_day_id AND w.business_id=s.business_id) AS working_day_number,
       (SELECT h.document_number FROM cashier_shifts h WHERE h.id=s.shift_id AND h.business_id=s.business_id) AS cashier_shift_number,
@@ -439,6 +445,9 @@ export async function readBusinessSaleDetail(
   ]);
   const sale = sales.results[0];
   if (!sale) missing("Sale");
+  const activity = readSaleActivity(String(sale.activity_json || "{}"));
+  delete sale.activity_json;
+  sale.activity = activity;
   const normalizedLines: Record<string, unknown>[] = lines.results.map(
     ({ modifiers_json, ...line }) => {
       const modifiers: unknown = JSON.parse(String(modifiers_json));
@@ -544,7 +553,7 @@ async function readActiveSales(context: PosContext, url: URL) {
     : kind === "working_day" ? day : null;
   const scopeId = kind === "business_date" ? context.localDate : period?.id;
   const start = kind === "business_date" ? context.localDateStart : period?.opened_at;
-  const scope = typeof scopeId === "string" && typeof start === "string" &&
+  const activeScope = typeof scopeId === "string" && typeof start === "string" &&
     (kind !== "shift" || (shift?.working_day_id ?? null) === (day?.id ?? null)) &&
     (!config.working_day_enabled || day)
     ? { profile_id: profile.id, kind, id: scopeId, opened_at: start }
@@ -578,9 +587,16 @@ async function readActiveSales(context: PosContext, url: URL) {
       (SELECT p.id FROM ${table} p WHERE p.business_id=? AND instr(lower(p.document_number),lower(?))>0))`);
     bindings.push(term, identity.business_id, term);
   }
-  const periodFilter = clauses.length ? clauses.join(" AND ") : `(s.status IN ('open','submitted','bill_requested') OR (s.status='paid' AND ${paidScope}=?)
+  // Explicit date/period filters can read finalized activity without an open shift.
+  const archived = activeScope == null && clauses.length > 0;
+  const scope = archived
+    ? { profile_id: profile.id, kind: "archive", id: profile.id }
+    : activeScope;
+  const periodFilter = clauses.length
+    ? [...clauses, ...(archived ? ["s.status IN ('paid','cancelled')"] : [])].join(" AND ")
+    : `(s.status IN ('open','submitted','bill_requested') OR (s.status='paid' AND ${paidScope}=?)
         OR (s.status='cancelled' AND julianday(s.updated_at)>=julianday(?) AND julianday(s.updated_at)<=julianday(?)))`;
-  const periodValues = clauses.length ? bindings : [scope?.id ?? null, scope?.opened_at ?? null, context.now];
+  const periodValues = clauses.length ? bindings : [activeScope?.id ?? null, activeScope?.opened_at ?? null, context.now];
   const requestedIds = url.searchParams.get("history_ids")?.split(",") ?? [];
   if (requestedIds.length > 20) invalid("Request up to 20 sales");
   for (const id of requestedIds) recordId(id, "history_id");

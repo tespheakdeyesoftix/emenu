@@ -25,10 +25,7 @@ import { useAdminStore } from "../../../../stores/admin";
 import { formatPosAmount } from "../../../../utils/currency";
 import { formatBusinessDate } from "../../../../utils/salesTable";
 import { saleSummaryApi } from "../services/saleSummaryApi";
-import {
-  formatSaleSummaryDatedName,
-  formatSaleSummaryGroup,
-} from "../services/saleSummaryFormatting";
+import { formatSaleSummaryDatedName } from "../services/saleSummaryFormatting";
 import {
   saleSummaryPrintHtml,
   type SaleSummaryPrintOptions,
@@ -60,6 +57,12 @@ export function useSaleSummaryPrint(
     columns: [],
   });
   let initialized = false;
+  watch(
+    () => report.value?.columns.map((column) => column.key).join(","),
+    () => {
+      initialized = false;
+    },
+  );
   let request: AbortController | undefined;
   const columns = computed(() =>
     (report.value?.columns || []).map((column) => ({
@@ -110,6 +113,7 @@ export function useSaleSummaryPrint(
           ...source.meta.filters,
           group_by: source.meta.group_by,
           top_limit: source.meta.top_limit,
+          view: source.meta.view,
           sort_by: source.sort.by,
           sort_dir: source.sort.direction,
           page: 1,
@@ -127,7 +131,10 @@ export function useSaleSummaryPrint(
         new Intl.NumberFormat(locale.value, {
           maximumFractionDigits: 3,
         }).format(value);
-      const value = (key: string, row: typeof snapshot.summary) =>
+      const value = (
+        key: string,
+        row: typeof snapshot.summary | SaleSummaryReport["rows"][number],
+      ) =>
         key === "label" ? "" : reportCell(snapshot, row, key, t, money, number);
       const filter = snapshot.meta.filters;
       const lookup = choices.value;
@@ -178,7 +185,9 @@ export function useSaleSummaryPrint(
       ];
       const chart = reportChart(snapshot, t);
       const chartImage =
-        config.chart && selectedMetrics.length
+        config.chart &&
+        snapshot.meta.view !== "no_sales" &&
+        selectedMetrics.length
           ? await captureSaleSummaryChart(
               chart.rows,
               type,
@@ -201,9 +210,9 @@ export function useSaleSummaryPrint(
         title: reportText(t, kind, "title"),
         locale: locale.value,
         period: `${t("saleSummary.groups.date")}: ${dateRange}`,
-        group: `${t(kind === "top-sale" ? "saleReports.topViewBy" : "saleSummary.groupBy")}: ${reportColumnLabel(t, kind, snapshot.meta.group_by, "label")}${kind === "top-sale" ? ` · ${t("saleReports.topLimit", { count: snapshot.meta.top_limit || 10 })}` : ""}`,
+        group: `${t(kind === "top-sale" ? "saleReports.topViewBy" : "saleSummary.groupBy")}: ${reportColumnLabel(t, kind, snapshot.meta.group_by, "label")}${snapshot.meta.view ? ` · ${t("saleReports.views." + snapshot.meta.view)}` : ""}${snapshot.meta.top_limit ? ` · ${t(snapshot.meta.view === "low" ? "saleReports.lowLimit" : "saleReports.topLimit", { count: snapshot.meta.top_limit })}` : ""}`,
         filters,
-        kpis: saleReportMetricKeys(kind).map((key) => ({
+        kpis: saleReportMetricKeys(kind, snapshot.meta.view).map((key) => ({
           label: reportColumnLabel(t, kind, snapshot.meta.group_by, key, true),
           value: value(key, snapshot.summary),
         })),
@@ -216,18 +225,13 @@ export function useSaleSummaryPrint(
         columns: snapshot.columns.map((column) => ({
           key: column.key,
           label: reportColumnLabel(t, kind, snapshot.meta.group_by, column.key),
-          numeric: ["number", "money"].includes(column.format),
+          numeric: ["number", "money", "percent"].includes(column.format),
         })),
         rows: snapshot.rows.map((row) =>
           Object.fromEntries(
             snapshot.columns.map((column) => [
               column.key,
-              column.key === "label"
-                ? row.id === "__adjustment"
-                  ? t("saleSummary.adjustment")
-                  : formatSaleSummaryGroup(row.label, snapshot.meta.group_by) ||
-                    t("saleSummary.unassigned")
-                : value(column.key, row),
+              reportCell(snapshot, row, column.key, t, money, number),
             ]),
           ),
         ),

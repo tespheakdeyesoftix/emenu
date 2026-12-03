@@ -45,7 +45,7 @@ function reportBills(context: PeriodReportContext, column: "shift_id" | "working
     WHEN s.reason LIKE 'Merge bill into %' THEN substr(s.reason,length('Merge bill into ')+1)
     WHEN s.reason LIKE 'Merged back into %' THEN substr(s.reason,length('Merged back into ')+1)
     WHEN s.reason LIKE 'Merged into %' THEN substr(s.reason,length('Merged into ')+1) END`;
-  const fields = `s.id,s.document_number,s.currency,s.total_minor,s.tip_minor,s.currency_rounding_minor,COALESCE(s.table_label,s.table_code) AS table_label,
+  const fields = `s.id,s.document_number,s.currency,s.total_minor,s.discount_minor,s.tip_minor,s.currency_rounding_minor,COALESCE(s.table_label,s.table_code) AS table_label,
     s.reverses_sale_id,s.reason,${mergedTarget} AS merged_into_bill_id,
     (SELECT target.document_number FROM sales target WHERE target.id=(${mergedTarget})
       AND target.business_id=s.business_id AND target.branch_id=s.branch_id AND target.profile_id=s.profile_id) AS merged_into_document_number`;

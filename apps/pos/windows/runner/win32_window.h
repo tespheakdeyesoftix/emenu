@@ -55,6 +55,10 @@ class Win32Window {
   // Return a RECT representing the bounds of the current client area.
   RECT GetClientArea();
 
+  // Fullscreen applies only to this window and preserves its previous placement.
+  bool SetFullscreen(bool fullscreen);
+  bool IsFullscreen() const { return fullscreen_; }
+
  protected:
   // Processes and route salient window messages for mouse handling,
   // size change and DPI. Delegates handling of these to member overloads that
@@ -89,6 +93,12 @@ class Win32Window {
 
   // Update the window frame's theme to match the system theme.
   static void UpdateTheme(HWND const window);
+
+  bool ResizeFullscreen();
+
+  bool fullscreen_ = false;
+  LONG_PTR windowed_style_ = 0;
+  WINDOWPLACEMENT windowed_placement_{};
 
   bool quit_on_close_ = false;
 

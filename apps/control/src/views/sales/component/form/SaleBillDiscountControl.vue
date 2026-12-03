@@ -31,6 +31,27 @@
             <h4 class="m-0 text-sm font-semibold text-ink-gray-9">
               {{ t("saleDetail.billDiscount") }}
             </h4>
+            <dl
+              class="m-0 flex items-center justify-between gap-3 rounded-md bg-surface-gray-1 p-2 text-sm text-ink-gray-7"
+              aria-live="polite"
+              :aria-busy="quoteLoading"
+            >
+              <dt>{{ t("saleForm.billDiscountEligibleSubtotal") }}</dt>
+              <dd class="m-0 font-medium tabular-nums">
+                {{
+                  billDiscountEligibleSubtotalMinor !== null
+                    ? money(billDiscountEligibleSubtotalMinor)
+                    : "—"
+                }}
+              </dd>
+            </dl>
+            <p
+              v-if="noBillDiscountEligibleItems"
+              class="m-0 text-xs text-ink-amber-7"
+              role="status"
+            >
+              {{ t("saleForm.noBillDiscountEligibleItems") }}
+            </p>
             <div class="grid grid-cols-2 items-start gap-3">
               <Select
                 :model-value="draft.billDiscountMode"
@@ -69,7 +90,10 @@
               :maxlength="500"
               :disabled="disabled"
             />
-            <p class="m-0 text-xs text-ink-gray-5">
+            <p
+              v-if="!noBillDiscountEligibleItems"
+              class="m-0 text-xs text-ink-gray-5"
+            >
               {{ t("saleForm.billDiscountEligibility") }}
             </p>
             <p
@@ -112,6 +136,9 @@ const {
   disabled,
   money,
   billDiscountMinor,
+  billDiscountEligibleSubtotalMinor,
+  noBillDiscountEligibleItems,
+  quoteLoading,
   billDiscountValid,
   setBillDiscountMode,
   billDiscountPopoverOpen,

@@ -58,6 +58,8 @@ import '../shared/connection_status_widget.dart';
 import '../shared/network_cached_image_widget.dart';
 import '../shared/register_toast.dart';
 import '../shared/register_app_bar.dart';
+import '../shared/register_navigation_rail.dart';
+import '../shared/window_fullscreen.dart';
 import 'operator_profile_view.dart';
 import 'pos_splash_screen.dart';
 import 'shared_widgets.dart';
@@ -98,8 +100,10 @@ class _PosAppState extends State<PosApp> {
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     translations: PosTranslations(),
     theme: AppTheme.light,
-    builder: (_, navigator) =>
-        RegisterFeedbackLayer(controller: controller, child: navigator!),
+    builder: (_, navigator) => WindowFullscreen(
+      onError: () => controller.message.value = 'window_fullscreen_failed',
+      child: RegisterFeedbackLayer(controller: controller, child: navigator!),
+    ),
     home: Obx(
       () => switch (controller.stage.value) {
         RegisterStage.loading => PosSplashScreen(
@@ -315,6 +319,8 @@ class _RegisterShellState extends State<RegisterShell> {
                     ),
                     onCloseProductSearch: sale.clearSearch,
                     actions: [
+                      if (WindowFullscreen.isAvailable(pageContext))
+                        const WindowFullscreenButton(),
                       if (Theme.of(pageContext).platform == TargetPlatform.android ||
                           Theme.of(pageContext).platform == TargetPlatform.iOS)
                         IconButton(tooltip: 'qr_sell'.tr, icon: const Icon(Icons.qr_code_scanner_rounded),
@@ -678,6 +684,8 @@ class _RegisterShellState extends State<RegisterShell> {
                 ],
               ),
               actions: [
+                if ((tablePlan || selling) && WindowFullscreen.isAvailable(context))
+                  const WindowFullscreenButton(),
                 if (mobileTableSale && notificationCount > 0)
                   IconButton(
                     tooltip: 'online_notifications'.tr,
@@ -819,14 +827,6 @@ class _RegisterShellState extends State<RegisterShell> {
                               selectDestination(id);
                             },
                           ),
-                        ListTile(
-                          leading: const Icon(Icons.connected_tv_outlined),
-                          title: Text('cd_title'.tr),
-                          onTap: () {
-                            Navigator.pop(context);
-                            Get.find<CustomerDisplayController>().launch(this.context);
-                          },
-                        ),
                       ]),
                     ),
                     SliverLayoutBuilder(
@@ -845,6 +845,14 @@ class _RegisterShellState extends State<RegisterShell> {
                                 Row(children: [
                                   const LanguageButton(withIcon: true),
                                   const Spacer(),
+                                  IconButton(
+                                    tooltip: 'cd_title'.tr,
+                                    icon: const Icon(Icons.connected_tv_outlined),
+                                    onPressed: () {
+                                      Navigator.pop(context);
+                                      Get.find<CustomerDisplayController>().launch(this.context);
+                                    },
+                                  ),
                                   IconButton(
                                     tooltip: 'lock_out'.tr,
                                     icon: const Icon(Icons.lock_outline),
@@ -921,9 +929,8 @@ class _RegisterShellState extends State<RegisterShell> {
                       horizontal: 12,
                       vertical: 16,
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
+                    child: RegisterNavigationRail(
+                      header: [
                         const Padding(
                           padding: EdgeInsets.only(top: 4, bottom: 8),
                           child: Tooltip(
@@ -936,35 +943,42 @@ class _RegisterShellState extends State<RegisterShell> {
                           onPressed: () => showNotifications(context),
                           icon: _notificationIcon(notificationCount),
                         )),
-                        Expanded(
-                          child: ListView(
-                            children: [
-                              for (final (id, icon, label) in primaryDestinations)
-                                _RailItem(
-                                  icon: _navIcon(id, icon, waiting, onlineOrderCount),
-                                  label: label.tr,
-                                  selected: navSelection == id,
-                                  onTap: () => selectDestination(id),
-                                ),
-                              _RailItem(
-                                icon: const Icon(Icons.people_outline),
-                                label: 'customers'.tr,
-                                selected: showCustomers,
-                                onTap: () => selectDestination(
-                                  RegisterController.customersTab,
-                                ),
-                              ),
-                            ],
+                      ],
+                      destinations: [
+                        for (final (id, icon, label) in primaryDestinations.where(
+                          (row) => row.$1 != RegisterController.manageTab,
+                        ))
+                          RegisterRailItem(
+                            icon: _navIcon(id, icon, waiting, onlineOrderCount),
+                            label: label.tr,
+                            selected: navSelection == id,
+                            onTap: () => selectDestination(id),
+                          ),
+                        RegisterRailItem(
+                          icon: const Icon(Icons.people_outline),
+                          label: 'customers'.tr,
+                          selected: showCustomers,
+                          onTap: () => selectDestination(
+                            RegisterController.customersTab,
                           ),
                         ),
-                        _RailItem(
+                        if (controller.canManageProducts)
+                          RegisterRailItem(
+                            icon: const Icon(Icons.inventory_2_outlined),
+                            label: 'manage'.tr,
+                            selected: selected == RegisterController.manageTab,
+                            onTap: () => selectDestination(RegisterController.manageTab),
+                          ),
+                      ],
+                      footer: [
+                        RegisterRailItem(
                           icon: const Icon(Icons.connected_tv_outlined),
                           label: 'cd_title'.tr,
                           selected: false,
                           onTap: () => Get.find<CustomerDisplayController>().launch(context),
                         ),
                         if (controller.canAccessSettings)
-                          _RailItem(icon: const Icon(Icons.settings_outlined),
+                          RegisterRailItem(icon: const Icon(Icons.settings_outlined),
                           label: 'settings'.tr,
                           selected: selected == RegisterController.settingsTab,
                           onTap: () => selectDestination(RegisterController.settingsTab)),
@@ -984,21 +998,45 @@ class _RegisterShellState extends State<RegisterShell> {
                               child: Text('lock_out'.tr),
                             ),
                           ],
-                          builder: (context, menu, child) => _RailItem(
+                          builder: (context, menu, child) => RegisterRailItem(
                             icon: const Icon(Icons.lock_outline),
                             label: 'lock'.tr,
                             selected: false,
                             onTap: () => menu.isOpen ? menu.close() : menu.open(),
                           ),
                         ),
-                        _RailItem(
-                          icon: const Icon(Icons.person_outline),
-                          label: 'user_profile'.tr,
-                          selected: selected == RegisterController.profileTab,
-                          onTap: () =>
-                              selectDestination(RegisterController.profileTab),
+                      ],
+                      overflowSelected: selected == RegisterController.settingsTab,
+                      overflowMenu: [
+                        MenuItemButton(
+                          leadingIcon: const Icon(Icons.connected_tv_outlined),
+                          onPressed: () => Get.find<CustomerDisplayController>().launch(context),
+                          child: Text('cd_title'.tr),
+                        ),
+                        if (controller.canAccessSettings)
+                          MenuItemButton(
+                            leadingIcon: const Icon(Icons.settings_outlined),
+                            onPressed: () => selectDestination(RegisterController.settingsTab),
+                            child: Text('settings'.tr),
+                          ),
+                        MenuItemButton(
+                          leadingIcon: const Icon(Icons.switch_account_outlined),
+                          onPressed: _switchUser,
+                          child: Text('switch_user'.tr),
+                        ),
+                        MenuItemButton(
+                          leadingIcon: const Icon(Icons.lock_outline),
+                          onPressed: () => _leaveSale(selling, controller.lock),
+                          child: Text('lock_out'.tr),
                         ),
                       ],
+                      profile: RegisterRailItem(
+                        icon: const Icon(Icons.person_outline),
+                        label: 'user_profile'.tr,
+                        selected: selected == RegisterController.profileTab,
+                        onTap: () =>
+                            selectDestination(RegisterController.profileTab),
+                      ),
                     ),
                   ),
                 Expanded(
@@ -1123,54 +1161,4 @@ class _SaleHeading extends StatelessWidget {
       ],
     );
   });
-}
-
-class _RailItem extends StatelessWidget {
-  const _RailItem({
-    required this.icon,
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final Widget icon;
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Semantics(
-        button: true,
-        selected: selected,
-        child: Tooltip(
-          message: label,
-          child: Material(
-            color: selected ? colors.primary : Colors.transparent,
-            borderRadius: BorderRadius.circular(18),
-            child: InkWell(
-              onTap: onTap,
-              borderRadius: BorderRadius.circular(18),
-              hoverColor: colors.primary.withValues(alpha: .06),
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 56),
-                alignment: Alignment.center,
-                child: IconTheme.merge(
-                  data: IconThemeData(
-                    color: selected
-                        ? colors.onPrimary
-                        : colors.onSurfaceVariant,
-                  ),
-                  child: icon,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }

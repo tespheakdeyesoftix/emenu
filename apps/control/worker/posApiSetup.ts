@@ -1,4 +1,6 @@
+import { readProfileTelegramSettings } from "./posProfileTelegram";
 import { readAdminTablePlan, readAdminTablePlanImage } from "./posAdminTablePlan";
+import { handleCashierShiftOverview } from "./cashierShiftOverview";
 import { saleReportKinds } from "../../../shared/saleReports";
 import { manageInvoiceShares } from "./saleInvoiceShares";
 import { defaultPaymentRequiresCustomer, defaultPaymentGroup, paymentKindByGroup, paymentTypeGroups, posTableStatusColors, posTableStatuses, posTaxModes, type PaymentTypeGroup, type PosProfileQuota, type PosTableStatusColors } from "../../../shared/posProfile";
@@ -47,6 +49,7 @@ import { readShiftAudit } from "./posApiShiftReports";
 import { readBusinessOperations, readBusinessOperationDetail, readOperationOptions } from "./posAdminOperations";
 import { readPosDashboard, readDashboardReview, readDashboardSale } from "./posDashboard";
 import { readSaleSummary, readSaleSummaryOptions } from "./saleSummaryReport";
+import { readSaleAnalytics } from "./saleAnalyticsReport";
 import { manageCustomerDirectory, readCustomerPhoto } from "./posApiCustomers";
 import { handleAdminSaleForm } from "./posAdminSales";
 import type { PosDependencies } from "./posApiCore";
@@ -405,6 +408,7 @@ async function profileSetup(
   url: URL,
   db: D1Database,
   businessId: string,
+  env: Env,
   id?: string,
 ) {
   if (request.method === "GET" && !id) {
@@ -463,7 +467,7 @@ async function profileSetup(
     body.config === undefined && profile
       ? null
       : JSON.stringify(
-          await readConfig(
+          { ...await readConfig(
             db,
             businessId,
             branchId,
@@ -471,7 +475,10 @@ async function profileSetup(
             body.config,
             walkIn,
             saved?.pending_config ?? saved?.config,
-          ),
+          ), telegram_notifications: await readProfileTelegramSettings(
+            env, businessId, object(body.config).telegram_notifications,
+            profile ? JSON.parse(profile.pending_config_json ?? profile.config_json).telegram_notifications : undefined,
+          ) },
         );
   const profileId = id ?? newId("posp");
   const ensureWalkIn = sql(
@@ -522,10 +529,12 @@ async function profileSetup(
         db,
         `UPDATE pos_profiles SET
       name=?1,is_active=?2,
-      config_json=CASE WHEN ?3 IS NOT NULL AND ${idleProfile} THEN ${editedConfig} ELSE config_json END,
+      config_json=CASE WHEN ?3 IS NOT NULL AND ${idleProfile} THEN ${editedConfig}
+        WHEN ?3 IS NOT NULL THEN json_set(config_json,'$.telegram_notifications',json_extract(?3,'$.telegram_notifications')) ELSE config_json END,
       pending_config_json=CASE WHEN ?3 IS NULL THEN pending_config_json
         WHEN ${idleProfile} THEN NULL ELSE ${editedConfig} END,
-      version=version+CASE WHEN (?3 IS NOT NULL AND ${idleProfile}) OR is_active<>?2 THEN 1 ELSE 0 END
+      version=version+CASE WHEN (?3 IS NOT NULL AND (${idleProfile} OR
+        json_extract(config_json,'$.telegram_notifications') IS NOT json_extract(?3,'$.telegram_notifications'))) OR is_active<>?2 THEN 1 ELSE 0 END
       WHERE business_id=?4 AND id=?5 AND (?2=1 OR (${canDeactivate}))
         AND NOT (${incompatiblePaymentConfig("?3", "?4")})
         AND NOT (${missingDefaultCustomer("?3", "?4")})
@@ -734,9 +743,14 @@ export async function handlePosSetup(
     const enabled = await sql(db, `SELECT ${posPlanEnabled("?")} AS enabled`, auth.businessId)
       .first<number>("enabled");
     requirePosPlan(enabled ?? 0);
+    if (path === "/reports/sale-analytics/options" && request.method === "GET") return await readSaleSummaryOptions(db,auth.businessId);
+    if (path === "/reports/sale-analytics/query" && request.method === "POST") return await readSaleAnalytics(db,request,auth.businessId);
+    if (path === '/cashier-shift-overview' || path.startsWith('/cashier-shift-overview/'))
+      return await handleCashierShiftOverview(request, url, db, auth.businessId, auth.role, path);
     if (saleDependencies && (
       ["/sales/form-options", "/sales/form-context", "/sales/products", "/sales/quote", "/sales/document-number-matches"].includes(path) ||
       /^\/sales\/[a-zA-Z0-9_-]{1,80}\/form$/.test(path) ||
+      /^\/sales\/attachments(?:\/[a-zA-Z0-9_-]{1,80})?$/.test(path) ||
       (path === "/sales" && request.method !== "GET")
     )) return await handleAdminSaleForm(request, url, env, auth, path, saleDependencies);
     const receiptMigration=path.match(/^\/profiles\/([a-zA-Z0-9_-]{1,80})\/receipt-images\/migrate$/);
@@ -798,7 +812,7 @@ export async function handlePosSetup(
     if (resource === "profiles") {
       return await (grantPath
         ? grants(request, db, auth.businessId, id)
-        : profileSetup(request, url, db, auth.businessId, id));
+        : profileSetup(request, url, db, auth.businessId, env, id));
     }
     if (grantPath) missing("Endpoint");
     if (resource === "printers") return await managePrinters(request, url, db, auth.businessId, id);

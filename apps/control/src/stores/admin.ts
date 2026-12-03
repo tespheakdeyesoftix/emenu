@@ -1,5 +1,6 @@
 import { controlTokenStorage } from "../utils/controlToken";
 import { defineStore } from "pinia";
+import type { DocumentTag } from "../../../../shared/documentTags";
 import type { RevenueGroup } from "../../../../shared/revenueGroups";
 import { AUTH_VERSION, createPasswordProof } from "../utils/passwordProof";
 import { compressImageForUpload } from "../utils/imageCompression";
@@ -230,6 +231,8 @@ export type ProductModifierGroup = {
   options: ProductModifierOption[];
 };
 export type Product = {
+  tagIds?: string[];
+  tags?: DocumentTag[];
   menuIds?: string[];
   id: string;
   code?: string;
@@ -869,6 +872,8 @@ export const useAdminStore = defineStore("admin", {
       let item = {
         id: `prd_${Date.now()}`,
         menuIds: payload.menuIds,
+        tagIds: [...(payload.tagIds ?? [])],
+        tags: [] as DocumentTag[],
         code: payload.code,
         rating: payload.rating ?? null,
         categoryId: payload.categoryId || this.categories[0]?.id,
@@ -905,6 +910,8 @@ export const useAdminStore = defineStore("admin", {
         body: JSON.stringify(payload),
       });
       item.id = response.id;
+      item.tagIds = response.tagIds ?? item.tagIds;
+      item.tags = response.tags ?? [];
       item.revenueGroup = response.revenueGroup ?? item.revenueGroup;
       item.code = response.code ?? item.code;
       this.connected = true;
@@ -939,7 +946,7 @@ export const useAdminStore = defineStore("admin", {
       this.notify("បានបន្ថែមមុខម្ហូប។");
     },
     async updateProduct(productId: string, payload: Partial<Product>) {
-      await this.request(`/api/admin/products/${productId}`, {
+      const response = await this.request(`/api/admin/products/${productId}`, {
         method: "PUT",
         body: JSON.stringify(payload),
       });
@@ -948,6 +955,8 @@ export const useAdminStore = defineStore("admin", {
         this.products[index] = {
           ...this.products[index],
           ...payload,
+          tagIds: response.tagIds ?? payload.tagIds ?? this.products[index].tagIds,
+          tags: response.tags ?? this.products[index].tags,
           name: payload.nameKm || this.products[index].name,
         };
       }

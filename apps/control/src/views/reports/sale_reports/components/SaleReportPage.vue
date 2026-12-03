@@ -65,13 +65,34 @@
       role="alert"
       class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-red-50 p-3 text-sm text-red-700"
     >
-      <span>{{ exportError }}</span
-      ><Button variant="outline" @click="exportExcel">{{
-        t("saleSummary.retry")
-      }}</Button>
+      <span>{{ exportError }}</span><Button
+        variant="outline"
+        @click="exportExcel"
+        >{{ t("saleSummary.retry") }}</Button
+      >
     </div>
     <div
-      v-if="groupOptions.length > 1"
+      v-if="viewOptions.length"
+      class="flex flex-wrap items-center gap-2"
+      role="group"
+      :aria-label="t('saleReports.reportView')"
+    >
+      <span class="text-sm font-medium text-slate-500"
+        >{{ t("saleReports.reportView") }}:</span
+      >
+      <Button
+        v-for="option in viewOptions"
+        :key="option.value"
+        :variant="view === option.value ? 'solid' : 'outline'"
+        :theme="view === option.value ? 'green' : 'gray'"
+        class="!rounded-full px-4"
+        :aria-pressed="view === option.value"
+        @click="view = option.value"
+        >{{ option.label }}</Button
+      >
+    </div>
+    <div
+      v-if="groupOptions.length > 1 || kind === 'top-sale'"
       class="flex min-w-0 flex-wrap items-center gap-3"
     >
       <Select
@@ -111,7 +132,7 @@
         </div>
       </template>
       <Select
-        v-if="kind === 'top-sale'"
+        v-if="kind === 'top-sale' && view !== 'no_sales'"
         v-model="topLimit"
         :options="topLimitOptions"
         :aria-label="t('saleReports.topLimitLabel')"
@@ -208,18 +229,18 @@
       role="alert"
       class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-800"
     >
-      <span>{{ optionsError }}</span
-      ><Button variant="outline" @click="loadOptions">{{
-        t("saleSummary.retry")
-      }}</Button>
+      <span>{{ optionsError }}</span><Button
+        variant="outline"
+        @click="loadOptions"
+        >{{ t("saleSummary.retry") }}</Button
+      >
     </div>
     <div
       v-if="error"
       role="alert"
       class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-100 bg-red-50 p-4 text-sm text-red-800"
     >
-      <span>{{ error }}</span
-      ><Button variant="outline" @click="load()">{{
+      <span>{{ error }}</span><Button variant="outline" @click="load()">{{
         t("saleSummary.retry")
       }}</Button>
     </div>
@@ -242,44 +263,14 @@
       <div
         class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500"
       >
-        <span class="font-medium">{{ dateScope }}</span
-        ><span>{{ t("saleSummary.updated", { time: updatedAt }) }}</span>
+        <span class="font-medium">{{ dateScope }}</span><span>{{
+          t("saleSummary.updated", { time: updatedAt })
+        }}</span>
       </div>
-      <section
-        v-if="showKpis"
-        class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
-        aria-label="KPI"
-      >
-        <article
-          v-for="metric in metrics"
-          :key="metric.key"
-          class="kpi-card"
-          :class="[
-            'kpi-' + metric.accent,
-            { 'xl:col-span-2': metric.key === 'total_minor' },
-          ]"
-        >
-          <div class="flex items-center justify-between gap-2">
-            <h2 class="m-0 text-xs font-semibold text-slate-600">
-              {{ metric.label }}
-            </h2>
-            <span class="kpi-icon"
-              ><Icon :name="metric.icon" class="size-[17px]"
-            /></span>
-          </div>
-          <p
-            class="mb-2 mt-3 break-words text-[28px] font-semibold leading-tight tracking-tight text-slate-900 tabular-nums"
-          >
-            {{ metric.value }}
-          </p>
-          <p class="m-0 text-[11px] leading-5 text-slate-500">
-            {{ metric.description }}
-          </p>
-        </article>
-      </section>
+      <SaleReportKpis v-if="showKpis" :metrics="metrics" />
 
       <SaleSummaryChart
-        v-if="showChart"
+        v-if="showChart && report.meta.view !== 'no_sales'"
         v-model:chart-type="chartType"
         v-model:show-values="chartShowValues"
         :type-options="chartTypeOptions"
@@ -287,7 +278,11 @@
         :mobile="mobileFilters"
         :rows="chartRows"
         :interval="chartInterval"
-        :period-label="kind === 'top-sale' ? columnLabel('label') : undefined"
+        :period-label="
+          ['top-sale', 'payment-type-breakdown'].includes(kind)
+            ? columnLabel('label')
+            : undefined
+        "
         :title="trendTitle"
         :config="chartConfig"
         :selected-metrics="chartMetrics"
@@ -365,13 +360,13 @@
 </template>
 
 <script setup lang="ts">
+import SaleReportKpis from "./SaleReportKpis.vue";
 import { defineAsyncComponent } from "vue";
 import {
   BottomSheet,
   Button,
   Dialog,
   Dropdown,
-  Icon,
   Select,
   Switch,
 } from "frappe-ui";
@@ -422,6 +417,8 @@ const {
   groupOptions,
   groupByLabel,
   topLimit,
+  view,
+  viewOptions,
   topLimitOptions,
   choices,
   mobileFilters,
@@ -468,46 +465,3 @@ const {
   updatedAt,
 } = useSaleSummaryReport(props.kind);
 </script>
-
-<style scoped>
-.kpi-card {
-  border: 1px solid #e2e8f0;
-  border-radius: 16px;
-  padding: 20px;
-  background: linear-gradient(125deg, var(--wash), white 75%);
-}
-.kpi-teal {
-  --wash: #f0fdfa;
-  --accent: #0f766e;
-  --icon-bg: #ccfbf1;
-}
-.kpi-blue {
-  --wash: #eff6ff;
-  --accent: #2563eb;
-  --icon-bg: #dbeafe;
-}
-.kpi-violet {
-  --wash: #f5f3ff;
-  --accent: #7c3aed;
-  --icon-bg: #ede9fe;
-}
-.kpi-amber {
-  --wash: #fffbeb;
-  --accent: #b45309;
-  --icon-bg: #fef3c7;
-}
-.kpi-icon {
-  display: grid;
-  place-items: center;
-  border-radius: 10px;
-  width: 34px;
-  height: 34px;
-  color: var(--accent);
-  background: var(--icon-bg);
-}
-@media (max-width: 639px) {
-  .kpi-card {
-    padding: 16px;
-  }
-}
-</style>

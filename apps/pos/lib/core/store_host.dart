@@ -655,10 +655,12 @@ class StoreHost {
         );
       }
       final context = jsonObject(snapshot['context']);
-      final scope = RegisterHistoryScope.fromContext(
-        context,
-        registerOperatingContext(context, DateTime.now()),
-      );
+      final scope =
+          RegisterHistoryScope.fromContext(
+            context,
+            registerOperatingContext(context, DateTime.now()),
+          ) ??
+          (selection == null ? null : RegisterHistoryScope.archive(profileId));
       return {
         'history_scope': scope?.toJson(),
         'history_filters': historyParameters(selection),

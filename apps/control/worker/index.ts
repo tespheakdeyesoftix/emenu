@@ -34,6 +34,7 @@ import { handlePosOrders } from "./posOrders";
 import { manageMiniApps, handleMiniAppApi, cleanupMiniApps } from "./miniApps";
 import { handlePosApi } from "./posApi";
 import { liveControlParent, redeemSetupAdmin } from "./posSetupAdmin";
+import { businessTags, documentTagStatements, manageBusinessTags, manageDocumentTags, readDocumentTags, taggedTable } from "./documentTags";
 import { PosError, isPosAdminPath, isPosApiPath, posAdminPath } from "./posApiCore";
 import { handlePosSetup } from "./posApiSetup";
 import { adminBookings, publicBookings } from "./bookings";
@@ -62,6 +63,7 @@ export interface Env {
   MINI_APP_ALLOWED_ORIGINS?: string;
   DB: D1Database;
   MEDIA: R2Bucket;
+  SALE_ATTACHMENTS: R2Bucket;
   ALLOWED_ORIGINS: string;
   POS_ALLOWED_ORIGINS?: string;
   PUBLIC_ASSET_BASE: string;
@@ -1951,6 +1953,12 @@ function controlPagesForResource(
       return ["business"];
     case "users":
       return ["users"];
+    case "tags":
+      return readOnly ? ["tags", "catalog", "posCustomers", "salesList"] : ["tags"];
+    case "document-tags": {
+      const table = path.split('/')[4];
+      return table === 'products' ? ["catalog"] : table === 'pos_customers' ? ["posCustomers"] : table === 'sales' ? ["salesList"] : ["tags"];
+    }
     case "menu-theme":
       return ["appearance"];
     case "catalog":
@@ -1978,6 +1986,8 @@ function controlPagesForResource(
       if (path.startsWith("/api/admin/pos/document-series")) return ["documentSeries"];
       if (path === `${posAdminPath}/table-plan` || path.startsWith(`${posAdminPath}/table-plan/`)) return ["tablePlan"];
       if (path === `${posAdminPath}/overview`) return ["sellingOverview"];
+      if (path === `${posAdminPath}/reports/sale-analytics/options` || path === `${posAdminPath}/reports/sale-analytics/query`) return ["saleAnalyticsReport"];
+      if (path === `${posAdminPath}/cashier-shift-overview` || path.startsWith(`${posAdminPath}/cashier-shift-overview/`)) return ["cashierShiftOverview"];
       for (const kind of saleReportKinds) if (path === `${posAdminPath}/reports/${kind}` || path === `${posAdminPath}/reports/${kind}/options`) return [saleReportDefinitions[kind].page];
       if (path === `${posAdminPath}/dashboard` || path.startsWith(`${posAdminPath}/dashboard/`)) return ["sellingOverview"];
       if (path === `${posAdminPath}/sales` || path.startsWith(`${posAdminPath}/sales/`) || path === `${posAdminPath}/shift-audit`) return ["salesList"];
@@ -3541,16 +3551,17 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     pricedProduct: applyResolvedPrices,
   }, {
     create: createCatalogProduct,
+    edit: { productOptions, productPriceStatements, productPriceRange, mediaUrl, publicMenuVersionStatement },
     upload: uploadCatalogPhoto,
-    async enabled(db, businessId) {
+    async enabled(db, businessId, page = "catalog") {
       const access = await db.prepare(`SELECT b.disabled_control_pages_json AS pages,
         b.disabled_control_modules_json AS modules,sp.features_json AS features
         FROM businesses b LEFT JOIN business_subscriptions bs ON bs.business_id=b.id
         LEFT JOIN subscription_plans sp ON sp.id=bs.plan_id WHERE b.id=?`)
         .bind(businessId).first<{ pages: string; modules: string; features: string | null }>();
-      return !!access && !jsonArray(access.pages).includes("catalog") &&
-        !hiddenModulePages(jsonArray(access.modules)).includes("catalog") &&
-        (access.features === null || planFeatures(access.features).includes("catalog"));
+      return !!access && !jsonArray(access.pages).includes(page) &&
+        !hiddenModulePages(jsonArray(access.modules)).includes(page) &&
+        (access.features === null || planFeatures(access.features).includes(page));
     },
   }, execution);
 
@@ -4143,6 +4154,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     const included = new Set(planFeatures(auth.subscriptionFeaturesJson));
     // Branch settings are included with Business Information in existing plans.
     if (included.has("business")) included.add("branches");
+    if (included.has("business") || included.has("catalog")) included.add("tags");
     for (const page of controlPageIds)
       if (page !== "users" && !sellingControlPages.includes(page) && !included.has(page)) disabledControlPages.add(page);
   }
@@ -4171,6 +4183,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   const accessibleControlPages = controlPageIds.filter(
     (page) =>
       page === "users" ? !hiddenControlPages.has(page) && auth.role === "owner" && auth.sessionType === "customer" :
+      page === "tags" ? !disabledControlPages.has(page) && canViewBusinessActivity && (auth.sessionType === "customer" || auth.sessionType === "support") :
       page === "branches" ? !disabledControlPages.has(page) && canViewBusinessActivity && (auth.sessionType === "customer" || auth.sessionType === "support") :
       page === "bookings" ? !hiddenControlPages.has(page) && bookingAccess.visible :
         page === "telegramNotifications" ? telegramAccess :
@@ -4197,6 +4210,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   if (
     path.startsWith("/api/admin/") &&
     !["GET", "HEAD"].includes(request.method) &&
+    !(request.method === "POST" && path === `${posAdminPath}/reports/sale-analytics/query`) &&
     subscription.readOnly &&
     auth.sessionType !== "support"
   ) {
@@ -4209,6 +4223,18 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       },
       402,
     );
+  }
+
+  const tagRoute = path.match(/^\/api\/admin\/tags(?:\/([a-zA-Z0-9_-]{1,80}))?$/);
+  if (tagRoute) {
+    if (!['GET','HEAD'].includes(request.method) && (!canViewBusinessActivity || !['customer','support'].includes(auth.sessionType))) return json({error:'Only business owners and managers can manage tags'},403);
+    return manageBusinessTags(request,env.DB,auth.businessId,tagRoute[1]);
+  }
+  const documentTagRoute = path.match(/^\/api\/admin\/document-tags\/([^/]+)\/([a-zA-Z0-9_-]{1,80})$/);
+  if (documentTagRoute) {
+    const table=taggedTable(documentTagRoute[1]);
+    if (table !== 'products' && !canAccessSelling) return json({error:'A business owner or manager with POS access is required'},403);
+    return manageDocumentTags(request,env.DB,auth.businessId,table,documentTagRoute[2]);
   }
 
   if (path === "/api/admin/users" || path.startsWith("/api/admin/users/"))
@@ -6087,13 +6113,17 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         image,
       ]);
     }
+    const tagAssignments = await readDocumentTags(env.DB,auth.businessId,"products",productIds);
     const [printersByProduct,labelsByProduct] = await Promise.all([readProductPrinters(env.DB,auth.businessId,productIds),readProductPrinters(env.DB,auth.businessId,productIds,"Label Printer")]);
     return json({
       categories: categories.results,
       productCodeSeries: (await env.DB.prepare("SELECT id,name,template,digits FROM document_series WHERE business_id=? AND table_name='products' ORDER BY name COLLATE NOCASE,id").bind(auth.businessId).all()).results,
       revenueGroups: (await businessRevenueGroups(env.DB, auth.businessId)).groups,
+      tags: tagAssignments.definitions,
       products: pageProducts.map(({ assignedMenuIdsJson, ...product }) => ({
         ...hydrateProduct(product),
+        tagIds: (tagAssignments.byDocument.get(String(product.id)) ?? []).map(tag => tag.id),
+        tags: tagAssignments.byDocument.get(String(product.id)) ?? [],
         menuIds: jsonArray(assignedMenuIdsJson),
         printerIds: (printersByProduct.get(String(product.id)) ?? []).map(printer => printer.id),
         labelPrinterIds: (labelsByProduct.get(String(product.id)) ?? []).map(printer => printer.id),
@@ -6649,6 +6679,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     const printerAssignments = await productPrinterAssignments(env.DB,auth.businessId,productId,
       options.posOptions.allowSendToKitchen,body.printerIds);
     if ("error" in printerAssignments) return json({ error: printerAssignments.error },400);
+    const tagAssignments = await documentTagStatements(env.DB,auth.businessId,"products",productId,body.tagIds === undefined ? body.tag_ids : body.tagIds);
     const labelAssignments=await labelPrinterAssignments(env.DB,auth.businessId,productId,body.labelPrinterIds);
     if("error" in labelAssignments)return json({error:labelAssignments.error},400);
     const pricing = await productPriceStatements(
@@ -6729,9 +6760,10 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       ...assignments,
       ...printerAssignments.statements,
       ...labelAssignments.statements,
+      ...tagAssignments.statements,
       publicMenuVersionStatement(env.DB,auth.businessId),
     ]);
-    return json({ ok: true });
+    return json({ ok: true, tagIds: tagAssignments.tagIds, tags: tagAssignments.tags });
   }
 
   if (request.method === "POST" && path === "/api/admin/banners") {
@@ -6977,6 +7009,7 @@ async function createCatalogProduct(
     const printerAssignments = await productPrinterAssignments(env.DB,businessId,productId,
       options.posOptions.allowSendToKitchen,body.printerIds);
     if ("error" in printerAssignments) return json({ error: printerAssignments.error },400);
+    const tagAssignments = await documentTagStatements(env.DB,businessId,"products",productId,body.tagIds === undefined ? body.tag_ids : body.tagIds);
     const labelAssignments=await labelPrinterAssignments(env.DB,businessId,productId,body.labelPrinterIds);
     if("error" in labelAssignments)return json({error:labelAssignments.error},400);
     const pricing = await productPriceStatements(
@@ -7054,9 +7087,10 @@ async function createCatalogProduct(
       ...assignments,
       ...printerAssignments.statements,
       ...labelAssignments.statements,
+      ...tagAssignments.statements,
       publicMenuVersionStatement(env.DB,businessId),
     ];
-    const result = { id: productId, revenueGroup };
+    const result = { id: productId, revenueGroup, tagIds: tagAssignments.tagIds, tags: tagAssignments.tags };
     if (commit) return commit(writes, result);
     await env.DB.batch(writes);
     const savedCode = await env.DB.prepare("SELECT code FROM products WHERE id=? AND business_id=?").bind(productId, businessId).first<string | null>("code");
@@ -9375,6 +9409,7 @@ export default {
       if (!headers.has("referrer-policy")) headers.set("referrer-policy", "strict-origin-when-cross-origin");
       return new Response(response.body, { status: response.status, headers });
     } catch (error) {
+      if (String(error).includes("DOCUMENT_TAG_INVALID") || String(error).includes("DOCUMENT_TAG_REFERENCED")) return json({error:"The document or tag changed. Refresh and choose tags from this business.",code:"DOCUMENT_TAG_CHANGED"},409,{...cors(request,env),"cache-control":"private, no-store"});
       if (String(error).includes("INVALID_CATEGORY_PARENT")) return json({ error: "Choose a parent category from this business without creating a category cycle", code: "INVALID_CATEGORY_PARENT" },400,{...cors(request,env),"cache-control":"private, no-store"});
       if (String(error).includes("CATEGORY_PRODUCT_SERIES_CHANGED")) return json({ error: "The category product code series changed. Refresh and select a Product series from this business.", code: "CATEGORY_PRODUCT_SERIES_CHANGED" },409,{...cors(request,env),"cache-control":"private, no-store"});
       if (String(error).includes("PRODUCT_CODE_SERIES_EXHAUSTED") || String(error).includes("PRODUCT_CODE_TOO_LONG")) return json({ error: "The product code series has no usable numbers. Update its format or counter.", code: "PRODUCT_CODE_SERIES_EXHAUSTED" },409,{...cors(request,env),"cache-control":"private, no-store"});

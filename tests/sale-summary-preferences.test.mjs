@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 const require = createRequire(
   new URL("../apps/control/package.json", import.meta.url),
 );
-let preferences;
+let preferences, selection, vue;
 before(async () => {
   const directory = resolve(".wrangler/sale-summary-tests");
   await mkdir(directory, { recursive: true });
@@ -22,9 +22,237 @@ before(async () => {
     format: "esm",
   });
   preferences = await import(pathToFileURL(outfile));
+  const selectionFile = resolve(directory, "selection.mjs");
+  await require("esbuild").build({
+    entryPoints: [
+      "apps/control/src/views/reports/sale_reports/composables/useSaleReportSelection.ts",
+    ],
+    outfile: selectionFile,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    external: ["vue"],
+  });
+  [selection, vue] = await Promise.all([
+    import(pathToFileURL(selectionFile)),
+    import("vue"),
+  ]);
+});
+
+test("report selections validate dimensions, views and limits for each report", () => {
+  assert.deepEqual(
+    preferences.normalizeSaleReportSelection(
+      { view: "low", groupBy: "category", topLimit: "50" },
+      "top-sale",
+    ),
+    { view: "low", groupBy: "category", topLimit: 50 },
+  );
+  assert.deepEqual(
+    preferences.normalizeSaleReportSelection(
+      { view: "no_sales", groupBy: "table", topLimit: 20 },
+      "top-sale",
+    ),
+    { view: "no_sales", groupBy: "product", topLimit: 20 },
+  );
+  assert.deepEqual(
+    preferences.normalizeSaleReportSelection(
+      { view: "operations", groupBy: "currency", topLimit: 100 },
+      "void-sale",
+    ),
+    { view: "operations", groupBy: "void_event", topLimit: 10 },
+  );
+  assert.deepEqual(
+    preferences.normalizeSaleReportSelection(
+      { view: "no_sales", groupBy: "currency", topLimit: 50 },
+      "payment-type-breakdown",
+    ),
+    { view: "top", groupBy: "currency", topLimit: 10 },
+  );
+  for (const invalid of [
+    null,
+    false,
+    [],
+    "invalid",
+    { view: ["low"], groupBy: "unknown", topLimit: 1000 },
+  ]) {
+    assert.deepEqual(
+      preferences.normalizeSaleReportSelection(invalid, "top-sale"),
+      preferences.defaultSaleReportSelection("top-sale"),
+    );
+  }
+});
+
+function memoryStorage(initial = {}) {
+  const values = new Map(Object.entries(initial)),
+    writes = [];
+  return {
+    values,
+    writes,
+    getItem: (key) => values.get(key) ?? null,
+    setItem(key, value) {
+      values.set(key, value);
+      writes.push(key);
+    },
+  };
+}
+function mountSelection(kind, identity, storage) {
+  const scope = vue.effectScope();
+  return {
+    state: scope.run(() =>
+      selection.useSaleReportSelection(kind, identity, storage),
+    ),
+    stop: () => scope.stop(),
+  };
+}
+function selectedValues(state) {
+  return {
+    groupBy: state.groupBy.value,
+    view: state.view.value,
+    topLimit: state.topLimit.value,
+  };
+}
+
+test("every report restores its selection synchronously before a consumer loads data", () => {
+  const storage = memoryStorage(),
+    identity = vue.ref({ businessId: "business", userId: "user" });
+  const cases = [
+    ["sale-summary", "year", "top", 10],
+    ["sale-transaction", "transaction", "top", 10],
+    ["hourly-sale-summary", "hour", "top", 10],
+    ["top-sale", "category", "low", 50],
+    ["payment-type-breakdown", "currency", "top", 10],
+    ["void-sale", "void_event", "operations", 10],
+  ];
+  for (const [kind, groupBy, view, topLimit] of cases) {
+    const first = mountSelection(kind, identity, storage);
+    first.state.groupBy.value = groupBy;
+    first.state.view.value = view;
+    first.state.topLimit.value = topLimit;
+    first.stop();
+    const writes = storage.writes.length;
+    const reloaded = mountSelection(kind, identity, storage);
+    assert.deepEqual(selectedValues(reloaded.state), {
+      groupBy,
+      view,
+      topLimit,
+    });
+    assert.equal(
+      storage.writes.length,
+      writes,
+      "restoring must not overwrite saved selections",
+    );
+    reloaded.stop();
+  }
+});
+
+test("No Sales restores Product and retains the previous top limit for returning to ranked views", () => {
+  const key = "top-sale-selection-v1:business:user";
+  const storage = memoryStorage({
+    [key]: JSON.stringify({
+      view: "no_sales",
+      groupBy: "table",
+      topLimit: 100,
+    }),
+  });
+  const mounted = mountSelection(
+    "top-sale",
+    vue.ref({ businessId: "business", userId: "user" }),
+    storage,
+  );
+  assert.deepEqual(selectedValues(mounted.state), {
+    view: "no_sales",
+    groupBy: "product",
+    topLimit: 100,
+  });
+  mounted.state.view.value = "top";
+  assert.deepEqual(JSON.parse(storage.values.get(key)), {
+    view: "top",
+    groupBy: "product",
+    topLimit: 100,
+  });
+  mounted.stop();
+});
+
+test("selection records stay isolated across reports, businesses and users", () => {
+  const keyA = "top-sale-selection-v1:a:user",
+    keyB = "top-sale-selection-v1:b:user";
+  const storage = memoryStorage({
+    [keyA]: JSON.stringify({ view: "low", groupBy: "category", topLimit: 20 }),
+    [keyB]: JSON.stringify({
+      view: "no_sales",
+      groupBy: "product",
+      topLimit: 100,
+    }),
+    "sale-summary-selection-v1:a:user": JSON.stringify({
+      view: "top",
+      groupBy: "year",
+      topLimit: 10,
+    }),
+  });
+  const identity = vue.ref({ businessId: "a", userId: "user" }),
+    mounted = mountSelection("top-sale", identity, storage);
+  mounted.state.topLimit.value = 50;
+  const savedA = storage.values.get(keyA),
+    writes = storage.writes.length;
+  identity.value = { businessId: "b", userId: "user" };
+  assert.deepEqual(selectedValues(mounted.state), {
+    view: "no_sales",
+    groupBy: "product",
+    topLimit: 100,
+  });
+  assert.equal(storage.writes.length, writes);
+  mounted.state.topLimit.value = 20;
+  assert.equal(storage.values.get(keyA), savedA);
+  identity.value = { businessId: "a", userId: "other-user" };
+  assert.deepEqual(
+    selectedValues(mounted.state),
+    preferences.defaultSaleReportSelection("top-sale"),
+  );
+  identity.value = { businessId: "a", userId: "user" };
+  assert.equal(mounted.state.topLimit.value, 50);
+  const summary = mountSelection("sale-summary", identity, storage);
+  assert.equal(summary.state.groupBy.value, "year");
+  summary.stop();
+  mounted.stop();
+});
+
+test("invalid or unavailable storage and an unresolved identity do not interrupt report controls", () => {
+  const identity = vue.ref({ businessId: "", userId: "" }),
+    storage = memoryStorage();
+  const mounted = mountSelection("top-sale", identity, storage);
+  mounted.state.topLimit.value = 50;
+  assert.equal(storage.writes.length, 0);
+  identity.value = { businessId: "business", userId: "user" };
+  assert.equal(mounted.state.topLimit.value, 10);
+  mounted.stop();
+  const corrupt = mountSelection(
+    "top-sale",
+    identity,
+    memoryStorage({ "top-sale-selection-v1:business:user": "{" }),
+  );
+  assert.deepEqual(
+    selectedValues(corrupt.state),
+    preferences.defaultSaleReportSelection("top-sale"),
+  );
+  corrupt.stop();
+  const unavailable = mountSelection("top-sale", identity, {
+    getItem() {
+      throw Error("denied");
+    },
+    setItem() {
+      throw Error("full");
+    },
+  });
+  assert.doesNotThrow(() => {
+    unavailable.state.view.value = "low";
+    unavailable.state.topLimit.value = 20;
+  });
+  assert.equal(unavailable.state.topLimit.value, 20);
+  unavailable.stop();
 });
 test("saved visibility and chart choices survive a JSON round trip, including all-hidden charts", () => {
   const selected = {
+    columnsVersion: 2,
     showKpis: false,
     showChart: false,
     chartType: "area",
@@ -56,6 +284,7 @@ test("invalid saved fields recover individually without losing valid user choice
       chartMetrics: ["total_minor", "bills", "bills", "unknown"],
     }),
     {
+      columnsVersion: 2,
       showKpis: true,
       showChart: false,
       chartType: "line",

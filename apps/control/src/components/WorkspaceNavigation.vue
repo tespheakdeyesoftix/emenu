@@ -108,11 +108,11 @@
         >
           <template v-for="(section, sectionIndex) in openGroup.sections" :key="sectionIndex">
             <Divider v-if="sectionIndex > 0" flex-item class="!my-3" />
-            <p v-if="section.some(page => ['saleSummaryReport', 'saleTransactionReport', 'hourlySaleSummary', 'topSaleReport', 'paymentTypeBreakdown', 'voidSaleReport'].includes(page))" class="px-3 pb-1 text-xs-medium text-ink-gray-5">{{ t('nav.reports') }}</p>
+            <p v-if="section.some(page => ['saleSummaryReport', 'saleTransactionReport', 'hourlySaleSummary', 'topSaleReport', 'paymentTypeBreakdown', 'voidSaleReport', 'saleAnalyticsReport'].includes(page))" class="px-3 pb-1 text-xs-medium text-ink-gray-5">{{ t('nav.reports') }}</p>
             <SidebarItem
               v-for="page in section"
               :key="page"
-              :route="controlPages[page].path"
+              :route="pageRoute(page, openGroup.id)"
               :icon="pageNavigation[page].icon"
               :label="t(`nav.${page}`)"
               class="!h-9"
@@ -192,11 +192,11 @@
           >
             <template v-for="(section, sectionIndex) in group.sections" :key="sectionIndex">
               <Divider v-if="sectionIndex > 0" flex-item class="!my-3" />
-              <p v-if="section.some(page => ['saleSummaryReport', 'saleTransactionReport', 'hourlySaleSummary', 'topSaleReport', 'paymentTypeBreakdown', 'voidSaleReport'].includes(page))" class="px-3 pb-1 text-xs-medium text-ink-gray-5">{{ t('nav.reports') }}</p>
+              <p v-if="section.some(page => ['saleSummaryReport', 'saleTransactionReport', 'hourlySaleSummary', 'topSaleReport', 'paymentTypeBreakdown', 'voidSaleReport', 'saleAnalyticsReport'].includes(page))" class="px-3 pb-1 text-xs-medium text-ink-gray-5">{{ t('nav.reports') }}</p>
               <SidebarItem
                 v-for="page in section"
                 :key="page"
-                :route="controlPages[page].path"
+                :route="pageRoute(page, group.id)"
                 :label="t(`nav.${page}`)"
                 :icon="pageNavigation[page].icon"
                 class="!h-10"
@@ -283,7 +283,7 @@ import {
   controlPages,
   type ControlPage,
 } from "../../../../shared/controlPages";
-import { controlModules, type ControlModule } from "../../../../shared/controlNavigation";
+import { controlModules, controlModuleSections, type ControlModule } from "../../../../shared/controlNavigation";
 import { useAdminStore } from "../stores/admin";
 import BrandMark from "./BrandMark.vue";
 import LanguageSwitcher from "./LanguageSwitcher.vue";
@@ -305,6 +305,7 @@ const pageNavigation = {
   overview: { group: "menu", icon: LayoutDashboard },
   users: { group: "business", icon: Users },
   business: { group: "business", icon: Store },
+  tags: { group: "business", icon: Tags },
   branches: { group: "business", icon: Store },
   appearance: { group: "menu", icon: Palette },
   catalog: { group: "menu", icon: Package },
@@ -312,6 +313,7 @@ const pageNavigation = {
   priceLists: { group: "menu", icon: Tags },
   managePrices: { group: "menu", icon: BadgeDollarSign },
   sellingOverview: { group: "selling", icon: LayoutDashboard },
+  cashierShiftOverview: { group: "selling", icon: CreditCard },
   posProfiles: { group: "selling", icon: SlidersHorizontal },
   documentSeries: { group: "selling", icon: Receipt },
   revenueGroups: { group: "menu", icon: Tags },
@@ -331,6 +333,7 @@ const pageNavigation = {
   topSaleReport: { group: "selling", icon: BarChart3 },
   paymentTypeBreakdown: { group: "selling", icon: BarChart3 },
   voidSaleReport: { group: "selling", icon: BarChart3 },
+    saleAnalyticsReport: { group: "selling", icon: BarChart3 },
   orders: { group: "service", icon: ClipboardList },
   bookings: { group: "service", icon: CalendarClock },
   tables: { group: "selling", icon: Armchair },
@@ -343,18 +346,22 @@ const pageNavigation = {
 const visibleGroups = computed(() =>
   groups
     .map((group) => {
-      const sections = group.sections
-        .map((pages) => pages.filter((page) => store.canAccessPage(page)))
-        .filter((pages) => pages.length > 0);
+      const sections = controlModuleSections(group.id, page => store.canAccessPage(page));
       return { ...group, sections };
     })
     .filter((group) => group.sections.length > 0),
 );
 const activeGroupId = computed(() => {
   const page = controlPageIds.find((page) => page === route.name);
-  const groupId = page ? pageNavigation[page].group : null;
+  const preferred = page === "priceLists" && route.query.navModule === "selling" ? "selling" : null;
+  const groupId = preferred && visibleGroups.value.some(group => group.id === preferred) ? preferred : page ? pageNavigation[page].group : null;
   return visibleGroups.value.some((group) => group.id === groupId) ? groupId : null;
 });
+function pageRoute(page: ControlPage, group: GroupId) {
+  return page === "priceLists" && group === "selling"
+    ? { path: controlPages[page].path, query: { navModule: group } }
+    : controlPages[page].path;
+}
 const defaultGroupId = computed(
   () => activeGroupId.value ?? visibleGroups.value[0]?.id ?? null,
 );

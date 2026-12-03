@@ -10,6 +10,7 @@ import '../sales/sale/sale_history_entry.dart' show saleHistoryReference;
 import 'sale_products_summary.dart';
 import 'thermal_report_paper.dart';
 import 'summary_report_settings.dart';
+export 'summary_report_settings.dart' show ShiftReportType;
 
 String shiftTimestamp(
   BuildContext context,
@@ -29,6 +30,7 @@ String formatReportTimestamp(
   Object? value,
   String timezone, {
   String? businessDate,
+  bool timeOnly = false,
 }) {
   final parsed = DateTime.tryParse(value?.toString() ?? '');
   if (parsed == null) return 'shift_unavailable'.tr;
@@ -38,7 +40,7 @@ String formatReportTimestamp(
     alwaysUse24HourFormat: use24,
   );
   final localDate = date.toIso8601String().substring(0, 10);
-  return localDate == businessDate
+  return timeOnly || localDate == businessDate
       ? time
       : '${material.formatMediumDate(date)} · $time';
 }
@@ -84,10 +86,16 @@ String shiftVoidReason(Json bill) {
 
 String shiftBusinessDate(BuildContext context, Object? value) =>
     formatReportDate(MaterialLocalizations.of(context), value);
-String formatReportDate(MaterialLocalizations material, Object? value) {
+String formatReportDate(
+  MaterialLocalizations material,
+  Object? value, {
+  bool full = false,
+}) {
   final date = DateTime.tryParse(value?.toString() ?? '');
   return date == null
       ? 'shift_unavailable'.tr
+      : full
+      ? material.formatFullDate(date)
       : material.formatMediumDate(date);
 }
 
@@ -244,18 +252,9 @@ List<String> shiftSummaryNotes(Json report) => [
   if (report['stale'] == true) 'shift_report_stale',
 ];
 
-enum ShiftReportType {
-  sales('report_sales_summary', 'report_sales_summary'),
-  products('report_sale_products', 'report_tab_products'),
-  drawer('report_drawer_reconciliation', 'report_tab_drawer');
-
-  const ShiftReportType(this.label, this.tabLabel);
-  final String label, tabLabel;
-}
-
 List<TicketLine> _billListLines(
   Object? data,
-  String Function(Object?) stamp,
+  String Function(Object?) closeTime,
   SummaryReportSettings settings,
 ) {
   final rows = jsonRows(data)
@@ -293,38 +292,50 @@ List<TicketLine> _billListLines(
     }
     final widths = voided
         ? const [29.0, 22.0, 22.0, 27.0]
-        : const [40.0, 28.0, 32.0];
+        : const [33.0, 21.0, 22.0, 24.0];
+    final rightAligned = voided ? const {2} : const {2, 3};
     if (bills.isNotEmpty) {
       lines.add(
         TicketTableRow(
           [
             'report_invoice_number'.tr,
             'report_close_time'.tr,
+            if (!voided) 'report_discount'.tr,
             'report_amount'.tr,
             if (voided) 'reason'.tr,
           ],
           widths: widths,
           header: true,
+          rightAligned: rightAligned,
         ),
       );
     }
     for (final bill in bills) {
       final amount = bill['total_minor'];
       final currency = bill['currency'];
+      final discount = bill['discount_minor'];
       final paidAmount = amount is int
           ? amount +
                 (bill['tip_minor'] as int? ?? 0) +
                 (bill['currency_rounding_minor'] as int? ?? 0)
           : null;
       lines.add(
-        TicketTableRow([
-          shiftReportReference(bill['id'] as String, bill['document_number']),
-          stamp(bill['at']),
-          paidAmount != null && currency is String
-              ? paidAmount.toMinorCurrency(currency)
-              : 'shift_unavailable'.tr,
-          if (voided) shiftVoidReason(bill),
-        ], widths: widths),
+        TicketTableRow(
+          [
+            shiftReportReference(bill['id'] as String, bill['document_number']),
+            closeTime(bill['at']),
+            if (!voided)
+              discount is int && currency is String
+                  ? discount.toMinorCurrency(currency)
+                  : 'shift_unavailable'.tr,
+            paidAmount != null && currency is String
+                ? paidAmount.toMinorCurrency(currency)
+                : 'shift_unavailable'.tr,
+            if (voided) shiftVoidReason(bill),
+          ],
+          widths: widths,
+          rightAligned: rightAligned,
+        ),
       );
     }
     if (bills.isEmpty) lines.add(TicketLine('report_no_bills'.tr));
@@ -356,6 +367,9 @@ List<TicketLine> shiftReportLines(
   final counts = jsonRows(data['closing_counts']);
   String stamp(Object? value) =>
       formatReportTimestamp(material, use24, value, zone, businessDate: date);
+  String closeTime(Object? value) =>
+      formatReportTimestamp(material, use24, value, zone, timeOnly: true);
+  final formattedDate = formatReportDate(material, date, full: true);
   String tender(Json row) =>
       (row['payment_type_name'] ??
               row['payment_type_id'] ??
@@ -376,7 +390,7 @@ List<TicketLine> shiftReportLines(
       (day ? 'report_working_day_title' : 'report_shift_title').tr,
     ),
     TicketLine.title(type.label.tr),
-    if (type == ShiftReportType.sales) ...[
+    if (type.needsBills) ...[
       TicketLine.title(
         shiftReportReference(
           data['id'] as String? ?? '',
@@ -384,7 +398,7 @@ List<TicketLine> shiftReportLines(
         ),
       ),
       const TicketLine.divider(),
-      TicketLine('report_date'.tr, formatReportDate(material, date)),
+      TicketLine('report_date'.tr, formattedDate),
       TicketLine(
         'report_branch'.tr,
         (data['branch_name'] ?? branch ?? 'shift_unavailable'.tr).toString(),
@@ -399,9 +413,9 @@ List<TicketLine> shiftReportLines(
       TicketLine('report_open_by'.tr, shiftPerson(data, 'opened_by')),
       TicketLine('report_open_at'.tr, stamp(data['opened_at'])),
       TicketLine('report_closed_by'.tr, shiftPerson(data, 'closed_by')),
-      TicketLine('report_closed_at'.tr, stamp(data['closed_at'])),
+      TicketLine('report_closed_at'.tr, closeTime(data['closed_at'])),
     ] else ...[
-      TicketLine('shift_business_date'.tr, formatReportDate(material, date)),
+      TicketLine('shift_business_date'.tr, formattedDate),
       if (branch != null) TicketLine('shift_branch'.tr, branch),
       if (!day)
         TicketLine(
@@ -415,7 +429,9 @@ List<TicketLine> shiftReportLines(
         if (data['${event}_at'] != null)
           TicketLine(
             "${('shift_${event}_by').tr} · ${shiftPerson(data, '${event}_by')}",
-            stamp(data['${event}_at']),
+            event == 'closed'
+                ? closeTime(data['closed_at'])
+                : stamp(data['opened_at']),
           ),
       if (data['id'] != null)
         TicketLine(data['document_number'] as String? ?? '#${data['id']}'),
@@ -683,8 +699,16 @@ List<TicketLine> shiftReportLines(
       }
     }
   }
-  if (type == ShiftReportType.sales) {
-    lines.addAll(_billListLines(data['bill_rows'], stamp, settings));
+  if (type.needsBills) {
+    lines.addAll(
+      _billListLines(
+        data['bill_rows'],
+        closeTime,
+        type == ShiftReportType.sales
+            ? settings
+            : const SummaryReportSettings(),
+      ),
+    );
   }
   if (data['note'] case final String note
       when note.trim().isNotEmpty &&

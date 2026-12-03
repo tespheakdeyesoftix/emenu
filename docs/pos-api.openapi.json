@@ -4257,6 +4257,41 @@
           }
         }
       }
+    },
+    "/api/integrations/pos/v1/settings/telegram-notifications": {
+      "get": {
+        "summary": "Read selected POS Profile Telegram notification credentials",
+        "description": "Selected profile session required, including assigned register staff. GET only. No Telegram messages are sent by the API. Normal profile/context responses never include credentials.",
+        "responses": {
+          "200": {
+            "description": "Private settings for the authenticated profile",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileTelegramCredentials"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "403": {
+            "description": "A selected, authorized profile session is required"
+          },
+          "503": {
+            "description": "TELEGRAM_CREDENTIAL_UNAVAILABLE: save the bot token again"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6842,6 +6877,9 @@
             ],
             "default": null,
             "description": "Optional enabled company ID from this business; used for new Delivery sales when a company is omitted. Omitted profile edits preserve the saved default."
+          },
+          "telegram_notifications": {
+            "$ref": "#/components/schemas/ProfileTelegramInput"
           }
         }
       },
@@ -7060,6 +7098,9 @@
             ],
             "default": null,
             "description": "Optional enabled company ID from this business; used for new Delivery sales when a company is omitted. Omitted profile edits preserve the saved default."
+          },
+          "telegram_notifications": {
+            "$ref": "#/components/schemas/ProfileTelegramSettings"
           }
         }
       },
@@ -11422,6 +11463,100 @@
           "version": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "ProfileTelegramInput": {
+        "type": "object",
+        "properties": {
+          "chat_id": {
+            "type": "string",
+            "description": "Numeric chat/group ID or @public_channel username. Required when any event is enabled."
+          },
+          "sale_closed": {
+            "type": "boolean",
+            "default": false
+          },
+          "cashier_shift_closed": {
+            "type": "boolean",
+            "default": false
+          },
+          "working_day_closed": {
+            "type": "boolean",
+            "default": false
+          },
+          "bot_token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "writeOnly": true,
+            "description": "Omitted or blank keeps the saved token. Null removes it; disable all event flags first. Stored encrypted."
+          },
+          "has_bot_token": {
+            "type": "boolean",
+            "description": "Response metadata accepted and ignored on writes."
+          }
+        }
+      },
+      "ProfileTelegramSettings": {
+        "type": "object",
+        "required": [
+          "chat_id",
+          "sale_closed",
+          "cashier_shift_closed",
+          "working_day_closed",
+          "has_bot_token"
+        ],
+        "properties": {
+          "chat_id": {
+            "type": "string",
+            "description": "Numeric chat/group ID or @public_channel username. Required when any event is enabled."
+          },
+          "sale_closed": {
+            "type": "boolean",
+            "default": false
+          },
+          "cashier_shift_closed": {
+            "type": "boolean",
+            "default": false
+          },
+          "working_day_closed": {
+            "type": "boolean",
+            "default": false
+          },
+          "has_bot_token": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ProfileTelegramCredentials": {
+        "type": "object",
+        "required": [
+          "telegram_notifications",
+          "version"
+        ],
+        "properties": {
+          "telegram_notifications": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProfileTelegramSettings"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "bot_token": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          "version": {
+            "type": "integer"
           }
         }
       }

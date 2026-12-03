@@ -6,6 +6,11 @@ import type {
   OperationReportType,
 } from "../../../../../../shared/posOperations";
 import { additionalOperationReportContent } from "./operationAdditionalReports";
+import {
+  defaultOperationSummaryVisibility,
+  type OperationSummaryVisibility,
+  type OperationSummarySection,
+} from "./operationSummaryPreferences";
 import { formatPosAmount } from "../../../utils/currency";
 import { saleReferenceLabel } from "../../../utils/saleReference";
 import {
@@ -30,6 +35,7 @@ export function prepareOperationSummaryReceipt(doc: Document) {
   doc.head.append(style);
 }
 type ReportTable = {
+  key?: OperationSummarySection;
   title: string;
   columns: { label: string; numeric?: boolean }[];
   rows: string[][];
@@ -206,6 +212,7 @@ export function operationSummaryContent(
     })),
     tables: [
       {
+        key: "revenue",
         title: text("revenueGroups"),
         columns: [
           { label: text("revenueGroup") },
@@ -219,6 +226,7 @@ export function operationSummaryContent(
         empty: text("noRevenueGroups"),
       },
       {
+        key: "payments",
         title: text("paymentBreakdown"),
         columns: [
           { label: t("operations.paymentType") },
@@ -231,31 +239,37 @@ export function operationSummaryContent(
         empty: t("saleDetail.noPayments"),
       },
       {
+        key: "transactions",
         title: text("transactions"),
         columns: [
           { label: text("invoiceNumber") },
           { label: text("closeTime") },
+          { label: t("sales.columns.discount"), numeric: true },
           { label: text("amount"), numeric: true },
         ],
         rows: report.transactions.map((bill) => [
           saleReferenceLabel(bill),
           time(bill.at),
+          amount(bill.discount_minor ?? 0, bill.currency),
           billAmount(bill),
         ]),
         empty: text("noTransactions"),
       },
       {
+        key: "voids",
         title: text("voidBills"),
         columns: [
           { label: text("invoiceNumber") },
           { label: text("closeTime") },
           { label: text("reason") },
+          { label: t("sales.columns.discount"), numeric: true },
           { label: text("amount"), numeric: true },
         ],
         rows: report.void_bills.map((bill) => [
           saleReferenceLabel(bill),
           time(bill.at),
           bill.reason?.trim() || text("noReason"),
+          amount(bill.discount_minor ?? 0, bill.currency),
           billAmount(bill),
         ]),
         empty: text("noVoidBills"),
@@ -282,6 +296,7 @@ const escapeHtml = (value: string) =>
 export function operationSummaryHtml(
   content: OperationSummaryContent,
   paper: OperationSummaryPaper = "a4",
+  visibility: OperationSummaryVisibility = defaultOperationSummaryVisibility(),
 ) {
   const e = escapeHtml;
   const receipt = paper === "receipt80";
@@ -309,5 +324,8 @@ export function operationSummaryHtml(
 @page{size:${receipt ? "80mm 297mm;margin:3mm" : "A4 portrait;margin:12mm"}}*{box-sizing:border-box}body{margin:0;color:#111;background:#fff;font:10pt InterVar,"eMenu Khmer",Arial,sans-serif;line-height:1.55}.operation-summary{max-width:186mm;margin:0 auto;padding:0 1mm}header{text-align:center;border-bottom:1px dashed #555;padding-bottom:4mm;margin-bottom:4mm;break-inside:avoid}.business{font-weight:600;font-size:11pt;margin:0 0 2mm}h1{font-size:18pt;margin:0}header h2{font-size:13pt;margin:1mm 0;border:0;padding:0}.reference{font-weight:600;margin:1mm 0 0;overflow-wrap:anywhere}h2{font-size:11pt;margin:4mm 0 2mm;padding:2mm 0;border-top:1px dashed #555;border-bottom:1px dashed #555;break-after:avoid}h3{font-size:10pt;margin:3mm 0 1mm}dl{margin:0}dl>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4mm;padding:.6mm 0;break-inside:avoid}dt,dd{margin:0;overflow-wrap:anywhere}dd{text-align:right;font-variant-numeric:tabular-nums}.emphasis{font-weight:700}.emphasis:last-child{border-top:1px solid #ddd;margin-top:1mm;padding-top:1.5mm}table{width:100%;border-collapse:collapse;font-size:9pt}thead{display:table-header-group}th,td{text-align:left;vertical-align:top;padding:1.5mm 1mm;border-bottom:1px solid #e5e5e5;overflow-wrap:anywhere;white-space:pre-wrap}th{font-weight:600}tr{break-inside:avoid}.number{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.empty{color:#555;text-align:center;padding:3mm}main>section:last-child:after{content:"";display:block;margin-top:4mm;border-bottom:3px double #555}
 @media screen{body{padding:${receipt ? "3mm" : "6mm"}}}@media print{body{padding:0}}
 ${receipt ? `body{font-size:9pt}.operation-summary{max-width:74mm;padding:0}header{padding-bottom:3mm;margin-bottom:3mm}.business{font-size:10pt}h1{font-size:14pt}header h2{font-size:11pt}h2,h3{font-size:10pt}h2{margin-top:3mm;padding:1.5mm 0}dl>div{gap:2mm}table{table-layout:fixed;font-size:8pt}th,td{padding:1.5mm .5mm}.number{width:24%;white-space:normal;overflow-wrap:anywhere}@media screen{body{padding:3mm}}` : ""}
-</style></head><body><main class="operation-summary"><header><h1>${e(content.title)}</h1><p class="reference">${e(content.reference)}</p></header>${values(content.metadata)}${content.note ? `<p class="report-note">${e(content.note)}</p>` : ""}${content.breakdownTitle ? `<section><h2>${e(content.breakdownTitle)}</h2>${values(content.counts)}${content.breakdowns.map((group) => `${content.breakdowns.length > 1 ? `<h3>${e(group.currency)}</h3>` : ""}${values(group.rows)}`).join("")}</section>` : ""}${sections(content.sections)}${content.tables.map(table).join("")}${sections(content.summaries)}</main></body></html>`;
+</style></head><body><main class="operation-summary">${visibility.header ? `<header><h1>${e(content.title)}</h1><p class="reference">${e(content.reference)}</p></header>` : ""}${visibility.metadata ? values(content.metadata) : ""}${content.note ? `<p class="report-note">${e(content.note)}</p>` : ""}${content.breakdownTitle && visibility.summary ? `<section><h2>${e(content.breakdownTitle)}</h2>${values(content.counts)}${content.breakdowns.map((group) => `${content.breakdowns.length > 1 ? `<h3>${e(group.currency)}</h3>` : ""}${values(group.rows)}`).join("")}</section>` : ""}${sections(content.sections)}${content.tables
+    .filter((section) => !section.key || visibility[section.key])
+    .map(table)
+    .join("")}${sections(content.summaries)}</main></body></html>`;
 }

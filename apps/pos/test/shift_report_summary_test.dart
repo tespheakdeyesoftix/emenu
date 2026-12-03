@@ -99,7 +99,7 @@ Json _report(bool day) => {
   'opened_by_name': 'Vanna',
   'opened_at': '2026-12-01T00:00:00Z',
   'closed_by_name': 'Dara',
-  'closed_at': '2026-12-01T12:00:00Z',
+  'closed_at': '2026-12-02T12:00:00Z',
   'sales': [
     {
       'currency': 'USD',
@@ -197,6 +197,7 @@ Json _report(bool day) => {
       'at': '2026-12-01T10:00:00Z',
       'currency': 'USD',
       'total_minor': 1400,
+      'discount_minor': 250,
       'tip_minor': 100,
       'currency_rounding_minor': -1,
     },
@@ -204,9 +205,10 @@ Json _report(bool day) => {
       'id': 'sale2',
       'document_number': 'INV-002',
       'status': 'paid',
-      'at': '2026-12-01T10:05:00Z',
+      'at': '2026-12-02T10:05:00Z',
       'currency': 'USD',
       'total_minor': 600,
+      'discount_minor': 50,
       'tip_minor': 50,
     },
     {
@@ -334,8 +336,10 @@ void main() {
           previous = index;
         }
         expect(row('POS Profile').amount, day ? 'Front, Patio' : 'Front');
+        expect(row('Date').amount, contains('December 1, 2026'));
         expect(row('Open By').amount, 'Vanna');
         expect(row('Closed By').amount, 'Dara');
+        expect(row('Closed At').amount, '7:00 PM');
         expect(row('Total Transaction').amount, '2');
         expect(row('Total Guest').amount, '3');
         expect(row('Average Paid Bill').amount, contains('10.00'));
@@ -369,19 +373,19 @@ void main() {
         expect(labels, contains('shift_closing_counts'.tr));
         final tables = lines.whereType<TicketTableRow>().toList();
         expect(tables.where((row) => row.header).map((row) => row.cells), [
-          ['Invoice Number', 'Close Time', 'Amount'],
+          ['Invoice Number', 'Close Time', 'Dis.', 'Amount'],
           ['Invoice Number', 'Close Time', 'Amount', 'Reason'],
         ]);
-        final transactions = tables
-            .where((row) => !row.header && row.cells.length == 3)
-            .toList();
+        final transactions = tables.skip(1).take(2).toList();
         expect(transactions.length, 2);
         expect(transactions.first.cells.first, '#89ABCDEF');
         expect(transactions.first.cells[1], isNotEmpty);
-        expect(transactions.first.cells[2], contains('14.99'));
+        expect(transactions.last.cells[1], '5:05 PM');
+        expect(transactions.first.cells[2], contains('2.50'));
+        expect(transactions.first.cells[3], contains('14.99'));
         expect(
           tables
-              .where((row) => !row.header && row.cells.length == 4)
+              .skip(4)
               .map((row) => row.cells.last),
           ['Wrong order', 'Customer left', 'Merged into INV-004'],
         );
@@ -394,7 +398,11 @@ void main() {
     );
   }
 
-  for (final size in [const Size(900, 900), const Size(390, 844)]) {
+  for (final size in [
+    const Size(900, 900),
+    const Size(390, 844),
+    const Size(320, 780),
+  ]) {
     for (final day in [false, true]) {
       testWidgets(
         'report tabs swipe and remove business header day=$day at ${size.width}px',
@@ -428,9 +436,18 @@ void main() {
             size.width < 600 ? findsNothing : findsOneWidget,
           );
           expect(find.byType(DropdownButtonFormField<Object>), findsNothing);
-          for (final type in ['sales', 'products', 'drawer']) {
+          for (final type in ['sales', 'transactions', 'products', 'drawer']) {
             final pages = _previewPages(tester, type);
             expect(pages, isNotEmpty);
+            final preview = find.byKey(ValueKey('shift-report-preview-$type'));
+            final page = find.descendant(
+              of: preview,
+              matching: find.byType(CustomPaint),
+            ).first;
+            expect(
+              tester.getRect(page).width,
+              closeTo(tester.getSize(find.byType(TabBarView)).width - 16, 1),
+            );
             expect(
               pages.first.lines.first.label,
               day ? 'Working Day Report' : 'Shift Report',
@@ -441,6 +458,16 @@ void main() {
                   .any((line) => line.label == 'Test Restaurant'),
               isFalse,
             );
+            if (type == 'transactions') {
+              final lines = pages.expand((page) => page.lines);
+              expect(lines.map((line) => line.label), containsAll([
+                'Sale Transaction',
+                'Sale Transaction (2)',
+                'Void Bill (3)',
+                day ? 'WD-001' : 'SH-001',
+              ]));
+              expect(lines.map((line) => line.label), isNot(contains('Sale Breakdown')));
+            }
             if (type != 'drawer') {
               await tester.drag(
                 find.byType(TabBarView),
@@ -449,7 +476,9 @@ void main() {
               await tester.pumpAndSettle();
             }
           }
-          await tester.tap(find.widgetWithText(Tab, 'Sale Summary'));
+          final summaryTab = find.widgetWithText(Tab, 'Sale Summary');
+          await tester.ensureVisible(summaryTab);
+          await tester.tap(summaryTab);
           await tester.pumpAndSettle();
           expect(_previewPages(tester, 'sales'), isNotEmpty);
           expect(tester.takeException(), isNull);
@@ -619,6 +648,7 @@ void main() {
     );
     expect(jsonRows(summary['sales']).single['guests'], 3);
     expect(jsonRows(summary['bill_rows']).single['at'], '2026-12-01T11:00:00Z');
+    expect(jsonRows(summary['bill_rows']).single['discount_minor'], 101);
     expect(ShiftTotals(summary, {'currency': 'USD'}).revenue, 1050);
     await insert(true);
     summary = await reports.readLocalSummary(

@@ -5,13 +5,14 @@ import 'access_app_bar.dart';
 import 'access_welcome_panel.dart';
 
 class AccessLayout extends StatelessWidget {
-  const AccessLayout({super.key, required this.child});
+  const AccessLayout({super.key, required this.child, this.businessSelector});
 
   final Widget child;
+  final Widget? businessSelector;
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: const AccessAppBar(),
+    appBar: AccessAppBar(businessSelector: businessSelector),
     body: LayoutBuilder(
       builder: (context, box) => Center(
         child: SingleChildScrollView(

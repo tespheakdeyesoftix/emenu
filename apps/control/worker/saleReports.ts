@@ -19,6 +19,7 @@ import {
 import { convertDashboardMoney, roundRatio } from "./posDashboardMath";
 
 export type ReportSale = SummarySale & {
+  branch_id?: string;
   document_number: string | null;
   status: string;
   settled_at: string | null;
@@ -27,6 +28,9 @@ export type ReportSale = SummarySale & {
   customer_name: string | null;
   cashier_name: string | null;
   reason: string | null;
+  currency_rounding_minor?: number;
+  merged_into_bill_id?: string | null;
+  destination_bill?: string | null;
 };
 export type ReportLine = SummaryLine & {
   status: string;
@@ -85,20 +89,23 @@ function add(
 // All endpoints use the same saved-price, discount-allocation and FX calculation.
 export function createSaleReportAccumulator(
   kind: SaleReportKind,
-  group: SaleSummaryGroup,
+  group: string,
   currency: "USD" | "KHR",
   timezone: string,
   revenueGroups: { id: string; name: string }[],
   revenueGroup: string,
   paymentType: string,
+  view = "",
 ) {
   const base = createSummaryAccumulator(
-    group,
+    (kind === "sale-summary" || kind === "top-sale"
+      ? group
+      : "date") as SaleSummaryGroup,
     currency,
     revenueGroups,
     revenueGroup,
   );
-  const summary = emptyMetrics(),
+  const summary = { ...emptyMetrics(), rounding_minor: 0 },
     rows = new Map<string, SaleReportRow>(),
     days = new Map<string, SaleSummaryChartDay>();
   if (kind === "hourly-sale-summary")
@@ -192,13 +199,14 @@ export function createSaleReportAccumulator(
       const billMetric = emptyMetrics();
       const cumulative = new Map<
         string,
-        { native: number; allocated: number }
+        { native: number; allocated: number; nativeAllocated: number }
       >();
       for (const payment of payments) {
         if (paymentType && payment.payment_type_id !== paymentType) continue;
         const through = cumulative.get(payment.currency) || {
           native: 0,
           allocated: 0,
+          nativeAllocated: 0,
         };
         through.native += payment.amount_minor;
         const converted = convertDashboardMoney(
@@ -221,18 +229,59 @@ export function createSaleReportAccumulator(
             : 0
           : converted;
         const amount = allocated - through.allocated;
-        cumulative.set(payment.currency, { native: through.native, allocated });
+        const nativeAllocated = revenueGroup
+          ? full.total_minor
+            ? roundRatio(
+                BigInt(through.native) *
+                  BigInt(metric.total_minor) *
+                  (full.total_minor < 0 ? -1n : 1n),
+                BigInt(Math.abs(full.total_minor)),
+              )
+            : 0
+          : through.native;
+        const nativeAmount = nativeAllocated - through.nativeAllocated;
+        cumulative.set(payment.currency, {
+          native: through.native,
+          allocated,
+          nativeAllocated,
+        });
         const value = emptyMetrics();
         value.quantity = payment.entry_type === "change" ? 0 : 1;
         if (payment.entry_type === "reversal" && amount < 0)
           value.discount_minor = -amount;
         else value.gross_minor = amount;
         value.total_minor = value.net_minor = amount;
-        const row = rows.get(payment.payment_type_id) || {
+        const id =
+          group === "currency" ? payment.currency : payment.payment_type_id;
+        const row = rows.get(id) || {
           ...emptyMetrics(),
-          id: payment.payment_type_id,
-          label: payment.payment_type_name,
+          id,
+          label:
+            group === "currency" ? payment.currency : payment.payment_type_name,
+          ...(group === "currency"
+            ? {
+                currency: payment.currency,
+                tendered_minor: 0,
+                change_minor: 0,
+                refund_minor: 0,
+                native_net_minor: 0,
+              }
+            : {}),
         };
+        if (group === "currency") {
+          const key =
+            payment.entry_type === "change"
+              ? "change_minor"
+              : payment.entry_type === "reversal"
+                ? "refund_minor"
+                : "tendered_minor";
+          row[key] =
+            Number(row[key]) +
+            (key === "tendered_minor" ? nativeAmount : -nativeAmount);
+          row.native_net_minor = Number(row.native_net_minor) + nativeAmount;
+          if (![row[key], row.native_net_minor].every(Number.isSafeInteger))
+            throw Error("Payment amounts exceed the safe monetary limit.");
+        }
         add(row, value);
         add(billMetric, value);
         if (
@@ -246,8 +295,46 @@ export function createSaleReportAccumulator(
         rows.set(row.id, row);
       }
       billMetric.bills = counted.size ? 1 : 0;
+      if (
+        payments.some(
+          (payment) => !paymentType || payment.payment_type_id === paymentType,
+        )
+      ) {
+        const rounding = convertDashboardMoney(
+          sale.currency_rounding_minor || 0,
+          sale.currency,
+          currency,
+          sale.currency,
+          sale.secondary_exchange_rate,
+        );
+        if (rounding === null)
+          throw Error("A bill has no valid saved exchange rate.");
+        summary.rounding_minor += rounding;
+        if (!Number.isSafeInteger(summary.rounding_minor))
+          throw Error("Bill rounding exceeds the safe monetary limit.");
+      }
       add(summary, billMetric);
       addDay(sale.business_date, billMetric);
+      return;
+    }
+    if (view === "operations") {
+      if (
+        sale.status === "cancelled" &&
+        sale.merged_into_bill_id &&
+        (!revenueGroup ||
+          lines.some((line) => line.revenue_group === revenueGroup))
+      ) {
+        rows.set(sale.id + ":merge", {
+          ...metric,
+          ...details(sale),
+          id: sale.id + ":merge",
+          label: sale.document_number || sale.id,
+          event_type: "merged_bill",
+          destination_bill: sale.destination_bill || sale.merged_into_bill_id,
+        });
+        add(summary, metric);
+        addDay(sale.business_date, metric);
+      }
       return;
     }
     // Cancelled bill values exclude already-voided lines. Void lines are separate events.
@@ -279,6 +366,7 @@ export function createSaleReportAccumulator(
     };
     if (
       sale.status === "cancelled" &&
+      !sale.merged_into_bill_id &&
       (!revenueGroup ||
         lines.some((line) => line.revenue_group === revenueGroup))
     )
@@ -323,10 +411,32 @@ export function createSaleReportAccumulator(
   return {
     accept,
     finish,
-    columns: saleReportColumns(kind),
+    columns: saleReportColumns(kind, group, view),
     group:
       kind === "sale-summary" || kind === "top-sale"
         ? group
-        : saleReportDefinitions[kind].group,
+        : kind === "payment-type-breakdown"
+          ? group
+          : view === "operations"
+            ? "operations"
+            : saleReportDefinitions[kind].group,
   };
+}
+
+// Ratios use the complete filtered grand total; cumulative order precedes paging/Top N.
+export function addSaleContributions(
+  rows: SaleReportRow[],
+  grandTotal: number,
+) {
+  let cumulative = 0;
+  return rows.map((row) => {
+    cumulative += row.total_minor;
+    if (!Number.isSafeInteger(cumulative))
+      throw Error("Ranked sales exceed the safe monetary limit.");
+    return {
+      ...row,
+      contribution: grandTotal > 0 ? row.total_minor / grandTotal : null,
+      cumulative_contribution: grandTotal > 0 ? cumulative / grandTotal : null,
+    };
+  });
 }

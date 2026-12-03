@@ -6,6 +6,11 @@ import type { SaleType } from "../../../../../shared/saleTypes";
 import type { SupportedCurrency } from "../../utils/currency";
 import type { ManagedDocumentSeries } from "../../../../../shared/managedDocumentSeries";
 import type { SaleDocumentDuplicates } from "../../../../../shared/saleDocumentNumbers";
+import type {
+  SaleActivity,
+  SaleAttachment,
+  PendingSaleComment,
+} from "../../../../../shared/saleActivity";
 
 export type SaleChoice = { id: string; name: string };
 export type SaleFormOptions = {
@@ -120,6 +125,8 @@ export type SaleFormLine = {
   orderSession?: string;
 };
 export type SaleFormDraft = {
+  attachments: SaleAttachment[];
+  newComments: PendingSaleComment[];
   documentSeriesId: string;
   documentNumber: string;
   branchId: string;
@@ -142,6 +149,8 @@ export type SaleFormDraft = {
   lines: SaleFormLine[];
 };
 export type SaleFormRecord = {
+  created_source?: "pos" | "admin";
+  activity?: SaleActivity;
   secondary_exchange_rate?: string;
   document_series_id?: string | null;
   duplicate_sales?: SaleDocumentDuplicates["duplicate_sales"];
@@ -206,6 +215,7 @@ export type SaleFormQuote = {
   payment_status: SalePaymentStatus;
   lines: {
     line_key: string;
+    allow_discount?: number;
     unit_price_minor: number;
     total_minor: number;
     subtotal_minor: number;

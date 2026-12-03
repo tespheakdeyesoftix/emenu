@@ -1,0 +1,36 @@
+/* Shared status colors keep the summary, filters, cards and floor plan aligned. */
+.table-plan-tone {
+  --plan-accent: #2563eb;
+  --plan-ink: #1e40af;
+  --plan-wash: #eff6ff;
+  --plan-border: #bfdbfe;
+  --plan-icon: #dbeafe;
+}
+.table-plan-tone[data-tone="available"] {
+  --plan-accent: #059669;
+  --plan-ink: #065f46;
+  --plan-wash: #ecfdf5;
+  --plan-border: #a7e3cc;
+  --plan-icon: #d1fae5;
+}
+.table-plan-tone[data-tone="bill_requested"] {
+  --plan-accent: #d97706;
+  --plan-ink: #92400e;
+  --plan-wash: #fffbeb;
+  --plan-border: #f6d38a;
+  --plan-icon: #fef3c7;
+}
+.table-plan-tone[data-tone="booked"] {
+  --plan-accent: #7c3aed;
+  --plan-ink: #5b21b6;
+  --plan-wash: #f5f3ff;
+  --plan-border: #d9c9fc;
+  --plan-icon: #ede9fe;
+}
+.table-plan-tone[data-tone="served"] {
+  --plan-accent: #0891b2;
+  --plan-ink: #155e75;
+  --plan-wash: #ecfeff;
+  --plan-border: #a5e5ef;
+  --plan-icon: #cffafe;
+}

@@ -1,9 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../features/shifts/widgets/bill_sync_review_dialog.dart';
 import 'package:get/get.dart';
+import 'package:timezone/timezone.dart' as tz;
 
-import '../shared/dialog_action_bar.dart';
 import '../auths/login_service.dart';
 import '../auths/widgets/authorize_action_dialog.dart';
 import '../core/currency_format.dart';
@@ -13,10 +14,12 @@ import '../core/pricing.dart';
 import '../core/register_database.dart';
 import '../core/register_shift_reports.dart';
 import '../features/register/register_controller.dart';
+import '../features/sale_list/widgets/sale_detail_dialog_widget.dart';
 import '../features/shifts/summary_report_settings.dart';
 import '../features/shifts/widgets/close_shift_dialog_widget.dart';
 import '../features/shifts/widgets/open_shift_dialog_widget.dart';
 import '../features/shifts/widgets/pending_shift_orders_dialog.dart';
+import '../features/sales/sale/sale_history_entry.dart';
 import '../features/sales/sale/sale_service.dart';
 import '../shared/app_theme.dart';
 import '../shared/detail_dialog.dart';
@@ -548,42 +551,40 @@ class _ShiftViewState extends State<ShiftView> {
   }
 
   Future<void> _closeDay(String id) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('close_day'.tr),
-        actions: dialogActions([
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text('cancel'.tr),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text('confirm'.tr),
-          ),
-        ]),
-      ),
-    );
-    if (confirmed == true) {
+    final operatorId = controller.operator.value?.id;
+    final installation = controller.installation.value;
+    final confirmed = await confirmWorkingDayClose(context);
+    if (confirmed &&
+        mounted &&
+        controller.operator.value?.id == operatorId &&
+        controller.installation.value == installation &&
+        (controller.context['working_day'] as Map?)?['id'] == id) {
       await controller.operation(ApiEndpoint.closeWorkingDayFor(id), {});
     }
   }
 
-  Future<void> _reviewDay(String id, bool connected) async {
-    final data = controller.context;
-    Json details = jsonObject(data['working_day']);
+  Future<void> _reviewDay(String id, {bool closeRequested = false}) async {
+    final operatorId = controller.operator.value?.id;
+    final installation = controller.installation.value;
+    bool sameRegister() =>
+        controller.operator.value?.id == operatorId &&
+        controller.installation.value == installation;
+    Json details = jsonObject(controller.context['working_day']);
+    if (details['id'] != id) return;
     var incomplete = false;
     if (detailsEnabled) {
       try {
-        details = await controller.readShiftManagement({
-          'kind': 'day',
-          'id': id,
-        });
+        final report = await controller
+            .readShiftManagement({'kind': 'day', 'id': id})
+            .timeout(const Duration(seconds: 6));
+        details = {...details, ...report};
       } catch (_) {
         incomplete = true;
       }
     }
-    if (!mounted) return;
+    if (!mounted || !sameRegister()) return;
+    final data = controller.context;
+    if ((data['working_day'] as Map?)?['id'] != id) return;
     final register = (data['profile'] as Map?)?['name'];
     final shifts = {
       for (final row in jsonRows(details['shifts'])) row['id']: row,
@@ -605,6 +606,7 @@ class _ShiftViewState extends State<ShiftView> {
         bill.id,
         () => {
           'id': bill.id,
+          'profile_id': bill.profileId,
           'profile_name': register,
           ...shiftDayBillFields(bill),
         },
@@ -620,43 +622,133 @@ class _ShiftViewState extends State<ShiftView> {
       'open_bills': bills.values.toList(),
       if (unsent) 'pending_sync': true,
     };
-    final confirmed = await showResponsiveDialog<bool>(
-      context: context,
-      builder: (_) => ShiftDayReview(
-        report,
-        business,
-        connected: connected,
-        allowClose:
-            controller.allowsAction('allow_close_working_day') && !incomplete,
-        incomplete: incomplete,
-        register: register?.toString(),
-        unsent: unsent,
-        onReports: manager
-            ? () => showResponsiveDialog<void>(
-                context: context,
-                builder: (_) => ShiftReportDialog(
-                  controller,
-                  id,
-                  day: true,
-                  initialReport: report,
-                ),
-              )
-            : null,
+    final unavailable = !controller.operatingCommandsAvailable;
+    final disconnected =
+        !controller.online.value &&
+        (controller.paired.value || !controller.storeOperations);
+    final availabilityHelp = !unavailable
+        ? null
+        : controller.commandPending.value
+        ? 'shift_day_wait_for_action'
+        : controller.storeAuthorityPending
+        ? 'STORE_AUTHORITY_PENDING'
+        : disconnected
+        ? (controller.paired.value
+              ? 'shift_day_reconnect_store'
+              : 'shift_day_reconnect_internet')
+        : 'shift_day_wait_for_action';
+    final action = await ShiftDayReview(
+      report,
+      business,
+      allowClose: controller.allowsAction('allow_close_working_day'),
+      incomplete: incomplete,
+      availabilityHelp: availabilityHelp,
+      register: register?.toString(),
+      unsent: unsent,
+      onOpenBill: manager
+          ? (context, row) => _viewDayBill(context, id, row, sameRegister)
+          : null,
+      onReports: manager
+          ? () => showResponsiveDialog<void>(
+              context: context,
+              builder: (_) => ShiftReportDialog(
+                controller,
+                id,
+                day: true,
+                initialReport: report,
+              ),
+            )
+          : null,
+    ).show(context, closeRequested: closeRequested);
+    if (!mounted || !sameRegister()) return;
+    switch (action) {
+      case ShiftDayReviewAction.close:
+        if ((controller.context['working_day'] as Map?)?['id'] != id) return;
+        final ok = await controller.operation(
+          ApiEndpoint.closeWorkingDayFor(id),
+          {},
+        );
+        if (!mounted || !sameRegister()) return;
+        if (ok && manager && detailsEnabled) {
+          await _previewClosedReport(id, day: true);
+        } else if (!ok &&
+            controller.message.value == 'WORKING_DAY_HAS_ACTIVITY') {
+          await _reviewDay(id);
+        }
+      case ShiftDayReviewAction.checkAgain:
+        await controller.refreshRegister();
+        if (mounted && sameRegister()) await _reviewDay(id);
+      case ShiftDayReviewAction.openQueue:
+        _openQueue(all: true);
+      case null:
+        break;
+    }
+  }
+
+  Future<void> _viewDayBill(
+    BuildContext context,
+    String dayId,
+    Json row,
+    bool Function() sameRegister,
+  ) async {
+    final operatorId = controller.operator.value?.id;
+    final billId = row['id'];
+    if (operatorId == null || billId is! String || !sameRegister()) return;
+    final route = ModalRoute.of(context);
+    final sales = controller.sales;
+    (Json, DateTime)? bill;
+    await controller.run(() async {
+      final data = await controller
+          .readWorkingDayBill(
+            dayId,
+            billId,
+            profileId: row['profile_id'] as String?,
+          )
+          .timeout(const Duration(seconds: 10));
+      final activity = DateTime.tryParse(
+        (data['updated_at'] ?? data['created_at'])?.toString() ?? '',
+      );
+      if (activity == null) {
+        throw const FormatException('sales_details_unavailable');
+      }
+      bill = (data, activity);
+    });
+    final loaded = bill;
+    if (!mounted ||
+        !context.mounted ||
+        route?.isCurrent != true ||
+        !sameRegister() ||
+        loaded == null) {
+      return;
+    }
+    final (data, activity) = loaded;
+    final entry = SaleHistoryEntry(
+      id: billId,
+      status: switch (data['status']) {
+        'submitted' => SaleHistoryStatus.submitted,
+        'bill_requested' => SaleHistoryStatus.billRequested,
+        _ => SaleHistoryStatus.hold,
+      },
+      activity: activity,
+      currency: data['currency'] as String? ?? sales.currency,
+      amount: data['total_minor'] as int? ?? 0,
+      quantity: 0,
+      data: data,
+      table: (data['table_label'] ?? data['table_code']) as String?,
+      operatorName: (data['operator_name'] ?? data['created_by_name']) as String?,
+    );
+    await showDetailDialog(
+      context,
+      (_) => SaleDetailDialogWidget(
+        entry: entry,
+        service: sales,
+        operatorId: operatorId,
+        timeZone: tz.getLocation(business['timezone'] as String? ?? 'UTC'),
+        isCurrent: () => mounted && sameRegister(),
+        afterChange: () {},
+        readOnly: true,
       ),
     );
-    if (confirmed == true && mounted) {
-      final ok = await controller.operation(
-        ApiEndpoint.closeWorkingDayFor(id),
-        {},
-      );
-      if (ok && mounted && manager && detailsEnabled) {
-        await _previewClosedReport(id, day: true);
-      } else if (!ok &&
-          mounted &&
-          controller.message.value == 'WORKING_DAY_HAS_ACTIVITY') {
-        await _reviewDay(id, connected);
-      }
-    }
   }
 
   Future<void> _previewClosedReport(String id, {required bool day}) async {
@@ -664,7 +756,9 @@ class _ShiftViewState extends State<ShiftView> {
     if (setup == null) return;
     try {
       final settings = await controller.database.reportSettings(setup.profileId);
-      if ((day ? settings.day : settings.shift).autoPrint) return;
+      if ((day ? settings.day : settings.shift).autoPrintReports.isNotEmpty) {
+        return;
+      }
     } catch (_) {
       // Manual printing remains available if the device preference cannot load.
     }
@@ -704,8 +798,10 @@ class _ShiftViewState extends State<ShiftView> {
     ),
   );
 
-  Widget _syncAttention(StoreOperatingEvent? head, String? error) =>
-      SurfaceCard(
+  Widget _syncAttention(StoreOperatingEvent? head, String? error) {
+    final conflict = queue?.where((job) => job['source'] == 'store' &&
+        job['job_id'] == head?.commandId && isBillSyncConflict(job)).firstOrNull;
+    return SurfaceCard(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -740,8 +836,9 @@ class _ShiftViewState extends State<ShiftView> {
                         TextButton(
                           onPressed: controller.busy.value
                               ? null
-                              : controller.retryStoreSync,
-                          child: Text('retry'.tr),
+                              : conflict == null ? controller.retryStoreSync :
+                                () => showBillSyncReview(context, controller, conflict),
+                          child: Text((conflict == null ? 'retry' : 'sync_review').tr),
                         ),
                         if (controller.canApproveStoreSync(head))
                           OutlinedButton(
@@ -758,6 +855,7 @@ class _ShiftViewState extends State<ShiftView> {
           ],
         ),
       );
+  }
 
   @override
   Widget build(BuildContext context) => Obx(() {
@@ -786,7 +884,8 @@ class _ShiftViewState extends State<ShiftView> {
     final shiftOpeningWarning = hasShift && shift == null
         ? controller.shiftOpeningPermissionMessage
         : null;
-    final canCloseDay = controller.allowsAction('allow_close_working_day');
+    final showCloseDay =
+        shift == null && controller.allowsAction('allow_close_working_day');
     final shiftJobs = queue?.where(
       (job) => shiftId != null && job['shift_id'] == shiftId,
     );
@@ -844,6 +943,7 @@ class _ShiftViewState extends State<ShiftView> {
           value: shiftBusinessDate(context, date),
           icon: Icons.calendar_today_outlined,
           open: day != null,
+          actionWidthFraction: .5,
           details: [
             if (day != null) ...[
               if (day['document_number'] case final String number) number,
@@ -860,16 +960,28 @@ class _ShiftViewState extends State<ShiftView> {
                       ? () => controller.operation(ApiEndpoint.workingDays, {})
                       : null,
                 )
-              : dayId != null && (manager || canCloseDay)
-              ? TextButton(
-                  onPressed: manager
-                      ? () => _reviewDay(dayId, connected)
-                      : connected
-                      ? () => _closeDay(dayId)
-                      : null,
-                  child: Text(
-                    (manager ? 'shift_day_report' : 'shift_review_day').tr,
-                  ),
+              : dayId != null && (manager || showCloseDay)
+              ? Wrap(
+                  alignment: WrapAlignment.end,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (manager)
+                      TextButton(
+                        onPressed: () => _reviewDay(dayId),
+                        child: Text('report'.tr),
+                      ),
+                    if (showCloseDay)
+                      RegisterButton(
+                        'close_working_day',
+                        onPressed: !connected
+                            ? null
+                            : manager
+                            ? () => _reviewDay(dayId, closeRequested: true)
+                            : () => _closeDay(dayId),
+                      ),
+                  ],
                 )
               : null,
         ),
@@ -1081,6 +1193,7 @@ class _ShiftViewState extends State<ShiftView> {
                       currency: business['currency'] as String?,
                       timestamp: stamp,
                       onScopeChanged: (all) => setState(() => allShifts = all),
+                      onReview: (job) => showBillSyncReview(context, controller, job),
                       onRefresh: () {
                         if (!paired && queueError) {
                           queueScope = null;
@@ -1179,6 +1292,7 @@ class _SessionPane extends StatelessWidget {
     this.warning,
     this.onWarning,
     this.action,
+    this.actionWidthFraction = .38,
   });
 
   final String label, value;
@@ -1188,6 +1302,7 @@ class _SessionPane extends StatelessWidget {
   final String? warning;
   final VoidCallback? onWarning;
   final Widget? action;
+  final double actionWidthFraction;
 
   @override
   Widget build(BuildContext context) {
@@ -1254,7 +1369,7 @@ class _SessionPane extends StatelessWidget {
               Expanded(child: info),
               ConstrainedBox(
                 constraints: BoxConstraints(
-                  maxWidth: constraints.maxWidth * .38,
+                  maxWidth: constraints.maxWidth * actionWidthFraction,
                 ),
                 child: action!,
               ),

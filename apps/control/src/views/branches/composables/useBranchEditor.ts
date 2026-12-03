@@ -14,6 +14,7 @@ export function useBranchEditor(
   branchId: string,
   close: () => void,
   saved: (branch: BranchSummary) => void,
+  initialTab: "info" | "tax" = "info",
 ) {
   const { t } = useI18n();
   const store = useAdminStore();
@@ -24,7 +25,7 @@ export function useBranchEditor(
     saving = ref(false);
   const error = ref(""),
     saveError = ref(""),
-    tab = ref("info");
+    tab = ref(initialTab as string);
   const discardOpen = ref(false);
   let request: AbortController | undefined;
   const tabs = computed(() => [
@@ -51,6 +52,12 @@ export function useBranchEditor(
     ),
   );
   const dirty = computed(() => taxDirty.value || informationDirty.value);
+  const taxModeRequired = computed(
+    () =>
+      settings.value?.tax_rules.some(
+        (rule) => !branchTaxModes.some((mode) => mode === rule.tax_mode),
+      ) ?? false,
+  );
   watch(
     [information, settings],
     () => {
@@ -96,12 +103,7 @@ export function useBranchEditor(
       saveError.value = t("branches.nameRequired");
       return;
     }
-    if (
-      taxDirty.value &&
-      settings.value.tax_rules.some(
-        (rule) => !branchTaxModes.some((mode) => mode === rule.tax_mode),
-      )
-    ) {
+    if (taxDirty.value && taxModeRequired.value) {
       tab.value = "tax";
       saveError.value = t("branches.taxModeRequired");
       return;
@@ -168,6 +170,7 @@ export function useBranchEditor(
   onMounted(load);
   onScopeDispose(() => request?.abort());
   return {
+    taxModeRequired,
     t,
     store,
     record,

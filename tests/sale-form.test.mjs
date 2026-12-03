@@ -10,13 +10,22 @@ const require = createRequire(
   new URL("../apps/control/package.json", import.meta.url),
 );
 const { build } = require("esbuild");
-const { createRenderer, effectScope, nextTick, reactive, ref } = require("vue");
+const {
+  computed,
+  createRenderer,
+  effectScope,
+  nextTick,
+  reactive,
+  ref,
+  watch,
+} = require("vue");
 let model,
   useSaleItems,
   useSaleForm,
   useSaleItemsPaging,
   useSaleDocumentDuplicates,
   useSalePayments;
+let useSaleItemsBulkActions;
 let saleMath;
 before(async () => {
   const outdir = resolve(root, ".wrangler/sale-form-tests");
@@ -25,6 +34,10 @@ before(async () => {
     entryPoints: [
       resolve(root, "apps/control/src/views/sales/saleForm.ts"),
       resolve(root, "apps/control/src/views/sales/composables/useSaleItems.ts"),
+      resolve(
+        root,
+        "apps/control/src/views/sales/composables/useSaleItemsBulkActions.ts",
+      ),
       resolve(root, "apps/control/src/views/sales/composables/useSaleForm.ts"),
       resolve(
         root,
@@ -71,7 +84,8 @@ before(async () => {
   });
   await build({
     stdin: {
-      contents: 'export { saleLineTotals, lineGross } from "./apps/control/worker/posApiCatalog"; export { discountedSaleAmounts, billDiscountBase } from "./apps/control/worker/posApiSales";',
+      contents:
+        'export { saleLineTotals, lineGross } from "./apps/control/worker/posApiCatalog"; export { discountedSaleAmounts, billDiscountBase } from "./apps/control/worker/posApiSales";',
       resolveDir: root,
       loader: "ts",
     },
@@ -85,6 +99,9 @@ before(async () => {
   saleMath = require(resolve(outdir, "quote-math.cjs"));
   model = require(resolve(outdir, "saleForm.cjs"));
   ({ useSaleItems } = require(resolve(outdir, "composables/useSaleItems.cjs")));
+  ({ useSaleItemsBulkActions } = require(
+    resolve(outdir, "composables/useSaleItemsBulkActions.cjs"),
+  ));
   ({ useSaleForm } = require(resolve(outdir, "composables/useSaleForm.cjs")));
   ({ useSalePayments } = require(
     resolve(outdir, "composables/useSalePayments.cjs"),
@@ -228,7 +245,10 @@ const quoteDelay = async () => {
   await new Promise((resolve) => setTimeout(resolve, 740));
   await settle();
 };
-function mountedForm(t, { record = null, quoteHandler, saveHandler } = {}) {
+function mountedForm(
+  t,
+  { record = null, quoteHandler, saveHandler, uploadHandler } = {},
+) {
   const events = [],
     calls = [];
   const formContext = {
@@ -256,6 +276,8 @@ function mountedForm(t, { record = null, quoteHandler, saveHandler } = {}) {
     business: { currency: "USD", name: "Cafe", contactNumbers: [] },
     async request(path, init) {
       calls.push({ path, ...init });
+      if (path.endsWith("/attachments") && init?.method === "POST")
+        return uploadHandler(path, init);
       if (path.includes("/document-number-matches?"))
         return { duplicate_sales: [], duplicate_count: 0 };
       if (
@@ -343,6 +365,15 @@ function mountedForm(t, { record = null, quoteHandler, saveHandler } = {}) {
         working_day_id: body.working_day_id,
         shift_id: body.shift_id,
         note: body.note,
+        activity: {
+          attachments: [],
+          comments: body.activity.comments.map((comment) => ({
+            ...comment,
+            created_at: "2026-12-03T03:00:00Z",
+            created_by: "staff",
+            created_by_name: "Staff",
+          })),
+        },
         bill_discount: body.bill_discount,
         receipt: { tax_rule_id: body.tax_rule_id, apply_tax: body.apply_tax },
         tax_mode: body.apply_tax ? "exclusive" : "disabled",
@@ -392,6 +423,126 @@ function mountedForm(t, { record = null, quoteHandler, saveHandler } = {}) {
   t.after(() => app.unmount());
   return { form, props, events, calls, formContext };
 }
+test("sale comments save without extra quotes, preserve history, and clear on clone and new sale", async (t) => {
+  const { form, calls } = mountedForm(t);
+  await settle();
+  form.selectProduct(form.draft.value.lines[0], {
+    ...product,
+    portions: [],
+    modifier_groups: [],
+  });
+  await quoteDelay();
+  const quotes = () =>
+    calls.filter((call) => call.path.includes("/quote?")).length;
+  const originalQuotes = quotes();
+  form.commentText.value = "First internal comment";
+  form.requestClose();
+  assert.equal(form.discardOpen.value, true);
+  form.discardOpen.value = false;
+  assert.equal(form.canSave.value, true);
+  form.addComment();
+  assert.equal(form.draft.value.newComments.length, 1);
+  form.commentText.value = "Typed comment is saved even without Add";
+  await quoteDelay();
+  assert.equal(
+    quotes(),
+    originalQuotes,
+    "comments must not trigger financial API calls",
+  );
+  assert.equal(form.canSave.value, true);
+  await form.save();
+  assert.deepEqual(
+    form.record.value.activity.comments.map((comment) => comment.text),
+    ["First internal comment", "Typed comment is saved even without Add"],
+  );
+  assert.equal(form.commentText.value, "");
+  assert.deepEqual(form.draft.value.newComments, []);
+  form.requestClose();
+  assert.equal(form.discardOpen.value, false);
+  await quoteDelay();
+  form.commentText.value = "x".repeat(2001);
+  assert.equal(form.canSave.value, false);
+  form.commentText.value = "Remove me";
+  form.addComment();
+  form.removeComment(form.draft.value.newComments[0].id);
+  assert.deepEqual(form.draft.value.newComments, []);
+  form.draft.value.attachments.push({
+    id: "attachment-test",
+    name: "Proof.pdf",
+  });
+  form.commentText.value = "Do not clone activity";
+  form.cloneSale();
+  assert.deepEqual(form.draft.value.attachments, []);
+  assert.deepEqual(form.draft.value.newComments, []);
+  assert.equal(form.commentText.value, "");
+  assert.deepEqual(form.savedComments.value, []);
+  form.commentText.value = "New invoice clears this";
+  form.newSale();
+  assert.equal(form.commentText.value, "");
+});
+
+test("sale attachment uploads block save, validate limits, and do not recalculate totals", async (t) => {
+  let resolveUpload;
+  const attachment = {
+    id: "attachment-proof",
+    name: "Proof.pdf",
+    size: 5,
+    content_type: "application/pdf",
+    added_at: "2026-12-03T00:00:00Z",
+    added_by: "staff",
+    added_by_name: "Staff",
+  };
+  const { form, calls, events } = mountedForm(t, {
+    uploadHandler: async () =>
+      new Promise((resolve) => {
+        resolveUpload = resolve;
+      }),
+  });
+  await settle();
+  form.selectProduct(form.draft.value.lines[0], {
+    ...product,
+    portions: [],
+    modifier_groups: [],
+  });
+  await quoteDelay();
+  const count = calls.filter((call) => call.path.includes("/quote?")).length;
+  const picker = {
+    files: [new File(["proof"], "Proof.pdf", { type: "application/pdf" })],
+    value: "file",
+  };
+  const upload = form.uploadAttachments({ target: picker });
+  assert.equal(picker.value, "");
+  assert.equal(form.uploadingAttachments.value, true);
+  assert.equal(form.canSave.value, false);
+  form.requestClose();
+  assert.deepEqual(events, []);
+  resolveUpload(attachment);
+  await upload;
+  assert.equal(form.uploadingAttachments.value, false);
+  assert.deepEqual(
+    form.draft.value.attachments.map((file) => file.id),
+    [attachment.id],
+  );
+  assert.equal(form.canSave.value, true);
+  await quoteDelay();
+  assert.equal(
+    calls.filter((call) => call.path.includes("/quote?")).length,
+    count,
+  );
+  form.removeAttachment(attachment.id);
+  assert.deepEqual(form.draft.value.attachments, []);
+  await form.uploadAttachments({
+    target: { files: [new File([], "empty.pdf")], value: "" },
+  });
+  assert.equal(form.attachmentError.value, "saleForm.attachmentSizeLimit");
+  form.draft.value.attachments = Array.from({ length: 20 }, (_, i) => ({
+    ...attachment,
+    id: "file-" + i,
+  }));
+  await form.uploadAttachments({ target: picker });
+  assert.equal(form.attachmentError.value, "saleForm.attachmentLimit");
+});
+
 test("form lifecycle respects profile defaults and saves only the current validated quote", async (t) => {
   const { form, events, calls } = mountedForm(t);
   await settle();
@@ -1271,40 +1422,101 @@ test("bill discount popover opens from zero, retains live edits on dismissal, an
 
 test("sale form uses the server calculator when switching tax modes and editing item and bill discounts", async (t) => {
   const exclusive = {
-    id: "added-vat", tax_name: "VAT added", tax_mode: "exclusive",
-    tax_1_name: "VAT", tax_1_rate: 10, calculate_tax_1_after_discount: true,
-    tax_2_name: "", tax_2_rate: 0, calculate_tax_2_after_adding_tax_1: false, calculate_tax_2_after_discount: true,
-    tax_3_name: "", tax_3_rate: 0, calculate_tax_3_after_adding_tax_1: false, calculate_tax_3_after_adding_tax_2: false, calculate_tax_3_after_discount: true,
+    id: "added-vat",
+    tax_name: "VAT added",
+    tax_mode: "exclusive",
+    tax_1_name: "VAT",
+    tax_1_rate: 10,
+    calculate_tax_1_after_discount: true,
+    tax_2_name: "",
+    tax_2_rate: 0,
+    calculate_tax_2_after_adding_tax_1: false,
+    calculate_tax_2_after_discount: true,
+    tax_3_name: "",
+    tax_3_rate: 0,
+    calculate_tax_3_after_adding_tax_1: false,
+    calculate_tax_3_after_adding_tax_2: false,
+    calculate_tax_3_after_discount: true,
   };
-  const inclusive = { ...exclusive, id: "included-vat", tax_name: "VAT included", tax_mode: "inclusive" };
+  const inclusive = {
+    ...exclusive,
+    id: "included-vat",
+    tax_name: "VAT included",
+    tax_mode: "inclusive",
+  };
   const rules = [exclusive, inclusive];
   const { form, calls } = mountedForm(t, {
     quoteHandler: (path, init) => {
       const body = JSON.parse(init.body);
-      const rule = body.apply_tax ? rules.find(rule => rule.id === body.tax_rule_id) : null;
+      const rule = body.apply_tax
+        ? rules.find((rule) => rule.id === body.tax_rule_id)
+        : null;
       const mode = rule?.tax_mode || "disabled";
-      const lines = body.lines.map(line => ({
-        ...line, unit_price_minor: 11000, allow_discount: 1,
-        ...saleMath.saleLineTotals(saleMath.lineGross(11000, line.quantity), mode, 0, rule, line.discount_minor, line.discount_bps),
-      }));
-      const totals = saleMath.discountedSaleAmounts(lines, body.bill_discount, mode, 0, rule);
-      const paid = body.payments.reduce((sum, payment) => sum + payment.amount_minor, 0);
+      const lines = body.lines.map((line) => {
+        const price = line.base_price_override_minor ?? 11000;
+        return {
+          ...line,
+          unit_price_minor: price,
+          allow_discount: 1,
+          ...saleMath.saleLineTotals(
+            saleMath.lineGross(price, line.quantity),
+            mode,
+            0,
+            rule,
+            line.discount_minor,
+            line.discount_bps,
+          ),
+        };
+      });
+      const totals = saleMath.discountedSaleAmounts(
+        lines,
+        body.bill_discount,
+        mode,
+        0,
+        rule,
+      );
+      const paid = body.payments.reduce(
+        (sum, payment) => sum + payment.amount_minor,
+        0,
+      );
       return {
-        lines, totals: { ...totals, payable_minor: totals.total_minor },
-        bill_discount_base_minor: lines.reduce((sum, line) => sum + saleMath.billDiscountBase(line), 0),
-        paid_minor: paid, balance_minor: totals.total_minor - paid,
+        lines,
+        totals: { ...totals, payable_minor: totals.total_minor },
+        bill_discount_base_minor: lines.reduce(
+          (sum, line) => sum + saleMath.billDiscountBase(line),
+          0,
+        ),
+        paid_minor: paid,
+        balance_minor: totals.total_minor - paid,
         payment_status: paid ? "partially_paid" : "unpaid",
       };
     },
   });
   await settle();
-  form.context.value.taxes = { tax_rules: rules, default_tax_rule_id: exclusive.id, tax_mode: "disabled", tax_rate_bps: 0 };
-  const selected = { ...product, price_minor: 11000, portions: [], modifier_groups: [] };
+  form.context.value.taxes = {
+    tax_rules: rules,
+    default_tax_rule_id: exclusive.id,
+    tax_mode: "disabled",
+    tax_rate_bps: 0,
+  };
+  const selected = {
+    ...product,
+    price_minor: 11000,
+    portions: [],
+    modifier_groups: [],
+  };
   form.selectProduct(form.draft.value.lines[0], selected);
   form.addLine();
   form.selectProduct(form.draft.value.lines[1], selected);
   const line = form.draft.value.lines[0];
-  form.draft.value.payments.push({ key: "deposit", paymentTypeId: "cash", currency: "USD", amount: "50", paymentDate: "2026-12-02", reference: "Deposit" });
+  form.draft.value.payments.push({
+    key: "deposit",
+    paymentTypeId: "cash",
+    currency: "USD",
+    amount: "50",
+    paymentDate: "2026-12-02",
+    reference: "Deposit",
+  });
   form.selectTax("rule:" + exclusive.id);
   await quoteDelay();
   const check = (item, bill, tax, total, balance) => {
@@ -1317,15 +1529,19 @@ test("sale form uses the server calculator when switching tax modes and editing 
     assert.equal(form.canSave.value, true);
   };
   check(0, 0, 2200, 24200, 19200);
+  assert.equal(form.billDiscountEligibleSubtotalMinor.value, 22000);
+  assert.equal(form.noBillDiscountEligibleItems.value, false);
   form.changeLineDiscount(line, "20");
   form.setBillDiscountMode("percent");
   form.draft.value.billDiscountValue = 10;
   assert.equal(form.canSave.value, false);
   await quoteDelay();
   check(2000, 1100, 1890, 20790, 15790);
+  assert.equal(form.billDiscountEligibleSubtotalMinor.value, 11000);
   form.selectTax("rule:" + inclusive.id);
   await quoteDelay();
   check(2000, 1000, 1700, 18700, 13700);
+  assert.equal(form.billDiscountEligibleSubtotalMinor.value, 10000);
   assert.equal(form.taxInclusive.value, true);
   form.setLineDiscountMode(line, "percent");
   form.changeLineDiscount(line, "20");
@@ -1337,18 +1553,266 @@ test("sale form uses the server calculator when switching tax modes and editing 
   await quoteDelay();
   check(2200, 1500, 1830, 20130, 15130);
   assert.equal(form.taxInclusive.value, false);
-  const before = calls.filter(call => call.path.includes("/quote")).length;
+  const before = calls.filter((call) => call.path.includes("/quote")).length;
   form.changeLineDiscount(line, "10");
   form.draft.value.billDiscountValue = "5";
   form.selectTax("rule:" + inclusive.id);
   await quoteDelay();
   check(1000, 500, 1850, 20350, 15350);
-  assert.equal(calls.filter(call => call.path.includes("/quote")).length, before + 1, "rapid edits share the 700 ms quote debounce");
+  assert.equal(
+    calls.filter((call) => call.path.includes("/quote")).length,
+    before + 1,
+    "rapid edits share the 700 ms quote debounce",
+  );
   form.setBillDiscountMode("none");
   form.changeLineDiscount(line, "0");
   form.selectTax("none");
   await quoteDelay();
   check(0, 0, 0, 22000, 17000);
+  form.changeLineDiscount(line, "20");
+  form.changeLineDiscount(form.draft.value.lines[1], "5");
+  assert.equal(form.billDiscountEligibleSubtotalMinor.value, null);
+  assert.equal(
+    form.noBillDiscountEligibleItems.value,
+    false,
+    "an unfinished quote must not show an empty eligibility warning",
+  );
+  await quoteDelay();
+  assert.equal(form.billDiscountEligibleSubtotalMinor.value, 0);
+  assert.equal(form.noBillDiscountEligibleItems.value, true);
+  form.changeLineDiscount(line, "0");
+  await quoteDelay();
+  assert.equal(form.billDiscountEligibleSubtotalMinor.value, 11000);
+  assert.equal(form.noBillDiscountEligibleItems.value, false);
+  const bulkScope = effectScope();
+  t.after(() => bulkScope.stop());
+  const bulk = bulkScope.run(() =>
+    useSaleItemsBulkActions({
+      draft: form.draft,
+      currency: form.currency,
+      disabled: form.disabled,
+      quote: form.quote,
+      pageLines: computed(() => form.draft.value.lines),
+    }),
+  );
+  bulk.selectAll();
+  bulk.openBulkEditor();
+  Object.assign(bulk.bulkDraft.value, {
+    applyQuantity: true,
+    quantity: "2",
+    applyPrice: true,
+    price: "100",
+    applyDiscount: true,
+    discountMode: "percent",
+    discountValue: "10",
+  });
+  const beforeBulk = calls.filter((call) =>
+    call.path.includes("/quote"),
+  ).length;
+  bulk.applyBulkEdit();
+  assert.equal(form.quote.value, null);
+  assert.equal(form.canSave.value, false);
+  await quoteDelay();
+  check(4000, 0, 0, 36000, 31000);
+  assert.equal(
+    calls.filter((call) => call.path.includes("/quote")).length,
+    beforeBulk + 1,
+    "all bulk row changes share one debounced quote",
+  );
+  assert.equal(form.noBillDiscountEligibleItems.value, true);
+});
+
+test("bulk item selection spans pages, prunes removed rows, respects disabled state and retains one blank row after deletion", async (t) => {
+  const scope = effectScope();
+  t.after(() => scope.stop());
+  const draft = ref({ lines: [model.emptySaleLine()] });
+  draft.value.lines = Array.from({ length: 45 }, () => ({
+    ...model.emptySaleLine(),
+    productId: "coffee",
+  }));
+  draft.value.lines.push(model.emptySaleLine());
+  const disabled = ref(false);
+  const { bulk, paging } = scope.run(() => {
+    const paging = useSaleItemsPaging(draft, () => {});
+    return {
+      paging,
+      bulk: useSaleItemsBulkActions({
+        draft,
+        currency: ref("USD"),
+        disabled,
+        quote: ref(null),
+        pageLines: computed(() =>
+          paging.pagedItems.value.map((row) => row.line),
+        ),
+      }),
+    };
+  });
+  bulk.selectPage(true);
+  assert.equal(bulk.selectedCount.value, 20);
+  assert.equal(bulk.allPageSelected.value, true);
+  bulk.selectRow(draft.value.lines[0].key, false);
+  assert.equal(bulk.somePageSelected.value, true);
+  paging.setItemPage(2);
+  assert.equal(bulk.somePageSelected.value, false);
+  bulk.selectPage(true);
+  assert.equal(bulk.selectedCount.value, 39);
+  disabled.value = true;
+  bulk.deleteSelected();
+  bulk.selectAll();
+  assert.equal(draft.value.lines.length, 46);
+  assert.equal(bulk.selectedCount.value, 39);
+  disabled.value = false;
+  draft.value.lines.splice(1, 1);
+  assert.equal(bulk.selectedCount.value, 38);
+  bulk.selectAll();
+  bulk.deleteSelected();
+  assert.equal(draft.value.lines.length, 1);
+  assert.equal(draft.value.lines[0].productId, "");
+  assert.equal(bulk.selectedCount.value, 0);
+  assert.equal(paging.itemPage.value, 1);
+  bulk.selectAll();
+  draft.value = { lines: [model.emptySaleLine()] };
+  await nextTick();
+  assert.equal(bulk.selectedCount.value, 0);
+});
+
+test("bulk edits stage chosen fields, replace discounts and preserve restricted, free and unselected rows", (t) => {
+  const scope = effectScope();
+  t.after(() => scope.stop());
+  const draft = ref({ lines: [model.emptySaleLine()] });
+  const base = () => ({
+    ...model.emptySaleLine(),
+    productId: "coffee",
+    product: { ...product, portions: [], modifier_groups: [] },
+    price: 2,
+    note: "Original",
+  });
+  draft.value.lines = [
+    base(),
+    { ...base(), product: undefined },
+    {
+      ...base(),
+      product: {
+        ...product,
+        allow_discount: false,
+        portions: [],
+        modifier_groups: [],
+      },
+    },
+    { ...base(), isFree: true, freeReason: "Gift", price: 3 },
+    model.emptySaleLine(),
+  ];
+  draft.value.lines[0].discount = 0.5;
+  const quote = ref({
+    lines: draft.value.lines
+      .slice(0, 4)
+      .map((line, index) => ({
+        line_key: line.key,
+        allow_discount: index === 2 ? 0 : 1,
+      })),
+  });
+  const bulk = scope.run(() => {
+    const bulk = useSaleItemsBulkActions({
+      draft,
+      currency: ref("USD"),
+      disabled: ref(false),
+      quote,
+      pageLines: computed(() => draft.value.lines),
+    });
+    watch(
+      () => JSON.stringify(draft.value.lines),
+      () => {
+        quote.value = null;
+      },
+      { flush: "sync" },
+    );
+    return bulk;
+  });
+  bulk.selectAll();
+  bulk.openBulkEditor();
+  Object.assign(bulk.bulkDraft.value, {
+    applyQuantity: true,
+    quantity: "2.5",
+    applyPrice: true,
+    price: "3.75",
+    applyDiscount: true,
+    discountMode: "percent",
+    discountValue: "10",
+    discountNote: "New offer",
+    applyNote: true,
+    note: "Kitchen note",
+  });
+  assert.equal(bulk.discountableCount.value, 2);
+  assert.equal(bulk.bulkValid.value, true);
+  assert.equal(
+    draft.value.lines[0].quantity,
+    1,
+    "opening and editing the bulk dialog does not mutate sale rows",
+  );
+  bulk.applyBulkEdit();
+  assert.equal(bulk.bulkEditorOpen.value, false);
+  for (const [index, line] of draft.value.lines.slice(0, 4).entries()) {
+    assert.equal(line.quantity, "2.5");
+    assert.equal(line.note, "Kitchen note");
+    assert.equal(line.price, index === 3 ? 3 : "3.75");
+    assert.equal(line.discountBps, index < 2 ? 1000 : null);
+    assert.equal(
+      line.discount,
+      0,
+      "bulk percentage discounts replace an earlier amount discount",
+    );
+  }
+  assert.equal(
+    draft.value.lines[1].discountBps,
+    1000,
+    "eligibility from the quote survives quote invalidation during the first row update",
+  );
+  assert.equal(draft.value.lines[2].discountNote, "");
+  assert.equal(draft.value.lines[3].freeReason, "Gift");
+  assert.equal(
+    draft.value.lines[4].quantity,
+    1,
+    "blank rows are skipped by bulk edits",
+  );
+  bulk.clearSelection();
+  bulk.selectRow(draft.value.lines[0].key, true);
+  bulk.openBulkEditor();
+  Object.assign(bulk.bulkDraft.value, { applyQuantity: true, quantity: "0" });
+  assert.equal(bulk.bulkValid.value, false);
+  bulk.applyBulkEdit();
+  assert.equal(draft.value.lines[0].quantity, "2.5");
+  Object.assign(bulk.bulkDraft.value, {
+    quantity: "1.25",
+    applyDiscount: true,
+    discountMode: "percent",
+    discountValue: "101",
+  });
+  assert.equal(bulk.bulkValid.value, false);
+  Object.assign(bulk.bulkDraft.value, {
+    discountValue: "0",
+    applyQuantity: false,
+    applyDiscount: false,
+    applyNote: true,
+    note: "",
+  });
+  bulk.applyBulkEdit();
+  assert.equal(draft.value.lines[0].note, "");
+  assert.equal(
+    draft.value.lines[1].note,
+    "Kitchen note",
+    "unselected rows retain their values",
+  );
+  bulk.openBulkEditor();
+  Object.assign(bulk.bulkDraft.value, {
+    applyNote: true,
+    note: "Cancelled edit",
+  });
+  bulk.bulkEditorOpen.value = false;
+  assert.equal(
+    draft.value.lines[0].note,
+    "",
+    "closing without Apply discards the staged edit",
+  );
 });
 
 test("tax summary popover opens without applying tax, selects rules and no-tax, and retains changes on close", async (t) => {
@@ -1433,8 +1897,51 @@ test("tax summary popover opens without applying tax, selects rules and no-tax, 
   form.newSale();
   await nextTick();
   assert.equal(form.taxPopoverOpen.value, false);
-  form.context.value.taxes = { tax_rules: [{ id: "disabled", tax_name: "VAT 10%", tax_mode: "disabled" }], default_tax_rule_id: "disabled", tax_mode: "disabled", tax_rate_bps: 0 };
+  form.context.value.taxes = {
+    tax_rules: [{ id: "disabled", tax_name: "VAT 10%", tax_mode: "disabled" }],
+    default_tax_rule_id: "disabled",
+    tax_mode: "disabled",
+    tax_rate_bps: 0,
+  };
   assert.equal(form.taxRulesDisabled.value, true);
   assert.equal(form.taxAvailable.value, false);
-  assert.deepEqual(form.taxPopoverChoices.value.map(choice => choice.value), ["none"]);
+  assert.deepEqual(
+    form.taxPopoverChoices.value.map((choice) => choice.value),
+    ["none", "setup:disabled"],
+  );
+  assert.equal(form.taxPopoverChoices.value[1].disabled, true);
+  form.selectTax("none");
+  form.selectTax("setup:disabled");
+  assert.equal(form.draft.value.applyTax, false);
+});
+
+test("branch tax setup refresh keeps the unsaved invoice and exposes configured rules", async (t) => {
+  const { form, formContext } = mountedForm(t);
+  globalThis.__saleFormTestStore.accessibleControlPages = ['branches', 'salesList'];
+  await settle();
+  const rule = { id: 'vat-branch', tax_name: '10% VAT', tax_mode: 'disabled', tax_1_rate: 0, tax_2_rate: 0, tax_3_rate: 10 };
+  formContext.taxes = { tax_rules: [rule], default_tax_rule_id: rule.id, tax_mode: 'disabled', tax_rate_bps: 0 };
+  form.context.value.taxes = formContext.taxes;
+  form.selectProduct(form.draft.value.lines[0], { ...product, portions: [], modifier_groups: [] });
+  form.draft.value.note = 'Keep this unsaved note';
+  const key = form.draft.value.lines[0].key;
+  assert.equal(form.branchTaxRulesNeedingSetup.value.length, 1);
+  assert.equal(form.taxChoices.value.length, 0);
+  form.setTaxPopoverOpen(true);
+  form.openBranchTaxSettings();
+  assert.equal(form.branchTaxEditorOpen.value, true);
+  assert.equal(form.taxPopoverOpen.value, false);
+  formContext.taxes = { ...formContext.taxes, tax_rules: [{ ...rule, tax_mode: 'exclusive' }], tax_mode: 'exclusive' };
+  await form.refreshBranchTaxSettings();
+  assert.equal(form.branchTaxRulesNeedingSetup.value.length, 0);
+  assert.deepEqual(form.taxChoices.value.map(choice => choice.value), [rule.id]);
+  assert.equal(form.draft.value.lines[0].key, key);
+  assert.equal(form.draft.value.note, 'Keep this unsaved note');
+  assert.equal(form.draft.value.applyTax, false, 'refreshing settings preserves the bill tax selection');
+  form.selectTax('rule:' + rule.id);
+  assert.equal(form.draft.value.applyTax, true);
+  assert.equal(form.draft.value.taxRuleId, rule.id);
+  form.draft.value.profileId = 'register';
+  assert.equal(form.branchTaxRulesNeedingSetup.value.length, 0, 'POS profiles keep their own tax configuration');
+  assert.equal(form.canManageBranchTax.value, false);
 });

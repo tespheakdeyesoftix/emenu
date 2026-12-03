@@ -11,16 +11,14 @@ class BusinessSwitchSelection {
   final String? password;
 }
 
-class SwitchBusinessDialog extends StatefulWidget {
-  const SwitchBusinessDialog({super.key, required this.saved});
-
-  final Iterable<String> saved;
+class AddBusinessDialog extends StatefulWidget {
+  const AddBusinessDialog({super.key});
 
   @override
-  State<SwitchBusinessDialog> createState() => _SwitchBusinessDialogState();
+  State<AddBusinessDialog> createState() => _AddBusinessDialogState();
 }
 
-class _SwitchBusinessDialogState extends State<SwitchBusinessDialog> {
+class _AddBusinessDialogState extends State<AddBusinessDialog> {
   final _form = GlobalKey<FormState>();
   final _slug = TextEditingController();
   final _account = TextEditingController();
@@ -48,7 +46,7 @@ class _SwitchBusinessDialogState extends State<SwitchBusinessDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: Text('switch_business'.tr),
+    title: Text('add_another_business'.tr),
     scrollable: true,
     content: SizedBox(
       width: 340,
@@ -65,7 +63,6 @@ class _SwitchBusinessDialogState extends State<SwitchBusinessDialog> {
               autocorrect: false,
               enableSuggestions: false,
               decoration: InputDecoration(labelText: 'business'.tr),
-              onChanged: (_) => setState(() {}),
               textInputAction: _signIn
                   ? TextInputAction.next
                   : TextInputAction.done,
@@ -76,24 +73,6 @@ class _SwitchBusinessDialogState extends State<SwitchBusinessDialog> {
                   ? null
                   : 'INVALID_BUSINESS_SLUG'.tr,
             ),
-            if (widget.saved.isNotEmpty) ...[
-              Text(
-                'saved_businesses'.tr,
-                style: Theme.of(context).textTheme.labelMedium,
-              ),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  for (final slug in widget.saved)
-                    ChoiceChip(
-                      label: Text(slug),
-                      selected: _slug.text.trim().toLowerCase() == slug,
-                      onSelected: (_) => setState(() => _slug.text = slug),
-                    ),
-                ],
-              ),
-            ],
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text('password_login'.tr),

@@ -1,3 +1,4 @@
+import { posProfileTelegramView } from "../../../shared/posProfileTelegram";
 import type { Env } from "./index";
 import {
   bodyOf,
@@ -23,6 +24,7 @@ import {
   saleDocumentNumber,
 } from "./adminSaleNumbering";
 import { documentSeriesOptions } from "./posDocumentSeries";
+import { saleAttachmentRequest } from "./adminSaleActivity";
 
 export async function handleAdminSaleForm(
   request: Request,
@@ -33,6 +35,11 @@ export async function handleAdminSaleForm(
   deps: PosDependencies,
 ) {
   const db = env.DB;
+  const attachment = path.match(
+    /^\/sales\/attachments(?:\/([a-zA-Z0-9_-]{1,80}))?$/,
+  );
+  if (attachment)
+    return saleAttachmentRequest(request, env, auth, attachment[1]);
   if (path === "/sales/document-number-matches" && request.method === "GET") {
     return respond(
       await duplicateSaleDocuments(
@@ -76,7 +83,7 @@ export async function handleAdminSaleForm(
   if (edit && request.method === "GET")
     return respond(await adminSaleRecord(db, auth.businessId, edit[1]));
   const body = ["POST", "PATCH"].includes(request.method)
-    ? await bodyOf(request)
+    ? await bodyOf(request, 2_000_000)
     : {};
   const existing = edit
     ? await findAdminSale(db, auth.businessId, edit[1])
@@ -138,7 +145,7 @@ export async function handleAdminSaleForm(
       ]);
     return respond({
       branch_id: branch.id,
-      config: context.config,
+      config: { ...context.config, telegram_notifications: posProfileTelegramView(context.config.telegram_notifications) },
       taxes,
       currency: context.identity.currency,
       secondary_exchange_rate: context.identity.secondary_exchange_rate,
@@ -182,6 +189,7 @@ export async function handleAdminSaleForm(
     "bill_discount",
     "expected_total_minor",
     "payments",
+    "activity",
   ]);
   if (Object.keys(body).some((key) => !allowed.has(key)))
     invalid("Unsupported sale form field");

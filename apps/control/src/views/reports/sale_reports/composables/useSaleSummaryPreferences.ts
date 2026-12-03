@@ -1,4 +1,4 @@
-import { computed, reactive, toRefs, watch } from "vue";
+import { computed, reactive, toRefs, watch, type Ref } from "vue";
 import { useAdminStore } from "../../../../stores/admin";
 import type { SaleReportKind } from "../../../../../../../shared/saleReports";
 import {
@@ -8,11 +8,12 @@ import {
 
 export function useSaleSummaryPreferences(
   kind: SaleReportKind = "sale-summary",
+  context?: Ref<{ group: string; view: string }>,
 ) {
   const store = useAdminStore();
   const key = computed(() =>
     store.business.id && store.user.id
-      ? `${kind}-view-v1:${store.business.id}:${store.user.id}`
+      ? `${kind}-view-v1:${store.business.id}:${store.user.id}${kind === "payment-type-breakdown" && context?.value.group === "currency" ? ":currency" : kind === "void-sale" && context?.value.view === "operations" ? ":operations" : ""}`
       : "",
   );
   const preferences = reactive(defaultSaleSummaryPreferences(kind));
@@ -32,7 +33,12 @@ export function useSaleSummaryPreferences(
       try {
         Object.assign(
           preferences,
-          normalizeSaleSummaryPreferences(saved, kind),
+          normalizeSaleSummaryPreferences(
+            saved,
+            kind,
+            context?.value.group,
+            context?.value.view,
+          ),
         );
       } finally {
         restoring = false;

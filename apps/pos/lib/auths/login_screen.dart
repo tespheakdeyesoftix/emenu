@@ -5,67 +5,32 @@ import '../features/settings/admin_control_view.dart';
 import '../shared/app_version_label.dart';
 import 'login_controller.dart';
 import 'widgets/access_layout.dart';
+import 'widgets/login_business_selector.dart';
 import 'widgets/login_header.dart';
 import 'widgets/login_password_form.dart';
 import 'widgets/login_pin_form.dart';
 import 'widgets/login_profile_form.dart';
 import 'widgets/login_status.dart';
 import 'widgets/pair_from_login_dialog.dart';
-import 'widgets/switch_business_dialog.dart';
 
 class LoginScreen extends GetView<LoginController> {
   const LoginScreen({super.key});
 
   @override
   Widget build(BuildContext context) => AccessLayout(
+    businessSelector: const LoginBusinessSelector(),
     child: AutofillGroup(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 14,
         children: [
-          Obx(
-            () => Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                LoginHeader(
-                  title: controller.title,
-                  businessSlug: controller.businessSlug,
-                ),
-                if (controller.canSwitchBusiness)
-                  TextButton.icon(
-                    onPressed: controller.busy
-                        ? null
-                        : () async {
-                            final login = controller;
-                            final selection =
-                                await showDialog<BusinessSwitchSelection>(
-                                  context: context,
-                                  builder: (_) => SwitchBusinessDialog(
-                                    saved: login
-                                        .register
-                                        .businessRegisters!
-                                        .alternatives
-                                        .toList(),
-                                  ),
-                                );
-                            if (selection != null && context.mounted) {
-                              await login.switchBusiness(
-                                selection.slug,
-                                identifier: selection.identifier,
-                                password: selection.password,
-                              );
-                            }
-                          },
-                    icon: const Icon(Icons.swap_horiz, size: 18),
-                    label: Text('switch_business'.tr),
-                  ),
-              ],
-            ),
-          ),
+          Obx(() => LoginHeader(title: controller.title)),
           Obx(() {
             final message = controller.register.message.value;
-            return LoginStatus(message: LoginStatus.isPinToast(message) ? null : message);
+            return LoginStatus(
+              message: LoginStatus.isPinToast(message) ? null : message,
+            );
           }),
           Obx(
             () =>

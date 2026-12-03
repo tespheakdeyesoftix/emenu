@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:emenu_pos/auths/login_binding.dart';
 import 'package:emenu_pos/auths/login_controller.dart';
+import 'package:emenu_pos/auths/login_screen.dart';
 import 'package:emenu_pos/auths/login_service.dart';
 import 'package:emenu_pos/auths/widgets/login_profile_form.dart';
 import 'package:emenu_pos/auths/widgets/profile_switch_button.dart';
@@ -14,6 +15,7 @@ import 'package:emenu_pos/features/sales/table/table_plan_view.dart';
 import 'package:emenu_pos/features/sales/sale/sell_view.dart';
 import 'package:timezone/data/latest_all.dart' as timezones;
 import 'package:emenu_pos/core/api_endpoint.dart';
+import 'package:emenu_pos/core/business_registers.dart';
 import 'package:emenu_pos/core/pos_api.dart';
 import 'package:emenu_pos/core/register_database.dart';
 import 'package:emenu_pos/core/register_access.dart';
@@ -535,6 +537,122 @@ void main() {
     },
   );
 
+  testWidgets('sign-in app bar switches businesses and opens Add another business', (tester) async {
+    final businesses = BusinessRegisters(Directory.systemTemp);
+    await businesses.select('other', 'other-shop', _installation.apiOrigin);
+    await businesses.select('', _installation.businessSlug, _installation.apiOrigin);
+    await businesses.rememberBusinessName('other-shop', 'Other Shop');
+    await tester.runAsync(
+      () => database.saveSnapshot(_installation.profileId, {
+        'context': {
+          'business': {
+            'id': _installation.businessId,
+            'name': 'Pheakdey Bakery and Café',
+          },
+          'profile': {
+            'id': _installation.profileId,
+            'config': <String, dynamic>{},
+          },
+        },
+      }),
+    );
+    late final RegisterController loginRegister;
+    loginRegister = RegisterController(
+      database,
+      businessRegisters: businesses,
+      openBusiness: (key, slug, origin) async {
+        await businesses.select(key, slug, origin);
+        loginRegister.installation.value = _installation.copyWith(
+          businessSlug: slug,
+          businessId: 'other-business',
+        );
+        return loginRegister;
+      },
+    );
+    loginRegister.installation.value = _installation.copyWith(
+      businessSlug: 'long-business-slug-for-a-small-screen',
+    );
+    loginRegister.stage.value = RegisterStage.locked;
+    addTearDown(loginRegister.network.close);
+    final loginService = LoginService(loginRegister);
+    addTearDown(loginService.onClose);
+    Get.put(LoginController(loginService));
+    tester.view.physicalSize = const Size(320, 780);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(GetMaterialApp(
+      locale: const Locale('en'),
+      translations: PosTranslations(),
+      home: const LoginScreen(),
+    ));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(AppBar),
+        matching: find.text('Pheakdey Bakery and Café'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Business slug:'), findsNothing);
+    await tester.tap(find.byTooltip('Switch business'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add another business'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AlertDialog,'Add another business'), findsOneWidget);
+    expect(find.widgetWithText(TextFormField, 'Business slug'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Switch business'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Other Shop'));
+    await tester.pumpAndSettle();
+    expect(loginRegister.installation.value?.businessSlug, 'other-shop');
+    expect(
+      find.descendant(
+        of: find.byType(AppBar),
+        matching: find.text('Other Shop'),
+      ),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('owners are hidden from PIN sign-in and can use the password form', (tester) async {
+    const staff = RegisterOperator(id: 'staff', email: 'staff@example.test',
+        displayName: 'Staff member', role: 'manager', failedPins: 0, accessRevoked: false);
+    final owner = staff.copyWith(id: 'owner', displayName: 'Business owner', role: 'owner');
+    register.staff.assignAll([owner, staff]);
+    register.installation.value = _installation;
+    register.stage.value = RegisterStage.locked;
+    final login = Get.put(LoginController(service));
+    await tester.pumpWidget(GetMaterialApp(
+      locale: const Locale('en'),
+      translations: PosTranslations(),
+      home: const LoginScreen(),
+    ));
+    await tester.pumpAndSettle();
+    login.staffId.value = owner.id;
+    await tester.pumpAndSettle();
+    expect(login.selectedStaffId, staff.id);
+    await tester.tap(find.text('Staff member'));
+    await tester.pumpAndSettle();
+    expect(find.text('Business owner'), findsNothing);
+    Navigator.of(tester.element(find.byType(LoginScreen))).pop();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Sign in with password'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sign in with password'));
+    await tester.pumpAndSettle();
+    expect(find.text('username_or_email'.tr), findsOneWidget);
+    expect(find.text('Password'), findsOneWidget);
+    register.staff.assignAll([owner]);
+    login.usePassword.value = false;
+    await tester.pumpAndSettle();
+    expect(find.text('username_or_email'.tr), findsOneWidget);
+    expect(find.text('Log in using PIN'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   test('login method persists across controller recreation and falls back without PIN staff', () async {
     register.installation.value = _installation.copyWith(
       apiOrigin: 'http://127.0.0.1:8787',
@@ -638,13 +756,47 @@ void main() {
   });
 
   test('activation sends the registered phone and saves the returned slug', () async {
-    await service.signIn('https://pos.example.test', '', '០១២ ៣៤៥ ៦៧៨', 'secret');
+    const phone = '០១២ ៣៤៥ ៦៧៨';
+    await service.signIn('https://pos.example.test', '', phone, 'secret');
     final body = jsonObject(jsonDecode(requests.first.body));
     expect(requests.first.url.path, '${ApiEndpoint.prefix}${ApiEndpoint.activate}');
     expect(body['email'], '+85512345678');
     expect(body['password_proof'], await PosApi.passwordProof('+85512345678', 'secret'));
     expect(body.containsKey('business_slug'), isFalse);
     expect((await database.installation())?.businessSlug, 'shop');
+    expect(await service.lastPasswordAccount('business'), phone);
+
+    await register.lock();
+    final restarted = LoginService(register);
+    final controller = Get.put(LoginController(restarted));
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.account.text, phone);
+    expect(controller.password.text, isEmpty);
+
+    register.installation.value = _installation.copyWith(businessId: 'other');
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.account.text, isEmpty);
+    register.installation.value = _installation;
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.account.text, phone);
+
+    final rejected = LoginService(register, apiFactory: (origin) => PosApi(
+      origin,
+      client: MockClient((_) async => http.Response(
+        '{"code":"INVALID_CREDENTIALS","error":"Invalid credentials"}',
+        401,
+      )),
+    ));
+    await rejected.signIn(
+      _installation.apiOrigin,
+      'shop',
+      'other@example.test',
+      'invalid',
+    );
+    expect(register.stage.value, RegisterStage.locked);
+    expect(await service.lastPasswordAccount('business'), phone);
+    restarted.onClose();
+    rejected.onClose();
   });
 
   test('activation validates required fields and rejects staff usernames', () async {
@@ -696,6 +848,10 @@ void main() {
         (request) => request.method == 'DELETE',
       );
       expect(logout.headers['Authorization'], 'Bearer discovery-token');
+      await register.lock();
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.account.text, 'owner@example.test');
+      expect(controller.password.text, isEmpty);
     },
   );
 

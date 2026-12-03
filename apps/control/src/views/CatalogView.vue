@@ -271,6 +271,9 @@
                 </span>
               </template>
             </div>
+            <div v-if="product.tags?.length" class="mt-2 flex flex-wrap gap-1.5">
+              <DocumentTagChip v-for="tag in product.tags" :key="tag.id" :tag="tag" />
+            </div>
             <div
               class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 sm:hidden"
             >
@@ -720,6 +723,7 @@ import { inheritedCategoryDefaults } from "../../../../shared/categoryDefaults";
 import ModalPanel from "../components/ModalPanel.vue";
 import MenuActionPopover from "../components/MenuActionPopover.vue";
 import CreateProductCodeSeriesDialog from "../components/catalog/CreateProductCodeSeriesDialog.vue";
+import DocumentTagChip from "../components/DocumentTagChip.vue";
 import ProductEditorDialog from "../components/ProductEditorDialog.vue";
 import FallbackImage from "../../../../shared/FallbackImage.vue";
 import ImageUploader from "../components/ImageUploader.vue";

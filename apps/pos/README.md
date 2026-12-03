@@ -183,6 +183,17 @@ Username sign-in requires the Worker update and migration `0066_pos_staff_userna
 
 ## Development checks
 
+On Windows, press **F11** to toggle fullscreen. Press F11 again to restore the
+previous window size and position. The shortcut works at any window size,
+including while a text field or dialog has focus.
+The fullscreen toolbar button appears only on Table plan and Sell, and is
+hidden in compact windows below 800 pixels wide.
+
+When the navigation rail cannot fit all its items, its bottom actions collapse
+into **More (⋯)** beside the profile action. More contains Customer display,
+Settings (for owners), Switch user, and Lock. In the mobile drawer, the Customer
+display shortcut sits beside Lock.
+
 ### App branding
 
 `assets/branding/pos_logo.png` is the source logo for the startup screen and

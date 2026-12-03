@@ -4,11 +4,13 @@ import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 
 import '../../../core/pos_api.dart';
+import '../../sales/sale/catalog_navigation.dart';
 import '../manage_service.dart';
 import 'product_list_options.dart';
 
 class ProductController extends GetxController {
   ProductController(this.service);
+  static const defaultSort = ProductSort.newest;
   final ManageService service;
   final products = <Json>[].obs;
   final loading = false.obs, hasMore = false.obs;
@@ -17,17 +19,47 @@ class ProductController extends GetxController {
   int _nextPage = 1;
   final search = TextEditingController();
   final scroll = ScrollController(keepScrollOffset: false);
+  final showBackToTop = false.obs;
   final searchOpen = false.obs;
-  final sort = ProductSort.name.obs;
+  final sort = defaultSort.obs;
   final filters = const ProductFilters().obs;
   final filterCategories = <Json>[].obs, revenueGroups = <Json>[].obs;
+  final expandedCategories = <String>{}.obs;
+  CatalogNavigation get categoryTree =>
+      CatalogNavigation({'nodes': filterCategories.toList()});
   final optionsReady = false.obs;
+  final chip = 'all'.obs;
+  final counts = <String, int>{}.obs;
+  Future<void> selectChip(String key) async {
+    if (chip.value == key) return;
+    chip.value = key;
+    await _reloadSelection();
+  }
+
   String _term = '';
   bool get searching => _term.isNotEmpty;
-  bool get narrowed => searching || filters.value.count > 0;
+  bool get narrowed =>
+      searching || filters.value.count > 0 || chip.value != 'all';
   Timer? _debounce;
   int _revision = 0;
   bool _moreScheduled = false, _failedMore = false;
+
+  void updateScrollState() {
+    showBackToTop.value =
+        scroll.hasClients &&
+        scroll.position.hasContentDimensions &&
+        scroll.position.extentBefore > 0;
+    maybeLoadMore();
+  }
+
+  void scrollToTop() {
+    if (!scroll.hasClients) return;
+    scroll.animateTo(
+      scroll.position.minScrollExtent,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOutCubic,
+    );
+  }
 
   void maybeLoadMore() {
     if (_moreScheduled ||
@@ -77,8 +109,20 @@ class ProductController extends GetxController {
 
   Future<void> setFilters(ProductFilters value) async {
     if (filters.value == value) return;
+    if (value.categoryId != filters.value.categoryId &&
+        value.categoryId != null) {
+      expandedCategories.addAll(
+        categoryTree
+            .pathTo(value.categoryId)
+            .map((node) => node['id'] as String),
+      );
+    }
     filters.value = value;
     await _reloadSelection();
+  }
+
+  void toggleCategoryFolder(String id) {
+    if (!expandedCategories.remove(id)) expandedCategories.add(id);
   }
 
   Future<void> _reloadSelection() {
@@ -90,7 +134,7 @@ class ProductController extends GetxController {
   @override
   void onClose() {
     _debounce?.cancel();
-    scroll.removeListener(maybeLoadMore);
+    scroll.removeListener(updateScrollState);
     scroll.dispose();
     search.dispose();
     super.onClose();
@@ -99,7 +143,7 @@ class ProductController extends GetxController {
   @override
   void onInit() {
     super.onInit();
-    scroll.addListener(maybeLoadMore);
+    scroll.addListener(updateScrollState);
     load();
   }
 
@@ -115,10 +159,17 @@ class ProductController extends GetxController {
       final data = await service.products(
         page,
         search: _term,
-        options: {'sort': sort.value.queryValue, ...filters.value.query},
+        options: {
+          'sort': sort.value.queryValue,
+          'chip': chip.value,
+          ...filters.value.query,
+        },
       );
       if (isClosed || !service.allowed || revision != _revision) return;
       final rows = jsonRows(data['products']);
+      if (!more && data['counts'] is Map) {
+        counts.assignAll(Map<String, int>.from(data['counts']));
+      }
       if (more) {
         final seen = products.map((p) => p['id']).toSet();
         products.addAll(rows.where((p) => seen.add(p['id'])));

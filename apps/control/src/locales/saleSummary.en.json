@@ -74,7 +74,8 @@
     "product": "Products in the selected rank order",
     "payment_type": "Net collections by payment type",
     "category": "Categories in the selected rank order",
-    "table": "Serve tables in the selected rank order"
+    "table": "Serve tables in the selected rank order",
+    "currency": "Converted totals in business currency"
   },
   "net": "Net sales",
   "bills": "Paid bills",
@@ -101,7 +102,12 @@
     "transaction": "Bill",
     "hour": "Hour",
     "payment_type": "Payment type",
-    "void_event": "Bill reference"
+    "void_event": "Bill reference",
+    "cashier": "Cashier",
+    "customer": "Customer",
+    "delivery_company": "Delivery Company",
+    "currency": "Currency",
+    "operations": "Bill"
   },
   "columns": {
     "bills": "Bill count",

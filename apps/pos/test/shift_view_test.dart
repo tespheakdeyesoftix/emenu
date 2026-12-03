@@ -2,19 +2,24 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart' as drift;
 import 'package:drift/native.dart';
+import 'package:emenu_pos/core/api_endpoint.dart';
 import 'package:emenu_pos/core/pos_api.dart';
 import 'package:emenu_pos/core/register_database.dart';
 import 'package:emenu_pos/core/register_shift_reports.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
+import 'package:emenu_pos/features/sale_list/widgets/sale_detail_dialog_widget.dart';
 import 'package:emenu_pos/features/sales/sale/sale_service.dart';
 import 'package:emenu_pos/features/shifts/widgets/close_shift_dialog_widget.dart';
 import 'package:emenu_pos/features/shifts/widgets/pending_shift_orders_dialog.dart';
+import 'package:emenu_pos/shared/app_theme.dart';
 import 'package:emenu_pos/shared/detail_dialog.dart';
+import 'package:emenu_pos/shared/surface_card.dart';
 import 'package:emenu_pos/ui/shift_view.dart';
 import 'package:emenu_pos/ui/local_transaction_reset_dialog.dart';
 import 'package:emenu_pos/ui/shift_reports_view.dart';
 import 'package:emenu_pos/ui/translations.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -82,6 +87,7 @@ class _ShiftRegister extends RegisterController {
     'payment_kind': 'cash',
     'currency': 'USD',
   };
+  String? operationPath;
   Json? closingInput;
   int registerReads = 0;
 
@@ -89,6 +95,10 @@ class _ShiftRegister extends RegisterController {
   Future<void> refreshRegister() async { registerReads++; }
   bool closeSucceeds = false;
   List<String> pendingIds = [];
+  List<Json> dayOpenBills = [];
+  List<Json> dayShifts = [];
+  Json? dayBillDetail;
+  (String, String, String?)? requestedDayBill;
   int drawerCommands = 0;
   late final _drawerSales = SaleService(this, openDrawer: (_) async {
     drawerCommands++;
@@ -115,6 +125,7 @@ class _ShiftRegister extends RegisterController {
 
   @override
   Future<bool> operation(String path, Json body) async {
+    operationPath = path;
     closingInput = body;
     return closeSucceeds;
   }
@@ -127,6 +138,17 @@ class _ShiftRegister extends RegisterController {
       {...tender, 'opening_minor': 1000, 'expected_minor': 1650},
     ],
   };
+
+  @override
+  Future<Json> readWorkingDayBill(
+    String dayId,
+    String billId, {
+    String? profileId,
+  }) async {
+    requestedDayBill = (dayId, billId, profileId);
+    return dayBillDetail ??
+        await super.readWorkingDayBill(dayId, billId, profileId: profileId);
+  }
 
   @override
   Future<Json> readShiftManagement(Json input) async {
@@ -149,6 +171,10 @@ class _ShiftRegister extends RegisterController {
       'id': 'shift',
       'base_currency': 'USD',
       'business_date': '2026-11-12',
+      if (input['kind'] == 'day') ...{
+        'open_bills': dayOpenBills,
+        'shifts': dayShifts,
+      },
       'sales': [
         {'currency': 'USD', 'amount_minor': 2185, 'paid_bills': 4},
       ],
@@ -174,7 +200,12 @@ void expectShiftPresentation(WidgetTester tester, Finder finder, Size size) {
 }
 
 void main() {
-  setUpAll(timezones.initializeTimeZones);
+  setUpAll(() async {
+    timezones.initializeTimeZones();
+    await (FontLoader('Noto Sans Khmer')
+          ..addFont(rootBundle.load('assets/fonts/NotoSansKhmer.ttf')))
+        .load();
+  });
 
   testWidgets(
     'pulling the current shift refreshes the register',
@@ -685,17 +716,29 @@ void main() {
       await tester.pumpWidget(GetMaterialApp(
         translations: PosTranslations(),
         locale: locale,
+        theme: AppTheme.light,
         supportedLocales: const [Locale('en'), Locale('km')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         home: Scaffold(body: ShiftView(controller)),
       ));
       await tester.pumpAndSettle();
-      final open = find.widgetWithText(TextButton, 'shift_day_report'.tr);
+      final closeDay = find.widgetWithText(FilledButton, 'close_working_day'.tr);
+      expect(closeDay, findsNothing);
+      final open = find.descendant(
+        of: find.ancestor(
+          of: find.text('working_day'.tr),
+          matching: find.byType(SurfaceCard),
+        ),
+        matching: find.widgetWithText(TextButton, 'report'.tr),
+      );
       await tester.ensureVisible(open);
       await tester.tap(open);
       await tester.pumpAndSettle();
       final review = find.byType(ShiftDayReview);
       expectShiftPresentation(tester, review, size);
+      expect(find.text('shift_day_report'.tr), findsOneWidget);
+      expect(find.text('shift_day_blocked'.tr), findsOneWidget);
+      expect(find.text('shift_resolve_open_shift'.tr), findsOneWidget);
       final reports = find.descendant(
         of: review,
         matching: find.widgetWithText(OutlinedButton, 'shift_reports'.tr),
@@ -711,6 +754,132 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(review, findsNothing);
+
+      controller.dayOpenBills = [
+        {
+          'id': 'open-bill',
+          'profile_id': 'profile',
+          'profile_name': 'Front register',
+          'table_label': 'U07',
+          'customer_name': 'Walk-in',
+          'currency': 'USD',
+          'total_minor': 600,
+        },
+      ];
+      controller.dayBillDetail = {
+        ...controller.dayOpenBills.single,
+        'updated_at': '2026-11-12T18:30:00Z',
+        'status': 'submitted',
+        'lines': [
+          {
+            'product_id': 'tea',
+            'product_name': 'Iced tea',
+            'quantity': 1,
+            'unit_price_minor': 600,
+            'total_minor': 600,
+          },
+        ],
+      };
+      controller.dayShifts = [
+        {
+          'id': 'shift',
+          'profile_name': 'Front register',
+          'closed_at': '2026-11-12T19:00:00Z',
+        },
+      ];
+      final snapshot = controller.snapshot.value!;
+      controller.snapshot.value = {
+        ...snapshot,
+        'context': {
+          ...jsonObject(snapshot['context']),
+          'cashier_shift': null,
+        },
+      };
+      await tester.pumpAndSettle();
+      expect(open, findsOneWidget);
+      if (size.width >= 1200) {
+        expect(
+          tester.getCenter(open).dy,
+          closeTo(tester.getCenter(closeDay).dy, .1),
+        );
+      }
+      expect(find.text('open_shift'.tr), findsOneWidget);
+      await tester.ensureVisible(closeDay);
+      await tester.tap(closeDay);
+      await tester.pumpAndSettle();
+      expectShiftPresentation(tester, review, size);
+      final confirm = find.descendant(
+        of: review,
+        matching: find.widgetWithText(FilledButton, 'close_day'.tr),
+      );
+      expect(find.text("${'shift_day_open_bills'.tr} (1)"), findsOneWidget);
+      expect(find.text("${'table'.tr} U07"), findsOneWidget);
+      expect(find.text(r'$6.00'), findsOneWidget);
+      expect(find.text('shift_resolve_open_bill'.tr), findsOneWidget);
+      expect(find.text('shift_resolve_open_shift'.tr), findsNothing);
+      expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+      expect(controller.operationPath, isNull);
+
+      final billRow = find.widgetWithText(ListTile, "${'table'.tr} U07");
+      await tester.ensureVisible(billRow);
+      await tester.tap(billRow);
+      await tester.pumpAndSettle();
+      final billDetail = find.byType(SaleDetailDialogWidget);
+      expectShiftPresentation(tester, billDetail, size);
+      expect(tester.widget<SaleDetailDialogWidget>(billDetail).readOnly, isTrue);
+      expect(controller.requestedDayBill, ('day', 'open-bill', 'profile'));
+      expect(find.text('Iced tea'), findsOneWidget);
+      expect(find.text('sales_resume'.tr), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(review, findsOneWidget);
+      expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+
+      final registerReads = controller.registerReads;
+      controller.dayOpenBills = [];
+      await tester.tap(find.widgetWithText(
+        OutlinedButton,
+        'shift_day_check_again'.tr,
+      ));
+      await tester.pumpAndSettle();
+      expect(controller.registerReads, registerReads + 1);
+      expect(find.text('shift_day_ready'.tr), findsOneWidget);
+      expect(tester.widget<FilledButton>(confirm).onPressed, isNotNull);
+      final closePrompt = find.widgetWithText(
+        AlertDialog,
+        'shift_confirm_close_day'.tr,
+      );
+      final closeConfirmed = find.descendant(
+        of: closePrompt,
+        matching: find.widgetWithText(FilledButton, 'close_working_day'.tr),
+      );
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(closePrompt, findsOneWidget);
+      expect(controller.operationPath, isNull);
+      await tester.tap(find.descendant(
+        of: closePrompt,
+        matching: find.widgetWithText(TextButton, 'cancel'.tr),
+      ));
+      await tester.pumpAndSettle();
+      expect(review, findsOneWidget);
+      expect(controller.operationPath, isNull);
+
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      await tester.tap(closeConfirmed);
+      await tester.pumpAndSettle();
+      expect(review, findsNothing);
+      expect(controller.operationPath, ApiEndpoint.closeWorkingDayFor('day'));
+
+      controller.operationPath = null;
+      await tester.tap(closeDay);
+      await tester.pumpAndSettle();
+      expect(closePrompt, findsOneWidget);
+      expect(controller.operationPath, isNull);
+      await tester.tap(closeConfirmed);
+      await tester.pumpAndSettle();
+      expect(controller.operationPath, ApiEndpoint.closeWorkingDayFor('day'));
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();

@@ -97,12 +97,17 @@ class TicketLine {
 }
 
 class TicketTableRow extends TicketLine {
-  const TicketTableRow(this.cells, {required this.widths, this.header = false})
-    : super.groupStart('', null, keepFollowing: header ? 1 : 0);
+  const TicketTableRow(
+    this.cells, {
+    required this.widths,
+    this.header = false,
+    this.rightAligned = const {2},
+  }) : super.groupStart('', null, keepFollowing: header ? 1 : 0);
 
   final List<String> cells;
   final List<double> widths;
   final bool header;
+  final Set<int> rightAligned;
 
   @override
   String get semanticsLabel => cells.join(' | ');
@@ -128,7 +133,9 @@ class TicketTableRow extends TicketLine {
             color: Colors.black,
           ),
         ),
-        textAlign: index == 2 ? TextAlign.right : TextAlign.left,
+        textAlign: rightAligned.contains(index)
+            ? TextAlign.right
+            : TextAlign.left,
         textDirection: TextDirection.ltr,
       )..layout(minWidth: cellWidth, maxWidth: cellWidth);
       painters.add(painter);
@@ -257,7 +264,7 @@ class ThermalReportPage extends CustomPainter {
         .where((label) => label.isNotEmpty)
         .join('\n'),
     child: FittedBox(
-      fit: BoxFit.scaleDown,
+      fit: BoxFit.fitWidth,
       child: CustomPaint(size: Size(_width, height), painter: this),
     ),
   );

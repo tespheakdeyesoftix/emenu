@@ -81,12 +81,13 @@ export function useTablePlan() {
       label: group.name,
     })),
   ]);
-  const statusOptions = computed(() => [
-    { value: "", label: t("pages.orders.allStatuses") },
-    ...(["available", "occupied", "bill_requested", "booked"] as const).map(
-      (value) => ({ value, label: t("tablePlan.statuses." + value) }),
-    ),
-  ]);
+  const visibleTableCount = computed(() =>
+    sections.value.reduce((count, group) => count + group.tables.length, 0),
+  );
+  const occupancyPercent = computed(() => {
+    const summary = report.value?.summary;
+    return summary?.tables ? (summary.occupied / summary.tables) * 100 : 0;
+  });
   function money(amount: number, currency: "USD" | "KHR") {
     return formatPosAmount(amount, currency);
   }
@@ -102,14 +103,18 @@ export function useTablePlan() {
         key: "occupied" as const,
         label: t("tablePlan.occupied"),
         values: [summary.occupied + " / " + summary.tables],
-        detail: t("tablePlan.awaitingBill", { count: summary.bill_requested }),
+        detail: summary.bill_requested
+          ? t("tablePlan.awaitingBill", { count: summary.bill_requested })
+          : "",
         help: "",
       },
       {
         key: "available" as const,
         label: t("tablePlan.available"),
         values: [String(summary.available)],
-        detail: t("tablePlan.bookedCount", { count: summary.booked }),
+        detail: summary.booked
+          ? t("tablePlan.bookedCount", { count: summary.booked })
+          : "",
         help: "",
       },
       {
@@ -130,14 +135,14 @@ export function useTablePlan() {
         key: "served" as const,
         label: t("tablePlan.servedToday"),
         values: [String(summary.served_count)],
-        detail: t("tablePlan.today"),
+        detail: "",
         help: t("tablePlan.servedHelp"),
       },
       {
         key: "netSales" as const,
         label: t("tablePlan.netSales"),
         values: display(summary.net_sales),
-        detail: t("tablePlan.today"),
+        detail: "",
         help: t("tablePlan.netSalesHelp"),
       },
     ];
@@ -148,13 +153,8 @@ export function useTablePlan() {
       (status) => ({
         status,
         label: t("tablePlan.statuses." + status),
-        count: summary
-          ? status === "occupied"
-            ? summary.occupied - summary.bill_requested
-            : status === "bill_requested"
-              ? summary.bill_requested
-              : summary[status]
-          : 0,
+        // The occupied filter includes tables that have requested their bill.
+        count: summary?.[status] ?? 0,
       }),
     );
   });
@@ -207,6 +207,12 @@ export function useTablePlan() {
       t("tablePlan.statuses." + table.status),
       t("tablePlan.billCount", { count: table.sales.length }),
       tableTotal(table),
+      table.booking_arrival_at
+        ? t("tablePlan.reservation") + " · " + time(table.booking_arrival_at)
+        : "",
+      table.booking_pax
+        ? t("tablePlan.guests", { count: table.booking_pax })
+        : "",
       t("tablePlan.servedCount", { count: table.served_count }),
     ]
       .filter(Boolean)
@@ -353,10 +359,11 @@ export function useTablePlan() {
     sections,
     kpis,
     legend,
+    visibleTableCount,
+    occupancyPercent,
     showBranchFilter,
     branchOptions,
     groupTabs,
-    statusOptions,
     selectedSaleId,
     selectedTable,
     billsOpen,

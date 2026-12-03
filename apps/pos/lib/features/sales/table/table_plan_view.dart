@@ -133,42 +133,34 @@ class GroupedTableCards extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 14,
           children: [
-            if (groups.length > 1)
-              TabBar(
-                isScrollable: true,
-                tabAlignment: TabAlignment.start,
-                onTap: (index) => onGroupChanged?.call(groupIds[index]),
-                tabs: [
-                  for (final group in groups.entries)
-                    Tab(
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        spacing: 8,
-                        children: [
-                          Text(group.value),
-                          Badge(
-                            backgroundColor: Theme.of(context)
-                                .colorScheme
-                                .surfaceContainerHighest,
-                            textColor: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant,
-                            label: Text(
-                              '${tables.where((table) => (table['group_id'] ?? '') == group.key).length}',
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-            Builder(
-              builder: (context) {
+            LayoutBuilder(
+              builder: (context, constraints) {
                 final tabs = DefaultTabController.of(context);
-                return AnimatedBuilder(
+                final summary = AnimatedBuilder(
                   animation: tabs,
                   builder: (context, _) =>
                       _statusSummary(groupIds[tabs.index], configured),
+                );
+                if (groups.length == 1) return summary;
+                final groupTabs = _groupTabs(context, groups, groupIds);
+                if (constraints.maxWidth < tablePlanBreakpoint) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 14,
+                    children: [groupTabs, summary],
+                  );
+                }
+                return Row(
+                  spacing: 16,
+                  children: [
+                    Expanded(child: groupTabs),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: constraints.maxWidth * .7,
+                      ),
+                      child: summary,
+                    ),
+                  ],
                 );
               },
             ),
@@ -188,6 +180,37 @@ class GroupedTableCards extends StatelessWidget {
       ),
     );
   }
+
+  Widget _groupTabs(
+    BuildContext context,
+    Map<String, String> groups,
+    List<String> groupIds,
+  ) => TabBar(
+    isScrollable: true,
+    tabAlignment: TabAlignment.start,
+    onTap: (index) => onGroupChanged?.call(groupIds[index]),
+    tabs: [
+      for (final group in groups.entries)
+        Tab(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 8,
+            children: [
+              Text(group.value),
+              Badge(
+                backgroundColor: Theme.of(context)
+                    .colorScheme
+                    .surfaceContainerHighest,
+                textColor: Theme.of(context).colorScheme.onSurfaceVariant,
+                label: Text(
+                  '${tables.where((table) => (table['group_id'] ?? '') == group.key).length}',
+                ),
+              ),
+            ],
+          ),
+        ),
+    ],
+  );
 
   Widget _statusSummary(String group, Json configured) {
     final counts = {for (final status in tableStatusColors.keys) status: 0};

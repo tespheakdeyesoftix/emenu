@@ -11,6 +11,9 @@ export const saleSummaryGroups = [
   "table_group",
   "table",
   "pos_profile",
+  "cashier",
+  "customer",
+  "delivery_company",
 ] as const;
 export type SaleSummaryGroup = (typeof saleSummaryGroups)[number];
 export const saleSummarySortKeys = [

@@ -25,6 +25,14 @@ export function additionalOperationReportContent(
     new Intl.NumberFormat(locale === "km" ? "km-KH" : "en-US", {
       maximumFractionDigits: 3,
     }).format(units / 1000);
+  if (type === "transactions")
+    return {
+      ...content,
+      title: text("transactions"),
+      tables: content.tables.filter(
+        (table) => table.key === "transactions" || table.key === "voids",
+      ),
+    };
   if (type === "products") {
     const products = report.products ?? [];
     const groups = new Map<string, typeof products>();

@@ -5,10 +5,28 @@ import 'package:drift/drift.dart' show Variable;
 import '../../core/pos_api.dart';
 import '../../core/register_database.dart';
 
+enum ShiftReportType {
+  sales('report_sales_summary', 'report_sales_summary'),
+  transactions('report_sale_transactions', 'report_sale_transactions'),
+  products('report_sale_products', 'report_tab_products'),
+  drawer('report_drawer_reconciliation', 'report_tab_drawer');
+
+  const ShiftReportType(this.label, this.tabLabel);
+  final String label, tabLabel;
+
+  bool get needsBills => this == sales || this == transactions;
+
+  bool hasPrintData(Json data) => switch (this) {
+    transactions => data['bill_rows'] is List,
+    products => data['product_rows'] is List,
+    _ => true,
+  };
+}
+
 class SummaryReportSettings {
   const SummaryReportSettings({
     this.hidden = const {},
-    this.autoPrint = false,
+    this.autoPrintReports = const {},
     this.printerId,
   });
 
@@ -23,18 +41,27 @@ class SummaryReportSettings {
     'cart_note',
   ];
   final Set<String> hidden;
-  final bool autoPrint;
+  final Set<ShiftReportType> autoPrintReports;
   final String? printerId;
   bool shows(String section) => !hidden.contains(section);
 
   factory SummaryReportSettings.fromJson(Json row) => SummaryReportSettings(
     hidden: (row['hidden'] as List? ?? []).whereType<String>().toSet(),
-    autoPrint: row['auto_print'] == true,
+    autoPrintReports: {
+      if (row['auto_print_reports'] case final List names)
+        ...ShiftReportType.values.where((type) => names.contains(type.name))
+      else if (row['auto_print'] == true)
+        ShiftReportType.sales,
+    },
     printerId: row['printer'] as String?,
   );
   Json toJson() => {
     'hidden': hidden.toList(),
-    'auto_print': autoPrint,
+    'auto_print': autoPrintReports.contains(ShiftReportType.sales),
+    'auto_print_reports': [
+      for (final type in ShiftReportType.values)
+        if (autoPrintReports.contains(type)) type.name,
+    ],
     'printer': printerId,
   };
 }

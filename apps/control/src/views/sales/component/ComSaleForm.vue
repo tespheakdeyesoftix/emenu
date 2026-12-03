@@ -44,6 +44,7 @@
               <div class="min-w-0 space-y-5">
                 <SalePayments />
                 <SaleFormNote />
+                <SaleFormActivity />
               </div>
               <SaleFormSummary />
             </div>
@@ -60,6 +61,13 @@
   </ModalPanel>
   <SaleItemEditor />
   <SalePaymentEditor />
+  <BranchEditor
+    v-if="branchTaxEditorOpen"
+    :branch-id="draft.branchId"
+    initial-tab="tax"
+    @saved="refreshBranchTaxSettings"
+    @close="branchTaxEditorOpen = false"
+  />
   <ComInvoicePreview
     v-if="previewSnapshot"
     :snapshot="previewSnapshot"
@@ -102,6 +110,8 @@ import SaleItemsTable from "./form/SaleItemsTable.vue";
 import SaleFormSummary from "./form/SaleFormSummary.vue";
 import SalePayments from "./form/SalePayments.vue";
 import SaleFormNote from "./form/SaleFormNote.vue";
+import SaleFormActivity from "./form/SaleFormActivity.vue";
+import BranchEditor from "../../branches/components/BranchEditor.vue";
 import SalePaymentEditor from "./form/SalePaymentEditor.vue";
 import SaleFormFeedback from "./form/SaleFormFeedback.vue";
 import SaleItemEditor from "./form/SaleItemEditor.vue";
@@ -125,6 +135,9 @@ const {
   save,
   printLoading,
   printError,
+  draft,
+  branchTaxEditorOpen,
+  refreshBranchTaxSettings,
   previewSnapshot,
   closePreview,
   linkedSaleId,

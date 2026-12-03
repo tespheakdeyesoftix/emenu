@@ -841,6 +841,24 @@ class RegisterDatabase extends _$RegisterDatabase {
     return {...snapshot,'context':{...context!,'profile':{...profile!,'config':{...config!,'pos_receipt':settings}}}};
   }
 
+  Future<bool> hasLocalProductTransactions(String productId) async {
+    final match = await customSelect(
+      r'''
+      WITH documents(payload) AS (
+        SELECT request FROM local_sales
+        UNION ALL SELECT payload FROM held_bills
+        UNION ALL SELECT payload FROM discarded_bills
+      ), line_paths(path) AS (VALUES ('$.lines'), ('$.voided_lines'))
+      SELECT 1 FROM documents, line_paths, json_each(documents.payload, line_paths.path) AS line
+      WHERE json_extract(line.value, '$.product_id') = ?1
+        OR json_extract(line.value, '$.product.id') = ?1
+      LIMIT 1
+      ''',
+      variables: [Variable.withString(productId)],
+    ).getSingleOrNull();
+    return match != null;
+  }
+
   Future<Json> saveSnapshot(String profileId, Json snapshot) async {
     snapshot = await normalizeReceiptSnapshot(snapshot);
     await saveOperatorPermissions(profileId, jsonObject(jsonObject(snapshot["context"])["operator"] ?? const {}));
@@ -1954,12 +1972,19 @@ class RegisterDatabase extends _$RegisterDatabase {
     ),
   );
 
-  Future<SubmittedOrderJob?> nextSubmittedOrder() =>
-      (select(submittedOrderJobs)
-            ..where((row) => row.status.equals('pending'))
+  Future<SubmittedOrderJob?> nextSubmittedOrder() {
+    final prior = alias(submittedOrderJobs, 'prior_order');
+    return (select(submittedOrderJobs)
+            ..where((row) => row.status.equals('pending') &
+                notExistsQuery(select(prior)..where((p) =>
+                    p.saleId.equalsExp(row.saleId) &
+                    p.sequence.isSmallerThan(row.sequence) &
+                    p.status.equals('attention') &
+                    p.lastError.isIn(billSyncConflictCodes))))
             ..orderBy([(row) => OrderingTerm.asc(row.sequence)])
             ..limit(1))
           .getSingleOrNull();
+  }
 
   Future<bool> hasFailedOrderUpdate(String saleId, {int? before}) async {
     final query = select(submittedOrderJobs)
@@ -2020,7 +2045,11 @@ class RegisterDatabase extends _$RegisterDatabase {
 
   Future<SaleOutboxData?> nextJob() =>
       (select(saleOutbox)
-            ..where((row) => row.status.equals('pending'))
+            ..where((row) => row.status.equals('pending') &
+                notExistsQuery(select(submittedOrderJobs)..where((p) =>
+                    p.saleId.equalsExp(row.saleId) &
+                    p.status.equals('attention') &
+                    p.lastError.isIn(billSyncConflictCodes))))
             ..orderBy([(row) => OrderingTerm.asc(row.sequence)])
             ..limit(1))
           .getSingleOrNull();
@@ -2198,15 +2227,18 @@ class RegisterDatabase extends _$RegisterDatabase {
                 draftId.isNotNull(),
           );
     final draftRows = await drafts.get();
-    final held = await (select(
-      heldBills,
-    )..where((row) => row.profileId.equals(scope.profileId))).get();
+    final held = scope.period == RegisterHistoryPeriod.archive
+        ? const <HeldBill>[]
+        : await (select(
+            heldBills,
+          )..where((row) => row.profileId.equals(scope.profileId))).get();
     final discarded =
         await (select(discardedBills)..where((row) {
               final field = switch (scope.period) {
                 RegisterHistoryPeriod.shift => row.shiftId,
                 RegisterHistoryPeriod.workingDay => row.workingDayId,
-                RegisterHistoryPeriod.businessDate => row.businessDate,
+                RegisterHistoryPeriod.businessDate ||
+                RegisterHistoryPeriod.archive => row.businessDate,
               };
               Expression<bool> matches = selection == null
                   ? field.equals(scope.id)

@@ -18,13 +18,21 @@ class AddProductController extends GetxController {
   final form = GlobalKey<FormState>();
   final code = TextEditingController(),
       name = TextEditingController(),
+      nameEn = TextEditingController(),
+      nameZh = TextEditingController(),
       price = TextEditingController();
+  final nameFocus = FocusNode();
+  final showOtherNames = false.obs;
   final categories = <Json>[].obs;
+  final menus = <Json>[].obs;
+  final menusEnabled = false.obs;
+  final selectedMenus = <String>[].obs;
   final category = RxnString(),
       error = RxnString(),
       categoryError = RxnString();
   final loading = false.obs, saving = false.obs, picking = false.obs;
   final photo = Rxn<Uint8List>();
+  bool savedAny = false;
   String? _mediaId, _lastBody, _command;
 
   bool get automaticCode {
@@ -40,16 +48,21 @@ class AddProductController extends GetxController {
   @override
   void onInit() {
     super.onInit();
-    loadCategories();
+    loadOptions();
   }
 
-  Future<void> loadCategories() async {
+  Future<void> loadOptions() async {
     if (loading.value) return;
     loading.value = true;
     categoryError.value = null;
     try {
-      final rows = await service.categories();
-      if (!isClosed) categories.assignAll(rows);
+      final options = await service.productCreateOptions();
+      if (isClosed) return;
+      categories.assignAll(jsonRows(options['categories']));
+      menus.assignAll(jsonRows(options['menus']));
+      menusEnabled.value = options['menus_enabled'] == true;
+      final menuIds = menus.map((menu) => menu['id']).toSet();
+      selectedMenus.removeWhere((id) => !menuIds.contains(id));
     } catch (e) {
       if (!isClosed) categoryError.value = manageError(e);
     } finally {
@@ -83,7 +96,7 @@ class AddProductController extends GetxController {
     _mediaId = null;
   }
 
-  Future<bool> save() async {
+  Future<bool> save({required bool startNew}) async {
     if (saving.value ||
         picking.value ||
         !service.allowed ||
@@ -99,7 +112,13 @@ class AddProductController extends GetxController {
       final body = <String, dynamic>{
         if (code.text.trim().isNotEmpty) 'code': code.text.trim(),
         'name': name.text.trim(),
+        if (showOtherNames.value && nameEn.text.trim().isNotEmpty)
+          'name_en': nameEn.text.trim(),
+        if (showOtherNames.value && nameZh.text.trim().isNotEmpty)
+          'name_zh': nameZh.text.trim(),
         'category_id': category.value,
+        if (menusEnabled.value && selectedMenus.isNotEmpty)
+          'menu_ids': selectedMenus.toList(),
         'price_minor': parseAmount(price.text, currency)!,
         'currency': currency,
         if (_mediaId != null) 'media_id': _mediaId,
@@ -110,7 +129,16 @@ class AddProductController extends GetxController {
         _command = const Uuid().v4();
       }
       await service.create(body, _command!);
-      return !isClosed && service.allowed;
+      savedAny = true;
+      _lastBody = _command = null;
+      if (isClosed || !service.allowed) return false;
+      if (startNew) {
+        code.clear();
+        name.clear();
+        nameEn.clear();
+        nameZh.clear();
+      }
+      return true;
     } catch (e) {
       if (!isClosed) error.value = manageError(e);
       return false;
@@ -122,6 +150,9 @@ class AddProductController extends GetxController {
   @override
   void onClose() {
     name.dispose();
+    nameEn.dispose();
+    nameZh.dispose();
+    nameFocus.dispose();
     code.dispose();
     price.dispose();
     super.onClose();

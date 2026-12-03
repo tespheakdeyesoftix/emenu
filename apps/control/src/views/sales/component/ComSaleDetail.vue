@@ -73,7 +73,9 @@
                 />
               </div>
               <div class="mt-2 flex flex-wrap items-center gap-2">
-                <Badge :theme="statusTheme" :label="statusLabel" /><span
+                <Badge :theme="statusTheme" :label="statusLabel" />
+                <Badge v-if="sale.created_source" theme="gray" :label="t('saleForm.sources.' + sale.created_source)" />
+                <span
                   class="text-sm text-ink-gray-5"
                   >{{
                     t("saleDetail.itemCount", { count: itemQuantity })
@@ -467,6 +469,10 @@
                 </p>
               </div>
             </section>
+            <SaleDetailActivity
+              :activity="sale.activity"
+              :timezone="timezone"
+            />
             <details class="rounded-xl border border-outline-gray-1 p-4" open>
               <summary class="cursor-pointer text-base-semibold">
                 {{ t("saleDetail.recordDetails") }}
@@ -583,6 +589,7 @@ import {
 } from "../composables/useSaleDetail";
 import ComInvoicePreview from "./ComInvoicePreview.vue";
 import ComSaleTimeline from "./ComSaleTimeline.vue";
+import SaleDetailActivity from "./SaleDetailActivity.vue";
 import ComSaleDuplicateWarning from "./ComSaleDuplicateWarning.vue";
 import { useSalePrint } from "../composables/useSalePrint";
 const props = withDefaults(

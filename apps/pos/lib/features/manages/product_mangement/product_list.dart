@@ -12,23 +12,38 @@ import 'add_product_controller.dart';
 import 'add_product_form_basic.dart';
 import 'product_controller.dart';
 import 'product_list_controls.dart';
-import 'product_list_options.dart';
+import 'product_detail.dart';
+import 'product_detail_controller.dart';
+import 'widgets/product_catalog_sidebar.dart';
+import 'widgets/product_count_chips.dart';
 
 class ProductList extends GetView<ProductController> {
   const ProductList({super.key});
 
+  Future<void> _open(Json row) async {
+    final c = controller;
+    if (!c.service.allowed) return;
+    final detail = ProductDetailController(c.service, row['id'] as String);
+    await Get.to<void>(
+      () => const ProductDetail(),
+      binding: BindingsBuilder(() {
+        Get.put(detail);
+      }),
+    );
+    if (detail.changed && !c.isClosed && c.service.allowed) await c.load();
+  }
+
   Future<void> _add() async {
     final c = controller;
     if (!c.service.allowed) return;
-    final saved = await Get.to<bool>(
+    final draft = AddProductController(c.service, c.currency.value);
+    await Get.to<void>(
       () => const AddProductFormBasic(),
-      binding: BindingsBuilder(
-        () => Get.lazyPut(
-          () => AddProductController(c.service, c.currency.value),
-        ),
-      ),
+      binding: BindingsBuilder(() {
+        Get.lazyPut(() => draft);
+      }),
     );
-    if (saved == true && !c.isClosed && c.service.allowed) {
+    if (draft.savedAny && !c.isClosed && c.service.allowed) {
       c.service.register.message.value = 'manage_product_saved';
       await c.load();
     }
@@ -47,7 +62,7 @@ class ProductList extends GetView<ProductController> {
       hintText: 'manage_search_products'.tr,
       autofocus: autofocus,
       onChanged: c.changeSearch,
-      onSubmitted: (_) => c.load(),
+      onSubmitted: c.changeSearch,
       onClear: () {
         c.search.clear();
         c.changeSearch('');
@@ -93,7 +108,7 @@ class ProductList extends GetView<ProductController> {
               IconButton(
                 tooltip: 'manage_sort_by'.tr,
                 icon: const Icon(Icons.sort_rounded),
-                color: c.sort.value == ProductSort.name
+                color: c.sort.value == ProductController.defaultSort
                     ? null
                     : theme.colorScheme.primary,
                 onPressed: () async {
@@ -108,7 +123,7 @@ class ProductList extends GetView<ProductController> {
                 icon: Badge(
                   isLabelVisible: c.filters.value.count > 0,
                   label: Text('${c.filters.value.count}'),
-                  child: const Icon(Icons.filter_list_rounded),
+                  child: const Icon(Icons.tune_rounded),
                 ),
                 color: c.filters.value.count == 0
                     ? null
@@ -140,75 +155,85 @@ class ProductList extends GetView<ProductController> {
         ],
       ),
       floatingActionButton: allowed
-          ? FloatingActionButton(
-              tooltip: 'manage_add_product'.tr,
-              backgroundColor: theme.colorScheme.primary,
-              foregroundColor: theme.colorScheme.onPrimary,
-              onPressed:
-                  c.products.isEmpty &&
-                      (c.loading.value || c.error.value != null)
-                  ? null
-                  : _add,
-              child: const Icon(Icons.add_rounded),
+          ? Obx(
+              () => Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 12,
+                children: [
+                  if (c.showBackToTop.value)
+                    FloatingActionButton.small(
+                      heroTag: null,
+                      tooltip: 'catalog_back_to_top'.tr,
+                      onPressed: c.scrollToTop,
+                      child: const Icon(Icons.vertical_align_top_rounded),
+                    ),
+                  FloatingActionButton(
+                    tooltip: 'manage_add_product'.tr,
+                    backgroundColor: theme.colorScheme.primary,
+                    foregroundColor: theme.colorScheme.onPrimary,
+                    onPressed:
+                        c.products.isEmpty &&
+                            (c.loading.value || c.error.value != null)
+                        ? null
+                        : _add,
+                    child: const Icon(Icons.add_rounded),
+                  ),
+                ],
+              ),
             )
           : null,
       body: !allowed
           ? Center(child: Text('PERMISSION_DENIED'.tr))
           : SafeArea(
               top: false,
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 900),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                    child: NotificationListener<ScrollMetricsNotification>(
-                      onNotification: (_) {
-                        c.maybeLoadMore();
-                        return false;
-                      },
-                      child: MobilePullToRefresh(
-                        onRefresh: c.load,
-                        child: CustomScrollView(
-                          controller: c.scroll,
-                          keyboardDismissBehavior:
-                              ScrollViewKeyboardDismissBehavior.onDrag,
-                          slivers: [
-                            if (c.products.isEmpty)
-                              SliverFillRemaining(
-                                hasScrollBody: false,
-                                child: Center(child: _footer(c)),
-                              )
-                            else ...[
-                              DecoratedSliver(
-                                decoration: BoxDecoration(
-                                  color: theme.colorScheme.surface,
-                                  border: Border.all(
-                                    color: theme.colorScheme.outlineVariant,
-                                  ),
-                                  borderRadius: BorderRadius.circular(18),
-                                ),
-                                sliver: SliverList.separated(
-                                  itemCount: c.products.length,
-                                  separatorBuilder: (_, _) => const Divider(
-                                    indent: 82,
-                                    endIndent: 16,
-                                    height: 1,
-                                  ),
-                                  itemBuilder: (_, i) => _ProductRow(
-                                    c.products[i],
-                                    c.currency.value,
-                                  ),
-                                ),
+              child: _ProductListLayout(
+                child: NotificationListener<ScrollMetricsNotification>(
+                  onNotification: (_) {
+                    c.updateScrollState();
+                    return false;
+                  },
+                  child: MobilePullToRefresh(
+                    onRefresh: c.load,
+                    child: CustomScrollView(
+                      controller: c.scroll,
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      slivers: [
+                        SliverToBoxAdapter(child: ProductCountChips(c)),
+                        if (c.products.isEmpty)
+                          SliverFillRemaining(
+                            hasScrollBody: false,
+                            child: Center(child: _footer(c)),
+                          )
+                        else ...[
+                          DecoratedSliver(
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.surface,
+                              border: Border.all(
+                                color: theme.colorScheme.outlineVariant,
                               ),
-                              if (showFooter)
-                                SliverToBoxAdapter(child: _footer(c)),
-                            ],
-                            const SliverToBoxAdapter(
-                              child: SizedBox(height: 88),
+                              borderRadius: BorderRadius.circular(18),
                             ),
-                          ],
-                        ),
-                      ),
+                            sliver: SliverList.separated(
+                              itemCount: c.products.length,
+                              separatorBuilder: (_, _) => const Divider(
+                                indent: 82,
+                                endIndent: 16,
+                                height: 1,
+                              ),
+                              itemBuilder: (_, i) {
+                                final row = c.products[i];
+                                return InkWell(
+                                  onTap: () => _open(row),
+                                  child: _ProductRow(row, c.currency.value),
+                                );
+                              },
+                            ),
+                          ),
+                          if (showFooter) SliverToBoxAdapter(child: _footer(c)),
+                        ],
+                        const SliverToBoxAdapter(child: SizedBox(height: 88)),
+                      ],
                     ),
                   ),
                 ),
@@ -236,6 +261,35 @@ class ProductList extends GetView<ProductController> {
       title: (c.narrowed ? 'catalog_no_matches' : 'manage_no_products').tr,
     );
   }
+}
+
+class _ProductListLayout extends StatelessWidget {
+  const _ProductListLayout({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (_, constraints) {
+      final wide = constraints.maxWidth >= 900;
+      return Center(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: wide ? 1400 : 900),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 16,
+              children: [
+                if (wide)
+                  const SizedBox(width: 248, child: ProductCatalogSidebar()),
+                Expanded(child: child),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }
 
 class _ProductRow extends StatelessWidget {

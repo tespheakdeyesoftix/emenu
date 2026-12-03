@@ -203,13 +203,17 @@ export function activeCatalogNodes(mode: "menu" | "category") {
     )`;
 }
 
-function catalogScope(context: PosContext, menuId?: string) {
-  const mode = context.config.catalog_mode;
+export function catalogProductQuery(
+  businessId: string,
+  config: Pick<PosContext["config"], "catalog_mode" | "selected_ids">,
+  menuId?: string,
+) {
+  const mode = config.catalog_mode;
   const isMenu = mode === "menu";
   const table = isMenu ? "menus" : "categories";
   const params = [
-    context.identity.business_id,
-    JSON.stringify(context.config.selected_ids),
+    businessId,
+    JSON.stringify(config.selected_ids),
   ];
   let scope = `${activeCatalogNodes(mode)}, selected_nodes(id) AS (
       SELECT id FROM active_nodes
@@ -261,6 +265,14 @@ function catalogScope(context: PosContext, menuId?: string) {
     LEFT JOIN media photo ON photo.id=node.image_media_id AND photo.business_id=node.business_id
     WHERE node.business_id=?1 ORDER BY node.sort_order,node.id`;
   return { products, nodes, params };
+}
+
+function catalogScope(context: PosContext, menuId?: string) {
+  return catalogProductQuery(
+    context.identity.business_id,
+    context.config,
+    menuId,
+  );
 }
 
 async function priced(

@@ -1,15 +1,16 @@
 <template>
   <div class="flex min-w-0 items-start gap-2">
     <Avatar
-      v-if="line.product?.image_url"
-      :key="line.product.image_url"
-      :image="line.product.image_url"
+      :key="line.product?.image_url || 'empty'"
+      :image="line.product?.image_url || undefined"
       :label="line.productName"
       size="2xl"
       shape="square"
       aria-hidden="true"
       class="overflow-hidden bg-surface-gray-2"
-    />
+    >
+      <ImageIcon class="size-full text-ink-gray-4" aria-hidden="true" />
+    </Avatar>
     <div class="min-w-0 flex-1">
       <SaleProductPicker :line="line" />
       <div
@@ -48,6 +49,7 @@
 
 <script setup lang="ts">
 import { Avatar, Badge } from "frappe-ui";
+import { Image as ImageIcon } from "lucide-vue-next";
 import type { SaleFormLine } from "../../saleForm";
 import { useSaleFormContext } from "../../composables/useSaleForm";
 import SaleProductPicker from "./SaleProductPicker.vue";

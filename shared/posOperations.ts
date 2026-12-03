@@ -1,5 +1,6 @@
 export type OperationKind = "working-days" | "cashier-shifts";
-export type OperationReportType = "sales" | "products" | "cash-drawer";
+export type OperationReportType =
+  "sales" | "transactions" | "products" | "cash-drawer";
 export type OperationCurrency = "USD" | "KHR";
 export type OperationRecord = {
   id: string;
@@ -103,6 +104,7 @@ export type OperationReportBill = {
   document_number: string | null;
   currency: OperationCurrency;
   total_minor: number;
+  discount_minor: number;
   tip_minor: number;
   currency_rounding_minor: number;
   at: string;

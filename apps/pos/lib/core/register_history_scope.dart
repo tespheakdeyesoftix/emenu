@@ -3,7 +3,8 @@ import 'pos_api.dart';
 enum RegisterHistoryPeriod {
   shift('shift', 'shift_id'),
   workingDay('working_day', 'working_day_id'),
-  businessDate('business_date', 'business_date');
+  businessDate('business_date', 'business_date'),
+  archive('archive', 'business_date');
 
   const RegisterHistoryPeriod(this.wireName, this.operatingField);
 
@@ -59,6 +60,9 @@ class RegisterHistoryScope {
     this.openedAt,
   );
 
+  const RegisterHistoryScope.archive(String profileId)
+    : this(profileId, RegisterHistoryPeriod.archive, profileId, null);
+
   final String profileId;
   final RegisterHistoryPeriod period;
   final String id;
@@ -69,8 +73,8 @@ class RegisterHistoryScope {
   static RegisterHistoryScope? fromContext(Json context, Json operating) {
     final profile = jsonObject(context['profile']);
     final config = jsonObject(profile['config']);
-    final day = context['working_day'] as Map?;
-    final shift = context['cashier_shift'] as Map?;
+    final day = _openPeriod(context['working_day']);
+    final shift = _openPeriod(context['cashier_shift']);
     if (config['working_day_enabled'] == true && day == null) return null;
     final period = config['cashier_shift_enabled'] == true
         ? RegisterHistoryPeriod.shift
@@ -78,14 +82,15 @@ class RegisterHistoryScope {
         ? RegisterHistoryPeriod.workingDay
         : RegisterHistoryPeriod.businessDate;
     if (period == RegisterHistoryPeriod.shift &&
-        shift?.containsKey('working_day_id') == true &&
-        shift?['working_day_id'] != day?['id']) {
+        (shift == null ||
+            (shift.containsKey('working_day_id') &&
+                shift['working_day_id'] != day?['id']))) {
       return null;
     }
     final periodData = switch (period) {
       RegisterHistoryPeriod.shift => shift,
       RegisterHistoryPeriod.workingDay => day,
-      RegisterHistoryPeriod.businessDate => null,
+      RegisterHistoryPeriod.businessDate || RegisterHistoryPeriod.archive => null,
     };
     final id = operating[period.operatingField];
     if (id is! String || profile['id'] is! String) return null;
@@ -96,6 +101,9 @@ class RegisterHistoryScope {
       DateTime.tryParse(periodData?['opened_at'] as String? ?? ''),
     );
   }
+
+  static Map? _openPeriod(Object? period) =>
+      period is Map && period['closed_at'] == null ? period : null;
 
   Json toJson() => {'profile_id': profileId, 'kind': period.wireName, 'id': id};
 

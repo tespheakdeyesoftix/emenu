@@ -365,6 +365,10 @@
             />
           </TabPanel>
 
+          <TabPanel as="section" :force-mount="true" value="telegram" data-profile-tab="telegram"
+            class="data-[state=inactive]:hidden">
+            <PosProfileTelegramSettings v-model="telegramSettings" />
+          </TabPanel>
         </SettingsTabs>
       </fieldset>
       <Alert v-if="error" theme="red" :title="error" />
@@ -413,6 +417,8 @@ import PosCatalogPicker from "./PosCatalogPicker.vue";
 import PosTableGroupPicker from "./PosTableGroupPicker.vue";
 import PosTaxRulesEditor from "./PosTaxRulesEditor.vue";
 import SettingsTabs from "./SettingsTabs.vue";
+import PosProfileTelegramSettings from "./PosProfileTelegramSettings.vue";
+import { defaultPosTelegramSettings, type PosProfileTelegramSettings as TelegramSettings } from "../../../../shared/posProfileTelegram";
 
 const props = defineProps<{
   profile: PosProfile | null;
@@ -432,6 +438,7 @@ const profileTabs = computed(() => [
   { id: "tables", label: t("selling.profileTabs.tables") },
   { id: "payments", label: t("selling.profileTabs.payments") },
   { id: "tax", label: t("selling.profileTabs.tax") },
+  { id: "telegram", label: t("profileTelegram.title") },
 ]);
 const tableModes = ["disabled", "optional", "required"] as const;
 const walkInId = `walkin_${store.business.id}`;
@@ -467,6 +474,10 @@ const config = ref<ProfileConfig>(
         default_tax_rule_id: null,
       },
 );
+const telegramSettings = computed({
+  get: () => config.value.telegram_notifications ?? { ...defaultPosTelegramSettings },
+  set: (value: TelegramSettings) => { config.value.telegram_notifications = value; },
+});
 const seriesChoices=(table:string)=>[{value:"",label:t('documentSeries.choose')},...(props.options.document_series??[]).filter(row=>row.table_name===table).map(row=>({value:row.id,label:row.name+" · "+row.template}))];
 const requiresShiftSeries=computed(()=>config.value.working_day_enabled||config.value.cashier_shift_enabled||acceptedPayments.value.some(allowsCashFloat));
 const deliveryCompanyChoices=computed(()=>[{label:t('deliveryCompanies.noDefault'),value:''},

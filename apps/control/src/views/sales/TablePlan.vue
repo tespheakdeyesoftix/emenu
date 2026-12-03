@@ -3,37 +3,58 @@
     <TabButtons
       v-model="view"
       class="shrink-0"
+      size="md"
       :aria-label="t('tablePlan.view')"
       :options="[
-        { value: 'grid', label: t('tablePlan.grid') },
-        { value: 'layout', label: t('tablePlan.layout') },
+        { value: 'grid', label: t('tablePlan.grid'), iconLeft: Grid2X2 },
+        { value: 'layout', label: t('tablePlan.layout'), iconLeft: Map },
       ]"
     />
 
     <Button
-      variant="subtle"
+      variant="outline"
       size="lg"
       :loading="loading"
       :aria-label="t('pages.orders.refresh')"
       :title="t('pages.orders.refresh')"
+      :tooltip="t('tablePlan.refreshHelp')"
       @click="load"
-      ><template #prefix><RefreshCw :size="16" /></template
-      ><span class="hidden sm:inline">{{
-        t("pages.orders.refresh")
-      }}</span></Button
-    >
+      ><template #icon><RefreshCw :size="16" /></template
+    ></Button>
   </PageHeader>
   <div
-    class="mb-4 flex flex-wrap items-center justify-between gap-2 text-sm text-ink-gray-5"
+    class="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-gray-5"
   >
     <span
-      >{{ report ? formatBusinessDate(report.date) : ""
-      }}<span v-if="report"> · {{ report.timezone }}</span></span
+      v-if="report"
+      class="flex items-center gap-1.5"
+      :title="report.timezone"
     >
-    <span
-      >{{ t("tablePlan.refreshHelp")
-      }}<span v-if="report"> · {{ time(report.updated_at) }}</span></span
+      <CalendarDays :size="14" aria-hidden="true" />{{
+        formatBusinessDate(report.date)
+      }}
+    </span>
+    <Tooltip
+      v-if="report"
+      :text="t('tablePlan.refreshHelp') + ' · ' + time(report.updated_at)"
     >
+      <span class="flex items-center gap-1.5" role="status">
+        <span
+          class="h-1.5 w-1.5 rounded-full"
+          :class="
+            error ? 'bg-amber-500' : loading ? 'bg-blue-500' : 'bg-emerald-500'
+          "
+          aria-hidden="true"
+        />
+        {{
+          error
+            ? t("tablePlan.offline")
+            : loading
+              ? t("common.loading")
+              : t("tablePlan.live")
+        }}
+      </span>
+    </Tooltip>
   </div>
   <Alert v-if="error" theme="red" :title="error" class="mb-4" role="alert" />
   <Button
@@ -63,82 +84,124 @@
       <article
         v-for="kpi in kpis"
         :key="kpi.key"
-        class="card min-w-0 p-4"
+        class="table-plan-kpi table-plan-tone"
+        :data-tone="kpiTones[kpi.key]"
         :title="kpi.help"
       >
         <div class="mb-3 flex items-center justify-between gap-2">
-          <span class="text-sm text-ink-gray-6">{{ kpi.label }}</span
-          ><component
-            :is="kpiIcons[kpi.key]"
-            :size="17"
-            class="shrink-0 text-ink-gray-5"
-          />
+          <span
+            class="min-w-0 text-xs font-medium leading-snug text-ink-gray-6"
+            >{{ kpi.label }}</span
+          >
+          <span class="table-plan-kpi-icon"
+            ><component :is="kpiIcons[kpi.key]" :size="17" aria-hidden="true"
+          /></span>
         </div>
         <p
           v-for="value in kpi.values"
           :key="value"
-          class="m-0 break-words text-xl font-semibold tabular-nums"
+          class="m-0 break-words text-2xl font-semibold leading-tight tracking-tight text-ink-gray-9 tabular-nums"
         >
           {{ value }}
         </p>
         <p v-if="kpi.detail" class="mb-0 mt-2 text-xs text-ink-gray-5">
           {{ kpi.detail }}
         </p>
+        <Progress
+          v-if="kpi.key === 'occupied'"
+          class="table-plan-occupancy mt-3"
+          :value="occupancyPercent"
+          :aria-label="t('tablePlan.occupied')"
+          size="md"
+        />
       </article>
     </section>
     <section
-      class="card mb-5 grid grid-cols-2 items-center gap-3 p-3 sm:flex sm:flex-wrap"
+      class="table-plan-toolbar mb-4"
       :aria-label="t('tablePlan.filters')"
     >
-      <TextInput
-        v-model="search"
-        type="search"
-        size="lg"
-        variant="outline"
-        class="col-span-2 w-full min-w-0 sm:w-56"
-        :aria-label="t('common.search')"
-        :placeholder="t('tablePlan.search')"
-        ><template #prefix><Search :size="16" /></template
-      ></TextInput>
-      <Select
-        v-if="showBranchFilter"
-        v-model="branchId"
-        :options="branchOptions"
-        :aria-label="t('salesDashboard.branch')"
-        size="lg"
-        variant="outline"
-        class="min-w-0 flex-1 sm:w-44 sm:flex-none"
-      />
-      <Select
-        v-model="status"
-        :options="statusOptions"
-        :aria-label="t('pages.orders.status')"
-        size="lg"
-        variant="outline"
-        class="min-w-0 sm:w-44"
-        :class="{ 'col-span-2': !showBranchFilter }"
-      />
-    </section>
-    <SettingsTabs
-      v-model="groupId"
-      :tabs="groupTabs"
-      :label="t('pages.tables.groups')"
-      class="min-w-0"
-    >
+      <div class="flex min-w-0 flex-wrap items-center gap-2">
+        <TextInput
+          v-model="search"
+          type="search"
+          size="lg"
+          variant="outline"
+          class="min-w-0 flex-1 sm:w-64 sm:flex-none"
+          :aria-label="t('common.search')"
+          :placeholder="t('tablePlan.search')"
+          ><template #prefix><Search :size="16" /></template
+        ></TextInput>
+        <Select
+          v-if="showBranchFilter"
+          v-model="branchId"
+          :options="branchOptions"
+          :aria-label="t('salesDashboard.branch')"
+          size="lg"
+          variant="outline"
+          class="min-w-0 flex-1 sm:w-44 sm:flex-none"
+        />
+      </div>
       <div
-        class="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-ink-gray-6"
+        class="flex flex-wrap items-center gap-1.5"
+        role="group"
         :aria-label="t('tablePlan.legend')"
       >
-        <span
+        <Button
+          variant="ghost"
+          size="lg"
+          class="table-plan-filter table-plan-filter-all"
+          :aria-pressed="!status"
+          @click="status = ''"
+        >
+          {{ t("tablePlan.all")
+          }}<span class="table-plan-filter-count">{{
+            report.summary.tables
+          }}</span>
+        </Button>
+        <Button
           v-for="item in legend"
           :key="item.status"
-          class="flex items-center gap-1.5"
-          ><span
-            class="h-2.5 w-2.5 rounded-full"
-            :class="statusDots[item.status]"
-            aria-hidden="true"
-          />{{ item.label }} · {{ item.count }}</span
+          variant="ghost"
+          size="lg"
+          class="table-plan-filter table-plan-tone"
+          :data-tone="item.status"
+          :aria-pressed="status === item.status"
+          @click="status = status === item.status ? '' : item.status"
         >
+          <template #prefix
+            ><ComTablePlanStatusIcon :status="item.status" :size="14"
+          /></template>
+          {{ item.label
+          }}<span class="table-plan-filter-count">{{ item.count }}</span>
+        </Button>
+      </div>
+    </section>
+    <Tabs v-model="groupId" class="min-w-0">
+      <div
+        class="mb-5 flex min-w-0 items-center gap-3 border-b border-outline-gray-1 pb-3"
+      >
+        <Layers3
+          :size="17"
+          class="hidden shrink-0 text-ink-gray-5 sm:block"
+          aria-hidden="true"
+        />
+        <div class="min-w-0 flex-1 overflow-x-auto">
+          <TabList
+            variant="ghost"
+            size="md"
+            :aria-label="t('pages.tables.groups')"
+          >
+            <TabTrigger
+              v-for="tab in groupTabs"
+              :key="tab.id"
+              :value="tab.id"
+              :label="tab.label"
+            />
+          </TabList>
+        </div>
+        <span class="hidden shrink-0 text-xs text-ink-gray-5 sm:block">{{
+          t("tablePlan.tableCount", { count: visibleTableCount })
+        }}</span>
       </div>
       <div
         v-if="loading && !sections.length"
@@ -153,6 +216,15 @@
           {{ t("tablePlan.noTables") }}
         </h2>
         <p class="text-sm text-ink-gray-5">{{ t("tablePlan.noTablesHelp") }}</p>
+        <Button
+          v-if="search || status"
+          variant="subtle"
+          @click="
+            search = '';
+            status = '';
+          "
+          >{{ t("pages.orders.clearFilters") }}</Button
+        >
       </div>
       <section
         v-for="group in sections"
@@ -161,10 +233,25 @@
         :aria-label="group.name"
       >
         <div class="mb-3 flex flex-wrap items-center gap-2">
-          <h2 class="m-0 text-lg font-semibold">{{ group.name }}</h2>
-          <span v-if="!branchId" class="text-sm text-ink-gray-5"
-            >· {{ group.branch_name }}</span
-          ><Badge :label="String(group.tables.length)" />
+          <span class="table-plan-group-icon"
+            ><Armchair :size="16" aria-hidden="true"
+          /></span>
+          <h2 class="m-0 text-base font-semibold">{{ group.name }}</h2>
+          <Badge :label="String(group.tables.length)" size="sm" />
+          <span v-if="!branchId" class="text-sm text-ink-gray-5">{{
+            group.branch_name
+          }}</span>
+          <Tooltip
+            v-if="view === 'layout' && !group.layout"
+            :text="t('tablePlan.noLayout')"
+          >
+            <span
+              class="ml-auto flex items-center gap-1.5 text-xs text-ink-gray-5"
+              ><Grid2X2 :size="13" aria-hidden="true" />{{
+                t("tablePlan.grid")
+              }}</span
+            >
+          </Tooltip>
         </div>
         <template v-if="view === 'layout' && group.layout">
           <p
@@ -174,7 +261,7 @@
           >
             {{ t("tablePlan.imageFailed") }}
           </p>
-          <div class="card overflow-x-auto p-3">
+          <div class="table-plan-floor overflow-x-auto p-2 sm:p-3">
             <div
               class="table-plan-canvas relative min-w-[640px] overflow-hidden rounded-xl"
               :data-background="group.layout.canvas.background || 'plain'"
@@ -190,47 +277,24 @@
                 alt=""
                 class="pointer-events-none absolute inset-0 h-full w-full object-fill"
               />
-              <Button
+              <ComTablePlanNode
                 v-for="{ placement, table } in group.placements"
                 :key="table.id"
-                variant="outline"
-                class="table-plan-node !absolute !min-h-0 !whitespace-normal !p-1 disabled:!opacity-100 disabled:!cursor-default"
-                :class="nodeColors[table.status]"
-                :style="placementStyle(placement, group.layout)"
-                :disabled="!table.sales.length"
-                :aria-label="tableAria(table)"
-                :title="tableAria(table)"
-                :aria-haspopup="table.sales.length ? 'dialog' : undefined"
-                @click="openTable(table)"
-              >
-                <div
-                  class="flex h-full min-w-0 flex-col items-center justify-center gap-1"
-                >
-                  <span class="max-w-full truncate text-sm font-semibold">{{
-                    table.code || tableName(table)
-                  }}</span
-                  ><span class="text-[10px] leading-tight">{{
-                    t("tablePlan.statuses." + table.status)
-                  }}</span
-                  ><span class="text-[10px] leading-tight">{{
-                    t("tablePlan.servedShort", { count: table.served_count })
-                  }}</span
-                  ><span
-                    v-if="table.sales.length && placement.width >= 120"
-                    class="max-w-full break-words text-[10px] font-semibold leading-tight"
-                    >{{ tableTotal(table) }}</span
-                  >
-                </div>
-              </Button>
+                :table="table"
+                :placement="placement"
+                :layout="group.layout"
+                :label="tableAria(table)"
+                :name="tableName(table)"
+                :total="tableTotal(table)"
+                @select="openTable(table)"
+              />
             </div>
           </div>
           <div v-if="group.unplaced.length" class="mt-4">
             <h3 class="mb-3 text-sm font-semibold">
               {{ t("tablePlan.unplaced") }}
             </h3>
-            <div
-              class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
-            >
+            <div class="table-plan-grid">
               <ComTablePlanCard
                 v-for="table in group.unplaced"
                 :key="table.id"
@@ -249,12 +313,7 @@
           </div>
         </template>
         <template v-else>
-          <p v-if="view === 'layout'" class="mb-3 text-sm text-ink-gray-5">
-            {{ t("tablePlan.noLayout") }}
-          </p>
-          <div
-            class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
-          >
+          <div class="table-plan-grid">
             <ComTablePlanCard
               v-for="table in group.tables"
               :key="table.id"
@@ -272,7 +331,7 @@
           </div>
         </template>
       </section>
-    </SettingsTabs>
+    </Tabs>
   </template>
   <Button v-else-if="error && !loading" variant="subtle" @click="load">{{
     t("common.tryAgain")
@@ -299,8 +358,9 @@
         @click="openBill(bill)"
         ><div class="w-full space-y-2">
           <div class="flex items-center justify-between gap-3">
-            <span class="font-semibold">{{ saleReferenceLabel(bill) }}</span
-            ><span class="shrink-0 font-semibold tabular-nums">{{
+            <span class="font-semibold">{{
+              saleReferenceLabel(bill)
+            }}</span><span class="shrink-0 font-semibold tabular-nums">{{
               money(bill.total_minor + bill.tip_minor, bill.currency)
             }}</span>
           </div>
@@ -332,15 +392,24 @@ import {
   Badge,
   Button,
   LoadingText,
+  Progress,
   Select,
   TabButtons,
+  TabList,
+  Tabs,
+  TabTrigger,
   TextInput,
+  Tooltip,
 } from "frappe-ui";
 import {
   Armchair,
   Banknote,
+  CalendarDays,
   CheckCheck,
   ClipboardList,
+  Grid2X2,
+  Layers3,
+  Map,
   ReceiptText,
   RefreshCw,
   Search,
@@ -348,10 +417,12 @@ import {
 } from "lucide-vue-next";
 import PageHeader from "../../components/PageHeader.vue";
 import ModalPanel from "../../components/ModalPanel.vue";
-import SettingsTabs from "../../components/SettingsTabs.vue";
 import ComSaleDetail from "./component/ComSaleDetail.vue";
 import ComTablePlanCard from "./component/ComTablePlanCard.vue";
+import ComTablePlanNode from "./component/ComTablePlanNode.vue";
+import ComTablePlanStatusIcon from "./component/ComTablePlanStatusIcon.vue";
 import { useTablePlan } from "./composables/useTablePlan";
+import "./tablePlan.css";
 const {
   t,
   report,
@@ -365,10 +436,11 @@ const {
   sections,
   kpis,
   legend,
+  visibleTableCount,
+  occupancyPercent,
   showBranchFilter,
   branchOptions,
   groupTabs,
-  statusOptions,
   selectedSaleId,
   selectedTable,
   billsOpen,
@@ -387,7 +459,6 @@ const {
   theme,
   openTable,
   openBill,
-  placementStyle,
   saleReferenceLabel,
   formatBusinessDate,
 } = useTablePlan();
@@ -399,31 +470,109 @@ const kpiIcons = {
   served: CheckCheck,
   netSales: Banknote,
 };
-const statusDots = {
-  available: "bg-green-500",
-  occupied: "bg-blue-500",
-  bill_requested: "bg-amber-500",
-  booked: "bg-violet-500",
-};
-const nodeColors = {
-  available: "!border-green-300 !bg-green-50 !text-green-900",
-  occupied: "!border-blue-400 !bg-blue-50 !text-blue-900",
-  bill_requested: "!border-amber-400 !bg-amber-50 !text-amber-900",
-  booked: "!border-violet-300 !bg-violet-50 !text-violet-900",
+const kpiTones = {
+  occupied: "occupied",
+  available: "available",
+  openBills: "booked",
+  outstanding: "bill_requested",
+  served: "served",
+  netSales: "available",
 };
 </script>
 <style scoped>
+.table-plan-kpi {
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--plan-border);
+  border-radius: 14px;
+  background: linear-gradient(
+    120deg,
+    var(--plan-wash),
+    var(--surface-base) 90%
+  );
+}
+.table-plan-kpi-icon {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: 9px;
+  background: var(--plan-icon);
+  color: var(--plan-accent);
+}
+.table-plan-occupancy :deep([role="progressbar"]) {
+  background: var(--plan-icon);
+}
+.table-plan-occupancy :deep([data-state] > [data-state]) {
+  background: var(--plan-accent);
+}
+.table-plan-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--outline-gray-1);
+  border-radius: 14px;
+  background: var(--surface-base);
+}
+.table-plan-filter {
+  border: 1px solid transparent !important;
+  border-radius: 9px !important;
+  color: var(--plan-ink) !important;
+  background: var(--plan-wash) !important;
+}
+.table-plan-filter[aria-pressed="true"] {
+  border-color: var(--plan-accent) !important;
+  box-shadow: 0 0 0 1px var(--plan-accent);
+}
+.table-plan-filter:hover {
+  filter: brightness(0.97);
+}
+.table-plan-filter-all {
+  --plan-accent: var(--ink-gray-8);
+  --plan-ink: var(--ink-gray-7);
+  --plan-wash: var(--surface-gray-2);
+}
+.table-plan-filter-count {
+  margin-left: 7px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.table-plan-group-icon {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  place-items: center;
+  border: 1px solid var(--outline-gray-1);
+  border-radius: 8px;
+  background: var(--surface-base);
+  color: var(--ink-gray-6);
+}
+.table-plan-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 184px), 1fr));
+  gap: 12px;
+}
+.table-plan-floor {
+  border: 1px solid var(--outline-gray-1);
+  border-radius: 16px;
+  background: var(--surface-base);
+}
 .table-plan-canvas {
-  background-color: #f8faf9;
-  background-image: radial-gradient(#d4dad6 1px, transparent 1px);
+  background-color: #f7f9fb;
+  background-image: radial-gradient(#d8e0e8 1px, transparent 1px);
   background-size: 20px 20px;
 }
 .table-plan-canvas[data-background="wood"] {
-  background-color: #eee3d4;
+  background-color: #f5efe6;
   background-image: repeating-linear-gradient(
     0deg,
     transparent 0 45px,
-    #cbb49b55 46px 48px
+    #cbb49b33 46px 48px
   );
 }
 .table-plan-canvas[data-background="tile"] {
@@ -445,9 +594,19 @@ const nodeColors = {
 .table-plan-canvas[data-background="terrazzo"] {
   background-color: #eeeae3;
 }
-.table-plan-node :deep(> span) {
-  width: 100%;
-  height: 100%;
-  white-space: normal;
+@media (max-width: 639px) {
+  .table-plan-toolbar > div {
+    width: 100%;
+  }
+  .table-plan-filter {
+    padding-inline: 8px !important;
+    font-size: 11px !important;
+  }
+  .table-plan-filter-count {
+    margin-left: 4px;
+  }
+  .table-plan-kpi {
+    padding: 12px;
+  }
 }
 </style>

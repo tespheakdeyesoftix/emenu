@@ -3,10 +3,27 @@
     class="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_5rem] border-b border-outline-gray-1 align-top last:border-b-0 sm:table-row"
   >
     <td class="hidden p-2 pt-3 text-ink-gray-5 sm:table-cell">
-      {{ index + 1 }}
+      <div class="flex items-center gap-2">
+        <Checkbox
+          :model-value="selected"
+          :disabled="disabled"
+          :aria-label="t('saleForm.selectRow', { row: index + 1 })"
+          @update:model-value="emit('select', Boolean($event))"
+        />
+        <span>{{ index + 1 }}</span>
+      </div>
     </td>
     <td class="col-span-2 min-w-0 p-2">
-      <SaleItemDescription :line="line" />
+      <div class="flex min-w-0 items-start gap-2">
+        <Checkbox
+          class="mt-2 sm:hidden"
+          :model-value="selected"
+          :disabled="disabled"
+          :aria-label="t('saleForm.selectRow', { row: index + 1 })"
+          @update:model-value="emit('select', Boolean($event))"
+        />
+        <SaleItemDescription class="min-w-0 flex-1" :line="line" />
+      </div>
     </td>
     <td class="row-start-2 p-2">
       <span class="mb-1 block text-xs text-ink-gray-5 sm:hidden">{{
@@ -84,12 +101,13 @@
   </tr>
 </template>
 <script setup lang="ts">
-import { Button, TextInput } from "frappe-ui";
+import { Button, Checkbox, TextInput } from "frappe-ui";
 import type { SaleFormLine } from "../../saleForm";
 import { useSaleFormContext } from "../../composables/useSaleForm";
 import SaleItemDescription from "./SaleItemDescription.vue";
 import SaleLineDiscountInput from "./SaleLineDiscountInput.vue";
-defineProps<{ line: SaleFormLine; index: number }>();
+defineProps<{ line: SaleFormLine; index: number; selected: boolean }>();
+const emit = defineEmits<{ select: [value: boolean] }>();
 const {
   t,
   currency,

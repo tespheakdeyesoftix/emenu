@@ -133,6 +133,7 @@ export function useSaleDetail(props: Readonly<SaleDetailProps>) {
       },
       { label: t("sales.columns.createdAt"), value: time(row.created_at) },
       { label: t("sales.columns.createdBy"), value: row.created_by_name },
+      { label: t("saleForm.createdSource"), value: row.created_source ? t("saleForm.sources." + row.created_source) : "" },
       {
         label: t("sales.columns.closedAt"),
         value: row.settled_at ? time(row.settled_at) : "",

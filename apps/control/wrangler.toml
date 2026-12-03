@@ -36,3 +36,7 @@ new_sqlite_classes = ["OrderEvents"]
 [[r2_buckets]]
 binding = "MEDIA"
 bucket_name = "angkor-emenu-media"
+
+[[r2_buckets]]
+binding = "SALE_ATTACHMENTS"
+bucket_name = "angkor-emenu-sale-attachments"

@@ -1023,6 +1023,58 @@ void main() {
     );
   });
 
+  test('working day bill lookup is scoped to managers and the active day', () async {
+    final database = RegisterDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    await prepare(database);
+    await database.startStoreAuthority('day_bill_epoch', 'Asia/Phnom_Penh');
+    final authority = RegisterAuthority(database, now: () => overnight);
+    await authority.execute(
+      commandId: 'opening_day',
+      operatorId: 'owner',
+      action: RegisterAction.openDay,
+      body: {},
+    );
+    for (final (id, dayId) in [
+      ('open_bill', 'opening_day'),
+      ('previous_bill', 'previous_day'),
+    ]) {
+      await database.into(database.heldBills).insert(
+        HeldBill(
+          id: id,
+          profileId: 'other_register',
+          workingDayId: dayId,
+          payload: jsonEncode({
+            'currency': 'USD',
+            'total_minor': 600,
+            'table_status': 'occupied',
+            'lines': [{'product_name': 'Iced tea', 'quantity': 1}],
+          }),
+          revision: 1,
+          updatedAt: overnight,
+        ),
+      );
+    }
+    final reports = RegisterShiftReports(database);
+    const request = {
+      'kind': 'day_bill',
+      'id': 'opening_day',
+      'bill_id': 'open_bill',
+      'profile_id': 'other_register',
+    };
+    final detail = await reports.read(profileId, 'manager', request);
+    expect(detail['status'], 'submitted');
+    expect(jsonRows(detail['lines']).single['product_name'], 'Iced tea');
+    await expectLater(
+      reports.read(profileId, 'staff', request),
+      throwsA(errorCode('SHIFT_DETAILS_UNAVAILABLE')),
+    );
+    await expectLater(
+      reports.read(profileId, 'manager', {...request, 'bill_id': 'previous_bill'}),
+      throwsA(errorCode('SHIFT_DETAILS_UNAVAILABLE')),
+    );
+  });
+
   test('store reconciliation keeps the drawer blind and reopens the saved shift offline', () async {
     final database = RegisterDatabase(NativeDatabase.memory());
     addTearDown(database.close);
@@ -1584,6 +1636,19 @@ void main() {
       expect(records.sales.single.$1.id, 'lan_hold');
       expect(records.discarded.single.billId, 'lan_void_bill');
       expect(records.discarded.single.operatorName, 'cashier');
+
+      final closedShiftSnapshot = snapshot('night');
+      (closedShiftSnapshot['context'] as Map).remove('cashier_shift');
+      await database.saveSnapshot(profileId, closedShiftSnapshot);
+      final archived = await first.salesHistory(
+        firstGrant,
+        selection: (dates: null, shift: 'night', day: null),
+      );
+      expect(jsonObject(archived['history_scope'])['kind'], 'archive');
+      final historicalRecords = RegisterHistory.fromJson(archived);
+      expect(historicalRecords.sales.single.$1.id, 'lan_hold');
+      expect(historicalRecords.discarded.single.billId, 'lan_void_bill');
+      expect(historicalRecords.held, isEmpty);
 
       await host.revoke(secondOwner['device_id'] as String);
       await expectLater(

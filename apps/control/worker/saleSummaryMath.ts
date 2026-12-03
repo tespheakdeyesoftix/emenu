@@ -21,6 +21,10 @@ export type SummaryLine = DashboardLine & {
   unit_price_minor: number;
   tax_minor: number;
 };
+export type SummaryFact = {
+  line: SummaryLine | null;
+  metrics: SaleSummaryMetrics;
+};
 
 export type SummarySale = {
   id: string;
@@ -44,6 +48,12 @@ export type SummarySale = {
   table_name: string | null;
   table_group_id: string | null;
   table_group_name: string | null;
+  settled_by?: string | null;
+  cashier_name?: string | null;
+  customer_id?: string | null;
+  customer_name?: string | null;
+  delivery_company?: string | null;
+  delivery_company_name?: string | null;
 };
 export const emptyMetrics = (): SaleSummaryMetrics => ({
   bills: 0,
@@ -63,6 +73,12 @@ export function createSummaryAccumulator(
   currency: "USD" | "KHR",
   revenueGroups: { id: string; name: string }[] = [],
   revenueGroup = "",
+  onFacts?: (
+    sale: SummarySale,
+    facts: SummaryFact[],
+    bills: number,
+    guestCover: number,
+  ) => void,
 ) {
   const summary: SaleSummaryTotals = {
     ...emptyMetrics(),
@@ -231,6 +247,46 @@ export function createSummaryAccumulator(
       revenueGroup ? filteredTotal : convert(sale.total_minor),
     );
     days.set(day.date, day);
+    if (onFacts) {
+      const facts: SummaryFact[] = [];
+      lines.forEach((line, index) => {
+        if (!included[index]) return;
+        facts.push({
+          line,
+          metrics: {
+            ...emptyMetrics(),
+            quantity: line.quantity,
+            gross_minor: grossLines[index],
+            net_minor: netLines[index],
+            discount_minor: grossLines[index] - netLines[index],
+            tax_minor: convertedTaxLines[index],
+            total_minor: convertedTotalLines[index],
+          },
+        });
+      });
+      const residual = {
+        ...emptyMetrics(),
+        gross_minor: gross - selectedSum(grossLines),
+        net_minor: net - selectedSum(netLines),
+        tax_minor: revenueGroup ? 0 : convert(sale.tax_minor) - filteredTax,
+        total_minor: revenueGroup
+          ? 0
+          : convert(sale.total_minor) - filteredTotal,
+      };
+      residual.discount_minor = residual.gross_minor - residual.net_minor;
+      if (
+        !revenueGroup &&
+        (!lines.length ||
+          [
+            residual.gross_minor,
+            residual.net_minor,
+            residual.tax_minor,
+            residual.total_minor,
+          ].some(Boolean))
+      )
+        facts.push({ line: null, metrics: residual });
+      onFacts(sale, facts, bills, guestCover);
+    }
     if (
       group === "product" ||
       group === "category" ||
@@ -300,6 +356,18 @@ export function createSummaryAccumulator(
         month: [sale.business_date.slice(0, 7), sale.business_date.slice(0, 7)],
         year: [sale.business_date.slice(0, 4), sale.business_date.slice(0, 4)],
         pos_profile: [sale.profile_id, sale.profile_name],
+        cashier: [
+          sale.settled_by || "__unknown",
+          sale.cashier_name || sale.settled_by || "",
+        ],
+        customer: [
+          sale.customer_id || "__walk_in",
+          sale.customer_id ? sale.customer_name || sale.customer_id : "",
+        ],
+        delivery_company: [
+          sale.delivery_company || "__unknown",
+          sale.delivery_company_name || sale.delivery_company || "",
+        ],
         sale_type: [
           sale.sale_type || "__unknown",
           sale.sale_type_name || sale.sale_type || "",

@@ -10,12 +10,12 @@ import '../sales/sale/sale_history_entry.dart';
 import '../sales/sale/sale_service.dart';
 
 class SaleListService extends GetxService {
-  SaleListService(this.sales, {this.paged = false});
-  final bool paged;
+  SaleListService(this.sales, {this.historyBrowser = false});
+  final bool historyBrowser;
   // Index rows have the fields needed to filter, total and sort; a visible
   // batch is hydrated with quantities and financial columns in one request.
   final _overview = <String, Json>{};
-  bool get readingPages => _readingServer && paged;
+  bool get readingPages => _readingServer && historyBrowser;
 
   void loadVisible(Iterable<SaleHistoryEntry> entries) {
     if (_readingServer || _serverUnavailable || _overview.isEmpty || !_active) {
@@ -38,7 +38,8 @@ class SaleListService extends GetxService {
   Timer? _timer;
   StreamSubscription<RegisterHistory>? _watch;
   RegisterHistoryScope? _scope;
-  (String?, (String, RegisterHistoryPeriod, String)?, bool, bool)? _selection;
+  (String?, (String, RegisterHistoryPeriod, String)?, bool, bool, String?)?
+  _selection;
   Object _generation = Object();
   RegisterHistory? _local;
   List<Json> _server = const [];
@@ -71,6 +72,17 @@ class SaleListService extends GetxService {
   }
 
   HistorySelection? historySelection;
+  HistorySelection? get _readSelection {
+    if (historySelection case final selected?) return selected;
+    final end = _selection?.$5;
+    if (end == null) return null;
+    final start = DateTime.parse('${end}T00:00:00Z')
+        .subtract(const Duration(days: 6))
+        .toIso8601String()
+        .substring(0, 10);
+    return (dates: (from: start, to: end), shift: null, day: null);
+  }
+
   void selectPeriod(HistorySelection? next) {
     if (sales.mobileOrderMode) return;
     if (historySelection == next) return;
@@ -82,13 +94,22 @@ class SaleListService extends GetxService {
     if (!_active) return;
     final actor = register.operator.value?.id;
     final paired = register.paired.value;
-    final scope = register.snapshot.value == null || actor == null
-        ? null
-        : RegisterHistoryScope.fromContext(
-            register.context,
-            register.operatingContext,
-          );
-    final selection = (actor, scope?.key, paired, sales.mobileOrderMode);
+    final orderOnly = sales.mobileOrderMode;
+    RegisterHistoryScope? scope;
+    String? archiveDate;
+    if (register.snapshot.value != null && actor != null) {
+      final context = register.context;
+      final operating = register.operatingContext;
+      scope = RegisterHistoryScope.fromContext(context, operating);
+      if (scope == null && historyBrowser && !orderOnly) {
+        final profileId = historyObject(context['profile'])['id'];
+        if (profileId is String && operating['business_date'] is String) {
+          scope = RegisterHistoryScope.archive(profileId);
+          archiveDate = operating['business_date'] as String;
+        }
+      }
+    }
+    final selection = (actor, scope?.key, paired, orderOnly, archiveDate);
     if (!force && _selection == selection) return;
     if (_selection != selection) historySelection = null;
     unawaited(_watch?.cancel());
@@ -112,7 +133,7 @@ class SaleListService extends GetxService {
       unawaited(_loadPaired());
     } else {
       _watch = register.database
-          .watchSalesHistory(scope, selection: historySelection)
+          .watchSalesHistory(scope, selection: _readSelection)
           .listen(
             (data) {
               if (_current(generation)) {
@@ -144,7 +165,7 @@ class SaleListService extends GetxService {
     final generation = _generation;
     final read = _localRead = Completer<void>();
     try {
-      final range = historySelection;
+      final range = _readSelection;
       final data = range == null
           ? await register.readSalesHistory(actor)
           : await register.readFilteredSalesHistory(actor, range);
@@ -172,7 +193,9 @@ class SaleListService extends GetxService {
           _local = null;
         } else if (_local == null ||
             (error is PosApiError && error.status == 404)) {
-          _local = _legacyPairedSales(scope);
+          _local = scope.period == RegisterHistoryPeriod.archive
+              ? const RegisterHistory()
+              : _legacyPairedSales(scope);
         }
       });
     } finally {
@@ -217,11 +240,11 @@ class SaleListService extends GetxService {
     _hydratingRows = ids != null;
     if (ids != null) revision.value++;
     if (ids == null) _lastServerRead = DateTime.now();
+    final range = _readSelection;
     try {
       final rows = <Json>[];
       final overview = <String, Json>{};
       for (var page = 1; ; page++) {
-        final range = historySelection;
         final reply = range == null && ids == null
             ? await register.readSalesHistory(actor, serverPage: page)
             : await register.readFilteredSalesHistory(
@@ -253,7 +276,7 @@ class SaleListService extends GetxService {
         }
         rows.addAll(jsonRows(reply['sales']));
         if (ids != null) break;
-        if (paged && page == 1 && reply['history_overview'] is List) {
+        if (historyBrowser && page == 1 && reply['history_overview'] is List) {
           for (final row in jsonRows(reply['history_overview'])) {
             overview[row['id'] as String] = {...row, 'history_summary': true};
           }

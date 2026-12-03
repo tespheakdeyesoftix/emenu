@@ -121,6 +121,7 @@ export type ReceiptSettings = {
   };
 
 export type ProfileConfig = {
+  telegram_notifications?: import("./posProfileTelegram").PosProfileTelegramSettings;
   customer_display?: import('./customerDisplay').CustomerDisplaySettings;
   currency_rounding_enabled?: boolean;
   pos_receipt?: ReceiptSettings & {variants?: ReceiptSettings[]; variants_version?: number};

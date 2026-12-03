@@ -7,6 +7,8 @@ import {
 
 export function emptySaleDraft(): SaleFormDraft {
   return {
+    attachments: [],
+    newComments: [],
     documentSeriesId: "",
     documentNumber: "",
     branchId: "",
@@ -32,6 +34,9 @@ export function emptySaleDraft(): SaleFormDraft {
 export function saleDraftFromRecord(saved: SaleFormRecord): SaleFormDraft {
   return {
     ...emptySaleDraft(),
+    attachments: (saved.activity?.attachments ?? []).map((file) => ({
+      ...file,
+    })),
     documentSeriesId: saved.document_series_id || "",
     documentNumber: saved.document_number || "",
     branchId: saved.branch_id,
@@ -107,6 +112,8 @@ export function cloneSaleDraft(
 ): SaleFormDraft {
   return {
     ...source,
+    attachments: [],
+    newComments: [],
     documentNumber: "",
     lines: source.lines.map((line) => ({
       ...line,

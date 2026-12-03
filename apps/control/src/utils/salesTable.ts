@@ -1,6 +1,7 @@
 import type { SupportedCurrency } from "./currency";
 
 export type SaleRow = {
+  created_source?: "pos" | "admin";
   origin?: "pos" | "admin";
   payment_status?: "unpaid" | "partially_paid" | "paid";
   paid_minor?: number;
@@ -57,6 +58,7 @@ export const saleColumnDefinitions = [
   { key: "sale_type_name", label: "saleTypes.saleType", group: "sale", kind: "text", width: 110, defaultVisible: true },
   { key: "delivery_company_name", label: "sales.columns.deliveryCompany", group: "sale", kind: "text", width: 160 },
   { key: "status", label: "pages.orders.status", group: "sale", kind: "status", width: 110, defaultVisible: true },
+  { key: "created_source", label: "saleForm.createdSource", group: "sale", kind: "text", width: 120 },
   { key: "currency", label: "sales.columns.currency", group: "amounts", kind: "text", width: 85 },
   { key: "subtotal_minor", label: "sales.columns.subtotal", group: "amounts", kind: "money", width: 120 },
   { key: "discount_minor", label: "sales.columns.discount", group: "amounts", kind: "money", width: 115 },
@@ -149,6 +151,7 @@ export function saleColumnValue(sale: SaleRow, key: SaleColumnKey, translate: (k
   if (key === "sale_id") return sale.id;
   if (key === "activity_at") return formatSaleTimestamp(saleActivityTimestamp(sale), timeZone);
   if (key === "status") return translate("selling.statuses." + displaySaleStatus(sale));
+  if (key === "created_source") return sale.created_source ? translate("saleForm.sources." + sale.created_source) : "—";
   if (key === "business_date") return formatBusinessDate(sale.business_date);
   if (key === "table_label") return sale.table_label || sale.table_code || "";
   const value = sale[key as keyof SaleRow];

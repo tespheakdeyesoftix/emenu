@@ -5,11 +5,11 @@ export const controlModules = [
     id: "menu",
     label: "Menu",
     sections: [
-      ["overview", "catalog", "menus", "revenueGroups"],
+      ["overview", "catalog", "menus", "revenueGroups", "priceLists"],
       ["appearance", "banners", "qrDesigns"],
       ["reports"],
     ],
-    additionalPages: ["priceLists", "managePrices"],
+    additionalPages: ["managePrices"],
   },
   {
     id: "service",
@@ -21,8 +21,8 @@ export const controlModules = [
     id: "selling",
     label: "Selling",
     sections: [
-      ["sellingOverview", "salesList", "pendingSales", "tablePlan", "workingDays", "cashierShifts", "posCustomers"],
-      ["saleSummaryReport", "saleTransactionReport", "hourlySaleSummary", "topSaleReport", "paymentTypeBreakdown", "voidSaleReport"],
+      ["sellingOverview", "cashierShiftOverview", "salesList", "pendingSales", "tablePlan", "workingDays", "cashierShifts", "posCustomers"],
+      ["saleSummaryReport", "saleTransactionReport", "hourlySaleSummary", "topSaleReport", "paymentTypeBreakdown", "voidSaleReport", "saleAnalyticsReport"],
       [
         "posProfiles",
         "tables",
@@ -33,12 +33,13 @@ export const controlModules = [
         "printers",
       ],
     ],
+    shortcuts: [{ page: "priceLists", after: "posSaleTypes" }],
     additionalPages: [],
   },
   {
     id: "business",
     label: "Business",
-    sections: [["business", "branches", "users", "telegramNotifications"]],
+    sections: [["business", "branches", "users", "tags", "telegramNotifications"]],
     additionalPages: [],
   },
 ] as const satisfies readonly {
@@ -46,6 +47,7 @@ export const controlModules = [
   label: string;
   sections: readonly (readonly ControlPage[])[];
   additionalPages: readonly ControlPage[];
+  shortcuts?: readonly { page: ControlPage; after: ControlPage }[];
 }[];
 
 export type ControlModule = (typeof controlModules)[number]["id"];
@@ -58,4 +60,16 @@ export function hiddenModulePages(modules: readonly unknown[]): ControlPage[] {
   return controlModuleIds
     .filter((id) => modules.includes(id))
     .flatMap(controlModulePages);
+}
+
+// Shortcuts reuse their owning page's permissions and do not make a hidden module visible.
+export function controlModuleSections(id: ControlModule, canAccess: (page: ControlPage) => boolean = () => true): ControlPage[][] {
+  const module = controlModules.find(module => module.id === id)!;
+  if (!module.sections.some(section => section.some(canAccess))) return [];
+  const sections: ControlPage[][] = module.sections.map(section => [...section]);
+  if ("shortcuts" in module) for (const shortcut of module.shortcuts) {
+    const section = sections.find(section => section.includes(shortcut.after));
+    if (section && !section.includes(shortcut.page)) section.splice(section.indexOf(shortcut.after) + 1, 0, shortcut.page);
+  }
+  return sections.map(section => section.filter(canAccess)).filter(section => section.length > 0);
 }

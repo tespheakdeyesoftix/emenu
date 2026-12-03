@@ -15,12 +15,14 @@ class CategoryPickerField extends StatelessWidget {
     required this.onChanged,
     this.validator,
     this.emptyLabel,
+    this.showLabel = true,
   });
   final List<Json> categories;
   final String? value;
   final ValueChanged<String>? onChanged;
   final FormFieldValidator<String>? validator;
   final String? emptyLabel;
+  final bool showLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -72,7 +74,7 @@ class CategoryPickerField extends StatelessWidget {
         child: InputDecorator(
           isEmpty: path.isEmpty,
           decoration: InputDecoration(
-            labelText: 'sell_sort_category'.tr,
+            labelText: showLabel ? 'sell_sort_category'.tr : null,
             floatingLabelBehavior: FloatingLabelBehavior.always,
             enabled: onChanged != null,
             prefixIcon: const Icon(Icons.folder_outlined),

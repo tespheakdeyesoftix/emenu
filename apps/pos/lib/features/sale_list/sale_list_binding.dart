@@ -12,7 +12,7 @@ class SaleListBinding extends Bindings {
   void dependencies() {
     if (!Get.isRegistered<SaleListService>()) {
       Get.lazyPut<SaleListService>(
-        () => SaleListService(register.sales, paged: true),
+        () => SaleListService(register.sales, historyBrowser: true),
       );
     }
     if (!Get.isRegistered<SaleListController>()) {

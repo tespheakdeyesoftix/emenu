@@ -56,10 +56,8 @@ class ManageService extends GetxService {
     ),
   );
 
-  Future<List<Json>> categories() async => jsonRows(
-    (await _request(
-      (api, token) => api.request(ApiEndpoint.manageCategories, token: token),
-    ))['categories'],
+  Future<Json> productCreateOptions() => _request(
+    (api, token) => api.request(ApiEndpoint.manageCategories, token: token),
   );
 
   Future<String> upload(Uint8List bytes) async =>
@@ -67,6 +65,34 @@ class ManageService extends GetxService {
             (api, token) => api.uploadProductPhoto(token, bytes),
           ))['id']
           as String;
+
+  Future<Json> productDetail(String id) => _request(
+    (api, token) => api.request(
+      '${ApiEndpoint.manageProducts}/${Uri.encodeComponent(id)}',
+      token: token,
+    ),
+  );
+
+  Future<Json> updateProduct(String id, Json body, String command) => _request(
+    (api, token) => api.request(
+      '${ApiEndpoint.manageProducts}/${Uri.encodeComponent(id)}',
+      method: 'PATCH',
+      token: token,
+      commandId: command,
+      body: body,
+    ),
+  );
+
+  Future<Json> deleteProduct(String id, String revision, String command) =>
+      _request(
+        (api, token) => api.request(
+          '${ApiEndpoint.manageProducts}/${Uri.encodeComponent(id)}',
+          method: 'DELETE',
+          token: token,
+          commandId: command,
+          body: {'revision': revision},
+        ),
+      );
 
   Future<Json> create(Json product, String command) => _request(
     (api, token) => api.request(

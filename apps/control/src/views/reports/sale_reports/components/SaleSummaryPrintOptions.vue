@@ -16,6 +16,7 @@
         @update:model-value="options[key] = $event"
       />
     </div>
+    <slot />
     <fieldset class="mt-6 border-t border-slate-100 pt-4">
       <legend class="px-1 text-sm font-semibold">
         {{ t("saleSummary.print.columns") }}

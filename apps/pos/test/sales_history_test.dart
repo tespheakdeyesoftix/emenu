@@ -58,6 +58,28 @@ class HistoryRegister extends RegisterController {
   Completer<Json>? pendingServer;
   Completer<Json>? pendingDetail;
   int reads = 0;
+  final archiveReads = <HistorySelection>[];
+
+  @override
+  Future<Json> readFilteredSalesHistory(
+    String operatorId,
+    HistorySelection? selection, {
+    int? serverPage,
+    List<String>? ids,
+  }) async {
+    if (context['cashier_shift'] != null || selection == null) {
+      return readSalesHistory(operatorId, serverPage: serverPage);
+    }
+    archiveReads.add(selection);
+    return {
+      'history_scope': const RegisterHistoryScope.archive('register').toJson(),
+      'history_filters': historyParameters(selection),
+      if (serverPage == null)
+        ...const RegisterHistory().toJson()
+      else
+        'sales': [hostedSale('possale_aaaaaaaa')],
+    };
+  }
 
   @override
   Future<Json> readSalesHistory(
@@ -77,6 +99,8 @@ class HistoryRegister extends RegisterController {
     if (saleId != null) {
       return {
         ...rows.singleWhere((row) => row['id'] == saleId),
+        'business_id': 'business',
+        'profile_id': 'register',
         'lines': [
           for (final session in ['first submission', 'second submission'])
             {
@@ -216,6 +240,18 @@ void main() {
         'USD': 500,
       });
       expect(salesHistoryTotals(rows, SaleHistoryStatus.hold), {'USD': 500});
+
+      final archive = await db.salesHistory(
+        const RegisterHistoryScope.archive('register'),
+        selection: (
+          dates: (from: '2026-11-18', to: '2026-11-18'),
+          shift: null,
+          day: null,
+        ),
+      );
+      expect(archive.sales.map((row) => row.$1.id), contains('prior'));
+      expect(archive.discarded.single.billId, 'discard');
+      expect(archive.held, isEmpty);
     },
   );
 
@@ -271,6 +307,55 @@ void main() {
     await tester.pumpAndSettle();
     return register;
   }
+
+  testWidgets(
+    'closed shift sales stay visible and a server receipt can be reprinted',
+    (tester) async {
+      final register = await openHistory(tester, const Size(1340, 900));
+      register.installation.value = const RegisterInstallation(
+        id: 1,
+        apiOrigin: 'https://shop.example',
+        businessId: 'business',
+        businessSlug: 'shop',
+        profileId: 'register',
+        branchId: 'main',
+      );
+      (register.snapshot.value!['context'] as Map).remove('cashier_shift');
+      register.snapshot.refresh();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Sales from the last 7 days'), findsOneWidget);
+      expect(
+        register.archiveReads.first.dates?.to,
+        register.operatingContext['business_date'],
+      );
+      expect(find.text('#AAAAAAAA').hitTestable(), findsOneWidget);
+      expect(find.text('#BBBBBBBB'), findsNothing);
+      await tester.tap(find.text('#AAAAAAAA'));
+      await tester.pumpAndSettle();
+      expect(find.text('Coffee'), findsOneWidget);
+      expect(find.text('Reverse sale'), findsNothing);
+      expect(find.text('Void Bill'), findsNothing);
+      expect(find.text('Reopen Order'), findsNothing);
+      await tester.tap(find.text('Reprint'));
+      await tester.pumpAndSettle();
+      expect(find.text('Print another copy of #AAAAAAAA?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      Get.find<SaleListController>().service.selectPeriod(
+        (dates: null, shift: 'second', day: null),
+      );
+      await tester.pumpAndSettle();
+      expect(register.archiveReads.last.shift, 'second');
+      expect(find.text('Filtered sales history'), findsOneWidget);
+      expect(find.text('#AAAAAAAA'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+    },
+  );
 
   testWidgets(
     'pulling Sales reloads bills on a mobile register',

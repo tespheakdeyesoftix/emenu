@@ -1,0 +1,22 @@
+{
+  "title": "Cashier Shift Overview",
+  "exportSection": "Section",
+  "exportOperator": "Operator",
+  "dataAsOf": "Data as of",
+  "status": "Shift status",
+  "current": "Open shifts",
+  "closed": "Closed shifts",
+  "all": "All shifts",
+  "workingDay": "Working day",
+  "cashierShift": "Cashier shift",
+  "noDay": "No linked working day",
+  "performance": "Shift performance",
+  "drawer": "Cash drawer",
+  "activity": "Recent cash activity",
+  "payments": "Payments by method and currency",
+  "expectedCash": "Expected drawer cash",
+  "beforeVoids": "Sales before voids",
+  "netDiscounts": "Net discounts",
+  "unavailable": "Unavailable",
+  "incomplete": "Some saved exchange rates are unavailable. Affected totals cannot be calculated."
+}

@@ -45,7 +45,7 @@ export async function encryptTelegramToken(
   return btoa(String.fromCharCode(...iv, ...new Uint8Array(ciphertext)));
 }
 
-async function decryptTelegramToken(
+export async function decryptTelegramToken(
   env: Env,
   businessId: string,
   value: string,

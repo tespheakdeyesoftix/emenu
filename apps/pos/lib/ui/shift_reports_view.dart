@@ -17,6 +17,7 @@ import '../features/shifts/thermal_report_paper.dart';
 import '../features/shifts/shift_report_printing.dart';
 import '../shared/app_theme.dart';
 import '../shared/detail_dialog.dart';
+import '../shared/dialog_action_bar.dart';
 import '../shared/forms/app_selection_field.dart';
 import '../shared/surface_card.dart';
 import 'shared_widgets.dart';
@@ -155,37 +156,95 @@ class ShiftStatusPill extends StatelessWidget {
   }
 }
 
+enum ShiftDayReviewAction { close, checkAgain, openQueue }
+
+Future<bool> confirmWorkingDayClose(BuildContext context) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: Text('shift_confirm_close_day'.tr),
+      content: Text('shift_confirm_close_day_help'.tr),
+      scrollable: true,
+      actions: dialogActions([
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, false),
+          child: Text('cancel'.tr),
+        ),
+        RegisterButton(
+          'close_working_day',
+          onPressed: () => Navigator.pop(dialogContext, true),
+        ),
+      ]),
+    ),
+  );
+  return confirmed == true;
+}
+
 class ShiftDayReview extends StatelessWidget {
   const ShiftDayReview(
     this.details,
     this.business, {
-    required this.connected,
     required this.unsent,
     this.onReports,
+    this.onOpenBill,
     this.allowClose = true,
     this.incomplete = false,
+    this.availabilityHelp,
     this.register,
     super.key,
   });
 
   final Json details;
   final Json business;
-  final bool connected;
   final bool unsent;
   final bool allowClose, incomplete;
   final VoidCallback? onReports;
-  final String? register;
+  final void Function(BuildContext, Json)? onOpenBill;
+  final String? register, availabilityHelp;
+
+  bool get _blocked =>
+      unsent ||
+      incomplete ||
+      availabilityHelp != null ||
+      jsonRows(details['shifts']).any((row) => row['closed_at'] == null) ||
+      jsonRows(details['open_bills']).isNotEmpty;
+
+  Future<ShiftDayReviewAction?> show(
+    BuildContext context, {
+    required bool closeRequested,
+  }) async {
+    if (closeRequested && allowClose && !_blocked) {
+      return await confirmWorkingDayClose(context)
+          ? ShiftDayReviewAction.close
+          : null;
+    }
+    return showResponsiveDialog<ShiftDayReviewAction>(
+      context: context,
+      builder: (_) => this,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final shifts = jsonRows(details['shifts']);
     final active = shifts.where((row) => row['closed_at'] == null);
+    final closed = shifts.where((row) => row['closed_at'] != null);
     final bills = jsonRows(details['open_bills']);
-    final blocked = active.isNotEmpty || bills.isNotEmpty || unsent;
+    final blocked = _blocked;
     final totals = ShiftTotals(details, business);
     final timezone = business['timezone'] as String? ?? 'UTC';
     final date = details['business_date'] as String?;
     final fullScreen = usesFullScreenDetail(context);
+    final theme = Theme.of(context);
+    final secondary = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    _ShiftValue shiftRow(Json row, {required bool open}) => _ShiftValue(
+      (row['profile_name'] ?? 'shift_register'.tr).toString(),
+      (open ? 'open' : 'closed').tr,
+      detail:
+          "${shiftPerson(row, 'opened_by')} · ${shiftTimestamp(context, row['opened_at'], timezone, businessDate: date)}",
+    );
     final metrics = [
       ShiftMetric(
         'shift_net_sales',
@@ -203,13 +262,135 @@ class ShiftDayReview extends StatelessWidget {
         width: 560,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 8,
+          spacing: 12,
           children: [
-            Text(
-              shiftBusinessDate(context, date),
-              style: Theme.of(context).textTheme.titleMedium,
+            Wrap(
+              spacing: 10,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  formatReportDate(
+                    MaterialLocalizations.of(context),
+                    date,
+                    full: true,
+                  ),
+                  style: theme.textTheme.titleMedium,
+                ),
+                if (details['document_number'] case final String number)
+                  Text(number, style: secondary),
+              ],
             ),
+            if (blocked || !allowClose)
+              _DayCloseIssue(
+                icon: Icons.info_outline,
+                title: 'shift_day_blocked'.tr,
+                guidance:
+                    (blocked
+                        ? 'shift_day_blocked_help'
+                        : 'shift_day_close_permission')
+                    .tr,
+                highlighted: true,
+              )
+            else
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: ShiftStatusPill(
+                  'shift_day_ready'.tr,
+                  Icons.check_circle_outline,
+                  tone: ShiftStatusTone.positive,
+                ),
+              ),
+            if (incomplete || availabilityHelp != null)
+              _DayCloseIssue(
+                icon: Icons.sync_problem_outlined,
+                title:
+                    (incomplete
+                        ? 'shift_day_incomplete'
+                        : 'shift_day_register_unavailable')
+                    .tr,
+                guidance: (availabilityHelp ?? 'shift_day_reload_details').tr,
+              ),
+            if (unsent)
+              _DayCloseIssue(
+                icon: Icons.outbox_outlined,
+                title: 'shift_day_unsent_bills'.tr,
+                guidance: 'shift_day_send_bills_help'.tr,
+                details: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton(
+                    onPressed: () =>
+                        Navigator.pop(context, ShiftDayReviewAction.openQueue),
+                    child: Text('shift_pending_bills'.tr),
+                  ),
+                ),
+              ),
+            if (bills.isNotEmpty)
+              _DayCloseIssue(
+                icon: Icons.receipt_long_outlined,
+                title: "${'shift_day_open_bills'.tr} (${bills.length})",
+                guidance: 'shift_resolve_open_bill'.tr,
+                details: Material(
+                  type: MaterialType.transparency,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final row in bills) ...[
+                        const Divider(height: 12),
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          title: Text(_shiftDayBillLabel(row)),
+                          subtitle: Text([
+                            (row['profile_name'] ?? register ?? 'shift_register'.tr)
+                                .toString(),
+                            if (row['customer_name'] case final String name
+                                when name.trim().isNotEmpty)
+                              name,
+                          ].join(' · ')),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: 8,
+                            children: [
+                              Text(
+                                row['total_minor'] is int &&
+                                        row['currency'] is String
+                                    ? shiftAmount(row, 'total_minor')
+                                    : 'shift_unavailable'.tr,
+                                style: theme.textTheme.titleSmall,
+                              ),
+                              if (onOpenBill != null && row['id'] is String)
+                                const Icon(Icons.chevron_right),
+                            ],
+                          ),
+                          onTap: onOpenBill == null || row['id'] is! String
+                              ? null
+                              : () => onOpenBill!(context, row),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            if (active.isNotEmpty)
+              _DayCloseIssue(
+                icon: Icons.point_of_sale_outlined,
+                title: "${'shift_day_open_shifts'.tr} (${active.length})",
+                guidance: 'shift_resolve_open_shift'.tr,
+                details: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final row in active) ...[
+                      const Divider(height: 12),
+                      shiftRow(row, open: true),
+                    ],
+                  ],
+                ),
+              ),
             if (details['sales'] != null) ...[
+              Text('shift_sales_breakdown'.tr, style: theme.textTheme.titleSmall),
               if (fullScreen)
                 shiftPanels(metrics, minWidth: 150)
               else
@@ -226,56 +407,27 @@ class ShiftDayReview extends StatelessWidget {
                 totals.amount(totals.currencyRounding),
               ),
               if (totals.estimated) Text('shift_estimated_currency'.tr),
-              Text(
-                '${details['register_count']} ${'shift_registers'.tr} · ${shifts.length} ${'shift_shifts'.tr}',
-              ),
+              if (details['register_count'] case final int count)
+                Text(
+                  "${'shift_registers'.tr} ($count) · ${'shift_shifts'.tr} (${shifts.length})",
+                  style: secondary,
+                ),
             ],
-            const Divider(),
-            ShiftStatusPill(
-              (incomplete
-                      ? 'shift_day_incomplete'
-                      : blocked
-                      ? 'shift_day_blocked'
-                      : 'shift_day_ready')
-                  .tr,
-              incomplete || blocked
-                  ? Icons.info_outline
-                  : Icons.check_circle_outline,
-              tone: incomplete || blocked
-                  ? ShiftStatusTone.warning
-                  : ShiftStatusTone.positive,
-            ),
-            if (shifts.isNotEmpty)
-              Text(
-                'cashier_shift'.tr,
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
-            for (final row in shifts)
-              _ShiftValue(
-                (row['profile_name'] ?? 'shift_register'.tr).toString(),
-                (row['closed_at'] == null ? 'open' : 'closed').tr,
-                detail:
-                    "${shiftPerson(row, 'opened_by')} · ${shiftTimestamp(context, row['opened_at'], timezone, businessDate: date)}",
-              ),
-            if (bills.isNotEmpty)
-              Text(
-                'shift_resolve_open_bill'.tr,
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
-            for (final row in bills)
-              _ShiftValue(
-                "${row['profile_name'] ?? 'shift_register'.tr} · ${row['table_label'] ?? row['table_code'] ?? row['id']}",
-                row['total_minor'] is int && row['currency'] is String
-                    ? shiftAmount(row, 'total_minor')
-                    : 'shift_unavailable'.tr,
-                detail: row['customer_name'] as String?,
-              ),
-            if (unsent)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.sync_problem),
-                title: Text(register ?? 'shift_register'.tr),
-                subtitle: Text('UNSYNCED_DAY_SALES'.tr),
+            if (closed.isNotEmpty)
+              SurfaceCard(
+                padding: EdgeInsets.zero,
+                child: ExpansionTile(
+                  shape: const Border(),
+                  collapsedShape: const Border(),
+                  leading: const Icon(Icons.history),
+                  title: Text(
+                    "${'shift_day_closed_shifts'.tr} (${closed.length})",
+                  ),
+                  childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  children: [
+                    for (final row in closed) shiftRow(row, open: false),
+                  ],
+                ),
               ),
             for (final row in jsonRows(details['discrepancies']))
               ListTile(
@@ -307,14 +459,91 @@ class ShiftDayReview extends StatelessWidget {
             icon: const Icon(Icons.receipt_long_outlined),
             label: Text('shift_reports'.tr),
           ),
+        if (blocked)
+          OutlinedButton.icon(
+            onPressed: () =>
+                Navigator.pop(context, ShiftDayReviewAction.checkAgain),
+            icon: const Icon(Icons.refresh),
+            label: Text('shift_day_check_again'.tr),
+          ),
         if (allowClose)
           RegisterButton(
             'close_day',
-            onPressed: blocked || !connected
+            onPressed: blocked
                 ? null
-                : () => Navigator.pop(context, true),
+                : () async {
+                    final confirmed = await confirmWorkingDayClose(context);
+                    if (confirmed &&
+                        context.mounted &&
+                        ModalRoute.of(context)?.isCurrent == true) {
+                      Navigator.pop(context, ShiftDayReviewAction.close);
+                    }
+                  },
           ),
       ],
+    );
+  }
+}
+
+String _shiftDayBillLabel(Json row) {
+  final label = row['table_label']?.toString().trim() ?? '';
+  final table = label.isNotEmpty ? label : row['table_code'];
+  if (table is String && table.trim().isNotEmpty) {
+    return "${'table'.tr} $table";
+  }
+  final id = row['id'];
+  return id is String
+      ? shiftReportReference(id, row['document_number'])
+      : 'table_pending_bills'.tr;
+}
+
+class _DayCloseIssue extends StatelessWidget {
+  const _DayCloseIssue({
+    required this.icon,
+    required this.title,
+    required this.guidance,
+    this.details,
+    this.highlighted = false,
+  });
+
+  final IconData icon;
+  final String title, guidance;
+  final Widget? details;
+  final bool highlighted;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SurfaceCard(
+      padding: const EdgeInsets.all(14),
+      color: highlighted ? AppColors.warning.withValues(alpha: .08) : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 6,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 8,
+            children: [
+              Icon(
+                icon,
+                size: 19,
+                color: highlighted
+                    ? AppColors.warning
+                    : theme.colorScheme.onSurfaceVariant,
+              ),
+              Expanded(child: Text(title, style: theme.textTheme.titleSmall)),
+            ],
+          ),
+          Text(
+            guidance,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          ?details,
+        ],
+      ),
     );
   }
 }
@@ -1237,13 +1466,13 @@ class _ShiftReportDialogState extends State<ShiftReportDialog>
       final pages = _pagesFor(item, snapshot.data!);
       return SingleChildScrollView(
         key: PageStorageKey('shift-report-scroll-${item.name}'),
-        padding: const EdgeInsets.all(10),
+        padding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
         child: Container(
           key: ValueKey('shift-report-preview-${item.name}'),
-          padding: const EdgeInsets.all(10),
           color: Theme.of(context).colorScheme.surfaceContainer,
           child: Column(
-            spacing: 6,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 8,
             children: [for (final page in pages) page.preview()],
           ),
         ),
@@ -1291,13 +1520,23 @@ class _ShiftReportDialogState extends State<ShiftReportDialog>
             children: [
               AbsorbPointer(
                 absorbing: printing,
-                child: TabBar(
-                  controller: tabs,
-                  labelPadding: const EdgeInsets.symmetric(horizontal: 8),
-                  tabs: [
-                    for (final item in ShiftReportType.values)
-                      Tab(text: item.tabLabel.tr),
-                  ],
+                child: LayoutBuilder(
+                  builder: (context, box) {
+                    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+                    final scrollable = box.maxWidth < 460 * scale;
+                    return TabBar(
+                      controller: tabs,
+                      isScrollable: scrollable,
+                      tabAlignment: scrollable
+                          ? TabAlignment.start
+                          : TabAlignment.fill,
+                      labelPadding: const EdgeInsets.symmetric(horizontal: 8),
+                      tabs: [
+                        for (final item in ShiftReportType.values)
+                          Tab(text: item.tabLabel.tr),
+                      ],
+                    );
+                  },
                 ),
               ),
               Expanded(
@@ -1329,8 +1568,7 @@ class _ShiftReportDialogState extends State<ShiftReportDialog>
                   : _reopen,
               child: Text('reopen_shift'.tr),
             ),
-          if (data != null &&
-              (type != ShiftReportType.products || data['product_rows'] is List))
+          if (data != null && type.hasPrintData(data))
             RegisterButton(
               'shift_print',
               icon: Icons.print_outlined,

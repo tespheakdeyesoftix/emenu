@@ -266,6 +266,8 @@ class SaleListScreen extends GetView<SaleListController> {
         final scopeLabel =
             (service.historySelection != null
                     ? 'history_filtered_sales'
+                    : registerScope.period == RegisterHistoryPeriod.archive
+                    ? 'sales_recent_history'
                     : registerScope.period == RegisterHistoryPeriod.shift
                     ? 'sales_current_shift'
                     : 'sales_current_day')

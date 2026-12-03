@@ -463,3 +463,8 @@ Checkout (including quick pay), store imports, acknowledgments, local/server rec
 Reversals negate the original adjustment and payments even when the policy is subsequently disabled; `expected_currency_rounding_minor` guards the original amount. Reopening archives the paid snapshot and resets the active adjustment/rule; paying again evaluates the current policy.
 
 Deploy the migration and Worker, rebuild the POS app, refresh designated hosts and paired tills, then enable the policy. Synchronize pending sales on all tills before disabling it. A queued rounded payment rejected by a disabled policy stays saved and unsynced for review; re-enable the policy to sync it, then disable it after all queues clear. No tender, invoice or adjustment is silently rewritten.
+
+
+## POS Profile Telegram notification settings
+
+The admin POS Profile editor stores a bot token, chat ID and independent sale/shift/working-day close flags in its existing JSON configuration. Sending is handled by the separate POS project. Read credentials only with a selected profile session through `GET /api/integrations/pos/v1/settings/telegram-notifications`; normal profile responses contain metadata only. See [configuration and POS handoff](pos-profile-telegram-notifications.md).

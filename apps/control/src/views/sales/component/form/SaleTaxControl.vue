@@ -44,7 +44,10 @@
             >
               {{ t("saleForm.taxIncluded") }}
             </p>
-            <p v-if="!taxAvailable" class="m-0 text-xs text-ink-gray-5">
+            <p
+              v-if="!taxAvailable && !branchTaxRulesNeedingSetup.length"
+              class="m-0 text-xs text-ink-gray-5"
+            >
               {{
                 t(
                   taxRulesDisabled
@@ -54,6 +57,35 @@
                       : "saleForm.noBranchTaxRules",
                 )
               }}
+            </p>
+            <p
+              v-if="branchTaxRulesNeedingSetup.length"
+              class="m-0 text-xs text-ink-amber-7"
+              role="status"
+            >
+              {{
+                t("saleForm.branchTaxSetupRequired", {
+                  names: branchTaxRulesNeedingSetup
+                    .map((rule) => rule.tax_name)
+                    .join(", "),
+                })
+              }}
+            </p>
+            <Button
+              v-if="canManageBranchTax"
+              type="button"
+              variant="subtle"
+              :disabled="disabled"
+              @click="openBranchTaxSettings"
+            >
+              {{ t("saleForm.configureBranchTax") }}
+            </Button>
+            <p
+              v-if="branchTaxError"
+              class="m-0 text-xs text-ink-red-4"
+              role="alert"
+            >
+              {{ branchTaxError }}
             </p>
             <div class="flex justify-end pt-1">
               <Button type="button" variant="solid" @click="close">{{
@@ -77,6 +109,10 @@ const {
   disabled,
   taxAvailable,
   taxRulesDisabled,
+  branchTaxRulesNeedingSetup,
+  canManageBranchTax,
+  openBranchTaxSettings,
+  branchTaxError,
   taxInclusive,
   taxPopoverOpen,
   taxPopoverChoices,

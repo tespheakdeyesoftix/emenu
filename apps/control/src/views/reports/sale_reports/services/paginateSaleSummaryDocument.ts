@@ -6,9 +6,13 @@ export function paginateSaleSummaryDocument(doc: Document) {
   if (!source) throw Error("The report print layout is incomplete.");
   const footerTemplate = footer;
   const blocks = Array.from(source.children) as HTMLElement[];
-  const originalTable = source.querySelector<HTMLTableElement>("table");
-  const widths = Array.from(originalTable?.tHead?.rows[0]?.cells || []).map(
-    (cell) => cell.getBoundingClientRect().width,
+  const tableWidths = new Map(
+    Array.from(source.querySelectorAll("table")).map((table) => [
+      table,
+      Array.from(table.tHead?.rows[0]?.cells || []).map(
+        (cell) => cell.getBoundingClientRect().width,
+      ),
+    ]),
   );
   const pages: HTMLElement[] = [];
   doc.body.replaceChildren();
@@ -48,11 +52,16 @@ export function paginateSaleSummaryDocument(doc: Document) {
       continue;
     }
     const table = block as HTMLTableElement;
+    if (table.dataset.columnBand === "next" && current.content.children.length)
+      current = createPage();
     const rows = Array.from(table.tBodies[0]?.rows || []);
     const template = table.cloneNode(false) as HTMLTableElement;
     template.style.tableLayout = "fixed";
-    const columns = doc.createElement("colgroup");
-    for (const width of widths) {
+    const explicit = table.querySelector("colgroup");
+    const columns = explicit
+      ? (explicit.cloneNode(true) as HTMLTableColElement)
+      : doc.createElement("colgroup");
+    for (const width of explicit ? [] : tableWidths.get(table) || []) {
       const column = doc.createElement("col");
       column.style.width = width + "px";
       columns.append(column);

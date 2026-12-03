@@ -45,6 +45,14 @@ class LoginService extends GetxService {
   Future<void> rememberSelectedStaff(String businessId, String staffId) =>
       _saveLoginPreference('emenu.pos.login.staff.$businessId', staffId);
 
+  static String _accountKey(String businessId) =>
+      'emenu.pos.login.account.$businessId';
+
+  Future<String?> lastPasswordAccount(String businessId) async {
+    await _loginPreferenceWrites;
+    return register.access.vault.read(key: _accountKey(businessId));
+  }
+
   Future<void> _saveLoginPreference(String key, String value) {
     final write = _loginPreferenceWrites.then(
       (_) => register.access.vault.write(key: key, value: value),
@@ -55,6 +63,60 @@ class LoginService extends GetxService {
   }
 
   final PosApi Function(String) _apiFactory;
+
+  Future<String?> businessDisplayName(String slug) async {
+    final registers = register.businessRegisters;
+    final setup = register.installation.value;
+    String? displayName(Object? business) {
+      if (business is! Map || business['name'] is! String) return null;
+      final name = (business['name'] as String).trim();
+      return name.isEmpty ? null : name;
+    }
+
+    String? snapshotName(Json? snapshot) {
+      final context = snapshot?['context'];
+      final business = context is Map ? context['business'] : null;
+      return business is Map && business['id'] == setup?.businessId
+          ? displayName(business)
+          : null;
+    }
+
+    if (setup != null && setup.businessSlug == slug) {
+      final name =
+          snapshotName(register.snapshot.value) ??
+          snapshotName(
+            await register.database
+                .readSnapshot(setup.profileId)
+                .catchError((Object _) => null),
+          );
+      if (name != null) {
+        await registers?.rememberBusinessName(slug, name);
+        return name;
+      }
+    }
+    if (registers == null) return null;
+    final saved = await registers.savedBusinessName(slug);
+    if (saved != null) return saved;
+
+    final origin =
+        setup?.apiOrigin ??
+        register.pendingBusiness?.apiOrigin ??
+        registers.origin;
+    if (origin == null) return null;
+    final api = _apiFactory(origin);
+    try {
+      final response = await api.request(
+        ApiEndpoint.lookupBusiness,
+        query: {'slug': slug},
+      );
+      final name = displayName(response['business']);
+      if (name != null) await registers.rememberBusinessName(slug, name);
+      return name;
+    } finally {
+      api.close();
+    }
+  }
+
   final profiles = <Json>[].obs;
   final switchProfiles = <Json>[].obs;
   String? _switchScope;
@@ -184,6 +246,7 @@ class LoginService extends GetxService {
   String? _discoveryToken;
   String? _email;
   String? _slug;
+  String? _loginIdentifier;
 
   /// Activate and join a store from a fresh login screen. Never trust QR
   /// metadata for authorization or use it to choose the authentication server.
@@ -217,9 +280,16 @@ class LoginService extends GetxService {
           p['branch_id'] == setup.branchId)) {
         throw const FormatException('WRONG_PROFILE');
       }
-      await _activateProfile(api, discovery, setup.profileId,
-        email: email, slug: setup.businessSlug,
-        pairing: invite, pairingLabel: label.trim());
+      await _activateProfile(
+        api,
+        discovery,
+        setup.profileId,
+        email: email,
+        slug: setup.businessSlug,
+        loginIdentifier: identifier.trim(),
+        pairing: invite,
+        pairingLabel: label.trim(),
+      );
       _clearDiscovery();
     } finally {
       if (discovery != null) await _logout(api, discovery);
@@ -281,6 +351,7 @@ class LoginService extends GetxService {
       _discoveryToken = token;
       _email = email;
       _slug = businessSlug;
+      _loginIdentifier = identifier.trim();
       if (eligible.isEmpty) {
         register.stage.value = RegisterStage.needsPosProfile;
         return;
@@ -481,6 +552,7 @@ class LoginService extends GetxService {
       profileId,
       email: _email!,
       slug: _slug!,
+      loginIdentifier: _loginIdentifier,
       loginSelection: true,
       recoverPairing: recoverPairing,
     );
@@ -495,6 +567,7 @@ class LoginService extends GetxService {
     String profileId, {
     required String email,
     required String slug,
+    String? loginIdentifier,
     String? expectedOperatorId,
     int? destination,
     bool loginSelection = false,
@@ -583,6 +656,14 @@ class LoginService extends GetxService {
         }
       },
     );
+    if (loginIdentifier != null) {
+      final businessId = register.installation.value!.businessId;
+      try {
+        await _saveLoginPreference(_accountKey(businessId), loginIdentifier);
+      } catch (_) {
+        // Sign-in succeeds even if the device cannot save the preference.
+      }
+    }
     register.stage.value = RegisterStage.ready;
   }
 
@@ -873,6 +954,7 @@ class LoginService extends GetxService {
     _discoveryToken = null;
     _email = null;
     _slug = null;
+    _loginIdentifier = null;
     profiles.clear();
     activationBusinesses.clear();
   }

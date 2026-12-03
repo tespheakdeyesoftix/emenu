@@ -54,6 +54,7 @@ export type SaleDetail = {
   duplicate_sales?: SaleDocumentDuplicates["duplicate_sales"];
   duplicate_count?: number;
   sale: SaleRow & {
+    activity?: import("../../../../../shared/saleActivity").SaleActivity;
     timezone: string;
     updated_by_name?: string | null;
     table_group_name: string | null;

@@ -22,7 +22,7 @@ class LoginPinForm extends GetView<LoginController> {
           initialValue: selected,
           isExpanded: true,
           items: [
-            for (final user in controller.register.staff)
+            for (final user in controller.pinStaff)
               DropdownMenuItem(
                 value: user.id,
                 child: Text(user.displayName, overflow: TextOverflow.ellipsis),

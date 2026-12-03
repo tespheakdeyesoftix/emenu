@@ -51,11 +51,18 @@ class ShiftReportPrinting {
     required bool day,
     required Json context,
     required bool manager,
-    required Future<Json> Function() readSummary,
+    required Future<Json> Function({
+      required bool includeBills,
+      required bool includeProducts,
+    })
+    readReport,
   }) async {
     final reports = await database.reportSettings(installation.profileId);
     final settings = day ? reports.day : reports.shift;
-    if (!settings.autoPrint) return;
+    final types = ShiftReportType.values.where(
+      settings.autoPrintReports.contains,
+    );
+    if (types.isEmpty) return;
     final devices = await thermalPrinters(
       installation,
       jsonRows(context['printers']),
@@ -73,26 +80,48 @@ class ShiftReportPrinting {
             true) {
       throw const FormatException('report_select_physical_printer');
     }
-    final data = await readSummary();
+    final data = await readReport(
+      includeBills: types.any((type) => type.needsBills),
+      includeProducts: types.contains(ShiftReportType.products),
+    );
     final locale = Get.locale ?? const Locale('en');
     final material = await GlobalMaterialLocalizations.delegate.load(locale);
-    final lines = shiftReportLines(
-      material,
-      data,
-      jsonObject(context['business']),
-      ShiftReportType.sales,
-      day: day,
-      manager: manager,
-      generatedAt: DateTime.now().toUtc(),
-      settings: settings,
-      use24: WidgetsBinding.instance.platformDispatcher.alwaysUse24HourFormat,
-      register: context['profile']?['name']?.toString(),
-      branch: context['profile']?['branch_name']?.toString(),
-    );
+    final generatedAt = DateTime.now().toUtc();
     final reference = shiftReportReference(id, data['document_number']);
-    final title =
-        '${(day ? 'report_working_day_title' : 'report_shift_title').tr} $reference';
-    await printThermal(ThermalReportPage.paginate(lines), title, device);
+    final period = (day ? 'report_working_day_title' : 'report_shift_title').tr;
+    (Object, StackTrace)? firstFailure;
+    for (final type in types) {
+      try {
+        if (!type.hasPrintData(data)) {
+          throw const FormatException('SHIFT_DETAILS_UNAVAILABLE');
+        }
+        final lines = shiftReportLines(
+          material,
+          data,
+          jsonObject(context['business']),
+          type,
+          day: day,
+          manager: manager,
+          generatedAt: generatedAt,
+          settings: settings,
+          use24:
+              WidgetsBinding.instance.platformDispatcher.alwaysUse24HourFormat,
+          register: context['profile']?['name']?.toString(),
+          branch: context['profile']?['branch_name']?.toString(),
+        );
+        final sent = await printThermal(
+          ThermalReportPage.paginate(lines),
+          '$period · ${type.label.tr} · $reference',
+          device,
+        );
+        if (!sent) throw const FormatException('PRINT_FAILED');
+      } catch (error, stack) {
+        firstFailure ??= (error, stack);
+      }
+    }
+    if (firstFailure != null) {
+      Error.throwWithStackTrace(firstFailure.$1, firstFailure.$2);
+    }
   }
 
   Future<bool> printThermal(

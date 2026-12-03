@@ -39,6 +39,7 @@ import { useSaleFormPrint } from "./useSaleFormPrint";
 import { useSaleFormLayout } from "./useSaleFormLayout";
 import { saleTaxDefaults, useSaleFormAmounts } from "./useSaleFormAmounts";
 import { useSaleBillDiscount } from "./useSaleBillDiscount";
+import { useSaleActivity } from "./useSaleActivity";
 
 export type SaleFormProps = { saleId?: string; open?: boolean };
 const formKey: InjectionKey<ReturnType<typeof useSaleForm>> =
@@ -73,6 +74,14 @@ export function useSaleForm(
     saveError = ref(""),
     discardOpen = ref(false),
     initial = ref("");
+  const branchTaxEditorOpen = ref(false),
+    branchTaxError = ref("");
+  const canManageBranchTax = computed(
+    () =>
+      !draft.value.profileId &&
+      store.accessibleControlPages?.includes("branches") &&
+      !store.isReadOnly,
+  );
   const quote = ref<SaleFormQuote | null>(null);
   let loadRequest: AbortController | undefined,
     contextRequest: AbortController | undefined;
@@ -89,6 +98,7 @@ export function useSaleForm(
       store.business.currency,
   );
   const items = useSaleItems(draft, currency);
+  const activity = useSaleActivity(draft, record);
   const itemEditor = useSaleItemEditor(draft, currency, api, scope);
   const payments = useSalePayments(draft, context, quote, currency, record);
   const layout = useSaleFormLayout({ draft, options, context });
@@ -130,6 +140,7 @@ export function useSaleForm(
   const disabled = computed(
     () =>
       saving.value ||
+      activity.uploadingAttachments.value ||
       printLoading.value ||
       contextLoading.value ||
       Boolean(blocked.value),
@@ -160,7 +171,7 @@ export function useSaleForm(
           Number(draft.value.guests) >= 1 &&
           Number(draft.value.guests) <= 1000)),
   );
-  const payload = computed(() => ({
+  const financialPayload = computed(() => ({
     document_number: draft.value.documentNumber.trim() || null,
     document_series_id: draft.value.documentSeriesId || null,
     branch_id: draft.value.branchId,
@@ -193,6 +204,10 @@ export function useSaleForm(
       reference: payment.reference || null,
     })),
   }));
+  const payload = computed(() => ({
+    ...financialPayload.value,
+    activity: activity.activityPayload.value,
+  }));
   const ready = computed(
     () =>
       !loading.value &&
@@ -206,7 +221,7 @@ export function useSaleForm(
   const quoteState = useSaleQuote({
     api,
     scope,
-    payload,
+    payload: financialPayload,
     record,
     ready,
     quote,
@@ -218,6 +233,7 @@ export function useSaleForm(
       !payments.paymentEditorOpen.value &&
       ready.value &&
       fieldsValid.value &&
+      activity.activityValid.value &&
       Boolean(quote.value) &&
       !quoteState.quoteLoading.value &&
       !quoteState.quoteError.value,
@@ -323,6 +339,20 @@ export function useSaleForm(
       await loadContext(true);
     } catch (cause) {
       error.value =
+        cause instanceof Error ? cause.message : t("saleForm.loadFailed");
+    }
+  }
+  function openBranchTaxSettings() {
+    if (disabled.value || !canManageBranchTax.value) return;
+    amounts.setTaxPopoverOpen(false);
+    branchTaxEditorOpen.value = true;
+  }
+  async function refreshBranchTaxSettings() {
+    branchTaxError.value = "";
+    try {
+      await loadContext(false);
+    } catch (cause) {
+      branchTaxError.value =
         cause instanceof Error ? cause.message : t("saleForm.loadFailed");
     }
   }
@@ -439,7 +469,7 @@ export function useSaleForm(
     initial.value = snapshot();
   }
   function cloneSale() {
-    if (saving.value) return;
+    if (disabled.value) return;
     const copy = cloneSaleDraft(
       draft.value,
       context.value?.business_date || draft.value.postingDate,
@@ -479,7 +509,11 @@ export function useSaleForm(
     return save("new");
   }
   function requestClose() {
-    if (!saving.value && !printLoading.value) {
+    if (
+      !saving.value &&
+      !printLoading.value &&
+      !activity.uploadingAttachments.value
+    ) {
       if (dirty.value) discardOpen.value = true;
       else emit("close");
     }
@@ -516,8 +550,7 @@ export function useSaleForm(
     {
       label: t("saleForm.clone"),
       icon: "lucide-copy",
-      disabled:
-        saving.value || printLoading.value || !selectedLines.value.length,
+      disabled: disabled.value || !selectedLines.value.length,
       onClick: cloneSale,
     },
   ]);
@@ -569,6 +602,7 @@ export function useSaleForm(
     ...choices,
     ...amounts,
     ...billDiscount,
+    ...activity,
     ...items,
     selectProduct,
     ...itemEditor,
@@ -579,6 +613,11 @@ export function useSaleForm(
     ...printing,
     secondaryActions,
     linkedSaleId,
+    branchTaxEditorOpen,
+    branchTaxError,
+    canManageBranchTax,
+    openBranchTaxSettings,
+    refreshBranchTaxSettings,
     openLinkedSale,
     closeLinkedSale,
   };

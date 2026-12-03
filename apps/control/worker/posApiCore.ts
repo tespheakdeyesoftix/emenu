@@ -1,3 +1,4 @@
+import { posProfileTelegramView } from "../../../shared/posProfileTelegram";
 import { permissionSql } from "./posPermissions";
 import type { UserPermission } from "../../../shared/userPermissions";
 import type { Env } from "./index";
@@ -365,6 +366,7 @@ function normalizeProfileConfig(config: ProfileConfig): ProfileConfigView {
   const defaultTaxRule = taxRules.find(({ id }) => id === config.default_tax_rule_id) ?? null;
   return {
     ...settings,
+    telegram_notifications: posProfileTelegramView(config.telegram_notifications),
     show_cash_float_closing_amount: config.show_cash_float_closing_amount ?? true,
     accept_online_order: config.accept_online_order ?? false,
     default_menu_id: config.default_menu_id ?? null,

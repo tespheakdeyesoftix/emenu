@@ -6,6 +6,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../sales/sale/sale_history_entry.dart';
 import '../../core/sale_types.dart';
+import '../../core/register_history_scope.dart';
 import 'history_browser.dart';
 import 'sale_list_services.dart';
 import 'widgets/sale_detail_dialog_widget.dart';
@@ -160,6 +161,7 @@ class SaleListController extends GetxController {
       timeZone: zone,
       isCurrent: () => service.isCurrent(generation),
       afterChange: service.refresh,
+      readOnly: service.scope?.period == RegisterHistoryPeriod.archive,
       loadServer: entry.serverOnly
           ? () => service.loadDetail(entry, generation)
           : null,

@@ -1,0 +1,15 @@
+# Working-day and cashier-shift reports
+
+Working Days, Cashier Shifts, their record details, and the report buttons in Cashier Shift Overview share `OperationSummaryPreview` and `useOperationSummaryPrint`. The modal offers Sale Summary, Sale Transaction, Sale Product Summary and Cash Drawer Summary, with A4 and 80mm receipt paper. Reference buttons in the lists and overview open record details; report buttons open the report modal. Overview reference links respect the separate Working Days/Cashier Shifts page permissions.
+
+Sale Transaction contains the existing currency-aware Sale Breakdown summary, paid Sale Transaction table and Void Bill table. It omits revenue-group and payment breakdowns. Its values reuse the same report snapshot and calculations as Sale Summary. Both report types show the saved bill discount before the Amount column, including signed reversal discounts in the void table. Amount remains the saved total plus tips and currency rounding; the informational discount is not subtracted again.
+
+The shared summary API adds `discount_minor` to transaction and void rows. The underlying native day/shift bill rows expose the same saved field. Existing tenant, role, period and closed-sale/cancellation/reversal scope remains unchanged. Sale Transaction is a presentation of this existing report snapshot, so changing report type or paper does not issue another API request.
+
+Lists/details use `/api/admin/pos/{working-days|cashier-shifts}/{id}/summary-report`. Overview reports use `/api/admin/pos/cashier-shift-overview/{working-days|cashier-shifts}/{id}/summary-report`, preserving the overview permission when management pages are disabled.
+
+In Sale Summary, **Show / hide sections** controls the report header, day/shift metadata, sale breakdown, revenue groups, payments, sale transactions and void bills. These choices apply to both preview and printing. At least one result section remains visible. Changes save immediately to `operation-sale-summary-sections-v1:{businessId}:{userId}` and restore when opening a report, including across the list, detail and overview entry points. Preferences are isolated per business/user. Corrupt or unavailable storage falls back safely; unknown/malformed fields do not suppress valid controls. The other report types retain their own complete layout and are unaffected by Sale Summary visibility.
+
+`operationSummaryDocument.ts` builds and formats report content; `operationAdditionalReports.ts` selects report layouts. `operationSummaryPreferences.ts` validates the stored schema, and `useOperationSummarySections.ts` handles reactive visibility and storage. UI controls use Frappe UI.
+
+Validation covers both period kinds, paper sizes and languages, saved/signed discounts, visibility, storage restoration/isolation, independent overview report URLs and cancellation of stale requests. Focused suites: `operation-summary-print.test.mjs`, `operation-summary-controls.test.mjs`; API scenarios: Admin operation summary reports and Cashier Shift Overview in `pos-api.test.mjs`.

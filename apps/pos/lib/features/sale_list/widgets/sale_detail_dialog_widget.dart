@@ -37,6 +37,7 @@ class SaleDetailDialogWidget extends StatefulWidget {
     required this.isCurrent,
     required this.afterChange,
     this.loadServer,
+    this.readOnly = false,
   });
 
   final SaleHistoryEntry entry;
@@ -46,6 +47,7 @@ class SaleDetailDialogWidget extends StatefulWidget {
   final bool Function() isCurrent;
   final VoidCallback afterChange;
   final Future<Json> Function()? loadServer;
+  final bool readOnly;
 
   Future<void> openFromDesk(BuildContext context) async {
     final load = loadServer!;
@@ -105,6 +107,7 @@ class SaleDetailDialogWidget extends StatefulWidget {
 class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
   late Future<Json>? _server = widget.loadServer?.call();
   bool _opening = false;
+  bool _printing = false;
 
   SaleHistoryEntry get _entry => widget.entry;
   SaleService get _service => widget.service;
@@ -235,7 +238,25 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
     _reopenButton(paid),
   ]);
 
-  Future<void> _receipt() => _service.printCompletedSale(_entry.sale!);
+  Widget _reprintButton({Json? hosted}) => FilledButton.icon(
+    onPressed: _printing || !widget.isCurrent()
+        ? null
+        : () async {
+            if (_printing || !widget.isCurrent()) return;
+            setState(() => _printing = true);
+            try {
+              if (hosted == null) {
+                await _service.printCompletedSale(_entry.sale!);
+              } else {
+                await _service.printHostedPaidSale(hosted);
+              }
+            } finally {
+              if (mounted) setState(() => _printing = false);
+            }
+          },
+    icon: const Icon(Icons.receipt_long_outlined),
+    label: Text('receipt_reprint'.tr),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -299,7 +320,8 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
                 ),
               ),
             const Divider(height: 1),
-            if (_entry.serverOnly) _pendingBillControl(banner: true),
+            if (_entry.serverOnly && !widget.readOnly)
+              _pendingBillControl(banner: true),
             if (fullScreen)
               Expanded(
                 child: ColoredBox(
@@ -342,8 +364,9 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
                 padding: const EdgeInsets.all(12),
                 child: DialogActionBar(
                   children: [
-                    if (_entry.serverOnly) _pendingBillControl(banner: false),
-                    if (_entry.bill != null) ...[
+                    if (_entry.serverOnly && !widget.readOnly)
+                      _pendingBillControl(banner: false),
+                    if (_entry.bill != null && !widget.readOnly) ...[
                       Obx(
                         () => TextButton(
                           onPressed: _service.canVoidBills ? _voidBill : null,
@@ -360,18 +383,31 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
                         child: Text('sales_resume'.tr),
                       ),
                     ],
-                    if (_service.paidBillForReopen(sale) case final Json paid)
-                      _reopenButton(paid),
-                    if (_entry.serverOnly &&
-                        _entry.status == SaleHistoryStatus.closed)
+                    if (!widget.readOnly)
+                      if (_service.paidBillForReopen(sale) case final Json paid)
+                        _reopenButton(paid),
+                    if (_entry.serverOnly)
                       FutureBuilder<Json>(
                         future: _server,
-                        builder: (_, result) => result.hasData
-                            ? _hostedCorrectionButtons(result.requireData)
-                            : const SizedBox.shrink(),
+                        builder: (_, result) {
+                          final paid = result.data;
+                          if (paid == null ||
+                              paid['id'] != _entry.id ||
+                              paid['status'] != 'paid') {
+                            return const SizedBox.shrink();
+                          }
+                          return DialogActionBar(
+                            children: [
+                              if (!widget.readOnly &&
+                                  _entry.status == SaleHistoryStatus.closed)
+                                _hostedCorrectionButtons(paid),
+                              _reprintButton(hosted: paid),
+                            ],
+                          );
+                        },
                       ),
                     if (sale != null) ...[
-                      if (_entry.reversalStatus == null)
+                      if (!widget.readOnly && _entry.reversalStatus == null)
                         Obx(
                           () => _service.canReverseSale(sale)
                               ? TextButton(
@@ -380,11 +416,7 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
                                 )
                               : const SizedBox.shrink(),
                         ),
-                      FilledButton.icon(
-                        onPressed: _receipt,
-                        icon: const Icon(Icons.receipt_long_outlined),
-                        label: Text('receipt_reprint'.tr),
-                      ),
+                      _reprintButton(),
                     ],
                     if (!fullScreen)
                       TextButton(

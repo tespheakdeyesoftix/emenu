@@ -7,7 +7,9 @@
     @close="$emit('close')"
   >
     <div :aria-busy="loading" class="space-y-4">
-      <div class="grid gap-3 sm:max-w-xl sm:grid-cols-2">
+      <div
+        class="grid gap-3 sm:max-w-3xl sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"
+      >
         <Select
           v-model="reportType"
           :label="t('operations.report.reportType')"
@@ -25,6 +27,29 @@
           variant="outline"
           class="w-full"
         />
+        <Popover v-if="sectionOptions?.length">
+          <template #trigger
+            ><Button
+              variant="outline"
+              size="lg"
+              icon-left="lucide-panels-top-left"
+              :disabled="loading || printing"
+              >{{ t("operations.report.showSections") }}</Button
+            ></template
+          >
+          <div class="grid max-h-[65dvh] min-w-64 gap-4 overflow-auto p-4">
+            <Switch
+              v-for="section in sectionOptions"
+              :key="section.key"
+              :model-value="section.visible"
+              :label="section.label"
+              :disabled="printing || section.disabled"
+              @update:model-value="
+                $emit('section', section.key, Boolean($event))
+              "
+            />
+          </div>
+        </Popover>
       </div>
       <LoadingText
         v-if="loading"
@@ -71,6 +96,8 @@ import {
   Alert,
   Button,
   LoadingText,
+  Popover,
+  Switch,
   Select,
   type SelectOption,
 } from "frappe-ui";
@@ -79,6 +106,7 @@ import { useI18n } from "vue-i18n";
 import ModalPanel from "../../../components/ModalPanel.vue";
 import type { OperationSummaryPaper } from "../services/operationSummaryDocument";
 import type { OperationReportType } from "../../../../../../shared/posOperations";
+import type { OperationSummarySection } from "../services/operationSummaryPreferences";
 
 const paper = defineModel<OperationSummaryPaper>("paper", { required: true });
 const reportType = defineModel<OperationReportType>("reportType", {
@@ -93,7 +121,18 @@ defineProps<{
   error: string;
   paperOptions: SelectOption[];
   reportTypeOptions: SelectOption[];
+  sectionOptions?: {
+    key: OperationSummarySection;
+    label: string;
+    visible: boolean;
+    disabled: boolean;
+  }[];
 }>();
-defineEmits<{ close: []; print: []; retry: [] }>();
+defineEmits<{
+  close: [];
+  print: [];
+  retry: [];
+  section: [key: OperationSummarySection, visible: boolean];
+}>();
 const { t } = useI18n();
 </script>

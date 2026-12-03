@@ -25,9 +25,7 @@ class LoginPasswordForm extends GetView<LoginController> {
           controller: controller.account,
           autocorrect: false,
           enableSuggestions: false,
-          onChanged: setup == null
-              ? (_) => controller.resetBusinessSelection()
-              : null,
+          onChanged: controller.accountChanged,
           label: setup == null ? 'activation_identifier' : 'username_or_email',
           enabled: !busy,
         ),
@@ -60,7 +58,7 @@ class LoginPasswordForm extends GetView<LoginController> {
           'sign_in',
           onPressed: canSubmit ? controller.signIn : null,
         ),
-        if (setup != null && controller.register.staff.isNotEmpty)
+        if (setup != null && controller.pinStaff.isNotEmpty)
           TextButton(
             onPressed: busy ? null : controller.showPinLogin,
             child: Text('pin_login'.tr),

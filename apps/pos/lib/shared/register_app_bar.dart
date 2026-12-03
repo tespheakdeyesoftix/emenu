@@ -40,6 +40,7 @@ class RegisterAppBar extends StatelessWidget {
       }
       final controls = Align(
         alignment: AlignmentDirectional.centerEnd,
+        widthFactor: 1,
         child: Wrap(
           alignment: WrapAlignment.end,
           crossAxisAlignment: WrapCrossAlignment.center,
@@ -99,7 +100,7 @@ class RegisterAppBar extends StatelessWidget {
         spacing: 8,
         children: [
           Expanded(child: heading),
-          if (actions.isNotEmpty) Flexible(child: controls),
+          if (actions.isNotEmpty) Expanded(child: controls),
         ],
       );
       return middle == null

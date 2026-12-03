@@ -6,6 +6,7 @@ import type {
   OperationReportType,
 } from "../../../../../../shared/posOperations";
 import { useAdminStore } from "../../../stores/admin";
+import { useOperationSummarySections } from "./useOperationSummarySections";
 import {
   operationSummaryContent,
   operationSummaryHtml,
@@ -18,7 +19,8 @@ import {
 } from "../../reports/sale_reports/services/printSaleSummaryDocument";
 
 export function useOperationSummaryPrint(
-  props: Readonly<{ recordId: string; open?: boolean }>,
+  props?: Readonly<{ recordId: string; open?: boolean }>,
+  config: { basePath?: string; contextKey?: () => string } = {},
 ) {
   const { t, locale } = useI18n();
   const store = useAdminStore();
@@ -29,8 +31,10 @@ export function useOperationSummaryPrint(
   const report = shallowRef<OperationSummaryReport | null>(null);
   const paper = ref<OperationSummaryPaper>("a4");
   const reportType = ref<OperationReportType>("sales");
+  const sectionControls = useOperationSummarySections(reportType);
   const reportTypeOptions = computed(() => [
     { value: "sales", label: t("operations.report.saleSummary") },
+    { value: "transactions", label: t("operations.report.transactions") },
     { value: "products", label: t("operations.report.saleProductSummary") },
     { value: "cash-drawer", label: t("operations.report.cashDrawerSummary") },
   ]);
@@ -53,7 +57,15 @@ export function useOperationSummaryPrint(
       : null,
   );
   const reportHtml = computed(() =>
-    content.value ? operationSummaryHtml(content.value, paper.value) : "",
+    content.value
+      ? operationSummaryHtml(
+          content.value,
+          paper.value,
+          reportType.value === "sales"
+            ? sectionControls.sectionVisibility.value
+            : undefined,
+        )
+      : "",
   );
   const previewHtml = computed(() =>
     reportHtml.value.replace("/*FONT_FACES*/", () => printFontFaces()),
@@ -74,7 +86,8 @@ export function useOperationSummaryPrint(
     reportError.value = "";
     try {
       const result: OperationSummaryReport = await store.request(
-        "/api/admin/pos/" +
+        (config.basePath || "/api/admin/pos") +
+          "/" +
           target.value.kind +
           "/" +
           encodeURIComponent(target.value.id) +
@@ -91,6 +104,7 @@ export function useOperationSummaryPrint(
     }
   }
   function openReport(kind: OperationKind, id: string) {
+    sectionControls.restoreSections();
     printRequest?.abort();
     printing.value = false;
     target.value = { kind, id };
@@ -134,9 +148,13 @@ export function useOperationSummaryPrint(
       if (!controller.signal.aborted) printing.value = false;
     }
   }
-  watch(() => [props.recordId, props.open], closeReport);
+  if (props) watch(() => [props.recordId, props.open], closeReport);
+  if (config.contextKey) watch(config.contextKey, closeReport);
+  watch([() => store.business.id, () => store.user.id], closeReport);
   onBeforeUnmount(closeReport);
   return {
+    sectionOptions: sectionControls.sectionOptions,
+    toggleSection: sectionControls.toggleSection,
     reportOpen,
     paper,
     paperOptions,

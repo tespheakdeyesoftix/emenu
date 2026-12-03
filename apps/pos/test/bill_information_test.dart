@@ -497,6 +497,7 @@ void main() {
       final request = jsonObject(jsonDecode(sale.request));
       expect(sale.id, held.id);
       expect(request['submitted_order'], isTrue);
+      expect(request['checkout_sync_id'], 'pay_date');
       expect(
         await db.submittedOrderPrecedesSale(queued, (await db.nextJob())!),
         isTrue,
@@ -566,8 +567,8 @@ void main() {
       expect(await db.nextJob(), isNull);
       expect(commandIds, [
         queued.commandId,
-        '${held.id}_draft',
-        '${held.id}_checkout',
+        'pay_date_draft',
+        'pay_date_checkout',
       ]);
       await sync.close();
       transport.close();

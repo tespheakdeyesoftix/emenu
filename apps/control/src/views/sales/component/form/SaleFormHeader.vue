@@ -22,6 +22,11 @@
     <div class="flex flex-wrap items-center gap-3">
       <p class="m-0 font-mono text-sm text-ink-gray-7">{{ reference }}</p>
       <Badge
+        v-if="!record || record.created_source"
+        theme="gray"
+        :label="t('saleForm.sources.' + (record?.created_source || 'admin'))"
+      />
+      <Badge
         :theme="
           paymentStatus === 'paid'
             ? 'green'
@@ -55,6 +60,7 @@ const {
   store,
   activeBranch,
   reference,
+  record,
   paymentStatus,
   draft,
   duplicateSales,

@@ -33,6 +33,7 @@ export function useSalesFilters(pendingOnly = false) {
   const appliedSearch = ref("");
   const dateRange = ref<DateRangeValue>([]);
   const status = ref("");
+  const createdSource = ref("");
   const customerId = ref("");
   const tableId = ref("");
   const branchId = ref("");
@@ -131,6 +132,7 @@ export function useSalesFilters(pendingOnly = false) {
     get: () => ({
       dateRange: dateRange.value,
       status: status.value,
+      createdSource: createdSource.value,
       customerId: customerId.value,
       tableId: tableId.value,
       branchId: branchId.value,
@@ -142,6 +144,7 @@ export function useSalesFilters(pendingOnly = false) {
     set: (value) => {
       dateRange.value = value.dateRange;
       status.value = value.status;
+      createdSource.value = value.createdSource;
       customerId.value = value.customerId;
       tableId.value = value.tableId;
       branchId.value = value.branchId;
@@ -153,6 +156,11 @@ export function useSalesFilters(pendingOnly = false) {
   });
   const filterChoices = computed<SalesFilterChoices>(() => ({
     status: statusOptions.value,
+    createdSource: [
+      { value: "", label: t("saleForm.allSources") },
+      { value: "pos", label: t("saleForm.sources.pos") },
+      { value: "admin", label: t("saleForm.sources.admin") },
+    ],
     customerId: customerOptions.value,
     tableId: tableOptions.value,
     branchId: branchOptions.value,
@@ -249,6 +257,7 @@ export function useSalesFilters(pendingOnly = false) {
       search.value.trim() ||
       dateRange.value.length ||
       status.value ||
+      createdSource.value ||
       customerId.value ||
       tableId.value ||
       branchId.value ||
@@ -267,6 +276,7 @@ export function useSalesFilters(pendingOnly = false) {
     appliedSearch.value = "";
     dateRange.value = [];
     status.value = "";
+    createdSource.value = "";
     customerId.value = "";
     tableId.value = "";
     branchId.value = "";
@@ -289,6 +299,7 @@ export function useSalesFilters(pendingOnly = false) {
       query.set("business_date_to", dateRange.value[1]);
     }
     if (status.value) query.set("status", status.value);
+    if (createdSource.value) query.set("created_source", createdSource.value);
     if (customerId.value) query.set("customer_id", customerId.value);
     if (tableId.value) query.set("table_id", tableId.value);
     if (branchId.value) query.set("branch_id", branchId.value);
@@ -311,6 +322,9 @@ export function useSalesFilters(pendingOnly = false) {
     status.value =
       !pendingOnly || isPendingSaleStatus(text("status")) ? text("status") : "";
     customerId.value = text("customer_id");
+    createdSource.value = ["pos", "admin"].includes(text("created_source"))
+      ? text("created_source")
+      : "";
     tableId.value = text("table_id");
     branchId.value = text("branch_id");
     profileId.value = text("profile_id");
@@ -361,6 +375,7 @@ export function useSalesFilters(pendingOnly = false) {
       appliedSearch,
       dateRange,
       status,
+      createdSource,
       customerId,
       tableId,
       branchId,

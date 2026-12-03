@@ -15,6 +15,7 @@ import {
 import { registerConfig } from "./posApi";
 import { branchTaxSettings } from "./branchTaxSettings";
 import { duplicateSaleDocuments } from "./adminSaleNumbering";
+import { readSaleActivity } from "../../../shared/saleActivity";
 import {
   paidInSaleCurrency,
   adminPaymentState,
@@ -88,6 +89,7 @@ export async function adminSaleRecord(
     ...duplicates,
     created_by_name: JSON.parse(sale.receipt_json).created_by_name,
     receipt: JSON.parse(sale.receipt_json),
+    activity: readSaleActivity(sale.activity_json),
     bill_discount: JSON.parse(sale.bill_discount_json ?? "null"),
     ...adminPaymentState(payable, Math.min(paid, payable)),
     lines: lines.results.map(

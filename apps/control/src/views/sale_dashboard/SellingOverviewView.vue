@@ -1,5 +1,6 @@
 <template>
   <PageHeader :title="t('salesDashboard.title')">
+    <Button id="dashboard-print-button" variant="outline" size="lg" icon="lucide-printer" :aria-label="t('saleSummary.print.action')" :title="t('saleSummary.print.action')" aria-haspopup="dialog" :aria-expanded="print.optionsOpen||print.previewOpen" :disabled="!report||loading||!!error" @click="print.openOptions" />
     <Tooltip :text="report ? t('salesDashboard.updated', { time: time(report.meta.generated_at) }) + ' · ' + t('salesDashboard.autoRefresh') : t('salesDashboard.refresh')"><Button variant="ghost" size="lg" :loading="loading" :aria-label="t('salesDashboard.refresh')" @click="load"><template #prefix><RefreshCw :size="16" /></template></Button></Tooltip>
     <Button v-if="canViewSales" variant="solid" size="lg" :route="salesRoute()"><template #prefix><ReceiptText :size="16" /></template>{{ t('nav.salesList') }}</Button>
     <Dropdown :options="pageActions" align="end"><Button variant="ghost" size="lg" icon="lucide-ellipsis" :aria-label="t('common.moreActions')" /></Dropdown>
@@ -98,6 +99,7 @@
   </BottomSheet>
   <DashboardReviewDialog v-if="selectedReview && report && !selectedSale" :kind="selectedReview" :query="appliedQuery" :timezone="report.meta.timezone" @close="selectedReview = null" @select="selectedSale = $event" />
   <DashboardSaleDialog v-if="selectedSale && report" :id="selectedSale" :query="appliedQuery" :currency="currency" :timezone="report.meta.timezone" @close="selectedSale = ''" @select="selectedSale = $event" />
+  <OverviewPrintDialogs :flow="print" />
 </template>
 
 <script setup lang="ts">
@@ -105,6 +107,7 @@ import { defineAsyncComponent } from 'vue';
 import { Alert, Badge, BottomSheet, Button, Checkbox, Dropdown, Select, Tooltip } from 'frappe-ui';
 import { Info, ReceiptText, RefreshCw, ShieldCheck } from 'lucide-vue-next';
 import PageHeader from '../../components/PageHeader.vue';
+import OverviewPrintDialogs from './component/OverviewPrintDialogs.vue';
 import ModalPanel from '../../components/ModalPanel.vue';
 import DateFilter from '../../components/DateFilter.vue';
 import DashboardRanking from './component/DashboardRanking.vue';
@@ -118,7 +121,7 @@ import { useSalesDashboard } from './composables/useSalesDashboard';
 
 const LineChart = defineAsyncComponent(() => import('frappe-ui/charts').then(module => module.LineChart));
 const {
-  t, report, error, validationError, loading, presets, reviewKinds, from, to, branch, profile, comparison,
+  t, print, report, error, validationError, loading, presets, reviewKinds, from, to, branch, profile, comparison,
   filterSheetOpen, sheetError, draft, presetOptions, advancedFilterCount, pageActions,
   sectionLabels, sectionKeys, defaultSections, sections, draftSections, settingsOpen, settingsError, saveSettings,
   trendMetric, productSort, groupBy, chartDataOpen, closeChartData, selectedSale, selectedReview,

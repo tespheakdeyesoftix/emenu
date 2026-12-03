@@ -202,7 +202,9 @@ Pop-Location
 
 `No migrations to apply` is a successful result. Never use `--local` for the production database.
 
-This source version requires migrations through `0131_branch_tax_settings.sql` before the API Worker is updated. Migration 0131 adds branch tax settings with empty defaults and a revision counter; it does not change existing tax rules or sales. Keep the Product category series migration (0130) and the category revenue-group migration (0129) applied as well.
+This source version requires migrations through `0133_sale_created_source.sql` before the API Worker is updated. Migration 0133 adds immutable `sales.created_source` (`pos` or `admin`) and an index for source filtering. Existing backend creates are identified by successful Admin create commands; POS sales remain POS-created even when Admin has taken over their payment workflow. Migration 0132 adds `sales.activity_json` with empty attachment and comment arrays; existing sales keep their financial values. Migration 0131 adds branch tax settings with empty defaults and a revision counter. Keep the Product category series migration (0130) and the category revenue-group migration (0129) applied as well.
+
+Sale attachments use the separate `SALE_ATTACHMENTS` R2 binding. Before the first deployment of this version, create its bucket with `npx wrangler r2 bucket create angkor-emenu-sale-attachments` if it does not exist. Keep this bucket private: do not enable an r2.dev URL or attach a public custom domain. The existing public `MEDIA` bucket remains for catalog images. Attachment downloads go through the authenticated sale API; internal comments and attachment metadata are excluded from public invoice shares.
 
 Migrations do not upload the built-in TypeScript demo catalog. They only update the D1 schema. Existing restaurant data remains in D1 unless a migration explicitly changes or deletes it.
 

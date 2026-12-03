@@ -580,7 +580,10 @@ class SaleSync {
               body: jsonObject(request['draft']),
             )
         : jsonObject(jsonDecode(job.serverDraft!));
-    if (request['bill_requested'] == true &&
+    // A persisted draft already passed this check or was explicitly matched to
+    // the complete saved checkout during conflict review. Checkout still sends
+    // that draft's exact revision and the original idempotency key.
+    if (job.serverDraft == null && request['bill_requested'] == true &&
         savedDraft['hosted_revision'] != null &&
         draft['revision'] != savedDraft['hosted_revision']) {
       throw const PosApiError(409, 'BILL_CHANGED', 'Reload the bill.');

@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 const require = createRequire(
   new URL("../apps/control/package.json", import.meta.url),
 );
-let operationSummaryContent, operationSummaryHtml, en, km;
+let operationSummaryContent, operationSummaryHtml, preferences, en, km;
 before(async () => {
   const directory = resolve(".wrangler/operation-summary-tests");
   await mkdir(directory, { recursive: true });
@@ -24,6 +24,17 @@ before(async () => {
   ({ operationSummaryContent, operationSummaryHtml } = await import(
     pathToFileURL(outfile)
   ));
+  const prefsFile = resolve(directory, "preferences.mjs");
+  await require("esbuild").build({
+    entryPoints: [
+      "apps/control/src/views/operations/services/operationSummaryPreferences.ts",
+    ],
+    outfile: prefsFile,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+  });
+  preferences = await import(pathToFileURL(prefsFile));
   const locales = await Promise.all(
     ["en", "km"].map(async (language) => {
       const main = JSON.parse(
@@ -120,6 +131,7 @@ function fixture() {
         at: "2026-12-01 07:30:00",
         currency: "USD",
         total_minor: 1200,
+        discount_minor: 75,
         tip_minor: 50,
         currency_rounding_minor: -1,
       },
@@ -131,6 +143,7 @@ function fixture() {
         at: "2026-12-01T07:00:00Z",
         currency: "USD",
         total_minor: -200,
+        discount_minor: -25,
         tip_minor: 0,
         currency_rounding_minor: 0,
         reason: "Wrong order",
@@ -207,6 +220,124 @@ test("summary prints the requested sections in order, with saved tax, guest coun
   assert.ok(html.includes("A4 portrait"));
   assert.ok(html.includes("table-header-group"));
 });
+test("Sale Transaction contains summary, sale and void transactions with saved discounts for both period kinds and paper sizes", () => {
+  for (const kind of ["working-days", "cashier-shifts"])
+    for (const [lang, messages] of [
+      ["en", en],
+      ["km", km],
+    ]) {
+      const t = translate(messages),
+        source = { ...fixture(), kind };
+      for (const type of ["sales", "transactions"]) {
+        const content = operationSummaryContent(
+            source,
+            "Business",
+            lang,
+            t,
+            type,
+          ),
+          sale = content.tables.find((r) => r.key === "transactions"),
+          voids = content.tables.find((r) => r.key === "voids");
+        const col = sale.columns.findIndex(
+            (c) => c.label === t("sales.columns.discount"),
+          ),
+          voidCol = voids.columns.findIndex(
+            (c) => c.label === t("sales.columns.discount"),
+          );
+        assert.equal(sale.rows[0][col], "$0.75");
+        assert.equal(voids.rows[0][voidCol], "-$0.25");
+        assert.ok(content.counts.length);
+        assert.ok(content.breakdowns.length);
+        if (type === "transactions") {
+          assert.equal(content.title, t("operations.report.transactions"));
+          assert.deepEqual(
+            content.tables.map((r) => r.key),
+            ["transactions", "voids"],
+          );
+        }
+        for (const paper of ["a4", "receipt80"]) {
+          const html = operationSummaryHtml(content, paper);
+          assert.ok(html.includes("$0.75"));
+          assert.ok(html.includes("-$0.25"));
+          assert.ok(html.includes("Wrong order"));
+          assert.ok(html.includes(t("operations.report.saleBreakdown")));
+        }
+      }
+    }
+});
+
+test("Sale Summary section choices apply equally to preview and print without changing report data", () => {
+  const content = operationSummaryContent(
+      fixture(),
+      "Business",
+      "en",
+      translate(en),
+    ),
+    original = JSON.stringify(content),
+    defaults = preferences.defaultOperationSummaryVisibility();
+  for (const key of preferences.operationSummarySectionKeys) {
+    const visibility = { ...defaults, [key]: false },
+      a4 = operationSummaryHtml(content, "a4", visibility),
+      receipt = operationSummaryHtml(content, "receipt80", visibility);
+    assert.equal(a4.split("<body>")[1], receipt.split("<body>")[1]);
+    if (key === "header") assert.ok(!a4.includes("<header>"));
+    else if (key === "metadata") assert.ok(!a4.includes("Riverside"));
+    else if (key === "summary") assert.ok(!a4.includes(">Sale Breakdown</h2>"));
+    else
+      assert.ok(
+        !a4.includes(
+          ">" + content.tables.find((t) => t.key === key).title + "</h2>",
+        ),
+      );
+    assert.equal(JSON.stringify(content), original);
+  }
+});
+
+test("stored summary visibility validates each choice and stays isolated by business and user", () => {
+  const defaults = preferences.defaultOperationSummaryVisibility(),
+    saved = {
+      ...defaults,
+      header: false,
+      metadata: false,
+      revenue: false,
+      transactions: false,
+    };
+  assert.deepEqual(
+    preferences.normalizeOperationSummaryVisibility(
+      JSON.parse(JSON.stringify(saved)),
+    ),
+    saved,
+  );
+  assert.notEqual(
+    preferences.operationSummaryPreferencesKey("a", "user"),
+    preferences.operationSummaryPreferencesKey("b", "user"),
+  );
+  assert.notEqual(
+    preferences.operationSummaryPreferencesKey("a", "user"),
+    preferences.operationSummaryPreferencesKey("a", "other"),
+  );
+  assert.equal(preferences.operationSummaryPreferencesKey("", "user"), "");
+  for (const invalid of [null, false, [], 123, "bad"])
+    assert.deepEqual(
+      preferences.normalizeOperationSummaryVisibility(invalid),
+      defaults,
+    );
+  const allHidden = Object.fromEntries(
+    preferences.operationSummarySectionKeys.map((key) => [key, false]),
+  );
+  assert.equal(
+    preferences.normalizeOperationSummaryVisibility(allHidden).summary,
+    true,
+  );
+  assert.equal(
+    preferences.normalizeOperationSummaryVisibility({
+      ...saved,
+      payments: "invalid",
+    }).payments,
+    true,
+  );
+});
+
 test("80mm receipts preserve the complete day and shift layout in both languages", () => {
   for (const kind of ["working-days", "cashier-shifts"]) {
     for (const [locale, messages] of [

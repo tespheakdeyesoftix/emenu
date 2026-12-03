@@ -2,6 +2,7 @@ import type { DateRangeValue, SelectOption } from "frappe-ui";
 export type SalesFilterValues = {
   dateRange: DateRangeValue;
   status: string;
+  createdSource: string;
   customerId: string;
   tableId: string;
   branchId: string;
@@ -18,6 +19,7 @@ export type SalesFilterChoices = Record<
 export const salesFilterWidths: Record<SalesFilterKey, number> = {
   dateRange: 224,
   status: 128,
+  createdSource: 152,
   customerId: 144,
   tableId: 120,
   branchId: 160,
@@ -30,6 +32,7 @@ export const salesFilterWidths: Record<SalesFilterKey, number> = {
 export const salesFilterPriority: SalesFilterKey[] = [
   "dateRange",
   "status",
+  "createdSource",
   "customerId",
   "tableId",
   "sort",
@@ -40,6 +43,7 @@ export const salesFilterPriority: SalesFilterKey[] = [
 export const salesFilterOrder: SalesFilterKey[] = [
   "dateRange",
   "status",
+  "createdSource",
   "customerId",
   "tableId",
   "branchId",
@@ -66,6 +70,7 @@ export type FilterOptions = {
 export const salesFilterLabels: Record<SalesFilterKey, string> = {
   dateRange: "sales.dateRange",
   status: "pages.orders.status",
+  createdSource: "saleForm.createdSource",
   customerId: "selling.customer",
   tableId: "pages.orders.table",
   branchId: "salesDashboard.branch",

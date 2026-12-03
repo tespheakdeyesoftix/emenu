@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../shifts/widgets/bill_sync_review_dialog.dart';
 import 'package:get/get.dart';
 
 import '../../ui/shift_pending_bills.dart';
@@ -181,6 +182,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                               'UTC',
                         ),
                         onScopeChanged: (_) {},
+                        onReview: (job) => showBillSyncReview(context, controller.register, job),
                         onSend: controller.send,
                         onRefresh: controller.refreshQueue,
                       )

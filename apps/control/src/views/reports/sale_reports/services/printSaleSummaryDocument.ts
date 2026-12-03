@@ -1,16 +1,16 @@
 import { createApp, h, nextTick, shallowRef } from "vue";
 import { paginateSaleSummaryDocument } from "./paginateSaleSummaryDocument";
-import type { SaleSummaryChartConfig } from "./saleSummaryChartConfig";
-import type {
-  SaleSummaryChartRow,
-  SaleSummaryChartType,
-} from "../../../../../../../shared/saleSummaryChart";
+import type { AxisChartProps } from "frappe-ui/charts";
+import type { SaleSummaryChartType } from "../../../../../../../shared/saleSummaryChart";
 
 export async function captureSaleSummaryChart(
-  rows: SaleSummaryChartRow[],
+  rows: { label: string }[],
   type: SaleSummaryChartType,
   showValues: boolean,
-  config: SaleSummaryChartConfig,
+  config: Pick<
+    AxisChartProps,
+    "y" | "y2" | "yAxis" | "y2Axis" | "seriesConfig"
+  >,
   signal: AbortSignal,
 ) {
   const charts = await import("frappe-ui/charts");

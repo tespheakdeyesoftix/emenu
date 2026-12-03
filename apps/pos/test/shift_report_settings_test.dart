@@ -31,7 +31,7 @@ const office = ReceiptPrinterSettings(
 );
 
 class _Printing extends ShiftReportPrinting {
-  final jobs = <String, List<String>>{};
+  final jobs = <({String printer, String title, List<String> labels})>[];
   @override
   Future<List<ReceiptPrinterSettings>> thermalPrinters(
     RegisterInstallation? setup,
@@ -43,11 +43,11 @@ class _Printing extends ShiftReportPrinting {
     String title,
     ReceiptPrinterSettings device,
   ) async {
-    expect(jobs.containsKey(device.name), isFalse);
-    jobs[device.name] = pages
-        .expand((p) => p.lines)
-        .map((l) => l.label)
-        .toList();
+    jobs.add((
+      printer: device.name,
+      title: title,
+      labels: pages.expand((p) => p.lines).map((l) => l.label).toList(),
+    ));
     return true;
   }
 }
@@ -96,11 +96,18 @@ void main() {
     await first.saveReportSettings(
       'front',
       SummaryReportSettings(
-        autoPrint: true,
+        autoPrintReports: {ShiftReportType.sales, ShiftReportType.transactions},
         hidden: {'report_void_bills'},
         printerId: front.identity,
       ),
       const SummaryReportSettings(),
+    );
+    await first.customStatement(
+      'INSERT INTO summary_report_settings(profile_id,settings) VALUES(?,?)',
+      [
+        'legacy',
+        '{"shift":{"auto_print":true},"day":{"auto_print":false}}',
+      ],
     );
     await first.close();
     final reopened = RegisterDatabase(NativeDatabase(file));
@@ -108,9 +115,15 @@ void main() {
       final prefs = await reopened.reportSettings('front');
       expect(prefs.shift.shows('report_void_bills'), isFalse);
       expect(prefs.shift.printerId, front.identity);
-      expect(prefs.shift.autoPrint, isTrue);
-      expect(prefs.day.autoPrint, isFalse);
-      expect((await db.reportSettings('front')).shift.autoPrint, isFalse);
+      expect(prefs.shift.autoPrintReports, {
+        ShiftReportType.sales,
+        ShiftReportType.transactions,
+      });
+      expect(prefs.day.autoPrintReports, isEmpty);
+      expect((await db.reportSettings('front')).shift.autoPrintReports, isEmpty);
+      final legacy = await reopened.reportSettings('legacy');
+      expect(legacy.shift.autoPrintReports, {ShiftReportType.sales});
+      expect(legacy.day.autoPrintReports, isEmpty);
     } finally {
       await reopened.close();
     }
@@ -125,7 +138,7 @@ void main() {
       day: false,
       context: register.context,
       manager: true,
-      readSummary: () async {
+      readReport: ({required includeBills, required includeProducts}) async {
         reads++;
         return {};
       },
@@ -134,12 +147,56 @@ void main() {
     expect(reads, 0);
     await db.saveReportSettings(
       fixture.profileId,
-      const SummaryReportSettings(autoPrint: true, printerId: 'removed'),
+      const SummaryReportSettings(
+        autoPrintReports: {ShiftReportType.transactions},
+        printerId: 'removed',
+      ),
       const SummaryReportSettings(),
     );
     await expectLater(attempt(), throwsFormatException);
     expect(reads, 0);
     expect(register.reportPrinting.jobs, isEmpty);
+  });
+
+  test('auto-print sends available reports when one report is unavailable', () async {
+    await db.saveReportSettings(
+      fixture.profileId,
+      SummaryReportSettings(
+        autoPrintReports: {
+          ShiftReportType.transactions,
+          ShiftReportType.products,
+          ShiftReportType.drawer,
+        },
+        printerId: front.identity,
+      ),
+      const SummaryReportSettings(),
+    );
+    var reads = 0;
+    await expectLater(
+      register.reportPrinting.printAfterClose(
+        database: db,
+        installation: register.installation.value!,
+        id: 'shift',
+        day: false,
+        context: register.context,
+        manager: true,
+        readReport: ({required includeBills, required includeProducts}) async {
+          reads++;
+          expect(includeBills, isTrue);
+          expect(includeProducts, isTrue);
+          return {'bill_rows': <Json>[]};
+        },
+      ),
+      throwsFormatException,
+    );
+    expect(reads, 1);
+    expect(
+      register.reportPrinting.jobs.map((job) => job.labels[1]),
+      [
+        ShiftReportType.transactions.label.tr,
+        ShiftReportType.drawer.label.tr,
+      ],
+    );
   });
 
   testWidgets(
@@ -165,35 +222,47 @@ void main() {
       );
       await tester.tap(find.text('Settings'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(SwitchListTile));
+      final sales = find.widgetWithText(SwitchListTile, 'Sale Summary');
+      final transactions = find.widgetWithText(SwitchListTile, 'Sale Transaction');
+      await tester.tap(sales);
+      await tester.tap(transactions);
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(
         find.text('Select a report printer for automatic printing.'),
         findsOneWidget,
       );
-      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      final printer = find.byType(DropdownButtonFormField<String>);
+      await tester.ensureVisible(printer);
+      await tester.tap(printer);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Front counter').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Sale Breakdown'));
-      await tester.tap(find.text('Working Day Report'));
+      final breakdown = find.text('Sale Breakdown');
+      await tester.ensureVisible(breakdown);
+      await tester.tap(breakdown);
+      final workingDay = find.text('Working Day Report');
+      await tester.ensureVisible(workingDay);
+      await tester.tap(workingDay);
       await tester.pumpAndSettle();
       expect(
-        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+        tester.widget<SwitchListTile>(sales).value,
         isFalse,
       );
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       final prefs = await db.reportSettings(fixture.profileId);
-      expect(prefs.shift.autoPrint, isTrue);
+      expect(prefs.shift.autoPrintReports, {
+        ShiftReportType.sales,
+        ShiftReportType.transactions,
+      });
       expect(prefs.shift.printerId, front.identity);
       expect(prefs.shift.shows('report_sale_breakdown'), isFalse);
       expect(prefs.day.shows('report_sale_breakdown'), isTrue);
-      expect(prefs.day.autoPrint, isFalse);
+      expect(prefs.day.autoPrintReports, isEmpty);
       expect(
-        (await db.reportSettings('other-profile')).shift.autoPrint,
-        isFalse,
+        (await db.reportSettings('other-profile')).shift.autoPrintReports,
+        isEmpty,
       );
       await tester.pumpWidget(const SizedBox());
     },
@@ -227,12 +296,16 @@ void main() {
       fixture.profileId,
       SummaryReportSettings(
         hidden: {'report_sale_breakdown'},
-        autoPrint: true,
+        autoPrintReports: {ShiftReportType.sales, ShiftReportType.transactions},
         printerId: front.identity,
       ),
       SummaryReportSettings(
         hidden: {'report_payment_breakdown'},
-        autoPrint: true,
+        autoPrintReports: {
+          ShiftReportType.sales,
+          ShiftReportType.products,
+          ShiftReportType.drawer,
+        },
         printerId: office.identity,
       ),
     );
@@ -262,18 +335,32 @@ void main() {
       isTrue,
       reason: register.message.value,
     );
-    for (var n = 0; register.reportPrinting.jobs.length < 2 && n < 100; n++) {
+    for (var n = 0; register.reportPrinting.jobs.length < 5 && n < 100; n++) {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
     final jobs = register.reportPrinting.jobs;
     expect(
-      jobs.keys,
-      unorderedEquals(['Front counter', 'Office']),
+      jobs.where((job) => job.printer == front.name).map((job) => job.labels[1]),
+      [
+        ShiftReportType.sales.label.tr,
+        ShiftReportType.transactions.label.tr,
+      ],
       reason: register.message.value,
     );
-    expect(jobs[front.name], isNot(contains('report_sale_breakdown'.tr)));
-    expect(jobs[front.name], contains('report_payment_breakdown'.tr));
-    expect(jobs[office.name], contains('report_sale_breakdown'.tr));
-    expect(jobs[office.name], isNot(contains('report_payment_breakdown'.tr)));
+    expect(
+      jobs.where((job) => job.printer == office.name).map((job) => job.labels[1]),
+      [
+        ShiftReportType.sales.label.tr,
+        ShiftReportType.products.label.tr,
+        ShiftReportType.drawer.label.tr,
+      ],
+      reason: register.message.value,
+    );
+    final shift = jobs.firstWhere((job) => job.printer == front.name).labels;
+    final day = jobs.firstWhere((job) => job.printer == office.name).labels;
+    expect(shift, isNot(contains('report_sale_breakdown'.tr)));
+    expect(shift, contains('report_payment_breakdown'.tr));
+    expect(day, contains('report_sale_breakdown'.tr));
+    expect(day, isNot(contains('report_payment_breakdown'.tr)));
   });
 }

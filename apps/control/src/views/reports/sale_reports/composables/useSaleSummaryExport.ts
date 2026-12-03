@@ -31,6 +31,7 @@ export function useSaleSummaryExport(
           ...source.meta.filters,
           group_by: source.meta.group_by,
           top_limit: source.meta.top_limit,
+          view: source.meta.view,
           sort_by: source.sort.by,
           sort_dir: source.sort.direction,
           page: 1,

@@ -122,6 +122,25 @@ void main() {
         'hold': 0,
         'booked': 0,
       });
+
+      final tabs = find.byType(TabBar);
+      final status = find.byType(TableStatusLabel).first;
+      expect(
+        tester.getTopLeft(status).dy,
+        greaterThan(tester.getBottomLeft(tabs).dy),
+      );
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.binding.setSurfaceSize(const Size(1500, 800));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getCenter(status).dy,
+        closeTo(tester.getCenter(tabs).dy, 1),
+      );
+      expect(
+        tester.getTopLeft(status).dx,
+        greaterThan(tester.getTopRight(tabs).dx),
+      );
+      expect(counts()['bill_requested'], 1);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },

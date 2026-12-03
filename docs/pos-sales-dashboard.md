@@ -11,6 +11,7 @@ The feature lives in `apps/control/src/views/sale_dashboard/`:
 - `composables/useSalesDashboard.ts` owns page state, loading, filters, metrics, preferences, navigation and refresh cleanup.
 - `composables/useDashboardSale.ts` and `useDashboardReview.ts` own dialog loading, pagination and request cleanup.
 - `utils/salesDashboardExport.ts` builds and downloads the CSV report.
+- `useOverviewPrint`, `OverviewPrintDialogs` and `utils/overviewPrintDocument.ts` provide the shared Dashboard/Cashier Shift Overview print flow. The icon-only app-bar button first opens section switches, then a separate paginated print-friendly preview with Change options and Print actions. Header, applied filters, all dashboard content sections, comparison data and footer can be selected independently. Initial choices follow dashboard section visibility. The preview captures the displayed applied results, selected ranking views and chart; refreshes cannot change an open preview. Only the preview's Print action opens browser printing. Filter, language, user or business changes discard the old preview.
 
 Composables keep state scoped to each mounted page/dialog. Shared currency/date utilities, translations, API contracts and Worker handlers remain in their existing shared locations.
 

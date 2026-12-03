@@ -1,0 +1,230 @@
+import 'package:emenu_pos/features/customer_display/customer_display_controller.dart';
+import 'package:emenu_pos/features/customer_display/customer_display_models.dart';
+import 'package:emenu_pos/features/customer_display/customer_display_platform.dart';
+import 'package:emenu_pos/features/customer_display/customer_display_service.dart';
+import 'package:emenu_pos/features/register/register_controller.dart';
+import 'package:emenu_pos/shared/register_app_bar.dart';
+import 'package:emenu_pos/shared/register_navigation_rail.dart';
+import 'package:emenu_pos/shared/window_fullscreen.dart';
+import 'package:emenu_pos/ui/register_app.dart';
+import 'package:emenu_pos/ui/translations.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
+import 'package:timezone/data/latest_all.dart' as timezones;
+
+import 'support/receipt_register_fixture.dart';
+
+class _Display extends CustomerDisplayController {
+  _Display(RegisterController register)
+    : super(CustomerDisplayService(register, platform: _DisplayPlatform()));
+
+  int launches = 0;
+  @override
+  Future<void> launch(BuildContext context) async => launches++;
+}
+
+class _DisplayPlatform extends CustomerDisplayPlatform {
+  @override
+  Future<List<CustomerScreen>> screens() async => [];
+  @override
+  Future<void> open(String id) async {}
+  @override
+  Future<void> close() async {}
+  @override
+  Future<void> publish(Map<String, dynamic> snapshot) async {}
+  @override
+  void dispose() {}
+}
+
+void main() {
+  setUpAll(timezones.initializeTimeZones);
+
+  testWidgets(
+    'rail overflow preserves actions, permissions and drawer access',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1100, 500);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      var fullscreen = false;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        WindowFullscreen.channel,
+        (call) async {
+          if (call.method == 'toggleFullscreen') fullscreen = !fullscreen;
+          return fullscreen;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          WindowFullscreen.channel,
+          null,
+        ),
+      );
+      final register = (await tester.runAsync(
+        () => ReceiptTestRegister.create((_, _, _) async {}),
+      ))!;
+      final display = _Display(register);
+      Get.put<CustomerDisplayController>(display, permanent: true);
+      register.online.value = true;
+      register.stage.value = RegisterStage.ready;
+      register.tab.value = RegisterController.tablesTab;
+      await tester.pumpWidget(
+        GetMaterialApp(
+          locale: const Locale('en'),
+          translations: PosTranslations(),
+          builder: (_, child) => WindowFullscreen(
+            onError: () => fail('Fullscreen failed'),
+            child: child!,
+          ),
+          home: RegisterShell(register),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final more = find.byKey(const ValueKey('register-rail-more'));
+      expect(more, findsOneWidget);
+      expect(find.byTooltip('user_profile'.tr).hitTestable(), findsOneWidget);
+
+      final rail = find.byType(RegisterNavigationRail);
+      final labels = tester
+          .widget<RegisterNavigationRail>(rail)
+          .destinations
+          .whereType<RegisterRailItem>()
+          .map((item) => item.label)
+          .toList();
+      expect(
+        register.canManageProducts,
+        isTrue,
+        reason: '${register.stage.value}, ${register.operator.value?.role}',
+      );
+      expect(labels.indexOf('manage'.tr), labels.indexOf('customers'.tr) + 1);
+
+      final bar = find.byType(RegisterAppBar);
+      final tableActions = find.byKey(
+        const ValueKey('sale-screen-settings-menu'),
+      );
+      for (final width in [940.0, 1100.0]) {
+        tester.view.physicalSize = Size(width, 500);
+        await tester.pumpAndSettle();
+        expect(
+          tester.getRect(tableActions).right,
+          closeTo(tester.getRect(bar).right, 1),
+        );
+        expect(
+          find.byType(WindowFullscreenButton).hitTestable(),
+          findsOneWidget,
+        );
+      }
+
+      await tester.tap(find.byTooltip('Enter fullscreen (F11)'));
+      await tester.pumpAndSettle();
+      expect(fullscreen, isTrue);
+      register.tab.value = RegisterController.sellTab;
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Exit fullscreen (F11)'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Enter fullscreen (F11)'), findsOneWidget);
+
+      register.tab.value = RegisterController.historyTab;
+      await tester.pumpAndSettle();
+      final viewOptions = find.descendant(
+        of: bar,
+        matching: find.byTooltip('history_view_options'.tr),
+      );
+      expect(viewOptions, findsOneWidget);
+      expect(
+        tester.getRect(viewOptions).right,
+        closeTo(tester.getRect(bar).right, 8),
+      );
+      expect(find.byIcon(Icons.fullscreen), findsNothing);
+      expect(find.byIcon(Icons.fullscreen_exit), findsNothing);
+      register.tab.value = RegisterController.tablesTab;
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('cart_more'.tr));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(MenuItemButton, 'cd_title'.tr));
+      await tester.pumpAndSettle();
+      expect(display.launches, 1);
+      await tester.tap(find.byTooltip('cart_more'.tr));
+      await tester.pumpAndSettle();
+      expect(
+        find.widgetWithText(MenuItemButton, 'switch_user'.tr),
+        findsOneWidget,
+      );
+      expect(
+        find.widgetWithText(MenuItemButton, 'lock_out'.tr),
+        findsOneWidget,
+      );
+      await tester.tap(find.widgetWithText(MenuItemButton, 'settings'.tr));
+      await tester.pumpAndSettle();
+      expect(register.tab.value, RegisterController.settingsTab);
+      expect(find.byType(WindowFullscreenButton), findsNothing);
+      expect(
+        tester
+            .widget<RegisterRailItem>(
+              find.descendant(
+                of: more,
+                matching: find.byType(RegisterRailItem),
+              ),
+            )
+            .selected,
+        isTrue,
+      );
+
+      register.operator.value = register.operator.value!.copyWith(
+        role: 'cashier',
+      );
+      register.tab.value = RegisterController.tablesTab;
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('cart_more'.tr));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(MenuItemButton, 'settings'.tr), findsNothing);
+      await tester.tap(find.byTooltip('cart_more'.tr));
+      await tester.pumpAndSettle();
+
+      tester.view.physicalSize = const Size(390, 760);
+      await tester.pumpAndSettle();
+      expect(find.byType(WindowFullscreenButton), findsNothing);
+      await tester.tap(
+        find.byTooltip(
+          MaterialLocalizations.of(tester.element(find.byType(RegisterShell)))
+              .openAppDrawerTooltip,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final drawer = find.byType(Drawer);
+      final displayButton = find.descendant(
+        of: drawer,
+        matching: find.byTooltip('cd_title'.tr),
+      );
+      final lockButton = find.descendant(
+        of: drawer,
+        matching: find.byTooltip('lock_out'.tr),
+      );
+      await tester.ensureVisible(displayButton);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getCenter(displayButton).dy,
+        tester.getCenter(lockButton).dy,
+      );
+      expect(
+        tester.getCenter(displayButton).dx,
+        lessThan(tester.getCenter(lockButton).dx),
+      );
+      await tester.tap(displayButton);
+      await tester.pumpAndSettle();
+      expect(display.launches, 2);
+      expect(find.byType(Drawer), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+      Get.reset();
+      await tester.runAsync(register.database.close);
+    },
+    variant: TargetPlatformVariant({TargetPlatform.windows}),
+  );
+}

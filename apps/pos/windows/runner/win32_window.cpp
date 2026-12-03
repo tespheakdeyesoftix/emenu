@@ -188,6 +188,10 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
 
     case WM_DPICHANGED: {
+      if (fullscreen_) {
+        ResizeFullscreen();
+        return 0;
+      }
       auto newRectSize = reinterpret_cast<RECT*>(lparam);
       LONG newWidth = newRectSize->right - newRectSize->left;
       LONG newHeight = newRectSize->bottom - newRectSize->top;
@@ -197,6 +201,9 @@ Win32Window::MessageHandler(HWND hwnd,
 
       return 0;
     }
+    case WM_DISPLAYCHANGE:
+      if (fullscreen_) ResizeFullscreen();
+      break;
     case WM_SIZE: {
       RECT rect = GetClientArea();
       if (child_content_ != nullptr) {
@@ -253,6 +260,59 @@ RECT Win32Window::GetClientArea() {
   RECT frame;
   GetClientRect(window_handle_, &frame);
   return frame;
+}
+
+bool Win32Window::ResizeFullscreen() {
+  MONITORINFO monitor{};
+  monitor.cbSize = sizeof(monitor);
+  if (!GetMonitorInfo(MonitorFromWindow(window_handle_, MONITOR_DEFAULTTONEAREST),
+                      &monitor)) {
+    return false;
+  }
+  const RECT& bounds = monitor.rcMonitor;
+  return SetWindowPos(window_handle_, HWND_TOP, bounds.left, bounds.top,
+                      bounds.right - bounds.left, bounds.bottom - bounds.top,
+                      SWP_FRAMECHANGED | SWP_NOOWNERZORDER) != FALSE;
+}
+
+bool Win32Window::SetFullscreen(bool fullscreen) {
+  if (!window_handle_) return false;
+  if (fullscreen == fullscreen_) return true;
+
+  if (fullscreen) {
+    windowed_placement_.length = sizeof(windowed_placement_);
+    if (!GetWindowPlacement(window_handle_, &windowed_placement_)) return false;
+    windowed_style_ = GetWindowLongPtr(window_handle_, GWL_STYLE);
+    SetLastError(ERROR_SUCCESS);
+    if (!SetWindowLongPtr(window_handle_, GWL_STYLE,
+                         windowed_style_ & ~WS_OVERLAPPEDWINDOW) &&
+        GetLastError() != ERROR_SUCCESS) {
+      return false;
+    }
+    fullscreen_ = true;
+    if (ResizeFullscreen()) return true;
+    // Roll back if Windows cannot resize the window to its current monitor.
+    fullscreen_ = false;
+    SetWindowLongPtr(window_handle_, GWL_STYLE, windowed_style_);
+    SetWindowPlacement(window_handle_, &windowed_placement_);
+    SetWindowPos(window_handle_, nullptr, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                     SWP_FRAMECHANGED);
+    return false;
+  }
+
+  SetLastError(ERROR_SUCCESS);
+  if (!SetWindowLongPtr(window_handle_, GWL_STYLE, windowed_style_) &&
+      GetLastError() != ERROR_SUCCESS) {
+    return false;
+  }
+  fullscreen_ = false;
+  const bool placed =
+      SetWindowPlacement(window_handle_, &windowed_placement_) != FALSE;
+  const bool framed = SetWindowPos(
+      window_handle_, nullptr, 0, 0, 0, 0,
+      SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED) != FALSE;
+  return placed && framed;
 }
 
 HWND Win32Window::GetHandle() {

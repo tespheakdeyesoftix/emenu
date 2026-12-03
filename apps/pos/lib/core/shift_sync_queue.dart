@@ -1,5 +1,10 @@
 part of 'register_database.dart';
 
+const billSyncConflictCodes = {'BILL_CHANGED', 'TABLE_OCCUPIED'};
+bool isBillSyncConflict(Json job) =>
+    job['status'] == 'attention' &&
+    billSyncConflictCodes.contains(job['last_error']);
+
 // Each row describes one saved operation. A single bill can have several
 // updates waiting before its final checkout is acknowledged.
 extension ShiftSyncQueue on RegisterDatabase {
@@ -46,6 +51,9 @@ extension ShiftSyncQueue on RegisterDatabase {
       LEFT JOIN register_operators o ON o.id=j.operator_id
     )
     SELECT source, job_id, bill_id, status, attempts, last_error, stamp, retry_at, actionable,
+      profile_id, operator_id,
+      coalesce(json_extract(payload,'$.table_id'),json_extract(saved,'$.table_id'),
+        json_extract(sale,'$.draft.table_id')) AS table_id,
       CASE WHEN kind='submit_sale' AND json_extract(payload,'$.request_bill')=1
         THEN 'request_bill' ELSE kind END AS kind,
       coalesce(json_extract(payload,'$.expected_context.shift_id'),
@@ -88,10 +96,22 @@ extension ShiftSyncQueue on RegisterDatabase {
     String profileId, {
     String? shiftId,
     String? billId,
+    String? reviewedJobId,
+    String? reviewedSource,
   }) => transaction(() async {
-    final jobs = (await pendingBillJobs(profileId).get()).where(
+    final queue = await pendingBillJobs(profileId).get();
+    final blockedBills = queue
+        .where(isBillSyncConflict)
+        .map((j) => j['bill_id'])
+        .toSet();
+    final jobs = queue.where(
       (row) =>
           row['actionable'] == 1 &&
+          (reviewedJobId == null
+              ? !blockedBills.contains(row['bill_id'])
+              : row['job_id'] == reviewedJobId &&
+                    row['source'] == reviewedSource &&
+                    isBillSyncConflict(row)) &&
           (shiftId == null || row['shift_id'] == shiftId) &&
           (billId == null || row['bill_id'] == billId),
     );

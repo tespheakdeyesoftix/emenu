@@ -6,6 +6,9 @@ import { ControlRequestError, useAdminStore } from '../../../stores/admin';
 import { formatPosAmount, normalizeCurrency } from '../../../utils/currency';
 import { formatBusinessDate } from '../../../utils/salesTable';
 import { exportSalesDashboard } from '../utils/salesDashboardExport';
+import { useOverviewPrint } from './useOverviewPrint';
+import { dashboardPrintDocument } from '../utils/overviewPrintDocument';
+import { captureSaleSummaryChart } from '../../reports/sale_reports/services/printSaleSummaryDocument';
 
 // Page-scoped state: requests, filters, metrics and preferences are disposed with the view.
 export function useSalesDashboard() {
@@ -155,13 +158,28 @@ export function useSalesDashboard() {
   function salesRoute(extra: Record<string, string> = {}) { const m = report.value?.meta; return { name: 'salesList', query: { ...(m ? { business_date_from: m.from, business_date_to: m.to, branch_id: m.branch_id || undefined, profile_id: m.profile_id || undefined, sort_by: 'activity_at' } : {}), ...extra } }; }
   function openList(extra: Record<string, string>) { if (store.canAccessPage('salesList')) void router.push(salesRoute(extra)); }
   function exportCsv() { if (report.value) exportSalesDashboard(report.value, key => t('salesDashboard.' + key)); }
+  const print = useOverviewPrint({
+    triggerId:'dashboard-print-button',available:()=>Boolean(report.value&&!loading.value&&!error.value),contextKey:()=>route.fullPath,timezone:()=>report.value?.meta.timezone||store.business.timezone||'Asia/Phnom_Penh',
+    sections:()=>[{key:'header',label:t('overviewPrint.header')},{key:'filters',label:t('overviewPrint.filters')},...sectionKeys.map(key=>({key,label:t('salesDashboard.'+sectionLabels[key])})),...(report.value?.previous?[{key:'comparison',label:t('overviewPrint.comparison')}]:[]),{key:'footer',label:t('overviewPrint.footer')}],
+    defaults:()=>({header:true,filters:true,footer:true,comparison:true,...sections.value}),
+    async build(selected,signal,context){
+      if(!report.value)throw Error(t('selling.loadFailed'));
+      const data=JSON.parse(JSON.stringify(report.value)) as DashboardReport;
+      const metric=trendMetric.value,format=(value:number)=>metric==='net'?formatPosAmount(value,data.meta.currency):new Intl.NumberFormat(context.locale,{maximumFractionDigits:3}).format(value);
+      const keys=selected.comparison&&data.previous?['current','previous']:['current'];
+      const series=JSON.parse(JSON.stringify(chartSeries.value)) as typeof chartSeries.value;
+      const view={metrics:metrics.value.map(m=>({label:m.label,value:m.formatted,note:selected.comparison&&m.old!==null?change(m):undefined})),summary:[...summaryRows.value.map(r=>({label:r.label,value:formatPosAmount(r.value,data.meta.currency)})),{label:t('salesDashboard.reconciliation'),value:formatPosAmount(data.summary.conversion_rounding_minor,data.meta.currency)}],trendMetric:metric,productSort:productSort.value,groupBy:groupBy.value,reviewKinds:[...reviewKinds],chartImage:undefined as string|undefined,chartLegend:keys.map(key=>series[key as keyof typeof series])};
+      if(selected.trend)view.chartImage=await captureSaleSummaryChart(JSON.parse(JSON.stringify(chartRows.value)),'line',false,{y:keys,y2:undefined,yAxis:{format},y2Axis:{format},seriesConfig:Object.fromEntries(keys.map(key=>[key,{...series[key as keyof typeof series],format}]))},signal);
+      return dashboardPrintDocument(data,view,selected,context);
+    },
+  });
   function refreshIfVisible() { if (!document.hidden && !loading.value) void load(); }
   watch(() => route.fullPath, () => { readFilters(); chartDataOpen.value = false; selectedSale.value = ''; selectedReview.value = null; void load(); });
   onMounted(() => { readFilters(); void load(); refreshTimer = setInterval(refreshIfVisible, 60000); document.addEventListener('visibilitychange', refreshIfVisible); });
   onBeforeUnmount(() => { controller?.abort(); clearInterval(refreshTimer); document.removeEventListener('visibilitychange', refreshIfVisible); });
 
   return {
-    t, report, error, validationError, loading, presets, reviewKinds, from, to, branch, profile, comparison,
+    t, print, report, error, validationError, loading, presets, reviewKinds, from, to, branch, profile, comparison,
       filterSheetOpen, sheetError, draft, presetOptions, advancedFilterCount, pageActions,
       sectionLabels, sectionKeys, defaultSections, sections, draftSections, settingsOpen, settingsError, saveSettings,
       trendMetric, productSort, groupBy, chartDataOpen, closeChartData, selectedSale, selectedReview,

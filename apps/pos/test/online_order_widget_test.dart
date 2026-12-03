@@ -17,6 +17,7 @@ import 'package:emenu_pos/features/online_orders/widgets/online_order_app_bar.da
 import 'package:emenu_pos/features/online_orders/widgets/online_order_detail_dialog_widget.dart';
 import 'package:emenu_pos/features/sales/sale/sale_service.dart';
 import 'package:emenu_pos/features/sales/table/widgets/table_bills_dialog.dart';
+import 'package:emenu_pos/global.dart';
 import 'package:emenu_pos/shared/app_theme.dart';
 import 'package:emenu_pos/ui/register_app.dart';
 import 'package:emenu_pos/ui/translations.dart';
@@ -328,6 +329,58 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
+
+  testWidgets('register orders and notifications survive the sign-in overlay', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 850);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    Get.delete<OnlineOrderController>();
+    final signedIn = false.obs;
+    await tester.pumpWidget(GetMaterialApp(
+      locale: const Locale('en'),
+      translations: PosTranslations(),
+      home: Obx(() => signedIn.value
+          ? RegisterShell(register)
+          : const Scaffold(body: SizedBox.shrink())),
+    ));
+    final waiting = app.showLoading();
+    await tester.pump();
+    final loading = await waiting;
+    register.stage.value = RegisterStage.ready;
+    signedIn.value = true;
+    await tester.pump();
+    final orders = Get.find<OnlineOrderController>();
+    final notifications = Get.find<NotificationController>();
+
+    loading.close();
+    await tester.pumpAndSettle();
+    expect(Get.isRegistered<OnlineOrderController>(), isTrue);
+    expect(Get.isRegistered<NotificationController>(), isTrue);
+    expect(Get.find<OnlineOrderController>(), same(orders));
+    expect(Get.find<NotificationController>(), same(notifications));
+    expect(find.byType(OnlineOrderScreen), findsOneWidget);
+
+    await tester.tap(find.byTooltip('online_notifications'.tr));
+    await tester.pumpAndSettle();
+    final panel = find.byType(NotificationScreen);
+    expect(panel, findsOneWidget);
+    Navigator.of(tester.element(panel)).pop();
+    await tester.pumpAndSettle();
+    expect(find.byType(OnlineOrderScreen), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    signedIn.value = false;
+    await tester.pumpAndSettle();
+    expect(orders.isClosed, isTrue);
+    expect(notifications.isClosed, isTrue);
+    expect(Get.isRegistered<OnlineOrderService>(), isFalse);
+    expect(Get.isRegistered<OnlineOrderController>(), isFalse);
+    expect(Get.isRegistered<NotificationController>(), isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant({TargetPlatform.windows}));
 
   test('unsynced sales update notifications without opening or refreshing the panel', () async {
     final notifications = Get.put(NotificationController(register, service));

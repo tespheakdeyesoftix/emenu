@@ -27,6 +27,15 @@ class ProductFilters {
   final String? categoryId, revenueGroup;
   final bool? available, featured, openProduct, kitchen;
 
+  ProductFilters withCategory(String? id) => ProductFilters(
+    categoryId: id,
+    revenueGroup: revenueGroup,
+    available: available,
+    featured: featured,
+    openProduct: openProduct,
+    kitchen: kitchen,
+  );
+
   Map<String, String> get query => {
     'category_id': ?categoryId,
     'revenue_group': ?revenueGroup,

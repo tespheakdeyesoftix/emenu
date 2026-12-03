@@ -1,0 +1,16 @@
+{
+  "options": "Print options",
+  "help": "Choose the sections to include, then review the print-friendly preview. Printing uses a fixed snapshot of the displayed results.",
+  "preview": "Print preview",
+  "changeOptions": "Change options",
+  "selectSection": "Select at least one content section.",
+  "header": "Show report header",
+  "filters": "Show applied filters",
+  "footer": "Show report footer",
+  "comparison": "Show period comparison",
+  "context": "Show working day and shift details",
+  "item": "Item",
+  "value": "Value",
+  "originalCurrencies": "Original currencies",
+  "closedBy": "Closed by"
+}

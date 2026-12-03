@@ -143,6 +143,33 @@ class SaleService extends GetxService {
     }
   }
 
+  Future<void> printHostedPaidSale(Json sale) async {
+    final actor = operator.value;
+    final setup = installation.value;
+    if (actor == null ||
+        actor.accessRevoked ||
+        setup == null ||
+        mobileOrderMode ||
+        sale['business_id'] != setup.businessId ||
+        sale['profile_id'] != setup.profileId ||
+        sale['status'] != 'paid') {
+      return;
+    }
+    try {
+      final data = ReceiptData.serverPaid(sale, context);
+      data.validateEvent(ReceiptPrintEvent.closeSale);
+      await ReceiptPrinting.instance.reprint(
+        data,
+        _printerConfig(config),
+        ReceiptPrintEvent.closeSale,
+        onPrinted: (receipt, copies) =>
+            database.recordReceiptPrint(receipt.id, actor.id, copies),
+      );
+    } catch (error) {
+      register.showError(error);
+    }
+  }
+
   final SalesRegister register;
   bool get canAccessSettings =>
       operator.value?.role == 'owner' && operator.value?.accessRevoked == false;

@@ -19,6 +19,14 @@ before(async () => {
   columnControls = require(resolve(outdir, "useSalesControls.cjs"));
 });
 
+test("source columns and exports use permanent creation source rather than workflow origin", () => {
+  const sale = { origin: 'admin', created_source: 'pos' };
+  assert.equal(table.saleColumnValue(sale, 'created_source', key => key, 'UTC'), 'saleForm.sources.pos');
+  assert.equal(table.saleColumnValue({ created_source: 'admin' }, 'created_source', key => key, 'UTC'), 'saleForm.sources.admin');
+  assert.equal(table.saleColumnValue({}, 'created_source', key => key, 'UTC'), '—');
+  assert.deepEqual(table.normalizeSaleColumns(['created_source','id']), ['created_source','id']);
+});
+
 test("Sales table formats business dates and prefers close time, falling back to created time in UTC", () => {
   assert.equal(table.formatBusinessDate("2026-12-01"), "01/12/2026");
   const now = Date.parse("2026-12-01T03:00:00Z");

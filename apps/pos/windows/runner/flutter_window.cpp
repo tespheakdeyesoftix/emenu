@@ -1,6 +1,7 @@
 #include "flutter_window.h"
 
 #include <optional>
+#include <flutter/standard_method_codec.h>
 
 #include "flutter/generated_plugin_registrant.h"
 #include "receipt_printer.h"
@@ -29,6 +30,24 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   RegisterReceiptPrinter(flutter_controller_->engine()->messenger());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  window_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "emenu/window",
+          &flutter::StandardMethodCodec::GetInstance());
+  window_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+        if (call.method_name() == "toggleFullscreen") {
+          if (!SetFullscreen(!IsFullscreen())) {
+            result->Error("window_fullscreen", "Unable to change fullscreen mode");
+            return;
+          }
+        } else if (call.method_name() != "isFullscreen") {
+          result->NotImplemented();
+          return;
+        }
+        result->Success(flutter::EncodableValue(IsFullscreen()));
+      });
   customer_display_ = std::make_unique<CustomerDisplayHost>(flutter_controller_->engine(), GetHandle(), project_);
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -44,6 +63,10 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (window_channel_) {
+    window_channel_->SetMethodCallHandler(nullptr);
+    window_channel_.reset();
+  }
   customer_display_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;

@@ -75,21 +75,26 @@ export function useOperationsList(kind: OperationKind) {
   });
   const hasFilters = computed(() => Boolean(filterQuery.value));
   const columns = computed(() => [
-    { key: "id", label: t("operations.reference"), width: "180px" },
-    { key: "business_date", label: t("selling.businessDate"), width: "120px" },
+    { key: "id", label: t("operations.reference"), width: "140px" },
+    { key: "business_date", label: t("selling.businessDate"), width: "110px" },
     {
       key: "location",
       label: t(isDay ? "sales.columns.branch" : "selling.profile"),
-      width: "minmax(180px, 1fr)",
+      width: "minmax(160px, 1fr)",
     },
-    { key: "status", label: t("pages.orders.status"), width: "110px" },
-    { key: "opened_at", label: t("operations.openedAt"), width: "180px" },
-    { key: "opened_by_name", label: t("operations.openedBy"), width: "140px" },
-    { key: "closed_at", label: t("operations.closedAt"), width: "180px" },
+    { key: "status", label: t("pages.orders.status"), width: "90px" },
+    { key: "opened_at", label: t("operations.openedAt"), width: "165px" },
+    { key: "opened_by_name", label: t("operations.openedBy"), width: "120px" },
+    { key: "closed_at", label: t("operations.closedAt"), width: "165px" },
     {
       key: isDay ? "shift_count" : "variance_rows",
       label: t(isDay ? "operations.shifts" : "operations.discrepancies"),
-      width: "130px",
+      width: "115px",
+    },
+    {
+      key: "report",
+      label: t("operations.report.summaryReport"),
+      width: "150px",
     },
   ]);
   function openDay(id: string) {

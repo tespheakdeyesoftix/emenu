@@ -14,7 +14,7 @@
   "top-sale": {
     "title": "Top Sale Report",
     "detail": "Top {limit} {group}",
-    "detailHelp": "Ranked by the selected column. KPIs and totals cover all matching sales.",
+    "detailHelp": "Ranked by the selected column. KPIs and totals cover all matching sales. Contribution uses the full filtered grand total before Top N and paging.",
     "trend": "Top {limit} {group}"
   },
   "payment-type-breakdown": {
@@ -26,32 +26,42 @@
   "void-sale": {
     "title": "Void Sale Report",
     "detail": "Cancelled bills and voided items",
-    "detailHelp": "Cancelled bill totals exclude voided lines, which appear as separate item events. Dates are sale business dates.",
+    "detailHelp": "Cancelled bill totals exclude voided lines, which appear as separate item events. Bill merges are in Operations and excluded from void totals. Dates are sale business dates.",
     "trend": "Voids over time"
   },
   "paymentColumns": {
+    "converted_net_minor": "Net payments (business currency)",
     "bills": "Bill count",
     "quantity": "Payment entries",
     "gross_minor": "Received less change",
     "discount_minor": "Refunds",
     "net_minor": "Net payments",
-    "total_minor": "Net payments"
+    "total_minor": "Net payments",
+    "tendered_minor": "Tendered",
+    "change_minor": "Change",
+    "refund_minor": "Refunds",
+    "native_net_minor": "Net payments (original)",
+    "rounding_minor": "Bill rounding (matching bills)"
   },
   "paymentHints": {
     "bills": "Distinct closed bills with matching payments",
     "quantity": "Payment and reversal entries, excluding change",
     "gross_minor": "Tendered payments after change",
     "discount_minor": "Reversed payments",
-    "total_minor": "Received payments less change and refunds"
+    "total_minor": "Received payments less change and refunds",
+    "rounding_minor": "Whole-bill rounding, counted once per matching bill in business currency; already included in net payments"
   },
   "events": {
     "cancelled_bill": "Cancelled bill",
-    "voided_item": "Voided item"
+    "voided_item": "Voided item",
+    "merged_bill": "Merged bill"
   },
   "voidHint": "Cancelled bills and voided items; bills and covers counted once per sale",
+  "operationHint": "Recorded bill movements, excluded from void totals",
   "topViewBy": "View top report by",
   "topLimit": "Top {count}",
-  "topLimitLabel": "Top result limit",
+  "lowLimit": "Lowest {count}",
+  "topLimitLabel": "Result limit",
   "topAllMatching": "All matching sales",
   "topViewGroups": {
     "product": "Product",
@@ -62,5 +72,48 @@
     "product": "products",
     "category": "categories",
     "table": "serve tables"
+  },
+  "reportView": "Report view",
+  "originalCurrency": "original currency",
+  "walkIn": "Walk-in customer",
+  "views": {
+    "top": "Top sales",
+    "low": "Low sales",
+    "no_sales": "No sales",
+    "voids": "Voids",
+    "operations": "Operations"
+  },
+  "extraColumns": {
+    "contribution": "Contribution %",
+    "cumulative_contribution": "Cumulative contribution %",
+    "destination_bill": "Destination bill"
+  },
+  "operationColumns": {
+    "bills": "Bill movements",
+    "quantity": "Moved quantity",
+    "total_minor": "Moved amount",
+    "net_minor": "Moved amount"
+  },
+  "variants": {
+    "low": {
+      "detail": "Lowest {limit} {group}",
+      "detailHelp": "Defaults to grand total ascending. KPIs and totals cover all matching sales. Contribution is based on the full filtered grand total.",
+      "trend": "Lowest {limit} {group}"
+    },
+    "no_sales": {
+      "detail": "Products with no sales",
+      "detailHelp": "Currently available products with no positive quantity on original closed bills in the selected period. Includes never-sold products; fully refunded purchases still count as sold. KPIs and totals cover all matching sales.",
+      "trend": "Products with no sales"
+    },
+    "currency": {
+      "detail": "Payments by currency",
+      "detailHelp": "Original tender amounts, change and refunds remain in their own currency. Net payments are also converted using saved bill rates. Native amounts are never added across currencies.",
+      "trend": "Payments by currency"
+    },
+    "operations": {
+      "detail": "Bill movements",
+      "detailHelp": "Recorded bill merges, with source and destination bills. Moved amounts are excluded from void totals. Dates are sale business dates.",
+      "trend": "Bill movements over time"
+    }
   }
 }

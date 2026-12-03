@@ -41,8 +41,9 @@
         >{{ columnLabel("label") }}</span
       >
       <div class="ml-auto flex flex-wrap items-center gap-2">
-        <span class="text-xs text-slate-500">{{ t("saleSummary.sortBy") }}</span
-        ><Select
+        <span class="text-xs text-slate-500">{{
+          t("saleSummary.sortBy")
+        }}</span><Select
           :id="expanded ? 'summary-sort-expanded' : 'summary-sort'"
           v-model="sortBy"
           :aria-label="t('saleSummary.sortBy')"
@@ -86,7 +87,9 @@
             <th
               v-for="column in columns"
               :key="column.key"
-              :class="{ numeric: ['number', 'money'].includes(column.format) }"
+              :class="{
+                numeric: ['number', 'money', 'percent'].includes(column.format),
+              }"
               :aria-sort="
                 report.sort.by === column.key
                   ? report.sort.direction === 'asc'
@@ -117,7 +120,7 @@
               v-for="column in columns"
               :key="column.key"
               :class="{
-                numeric: ['number', 'money'].includes(column.format),
+                numeric: ['number', 'money', 'percent'].includes(column.format),
                 'net-cell': column.key === 'total_minor',
                 'font-medium': column.key === 'label',
               }"
@@ -156,7 +159,7 @@
               v-for="column in columns"
               :key="column.key"
               :class="{
-                numeric: ['number', 'money'].includes(column.format),
+                numeric: ['number', 'money', 'percent'].includes(column.format),
                 'net-cell': column.key === 'total_minor',
               }"
             >
@@ -180,8 +183,7 @@
       class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-5 py-4 text-xs text-slate-500"
     >
       <div class="flex items-center gap-2">
-        <span>{{ t("saleSummary.pageSize") }}</span
-        ><Select
+        <span>{{ t("saleSummary.pageSize") }}</span><Select
           v-model="pageSize"
           :aria-label="t('saleSummary.pageSize')"
           :options="
@@ -200,8 +202,7 @@
             page: report.pagination.page,
             pages: report.pagination.pages,
           })
-        }}</span
-        ><Button
+        }}</span><Button
           variant="outline"
           icon="lucide-chevron-left"
           :aria-label="t('saleSummary.previous')"

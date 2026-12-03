@@ -2,6 +2,8 @@ import tablePlanEn from "./locales/tablePlan.en.json";
 import tablePlanKm from "./locales/tablePlan.km.json";
 import reportsEn from "./locales/saleReports.en.json";
 import reportsKm from "./locales/saleReports.km.json";
+import analyticsEn from "./locales/saleAnalytics.en.json";
+import analyticsKm from "./locales/saleAnalytics.km.json";
 import {
   saleReportDefinitions,
   saleReportKinds,
@@ -11,6 +13,10 @@ import en from "./locales/en.json";
 import km from "./locales/km.json";
 import dashboardEn from "./locales/salesDashboard.en.json";
 import dashboardKm from "./locales/salesDashboard.km.json";
+import overviewPrintEn from "./locales/overviewPrint.en.json";
+import overviewPrintKm from "./locales/overviewPrint.km.json";
+import shiftOverviewEn from './locales/shiftOverview.en.json';
+import shiftOverviewKm from './locales/shiftOverview.km.json';
 import summaryEn from "./locales/saleSummary.en.json";
 import summaryKm from "./locales/saleSummary.km.json";
 import operationsEn from "./locales/operations.en.json";
@@ -42,10 +48,12 @@ export const i18n = createI18n({
       branches: branchesEn,
       nav: {
         ...en.nav,
+        cashierShiftOverview: shiftOverviewEn.title,
         branches: branchesEn.title,
         workingDays: operationsEn.workingDays,
         cashierShifts: operationsEn.cashierShifts,
         saleSummaryReport: summaryEn.title,
+        saleAnalyticsReport: analyticsEn.title,
         ...Object.fromEntries(
           saleReportKinds
             .filter((kind) => kind !== "sale-summary")
@@ -56,8 +64,11 @@ export const i18n = createI18n({
         ),
       },
       salesDashboard: dashboardEn,
+      overviewPrint: overviewPrintEn,
+      shiftOverview: shiftOverviewEn,
       saleReports: reportsEn,
       saleSummary: summaryEn,
+      saleAnalytics: analyticsEn,
     },
     km: {
       ...km,
@@ -67,10 +78,12 @@ export const i18n = createI18n({
       branches: branchesKm,
       nav: {
         ...km.nav,
+        cashierShiftOverview: shiftOverviewKm.title,
         branches: branchesKm.title,
         workingDays: operationsKm.workingDays,
         cashierShifts: operationsKm.cashierShifts,
         saleSummaryReport: summaryKm.title,
+        saleAnalyticsReport: analyticsKm.title,
         ...Object.fromEntries(
           saleReportKinds
             .filter((kind) => kind !== "sale-summary")
@@ -81,8 +94,11 @@ export const i18n = createI18n({
         ),
       },
       salesDashboard: dashboardKm,
+      overviewPrint: overviewPrintKm,
+      shiftOverview: shiftOverviewKm,
       saleReports: reportsKm,
       saleSummary: summaryKm,
+      saleAnalytics: analyticsKm,
     },
   },
 });

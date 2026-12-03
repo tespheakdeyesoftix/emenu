@@ -41,6 +41,22 @@ Json shiftDayBillFields(HeldBill bill) {
   };
 }
 
+Json shiftDayBillDetail(HeldBill bill) {
+  final payload = jsonObjectFromString(bill.payload);
+  return {
+    ...payload,
+    'id': bill.id,
+    'profile_id': bill.profileId,
+    'working_day_id': bill.workingDayId,
+    'updated_at': bill.updatedAt.toUtc().toIso8601String(),
+    'status': switch ((payload['status'], payload['table_status'])) {
+      ('bill_requested', _) || (_, 'bill_requested') => 'bill_requested',
+      ('submitted', _) || (_, 'occupied') => 'submitted',
+      _ => 'open',
+    },
+  };
+}
+
 Json cashierShiftMetadata(Json shift, bool manager) {
   if (manager) return shift;
   return {
@@ -144,6 +160,20 @@ class RegisterShiftReports {
     final kind = input['kind'];
     final includeBills = input['include_bills'] == true;
     final includeProducts = input['include_products'] == true;
+    if (kind == 'day_bill') {
+      final billId = input['bill_id'];
+      final billProfile = input['profile_id'];
+      if (!manager ||
+          id is! String ||
+          day?['id'] != id ||
+          billId is! String ||
+          billProfile is! String) {
+        throw _unavailable;
+      }
+      final bill = await database.heldBill(billProfile, billId);
+      if (bill == null || bill.workingDayId != id) throw _unavailable;
+      return shiftDayBillDetail(bill);
+    }
     if (kind == 'preview' || kind == 'review') {
       if (current == null || current['id'] != id) throw _unavailable;
       final pending = await database.pendingShiftBillIds(profileId);
@@ -497,6 +527,12 @@ class RegisterShiftReports {
             sale.createdAt.toUtc().toIso8601String(),
         'currency': sale.currency,
         'total_minor': sale.total,
+        'discount_minor': _savedSaleAmount(
+          'discount_minor',
+          request,
+          settlement,
+          jsonRows(request['quote']),
+        ),
         'tip_minor': settlement?['tip_minor'] ?? request['tip_minor'] ?? 0,
         'currency_rounding_minor':
             settlement?['currency_rounding_minor'] ??
@@ -708,6 +744,26 @@ class RegisterShiftReports {
     return groups.values.toList();
   }
 
+  int? _savedSaleAmount(
+    String field,
+    Json request,
+    Json? settlement,
+    List<Json> quote,
+  ) {
+    final value =
+        settlement?[field] ??
+        (request['bill_totals'] as Map?)?[field] ??
+        request[field];
+    if (value is int) return value;
+    if (quote.isEmpty) return null;
+    return quote.fold<int>(
+      field == 'discount_minor'
+          ? request['bill_discount_amount_minor'] as int? ?? 0
+          : 0,
+      (sum, line) => sum + (line[field] as int? ?? 0),
+    );
+  }
+
   Json _saleTotals(List<LocalSale> sales) {
     final groups = <(String, String?), Json>{};
     final taxes = <(String, String?, String, num?, bool), Json>{};
@@ -766,18 +822,8 @@ class RegisterShiftReports {
         row['refunds_minor'] = (row['refunds_minor'] as int) - sale.total;
       }
       final quote = jsonRows(data['quote']);
-      int? savedAmount(String field) {
-        final value =
-            settlement?[field] ??
-            (data['bill_totals'] as Map?)?[field] ??
-            data[field];
-        if (value is int) return value;
-        if (quote.isEmpty) return null;
-        return quote.fold<int>(
-          0,
-          (sum, line) => sum + (line[field] as int? ?? 0),
-        );
-      }
+      int? savedAmount(String field) =>
+          _savedSaleAmount(field, data, settlement, quote);
 
       for (final field in ['subtotal_minor', 'discount_minor', 'tax_minor']) {
         final accumulated = row[field] as int?;

@@ -94,6 +94,7 @@
             :primary-action="{label:t('common.tryAgain'),onClick:loadRevenueGroups}" class="mt-2" />
           <p v-else-if="!revenueGroupOptions.length" class="m-0 mt-2 text-sm text-ink-gray-6">{{ t('revenueGroups.noActive') }}</p>
         </div>
+        <ProductTagPicker v-model="newProduct.tagIds" class="sm:col-span-2" :disabled="saving || store.isReadOnly" />
         <label
           ><span class="label">ឯកតា </span
           ><TextInput size="lg" variant="outline"
@@ -430,6 +431,7 @@ import { computed, nextTick, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Check, ChevronDown } from "lucide-vue-next";
 import { inheritedCategoryDefaults } from "../../../../shared/categoryDefaults";
+import ProductTagPicker from "./ProductTagPicker.vue";
 import type { RevenueGroup } from "../../../../shared/revenueGroups";
 import type { Printer } from "../../../../shared/printers";
 import { descriptionText } from "../../../../shared/descriptionText";
@@ -492,6 +494,7 @@ const newProduct = reactive({
   nameZh: "",
   categoryId: "",
   revenueGroup: "",
+  tagIds: [] as string[],
   priceCents: 25000,
   unit: "",
   portions: [] as ProductPortion[],
@@ -793,6 +796,7 @@ function resetProduct(useRememberedFields = false) {
     nameZh: "",
     categoryId: "",
   revenueGroup: "",
+    tagIds: [] as string[],
     priceCents: 25000,
     unit: "",
     portions: [],
@@ -864,6 +868,7 @@ function openEditProduct(item: Product, priceEntries: ProductPriceEntry[]) {
     nameZh: item.nameZh || "",
     categoryId: item.categoryId,
     revenueGroup: item.revenueGroup ?? "general",
+    tagIds: [...(item.tagIds ?? [])],
     priceCents: item.priceCents,
     unit: item.unit || "",
     portions: (item.portions || []).map((portion) => ({ ...portion })),

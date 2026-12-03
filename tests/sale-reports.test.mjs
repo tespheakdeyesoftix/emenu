@@ -73,11 +73,11 @@ test("Selling reports remain ordered and have distinct page permissions", () => 
     .sections.find((section) => section.includes("saleSummaryReport"));
   assert.deepEqual(
     section,
-    reports.saleReportKinds.map(
+    [...reports.saleReportKinds.map(
       (kind) => reports.saleReportDefinitions[kind].page,
-    ),
+    ), "saleAnalyticsReport"],
   );
-  assert.equal(new Set(section).size, 6);
+  assert.equal(new Set(section).size, 7);
 });
 test("Report date cells and exported extra columns share the business date/time format", () => {
   const source = report("sale-transaction"),
@@ -161,4 +161,18 @@ test("Top Sale headings and exports reflect the selected grouping and limit", ()
   assert.equal(data.rows.at(-1)[0], "saleReports.topAllMatching");
   assert.deepEqual(reports.topSaleGroups, ["product", "category", "table"]);
   assert.deepEqual(reports.topSaleLimits, [10, 20, 50, 100]);
+});
+
+test('Price Lists shortcuts keep page permissions and cannot resurrect a hidden Selling module', () => {
+  const menu = navigation.controlModuleSections('menu').flat();
+  const selling = navigation.controlModuleSections('selling').flat();
+  assert.equal(menu[menu.indexOf('revenueGroups') + 1], 'priceLists');
+  assert.equal(selling[selling.indexOf('posSaleTypes') + 1], 'priceLists');
+  assert.equal(navigation.controlModulePages('menu').filter(page => page === 'priceLists').length, 1);
+  assert.equal(navigation.controlModulePages('selling').includes('priceLists'), false);
+  assert.equal(navigation.hiddenModulePages(['selling']).includes('priceLists'), false);
+  assert.equal(navigation.hiddenModulePages(['menu']).includes('priceLists'), true);
+  assert.deepEqual(navigation.controlModuleSections('selling', page => page === 'priceLists'), []);
+  assert.deepEqual(navigation.controlModuleSections('selling', page => page === 'posProfiles' || page === 'priceLists'), [['posProfiles', 'priceLists']]);
+  assert.equal(navigation.controlModuleSections('selling', page => page !== 'priceLists').flat().includes('priceLists'), false);
 });

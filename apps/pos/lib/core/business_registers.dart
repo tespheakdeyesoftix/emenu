@@ -26,6 +26,19 @@ class BusinessRegisters {
   Iterable<String> get alternatives =>
       _slugs.entries.where((e) => e.key != _active).map((e) => e.value);
 
+  String _businessNameKey(String slug) => '$_indexKey.name.$slug';
+
+  Future<String?> savedBusinessName(String slug) =>
+      _storage.read(key: _businessNameKey(slug));
+
+  Future<void> rememberBusinessName(String slug, String name) async {
+    try {
+      await _storage.write(key: _businessNameKey(slug), value: name);
+    } catch (_) {
+      // The business selector can still use the name for this session.
+    }
+  }
+
   static String _digest(String input) =>
       sha256.convert(utf8.encode(input)).toString();
 
@@ -71,7 +84,12 @@ class BusinessRegisters {
         ApiEndpoint.lookupBusiness,
         query: {'slug': requested},
       );
-      final canonical = jsonObject(reply['business'])['slug'] as String;
+      final business = jsonObject(reply['business']);
+      final canonical = business['slug'] as String;
+      final name = (business['name'] as String?)?.trim();
+      if (name != null && name.isNotEmpty) {
+        await rememberBusinessName(canonical, name);
+      }
       return (
         key: savedKey(canonical) ?? _digest('${api.origin}/$canonical'),
         slug: canonical,

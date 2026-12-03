@@ -46,6 +46,11 @@
           class="space-y-4 data-[state=inactive]:hidden"
         >
           <p class="m-0 text-sm text-ink-gray-6">{{ t("branches.taxHelp") }}</p>
+          <Alert
+            v-if="taxModeRequired"
+            theme="amber"
+            :title="t('branches.taxModeRequired')"
+          />
           <fieldset
             :disabled="saving || store.isReadOnly"
             class="m-0 min-w-0 border-0 p-0"
@@ -112,7 +117,7 @@ import { useBranchEditor } from "../composables/useBranchEditor";
 import type { BranchSummary } from "../branch";
 import { branchTaxModes } from "../../../../../../shared/branchTaxSettings";
 
-const props = defineProps<{ branchId: string }>();
+const props = defineProps<{ branchId: string; initialTab?: "info" | "tax" }>();
 const emit = defineEmits<{ close: []; saved: [branch: BranchSummary] }>();
 const {
   t,
@@ -127,6 +132,7 @@ const {
   tab,
   tabs,
   dirty,
+  taxModeRequired,
   discardOpen,
   load,
   save,
@@ -135,5 +141,6 @@ const {
   props.branchId,
   () => emit("close"),
   (branch) => emit("saved", branch),
+  props.initialTab,
 );
 </script>

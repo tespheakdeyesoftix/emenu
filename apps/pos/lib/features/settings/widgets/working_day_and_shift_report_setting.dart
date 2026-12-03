@@ -49,7 +49,8 @@ class _ReportSettingState extends State<WorkingDayAndShiftReportSetting> {
     if (saving) return;
     for (final isDay in [false, true]) {
       final item = isDay ? day : shift;
-      if (item.autoPrint && !devices.any((d) => d.identity == item.printerId)) {
+      if (item.autoPrintReports.isNotEmpty &&
+          !devices.any((d) => d.identity == item.printerId)) {
         setState(() {
           editingDay = isDay;
           error = 'report_select_printer';
@@ -122,20 +123,33 @@ class _ReportSettingState extends State<WorkingDayAndShiftReportSetting> {
                               error = null;
                             }),
                     ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text('report_auto_print'.tr),
-                      value: selected.autoPrint,
-                      onChanged: saving
-                          ? null
-                          : (v) => _change(
-                              SummaryReportSettings(
-                                hidden: selected.hidden,
-                                autoPrint: v,
-                                printerId: selected.printerId,
-                              ),
-                            ),
+                    Text(
+                      'report_auto_print'.tr,
+                      style: Theme.of(context).textTheme.titleMedium,
                     ),
+                    for (final type in ShiftReportType.values)
+                      SwitchListTile.adaptive(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(type.label.tr),
+                        value: selected.autoPrintReports.contains(type),
+                        onChanged: saving
+                            ? null
+                            : (enabled) {
+                                final reports = {...selected.autoPrintReports};
+                                if (enabled) {
+                                  reports.add(type);
+                                } else {
+                                  reports.remove(type);
+                                }
+                                _change(
+                                  SummaryReportSettings(
+                                    hidden: selected.hidden,
+                                    autoPrintReports: reports,
+                                    printerId: selected.printerId,
+                                  ),
+                                );
+                              },
+                      ),
                     DropdownButtonFormField<String>(
                       key: ValueKey((editingDay, selected.printerId)),
                       isExpanded: true,
@@ -165,7 +179,7 @@ class _ReportSettingState extends State<WorkingDayAndShiftReportSetting> {
                           : (id) => _change(
                               SummaryReportSettings(
                                 hidden: selected.hidden,
-                                autoPrint: selected.autoPrint,
+                                autoPrintReports: selected.autoPrintReports,
                                 printerId: id == '' ? null : id,
                               ),
                             ),
@@ -200,7 +214,7 @@ class _ReportSettingState extends State<WorkingDayAndShiftReportSetting> {
                                 _change(
                                   SummaryReportSettings(
                                     hidden: hidden,
-                                    autoPrint: selected.autoPrint,
+                                    autoPrintReports: selected.autoPrintReports,
                                     printerId: selected.printerId,
                                   ),
                                 );

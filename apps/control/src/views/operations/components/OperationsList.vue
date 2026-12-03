@@ -151,11 +151,15 @@
         class="!w-full min-w-[1360px] p-2 [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:-outline-offset-2 [&_button:focus-visible]:outline-outline-gray-4"
       >
         <template #cell="{ column, row }">
-          <span
+          <Button
             v-if="column.key === 'id'"
+            variant="ghost"
             class="block truncate font-mono text-sm font-medium"
             :title="fullReference(row)"
-            >{{ reference(row) }}</span
+            @click.stop="isDay ? openDay(row.id) : openShift(row.id)"
+            @keydown.enter.stop
+            @keydown.space.stop
+            >{{ reference(row) }}</Button
           >
           <span
             v-else-if="column.key === 'business_date'"
@@ -200,6 +204,21 @@
             class="text-ink-gray-5"
             >—</span
           >
+          <Button
+            v-else-if="column.key === 'report'"
+            variant="subtle"
+            :aria-label="
+              t('operations.report.viewReference', {
+                reference: reference(row),
+              })
+            "
+            @click.stop="openReport(kind, row.id)"
+            @keydown.enter.stop
+            @keydown.space.stop
+          >
+            <template #prefix><FileText :size="14" /></template
+            >{{ t("operations.report.viewReport") }}
+          </Button>
           <span
             v-else
             class="block truncate text-base"
@@ -251,6 +270,23 @@
     @close="selectedShiftId = ''"
     @select-day="openDay"
   />
+  <OperationSummaryPreview
+    v-model:report-type="reportType"
+    :report-type-options="reportTypeOptions"
+    v-model:paper="paper"
+    :paper-options="paperOptions"
+    :open="reportOpen"
+    :title="reportTitle"
+    :html="previewHtml"
+    :loading="reportLoading"
+    :printing="printing"
+    :error="reportError"
+    :section-options="sectionOptions"
+    @section="toggleSection"
+    @close="closeReport"
+    @retry="loadReport"
+    @print="printReport"
+  />
 </template>
 
 <script setup lang="ts">
@@ -267,6 +303,7 @@ import { ListView } from "frappe-ui/experimental";
 import {
   CalendarClock,
   CalendarDays,
+  FileText,
   RefreshCw,
   RotateCcw,
   Search,
@@ -276,6 +313,8 @@ import PageHeader from "../../../components/PageHeader.vue";
 import ComWorkingDayDetail from "../../working_days/components/ComWorkingDayDetail.vue";
 import ComCashierShiftDetail from "../../cashier_shifts/components/ComCashierShiftDetail.vue";
 import { useOperationsList } from "../composables/useOperationsList";
+import { useOperationSummaryPrint } from "../composables/useOperationSummaryPrint";
+import OperationSummaryPreview from "./OperationSummaryPreview.vue";
 const props = defineProps<{ kind: OperationKind }>();
 const {
   t,
@@ -313,4 +352,22 @@ const {
   loadOptions,
   clearFilters,
 } = useOperationsList(props.kind);
+const {
+  reportOpen,
+  reportType,
+  reportTypeOptions,
+  sectionOptions,
+  toggleSection,
+  paper,
+  paperOptions,
+  reportLoading,
+  reportError,
+  printing,
+  reportTitle,
+  previewHtml,
+  openReport,
+  closeReport,
+  loadReport,
+  printReport,
+} = useOperationSummaryPrint();
 </script>

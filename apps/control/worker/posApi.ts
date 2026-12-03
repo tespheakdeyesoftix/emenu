@@ -1,3 +1,4 @@
+import { readPosTelegramSettings } from "./posProfileTelegram";
 import { manageProducts, type CatalogManagement } from "./posManageProducts";
 import { handleScopedPosOrders } from './posOrders';
 import { customerDisplaySettings, uploadCustomerDisplayMedia } from './posCustomerDisplay';
@@ -678,7 +679,7 @@ export async function handlePosApi(
       localDate: deps.localDate(now, identity.timezone),
     };
     const { readOnly } = deps.subscription(identity);
-    if (["/manage/products", "/manage/products/photo", "/manage/categories"].includes(path))
+    if (["/manage/products", "/manage/categories"].includes(path) || /^\/manage\/products\/[a-zA-Z0-9_-]{1,80}$/.test(path))
       return await manageProducts(request, env, context, path, readOnly, catalogManagement);
     if (path === '/online-orders/ws') return connectNativePosOrderEvents(request, env, context);
     const onlineOrder = path.match(/^\/online-orders(?:\/([a-zA-Z0-9_-]{1,80}))?$/);
@@ -743,6 +744,7 @@ export async function handlePosApi(
       if(readOnly)throw new PosError(402,"READ_ONLY","The profile is read only.");
       return path.endsWith('/images')?await uploadReceiptImage(request,env,identity.business_id):respond(await migrateProfileReceiptImages(env,identity.business_id,profile.id));
     }
+    if (path === '/settings/telegram-notifications') return await readPosTelegramSettings(request, env, context);
     if (path === '/settings/customer-display') return await customerDisplaySettings(request, env, context, readOnly);
     if (path === '/settings/customer-display/media') return await uploadCustomerDisplayMedia(request, env, context, readOnly);
     if (path === "/settings/currency-rounding") {

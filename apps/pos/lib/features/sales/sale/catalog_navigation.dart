@@ -190,8 +190,11 @@ class CatalogNavigation {
             .toList()
       : products;
 
-  /// Left navigation stops after immediate children; the grid browses deeper.
-  List<({Json node, int depth})> treeRows(Set<String> expanded) {
+  /// The selling grid handles deeper levels itself. A full tree can omit the limit.
+  List<({Json node, int depth})> treeRows(
+    Set<String> expanded, {
+    int? maxDepth = 1,
+  }) {
     final rows = <({Json node, int depth})>[];
     final visited = <String>{};
     void visit(String? parent, int depth) {
@@ -199,7 +202,9 @@ class CatalogNavigation {
         final id = node['id'] as String;
         if (!visited.add(id)) continue;
         rows.add((node: node, depth: depth));
-        if (depth == 0 && expanded.contains(id)) visit(id, depth + 1);
+        if ((maxDepth == null || depth < maxDepth) && expanded.contains(id)) {
+          visit(id, depth + 1);
+        }
       }
     }
 

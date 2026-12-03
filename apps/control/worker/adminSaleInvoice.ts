@@ -33,6 +33,7 @@ import {
 } from "./posApiCore";
 import type { PosTaxRule } from "../../../shared/posProfile";
 import { prepareAdminSaleNumber } from "./adminSaleNumbering";
+import { prepareSaleActivity } from "./adminSaleActivity";
 
 export async function quoteAdminSale(
   env: Env,
@@ -303,6 +304,12 @@ export async function saveAdminSale(
       ? "admin"
       : "pos";
   const values: Record<string, unknown> = {
+    activity_json: await prepareSaleActivity(
+      env,
+      context,
+      body.activity,
+      existing?.activity_json,
+    ),
     branch_id: branchId,
     profile_id: selectedProfile?.id ?? null,
     working_day_id: dayForSale,
@@ -420,6 +427,7 @@ export async function saveAdminSale(
     writes.push(
       insert(db, "sales", {
         id,
+        created_source: "admin",
         business_id: businessId,
         currency: identity.currency,
         secondary_exchange_rate: String(identity.secondary_exchange_rate),

@@ -44,6 +44,9 @@
   "openBills": "វិក្កយបត្រកំពុងបើក",
   "report": {
     "reportType": "ប្រភេទរបាយការណ៍",
+    "showSections": "បង្ហាញ / លាក់ផ្នែក",
+    "headerSection": "ក្បាលរបាយការណ៍",
+    "metadataSection": "ព័ត៌មានថ្ងៃធ្វើការ / វេន",
     "saleProductSummary": "សង្ខេបផលិតផលលក់",
     "cashDrawerSummary": "សង្ខេបថតប្រាក់",
     "productBreakdown": "ការវិភាគផលិតផលលក់",
@@ -66,6 +69,8 @@
     "paper80mm": "ក្រដាសវិក្កយបត្រ 80mm",
     "preview": "មើលរបាយការណ៍សង្ខេបមុនបោះពុម្ព",
     "summaryReport": "របាយការណ៍សង្ខេប",
+    "viewReport": "មើលរបាយការណ៍",
+    "viewReference": "មើលរបាយការណ៍សម្រាប់ {reference}",
     "printSummary": "បោះពុម្ពសង្ខេប",
     "printDay": "បោះពុម្ពសង្ខេបថ្ងៃធ្វើការ",
     "printShift": "បោះពុម្ពសង្ខេបវេន",

@@ -44,6 +44,9 @@
   "openBills": "Open bills",
   "report": {
     "reportType": "Report type",
+    "showSections": "Show / hide sections",
+    "headerSection": "Report header",
+    "metadataSection": "Day / shift details",
     "saleProductSummary": "Sale Product Summary",
     "cashDrawerSummary": "Cash Drawer Summary",
     "productBreakdown": "Sale Product Breakdown",
@@ -66,6 +69,8 @@
     "paper80mm": "80mm receipt",
     "preview": "Summary report preview",
     "summaryReport": "Summary report",
+    "viewReport": "View report",
+    "viewReference": "View report for {reference}",
     "printSummary": "Print summary",
     "printDay": "Print day summary",
     "printShift": "Print shift summary",

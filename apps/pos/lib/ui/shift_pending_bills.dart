@@ -6,6 +6,7 @@ import '../shared/mobile_pull_to_refresh.dart';
 import '../auths/login_service.dart';
 import '../auths/widgets/switch_user_dialog_widget.dart';
 import '../core/pos_api.dart';
+import '../core/register_database.dart' show isBillSyncConflict;
 import '../features/sales/sale/sale_history_entry.dart'
     show displaySaleReference;
 import '../shared/surface_card.dart';
@@ -22,6 +23,7 @@ class ShiftPendingBills extends StatefulWidget {
     required this.timestamp,
     required this.onScopeChanged,
     required this.onSend,
+    required this.onReview,
     required this.onRefresh,
     this.storeAttention,
   });
@@ -32,6 +34,7 @@ class ShiftPendingBills extends StatefulWidget {
   final String Function(Object?) timestamp;
   final ValueChanged<bool> onScopeChanged;
   final Future<void> Function(String? shiftId, String? billId) onSend;
+  final Future<void> Function(Json job) onReview;
   final Future<void> Function() onRefresh;
   final Widget? storeAttention;
 
@@ -68,7 +71,9 @@ class _ShiftPendingBillsState extends State<ShiftPendingBills> {
       ...bills.entries.where((entry) => !needsAttention(entry.value)),
     ];
     final sendable = ordered.any(
-      (bill) => bill.value.any((job) => job['actionable'] == 1),
+      (bill) =>
+          !bill.value.any(isBillSyncConflict) &&
+          bill.value.any((job) => job['actionable'] == 1),
     );
 
     return Column(
@@ -158,6 +163,7 @@ class _ShiftPendingBillsState extends State<ShiftPendingBills> {
                     sending: sending == bill.key,
                     canSend: canSend,
                     onSend: () => _send(bill.key),
+                    onReview: widget.onReview,
                   ),
                 );
               },
@@ -198,12 +204,14 @@ class _PendingBillCard extends StatelessWidget {
     required this.sending,
     required this.canSend,
     required this.onSend,
+    required this.onReview,
   });
   final List<Json> jobs;
   final String? currency;
   final String Function(Object?) stamp;
   final bool sending, canSend;
   final VoidCallback onSend;
+  final Future<void> Function(Json job) onReview;
 
   String _time(Object? seconds) => seconds is int
       ? stamp(DateTime.fromMillisecondsSinceEpoch(seconds * 1000, isUtc: true))
@@ -230,6 +238,12 @@ class _PendingBillCard extends StatelessWidget {
     final code = detail('currency') as String? ?? currency;
     final attention = jobs.any((job) => job['status'] == 'attention');
     final actionable = jobs.any((job) => job['actionable'] == 1);
+    final conflicts = jobs.where(
+      (j) => isBillSyncConflict(j) && j['actionable'] == 1,
+    );
+    final conflict =
+        conflicts.where((j) => j['source'] == 'order').firstOrNull ??
+        conflicts.firstOrNull;
     final signIn = jobs.any(
       (job) =>
           job['status'] == 'attention' &&
@@ -323,6 +337,8 @@ class _PendingBillCard extends StatelessWidget {
                       (attention ? 'shift_sync_attention' : 'pending').tr,
                       if (!actionable)
                         'queue_earlier'.tr
+                      else if (conflict != null)
+                        (conflict['last_error'] as String).tr
                       else if (lastError != null)
                         lastError.tr
                       else
@@ -332,7 +348,9 @@ class _PendingBillCard extends StatelessWidget {
                   ),
                 ),
                 OutlinedButton.icon(
-                  onPressed: !canSend || !actionable
+                  onPressed: conflict != null && !sending
+                      ? () => onReview(conflict)
+                      : !canSend || !actionable
                       ? null
                       : signIn
                       ? () => showDialog<void>(
@@ -350,7 +368,9 @@ class _PendingBillCard extends StatelessWidget {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : Icon(
-                          signIn
+                          conflict != null
+                              ? Icons.fact_check_outlined
+                              : signIn
                               ? Icons.login
                               : attention
                               ? Icons.refresh_rounded
@@ -358,7 +378,9 @@ class _PendingBillCard extends StatelessWidget {
                           size: 16,
                         ),
                   label: Text(
-                    (signIn
+                    (conflict != null
+                            ? 'sync_review'
+                            : signIn
                             ? 'sign_in'
                             : attention
                             ? 'retry'

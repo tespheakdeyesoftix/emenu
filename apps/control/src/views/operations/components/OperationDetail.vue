@@ -453,6 +453,8 @@
     :loading="reportLoading"
     :printing="printing"
     :error="reportError"
+    :section-options="sectionOptions"
+    @section="toggleSection"
     @close="closeReport"
     @retry="loadReport"
     @print="printReport"
@@ -501,6 +503,8 @@ const {
   reportOpen,
   reportType,
   reportTypeOptions,
+  sectionOptions,
+  toggleSection,
   paper,
   paperOptions,
   reportLoading,
