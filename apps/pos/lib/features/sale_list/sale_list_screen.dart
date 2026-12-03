@@ -8,6 +8,7 @@ import 'package:timezone/timezone.dart' as tz;
 import '../../core/currency_format.dart';
 import '../../core/register_history_scope.dart';
 import '../../shared/empty_state_widget.dart';
+import '../../shared/mobile_pull_to_refresh.dart';
 import '../sales/table/widgets/table_status_label.dart' show tableStatusColor;
 import '../sales/sale/sale_history_entry.dart';
 import 'history_browser.dart';
@@ -46,10 +47,15 @@ class SaleListScreen extends GetView<SaleListController> {
       final needsShift =
           service.register.snapshot.value != null &&
           service.register.config['cashier_shift_enabled'] == true;
-      final empty = EmptyStateWidget(
-        icon: Icons.schedule,
-        title:
-            (needsShift ? 'CASHIER_SHIFT_REQUIRED' : 'WORKING_DAY_REQUIRED').tr,
+      final empty = MobilePullToRefresh(
+        onRefresh: service.register.refreshRegister,
+        scrollable: false,
+        child: EmptyStateWidget(
+          icon: Icons.schedule,
+          title:
+              (needsShift ? 'CASHIER_SHIFT_REQUIRED' : 'WORKING_DAY_REQUIRED')
+                  .tr,
+        ),
       );
       return layout?.call(empty) ?? empty;
     }
@@ -204,40 +210,44 @@ class SaleListScreen extends GetView<SaleListController> {
                 ),
               if (partial || service.loadingServer) const SizedBox(height: 8),
               Expanded(
-                child: loading
-                    ? const Center(child: CircularProgressIndicator())
-                    : filtered.isEmpty
-                    ? EmptyStateWidget(
-                        icon: Icons.receipt_long_outlined,
-                        title:
-                            (keyword.isNotEmpty ||
-                                        criteria.count > 0 ||
-                                        sync != HistorySync.all
-                                    ? 'history_no_matches'
-                                    : tab == SaleHistoryStatus.all
-                                    ? 'no_sales'
-                                    : 'sales_no_status')
-                                .tr,
-                      )
-                    : cards
-                    ? _SalesCards(
-                        rows: visibleRows.map((row) => row.entry).toList(),
-                        scroll: controller.vertical,
-                        zone: zone,
-                        statusColors: statusColors,
-                        onOpen: (entry) =>
-                            controller.open(context, entry, zone),
-                      )
-                    : _SalesTable(
-                        rows: visibleRows,
-                        columns: columns,
-                        scroll: controller.vertical,
-                        zone: zone,
-                        statusColors: statusColors,
-                        onOpen: (entry) =>
-                            controller.open(context, entry, zone),
-                        controller: controller.tableScroll,
-                      ),
+                child: MobilePullToRefresh(
+                  onRefresh: service.refresh,
+                  scrollable: !loading && filtered.isNotEmpty,
+                  child: loading
+                      ? const Center(child: CircularProgressIndicator())
+                      : filtered.isEmpty
+                      ? EmptyStateWidget(
+                          icon: Icons.receipt_long_outlined,
+                          title:
+                              (keyword.isNotEmpty ||
+                                          criteria.count > 0 ||
+                                          sync != HistorySync.all
+                                      ? 'history_no_matches'
+                                      : tab == SaleHistoryStatus.all
+                                      ? 'no_sales'
+                                      : 'sales_no_status')
+                                  .tr,
+                        )
+                      : cards
+                      ? _SalesCards(
+                          rows: visibleRows.map((row) => row.entry).toList(),
+                          scroll: controller.vertical,
+                          zone: zone,
+                          statusColors: statusColors,
+                          onOpen: (entry) =>
+                              controller.open(context, entry, zone),
+                        )
+                      : _SalesTable(
+                          rows: visibleRows,
+                          columns: columns,
+                          scroll: controller.vertical,
+                          zone: zone,
+                          statusColors: statusColors,
+                          onOpen: (entry) =>
+                              controller.open(context, entry, zone),
+                          controller: controller.tableScroll,
+                        ),
+                ),
               ),
               if (totalMatches > limit)
                 Align(

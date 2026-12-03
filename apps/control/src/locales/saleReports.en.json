@@ -13,9 +13,9 @@
   },
   "top-sale": {
     "title": "Top Sale Report",
-    "detail": "Product ranking",
-    "detailHelp": "Products ranked by the selected column. The chart shows the first 10 results.",
-    "trend": "Top 10 products"
+    "detail": "Top {limit} {group}",
+    "detailHelp": "Ranked by the selected column. KPIs and totals cover all matching sales.",
+    "trend": "Top {limit} {group}"
   },
   "payment-type-breakdown": {
     "title": "Payment Type Breakdown Summary Report",
@@ -48,5 +48,19 @@
     "cancelled_bill": "Cancelled bill",
     "voided_item": "Voided item"
   },
-  "voidHint": "Cancelled bills and voided items; bills and covers counted once per sale"
+  "voidHint": "Cancelled bills and voided items; bills and covers counted once per sale",
+  "topViewBy": "View top report by",
+  "topLimit": "Top {count}",
+  "topLimitLabel": "Top result limit",
+  "topAllMatching": "All matching sales",
+  "topViewGroups": {
+    "product": "Product",
+    "category": "Category",
+    "table": "Serve Table"
+  },
+  "topGroups": {
+    "product": "products",
+    "category": "categories",
+    "table": "serve tables"
+  }
 }

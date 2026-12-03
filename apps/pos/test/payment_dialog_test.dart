@@ -67,9 +67,10 @@ void main() {
       })))));
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(OutlinedButton, 'Cash USD'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('Pay & Print'));
+    await tester.pumpAndSettle();
+    final picker = find.ancestor(of: find.text('Select a payment method'), matching: find.byType(Dialog));
+    await tester.tap(find.descendant(of: picker, matching: find.text('Cash USD')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Receipt KH'));
     await tester.pumpAndSettle();
@@ -78,9 +79,88 @@ void main() {
     await tester.tap(find.text('Confirm'));
     await tester.pumpAndSettle();
     expect(result?.printReceipt, true);
+    expect(result?.entries.single['amount_minor'], 600);
     expect(result?.receiptTemplate?['template_name'], 'Receipt EN');
     expect(result?.receiptTemplate?['product_language'], 'en');
   });
+
+  for (final partial in [false, true]) {
+    testWidgets('phone picker collects the exact balance, partial=$partial', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.reset);
+      PaymentSelection? result;
+      await tester.pumpWidget(GetMaterialApp(
+        locale: const Locale('en'),
+        translations: PosTranslations(),
+        home: Builder(builder: (ctx) => Scaffold(body: TextButton(
+          child: const Text('Open'),
+          onPressed: () async {
+            result = await Navigator.of(ctx).push<PaymentSelection>(MaterialPageRoute(
+              builder: (_) => const PaymentDialog(
+                total: 1475, fullScreen: true, currency: 'USD', rate: '4000', defaultType: 'cash',
+                customers: [
+                  {'id': 'member', 'name': 'Member'},
+                  {'id': 'walkin_test', 'name': 'Walk-in'},
+                ],
+                types: [
+                  {'id': 'cash', 'name': 'Cash USD', 'kind': 'cash', 'currency': 'USD'},
+                  {'id': 'qr', 'name': 'QR Riel', 'kind': 'qr', 'currency': 'KHR'},
+                  {'id': 'account', 'name': 'On Account', 'kind': 'account', 'currency': 'USD', 'require_customer': true},
+                ],
+              ),
+            ));
+          },
+        ))),
+      ));
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, '5.00');
+      if (partial) {
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Cash USD'));
+        await tester.pumpAndSettle();
+      }
+      final pay = find.text('Pay');
+      await tester.ensureVisible(pay);
+      await tester.tap(pay);
+      await tester.pumpAndSettle();
+      final sheet = find.byType(BottomSheet);
+      Finder inSheet(String text) => find.descendant(of: sheet, matching: find.text(text));
+      expect(inSheet('Select a payment method'), findsOneWidget);
+      expect(inSheet(partial ? r'Choose how to pay the remaining $9.75.' : r'Choose how to pay the remaining $14.75.'), findsOneWidget);
+      final account = find.ancestor(of: inSheet('On Account'), matching: find.byType(OutlinedButton));
+      expect(tester.widget<OutlinedButton>(account).enabled, isTrue);
+      await tester.tap(account);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Assign now'));
+      await tester.pumpAndSettle();
+      expect(inSheet('Member'), findsOneWidget);
+      expect(inSheet('Walk-in'), findsNothing);
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+      expect(result, isNull);
+      expect(find.byType(PaymentDialog), findsOneWidget);
+      await tester.tap(pay);
+      await tester.pumpAndSettle();
+      await tester.tap(inSheet(partial ? 'QR Riel' : 'On Account'));
+      await tester.pumpAndSettle();
+      if (!partial) {
+        await tester.tap(find.text('Assign now'));
+        await tester.pumpAndSettle();
+        await tester.tap(inSheet('Member'));
+        await tester.pumpAndSettle();
+      }
+      expect(result, isNull);
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+      expect(result!.printReceipt, isFalse);
+      expect(result!.entries.length, partial ? 2 : 1);
+      if (partial) expect(result!.entries.first['amount_minor'], 500);
+      expect(result!.assignedCustomerId, partial ? isNull : 'member');
+      expect(result!.entries.last['payment_type_id'], partial ? 'qr' : 'account');
+      expect(result!.entries.last['amount_minor'], partial ? 39000 : 1475);
+    });
+  }
 
   for (final payment in ['3.00', '6.00', '9.00']) {
     testWidgets('remaining keypad amount after paying $payment', (tester) async {

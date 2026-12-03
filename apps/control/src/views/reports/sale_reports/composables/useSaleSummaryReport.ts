@@ -1,6 +1,7 @@
 import {
   saleReportDefinitions,
   saleReportChartMetrics,
+  topSaleLimits,
   type SaleReportKind,
 } from "../../../../../../../shared/saleReports";
 import {
@@ -123,6 +124,13 @@ export function useSaleSummaryReport(kind: SaleReportKind = "sale-summary") {
   }
   const applied = ref(defaults());
   const groupBy = ref<string>(definition.group);
+  const topLimit = ref<number>(10);
+  const topLimitOptions = computed(() =>
+    topSaleLimits.map((value) => ({
+      value,
+      label: t("saleReports.topLimit", { count: value }),
+    })),
+  );
   const groupChangePending = ref(false);
   let groupChangeTimer: ReturnType<typeof setTimeout> | undefined;
   function cancelGroupChange() {
@@ -333,7 +341,11 @@ export function useSaleSummaryReport(kind: SaleReportKind = "sale-summary") {
       )
       .map((value) => ({
         value,
-        label: t("saleSummary.groups." + value),
+        label: t(
+          (kind === "top-sale"
+            ? "saleReports.topViewGroups."
+            : "saleSummary.groups.") + value,
+        ),
       })),
   );
   const sortOptions = computed(() =>
@@ -370,6 +382,7 @@ export function useSaleSummaryReport(kind: SaleReportKind = "sale-summary") {
       sort_dir: sortDir.value,
       page,
       page_size: Number(pageSize.value),
+      ...(kind === "top-sale" ? { top_limit: Number(topLimit.value) } : {}),
     };
     try {
       const result = await api.report(query, controller.signal);
@@ -437,7 +450,7 @@ export function useSaleSummaryReport(kind: SaleReportKind = "sale-summary") {
       sortBy.value === key && sortDir.value === "desc" ? "asc" : "desc";
     sortBy.value = key;
   }
-  watch(groupBy, () => {
+  watch([groupBy, topLimit], () => {
     cancelGroupChange();
     // A superseded request must not replace the current report during the debounce.
     request?.abort();
@@ -536,7 +549,7 @@ export function useSaleSummaryReport(kind: SaleReportKind = "sale-summary") {
   );
   const chart = computed(() =>
     report.value
-      ? reportChart(report.value)
+      ? reportChart(report.value, t)
       : { rows: [], interval: "date" as const },
   );
   const chartRows = computed(() => chart.value.rows);
@@ -633,9 +646,20 @@ export function useSaleSummaryReport(kind: SaleReportKind = "sale-summary") {
   return {
     ...exportControls,
     reportTitle: computed(() => reportText(t, kind, "title")),
-    detailTitle: computed(() => reportText(t, kind, "detail")),
-    detailHelp: computed(() => reportText(t, kind, "detailHelp")),
-    trendTitle: computed(() => reportText(t, kind, "trend")),
+    detailTitle: computed(() =>
+      reportText(t, kind, "detail", report.value?.meta),
+    ),
+    detailHelp: computed(() =>
+      reportText(t, kind, "detailHelp", report.value?.meta),
+    ),
+    trendTitle: computed(() =>
+      reportText(t, kind, "trend", report.value?.meta),
+    ),
+    groupByLabel: computed(() =>
+      t(kind === "top-sale" ? "saleReports.topViewBy" : "saleSummary.groupBy"),
+    ),
+    topLimit,
+    topLimitOptions,
     reportActions,
     visibleColumns,
     showKpis,

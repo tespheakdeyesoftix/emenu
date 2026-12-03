@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart' show Trans;
 
+import '../../../shared/dialog_action_bar.dart';
 import '../../../core/pos_api.dart';
 import '../setting_services.dart';
 
@@ -155,7 +156,7 @@ class _ProfilePickerState extends State<_ProfilePicker> {
             ),
           ),
         ),
-        actions: [
+        actions: dialogActions([
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: Text('cancel'.tr),
@@ -180,7 +181,7 @@ class _ProfilePickerState extends State<_ProfilePicker> {
                   ),
             child: Text('bill_cell_apply'.tr),
           ),
-        ],
+        ]),
       );
     },
   );

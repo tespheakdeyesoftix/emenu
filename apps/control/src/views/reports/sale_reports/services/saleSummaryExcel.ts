@@ -6,7 +6,11 @@ import {
   createTableExport,
   type ExportCell,
 } from "../../../../utils/tableExport";
-import { reportColumnLabel, reportCell } from "./saleReportPresentation";
+import {
+  reportColumnLabel,
+  reportCell,
+  reportTotalLabel,
+} from "./saleReportPresentation";
 
 export function saleSummaryExcelData(
   report: SaleReport,
@@ -25,7 +29,7 @@ export function saleSummaryExcelData(
     total = false,
   ): ExportCell[] =>
     report.columns.map((column) => {
-      if (total && column.key === "label") return t("saleSummary.allResults");
+      if (total && column.key === "label") return reportTotalLabel(t, kind);
       const value = (row as Record<string, unknown>)[column.key];
       if (typeof value === "number")
         return column.format === "money" && report.meta.currency === "USD"

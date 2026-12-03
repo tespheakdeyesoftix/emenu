@@ -60,3 +60,6 @@ to connect a register to eMenu. The API supports profile-bound staff sessions,
 table and counter bills, overnight working days, cashier shifts, split USD/KHR
 payments, and shift reconciliation. Run its integration suite with
 `npm run test:pos-api`.
+
+See [business data resets](docs/business-data-reset.md) for profile filters,
+related-record cleanup, CSV backups, and isolated reset tests in Super Control.

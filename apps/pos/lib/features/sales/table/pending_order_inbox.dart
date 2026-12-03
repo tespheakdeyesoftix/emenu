@@ -7,6 +7,7 @@ import '../sale/sale_history_entry.dart';
 import 'order_desk_history.dart';
 import 'order_filters.dart';
 import 'pending_bill_row.dart';
+import '../../../shared/mobile_pull_to_refresh.dart';
 import '../sale_controller.dart';
 import 'widgets/table_status_label.dart';
 
@@ -115,6 +116,7 @@ class _PendingOrderInboxState extends State<PendingOrderInbox> {
 
     if (widget.deliveryOnly) {
       return DeliveryInbox(
+        onRefresh: source.refresh,
         cards: cardGrid,
         onViewChanged: (cards) =>
             widget.controller.deliveryBillCards.value = cards,
@@ -225,16 +227,19 @@ class _PendingOrderInboxState extends State<PendingOrderInbox> {
         ),
       );
     }
-    return ListView.builder(
-      key: const PageStorageKey('pending-inbox'),
-      padding: EdgeInsets.fromLTRB(
-        wide ? 22 : 12,
-        12,
-        wide ? 22 : 12,
-        widget.bottomInset,
+    return MobilePullToRefresh(
+      onRefresh: source.refresh,
+      child: ListView.builder(
+        key: const PageStorageKey('pending-inbox'),
+        padding: EdgeInsets.fromLTRB(
+          wide ? 22 : 12,
+          12,
+          wide ? 22 : 12,
+          widget.bottomInset,
+        ),
+        itemCount: children.length,
+        itemBuilder: (_, i) => children[i],
       ),
-      itemCount: children.length,
-      itemBuilder: (_, i) => children[i],
     );
   }
 }

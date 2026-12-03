@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import '../../../core/pos_api.dart';
 import '../../../core/sale_types.dart';
 import '../../../shared/empty_state_widget.dart';
+import '../../../shared/mobile_pull_to_refresh.dart';
 import '../sale_controller.dart';
 import '../sale/sale_service.dart';
 import 'widgets/table_card.dart';
@@ -31,26 +32,35 @@ class TablePlanView extends GetView<SaleController> {
           final large = box.maxWidth >= tablePlanBreakpoint;
           // Read an existing observable even on installations without layout support.
           final groupId = service.tableGroupId.value;
-          return GroupedTableCards(
-            showAllTables: controller.tablePlanGrid.value,
-            layoutGroups: large && plan != null && plan.supported.value
-                ? plan.groups.toList()
-                : const [],
-            bottomInset:
-                service.saleTypes.types.any(
-                  (t) => allowsTablelessSale(t['code']),
-                )
-                ? 80
-                : 0,
-            tables: tables,
-            totals: service.tableSaleTotals(tables),
-            pendingBills: service.pendingTableBills(tables),
-            currency: service.currency,
-            configuredColors: service.config['table_status_colors'],
-            initialGroupId: groupId,
-            onGroupChanged: (id) => service.tableGroupId.value = id,
-            tableStatus: service.tableStatus,
-            onTableTap: service.canOpenTable ? controller.openTable : null,
+          final layouts = large && plan != null && plan.supported.value
+              ? plan.groups.toList()
+              : const <TablePlanGroup>[];
+          return MobilePullToRefresh(
+            onRefresh: () async {
+              if (service.busy.value || controller.openingTable.value) return;
+              await service.register.refreshRegister();
+              if (context.mounted) await plan?.refreshDisplay();
+            },
+            scrollable: tables.isNotEmpty || layouts.isNotEmpty,
+            child: GroupedTableCards(
+              showAllTables: controller.tablePlanGrid.value,
+              layoutGroups: layouts,
+              bottomInset:
+                  service.saleTypes.types.any(
+                    (t) => allowsTablelessSale(t['code']),
+                  )
+                  ? 80
+                  : 0,
+              tables: tables,
+              totals: service.tableSaleTotals(tables),
+              pendingBills: service.pendingTableBills(tables),
+              currency: service.currency,
+              configuredColors: service.config['table_status_colors'],
+              initialGroupId: groupId,
+              onGroupChanged: (id) => service.tableGroupId.value = id,
+              tableStatus: service.tableStatus,
+              onTableTap: service.canOpenTable ? controller.openTable : null,
+            ),
           );
         }),
       ),
@@ -123,34 +133,35 @@ class GroupedTableCards extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 14,
           children: [
-            TabBar(
-              isScrollable: true,
-              tabAlignment: TabAlignment.start,
-              onTap: (index) => onGroupChanged?.call(groupIds[index]),
-              tabs: [
-                for (final group in groups.entries)
-                  Tab(
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: 8,
-                      children: [
-                        Text(group.value),
-                        Badge(
-                          backgroundColor: Theme.of(context)
-                              .colorScheme
-                              .surfaceContainerHighest,
-                          textColor: Theme.of(context)
-                              .colorScheme
-                              .onSurfaceVariant,
-                          label: Text(
-                            '${tables.where((table) => (table['group_id'] ?? '') == group.key).length}',
+            if (groups.length > 1)
+              TabBar(
+                isScrollable: true,
+                tabAlignment: TabAlignment.start,
+                onTap: (index) => onGroupChanged?.call(groupIds[index]),
+                tabs: [
+                  for (final group in groups.entries)
+                    Tab(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 8,
+                        children: [
+                          Text(group.value),
+                          Badge(
+                            backgroundColor: Theme.of(context)
+                                .colorScheme
+                                .surfaceContainerHighest,
+                            textColor: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
+                            label: Text(
+                              '${tables.where((table) => (table['group_id'] ?? '') == group.key).length}',
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-              ],
-            ),
+                ],
+              ),
             Builder(
               builder: (context) {
                 final tabs = DefaultTabController.of(context);

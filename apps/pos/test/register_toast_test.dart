@@ -1,6 +1,7 @@
 import 'package:drift/native.dart';
 import 'package:emenu_pos/core/register_database.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
+import 'package:emenu_pos/features/sales/sale/widgets/sale_cart_screen.dart';
 import 'package:emenu_pos/shared/app_theme.dart';
 import 'package:emenu_pos/ui/register_app.dart';
 import 'package:emenu_pos/ui/shared_widgets.dart';
@@ -31,6 +32,7 @@ void main() {
         'customers': [],
       };
     register.online.value = true;
+    register.stage.value = RegisterStage.ready;
   });
 
   tearDown(() async {
@@ -55,7 +57,7 @@ void main() {
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context)
               .copyWith(textScaler: TextScaler.linear(compact ? 1.5 : 1)),
-          child: child!,
+          child: RegisterFeedbackLayer(controller: register, child: child!),
         ),
         home: RegisterShell(register),
       ),
@@ -64,6 +66,41 @@ void main() {
   }
 
   final toast = find.byKey(const ValueKey('register-toast'));
+
+  testWidgets('toast stays above the full-screen cart and its modal barrier', (
+    tester,
+  ) async {
+    await mount(tester, compact: true);
+    final navigator = Navigator.of(tester.element(find.byType(RegisterShell)));
+    navigator.push<void>(
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => const SaleCartScreen(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    register.message.value = 'BILL_CHANGED';
+    await tester.pumpAndSettle();
+    final close = find.descendant(of: toast, matching: find.byType(IconButton));
+    expect(close.hitTestable(), findsOneWidget);
+    expect(find.text('BILL_CHANGED'.tr), findsOneWidget);
+
+    showDialog<void>(
+      context: tester.element(find.byType(SaleCartScreen)),
+      builder: (_) => const AlertDialog(title: Text('Cart dialog')),
+    );
+    await tester.pumpAndSettle();
+    expect(close.hitTestable(), findsOneWidget);
+    expect(find.text('Cart dialog').hitTestable(), findsOneWidget);
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    expect(toast, findsNothing);
+    expect(find.text('Cart dialog'), findsOneWidget);
+    navigator.pop();
+    await tester.pumpAndSettle();
+    expect(find.byType(SaleCartScreen), findsOneWidget);
+    expect(toast, findsNothing);
+  });
 
   testWidgets(
     'errors are temporary overlays and do not move the sales layout',

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'dialog_action_bar.dart';
+
 bool usesFullScreenDetail(BuildContext context) {
   final platform = Theme.of(context).platform;
   final size = MediaQuery.sizeOf(context);
@@ -97,7 +99,7 @@ class ResponsiveFormDialog extends StatelessWidget {
       return AlertDialog(
         title: title,
         content: content,
-        actions: actions,
+        actions: dialogActions(actions),
         scrollable: scrollable,
         constraints: constraints,
       );
@@ -127,13 +129,9 @@ class ResponsiveFormDialog extends StatelessWidget {
               if (actions.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.all(12),
-                  child: Wrap(
-                    alignment: WrapAlignment.end,
-                    spacing: 8,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: actions,
-                  ),
+                  child: actions.length == 1
+                      ? actions.single
+                      : DialogActionBar(children: actions),
                 ),
             ],
           ),

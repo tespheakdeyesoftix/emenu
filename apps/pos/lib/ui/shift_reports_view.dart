@@ -1,178 +1,25 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:timezone/timezone.dart' as tz;
+import '../shared/mobile_pull_to_refresh.dart';
+export '../features/shifts/shift_report_ticket.dart';
+import '../features/shifts/shift_report_ticket.dart';
+import '../features/shifts/summary_report_settings.dart';
 
 import '../core/currency_format.dart';
 import '../core/api_endpoint.dart';
 import '../core/pos_api.dart';
-import '../core/pricing.dart';
 import '../core/register_shift_reports.dart'
     show RegisterShiftReports, shiftCountKey;
 import '../features/register/register_controller.dart';
-import '../features/sales/sale/sale_history_entry.dart'
-    show displaySaleReference, saleHistoryReference;
+import '../features/printing/receipt_printer.dart';
 import '../features/shifts/thermal_report_paper.dart';
-import '../features/shifts/sale_products_summary.dart';
+import '../features/shifts/shift_report_printing.dart';
 import '../shared/app_theme.dart';
 import '../shared/detail_dialog.dart';
 import '../shared/forms/app_selection_field.dart';
 import '../shared/surface_card.dart';
 import 'shared_widgets.dart';
-
-String shiftTimestamp(
-  BuildContext context,
-  Object? value,
-  String timezone, {
-  String? businessDate,
-}) {
-  final parsed = DateTime.tryParse(value?.toString() ?? '');
-  if (parsed == null) return 'shift_unavailable'.tr;
-  final date = tz.TZDateTime.from(parsed, tz.getLocation(timezone));
-  final material = MaterialLocalizations.of(context);
-  final time = material.formatTimeOfDay(
-    TimeOfDay.fromDateTime(date),
-    alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
-  );
-  final localDate = date.toIso8601String().substring(0, 10);
-  return localDate == businessDate
-      ? time
-      : '${material.formatMediumDate(date)} · $time';
-}
-
-String shiftPerson(Json data, String key) =>
-    (data['${key}_name'] ?? data[key] ?? 'shift_unavailable'.tr).toString();
-
-String shiftAmount(Json row, String field) =>
-    ((row[field] as int?) ?? 0).toMinorCurrency(row['currency'] as String);
-
-String shiftBusinessDate(BuildContext context, Object? value) {
-  final date = DateTime.tryParse(value?.toString() ?? '');
-  return date == null
-      ? 'shift_unavailable'.tr
-      : MaterialLocalizations.of(context).formatMediumDate(date);
-}
-
-String shiftVariance(Json row) {
-  final value = row['variance_minor'] as int;
-  if (value == 0) return 'shift_balanced'.tr;
-  final label = value < 0 ? 'shift_short' : 'shift_over';
-  return '${label.tr} ${(value.abs()).toMinorCurrency(row['currency'] as String)}';
-}
-
-class ShiftTotals {
-  ShiftTotals(Json report, Json business)
-    : currency = (report['base_currency'] ?? business['currency']) as String,
-      _fallbackRate = business['secondary_exchange_rate'].toString() {
-    final saleRows = jsonRows(report['sales']);
-    paidBills = saleRows.fold(
-      0,
-      (total, row) => total + (row['paid_bills'] as int),
-    );
-    netSales = _sum(saleRows, 'amount_minor');
-    tips = _sum(saleRows, 'tip_minor');
-    currencyRounding = _sum(saleRows.map((row) => <String, dynamic>{
-      ...row, 'currency_rounding_minor': row['currency_rounding_minor'] ?? 0,
-    }).toList(), 'currency_rounding_minor');
-    _breakdown = {
-      for (final key in [
-        'billed_minor',
-        'refunds_minor',
-        'discount_minor',
-        'tax_minor',
-      ])
-        key: saleRows.any((row) => row[key] is! int)
-            ? null
-            : _sum(saleRows, key),
-    };
-    refundCount = saleRows.fold(
-      0,
-      (total, row) => total + (row['refund_count'] as int? ?? 0),
-    );
-    taxLines = _taxLines(jsonRows(report['tax_rows']));
-  }
-
-  final String currency;
-  final String _fallbackRate;
-  late final int paidBills;
-  late final int refundCount;
-  late final int? netSales;
-  late final int? tips;
-  late final int? currencyRounding;
-  late final Map<String, int?> _breakdown;
-  late final Map<String, int> taxLines;
-  bool estimated = false;
-
-  int? get refunds => _breakdown['refunds_minor'];
-  int? get averageBill => paidBills == 0 || _breakdown['billed_minor'] == null
-      ? null
-      : (_breakdown['billed_minor']! / paidBills).round();
-
-  List<(String, int?)> get salesBreakdown => [
-    ('shift_sales_before_refunds', _breakdown['billed_minor']),
-    ('shift_refunds', refunds),
-    ('shift_sales_discounts', _breakdown['discount_minor']),
-    ('shift_sales_tax', _breakdown['tax_minor']),
-    ('shift_tips', tips),
-    ('currency_rounding', currencyRounding),
-  ];
-
-  Map<String, int> _taxLines(List<Json> snapshots) {
-    final byCurrency = <(String, String?), Map<String, int>>{};
-    for (final row in snapshots) {
-      final key = (row['currency'] as String, row['exchange_rate']?.toString());
-      final amounts = byCurrency.putIfAbsent(key, () => {});
-      for (final line in saleTaxLines(
-        row,
-        taxLabel: 'receipt_tax'.tr,
-        unitemizedLabel: 'shift_unitemized_tax'.tr,
-        labelWithRate: (name, percent) => '$name ($percent%)',
-      )) {
-        final label = line['label'] as String;
-        amounts[label] = (amounts[label] ?? 0) + (line['amount_minor'] as int);
-      }
-    }
-    final totals = <String, int>{};
-    for (final group in byCurrency.entries) {
-      final (source, rate) = group.key;
-      var native = 0, converted = 0;
-      // Convert running subtotals so rounded components add up to the net tax.
-      for (final line in group.value.entries) {
-        native += line.value;
-        final next = _convert(native, source, rate);
-        if (next == null) return {};
-        totals[line.key] = (totals[line.key] ?? 0) + next - converted;
-        converted = next;
-      }
-    }
-    return totals;
-  }
-
-  int? _sum(Iterable<Json> rows, String amountField) {
-    var total = 0;
-    for (final row in rows) {
-      final amount = _convert(row[amountField] as int? ?? 0,
-          row['currency'] as String, row['exchange_rate']?.toString());
-      if (amount == null) return null;
-      total += amount;
-    }
-    return total;
-  }
-
-  int? _convert(int amount, String source, String? rate) {
-    if (amount == 0 || source == currency) return amount;
-    if (rate == null) estimated = true;
-    try {
-      return rate == null
-          ? secondaryToPrimary(amount, currency, _fallbackRate)
-          : primaryToSecondary(amount, source, rate);
-    } on FormatException {
-      return null;
-    }
-  }
-
-  String amount(int? value) =>
-      value == null ? 'shift_unavailable'.tr : value.toMinorCurrency(currency);
-}
 
 class ShiftMetric extends StatelessWidget {
   const ShiftMetric(
@@ -374,7 +221,10 @@ class ShiftDayReview extends StatelessWidget {
                   ],
                 ),
               _ShiftValue('shift_tips'.tr, totals.amount(totals.tips)),
-              _ShiftValue('currency_rounding'.tr, totals.amount(totals.currencyRounding)),
+              _ShiftValue(
+                'currency_rounding'.tr,
+                totals.amount(totals.currencyRounding),
+              ),
               if (totals.estimated) Text('shift_estimated_currency'.tr),
               Text(
                 '${details['register_count']} ${'shift_registers'.tr} · ${shifts.length} ${'shift_shifts'.tr}',
@@ -469,14 +319,6 @@ class ShiftDayReview extends StatelessWidget {
   }
 }
 
-List<String> shiftSummaryNotes(Json report) => [
-  if (report['local_only'] == true)
-    'shift_local_summary'
-  else if (report['pending_sync'] == true)
-    'shift_pending_summary',
-  if (report['stale'] == true) 'shift_report_stale',
-];
-
 class ShiftActivity extends StatelessWidget {
   const ShiftActivity(this.data, {required this.business, super.key});
 
@@ -502,7 +344,10 @@ class ShiftActivity extends StatelessWidget {
                       for (final line in totals.taxLines.entries)
                         Padding(
                           padding: const EdgeInsetsDirectional.only(start: 12),
-                          child: _ShiftValue(line.key, totals.amount(line.value)),
+                          child: _ShiftValue(
+                            line.key,
+                            totals.amount(line.value),
+                          ),
                         ),
                     _ShiftValue(
                       label.tr,
@@ -993,134 +838,143 @@ class _ShiftHistoryViewState extends State<ShiftHistoryView> {
         (a, b) =>
             (b['opened_at'] as String).compareTo(a['opened_at'] as String),
       );
-    return CustomScrollView(
-      slivers: [
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 10),
-          sliver: SliverToBoxAdapter(
-            child: SurfaceCard(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: 10,
-                children: [
-                  if (manager)
-                    SegmentedButton<bool>(
-                      showSelectedIcon: false,
-                      segments: [
-                        ButtonSegment(
-                          value: false,
-                          label: Text('shift_history'.tr),
+    return MobilePullToRefresh(
+      onRefresh: () async {
+        if (!loading) await _load(reset: true);
+      },
+      child: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 10),
+            sliver: SliverToBoxAdapter(
+              child: SurfaceCard(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 10,
+                  children: [
+                    if (manager)
+                      SegmentedButton<bool>(
+                        showSelectedIcon: false,
+                        segments: [
+                          ButtonSegment(
+                            value: false,
+                            label: Text('shift_history'.tr),
+                          ),
+                          ButtonSegment(
+                            value: true,
+                            label: Text('report_day_end'.tr),
+                          ),
+                        ],
+                        selected: {days},
+                        onSelectionChanged: (value) {
+                          days = value.single;
+                          _load(reset: true);
+                        },
+                      )
+                    else
+                      Text(
+                        'shift_history'.tr,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: _date,
+                          icon: const Icon(Icons.date_range_outlined),
+                          label: Text(
+                            date == null
+                                ? 'shift_business_date'.tr
+                                : shiftBusinessDate(context, date),
+                          ),
                         ),
-                        ButtonSegment(
-                          value: true,
-                          label: Text('report_day_end'.tr),
+                        if (date != null)
+                          IconButton(
+                            onPressed: () {
+                              date = null;
+                              _load(reset: true);
+                            },
+                            tooltip: 'shift_clear_date'.tr,
+                            icon: const Icon(Icons.clear),
+                          ),
+                        if (manager && !days)
+                          FilterChip(
+                            label: Text('shift_branch'.tr),
+                            selected: branch,
+                            onSelected: (value) {
+                              branch = value;
+                              register = null;
+                              operator = null;
+                              registers.clear();
+                              operators.clear();
+                              _load(reset: true);
+                            },
+                          ),
+                        if (branch && !days)
+                          _filter(
+                            'shift_register',
+                            register,
+                            registers.values,
+                            (value) => register = value,
+                          ),
+                        if (branch && !days)
+                          _filter(
+                            'shift_opened_by',
+                            operator,
+                            operators.values,
+                            (value) => operator = value,
+                          ),
+                        IconButton.outlined(
+                          onPressed: loading ? null : () => _load(reset: true),
+                          tooltip: 'refresh'.tr,
+                          icon: const Icon(Icons.refresh),
                         ),
                       ],
-                      selected: {days},
-                      onSelectionChanged: (value) {
-                        days = value.single;
-                        _load(reset: true);
-                      },
-                    )
-                  else
-                    Text(
-                      'shift_history'.tr,
-                      style: Theme.of(context).textTheme.titleMedium,
                     ),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: _date,
-                        icon: const Icon(Icons.date_range_outlined),
-                        label: Text(
-                          date == null
-                              ? 'shift_business_date'.tr
-                              : shiftBusinessDate(context, date),
-                        ),
-                      ),
-                      if (date != null)
-                        IconButton(
-                          onPressed: () {
-                            date = null;
-                            _load(reset: true);
-                          },
-                          tooltip: 'shift_clear_date'.tr,
-                          icon: const Icon(Icons.clear),
-                        ),
-                      if (manager && !days)
-                        FilterChip(
-                          label: Text('shift_branch'.tr),
-                          selected: branch,
-                          onSelected: (value) {
-                            branch = value;
-                            register = null;
-                            operator = null;
-                            registers.clear();
-                            operators.clear();
-                            _load(reset: true);
-                          },
-                        ),
-                      if (branch && !days)
-                        _filter(
-                          'shift_register',
-                          register,
-                          registers.values,
-                          (value) => register = value,
-                        ),
-                      if (branch && !days)
-                        _filter(
-                          'shift_opened_by',
-                          operator,
-                          operators.values,
-                          (value) => operator = value,
-                        ),
-                      IconButton.outlined(
-                        onPressed: loading ? null : () => _load(reset: true),
-                        tooltip: 'refresh'.tr,
-                        icon: const Icon(Icons.refresh),
-                      ),
-                    ],
-                  ),
-                  if (loading) const LinearProgressIndicator(minHeight: 2),
-                ],
-              ),
-            ),
-          ),
-        ),
-        if (error != null) SliverToBoxAdapter(child: RegisterNotice(error)),
-        if (!loading && error == null && sorted.isEmpty)
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.all(28),
-              child: Center(
-                child: Text((days ? 'report_no_days' : 'shift_no_history').tr),
-              ),
-            ),
-          ),
-        SliverPadding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          sliver: SliverList.builder(
-            itemCount: sorted.length,
-            itemBuilder: (context, index) => _historyRow(sorted[index]),
-          ),
-        ),
-        if (more || error != null)
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Center(
-                child: OutlinedButton(
-                  onPressed: loading ? null : () => _load(),
-                  child: Text((error != null ? 'retry' : 'shift_load_more').tr),
+                    if (loading) const LinearProgressIndicator(minHeight: 2),
+                  ],
                 ),
               ),
             ),
           ),
-      ],
+          if (error != null) SliverToBoxAdapter(child: RegisterNotice(error)),
+          if (!loading && error == null && sorted.isEmpty)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.all(28),
+                child: Center(
+                  child: Text(
+                    (days ? 'report_no_days' : 'shift_no_history').tr,
+                  ),
+                ),
+              ),
+            ),
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            sliver: SliverList.builder(
+              itemCount: sorted.length,
+              itemBuilder: (context, index) => _historyRow(sorted[index]),
+            ),
+          ),
+          if (more || error != null)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Center(
+                  child: OutlinedButton(
+                    onPressed: loading ? null : () => _load(),
+                    child: Text(
+                      (error != null ? 'retry' : 'shift_load_more').tr,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -1188,6 +1042,7 @@ class ShiftReportDialog extends StatefulWidget {
     this.branch = false,
     this.initialReport,
     this.day = false,
+    this.printingService,
     super.key,
   });
 
@@ -1195,20 +1050,51 @@ class ShiftReportDialog extends StatefulWidget {
   final String id;
   final bool branch, day;
   final Json? initialReport;
+  final ShiftReportPrinting? printingService;
 
   @override
   State<ShiftReportDialog> createState() => _ShiftReportDialogState();
 }
 
-class _ShiftReportDialogState extends State<ShiftReportDialog> {
+class _ShiftReportDialogState extends State<ShiftReportDialog>
+    with SingleTickerProviderStateMixin {
+  SummaryReportSettings settings = const SummaryReportSettings();
+  late final savedSettings = widget.controller.database.reportSettings(widget.controller.installation.value?.profileId ?? '');
   final generatedAt = DateTime.now().toUtc();
-  _ReportType type = _ReportType.sales;
+  ShiftReportType type = ShiftReportType.sales;
   late final report = _loadReport(products: false);
   late final productReport = _loadReport(products: true);
   bool printing = false;
   String? status;
+  late final TabController tabs;
+  ShiftReportPrinting get printService =>
+      widget.printingService ?? ShiftReportPrinting.instance;
+
+  @override
+  void initState() {
+    super.initState();
+    tabs = TabController(length: ShiftReportType.values.length, vsync: this)
+      ..addListener(_tabChanged);
+  }
+
+  void _tabChanged() {
+    final selected = ShiftReportType.values[tabs.index];
+    if (selected == type) return;
+    setState(() {
+      type = selected;
+      status = null;
+    });
+  }
+
+  @override
+  void dispose() {
+    tabs.dispose();
+    super.dispose();
+  }
 
   Future<Json> _loadReport({required bool products}) async {
+    final preferences = await savedSettings;
+    settings = widget.day ? preferences.day : preferences.shift;
     final cached = widget.initialReport;
     try {
       if (cached != null && cached['local_only'] == true && !widget.day) {
@@ -1253,17 +1139,117 @@ class _ShiftReportDialogState extends State<ShiftReportDialog> {
       status = null;
     });
     try {
-      final sent = await ThermalReportPage.printPages(
-        pages,
-        "${type.label.tr} · ${widget.id}",
+      final title = '${type.label.tr} · ${widget.id}';
+      final method = await showDialog<_ReportPrintMethod>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: Text('report_print_method'.tr),
+          children: [
+            ListTile(
+              leading: const Icon(Icons.print_outlined),
+              title: Text('report_print_system'.tr),
+              subtitle: Text('report_print_system_hint'.tr),
+              onTap: () => Navigator.pop(ctx, _ReportPrintMethod.system),
+            ),
+            ListTile(
+              leading: const Icon(Icons.receipt_long_outlined),
+              title: Text('report_print_thermal'.tr),
+              subtitle: Text('report_print_thermal_hint'.tr),
+              onTap: () => Navigator.pop(ctx, _ReportPrintMethod.thermal),
+            ),
+          ],
+        ),
       );
+      if (method == null || !mounted) return;
+      final bool sent;
+      if (method == _ReportPrintMethod.system) {
+        sent = await printService.printSystem(pages, title);
+      } else {
+        final devices = await printService.thermalPrinters(
+          widget.controller.installation.value,
+          jsonRows(widget.controller.context['printers']),
+        );
+        if (devices.isEmpty) {
+          throw const FormatException('printer_not_assigned');
+        }
+        if (!mounted) return;
+        final preferred = devices.where((p) => p.identity == settings.printerId).firstOrNull;
+        final device = preferred ?? await showDialog<ReceiptPrinterSettings>(
+          context: context,
+          builder: (ctx) => SimpleDialog(
+            title: Text('report_print_thermal'.tr),
+            children: [
+              for (final device in devices)
+                ListTile(
+                  leading: const Icon(Icons.receipt_long_outlined),
+                  title: Text(device.displayName),
+                  onTap: () => Navigator.pop(ctx, device),
+                ),
+            ],
+          ),
+        );
+        if (device == null || !mounted) return;
+        sent = await printService.printThermal(pages, title, device);
+      }
       if (sent && mounted) setState(() => status = 'PRINT_SENT');
+    } on FormatException catch (error) {
+      if (mounted) setState(() => status = error.message);
     } catch (_) {
       if (mounted) setState(() => status = 'PRINT_FAILED');
     } finally {
       if (mounted) setState(() => printing = false);
     }
   }
+
+  Future<Json> _reportFor(ShiftReportType item) =>
+      item == ShiftReportType.products ? productReport : report;
+
+  List<ThermalReportPage> _pagesFor(ShiftReportType item, Json data) =>
+      ThermalReportPage.paginate(
+        shiftReportLines(
+          MaterialLocalizations.of(context),
+          data,
+          jsonObject(widget.controller.context['business']),
+          item,
+          day: widget.day,
+          settings: settings,
+          use24: MediaQuery.alwaysUse24HourFormatOf(context),
+          generatedAt: generatedAt,
+          register: widget.controller.context['profile']?['name']?.toString(),
+          branch: widget.controller.context['profile']?['branch_name']
+              ?.toString(),
+          manager: const {
+            'owner',
+            'manager',
+          }.contains(widget.controller.operator.value?.role),
+        ),
+      );
+
+  Widget _preview(ShiftReportType item) => FutureBuilder<Json>(
+    future: _reportFor(item),
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return const RegisterNotice('SHIFT_DETAILS_UNAVAILABLE');
+      }
+      if (!snapshot.hasData) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      final pages = _pagesFor(item, snapshot.data!);
+      return SingleChildScrollView(
+        key: PageStorageKey('shift-report-scroll-${item.name}'),
+        padding: const EdgeInsets.all(10),
+        child: Container(
+          key: ValueKey('shift-report-preview-${item.name}'),
+          padding: const EdgeInsets.all(10),
+          color: Theme.of(context).colorScheme.surfaceContainer,
+          child: Column(
+            spacing: 6,
+            children: [for (final page in pages) page.preview()],
+          ),
+        ),
+      );
+    },
+  );
 
   Future<void> _reopen() async {
     final reason = await showDialog<String>(
@@ -1283,77 +1269,49 @@ class _ShiftReportDialogState extends State<ShiftReportDialog> {
 
   @override
   Widget build(BuildContext context) => FutureBuilder<Json>(
-    future: type == _ReportType.products ? productReport : report,
+    future: _reportFor(type),
     builder: (context, snapshot) {
       final data = snapshot.connectionState == ConnectionState.done
           ? snapshot.data
           : null;
-      final business = jsonObject(widget.controller.context['business']);
       final title = (widget.day ? 'report_day_end' : 'shift_report').tr;
       final pages = data == null
           ? <ThermalReportPage>[]
-          : ThermalReportPage.paginate(
-              _ticketLines(
-                context,
-                data,
-                business,
-                type,
-                day: widget.day,
-                generatedAt: generatedAt,
-                register: widget.controller.context['profile']?['name']
-                    ?.toString(),
-                branch: widget.controller.context['profile']?['branch_name']
-                    ?.toString(),
-                manager: const {
-                  'owner',
-                  'manager',
-                }.contains(widget.controller.operator.value?.role),
-              ),
-              identifier: data['document_number'] as String? ?? '#${widget.id}',
-            );
+          : _pagesFor(type, data);
       return ResponsiveFormDialog(
-        scrollable: true,
         title: Text(title),
         content: SizedBox(
-          width: 430,
+          width: 500,
+          height: usesFullScreenDetail(context)
+              ? double.infinity
+              : (MediaQuery.sizeOf(context).height - 220).clamp(160.0, 760.0),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: 10,
             children: [
-              AppSelectionField<_ReportType>(
-                initialValue: type,
-                isExpanded: true,
-                decoration: InputDecoration(labelText: 'report_type'.tr),
-                items: [
-                  for (final item in _ReportType.values)
-                    DropdownMenuItem(
-                      value: item,
-                      child: Text(item.label.tr, overflow: TextOverflow.ellipsis),
-                    ),
-                ],
-                onChanged: printing
-                    ? null
-                    : (item) {
-                        if (item == null) return;
-                        setState(() {
-                          type = item;
-                          status = null;
-                        });
-                      },
-              ),
-              if (data == null && snapshot.hasError)
-                const RegisterNotice('SHIFT_DETAILS_UNAVAILABLE')
-              else if (data == null)
-                const LinearProgressIndicator()
-              else
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  color: Theme.of(context).colorScheme.surfaceContainer,
-                  child: Column(
-                    spacing: 6,
-                    children: [for (final page in pages) page.preview()],
-                  ),
+              AbsorbPointer(
+                absorbing: printing,
+                child: TabBar(
+                  controller: tabs,
+                  labelPadding: const EdgeInsets.symmetric(horizontal: 8),
+                  tabs: [
+                    for (final item in ShiftReportType.values)
+                      Tab(text: item.tabLabel.tr),
+                  ],
                 ),
+              ),
+              Expanded(
+                child: TabBarView(
+                  controller: tabs,
+                  physics: printing
+                      ? const NeverScrollableScrollPhysics()
+                      : null,
+                  children: [
+                    for (final item in ShiftReportType.values)
+                      Builder(builder: (_) => _preview(item)),
+                  ],
+                ),
+              ),
               if (status != null) RegisterNotice(status),
             ],
           ),
@@ -1372,7 +1330,7 @@ class _ShiftReportDialogState extends State<ShiftReportDialog> {
               child: Text('reopen_shift'.tr),
             ),
           if (data != null &&
-              (type != _ReportType.products || data['product_rows'] is List))
+              (type != ShiftReportType.products || data['product_rows'] is List))
             RegisterButton(
               'shift_print',
               icon: Icons.print_outlined,
@@ -1384,345 +1342,4 @@ class _ShiftReportDialogState extends State<ShiftReportDialog> {
   );
 }
 
-enum _ReportType {
-  sales('report_sales_summary'),
-  products('report_sale_products'),
-  drawer('report_drawer_reconciliation');
-
-  const _ReportType(this.label);
-  final String label;
-}
-
-List<TicketLine> _billListLines(Object? data, String Function(Object?) stamp) {
-  final rows = jsonRows(data)
-    ..sort((a, b) {
-      final time = DateTime.parse(a['at'] as String)
-          .compareTo(DateTime.parse(b['at'] as String));
-      return time != 0
-          ? time
-          : (a['id'] as String).compareTo(b['id'] as String);
-    });
-  final lines = <TicketLine>[];
-  for (final voided in [false, true]) {
-    final title = (voided ? 'report_void_bills' : 'shift_paid_bills').tr;
-    final bills = rows
-        .where(
-          (row) =>
-              (row['status'] == 'cancelled' ||
-                  row['reverses_sale_id'] != null) ==
-              voided,
-        )
-        .toList();
-    lines.add(
-      TicketLine.section(data is List ? '$title (${bills.length})' : title),
-    );
-    if (data is! List) {
-      lines.add(TicketLine('shift_unavailable'.tr));
-      continue;
-    }
-    for (final bill in bills) {
-      final table = (bill['table_label'] ?? bill['table_code']) as String?;
-      final reason = bill['reason'] as String?;
-      final details = [
-        '${displaySaleReference(bill['id'] as String, bill['document_number'])} · ${stamp(bill['at'])}',
-        if (table != null && table.isNotEmpty) "${'table'.tr} $table",
-        if (bill['reverses_sale_id'] case final String original)
-          "${'reversal'.tr} · #${saleHistoryReference(original)}",
-        if (voided && reason != null && reason.trim().isNotEmpty) reason.trim(),
-      ];
-      final amount = bill['total_minor'];
-      final currency = bill['currency'];
-      lines.add(
-        TicketLine(
-          details.join('\n'),
-          amount is int && currency is String
-              ? amount.toMinorCurrency(currency)
-              : 'shift_unavailable'.tr,
-        ),
-      );
-    }
-  }
-  return lines;
-}
-
-List<TicketLine> _ticketLines(
-  BuildContext context,
-  Json data,
-  Json business,
-  _ReportType type, {
-  required bool day,
-  required bool manager,
-  required DateTime generatedAt,
-  String? register,
-  String? branch,
-}) {
-  final totals = ShiftTotals(data, business);
-  final date = data['business_date'] as String?;
-  final zone =
-      data['timezone'] as String? ?? business['timezone'] as String? ?? 'UTC';
-  final closed = data['closed_at'] != null;
-  final shifts = jsonRows(data['shifts']);
-  final payments = jsonRows(data['payments']);
-  final cash = jsonRows(data['cash']);
-  final counts = jsonRows(data['closing_counts']);
-  String stamp(Object? value) =>
-      shiftTimestamp(context, value, zone, businessDate: date);
-  String tender(Json row) =>
-      (row['payment_type_name'] ??
-              row['payment_type_id'] ??
-              'shift_unavailable'.tr)
-          .toString();
-
-  final lines = [
-    TicketLine.title((business['name'] ?? 'ePOS').toString()),
-    TicketLine.title((day ? 'report_day_end' : 'shift_report').tr),
-    TicketLine.title(type.label.tr),
-    TicketLine('shift_business_date'.tr, shiftBusinessDate(context, date)),
-    if (branch != null) TicketLine('shift_branch'.tr, branch),
-    if (!day)
-      TicketLine(
-        'shift_register'.tr,
-        (data['profile_name'] ?? register ?? 'shift_unavailable'.tr).toString(),
-      ),
-    TicketLine((closed ? 'report_final' : 'report_interim').tr),
-    TicketLine('report_generated_at'.tr, stamp(generatedAt)),
-    for (final event in ['opened', if (closed) 'closed'])
-      if (data['${event}_at'] != null)
-        TicketLine(
-          "${('shift_${event}_by').tr} · ${shiftPerson(data, '${event}_by')}",
-          stamp(data['${event}_at']),
-        ),
-    if (data['id'] != null)
-      TicketLine(data['document_number'] as String? ?? '#${data['id']}'),
-    for (final note in shiftSummaryNotes(data)) TicketLine(note.tr),
-  ];
-  if (type == _ReportType.sales) {
-    lines.addAll([
-      TicketLine.section('shift_sales_breakdown'.tr),
-      if (data['sales'] == null)
-        TicketLine('shift_unavailable'.tr)
-      else ...[
-        TicketLine('shift_paid_bills'.tr, '${totals.paidBills}'),
-        if (totals.averageBill != null)
-          TicketLine(
-            'shift_average_bill'.tr,
-            totals.amount(totals.averageBill),
-          ),
-        for (final (key, value) in totals.salesBreakdown)
-          if (value != null &&
-              (key != 'shift_tips' ||
-                  jsonRows(data['sales']).every((r) => r['tip_minor'] is int))) ...[
-            if (key == 'shift_sales_tax')
-              for (final line in totals.taxLines.entries)
-                TicketLine(line.key, totals.amount(line.value)),
-            TicketLine(key.tr, totals.amount(value)),
-          ],
-        TicketLine(
-          'shift_net_sales'.tr,
-          totals.amount(totals.netSales),
-          TicketStyle.total,
-        ),
-        if (totals.estimated) TicketLine('shift_estimated_currency'.tr),
-      ],
-      if (day) ...[
-        TicketLine.section('working_day'.tr),
-        if (data['register_count'] != null)
-          TicketLine('shift_registers'.tr, '${data['register_count']}'),
-        TicketLine('shift_shifts'.tr, '${shifts.length}'),
-        for (final row in shifts)
-          TicketLine(
-            "${row['profile_name'] ?? row['profile_id']} · ${shiftPerson(row, 'opened_by')}",
-            (row['closed_at'] == null ? 'open' : 'closed').tr,
-          ),
-        TicketLine(
-          'report_unpaid_bills'.tr,
-          '${jsonRows(data['open_bills']).length}',
-        ),
-        TicketLine(
-          'shift_variance'.tr,
-          'shift_count_variances'.trParams({
-            'count': '${jsonRows(data['discrepancies']).length}',
-          }),
-        ),
-      ],
-      TicketLine.section('report_payment_breakdown'.tr),
-    ]);
-    if (payments.isEmpty) {
-      lines.add(
-        TicketLine(
-          (data['payments'] == null ? 'shift_unavailable' : 'shift_no_payments')
-              .tr,
-        ),
-      );
-    }
-    for (final currency
-        in (payments.map((p) => p['currency'] as String).toSet().toList()
-          ..sort())) {
-      final group = payments.where((p) => p['currency'] == currency).toList()
-        ..sort((a, b) => tender(a).compareTo(tender(b)));
-      var total = 0;
-      for (final row in group) {
-        total += row['amount_minor'] as int;
-        lines.add(TicketLine(tender(row), shiftAmount(row, 'amount_minor')));
-        if ((row['reversals_minor'] as int? ?? 0) != 0) {
-          lines.add(
-            TicketLine('shift_refunds'.tr, shiftAmount(row, 'reversals_minor')),
-          );
-        }
-      }
-      lines.add(
-        TicketLine(
-          "${'total'.tr} · $currency",
-          total.toMinorCurrency(currency),
-          TicketStyle.total,
-        ),
-      );
-    }
-    lines.addAll(_billListLines(data['bill_rows'], stamp));
-  }
-  if (type == _ReportType.products) {
-    lines.addAll(saleProductsSummary(data, totals.currency));
-    if (data['product_rows'] is List &&
-        jsonRows(data['sales']).map((row) => row['currency']).toSet().length >
-            1) {
-      lines.add(
-        TicketLine(
-          "${'shift_net_sales'.tr} · ${totals.currency}",
-          totals.amount(totals.netSales),
-          TicketStyle.total,
-        ),
-      );
-      if (totals.estimated) {
-        lines.add(TicketLine('shift_estimated_currency'.tr));
-      }
-    }
-  }
-  if (type == _ReportType.drawer) {
-    lines.add(TicketLine.section('shift_cash_drawer'.tr));
-    final currencies = {
-      for (final row in [
-        ...cash,
-        ...payments.where((p) => p['payment_kind'] == 'cash'),
-      ])
-        row['currency'] as String,
-    };
-    if (data['cash'] == null) {
-      lines.add(TicketLine('shift_cash_unavailable'.tr));
-    } else {
-      if (currencies.isEmpty) currencies.add(totals.currency);
-      for (final currency in currencies.toList()..sort()) {
-        lines.add(TicketLine(currency, null, TicketStyle.total));
-        for (final (kind, label) in [
-          if (manager) ('opening', 'shift_opening_total'),
-          ('cash_in', 'cash_in'),
-          ('cash_out', 'cash_out'),
-        ]) {
-          final amount = cash
-              .where(
-                (row) => row['kind'] == kind && row['currency'] == currency,
-              )
-              .fold<int>(0, (sum, row) => sum + (row['amount_minor'] as int));
-          lines.add(TicketLine(label.tr, amount.toMinorCurrency(currency)));
-        }
-        if (data['payments'] != null) {
-          final net = payments
-              .where(
-                (row) =>
-                    row['payment_kind'] == 'cash' &&
-                    row['currency'] == currency,
-              )
-              .fold<int>(0, (sum, row) => sum + (row['amount_minor'] as int));
-          lines.add(
-            TicketLine(
-              'report_net_cash_payments'.tr,
-              net.toMinorCurrency(currency),
-            ),
-          );
-        }
-      }
-    }
-    if (!closed && manager && !day) {
-      for (final row in jsonRows(data['drawer_counts']).where(
-        (r) => r['payment_kind'] == 'cash' && r['expected_minor'] is int,
-      )) {
-        lines.add(
-          TicketLine(
-            "${'expected'.tr} · ${tender(row)}",
-            shiftAmount(row, 'expected_minor'),
-            TicketStyle.total,
-          ),
-        );
-      }
-    }
-    if (closed || counts.isNotEmpty) {
-      lines.add(TicketLine.section('shift_closing_counts'.tr));
-      if (counts.isEmpty) {
-        lines.add(
-          TicketLine(
-            (data['closing_counts'] == null
-                    ? 'shift_unavailable'
-                    : 'report_no_counts')
-                .tr,
-          ),
-        );
-      }
-      Object? previousShift;
-      for (final row in counts) {
-        if (day && row['shift_id'] != previousShift) {
-          previousShift = row['shift_id'];
-          final shift = shifts
-              .where((s) => s['id'] == previousShift)
-              .firstOrNull;
-          if (shift != null) {
-            lines.add(
-              TicketLine(
-                "${shift['profile_name'] ?? shift['profile_id']} · ${shiftPerson(shift, 'opened_by')} · ${stamp(shift['opened_at'])}",
-                null,
-                TicketStyle.total,
-              ),
-            );
-          }
-        }
-        lines.addAll([
-          TicketLine(
-            "${tender(row)} · ${row['currency']}",
-            null,
-            TicketStyle.total,
-          ),
-          if (row['expected_minor'] is int)
-            TicketLine('expected'.tr, shiftAmount(row, 'expected_minor')),
-          if (row['declared_minor'] is int)
-            TicketLine('shift_declared'.tr, shiftAmount(row, 'declared_minor')),
-          if (row['variance_minor'] is int)
-            TicketLine('shift_variance'.tr, shiftVariance(row)),
-          if (row['note'] case final String note when note.trim().isNotEmpty)
-            TicketLine('${'cart_note'.tr}: $note'),
-        ]);
-      }
-    }
-    final recent = jsonRows(data['movements']);
-    if (!day && recent.isNotEmpty) {
-      lines.add(TicketLine.section('shift_recent_activity'.tr));
-      for (final row in recent) {
-        lines.add(
-          TicketLine(
-            "${(row['kind'] as String).tr} · ${stamp(row['created_at'])}",
-            shiftAmount(row, 'amount_minor'),
-          ),
-        );
-        lines.add(
-          TicketLine(
-            [
-              shiftPerson(row, 'created_by'),
-              if (row['reason'] != null) row['reason'],
-            ].join(' · '),
-          ),
-        );
-      }
-    }
-  }
-  if (data['note'] case final String note when note.trim().isNotEmpty) {
-    lines.addAll([TicketLine.section('cart_note'.tr), TicketLine(note)]);
-  }
-  return lines;
-}
+enum _ReportPrintMethod { system, thermal }

@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:get/get.dart';
 import 'package:printing/printing.dart';
 
+import '../../../../shared/dialog_action_bar.dart';
 import '../../../../core/pos_api.dart';
 import '../../../../core/register_database.dart';
 import '../../../../core/sale_reference.dart';
@@ -280,7 +281,7 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
           ],
         ),
       ),
-      actions: [
+      actions: dialogActions([
         if (widget.reverse != null)
           TextButton(
             onPressed: _printing ? null : widget.reverse,
@@ -295,7 +296,7 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
           icon: Icons.print_outlined,
           onPressed: _printing ? null : _print,
         ),
-      ],
+      ]),
     );
   }
 }

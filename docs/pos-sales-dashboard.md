@@ -36,6 +36,8 @@ Ranges are limited to 366 days. The combined selected/comparison scope is limite
 
 Financial KPIs, VAT, revenue charts and sales breakdowns use closed (`paid`) bills and the signed documents created when a closed bill is voided. Open, submitted, bill-requested, reopened and cancelled unpaid bills are excluded, even if they have payment records. Live operations reports pending bills separately.
 
+The KPI cards show one **Sales Revenue** value in place of separate gross/net cards: net sales plus VAT, after discounts and voids, excluding tips and rounding adjustments. Its comparison uses the same calculation for the previous period. The sales summary retains the gross/net breakdown, and CSV includes Sales Revenue alongside those details.
+
 - **Gross sales:** pre-tax subtotal of original paid bills. Complimentary items use their saved zero price; this is not a reconstruction of list-price revenue.
 - **Discounts:** item and bill discounts on original paid bills. Reporting-currency discounts equal converted gross less converted original net so the sales bridge reconciles.
 - **Reversals:** negated pre-tax net value of paid reversal documents, posted on their own business dates.
@@ -65,6 +67,8 @@ The page refreshes every 60 seconds while visible, cancels superseded requests, 
 The overflow menu contains Export CSV and Dashboard settings. Settings allow each dashboard section to be shown or hidden. Save persists preferences in browser local storage per business/user; Cancel discards edits, and Show all restores the default selections. Visibility affects presentation only; exports retain the complete report. Mobile exposes basic date presets and opens advanced filters in a bottom sheet.
 
 Refresh is in the page app bar. Displayed report dates use DD/MM/YYYY. The chart's top-right View data button opens the selected metric's table in a desktop modal or a mobile bottom sheet; comparison columns follow the current comparison filter.
+
+Branch and POS profile filters are shown only when more than one actual choice is available, excluding the All option. Profile choices follow the selected branch; the same rule applies to the mobile filter draft. The desktop filter grid adjusts to the visible controls.
 
 CSV exports include the exact displayed snapshot, date/filter/currency metadata, summaries, comparison values, chart data, rankings, original payment currencies, live totals and review counts. UTF-8 BOM supports Khmer spreadsheet display; formula-like text is escaped.
 

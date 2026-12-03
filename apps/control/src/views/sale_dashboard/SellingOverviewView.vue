@@ -15,10 +15,10 @@
           <button v-for="preset in presets" :key="preset" type="button" :aria-pressed="activePreset === preset" class="rounded-md px-3 py-2 text-sm font-medium" :class="activePreset === preset ? 'bg-white text-ink-gray-9 shadow-sm ring-1 ring-black/5' : 'text-ink-gray-5 hover:bg-white/70'" @click="choosePreset(preset)">{{ t('salesDashboard.' + preset) }}</button>
         </div>
       </div>
-      <div class="mt-4 grid grid-cols-1 items-end gap-3 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_1.1fr_1.1fr_1.2fr_auto]">
+      <div class="mt-4 grid grid-cols-1 items-end gap-3 sm:grid-cols-2" :class="showBranchFilter && showProfileFilter ? 'xl:grid-cols-[1fr_1fr_1.1fr_1.1fr_1.2fr_auto]' : showBranchFilter || showProfileFilter ? 'xl:grid-cols-[1fr_1fr_1.1fr_1.2fr_auto]' : 'xl:grid-cols-[1fr_1fr_1.2fr_auto]'">
         <DateFilter v-model="from" :label="t('salesDashboard.from')" /><DateFilter v-model="to" :label="t('salesDashboard.to')" />
-        <label class="grid gap-1.5 text-sm text-ink-gray-6"><span>{{ t('salesDashboard.branch') }}</span><Select v-model="branch" size="lg" variant="outline" :options="branchOptions" @update:model-value="profile = ''" /></label>
-        <label class="grid gap-1.5 text-sm text-ink-gray-6"><span>{{ t('salesDashboard.register') }}</span><Select v-model="profile" size="lg" variant="outline" :options="profileOptions" /></label>
+        <label v-if="showBranchFilter" class="grid gap-1.5 text-sm text-ink-gray-6"><span>{{ t('salesDashboard.branch') }}</span><Select v-model="branch" size="lg" variant="outline" :options="branchOptions" @update:model-value="profile = ''" /></label>
+        <label v-if="showProfileFilter" class="grid gap-1.5 text-sm text-ink-gray-6"><span>{{ t('salesDashboard.register') }}</span><Select v-model="profile" size="lg" variant="outline" :options="profileOptions" /></label>
         <label class="grid gap-1.5 text-sm text-ink-gray-6"><span>{{ t('salesDashboard.comparison') }}</span><Select v-model="comparison" size="lg" variant="outline" :options="comparisonOptions" /></label>
         <Button variant="solid" size="lg" type="submit" :loading="loading">{{ t('salesDashboard.apply') }}</Button>
       </div>
@@ -27,7 +27,7 @@
     <div v-if="error" role="alert" class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
       <div class="text-sm text-amber-900"><p class="m-0 font-medium">{{ report ? t('salesDashboard.stale') : t('selling.loadFailed') }}</p><p class="mb-0 mt-1">{{ error }}</p></div><Button variant="subtle" @click="load">{{ t('salesDashboard.retry') }}</Button>
     </div>
-    <div v-if="loading && !report" role="status" :aria-label="t('common.loading')" class="space-y-5"><div class="grid grid-cols-2 gap-3 xl:grid-cols-4"><div v-for="index in 8" :key="index" class="card h-36 animate-pulse bg-surface-gray-1" /></div><div class="card h-80 animate-pulse bg-surface-gray-1" /></div>
+    <div v-if="loading && !report" role="status" :aria-label="t('common.loading')" class="space-y-5"><div class="grid grid-cols-2 gap-3 xl:grid-cols-4"><div v-for="index in 7" :key="index" class="card h-36 animate-pulse bg-surface-gray-1" :class="{ 'col-span-2': index === 1 }" /></div><div class="card h-80 animate-pulse bg-surface-gray-1" /></div>
     <template v-if="report">
       <div class="flex flex-wrap items-center justify-between gap-2 text-sm text-ink-gray-5">
         <div class="flex min-w-0 flex-wrap items-center gap-2"><span class="font-medium text-ink-gray-7">{{ formatBusinessDate(report.meta.from) }}<template v-if="report.meta.from !== report.meta.to"> – {{ formatBusinessDate(report.meta.to) }}</template></span><Tooltip :text="t('salesDashboard.fxHelp')"><button type="button" class="rounded bg-surface-gray-2 px-1.5 py-1 text-xs" :aria-label="t('salesDashboard.currency', { currency })">{{ currency }}</button></Tooltip></div>
@@ -35,7 +35,7 @@
       </div>
       <Alert v-if="report.meta.incomplete_sales" theme="amber" :title="t('salesDashboard.incomplete', { count: report.meta.incomplete_sales })" />
       <section v-if="sections.kpis" class="grid grid-cols-2 gap-3 xl:grid-cols-4" :aria-label="t('salesDashboard.salesSummary')">
-        <article v-for="metric in metrics" :key="metric.key" class="card dashboard-kpi min-w-0 p-3 sm:p-5" :style="metric.palette">
+        <article v-for="metric in metrics" :key="metric.key" class="card dashboard-kpi min-w-0 p-3 sm:p-5" :class="{ 'col-span-2': metric.key === 'sales_revenue_minor' }" :style="metric.palette">
           <div class="flex items-start justify-between gap-1"><h2 class="m-0 text-sm font-medium">{{ metric.label }}</h2><Tooltip :text="[metric.help, metric.note].filter(Boolean).join(' ')"><button type="button" :aria-label="[metric.help, metric.note].filter(Boolean).join(' ')" class="shrink-0 opacity-70"><Info :size="14" /></button></Tooltip></div>
           <p class="mb-0 mt-3 break-words text-xl font-semibold leading-tight tracking-tight tabular-nums sm:text-[1.65rem]">{{ metric.formatted }}</p>
           <Tooltip v-if="metric.old" :text="change(metric) + ' · ' + reportContext"><p tabindex="0" class="mb-0 mt-2 w-fit text-xs tabular-nums sm:text-sm" :class="deltaClass(metric)">{{ changePercent(metric) }}</p></Tooltip>
@@ -89,8 +89,8 @@
   <BottomSheet v-model:open="filterSheetOpen" :title="t('salesDashboard.advancedFilters')" @after-leave="restoreFilterFocus">
     <form data-no-sheet-drag class="space-y-4 px-5 pt-2 pb-[max(1.25rem,env(safe-area-inset-bottom))]" @submit.prevent="applySheetFilters">
       <div class="grid grid-cols-2 gap-3"><DateFilter v-model="draft.from" :label="t('salesDashboard.from')" /><DateFilter v-model="draft.to" :label="t('salesDashboard.to')" /></div>
-      <label class="grid gap-1.5 text-sm text-ink-gray-6"><span>{{ t('salesDashboard.branch') }}</span><Select v-model="draft.branch" size="lg" variant="outline" :options="branchOptions" @update:model-value="draft.profile = ''" /></label>
-      <label class="grid gap-1.5 text-sm text-ink-gray-6"><span>{{ t('salesDashboard.register') }}</span><Select v-model="draft.profile" size="lg" variant="outline" :options="draftProfileOptions" /></label>
+      <label v-if="showBranchFilter" class="grid gap-1.5 text-sm text-ink-gray-6"><span>{{ t('salesDashboard.branch') }}</span><Select v-model="draft.branch" size="lg" variant="outline" :options="branchOptions" @update:model-value="draft.profile = ''" /></label>
+      <label v-if="showDraftProfileFilter" class="grid gap-1.5 text-sm text-ink-gray-6"><span>{{ t('salesDashboard.register') }}</span><Select v-model="draft.profile" size="lg" variant="outline" :options="draftProfileOptions" /></label>
       <label class="grid gap-1.5 text-sm text-ink-gray-6"><span>{{ t('salesDashboard.comparison') }}</span><Select v-model="draft.comparison" size="lg" variant="outline" :options="comparisonOptions" /></label>
       <p v-if="sheetError" role="alert" class="m-0 text-sm text-red-700">{{ sheetError }}</p>
       <div class="grid grid-cols-2 gap-2"><Button size="lg" variant="outline" @click="filterSheetOpen = false">{{ t('common.cancel') }}</Button><Button size="lg" variant="solid" type="submit">{{ t('salesDashboard.apply') }}</Button></div>
@@ -122,7 +122,7 @@ const {
   filterSheetOpen, sheetError, draft, presetOptions, advancedFilterCount, pageActions,
   sectionLabels, sectionKeys, defaultSections, sections, draftSections, settingsOpen, settingsError, saveSettings,
   trendMetric, productSort, groupBy, chartDataOpen, closeChartData, selectedSale, selectedReview,
-  currency, branchOptions, profileOptions, draftProfileOptions, comparisonOptions, reportContext,
+  currency, branchOptions, profileOptions, draftProfileOptions, showBranchFilter, showProfileFilter, showDraftProfileFilter, comparisonOptions, reportContext,
   openFilters, restoreFilterFocus, chooseMobilePreset, applySheetFilters, activePreset, appliedQuery,
   applyFilters, choosePreset, load, amount, time, metrics, change, changePercent, deltaClass, summaryRows,
   chartRows, chartSeries, chartValue, ageMinutes, age, salesRoute, openList, canViewSales, hasRankingSections

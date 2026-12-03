@@ -63,7 +63,7 @@ class _OperatorAdminScreenState extends State<OperatorAdminScreen> {
   late final RegisterInstallation setup;
   late final String actor;
   late final PosApi api;
-  late Future<({String code, String token})> grant;
+  late Future<({String code, String token})?> grant;
 
   @override
   void initState() {
@@ -75,27 +75,33 @@ class _OperatorAdminScreenState extends State<OperatorAdminScreen> {
     grant = _request();
   }
 
-  Future<({String code, String token})> _request() async {
+  Future<({String code, String token})?> _request() async {
     final url = AdminControlView.configuredUrl();
     if (url == null) throw const FormatException('admin_control_unconfigured');
     final token = await register.access.passwordSessionForOperator(actor);
-    if (token == null) throw const FormatException('admin_control_sign_in');
     if (!mounted ||
         !OperatorAdminScreen.canOpen(register) ||
         register.operator.value?.id != actor) {
       throw const FormatException('PERMISSION_DENIED');
     }
-    final reply = await api.request(
-      ApiEndpoint.adminControl,
-      method: 'POST',
-      token: token,
-      body: {
-        'origin': url.origin,
-        'operator_id': actor,
-        'business_id': setup.businessId,
-        'profile_id': setup.profileId,
-      },
-    );
+    if (token == null) return null;
+    final Map<String, dynamic> reply;
+    try {
+      reply = await api.request(
+        ApiEndpoint.adminControl,
+        method: 'POST',
+        token: token,
+        body: {
+          'origin': url.origin,
+          'operator_id': actor,
+          'business_id': setup.businessId,
+          'profile_id': setup.profileId,
+        },
+      );
+    } on PosApiError catch (error) {
+      if (error.status == 401) return null;
+      rethrow;
+    }
     final code = reply['code'];
     if (code is! String || !RegExp(r'^[a-f0-9]{64}$').hasMatch(code)) {
       throw const FormatException('admin_control_load_failed');
@@ -103,9 +109,10 @@ class _OperatorAdminScreenState extends State<OperatorAdminScreen> {
     return (code: code, token: token);
   }
 
-  Future<void> _revoke(Future<({String code, String token})> issued) async {
+  Future<void> _revoke(Future<({String code, String token})?> issued) async {
     try {
       final previous = await issued;
+      if (previous == null) return;
       await api.request(
         ApiEndpoint.adminControl,
         method: 'DELETE',
@@ -135,16 +142,15 @@ class _OperatorAdminScreenState extends State<OperatorAdminScreen> {
       if (snapshot.connectionState != ConnectionState.done) {
         return const Center(child: CircularProgressIndicator());
       }
-      if (snapshot.hasData) {
+      if (!snapshot.hasError) {
         return AdminControlView(
-          setupCode: snapshot.requireData.code,
-          onRetry: _retry,
+          setupCode: snapshot.data?.code,
+          onRetry: snapshot.hasData ? _retry : null,
           onClose: () => Navigator.of(context).pop(),
         );
       }
       final key = switch (snapshot.error) {
         FormatException(:final message) => message,
-        PosApiError(status: 401) => 'admin_control_sign_in',
         PosApiError(code: 'ADMIN_ORIGIN_MISMATCH') =>
           'admin_control_unconfigured',
         PosApiError(status: 403) => 'PERMISSION_DENIED',

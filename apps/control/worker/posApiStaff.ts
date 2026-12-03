@@ -69,13 +69,16 @@ export async function setStaffUsername(
   context: PosContext,
   request: Request,
   userId: string,
+  editOwnProfile = false,
 ) {
   const editingOther = userId !== context.identity.user_id;
   if (editingOther) requireManager(context.identity.role);
   const command = await Command.read(request, context);
   if (command instanceof Response) return command;
+  const displayName = editOwnProfile ? string(command.body.display_name, "display name", 120) : null;
+  const updateUsername = !editOwnProfile || command.body.username !== undefined;
   const username =
-    command.body.username === null
+    !updateUsername || command.body.username === null
       ? null
       : staffUsername(command.body.username);
   const { db, identity, profile } = context;
@@ -98,16 +101,17 @@ export async function setStaffUsername(
         allowStoreAuthority: true,
       },
       [
-        sql(
+        ...(displayName !== null ? [sql(db, "UPDATE users SET display_name=? WHERE id=?", displayName, identity.user_id)] : []),
+        ...(updateUsername ? [sql(
           db,
           "UPDATE memberships SET pos_username=? WHERE business_id=? AND user_id=?",
           username,
           identity.business_id,
           userId,
-        ),
+        )] : []),
       ],
       {
-        query: `SELECT json_object('user_id',m.user_id,'username',m.pos_username) ${matching}`,
+        query: `SELECT json_object('user_id',m.user_id,'username',m.pos_username${editOwnProfile ? ",'display_name',(SELECT display_name FROM users WHERE id=m.user_id)" : ""}) ${matching}`,
         params,
       },
     );

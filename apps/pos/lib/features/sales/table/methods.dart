@@ -36,27 +36,18 @@ extension TableViewMethods on SaleController {
         return;
       }
       final configured = service.config['table_status_colors'];
-      String? warning;
       final destination = await showResponsiveDialog<TableBillChoice>(
         context: context,
-        builder: (_) => StatefulBuilder(
-          builder: (context, setDialogState) => RegisterToastHost(
-            message: warning,
-            onDismissed: (_) => setDialogState(() => warning = null),
-            child: TableBillsDialog(
-              tableName: tableLabel(table),
-              bills: bills,
-              currency: service.currency,
-              configuredColors:
-                  configured is Map ? jsonObject(configured) : {},
-              hasDraft: false,
-              canCreateBill: !sameTable && service.canStartTableBill(id),
-              activeBillId: service.activeBillId,
-              onTapCurrentBill: () =>
-                  setDialogState(() => warning = 'MERGE_SAME_BILL'),
-              canMerge: service.canMergeTableBill,
-            ),
-          ),
+        builder: (_) => TableBillsDialog(
+          tableName: tableLabel(table),
+          bills: bills,
+          currency: service.currency,
+          configuredColors: configured is Map ? jsonObject(configured) : {},
+          hasDraft: false,
+          canCreateBill: !sameTable && service.canStartTableBill(id),
+          activeBillId: service.activeBillId,
+          onTapCurrentBill: () => service.message.value = 'MERGE_SAME_BILL',
+          canMerge: service.canMergeTableBill,
         ),
       );
       if (destination == null || !isCurrent()) return;
@@ -155,7 +146,7 @@ extension TableViewMethods on SaleController {
             builder: (context) => AlertDialog(
               title: Text(tableLabel(table)),
               content: Text('seat_booked_table'.tr),
-              actions: [
+              actions: dialogActions([
                 TextButton(
                   onPressed: () => Navigator.pop(context),
                   child: Text('back'.tr),
@@ -164,7 +155,7 @@ extension TableViewMethods on SaleController {
                   'seat_table',
                   onPressed: () => Navigator.pop(context, true),
                 ),
-              ],
+              ]),
             ),
           );
           if (seat != true || !context.mounted) return;

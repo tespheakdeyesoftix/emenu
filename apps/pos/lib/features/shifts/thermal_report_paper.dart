@@ -6,20 +6,46 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
-enum TicketStyle { text, title, section, total }
+enum TicketStyle { text, title, section, total, divider }
 
 class TicketLine {
-  const TicketLine(this.label, [this.amount, this.style = TicketStyle.text]);
-  const TicketLine.title(this.label) : amount = null, style = TicketStyle.title;
+  const TicketLine(this.label, [this.amount, this.style = TicketStyle.text])
+    : keepFollowing = 0;
+  const TicketLine.title(this.label)
+    : amount = null,
+      style = TicketStyle.title,
+      keepFollowing = 0;
   const TicketLine.section(this.label)
     : amount = null,
-      style = TicketStyle.section;
+      style = TicketStyle.section,
+      keepFollowing = 0;
+  const TicketLine.groupStart(
+    this.label,
+    this.amount, {
+    required this.keepFollowing,
+    this.style = TicketStyle.text,
+  });
+  const TicketLine.divider()
+    : label = '',
+      amount = null,
+      style = TicketStyle.divider,
+      keepFollowing = 0;
   final String label;
   final String? amount;
   final TicketStyle style;
+  final int keepFollowing;
+  String get semanticsLabel => [label, ?amount].join(' ');
 
   // Measure and draw with Flutter's text engine so Khmer shapes identically on paper.
   double layout(double width, {Canvas? canvas, double y = 0}) {
+    if (style == TicketStyle.divider) {
+      canvas?.drawLine(
+        Offset(0, y + 5),
+        Offset(width, y + 5),
+        Paint()..strokeWidth = .8,
+      );
+      return 10;
+    }
     final section = style == TicketStyle.section;
     final title = style == TicketStyle.title;
     final top = section ? 12.0 : 2.0;
@@ -70,53 +96,145 @@ class TicketLine {
   }
 }
 
+class TicketTableRow extends TicketLine {
+  const TicketTableRow(this.cells, {required this.widths, this.header = false})
+    : super.groupStart('', null, keepFollowing: header ? 1 : 0);
+
+  final List<String> cells;
+  final List<double> widths;
+  final bool header;
+
+  @override
+  String get semanticsLabel => cells.join(' | ');
+
+  @override
+  double layout(double width, {Canvas? canvas, double y = 0}) {
+    assert(cells.length == widths.length && cells.isNotEmpty);
+    const gap = 7.0;
+    final available = width - gap * (cells.length - 1);
+    final totalWeight = widths.fold<double>(0, (sum, weight) => sum + weight);
+    final painters = <TextPainter>[];
+    var height = 0.0;
+    for (final (index, cell) in cells.indexed) {
+      final cellWidth = available * widths[index] / totalWeight;
+      final painter = TextPainter(
+        text: TextSpan(
+          text: cell,
+          style: TextStyle(
+            fontFamily: 'Noto Sans Khmer',
+            fontSize: 11,
+            height: 1.36,
+            fontWeight: header ? FontWeight.w700 : FontWeight.w500,
+            color: Colors.black,
+          ),
+        ),
+        textAlign: index == 2 ? TextAlign.right : TextAlign.left,
+        textDirection: TextDirection.ltr,
+      )..layout(minWidth: cellWidth, maxWidth: cellWidth);
+      painters.add(painter);
+      height = math.max(height, painter.height);
+    }
+    var x = 0.0;
+    for (final painter in painters) {
+      if (canvas != null) painter.paint(canvas, Offset(x, y + 4));
+      x += painter.width + gap;
+      painter.dispose();
+    }
+    final rowHeight = height + 9;
+    canvas?.drawLine(
+      Offset(0, y + rowHeight - 1),
+      Offset(width, y + rowHeight - 1),
+      Paint()..strokeWidth = header ? .8 : .35,
+    );
+    return rowHeight;
+  }
+}
+
 class ThermalReportPage extends CustomPainter {
-  ThermalReportPage._(this.height, this.lines);
+  ThermalReportPage._(this.height, this.lines, {this.repeatedHeader = false});
+  final bool repeatedHeader;
   final double height;
   final List<TicketLine> lines;
   static const _paperWidthMm = 80.0;
   static const _unitsPerMm = 4.0;
   static const _width = _paperWidthMm * _unitsPerMm;
+  static const paperWidth = _width;
   static const margin = 14.0;
 
-  static List<ThermalReportPage> paginate(
-    List<TicketLine> lines, {
-    required String identifier,
-  }) {
+  static List<ThermalReportPage> paginate(List<TicketLine> lines) {
     const inner = _width - 2 * margin;
     final pages = <ThermalReportPage>[];
     var batch = <TicketLine>[];
     var height = margin * 2;
+    var repeatedHeader = false;
+    TicketTableRow? tableHeader;
     for (final (index, line) in lines.indexed) {
+      if (line is TicketTableRow) {
+        if (line.header) tableHeader = line;
+      } else {
+        tableHeader = null;
+      }
       final lineHeight = line.layout(inner);
-      final next = line.style == TicketStyle.section && index + 1 < lines.length
-          ? lines[index + 1].layout(inner)
-          : 0.0;
+      var keepThrough = index + line.keepFollowing;
+      var next = 0.0;
+      if (line.style == TicketStyle.section) {
+        for (var following = index + 1; following < lines.length; following++) {
+          keepThrough = following + lines[following].keepFollowing;
+          if (lines[following].style != TicketStyle.divider) break;
+        }
+      }
+      for (
+        var following = index + 1;
+        following <= keepThrough && following < lines.length;
+        following++
+      ) {
+        next += lines[following].layout(inner);
+      }
       // Bound raster memory on long days and keep section headings with their first row.
       if (batch.isNotEmpty && height + lineHeight + next > 960) {
-        pages.add(ThermalReportPage._(height.ceilToDouble(), batch));
+        pages.add(
+          ThermalReportPage._(
+            height.ceilToDouble(),
+            batch,
+            repeatedHeader: repeatedHeader,
+          ),
+        );
         batch = [];
+        repeatedHeader = false;
         height = margin * 2;
+        if (line is TicketTableRow && !line.header && tableHeader != null) {
+          batch.add(tableHeader);
+          repeatedHeader = true;
+          height += tableHeader.layout(inner);
+        }
       }
       batch.add(line);
       height += lineHeight;
     }
     if (batch.isNotEmpty) {
-      pages.add(ThermalReportPage._(height.ceilToDouble(), batch));
-    }
-    if (pages.length < 2) return pages;
-    return [
-      for (final (index, page) in pages.indexed)
-        page._withFooter(
-          TicketLine(identifier, '${index + 1} / ${pages.length}'),
+      pages.add(
+        ThermalReportPage._(
+          height.ceilToDouble(),
+          batch,
+          repeatedHeader: repeatedHeader,
         ),
-    ];
+      );
+    }
+    return pages;
   }
 
-  ThermalReportPage _withFooter(TicketLine footer) => ThermalReportPage._(
-    height + footer.layout(_width - 2 * margin).ceilToDouble(),
-    [...lines, footer],
-  );
+  /// Pagination repeats the same table header on subsequent preview pages.
+  /// A continuous paper roll needs that header only once.
+  static ThermalReportPage roll(List<ThermalReportPage> pages) {
+    final lines = [
+      for (final page in pages) ...page.lines.skip(page.repeatedHeader ? 1 : 0),
+    ];
+    final height = lines.fold<double>(
+      2 * margin,
+      (height, line) => height + line.layout(_width - 2 * margin),
+    );
+    return ThermalReportPage._(height.ceilToDouble(), lines);
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -134,7 +252,10 @@ class ThermalReportPage extends CustomPainter {
   bool shouldRepaint(ThermalReportPage oldDelegate) => oldDelegate != this;
 
   Widget preview() => Semantics(
-    label: lines.map((line) => [line.label, ?line.amount].join(' ')).join('\n'),
+    label: lines
+        .map((line) => line.semanticsLabel)
+        .where((label) => label.isNotEmpty)
+        .join('\n'),
     child: FittedBox(
       fit: BoxFit.scaleDown,
       child: CustomPaint(size: Size(_width, height), painter: this),
@@ -143,13 +264,16 @@ class ThermalReportPage extends CustomPainter {
 
   static Future<bool> printPages(
     List<ThermalReportPage> pages,
-    String name,
-  ) async {
+    String name, {
+    bool systemPaper = false,
+  }) async {
     final document = pw.Document();
-    PdfPageFormat format(ThermalReportPage page) => PdfPageFormat(
-      _paperWidthMm * PdfPageFormat.mm,
-      page.height / _unitsPerMm * PdfPageFormat.mm,
-    );
+    PdfPageFormat format(ThermalReportPage page) => systemPaper
+        ? PdfPageFormat.a4
+        : PdfPageFormat(
+            _paperWidthMm * PdfPageFormat.mm,
+            page.height / _unitsPerMm * PdfPageFormat.mm,
+          );
     for (final page in pages) {
       final recorder = ui.PictureRecorder();
       final canvas = Canvas(recorder)..scale(2);
@@ -169,8 +293,19 @@ class ThermalReportPage extends CustomPainter {
           document.addPage(
             pw.Page(
               pageFormat: format(page),
-              margin: pw.EdgeInsets.zero,
-              build: (_) => pw.Image(raster, fit: pw.BoxFit.fill),
+              margin: systemPaper
+                  ? pw.EdgeInsets.all(12 * PdfPageFormat.mm)
+                  : pw.EdgeInsets.zero,
+              build: (_) => systemPaper
+                  ? pw.Align(
+                      alignment: pw.Alignment.topCenter,
+                      child: pw.Image(
+                        raster,
+                        width: _paperWidthMm * PdfPageFormat.mm,
+                        height: page.height / _unitsPerMm * PdfPageFormat.mm,
+                      ),
+                    )
+                  : pw.Image(raster, fit: pw.BoxFit.fill),
             ),
           );
         } finally {

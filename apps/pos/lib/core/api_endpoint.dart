@@ -13,6 +13,9 @@ abstract final class ApiEndpoint {
   static const lookupBusiness = '/auth/business';
   static const setupAdmin = '/auth/setup-admin';
   static const adminControl = '/auth/admin-control';
+  static const manageProducts = '/manage/products';
+  static const manageCategories = '/manage/categories';
+  static const manageProductPhoto = '$manageProducts/photo';
 
   /// POST: Sign in with an email or a previously resolved staff username.
   /// `username` is optional; the proof is 64 lowercase hexadecimal characters.
@@ -54,6 +57,12 @@ abstract final class ApiEndpoint {
 
   /// PUT the built-in receipt preferences for the current profile.
   static const posReceiptSettings = '/settings/pos-receipt';
+
+  /// GET/PUT: Versioned public-display configuration for the active POS profile.
+  /// PUT: {"settings": {"schema_version": 1, ...}, "version": <profile version>}.
+  static const customerDisplaySettings = '/settings/customer-display';
+  /// POST multipart/form-data with a single image or MP4 `file`.
+  static const customerDisplayMedia = '$customerDisplaySettings/media';
 
   /// POST: Exchange a discovery token for a profile session.
   ///
@@ -100,6 +109,7 @@ abstract final class ApiEndpoint {
 
   /// GET or PUT the authenticated operator's POS username.
   static const ownUsername = '/operator/username';
+  static const ownProfile = '/operator/profile';
 
   /// POST: Enroll this installation's Ed25519 public key with a password session.
   /// `public_key` is the 32-byte public key encoded as 64 hex characters.
@@ -272,6 +282,7 @@ abstract final class StoreApiEndpoint {
   static const prefix = '/store/v1';
 
   static const shiftManagement = '$prefix/shift-management';
+  static const printerTurn = '$prefix/printer-turn';
 
   /// POST: Pair a till using the invitation secret as bearer credential.
   ///
@@ -279,6 +290,7 @@ abstract final class StoreApiEndpoint {
   /// {"attempt_id":"attempt-id","label":"Front till","pos_token":"<token>"}
   /// ```
   static const pair = '$prefix/pair';
+  static const pairingApproval = '$prefix/pairing-approval';
 
   /// POST: Enroll an operator using the paired device credential as bearer.
   ///

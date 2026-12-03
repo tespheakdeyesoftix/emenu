@@ -2,12 +2,12 @@
   <div>
     <PageHeader :title="t('pages.tables.title')">
       <div v-if="!admin.isReadOnly" class="flex flex-wrap items-center gap-2">
-        <Button variant="subtle" size="lg" type="button" :disabled="busy || store.loading" @click="openNewGroup">
+        <Button variant="subtle" size="lg" type="button" :disabled="busy || store.loading || !store.tablesLoaded || !!loadError || !store.activeBranches.length" @click="openNewGroup">
           <template #prefix><FolderPlus :size="16" aria-hidden="true" /></template>{{ t("pages.tables.addGroup") }}
         </Button>
         <Button variant="solid" size="lg"
           type="button"
-          :disabled="busy || store.loading || !availableGroups.length"
+          :disabled="busy || store.loading || !store.tablesLoaded || !!loadError || !availableGroups.length"
           @click="openNewTable"
         >
           <template #prefix><Plus :size="16" aria-hidden="true" /></template>{{ t("pages.tables.addTable") }}
@@ -24,6 +24,12 @@
         </MenuActionPopover>
       </div>
     </PageHeader>
+    <div v-if="loadError" class="card mb-5 space-y-3 p-4">
+      <Alert theme="red" :title="loadError" />
+      <Button variant="subtle" size="lg" type="button" :disabled="store.loading" @click="loadTables">
+        {{ t("common.tryAgain") }}
+      </Button>
+    </div>
     <div class="card mb-5 flex flex-wrap items-center gap-3 p-3">
       <div class="relative w-full sm:w-72">
         <TextInput size="lg" variant="outline"
@@ -453,6 +459,7 @@ const editingGroupId = ref("");
 const editingTableId = ref("");
 const busy = ref(false);
 const formError = ref("");
+const loadError = ref("");
 const selectingDelete = ref(false);
 const selectedTableIds = ref<string[]>([]);
 const selectedGroupIds = ref<string[]>([]);
@@ -722,5 +729,14 @@ async function moveTable(table: RestaurantTable, direction: number) {
   await run(() => store.reorderTables(table.groupId, tables));
 }
 
-onMounted(() => store.load());
+async function loadTables() {
+  loadError.value = "";
+  try {
+    await store.loadTables(true);
+  } catch (caught) {
+    loadError.value = caught instanceof Error ? caught.message : "មិនអាចផ្ទុកទិន្នន័យតុបានទេ";
+  }
+}
+
+onMounted(loadTables);
 </script>

@@ -51,6 +51,7 @@ class OnlineOrderApi {
   Future<List<OnlineOrder>> list({
     required String date,
     required String branchId,
+    bool earlierPending = false,
   }) async {
     final result = <String, OnlineOrder>{};
     for (var page = 1; ; page++) {
@@ -58,7 +59,10 @@ class OnlineOrderApi {
         'GET',
         path,
         query: {
-          'posting_date_from': date,
+          if (earlierPending)
+            'status': 'submitted'
+          else
+            'posting_date_from': date,
           'branch_id': branchId,
           'page': '$page',
           'page_size': '100',
@@ -66,7 +70,9 @@ class OnlineOrderApi {
       );
       for (final row in jsonRows(response['orders'])) {
         final order = OnlineOrder(row);
-        if (order.date.compareTo(date) >= 0 && row['branch_id'] == branchId) {
+        if (row['branch_id'] != branchId || order.date.isEmpty) continue;
+        final earlier = order.date.compareTo(date) < 0;
+        if (earlierPending ? earlier && order.submitted : !earlier) {
           result[order.id] = order;
         }
       }

@@ -147,7 +147,7 @@ extension OnlineOrderMethod on OnlineOrderController {
           builder: (ctx) => AlertDialog(
             title: Text('online_current_bill'.tr),
             content: Text('online_hold_prompt'.tr),
-            actions: [
+            actions: dialogActions([
               TextButton(
                 onPressed: () => Navigator.pop(ctx, false),
                 child: Text('cancel'.tr),
@@ -156,7 +156,7 @@ extension OnlineOrderMethod on OnlineOrderController {
                 onPressed: () => Navigator.pop(ctx, true),
                 child: Text('online_hold_continue'.tr),
               ),
-            ],
+            ]),
           ),
         );
         if (!current() || keep != true || generation != sales.billGeneration) {

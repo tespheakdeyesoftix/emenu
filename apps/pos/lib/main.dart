@@ -2,6 +2,9 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:emenu_pos/features/customer_display/customer_display_entrypoint.dart'
+    as customer_display;
+
 import 'package:timezone/data/latest_all.dart' as timezones;
 
 import 'core/business_registers.dart';
@@ -40,6 +43,11 @@ Future<void> main() async {
       ),
     );
   }
+}
+
+@pragma('vm:entry-point')
+void customerDisplayMain() {
+  customer_display.customerDisplayMain();
 }
 
 Future<void> _initializePos(ValueNotifier<Widget> screen) async {

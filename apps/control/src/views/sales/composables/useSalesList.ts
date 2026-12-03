@@ -1,6 +1,5 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { toast } from "frappe-ui";
 import { useAdminStore } from "../../../stores/admin";
 import type { SaleRow, SalesPage } from "../../../utils/salesTable";
 import { useSalesFilters } from "./useSalesFilters";
@@ -21,6 +20,8 @@ export function useSalesList(pendingOnly = false) {
   const loading = ref(true);
   const error = ref("");
   const viewQuery = ref("");
+  const saleFormOpen = ref(false);
+  const editingSaleId = ref("");
   let listRequest: AbortController | undefined;
 
   const filterQuery = filters.filterQuery;
@@ -105,8 +106,21 @@ export function useSalesList(pendingOnly = false) {
     },
   ]);
 
-  function showNewSaleNotice() {
-    toast.info(t("sales.newSaleSoon"));
+  function openNewSale() {
+    editingSaleId.value = "";
+    saleFormOpen.value = true;
+  }
+  function editSale(id: string) {
+    navigation.closeSaleDetail();
+    editingSaleId.value = id;
+    saleFormOpen.value = true;
+  }
+  function closeSaleForm() {
+    saleFormOpen.value = false;
+    editingSaleId.value = "";
+  }
+  async function saleSaved(id: string) {
+    await load(page.value);
   }
 
   watch(filters.queryString, () => {
@@ -134,6 +148,11 @@ export function useSalesList(pendingOnly = false) {
     error,
     load,
     pageActions,
-    showNewSaleNotice,
+    saleFormOpen,
+    editingSaleId,
+    openNewSale,
+    editSale,
+    closeSaleForm,
+    saleSaved,
   };
 }

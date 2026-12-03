@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../../shared/dialog_action_bar.dart';
 import 'dart:math' as math;
 
 import '../table_plan_controller.dart';
@@ -325,9 +326,7 @@ class _TablePlanAppearanceDialogState extends State<TablePlanAppearanceDialog> {
                       : 'table_plan_color_invalid'.tr,
                 ),
                 Obx(
-                  () => Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                  () => DialogActionBar(
                     children: [
                       OutlinedButton(
                         key: const ValueKey('table-plan-color-selected'),

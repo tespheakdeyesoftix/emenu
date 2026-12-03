@@ -48,6 +48,8 @@ import { readBusinessOperations, readBusinessOperationDetail, readOperationOptio
 import { readPosDashboard, readDashboardReview, readDashboardSale } from "./posDashboard";
 import { readSaleSummary, readSaleSummaryOptions } from "./saleSummaryReport";
 import { manageCustomerDirectory, readCustomerPhoto } from "./posApiCustomers";
+import { handleAdminSaleForm } from "./posAdminSales";
+import type { PosDependencies } from "./posApiCore";
 
 export async function findProfile(
   db: D1Database,
@@ -237,6 +239,7 @@ async function readConfig(
   const documentSettings=await readProfileSeries(db,businessId,input,saved,workingDayEnabled,shiftsEnabled);
   return {
     ...documentSettings,
+    ...(saved?.customer_display ? {customer_display: saved.customer_display} : {}),
     working_day_enabled: boolean(
       input.working_day_enabled ?? false,
       "working_day_enabled",
@@ -503,7 +506,7 @@ async function profileSetup(
   } else {
     // Receipt settings are owned by the register. Preserve the latest value
     // even if the profile editor opened before a register saved its settings.
-    const editedConfig = "json_patch(?3, json_object('pos_receipt', json_extract(config_json,'$.pos_receipt'), 'currency_rounding_enabled', json_extract(config_json,'$.currency_rounding_enabled')))";
+    const editedConfig = "json_patch(?3, json_object('pos_receipt', json_extract(config_json,'$.pos_receipt'), 'currency_rounding_enabled', json_extract(config_json,'$.currency_rounding_enabled'), 'customer_display', json_extract(config_json,'$.customer_display')))";
     const canDeactivate = `${idleProfile} AND NOT EXISTS (
       SELECT 1 FROM pos_store_authorities a
       WHERE a.business_id=pos_profiles.business_id AND a.branch_id=pos_profiles.branch_id
@@ -718,6 +721,7 @@ export async function handlePosSetup(
   path: string,
   businessDate: () => string,
   env: Env,
+  saleDependencies?: PosDependencies,
 ) {
   try {
     requireManager(auth.role);
@@ -730,6 +734,11 @@ export async function handlePosSetup(
     const enabled = await sql(db, `SELECT ${posPlanEnabled("?")} AS enabled`, auth.businessId)
       .first<number>("enabled");
     requirePosPlan(enabled ?? 0);
+    if (saleDependencies && (
+      ["/sales/form-options", "/sales/form-context", "/sales/products", "/sales/quote", "/sales/document-number-matches"].includes(path) ||
+      /^\/sales\/[a-zA-Z0-9_-]{1,80}\/form$/.test(path) ||
+      (path === "/sales" && request.method !== "GET")
+    )) return await handleAdminSaleForm(request, url, env, auth, path, saleDependencies);
     const receiptMigration=path.match(/^\/profiles\/([a-zA-Z0-9_-]{1,80})\/receipt-images\/migrate$/);
     if(receiptMigration){if(request.method!=="POST")return respond({error:"Method not allowed",code:"METHOD_NOT_ALLOWED"},405);return respond(await migrateProfileReceiptImages(env,auth.businessId,receiptMigration[1]));}
     const documentSeriesPath=path.match(/^\/document-series(?:\/([a-zA-Z0-9_-]{1,80})(?:\/(reset))?)?$/);
@@ -759,12 +768,12 @@ export async function handlePosSetup(
       const saleDetail = path.match(/^\/sales\/([a-zA-Z0-9_-]{1,80})$/);
       if (saleDetail) return await readBusinessSaleDetail(db, auth.businessId, saleDetail[1]);
       if (path === "/shift-audit") return await readShiftAudit(db, url, auth.businessId);
-      const operations = path.match(/^\/(working-days|cashier-shifts)(?:\/([a-zA-Z0-9_-]{1,80}))?$/);
+      const operations = path.match(/^\/(working-days|cashier-shifts)(?:\/([a-zA-Z0-9_-]{1,80})(?:\/(summary-report))?)?$/);
       if (operations) {
         const kind = operations[1] as "working-days" | "cashier-shifts";
-        if (operations[2] === "filter-options") return await readOperationOptions(db, auth.businessId);
+        if (operations[2] === "filter-options" && !operations[3]) return await readOperationOptions(db, auth.businessId);
         return operations[2]
-          ? await readBusinessOperationDetail(db, auth.businessId, auth.role, kind, operations[2])
+          ? await readBusinessOperationDetail(db, auth.businessId, auth.role, kind, operations[2], operations[3] === "summary-report")
           : await readBusinessOperations(db, url, auth.businessId, kind);
       }
       if (path === "/profile-options") return await profileOptions(db, auth.businessId, url.origin);

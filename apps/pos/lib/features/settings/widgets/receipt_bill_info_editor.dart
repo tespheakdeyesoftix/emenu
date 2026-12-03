@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/dialog_action_bar.dart';
 import '../../printing/receipt_bill_info.dart';
 
 class ReceiptBillInfoEditor extends StatefulWidget {
@@ -371,7 +372,7 @@ class _CellEditorState extends State<_CellEditor> {
         ],
       ),
     ),
-    actions: [
+    actions: dialogActions([
       TextButton(
         onPressed: () => Navigator.pop(context),
         child: Text('cancel'.tr),
@@ -391,6 +392,6 @@ class _CellEditorState extends State<_CellEditor> {
         )),
         child: Text('bill_cell_apply'.tr),
       ),
-    ],
+    ]),
   );
 }

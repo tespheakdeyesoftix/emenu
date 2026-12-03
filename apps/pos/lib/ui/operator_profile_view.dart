@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
+import '../shared/dialog_action_bar.dart';
 import '../core/pos_api.dart';
 import '../features/register/register_controller.dart';
 import '../shared/forms/app_text_field.dart';
@@ -57,15 +58,17 @@ class _ProfileDetailsState extends State<_ProfileDetails> {
       ? controller.loadOwnUsername()
       : Future.value(null);
 
-  Future<void> _edit(String id, String? username) async {
+  Future<void> _edit(String id, String displayName, String? username) async {
     controller.message.value = null;
     final saved = await showDialog<Json>(
       context: context,
       builder: (_) =>
-          StaffUsernameView(controller, operatorId: id, username: username),
+          StaffUsernameView(controller, operatorId: id, displayName: displayName, username: username),
     );
     if (mounted && saved != null && controller.operator.value?.id == id) {
-      setState(() => _username = Future.value(saved['username'] as String?));
+      setState(() {
+        _username = Future.value(saved['username'] as String?);
+      });
     }
   }
 
@@ -117,9 +120,9 @@ class _ProfileDetailsState extends State<_ProfileDetails> {
                         TextButton.icon(
                           icon: const Icon(Icons.refresh, size: 16),
                           label: Text('retry_profile_username'.tr),
-                          onPressed: () => setState(
-                            () => _username = controller.loadOwnUsername(),
-                          ),
+                          onPressed: () => setState(() {
+                            _username = controller.loadOwnUsername();
+                          }),
                         )
                       else
                         Text(
@@ -165,18 +168,22 @@ class _ProfileDetailsState extends State<_ProfileDetails> {
                       side: BorderSide(color: colors.outlineVariant),
                     ),
                     leading: const Icon(Icons.badge_outlined),
-                    title: Text('change_your_username'.tr),
+                    title: Text('edit_profile_names'.tr),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: !loaded || username.hasError || controller.busy.value
                         ? null
-                        : () => _edit(actor.id, username.data),
+                        : () => _edit(actor.id, actor.displayName, username.data),
                   ),
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
+                SizedBox(
+                  width: double.infinity,
                   child: OutlinedButton.icon(
                     onPressed: controller.busy.value ? null : controller.lock,
-                    icon: const Icon(Icons.lock_outline),
-                    label: Text('lock'.tr),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: colors.error,
+                      side: BorderSide(color: controller.busy.value ? colors.outlineVariant : colors.error),
+                    ),
+                    icon: const Icon(Icons.logout),
+                    label: Text('logout'.tr),
                   ),
                 ),
               ],
@@ -198,7 +205,7 @@ Future<void> showPinOffer(
       icon: const Icon(Icons.pin_outlined),
       title: Text('offer_pin'.tr),
       content: Text('offer_pin_info'.tr),
-      actions: [
+      actions: dialogActions([
         TextButton(
           onPressed: () => Navigator.pop(context, false),
           child: Text('skip'.tr),
@@ -207,7 +214,7 @@ Future<void> showPinOffer(
           'set_pin',
           onPressed: () => Navigator.pop(context, true),
         ),
-      ],
+      ]),
     ),
   );
   if (accepted == true && context.mounted) {
@@ -325,13 +332,13 @@ class _PinEditorState extends State<_PinEditor> {
           ],
         ),
       ),
-      actions: [
+      actions: dialogActions([
         TextButton(
           onPressed: saving ? null : () => Navigator.pop(context),
           child: Text('back'.tr),
         ),
         RegisterButton('save', onPressed: saving || !matches ? null : save),
-      ],
+      ]),
     );
   }
 }

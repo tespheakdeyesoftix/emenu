@@ -1,4 +1,6 @@
 import { pendingSaleStatuses } from "../../../shared/pendingSales";
+import { duplicateSaleDocuments } from "./adminSaleNumbering";
+import { salePaymentFieldsSql } from "./adminSalePayments";
 import { chooseDeliveryCompany, deliveryCompanyNameSql } from "./posDeliveryCompanies";
 import { issueDocuments } from "./posDocumentNumbers";
 import { chooseSaleType, guardSaleTypes, saleTypeNameSql } from "./posSaleTypes";
@@ -215,7 +217,7 @@ export function discountedSaleAmounts(
 export function findSale(context: PosContext, id: string) {
   return sql(
     context.db,
-    "SELECT * FROM sales WHERE id=? AND business_id=? AND profile_id=?",
+    "SELECT * FROM sales WHERE id=? AND business_id=? AND profile_id=? AND origin='pos'",
     id,
     context.identity.business_id,
     context.profile.id,
@@ -332,17 +334,17 @@ export async function readBusinessSales(db: D1Database, url: URL, businessId: st
   if(query.length>120)invalid("Search must be 120 characters or less");
   if(query){
     filters.push(`instr(lower(COALESCE(s.document_number,'')||' '||s.id||' '||s.customer_name||' '||
-      COALESCE(s.table_code,'')||' '||COALESCE(s.table_label,'')||' '||p.name||' '||b.name),lower(?))>0`);
+      COALESCE(s.table_code,'')||' '||COALESCE(s.table_label,'')||' '||COALESCE(p.name,'')||' '||b.name),lower(?))>0`);
     values.push(query);
   }
   const sort=choice(params.get("sort_by")??"created_at","sort_by",Object.keys(businessSaleSorts) as (keyof typeof businessSaleSorts)[]);
   const direction=choice(params.get("sort_direction")??"desc","sort_direction",["asc","desc"] as const).toUpperCase();
   const {page,limit,offset}=pagination(url);
-  const scope=`FROM sales s JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id
+  const scope=`FROM sales s LEFT JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id
     JOIN branches b ON b.id=s.branch_id AND b.business_id=s.business_id WHERE ${filters.join(" AND ")}`;
   const [rows,count]=await db.batch([
     sql(db,`SELECT s.id,s.sale_type,s.delivery_company,${deliveryCompanyNameSql()} AS delivery_company_name,${saleTypeNameSql()} AS sale_type_name,
-      s.document_number,s.business_date,s.created_at,s.updated_at,s.settled_at,s.customer_id,s.customer_name,s.table_id,s.table_code,s.table_label,s.status,
+      s.document_number,s.business_date,s.created_at,s.updated_at,s.settled_at,s.customer_id,s.customer_name,s.table_id,s.table_code,s.table_label,s.status,s.origin,${salePaymentFieldsSql()},
       s.currency,s.subtotal_minor,s.discount_minor,s.tax_1_amount,s.tax_2_amount,s.tax_3_amount,s.tax_mode,s.tax_rate_bps,
       s.guest_cover,s.note,s.reason,
       (SELECT w.document_number FROM working_days w WHERE w.id=s.working_day_id AND w.business_id=s.business_id) AS working_day_number,
@@ -378,7 +380,7 @@ export async function readBusinessSaleDetail(
   >([
     sql(
       db,
-      `SELECT ${selected},b.name AS branch_name,p.name AS profile_name,z.timezone,
+      `SELECT ${selected},s.origin,s.document_series_id,${salePaymentFieldsSql()},b.name AS branch_name,p.name AS profile_name,z.timezone,
       ${saleTypeNameSql()} AS sale_type_name,${deliveryCompanyNameSql()} AS delivery_company_name,
       (SELECT w.document_number FROM working_days w WHERE w.id=s.working_day_id AND w.business_id=s.business_id) AS working_day_number,
       (SELECT h.document_number FROM cashier_shifts h WHERE h.id=s.shift_id AND h.business_id=s.business_id) AS cashier_shift_number,
@@ -394,7 +396,7 @@ export async function readBusinessSaleDetail(
       CASE WHEN s.bill_discount_json IS NOT NULL THEN s.discount_minor-COALESCE((SELECT SUM(l.discount_minor)
         FROM sale_products l WHERE l.sale_id=s.id AND l.status<>'void'),0) ELSE 0 END AS bill_discount_amount_minor
       FROM sales s JOIN branches b ON b.id=s.branch_id AND b.business_id=s.business_id
-      JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id JOIN businesses z ON z.id=s.business_id
+      LEFT JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id JOIN businesses z ON z.id=s.business_id
       WHERE s.business_id=? AND s.id=?`,
       businessId,
       id,
@@ -403,7 +405,7 @@ export async function readBusinessSaleDetail(
       db,
       `SELECT l.id,l.line_key,l.order_session,l.line_number,l.product_id,l.product_code,l.product_name,l.portion_name,l.category_name,l.revenue_group,
       l.price_list_id,(SELECT name FROM price_lists x WHERE x.id=l.price_list_id AND x.business_id=s.business_id) AS price_list_name,
-      l.quantity,l.unit_price_minor,l.subtotal_minor,l.discount_minor,l.tax_minor,l.total_minor,l.modifiers_json,l.status,l.note,
+      l.quantity,l.unit,l.unit_price_minor,l.subtotal_minor,l.discount_minor,l.tax_minor,l.total_minor,l.modifiers_json,l.status,l.note,
       l.is_free,l.free_reason,l.price_change_reason,l.discount_note,l.discount_bps,l.void_reason,l.ordered_at,l.ordered_by_name
       FROM sale_products l JOIN sales s ON s.id=l.sale_id WHERE s.business_id=? AND s.id=? ORDER BY l.line_number,l.id`,
       businessId,
@@ -411,7 +413,7 @@ export async function readBusinessSaleDetail(
     ),
     sql(
       db,
-      `SELECT p.id,p.payment_type_id,p.payment_type_name,p.payment_kind,p.currency,p.entry_type,p.amount_minor,p.reference,p.cancelled_at_revision
+      `SELECT p.id,p.payment_type_id,p.payment_type_name,p.payment_kind,p.currency,p.entry_type,p.amount_minor,p.reference,p.payment_date,p.cancelled_at_revision
       FROM sale_payments p JOIN sales s ON s.id=p.sale_id WHERE s.business_id=? AND s.id=? ORDER BY p.line_number,p.id`,
       businessId,
       id,
@@ -449,6 +451,7 @@ export async function readBusinessSaleDetail(
     },
   );
   return respond({
+    ...(await duplicateSaleDocuments(db, businessId, String(sale.document_number ?? ""), id)),
     sale,
     lines: normalizedLines.filter((line) => line.status !== "void"),
     voided_lines: normalizedLines.filter((line) => line.status === "void"),
@@ -481,7 +484,7 @@ export async function readSales(context: PosContext, url: URL, id?: string) {
     const result = resultOf(id);
     const row = await sql(
       db,
-      result.query + " AND s.business_id=? AND s.profile_id=?",
+      result.query + " AND s.business_id=? AND s.profile_id=? AND s.origin='pos'",
       id,
       identity.business_id,
       profile.id,
@@ -497,7 +500,7 @@ export async function readSales(context: PosContext, url: URL, id?: string) {
     }
     return readActiveSales(context, url);
   }
-  const filters = ["s.business_id=?", "s.profile_id=?"];
+  const filters = ["s.business_id=?", "s.profile_id=?", "s.origin='pos'"];
   const values: unknown[] = [identity.business_id, profile.id];
   for (const field of [
     "status",
@@ -582,7 +585,7 @@ async function readActiveSales(context: PosContext, url: URL) {
   if (requestedIds.length > 20) invalid("Request up to 20 sales");
   for (const id of requestedIds) recordId(id, "history_id");
   const idFilter = requestedIds.length ? ` AND s.id IN (${requestedIds.map(() => "?").join(",")})` : "";
-  const where = `FROM sales s WHERE s.business_id=? AND s.profile_id=? AND ? IS NOT NULL AND ${periodFilter}${idFilter}`;
+  const where = `FROM sales s WHERE s.business_id=? AND s.profile_id=? AND s.origin='pos' AND ? IS NOT NULL AND ${periodFilter}${idFilter}`;
   const args = [identity.business_id, profile.id, scope?.id ?? null, ...periodValues, ...requestedIds];
   const historyFields = `${deliveryCompanyNameSql()} AS delivery_company_name,${saleTypeNameSql()} AS sale_type_name,
       (SELECT h.document_number FROM cashier_shifts h WHERE h.id=s.shift_id AND h.business_id=s.business_id) AS shift_number,
@@ -1299,6 +1302,13 @@ function currencyRounding(body: Record<string, unknown>): number {
   return amount;
 }
 
+async function paymentCustomerStatus(context: PosContext, id: string) {
+  if (id === `walkin_${context.identity.business_id}`) return "walk_in";
+  const row = await sql(context.db, "SELECT is_walk_in FROM pos_customers WHERE business_id=? AND id=?",
+    context.identity.business_id, id).first<{ is_walk_in: number }>();
+  return row ? (row.is_walk_in ? "walk_in" : "named") : "unknown";
+}
+
 async function requirePaymentCustomer(
   context: PosContext,
   types: PaymentType[],
@@ -1309,10 +1319,8 @@ async function requirePaymentCustomer(
   const required = entries.find(entry => entry.entry_type === "tender" && entry.amount_minor > 0 &&
     types.some(type => type.id === entry.payment_type_id && type.currency === entry.currency && type.require_customer));
   if (!required) return;
-  const customer = await sql(context.db,
-    "SELECT is_walk_in FROM pos_customers WHERE business_id=? AND id=?",
-    context.identity.business_id, customerId).first<{ is_walk_in: number }>();
-  if (customer?.is_walk_in || customerId === `walkin_${context.identity.business_id}` || (!customer && !allowNewCustomer))
+  const status = await paymentCustomerStatus(context, customerId);
+  if (status === "walk_in" || (status === "unknown" && !allowNewCustomer))
     invalid(`Select a customer before using ${required.payment_type_name}`);
 }
 
@@ -1378,7 +1386,13 @@ async function checkout(
     sale,
     tip, adjustment, context.config.currency_rounding_enabled === true,
   );
-  await requirePaymentCustomer(context, types, entries, sale.customer_id);
+  const customer = await chooseCustomer(context, command.body.customer_id, sale);
+  if (customer.id !== sale.customer_id &&
+      (await paymentCustomerStatus(context, sale.customer_id) !== "walk_in" ||
+       await paymentCustomerStatus(context, customer.id) !== "named")) {
+    conflict("Reload the bill before changing its customer.", "BILL_CHANGED");
+  }
+  await requirePaymentCustomer(context, types, entries, customer.id);
   const guard = openSaleGuard(openGuard(day, shift), sale, revision);
   guardSaleTypes(guard,identity.business_id,saleType.json);
   return command.commit(
@@ -1387,10 +1401,12 @@ async function checkout(
     [
       sql(
         db,
-        `UPDATE sales SET sale_type=?,delivery_company=?,status='paid',revision=revision+1,shift_id=?,business_date=?,tip_minor=?,
+        `UPDATE sales SET sale_type=?,delivery_company=?,customer_id=?,customer_name=?,status='paid',revision=revision+1,shift_id=?,business_date=?,tip_minor=?,
       updated_at=?,updated_by=?,settled_at=?,settled_by=?,receipt_json=json_set(receipt_json,'$.closed_by_name',?) WHERE id=?`,
         saleType.code,
         deliveryCompany,
+        customer.id,
+        customer.name,
         shift?.id ?? null,
         postingDate,
         tip,
@@ -1614,7 +1630,7 @@ export async function importStoreSale(
   if (status === "paid") await requirePaymentCustomer(context, types, entries, customer, true);
   const note = optionalText(body.note, "sale note", 500);
   const receipt = object(body.receipt);
-  const template = object(receipt.template);
+  const template = receipt.template === undefined ? undefined : object(receipt.template);
   const priorReceipt = previous ? object(JSON.parse(previous.receipt_json)) : null;
   const cancelPrintReason = priorReceipt?.cancel_print_reason;
   const actorName = await receiptActorName(context);
@@ -1631,12 +1647,12 @@ export async function importStoreSale(
     branch_name:
       optionalText(receipt.branch_name, "branch name", 250) ??
       profile.branch_name,
-    template: {
+    ...(template && { template: {
       title: optionalText(template.title, "receipt title", 500) ?? "",
       footer: optionalText(template.footer, "receipt footer", 500) ?? "",
       show_tax: boolean(template.show_tax, "show_tax"),
-    },
-    copies: integer(receipt.copies, "copies", 1, 10),
+    } }),
+    ...(receipt.copies === undefined ? {} : { copies: integer(receipt.copies, "copies", 1, 10) }),
   };
   if (previous?.status === "bill_requested" && !merging) {
     const equal = (a: unknown, b: unknown): boolean => {
@@ -1666,10 +1682,13 @@ export async function importStoreSale(
       return old != null && ["quantity","discount_minor","discount_bps","discount_note","void_reason"]
         .every(key => (line[key] ?? null) === (old[key] ?? null));
     });
+    const customerAllowed = customer === previous.customer_id || (status === "paid" &&
+      await paymentCustomerStatus(context, previous.customer_id) === "walk_in" &&
+      await paymentCustomerStatus(context, customer) !== "walk_in");
     if (!unchanged || !unchangedVoids || discountChanged || currency !== previous.currency || rate !== previous.secondary_exchange_rate ||
         taxMode !== previous.tax_mode || taxRate !== previous.tax_rate_bps ||
         !equal(taxRule, JSON.parse(previous.tax_rule_json ?? "null")) ||
-        table !== previous.table_id || cover !== previous.guest_cover || customer !== previous.customer_id ||
+        table !== previous.table_id || cover !== previous.guest_cover || !customerAllowed ||
         note !== previous.note || postingDate !== previous.business_date || saleType.code !== previous.sale_type || deliveryCompany !== previous.delivery_company)
       conflict("Cancel Print Bill before editing this bill.", "BILL_REQUESTED");
   }

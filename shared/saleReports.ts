@@ -20,6 +20,8 @@ export const saleReportKinds = [
   "void-sale",
 ] as const;
 export type SaleReportKind = (typeof saleReportKinds)[number];
+export const topSaleGroups = ["product", "category", "table"] as const;
+export const topSaleLimits = [10, 20, 50, 100] as const;
 export const saleReportDefinitions = {
   "sale-summary": {
     page: "saleSummaryReport",
@@ -42,7 +44,7 @@ export const saleReportDefinitions = {
   "top-sale": {
     page: "topSaleReport",
     group: "product",
-    groups: ["product"],
+    groups: topSaleGroups,
     sort: "total_minor",
   },
   "payment-type-breakdown": {
@@ -72,6 +74,7 @@ export type SaleReport = Omit<
   meta: Omit<SaleSummaryReport["meta"], "group_by"> & {
     group_by: string;
     report_kind?: SaleReportKind;
+    top_limit?: number;
   };
   columns: SaleReportColumn[];
   rows: SaleReportRow[];
@@ -82,9 +85,15 @@ export type SaleReport = Omit<
 export type SaleReportQuery = Omit<SaleSummaryQuery, "group_by" | "sort_by"> & {
   group_by: string;
   sort_by: string;
+  top_limit?: number;
 };
 export type SaleReportChartInterval =
-  SaleSummaryChartInterval | "hour" | "product" | "payment_type";
+  | SaleSummaryChartInterval
+  | "hour"
+  | "product"
+  | "category"
+  | "table"
+  | "payment_type";
 export const saleReportMetricKeys = (kind: SaleReportKind) =>
   kind === "payment-type-breakdown"
     ? ([

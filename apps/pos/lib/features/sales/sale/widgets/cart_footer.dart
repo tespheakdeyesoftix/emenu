@@ -200,7 +200,7 @@ class _CartTotals extends StatelessWidget {
                 spacing: compact ? 6 : 10,
                 children: [
                   Text(
-                    '${'cart_total_quantity'.tr} · $quantity',
+                    '${'cart_total_qty'.tr} · $quantity',
                     style: secondaryStyle,
                   ),
                   if (rateLabel != null)

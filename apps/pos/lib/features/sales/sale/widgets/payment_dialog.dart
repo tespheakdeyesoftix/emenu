@@ -2,25 +2,37 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
+import '../../../../shared/dialog_action_bar.dart';
 import '../../../../core/pos_api.dart';
 import '../../../../core/pricing.dart';
 import '../../../../global.dart';
 import '../../../../helpers/helper.dart';
 import '../../../../shared/app_theme.dart';
+import '../../../../shared/detail_dialog.dart';
 import '../../../../shared/forms/app_text_field.dart';
 import '../../../../shared/forms/number_pad.dart';
 import '../../../../ui/shared_widgets.dart';
 
 import '../../../printing/templates/pos_receipt.dart';
 import '../../../printing/receipt_template_picker.dart';
+import '../customer/customer_directory.dart';
+import '../../../customer_display/customer_display_models.dart';
+import 'select_customer_dialog_widget.dart';
 
 typedef PaymentSelection = ({
   List<Json> entries,
   int tip,
   bool printReceipt,
   Json? receiptTemplate,
+  String? assignedCustomerId,
 });
 typedef _PaymentMethod = ({Json type, String currency});
+typedef _ExactTender = ({_PaymentMethod method, int amount});
+
+String _methodLabel(_PaymentMethod method) =>
+    paymentCurrencies(method.type).toSet().length > 1
+    ? "${method.type['name']} (${method.currency})"
+    : method.type['name'] as String;
 
 enum _AmountSource { balance, typed }
 
@@ -38,6 +50,8 @@ class PaymentDialog extends StatefulWidget {
     this.receiptTemplates = const [],
     this.requestedTemplateName,
     this.customer,
+    this.customers = const [],
+    this.onPaymentPreviewChanged,
   });
 
   final int total;
@@ -51,6 +65,8 @@ class PaymentDialog extends StatefulWidget {
   final List<PosReceiptSettings> receiptTemplates;
   final String? requestedTemplateName;
   final Json? customer;
+  final List<Json> customers;
+  final ValueChanged<CustomerPaymentPreview?>? onPaymentPreviewChanged;
 
   @override
   State<PaymentDialog> createState() => _PaymentDialogState();
@@ -70,15 +86,23 @@ class _PaymentDialogState extends State<PaymentDialog> {
   _AmountSource _amountSource = _AmountSource.balance;
   String? _error;
   bool _confirming = false;
+  Json? _assignedCustomer;
   int _tip = 0;
 
   String get _currency => _method?.currency ?? widget.currency;
   String get _secondary => widget.currency == 'USD' ? 'KHR' : 'USD';
   bool get _cash => _method?.type['kind'] == 'cash';
   int get _payable => widget.total + _tip;
-  int get _rounding => widget.currencyRoundingEnabled
-      ? currencyRoundingAdjustment(entries: _entries, paymentTypes: widget.types,
-          primary: widget.currency, rate: widget.rate, total: _payable) : 0;
+  int _roundingFor(List<Json> entries) => widget.currencyRoundingEnabled
+      ? currencyRoundingAdjustment(
+          entries: entries,
+          paymentTypes: widget.types,
+          primary: widget.currency,
+          rate: widget.rate,
+          total: _payable,
+        )
+      : 0;
+  int get _rounding => _roundingFor(_entries);
   int get _settlementTotal => _payable + _rounding;
   bool get _canEnter => _method != null && _payable > 0;
   bool get _canTip =>
@@ -100,6 +124,18 @@ class _PaymentDialogState extends State<PaymentDialog> {
         preferred.firstOrNull ??
         _methods.firstOrNull;
     _fillBalance(0);
+    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _notifyDisplay(); });
+  }
+
+  void _notifyDisplay() {
+    final method = _method;
+    if (method == null) { widget.onPaymentPreviewChanged?.call(null); return; }
+    final entry = _entries.where((row) => row['payment_type_id'] == method.type['id'] && row['currency'] == method.currency && row['entry_type'] != 'change').lastOrNull;
+    widget.onPaymentPreviewChanged?.call((
+      id: method.type['id'] as String, name: method.type['name'] as String,
+      kind: method.type['kind'] as String, currency: method.currency,
+      amount: entry?['amount_minor'] as int? ?? _convert(_settlementTotal - (_netPayment(_entries) ?? 0), method.currency) ?? 0,
+    ));
   }
 
   @override
@@ -144,7 +180,10 @@ class _PaymentDialogState extends State<PaymentDialog> {
     _setAmount(
       paid == null
           ? null
-          : _convert(paid >= _settlementTotal ? 0 : _settlementTotal - paid, _currency),
+          : _convert(
+              paid >= _settlementTotal ? 0 : _settlementTotal - paid,
+              _currency,
+            ),
     );
   }
 
@@ -213,17 +252,69 @@ class _PaymentDialogState extends State<PaymentDialog> {
       _fillBalance(_netPayment(_entries));
       _error = null;
     });
+    _notifyDisplay();
   }
 
-  void _acceptPayment(_PaymentMethod method, {int? presetAmount}) {
+  Future<bool> _assignCustomer(_PaymentMethod method) async {
+    final assign = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('payment_assign_customer_title'.tr),
+        content: Text(
+          'payment_assign_customer_message'.trParams({
+            'method': _methodLabel(method),
+          }),
+        ),
+        actions: dialogActions([
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('cancel'.tr),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text('payment_assign_now'.tr),
+          ),
+        ]),
+      ),
+    );
+    if (!mounted || assign != true || ModalRoute.of(context)?.isCurrent != true)
+      return false;
+    final directory = CustomerDirectory(
+      widget.customers.where(isNamedPaymentCustomer),
+    );
+    final sheet = usesFullScreenDetail(context);
+    Widget picker(BuildContext _) =>
+        SelectCustomerDialogWidget(directory: directory, bottomSheet: sheet);
+    final id = sheet
+        ? await showModalBottomSheet<String>(
+            context: context,
+            isScrollControlled: true,
+            useSafeArea: true,
+            builder: picker,
+          )
+        : await showDialog<String>(context: context, builder: picker);
+    if (!mounted || id == null || ModalRoute.of(context)?.isCurrent != true)
+      return false;
+    final customer = directory.byId(id);
+    if (customer == null) return false;
+    setState(() => _assignedCustomer = customer);
+    return true;
+  }
+
+  Future<bool> _acceptPayment(
+    _PaymentMethod method, {
+    int? presetAmount,
+  }) async {
+    if (ModalRoute.of(context)?.isCurrent != true) return false;
     if (paymentTypeRequiresCustomer(method.type) &&
-        !isNamedPaymentCustomer(widget.customer)) {
-      setState(() => _error = 'PAYMENT_CUSTOMER_REQUIRED');
-      return;
+        !isNamedPaymentCustomer(_assignedCustomer ?? widget.customer) &&
+        !await _assignCustomer(method)) {
+      return false;
     }
     final previous = _netPayment(_entries);
-    if (presetAmount != null && (previous == null || previous >= _settlementTotal)) {
-      return;
+    if (presetAmount != null &&
+        (previous == null || previous >= _settlementTotal)) {
+      return false;
     }
     final minor =
         presetAmount ??
@@ -235,7 +326,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
             : _enteredAmount(method.currency));
     if (minor == null || minor < 1 || minor > maxPosAmount) {
       setState(() => _error = 'payment_amount_invalid');
-      return;
+      return false;
     }
     final reference = _reference.text.trim();
     final entry = {
@@ -249,7 +340,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
     final paid = _netPayment([..._entries, entry]);
     if (paid == null || _entries.length >= 60) {
       setState(() => _error = 'PAYMENT_TOTAL_MISMATCH');
-      return;
+      return false;
     }
     setState(() {
       _method = method;
@@ -258,6 +349,8 @@ class _PaymentDialogState extends State<PaymentDialog> {
       _fillBalance(paid);
       _error = null;
     });
+    _notifyDisplay();
+    return true;
   }
 
   void _removePayment(int index) => setState(() {
@@ -265,10 +358,150 @@ class _PaymentDialogState extends State<PaymentDialog> {
     final paid = _netPayment(_entries);
     _fillBalance(paid);
     _error = paid == null ? 'PAYMENT_TOTAL_MISMATCH' : null;
+    _notifyDisplay();
   });
+
+  void _validate(List<Json> entries, int rounding) => validateCheckoutPayments(
+    entries: entries,
+    paymentTypes: widget.types,
+    primary: widget.currency,
+    rate: widget.rate,
+    billTotal: widget.total,
+    tip: _tip,
+    currencyRounding: rounding,
+    roundingEnabled: widget.currencyRoundingEnabled,
+  );
+
+  ({int? amount, String? error}) _exactOption(_PaymentMethod method, int due) {
+    int? amount = due;
+    if (method.currency != widget.currency) {
+      // The register converts the combined foreign tender, including split payments.
+      var primaryPaid = 0;
+      var secondaryPaid = 0;
+      for (final row in _entries) {
+        final net =
+            (row['amount_minor'] as int) *
+            (row['entry_type'] == 'change' ? -1 : 1);
+        if (row['currency'] == widget.currency) {
+          primaryPaid += net;
+        } else {
+          secondaryPaid += net;
+        }
+      }
+      final target = _convert(_payable - primaryPaid, method.currency);
+      amount = target == null ? null : target - secondaryPaid;
+    }
+    if (amount == null || amount < 1 || amount > maxPosAmount) {
+      return (amount: null, error: 'payment_exact_unavailable');
+    }
+    final entries = [
+      ..._entries,
+      <String, dynamic>{
+        'payment_type_id': method.type['id'],
+        'currency': method.currency,
+        'amount_minor': amount,
+        'entry_type': 'tender',
+      },
+    ];
+    try {
+      _validate(entries, _roundingFor(entries));
+    } on FormatException catch (e) {
+      return (
+        amount: null,
+        error: e.message == 'PAYMENT_TOTAL_MISMATCH'
+            ? 'payment_exact_unavailable'
+            : e.message,
+      );
+    }
+    return (amount: amount, error: null);
+  }
+
+  Future<bool> _chooseExactPayment(int due) async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    Widget picker(BuildContext context) {
+      final theme = Theme.of(context);
+      return SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 10,
+          children: [
+            Text('payment_select_method'.tr, style: theme.textTheme.titleLarge),
+            Text(
+              'payment_select_exact'.trParams({
+                'amount': due.toMinorCurrency(widget.currency),
+              }),
+            ),
+            if (_methods.isEmpty) Text('PAYMENT_TYPE_REQUIRED'.tr),
+            for (final method in _methods)
+              Builder(
+                builder: (context) {
+                  final option = _exactOption(method, due);
+                  final amount = option.amount;
+                  return OutlinedButton(
+                    onPressed: amount == null
+                        ? null
+                        : () => Navigator.pop<_ExactTender>(context, (
+                            method: method,
+                            amount: amount,
+                          )),
+                    child: Column(
+                      children: [
+                        Text(_methodLabel(method)),
+                        Text(
+                          option.error?.tr ??
+                              option.amount!.toMinorCurrency(method.currency),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text('cancel'.tr),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final tender = usesFullScreenDetail(context)
+        ? await showModalBottomSheet<_ExactTender>(
+            context: context,
+            isScrollControlled: true,
+            useSafeArea: true,
+            builder: (ctx) => SafeArea(top: false, child: picker(ctx)),
+          )
+        : await showDialog<_ExactTender>(
+            context: context,
+            builder: (ctx) =>
+                Dialog(child: SizedBox(width: 420, child: picker(ctx))),
+          );
+    if (!mounted ||
+        tender == null ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return false;
+    }
+    return _acceptPayment(tender.method, presetAmount: tender.amount);
+  }
 
   Future<void> _submit({required bool printReceipt}) async {
     if (_confirming || ModalRoute.of(context)?.isCurrent != true) return;
+    _confirming = true;
+    try {
+      final paid = _netPayment(_entries);
+      if (paid != null && paid < _settlementTotal) {
+        if (!await _chooseExactPayment(_settlementTotal - paid)) return;
+      }
+      await _confirmPayment(printReceipt: printReceipt);
+    } finally {
+      _confirming = false;
+    }
+  }
+
+  Future<void> _confirmPayment({required bool printReceipt}) async {
     final entries = List<Json>.of(_entries);
     final paid = _netPayment(entries);
     final rounding = _rounding;
@@ -285,16 +518,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
       entries.addAll(change);
     }
     try {
-      validateCheckoutPayments(
-        entries: entries,
-        paymentTypes: widget.types,
-        primary: widget.currency,
-        rate: widget.rate,
-        billTotal: widget.total,
-        tip: _tip,
-        currencyRounding: rounding,
-        roundingEnabled: widget.currencyRoundingEnabled,
-      );
+      _validate(entries, rounding);
     } on FormatException catch (error) {
       setState(() => _error = error.message);
       return;
@@ -310,59 +534,57 @@ class _PaymentDialogState extends State<PaymentDialog> {
         ifAbsent: () => amount,
       );
     }
-    _confirming = true;
-    try {
-      final change = changeByCurrency.entries
-          .map((entry) => entry.value.toMinorCurrency(entry.key))
-          .join(' + ');
-      final amount = (_payable + rounding).toMinorCurrency(widget.currency);
-      var confirmation = _tip == 0
-          ? (change.isEmpty
-                    ? 'payment_settle_confirm'
-                    : 'payment_settle_change_confirm')
-                .trParams({'amount': amount, 'change': change})
-          : [
-              'payment_settle_tip_confirm'.trParams({
-                'amount': amount,
-                'bill': widget.total.toMinorCurrency(widget.currency),
-                'tip': _tip.toMinorCurrency(widget.currency),
-              }),
-              if (change.isNotEmpty) '${'payment_change_due'.tr} · $change',
-            ].join('\n');
-      if (rounding != 0) {
-        confirmation += '\n${'currency_rounding'.tr}: ${rounding.toMinorCurrency(widget.currency)}';
-      }
-      PosReceiptSettings? selected;
-      final chooseTemplate = printReceipt && widget.receiptTemplates.length > 1;
-      if (chooseTemplate) {
-        selected = await chooseReceiptTemplate(
-          context,
-          widget.receiptTemplates,
-          confirmation: confirmation,
-          preferredName: widget.requestedTemplateName,
-        );
-      }
-      final confirmed = chooseTemplate
-          ? selected != null
-          : await app.onConfirm(confirmation);
-      if (!confirmed || !mounted || ModalRoute.of(context)?.isCurrent != true) {
-        return;
-      }
-      Navigator.pop<PaymentSelection>(context, (
-        entries: entries,
-        tip: _tip,
-        printReceipt: printReceipt,
-        receiptTemplate: selected?.toJson(),
-      ));
-    } finally {
-      _confirming = false;
+    final change = changeByCurrency.entries
+        .map((entry) => entry.value.toMinorCurrency(entry.key))
+        .join(' + ');
+    final amount = (_payable + rounding).toMinorCurrency(widget.currency);
+    var confirmation = _tip == 0
+        ? (change.isEmpty
+                  ? 'payment_settle_confirm'
+                  : 'payment_settle_change_confirm')
+              .trParams({'amount': amount, 'change': change})
+        : [
+            'payment_settle_tip_confirm'.trParams({
+              'amount': amount,
+              'bill': widget.total.toMinorCurrency(widget.currency),
+              'tip': _tip.toMinorCurrency(widget.currency),
+            }),
+            if (change.isNotEmpty) '${'payment_change_due'.tr} · $change',
+          ].join('\n');
+    if (rounding != 0) {
+      confirmation +=
+          '\n${'currency_rounding'.tr}: ${rounding.toMinorCurrency(widget.currency)}';
     }
+    PosReceiptSettings? selected;
+    final chooseTemplate = printReceipt && widget.receiptTemplates.length > 1;
+    if (chooseTemplate) {
+      selected = await chooseReceiptTemplate(
+        context,
+        widget.receiptTemplates,
+        confirmation: confirmation,
+        preferredName: widget.requestedTemplateName,
+      );
+    }
+    final confirmed = chooseTemplate
+        ? selected != null
+        : await app.onConfirm(confirmation);
+    if (!confirmed || !mounted || ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    Navigator.pop<PaymentSelection>(context, (
+      entries: entries,
+      tip: _tip,
+      printReceipt: printReceipt,
+      receiptTemplate: selected?.toJson(),
+      assignedCustomerId: _assignedCustomer?['id'] as String?,
+    ));
   }
 
   Widget _amountEntry(BuildContext context) {
     final smallScreen = MediaQuery.sizeOf(context).shortestSide < 600;
     final platform = Theme.of(context).platform;
-    final tablet = !smallScreen &&
+    final tablet =
+        !smallScreen &&
         (platform == TargetPlatform.android || platform == TargetPlatform.iOS);
     final enabled = _canEnter;
     final hasInput = _amount.text.isNotEmpty;
@@ -496,6 +718,8 @@ class _PaymentDialogState extends State<PaymentDialog> {
       spacing: 10,
       children: [
         Text('payment_methods'.tr, style: theme.textTheme.titleMedium),
+        if (_assignedCustomer case final customer?)
+          Text("${'customer'.tr}: ${catalogLabel(customer)}"),
         LayoutBuilder(
           builder: (context, box) {
             const gap = 8.0;
@@ -532,9 +756,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
                           ? () => _acceptPayment(method)
                           : null,
                       child: Text(
-                        paymentCurrencies(method.type).toSet().length > 1
-                            ? "${method.type['name']} (${method.currency})"
-                            : method.type['name'] as String,
+                        _methodLabel(method),
                         textAlign: TextAlign.center,
                       ),
                     ),
@@ -739,6 +961,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
                         _fillBalance(_netPayment(_entries));
                         _error = null;
                       });
+                      _notifyDisplay();
                     },
                     icon: const Icon(Icons.delete_outline_rounded, size: 20),
                     label: Text('payment_remove_tip'.tr),
@@ -803,10 +1026,11 @@ class _PaymentDialogState extends State<PaymentDialog> {
             ),
           ],
         ),
-        if (rounding != 0) Text(
-          '${'currency_rounding'.tr}: ${rounding.toMinorCurrency(widget.currency)}',
-          key: const ValueKey('payment-currency-rounding'),
-        ),
+        if (rounding != 0)
+          Text(
+            '${'currency_rounding'.tr}: ${rounding.toMinorCurrency(widget.currency)}',
+            key: const ValueKey('payment-currency-rounding'),
+          ),
         Divider(height: 1, color: accent.withValues(alpha: .2)),
         Row(
           spacing: 10,

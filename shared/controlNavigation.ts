@@ -14,7 +14,7 @@ export const controlModules = [
   {
     id: "service",
     label: "Services",
-    sections: [["orders", "bookings", "tables"]],
+    sections: [["orders", "bookings"]],
     additionalPages: [],
   },
   {
@@ -25,6 +25,7 @@ export const controlModules = [
       ["saleSummaryReport", "saleTransactionReport", "hourlySaleSummary", "topSaleReport", "paymentTypeBreakdown", "voidSaleReport"],
       [
         "posProfiles",
+        "tables",
         "documentSeries",
         "posSaleTypes",
         "posPaymentTypes",
@@ -37,7 +38,7 @@ export const controlModules = [
   {
     id: "business",
     label: "Business",
-    sections: [["business", "users", "telegramNotifications"]],
+    sections: [["business", "branches", "users", "telegramNotifications"]],
     additionalPages: [],
   },
 ] as const satisfies readonly {

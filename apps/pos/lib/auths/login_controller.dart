@@ -22,6 +22,9 @@ class LoginController extends GetxController {
   final profileId = RxnString();
   final usePassword = false.obs;
   Worker? _stageWorker;
+  Worker? _installationWorker;
+  String? _staffBusinessId;
+  int _staffRevision = 0;
   int _methodRevision = 0;
   bool _unlocking = false;
   String _previousPin = '';
@@ -131,6 +134,11 @@ class LoginController extends GetxController {
     _resetForm(prefill: true);
     pin.addListener(_pinChanged);
     unawaited(_loadLoginMethod());
+    _installationWorker = ever(
+      register.installation,
+      (_) => _loadSelectedStaff(),
+    );
+    unawaited(_loadSelectedStaff());
     _stageWorker = ever(register.stage, (stage) {
       if (stage == RegisterStage.ready) {
         _resetForm();
@@ -277,9 +285,40 @@ class LoginController extends GetxController {
   }
 
   void selectStaff(String? id) {
-    if (busy) return;
+    if (busy || id == null || !register.staff.any((user) => user.id == id)) {
+      return;
+    }
+    _staffRevision++;
     pin.clear();
     staffId.value = id;
+    final businessId = register.installation.value?.businessId;
+    if (businessId != null) {
+      unawaited(
+        service.rememberSelectedStaff(businessId, id).catchError((
+          Object error,
+        ) {
+          if (!isClosed) register.showError(error);
+        }),
+      );
+    }
+  }
+
+  Future<void> _loadSelectedStaff() async {
+    final businessId = register.installation.value?.businessId;
+    if (_staffBusinessId == businessId) return;
+    _staffBusinessId = businessId;
+    final revision = ++_staffRevision;
+    pin.clear();
+    staffId.value = null;
+    if (businessId == null) return;
+    try {
+      final saved = await service.lastSelectedStaff(businessId);
+      if (!isClosed && revision == _staffRevision && pin.text.isEmpty) {
+        staffId.value = saved;
+      }
+    } catch (_) {
+      // The picker defaults to the first available staff member.
+    }
   }
 
   void selectProfileId(String? id) {
@@ -339,7 +378,6 @@ class LoginController extends GetxController {
     for (final input in [account, password, pin]) {
       input.clear();
     }
-    staffId.value = null;
     profileId.value = null;
     if (!prefill || !kDebugMode) return;
     final setup = register.installation.value;
@@ -354,6 +392,7 @@ class LoginController extends GetxController {
   @override
   void onClose() {
     _stageWorker?.dispose();
+    _installationWorker?.dispose();
     pin.removeListener(_pinChanged);
     for (final input in [account, password, pin]) {
       input.dispose();

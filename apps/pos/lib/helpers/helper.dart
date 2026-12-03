@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../shared/dialog_action_bar.dart';
 import '../core/pos_api.dart';
 import '../ui/shared_widgets.dart';
 
@@ -29,7 +30,7 @@ Future<bool> confirmDiscard(BuildContext context, String label) async =>
       context: context,
       builder: (context) => AlertDialog(
         title: Text(label.tr),
-        actions: [
+        actions: dialogActions([
           TextButton(
             onPressed: () => Navigator.pop(context, false),
             child: Text('back'.tr),
@@ -38,7 +39,7 @@ Future<bool> confirmDiscard(BuildContext context, String label) async =>
             'discard',
             onPressed: () => Navigator.pop(context, true),
           ),
-        ],
+        ]),
       ),
     ) ??
     false;

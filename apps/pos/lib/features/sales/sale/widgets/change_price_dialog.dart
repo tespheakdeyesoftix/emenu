@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../../shared/dialog_action_bar.dart';
 import '../../../../core/currency_format.dart';
 import '../../../../core/pricing.dart';
 import '../../../../shared/forms/input_number_dialog_widget.dart';
@@ -88,7 +89,7 @@ class _ChangePriceDialogState extends State<ChangePriceDialog> {
           ],
         ),
       ),
-      actions: [
+      actions: dialogActions([
         TextButton(
           onPressed: () => setState(() => _showReason = false),
           child: Text('back'.tr),
@@ -103,7 +104,7 @@ class _ChangePriceDialogState extends State<ChangePriceDialog> {
                 )),
           child: Text('save'.tr),
         ),
-      ],
+      ]),
     );
   }
 }

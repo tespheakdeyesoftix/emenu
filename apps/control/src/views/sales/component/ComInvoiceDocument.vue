@@ -86,7 +86,9 @@
               t("saleDetail.complimentary")
             }}</span>
           </td>
-          <td class="invoice-number">{{ line.quantity }}</td>
+          <td class="invoice-number">
+            {{ line.quantity }}<span v-if="line.unit"> {{ line.unit }}</span>
+          </td>
           <td class="invoice-number">{{ money(line.unit_price_minor) }}</td>
           <td v-if="format === 'tax'" class="invoice-number">
             {{ money(line.discount_minor) }}
@@ -110,7 +112,9 @@
         <template v-if="payments.length"
           ><h3>{{ t("saleDetail.payments") }}</h3>
           <p v-for="payment in detail.payments" :key="payment.id">
-            {{ payment.payment_type_name }} ·
+            <span v-if="payment.payment_date"
+              >{{ payment.payment_date }} · </span
+            >{{ payment.payment_type_name }} ·
             {{ t("saleDetail.paymentEntries." + payment.entry_type) }} ·
             {{ money(payment.amount_minor, payment.currency)
             }}<span v-if="payment.reference"> · {{ payment.reference }}</span>

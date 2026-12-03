@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../../shared/dialog_action_bar.dart';
 import '../../../../core/pricing.dart';
 import '../../../../core/register_database.dart';
 import '../../../../shared/forms/input_number_dialog_widget.dart';
@@ -153,7 +154,7 @@ class _DeleteCartItemDialogState extends State<DeleteCartItemDialog> {
           ],
         ),
       ),
-      actions: [
+      actions: dialogActions([
         TextButton(
           onPressed: () => setState(() => showReason = false),
           child: Text('back'.tr),
@@ -172,7 +173,7 @@ class _DeleteCartItemDialogState extends State<DeleteCartItemDialog> {
               : null,
           child: Text('cart_delete'.tr),
         ),
-      ],
+      ]),
     );
   }
 }

@@ -14,10 +14,12 @@ class SelectCustomerDialogWidget extends StatefulWidget {
     required this.directory,
     this.selectedId,
     this.defaultId,
+    this.bottomSheet = false,
   });
 
   final CustomerDirectory directory;
   final String? selectedId, defaultId;
+  final bool bottomSheet;
 
   @override
   State<SelectCustomerDialogWidget> createState() =>
@@ -34,9 +36,8 @@ class _SelectCustomerDialogState extends State<SelectCustomerDialogWidget> {
   }
 
   @override
-  Widget build(BuildContext context) => Dialog(
-    insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-    child: ConstrainedBox(
+  Widget build(BuildContext context) {
+    final content = ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 480, maxHeight: 560),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -84,6 +85,18 @@ class _SelectCustomerDialogState extends State<SelectCustomerDialogWidget> {
           ),
         ],
       ),
-    ),
-  );
+    );
+    if (widget.bottomSheet) {
+      return Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: SafeArea(top: false, child: content),
+      );
+    }
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      child: content,
+    );
+  }
 }

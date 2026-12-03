@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../../shared/dialog_action_bar.dart';
 import '../../../../core/currency_format.dart';
 import '../../../../core/pricing.dart';
 import '../../../../shared/forms/input_number_dialog_widget.dart';
@@ -122,7 +123,7 @@ class _ItemDiscountDialogState extends State<ItemDiscountDialog> {
           ],
         ),
       ),
-      actions: [
+      actions: dialogActions([
         TextButton(
           onPressed: () => setState(() => _showNote = false),
           child: Text('back'.tr),
@@ -137,7 +138,7 @@ class _ItemDiscountDialogState extends State<ItemDiscountDialog> {
                 )),
           child: Text('save'.tr),
         ),
-      ],
+      ]),
     );
   }
 }

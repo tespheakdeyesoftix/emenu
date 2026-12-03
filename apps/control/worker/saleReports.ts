@@ -93,7 +93,7 @@ export function createSaleReportAccumulator(
   paymentType: string,
 ) {
   const base = createSummaryAccumulator(
-    kind === "top-sale" ? "product" : group,
+    group,
     currency,
     revenueGroups,
     revenueGroup,
@@ -324,6 +324,9 @@ export function createSaleReportAccumulator(
     accept,
     finish,
     columns: saleReportColumns(kind),
-    group: kind === "sale-summary" ? group : saleReportDefinitions[kind].group,
+    group:
+      kind === "sale-summary" || kind === "top-sale"
+        ? group
+        : saleReportDefinitions[kind].group,
   };
 }

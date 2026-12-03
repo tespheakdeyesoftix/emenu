@@ -27,22 +27,30 @@ class LoginService extends GetxService {
   final activationBusinesses = <Json>[].obs;
 
   static const _loginMethodKey = 'emenu.pos.login.method';
-  Future<void> _loginMethodWrites = Future.value();
+  Future<void> _loginPreferenceWrites = Future.value();
 
   Future<bool> prefersPasswordLogin() async {
-    await _loginMethodWrites;
+    await _loginPreferenceWrites;
     return await register.access.vault.read(key: _loginMethodKey) == 'password';
   }
 
-  Future<void> rememberLoginMethod({required bool password}) {
-    final write = _loginMethodWrites.then(
-      (_) => register.access.vault.write(
-        key: _loginMethodKey,
-        value: password ? 'password' : 'pin',
-      ),
+  Future<void> rememberLoginMethod({required bool password}) =>
+      _saveLoginPreference(_loginMethodKey, password ? 'password' : 'pin');
+
+  Future<String?> lastSelectedStaff(String businessId) async {
+    await _loginPreferenceWrites;
+    return register.access.vault.read(key: 'emenu.pos.login.staff.$businessId');
+  }
+
+  Future<void> rememberSelectedStaff(String businessId, String staffId) =>
+      _saveLoginPreference('emenu.pos.login.staff.$businessId', staffId);
+
+  Future<void> _saveLoginPreference(String key, String value) {
+    final write = _loginPreferenceWrites.then(
+      (_) => register.access.vault.write(key: key, value: value),
     );
     // Keep subsequent preference writes usable after a storage failure.
-    _loginMethodWrites = write.then<void>((_) {}, onError: (Object _) {});
+    _loginPreferenceWrites = write.then<void>((_) {}, onError: (Object _) {});
     return write;
   }
 
@@ -451,10 +459,10 @@ class LoginService extends GetxService {
     }
   }
 
-  Future<void> selectProfile(String profileId) =>
-      register.run(() => _selectProfile(profileId));
+  Future<void> selectProfile(String profileId, {bool recoverPairing = false}) =>
+      register.run(() => _selectProfile(profileId, recoverPairing: recoverPairing));
 
-  Future<void> _selectProfile(String profileId) async {
+  Future<void> _selectProfile(String profileId, {bool recoverPairing = false}) async {
     final api = _discoveryApi;
     final discoveryToken = _discoveryToken;
     if (api == null || discoveryToken == null) {
@@ -473,6 +481,8 @@ class LoginService extends GetxService {
       profileId,
       email: _email!,
       slug: _slug!,
+      loginSelection: true,
+      recoverPairing: recoverPairing,
     );
     await _logout(api, discoveryToken);
     _clearDiscovery();
@@ -487,6 +497,8 @@ class LoginService extends GetxService {
     required String slug,
     String? expectedOperatorId,
     int? destination,
+    bool loginSelection = false,
+    bool recoverPairing = false,
     StoreInvitation? pairing,
     String? pairingLabel,
   }) async {
@@ -510,6 +522,8 @@ class LoginService extends GetxService {
       slug: slug,
       pairing: pairing,
       pairingLabel: pairingLabel,
+      loginSelection: loginSelection,
+      recoverPairing: recoverPairing,
       beforeEnroll: (operatorId) async {
         if (expectedOperatorId != null &&
             (operatorId != expectedOperatorId ||
@@ -581,6 +595,8 @@ class LoginService extends GetxService {
     Future<void> Function(String operatorId)? beforeEnroll,
     StoreInvitation? pairing,
     String? pairingLabel,
+    bool loginSelection = false,
+    bool recoverPairing = false,
     required Future<void> Function(
       String operatorId,
       bool firstSignIn,
@@ -593,7 +609,7 @@ class LoginService extends GetxService {
     var enrolled = false;
     try {
       var isTill = register.network.isTill;
-      final data = isTill
+      var data = isTill
           ? {'context': await api.request(ApiEndpoint.context, token: token)}
           : await register.access.prepareProfile(api, token);
       if (jsonObject(jsonObject(data['context'])['profile'])['id'] !=
@@ -616,7 +632,30 @@ class LoginService extends GetxService {
       }
       if (beforeEnroll != null) await beforeEnroll(operatorId);
       final firstSignIn = !await register.access.hasSignedIn(operatorId);
-      if (isTill) await register.network.enroll(operatorId, token);
+      var forgetPairing = false;
+      if (isTill) {
+        try {
+          await register.network.enroll(operatorId, token);
+        } on PosApiError catch (error) {
+          if (!loginSelection || error.status != 401 ||
+              error.code != 'STORE_ACCESS_REQUIRED') rethrow;
+          final context = jsonObject(data['context']);
+          final setup = register.installation.value!;
+          if (context['operator']['role'] != 'owner') {
+            throw const FormatException('TILL_DISCONNECTED_OWNER_REQUIRED');
+          }
+          if (context['business']['id'] != setup.businessId ||
+              context['profile']['branch_id'] != setup.branchId ||
+              profileId != setup.profileId) {
+            throw const FormatException('WRONG_PROFILE');
+          }
+          if (!recoverPairing) throw const FormatException('TILL_PAIRING_REJECTED');
+          await register.network.checkDetachedTillCommands();
+          data = await register.access.prepareProfile(api, token, context: context);
+          isTill = false;
+          forgetPairing = true;
+        }
+      }
       Future<void> enroll() => register.access.enroll(
         api: api,
         slug: slug,
@@ -626,7 +665,14 @@ class LoginService extends GetxService {
         updateSnapshot: !isTill,
         allowProfileSwitch: !isTill,
       );
-      if (pairing == null) {
+      if (forgetPairing) {
+        await register.database.transaction(() async {
+          await register.network.checkDetachedTillCommands();
+          await enroll();
+          await register.network.removeTillSettings();
+        });
+        register.network.closeDetachedTill();
+      } else if (pairing == null) {
         await enroll();
       } else {
         // A failed/expired invitation must not leave a standalone installation

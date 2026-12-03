@@ -28,6 +28,8 @@ import {
 import {
   saleReportDefinitions,
   saleReportColumns,
+  topSaleGroups,
+  topSaleLimits,
   type SaleReportKind,
   type SaleReport,
 } from "../../../shared/saleReports";
@@ -133,8 +135,15 @@ export async function readSaleSummary(
     kind === "sale-summary"
       ? choice(p.get("group_by") || "category", "group_by", saleSummaryGroups)
       : kind === "top-sale"
-        ? "product"
+        ? choice(p.get("group_by") || "product", "group_by", topSaleGroups)
         : "date";
+  const topLimit =
+    kind === "top-sale" ? Number(p.get("top_limit") || 10) : undefined;
+  if (
+    topLimit !== undefined &&
+    !(topSaleLimits as readonly number[]).includes(topLimit)
+  )
+    invalid("Choose a Top Sale limit of 10, 20, 50 or 100");
   const columns = saleReportColumns(kind);
   const sortBy = choice(
     p.get("sort_by") || saleReportDefinitions[kind].sort,
@@ -188,6 +197,8 @@ export async function readSaleSummary(
     "s.business_date BETWEEN ? AND ?",
   ];
   const values: unknown[] = [businessId, from, to];
+  if (kind === "top-sale" && group === "table")
+    where.push("s.table_id IS NOT NULL");
   if (filters.revenue_group) {
     recordId(filters.revenue_group, "revenue_group");
     where.push(
@@ -222,7 +233,7 @@ export async function readSaleSummary(
     where.push(
       `s.reverses_sale_id IS ${filters.reversals === "only" ? "NOT " : ""}NULL`,
     );
-  const joins = `FROM sales s JOIN pos_profiles pp ON pp.id=s.profile_id AND pp.business_id=s.business_id
+  const joins = `FROM sales s LEFT JOIN pos_profiles pp ON pp.id=s.profile_id AND pp.business_id=s.business_id
     JOIN branches b ON b.id=s.branch_id AND b.business_id=s.business_id
     LEFT JOIN restaurant_tables rt ON rt.id=s.table_id AND rt.business_id=s.business_id
     LEFT JOIN table_groups tg ON tg.id=rt.group_id AND tg.business_id=s.business_id`;
@@ -262,7 +273,7 @@ export async function readSaleSummary(
       COALESCE(NULLIF(json_extract(s.receipt_json,'$.closed_by_name'),''),
         (SELECT u.display_name FROM users u JOIN memberships m ON m.user_id=u.id AND m.business_id=s.business_id WHERE u.id=s.settled_by),s.settled_by) AS cashier_name,
       s.sale_type,${saleTypeNameSql()} AS sale_type_name,
-      s.reverses_sale_id,s.profile_id,pp.name AS profile_name,s.table_id,COALESCE(s.table_label,s.table_code) AS table_name,
+      s.reverses_sale_id,s.profile_id,pp.name AS profile_name,s.table_id,COALESCE(NULLIF(s.table_label,''),NULLIF(s.table_code,''),rt.label,rt.code) AS table_name,
       tg.id AS table_group_id,tg.name AS table_group_name ${joins} WHERE ${clause} AND (s.business_date,s.id)>(?,?)
       ORDER BY s.business_date,s.id LIMIT 500`,
         ...values,
@@ -328,11 +339,15 @@ export async function readSaleSummary(
       "Sales changed while the report was loading. Run the report again.",
     );
   const result = accumulator.finish();
-  const rows = sortSaleReportRows(
+  const sortedRows = sortSaleReportRows(
     result.rows.map((row) => ({ ...row })),
     sortBy,
     sortDir,
   );
+  const rows =
+    kind === "top-sale"
+      ? sortedRows.filter((row) => row.id !== "__adjustment").slice(0, topLimit)
+      : sortedRows;
   if (fullOutput && rows.length > 10_000)
     invalid(
       "Printing and exporting are limited to 10,000 rows. Narrow the report filters.",
@@ -344,7 +359,7 @@ export async function readSaleSummary(
     kind === "hourly-sale-summary"
       ? [...rows].sort((a, b) => a.label.localeCompare(b.label))
       : kind === "top-sale"
-        ? rows.filter((row) => row.id !== "__adjustment").slice(0, 10)
+        ? rows
         : kind === "payment-type-breakdown"
           ? rows
           : undefined;
@@ -356,6 +371,7 @@ export async function readSaleSummary(
       filters,
       group_by: accumulator.group,
       report_kind: kind,
+      ...(topLimit !== undefined ? { top_limit: topLimit } : {}),
     },
     columns,
     chart_rows: chartRows?.map((row) => ({
@@ -367,7 +383,7 @@ export async function readSaleSummary(
       kind === "hourly-sale-summary"
         ? "hour"
         : kind === "top-sale"
-          ? "product"
+          ? (group as (typeof topSaleGroups)[number])
           : kind === "payment-type-breakdown"
             ? "payment_type"
             : undefined,

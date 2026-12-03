@@ -171,6 +171,16 @@ void main() {
       if (quickPay) {
         await tester.tap(find.byTooltip('sale_quick_pay'.tr));
         await tester.pumpAndSettle();
+        final dialog = find.byType(AlertDialog);
+        Rect bounds<T extends Widget>() => tester.getRect(find.descendant(
+          of: dialog, matching: find.byWidgetPredicate((widget) => widget is T)));
+        final payPrint = bounds<FilledButton>();
+        final payOnly = bounds<OutlinedButton>();
+        final cancel = bounds<TextButton>();
+        expect(payPrint.width, payOnly.width);
+        expect(cancel.width, payOnly.width);
+        expect(payPrint.bottom, lessThan(payOnly.top));
+        expect(payOnly.bottom, lessThan(cancel.top));
         await tester.tap(find.text('payment_pay_and_print'.tr));
       } else {
         await tester.tap(find.widgetWithText(FilledButton, 'Pay'));

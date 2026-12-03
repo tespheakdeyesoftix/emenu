@@ -122,7 +122,7 @@
           }))
         "
         :disabled="
-          saving || Boolean(draft.assigned_profiles) || draft.current > 0
+          saving || Boolean(draft.assigned_profiles) || Boolean(draft.assigned_categories) || draft.current > 0
         "
       />
       <label class="block"
@@ -178,7 +178,7 @@
       >
         {{ t("documentSeries.invalidTemplate") }}
       </p>
-      <p class="text-sm text-ink-gray-6">{{ t("documentSeries.resetHelp") }}</p>
+      <p class="text-sm text-ink-gray-6">{{ t(draft.table_name === "products" ? "documentSeries.productTemplateHelp" : "documentSeries.resetHelp") }}</p>
       <div class="rounded-lg bg-surface-gray-2 p-4">
         <span class="text-sm text-ink-gray-6">{{
           t("documentSeries.preview")
@@ -222,7 +222,7 @@
       <p class="mb-0 font-semibold">{{ resetTarget.name }}</p>
       <p class="text-sm text-ink-gray-6">
         {{
-          t("documentSeries.resetSafety", {
+          t(resetTarget.table_name === "products" ? "documentSeries.productResetHelp" : "documentSeries.resetSafety", {
             highest:
               resetTarget.previous_highest ?? resetTarget.minimum_current ?? 0,
           })
@@ -286,7 +286,7 @@
   />
 </template>
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   Alert,
@@ -377,7 +377,7 @@ const validReset = computed(() =>
 );
 const resetWillRepeat = computed(() =>
   Boolean(
-    resetTarget.value &&
+    resetTarget.value && resetTarget.value.table_name !== "products" &&
     validReset.value &&
     Number(resetValue.value) <
       (resetTarget.value.previous_highest ??
@@ -385,8 +385,19 @@ const resetWillRepeat = computed(() =>
         0),
   ),
 );
+const productResetPreview = ref("—");
+let resetPreviewRequest = 0;
+watch([resetTarget, resetValue], async () => {
+  const request = ++resetPreviewRequest;
+  productResetPreview.value = "—";
+  if (resetTarget.value?.table_name !== "products" || !validReset.value) return;
+  try {
+    const result = await store.request(endpoint + "/" + encodeURIComponent(resetTarget.value.id) + "?preview_current=" + Number(resetValue.value));
+    if (request === resetPreviewRequest) productResetPreview.value = result.next_number || "—";
+  } catch { /* Saving still validates against the current counter. */ }
+});
 const resetPreview = computed(() =>
-  resetTarget.value && validReset.value
+  resetTarget.value?.table_name === "products" ? productResetPreview.value : resetTarget.value && validReset.value
     ? managedSeriesPreview(
         resetTarget.value,
         date.value,

@@ -28,6 +28,7 @@
         'admin-modal-body--window': fullscreen,
         'admin-modal-body--fixed': fixedHeight,
         'admin-modal-body--fullscreen': mobileFullscreen,
+        'admin-modal-body--fit': fitViewport,
       }"
     >
       <slot />
@@ -51,6 +52,7 @@ withDefaults(
     mobileFullscreen?: boolean;
     fixedHeight?: boolean;
     fullscreen?: boolean;
+    fitViewport?: boolean;
   }>(),
   {
     closeOnBackdrop: true,
@@ -60,3 +62,52 @@ withDefaults(
 defineEmits<{ close: [] }>();
 const { t } = useI18n();
 </script>
+
+<style>
+.dialog-scroll-container [data-position]:has(.admin-modal-body--fit) {
+  height: 100dvh;
+  min-height: 0;
+  padding: 1rem;
+}
+[data-slot="content"]:has(.admin-modal-body--fit) {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 2rem);
+  margin: 0;
+}
+[data-slot="content"]:has(.admin-modal-body--fit) > :first-child {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  padding-bottom: 0;
+}
+[data-slot="content"]:has(.admin-modal-body--fit) > :first-child > div,
+[data-slot="content"]:has(.admin-modal-body--fit) > :first-child > div > div {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+.admin-modal-body--fit {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+[data-slot="content"]:has(.admin-modal-body--fit) > [data-slot="actions"] {
+  flex-shrink: 0;
+  padding-top: 1rem;
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+@media (max-width: 639px) {
+  .dialog-scroll-container [data-position]:has(.admin-modal-body--fit) {
+    padding: 0;
+  }
+  [data-slot="content"]:has(.admin-modal-body--fit) {
+    height: 100dvh;
+    min-height: 0;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+}
+</style>

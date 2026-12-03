@@ -698,6 +698,16 @@ void main() {
       );
       expect((await access.unlock('owner', '654321')).id, 'owner');
       expect(await access.passwordSessionForOperator('owner'), 'renewed-token');
+      for (var attempt = 0; attempt < 5; attempt++) {
+        await expectLater(
+          access.unlock('owner', '000000'),
+          throwsA(isA<PosApiError>().having((e) => e.code, 'code', 'INVALID_PIN')),
+        );
+      }
+      await expectLater(
+        access.unlock('owner', '654321'),
+        throwsA(isA<PosApiError>().having((e) => e.code, 'code', 'PIN_LOCKED')),
+      );
     },
   );
 }

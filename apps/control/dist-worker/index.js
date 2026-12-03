@@ -46,6 +46,8 @@ var saleReportKinds = [
   "payment-type-breakdown",
   "void-sale"
 ];
+var topSaleGroups = ["product", "category", "table"];
+var topSaleLimits = [10, 20, 50, 100];
 var saleReportDefinitions = {
   "sale-summary": {
     page: "saleSummaryReport",
@@ -68,7 +70,7 @@ var saleReportDefinitions = {
   "top-sale": {
     page: "topSaleReport",
     group: "product",
-    groups: ["product"],
+    groups: topSaleGroups,
     sort: "total_minor"
   },
   "payment-type-breakdown": {
@@ -109,7 +111,13 @@ function saleReportColumns(kind) {
     "profile_name",
     "customer_name"
   ] : [];
-  return ["label", ...extra, ...saleReportMetricKeys(kind)].map((key) => ({
+  return [
+    "label",
+    ...extra,
+    ...saleReportMetricKeys(kind).filter(
+      (key) => kind !== "sale-transaction" || key !== "bills"
+    )
+  ].map((key) => ({
     key,
     format: key === "business_date" ? "date" : key === "closed_at" ? "datetime" : key.endsWith("_minor") ? "money" : saleSummarySortKeys.includes(key) && key !== "label" ? "number" : "text",
     sortable: true
@@ -123,6 +131,61 @@ var pendingSaleStatuses = [
   "submitted",
   "bill_requested"
 ];
+
+// ../../shared/managedDocumentSeries.ts
+var seriesTables = [
+  "working_days",
+  "cashier_shifts",
+  "sales",
+  "orders",
+  "products"
+];
+var seriesResets = [
+  "yearly",
+  "monthly",
+  "daily",
+  "continues"
+];
+var seriesConfigFields = {
+  working_day: "working_day_series_id",
+  cashier_shift: "cashier_shift_series_id",
+  sale: "sale_series_id"
+};
+var seriesTableByKind = {
+  working_day: "working_days",
+  cashier_shift: "cashier_shifts",
+  sale: "sales"
+};
+function seriesPeriod(reset, date) {
+  return reset === "continues" ? "" : date.replaceAll("-", "").slice(0, reset === "yearly" ? 4 : reset === "monthly" ? 6 : 8);
+}
+__name(seriesPeriod, "seriesPeriod");
+function renderSeriesTemplate(template, date) {
+  const tokens = {
+    YYYY: date.slice(0, 4),
+    MM: date.slice(5, 7),
+    DD: date.slice(8, 10),
+    YYYYMM: date.slice(0, 7).replaceAll("-", ""),
+    YYYYMMDD: date.replaceAll("-", "")
+  };
+  return template.replace(
+    /\{(YYYYMMDD|YYYYMM|YYYY|MM|DD)\}/g,
+    (_, token) => tokens[token]
+  );
+}
+__name(renderSeriesTemplate, "renderSeriesTemplate");
+function validSeriesTemplate(template) {
+  if (!template.trim() || template.length > 80 || /[{}\u0000-\u001f\u007f]/u.test(
+    template.replace(/\{(YYYYMMDD|YYYYMM|YYYY|MM|DD)\}/g, "")
+  ))
+    return false;
+  return true;
+}
+__name(validSeriesTemplate, "validSeriesTemplate");
+function managedSeriesPreview(series, date, next = 1) {
+  return renderSeriesTemplate(series.template, date) + String(next).padStart(series.digits, "0");
+}
+__name(managedSeriesPreview, "managedSeriesPreview");
 
 // ../../shared/userPermissions.ts
 var userPermissionKeys = [
@@ -181,7 +244,7 @@ __name(requirePosPermission, "requirePosPermission");
 function requireLinePermissions(context, line, saved) {
   const ids = /* @__PURE__ */ __name((value) => JSON.stringify(Array.isArray(value) ? value.map((v) => typeof v === "object" && v ? v.id : v).sort() : []), "ids");
   const same = saved != null && line.product_id === saved.product_id && (line.portion_id ?? null) === (saved.portion_id ?? null) && Number(line.quantity) === Number(saved.quantity) && ids(line.modifier_ids ?? line.modifiers) === ids(saved.modifiers);
-  const changed = /* @__PURE__ */ __name((fields2) => !same || fields2.some((key) => {
+  const changed = /* @__PURE__ */ __name((fields3) => !same || fields3.some((key) => {
     const a = line[key] ?? (key.startsWith("discount_") && key !== "discount_note" ? 0 : null);
     const b = saved?.[key] ?? (key.startsWith("discount_") && key !== "discount_note" ? 0 : null);
     return key === "is_free" ? Boolean(a) !== Boolean(b) : a !== b;
@@ -229,7 +292,7 @@ var controlPages = {
   bookings: { path: "/bookings", label: "Bookings" },
   telegramNotifications: { path: "/telegram-notifications", label: "Telegram notifications" },
   reports: { path: "/reports", label: "Reports" },
-  tables: { path: "/tables", label: "Tables" },
+  tables: { path: "/tables", label: "Table Management" },
   banners: { path: "/banners", label: "Promotion Banner" },
   qrDesigns: { path: "/qr-designs", label: "QR Designs" }
 };
@@ -670,14 +733,14 @@ function registerPaymentSettings(profile) {
 }
 __name(registerPaymentSettings, "registerPaymentSettings");
 function profileView(profile, admin = false) {
-  const { config_json, pending_config_json, is_active, ...fields2 } = profile;
+  const { config_json, pending_config_json, is_active, ...fields3 } = profile;
   const adminConfig = /* @__PURE__ */ __name((json4) => {
     const config = normalizeProfileConfig(JSON.parse(json4));
     if (admin) delete config.pos_receipt;
     return config;
   }, "adminConfig");
   return {
-    ...fields2,
+    ...fields3,
     is_active: Boolean(is_active),
     config: adminConfig(config_json),
     ...admin ? { pending_config: pending_config_json ? adminConfig(pending_config_json) : null } : {}
@@ -925,6 +988,843 @@ async function pageOf(db, url, resource, query, params) {
 }
 __name(pageOf, "pageOf");
 
+// worker/adminSaleNumbering.ts
+function saleDocumentNumber(value) {
+  const number2 = optionalText(value, "document number", 120);
+  if (number2 && /[\u0000-\u001f\u007f]/.test(number2))
+    invalid("Document numbers cannot contain control characters");
+  return number2;
+}
+__name(saleDocumentNumber, "saleDocumentNumber");
+async function duplicateSaleDocuments(db, businessId, number2, excludeId = "") {
+  if (!number2?.trim()) return { duplicate_sales: [], duplicate_count: 0 };
+  const result = await sql(
+    db,
+    `SELECT s.id,s.document_number,b.name AS branch_name,s.business_date,s.customer_name,s.status,COUNT(*) OVER() AS match_count
+    FROM sales s JOIN branches b ON b.id=s.branch_id AND b.business_id=s.business_id
+    WHERE s.business_id=? AND s.document_number=? COLLATE NOCASE AND s.id<>?
+    ORDER BY s.created_at DESC,s.id DESC LIMIT 100`,
+    businessId,
+    number2.trim(),
+    excludeId
+  ).all();
+  return {
+    duplicate_count: result.results[0]?.match_count ?? 0,
+    duplicate_sales: result.results.map(({ match_count, ...sale }) => sale)
+  };
+}
+__name(duplicateSaleDocuments, "duplicateSaleDocuments");
+async function prepareAdminSaleNumber(context, body, existing, date, saleId, commandKey, guard) {
+  const { db, identity, profile, now } = context;
+  const seriesId = body.document_series_id === void 0 ? existing?.document_series_id ?? null : body.document_series_id ? recordId(body.document_series_id, "document series") : null;
+  const series = seriesId ? await sql(
+    db,
+    "SELECT * FROM document_series WHERE business_id=? AND id=? AND table_name='sales'",
+    identity.business_id,
+    seriesId
+  ).first() : null;
+  if (seriesId && !series) missing("Sales document series");
+  if (series) {
+    guard.query += " AND EXISTS(SELECT 1 FROM document_series WHERE business_id=? AND id=? AND table_name='sales' AND revision=?)";
+    guard.params.push(identity.business_id, series.id, series.revision);
+  }
+  const number2 = body.document_number === void 0 ? existing?.document_number ?? null : saleDocumentNumber(body.document_number);
+  const before = [], after = [];
+  if (number2)
+    return {
+      document_number: number2,
+      document_series_id: seriesId,
+      before,
+      after
+    };
+  if (!series) {
+    const period = date.slice(0, 7).replace("-", "");
+    before.push(
+      sql(
+        db,
+        "INSERT INTO admin_sale_counters(business_id,period,last_value) VALUES(?,?,1) ON CONFLICT(business_id,period) DO UPDATE SET last_value=last_value+1",
+        identity.business_id,
+        period
+      )
+    );
+    after.push(
+      sql(
+        db,
+        "UPDATE sales SET document_number='ADM-'||?||'-'||printf('%06d',(SELECT last_value FROM admin_sale_counters WHERE business_id=? AND period=?)) WHERE id=? AND business_id=?",
+        period,
+        identity.business_id,
+        period,
+        saleId,
+        identity.business_id
+      )
+    );
+  } else {
+    const period = seriesPeriod(series.reset, date), prefix = renderSeriesTemplate(series.template, date);
+    const rangeId = "admin-sale:" + saleId + ":" + commandKey;
+    before.push(
+      sql(
+        db,
+        `INSERT INTO pos_document_ranges(id,branch_id,profile_id,kind,period,prefix,digits,first_value,last_value,series_id,series_epoch)
+      SELECT ?,?,?,'sale',?,?,digits,high+1,high+1,id,counter_epoch FROM (
+        SELECT s.*,max(CASE WHEN current_period=? THEN current ELSE 0 END,
+          COALESCE((SELECT MAX(r.last_value) FROM pos_document_ranges r WHERE r.series_id=s.id AND r.series_epoch=s.counter_epoch AND r.period=?),0),
+          CASE WHEN s.allow_duplicate_numbers=1 THEN 0 ELSE COALESCE((SELECT MAX(r.last_value) FROM pos_document_ranges r
+            JOIN branches b ON b.id=r.branch_id WHERE b.business_id=s.business_id AND r.kind='sale' AND r.prefix=?),0) END) AS high
+        FROM document_series s WHERE s.id=? AND s.business_id=? AND s.table_name='sales')`,
+        rangeId,
+        profile.branch_id,
+        "admin:" + saleId,
+        period,
+        prefix,
+        period,
+        period,
+        prefix,
+        series.id,
+        identity.business_id
+      )
+    );
+    before.push(
+      sql(
+        db,
+        `UPDATE document_series SET current=(SELECT last_value FROM pos_document_ranges WHERE id=?),
+      current_period=?,updated_at=? WHERE id=? AND business_id=?`,
+        rangeId,
+        period,
+        now,
+        series.id,
+        identity.business_id
+      )
+    );
+    after.push(
+      sql(
+        db,
+        `UPDATE sales SET document_number=(SELECT prefix||printf('%0*d',digits,first_value) FROM pos_document_ranges WHERE id=?)
+      WHERE id=? AND business_id=?`,
+        rangeId,
+        saleId,
+        identity.business_id
+      )
+    );
+  }
+  return { document_number: null, document_series_id: seriesId, before, after };
+}
+__name(prepareAdminSaleNumber, "prepareAdminSaleNumber");
+
+// worker/productPrinters.ts
+async function readProductPrinters(db, businessId, productIds, type = "KOT Printer") {
+  const byProduct = /* @__PURE__ */ new Map();
+  if (!productIds.length) return byProduct;
+  const { results } = await db.prepare(`SELECT link.product_id,printer.id,printer.printer_name,printer.group_item_by
+    FROM product_printers link JOIN printers printer
+      ON printer.business_id=link.business_id AND printer.id=link.printer_id
+    WHERE link.business_id=? AND printer.printer_type=?
+      AND link.product_id IN (SELECT value FROM json_each(?))
+    ORDER BY printer.printer_name COLLATE NOCASE,printer.id`).bind(businessId, type, JSON.stringify(productIds)).all();
+  for (const { product_id, ...printer } of results) {
+    const printers = byProduct.get(product_id) ?? [];
+    printers.push(printer);
+    byProduct.set(product_id, printers);
+  }
+  return byProduct;
+}
+__name(readProductPrinters, "readProductPrinters");
+async function productPrinterAssignments(db, businessId, productId, enabledValue, printerIdsValue) {
+  if (enabledValue === null && printerIdsValue === void 0) return { statements: [] };
+  if (printerIdsValue !== void 0 && (!Array.isArray(printerIdsValue) || printerIdsValue.length > 1e3 || printerIdsValue.some((id2) => typeof id2 !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(id2))))
+    return { error: "Choose valid kitchen printers" };
+  const enabled = enabledValue ?? await db.prepare(
+    "SELECT allow_send_to_kitchen FROM products WHERE business_id=? AND id=?"
+  ).bind(businessId, productId).first("allow_send_to_kitchen") ?? 0;
+  const printerIds = printerIdsValue === void 0 ? enabled ? [...(await readProductPrinters(db, businessId, [productId])).values()].flat().map((printer) => printer.id) : [] : [...new Set(printerIdsValue)];
+  if (!enabled && printerIds.length) return { error: "Enable kitchen orders before selecting printers" };
+  if (enabled && !printerIds.length) return { error: "Select at least one KOT Printer for kitchen orders" };
+  if (printerIds.length) {
+    const count = await db.prepare(`SELECT COUNT(*) AS count FROM printers
+      WHERE business_id=? AND printer_type='KOT Printer' AND id IN (SELECT value FROM json_each(?))`).bind(businessId, JSON.stringify(printerIds)).first("count");
+    if (count !== printerIds.length) return { error: "Choose KOT Printers belonging to this business" };
+  }
+  return { statements: [
+    db.prepare("DELETE FROM product_printers WHERE business_id=? AND product_id=? AND printer_id IN (SELECT id FROM printers WHERE printer_type='KOT Printer')").bind(businessId, productId),
+    ...printerIds.length ? [db.prepare(`INSERT INTO product_printers(business_id,product_id,printer_id)
+      SELECT ?,?,value FROM json_each(?)`).bind(businessId, productId, JSON.stringify(printerIds))] : []
+  ] };
+}
+__name(productPrinterAssignments, "productPrinterAssignments");
+async function labelPrinterAssignments(db, businessId, productId, value) {
+  if (value === void 0) return { statements: [] };
+  if (!Array.isArray(value) || value.length > 1e3 || value.some((id2) => typeof id2 !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(id2))) return { error: "Choose valid label printers" };
+  const ids = [...new Set(value)];
+  if (ids.length) {
+    const count = await db.prepare("SELECT count(*) AS count FROM printers WHERE business_id=? AND printer_type='Label Printer' AND id IN (SELECT value FROM json_each(?))").bind(businessId, JSON.stringify(ids)).first("count");
+    if (count !== ids.length) return { error: "Choose Label Printers belonging to this business" };
+  }
+  return { statements: [
+    db.prepare("DELETE FROM product_printers WHERE business_id=? AND product_id=? AND printer_id IN (SELECT id FROM printers WHERE business_id=? AND printer_type='Label Printer')").bind(businessId, productId, businessId),
+    ...ids.length ? [db.prepare("INSERT INTO product_printers(business_id,product_id,printer_id) SELECT ?,?,value FROM json_each(?) WHERE 1 ON CONFLICT(business_id,product_id,printer_id) DO NOTHING").bind(businessId, productId, JSON.stringify(ids))] : []
+  ] };
+}
+__name(labelPrinterAssignments, "labelPrinterAssignments");
+
+// worker/posApiCatalog.ts
+function ratio(value) {
+  const match = String(value).match(/^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i);
+  if (!match)
+    conflict(
+      "The configured price or exchange rate is invalid",
+      "INVALID_PRICING"
+    );
+  const [, sign, whole, fraction = "", exponent = "0"] = match;
+  const scale = fraction.length - Number(exponent);
+  if (Math.abs(scale) > 330)
+    conflict(
+      "The configured price or exchange rate is invalid",
+      "INVALID_PRICING"
+    );
+  const numerator = BigInt(sign + whole + fraction);
+  return scale >= 0 ? [numerator, 10n ** BigInt(scale)] : [numerator * 10n ** BigInt(-scale), 1n];
+}
+__name(ratio, "ratio");
+var units = /* @__PURE__ */ __name((currency) => currency === "USD" ? 100n : 1n, "units");
+var rounded = /* @__PURE__ */ __name((numerator, denominator) => numerator < 0n ? -((-2n * numerator + denominator) / (2n * denominator)) : (2n * numerator + denominator) / (2n * denominator), "rounded");
+function bounded(value) {
+  if (value > BigInt(MAX_AMOUNT) || value < -BigInt(MAX_AMOUNT))
+    conflict("The amount exceeds the POS limit", "AMOUNT_LIMIT");
+  return Number(value);
+}
+__name(bounded, "bounded");
+function saleQuantity(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > 999 || Math.round(value * 1e3) / 1e3 !== value)
+    invalid("Enter a quantity from 0.001 to 999 with up to three decimal places");
+  return value;
+}
+__name(saleQuantity, "saleQuantity");
+function lineGross(unitPrice, quantity) {
+  return bounded(rounded(BigInt(unitPrice) * BigInt(Math.round(quantity * 1e3)), 1000n));
+}
+__name(lineGross, "lineGross");
+function priceMinor(value, currency) {
+  const [numerator, denominator] = ratio(value);
+  return bounded(rounded(numerator * units(currency), denominator));
+}
+__name(priceMinor, "priceMinor");
+function secondaryToPrimary(amount, primary, rate) {
+  const [numerator, denominator] = ratio(rate);
+  if (numerator <= 0n)
+    conflict(
+      "The configured exchange rate must be positive",
+      "INVALID_PRICING"
+    );
+  const secondary = primary === "USD" ? "KHR" : "USD";
+  return bounded(
+    rounded(
+      BigInt(amount) * units(primary) * denominator,
+      units(secondary) * numerator
+    )
+  );
+}
+__name(secondaryToPrimary, "secondaryToPrimary");
+function primaryToSecondary(amount, primary, rate) {
+  const [numerator, denominator] = ratio(rate);
+  if (numerator <= 0n) conflict("Invalid exchange rate", "INVALID_PRICING");
+  const secondary = primary === "USD" ? "KHR" : "USD";
+  return bounded(rounded(BigInt(amount) * units(secondary) * numerator, units(primary) * denominator));
+}
+__name(primaryToSecondary, "primaryToSecondary");
+function saleLineTotals(gross, mode, bps, rule = null, discount = 0, discountBps = null) {
+  const rates = rule ? [rule.tax_1_rate, rule.tax_2_rate, rule.tax_3_rate].map(ratio) : [[BigInt(bps), 100n], [0n, 1n], [0n, 1n]];
+  const afterDiscount = rule ? [
+    rule.calculate_tax_1_after_discount,
+    rule.calculate_tax_2_after_discount,
+    rule.calculate_tax_3_after_discount
+  ] : [true, true, true];
+  const parents = [
+    [],
+    rule?.calculate_tax_2_after_adding_tax_1 ? [0] : [],
+    [
+      ...rule?.calculate_tax_3_after_adding_tax_1 ? [0] : [],
+      ...rule?.calculate_tax_3_after_adding_tax_2 ? [1] : []
+    ]
+  ];
+  let subtotal = gross;
+  let taxes = [0n, 0n, 0n];
+  const discountFor = /* @__PURE__ */ __name((base) => discountBps == null ? discount : Number(rounded(BigInt(base) * BigInt(discountBps), 10000n)), "discountFor");
+  let amountOff;
+  if (mode === "inclusive") {
+    const scale = rates.reduce((max, [, d]) => d > max ? d : max, 1n) * 100n;
+    const base = scale ** 3n;
+    const coefficients = /* @__PURE__ */ __name((discounted) => {
+      const parts = [];
+      for (const [i, [n, d]] of rates.entries()) {
+        const input = !discounted || afterDiscount[i] ? base : 0n;
+        const prior = parents[i].reduce((sum2, parent) => sum2 + parts[parent], 0n);
+        parts.push((input + prior) * (n * (scale / (d * 100n))) / scale);
+      }
+      return parts;
+    }, "coefficients");
+    const shares = coefficients(false);
+    const denominator = base + shares.reduce((sum2, share) => sum2 + share, 0n);
+    const extract = /* @__PURE__ */ __name((amounts2, divisor) => {
+      let running = 0n;
+      let prior = 0n;
+      return amounts2.map((amount) => {
+        running += amount;
+        const cumulative = rounded(running, divisor);
+        const component = cumulative - prior;
+        prior = cumulative;
+        return component;
+      });
+    }, "extract");
+    taxes = extract(shares.map((share) => BigInt(gross) * share), denominator);
+    subtotal = gross - Number(taxes.reduce((sum2, tax4) => sum2 + tax4, 0n));
+    amountOff = discountFor(subtotal);
+    if (amountOff > subtotal) invalid("The discount exceeds the line subtotal");
+    if (amountOff) {
+      const grossBase = BigInt(gross) * base;
+      const discountBase = BigInt(amountOff) * denominator;
+      const applied = discountBase > grossBase ? grossBase : discountBase;
+      const reductions = coefficients(true);
+      taxes = extract(
+        shares.map((share, i) => grossBase * share - applied * reductions[i]),
+        denominator * base
+      );
+    }
+  } else {
+    amountOff = discountFor(subtotal);
+    if (amountOff > subtotal) invalid("The discount exceeds the line subtotal");
+    if (mode === "exclusive") {
+      for (const [i, [n, d]] of rates.entries()) {
+        const net = BigInt(subtotal - (afterDiscount[i] ? amountOff : 0));
+        const prior = parents[i].reduce((sum2, parent) => sum2 + taxes[parent], 0n);
+        taxes[i] = rounded((net + prior) * n, d * 100n);
+      }
+    }
+  }
+  const [tax1, tax2, tax3] = taxes.map(bounded);
+  const tax = bounded(taxes.reduce((sum2, amount) => sum2 + amount, 0n));
+  return {
+    subtotal_minor: subtotal,
+    discount_minor: amountOff,
+    tax_1_amount: tax1,
+    tax_2_amount: tax2,
+    tax_3_amount: tax3,
+    tax_minor: tax,
+    total_minor: subtotal - amountOff + tax
+  };
+}
+__name(saleLineTotals, "saleLineTotals");
+function activeCatalogNodes(mode) {
+  const isMenu = mode === "menu";
+  const table = isMenu ? "menus" : "categories";
+  return `WITH RECURSIVE active_nodes AS (
+      SELECT id,parent_id FROM ${table} WHERE business_id=?1 AND is_active=1 AND parent_id IS NULL
+        ${isMenu ? "AND deleted_in_admin=0" : ""}
+      UNION
+      SELECT node.id,node.parent_id FROM ${table} node JOIN active_nodes parent ON parent.id=node.parent_id
+      WHERE node.business_id=?1 AND node.is_active=1 ${isMenu ? "AND node.deleted_in_admin=0" : ""}
+    )`;
+}
+__name(activeCatalogNodes, "activeCatalogNodes");
+function catalogScope(context, menuId) {
+  const mode = context.config.catalog_mode;
+  const isMenu = mode === "menu";
+  const table = isMenu ? "menus" : "categories";
+  const params = [
+    context.identity.business_id,
+    JSON.stringify(context.config.selected_ids)
+  ];
+  let scope2 = `${activeCatalogNodes(mode)}, selected_nodes(id) AS (
+      SELECT id FROM active_nodes
+      WHERE CASE WHEN ?2='null' THEN parent_id IS NULL ELSE id IN (SELECT value FROM json_each(?2)) END
+      UNION
+      SELECT node.id FROM active_nodes node JOIN selected_nodes parent ON node.parent_id=parent.id
+    )`;
+  let catalogNodes = "selected_nodes";
+  if (menuId) {
+    params.push(menuId);
+    scope2 += `, menu_subtree(id) AS (
+      SELECT id FROM selected_nodes WHERE id=?3
+      UNION
+      SELECT node.id FROM active_nodes node JOIN menu_subtree parent ON node.parent_id=parent.id
+    )`;
+    catalogNodes = "menu_subtree";
+  }
+  const assignment = `FROM menu_products mp JOIN ${catalogNodes} node ON node.id=mp.menu_id
+      WHERE mp.business_id=p.business_id AND mp.product_id=p.id
+      AND NOT EXISTS (SELECT 1 FROM menu_product_exclusions x
+        WHERE x.business_id=mp.business_id AND x.menu_id=mp.menu_id AND x.product_id=mp.product_id)`;
+  const products = `${scope2}
+    SELECT p.id,p.code,p.category_id AS categoryId,p.revenue_group AS revenueGroup,
+      coalesce((SELECT json_extract(g.value,'$.name') FROM businesses b,json_each(b.selling_settings_json,'$.revenue_groups') g
+        WHERE b.id=p.business_id AND json_extract(g.value,'$.id')=p.revenue_group),
+        CASE WHEN p.revenue_group='general' THEN 'General' ELSE p.revenue_group END) AS revenueGroupName,
+      (SELECT COALESCE(NULLIF(c.name_km,''),c.name) FROM categories c WHERE c.id=p.category_id AND c.business_id=p.business_id) AS categoryName,
+      COALESCE(NULLIF(p.name_km,''),p.name) AS name,
+      p.name_km AS nameKm,p.name_en AS nameEn,p.name_zh AS nameZh,p.description,p.unit,p.image_url AS imageUrl,
+      p.price_cents AS priceCents,p.portions_json AS portionsJson,p.modifier_groups_json AS modifierGroupsJson,
+      p.allow_discount AS allowDiscount,p.allow_change_price AS allowChangePrice,
+      p.is_open_product AS isOpenProduct,p.allow_free AS allowFree,
+      p.allow_append_quantity AS allowAppendQuantity,
+      p.is_open_quantity AS isOpenQuantity,p.is_open_price AS isOpenPrice,
+      p.allow_send_to_kitchen AS allowSendToKitchen,
+      ${isMenu ? `(SELECT json_group_array(mp.menu_id) ${assignment})` : "'[]'"} AS menuIds
+    FROM products p WHERE p.business_id=?1 AND p.is_available=1
+      AND ${isMenu ? `EXISTS (SELECT 1 ${assignment})` : "p.category_id IN (SELECT id FROM selected_nodes)"}
+      AND (json_array_length(p.portions_json)=0 OR EXISTS (
+        SELECT 1 FROM json_each(p.portions_json) WHERE json_extract(value,'$.branchId') IS NULL
+          OR json_extract(value,'$.branchId')=?
+      ))`;
+  const nodes = `${scope2}
+    SELECT node.id,CASE WHEN node.parent_id IN (SELECT id FROM ${catalogNodes}) THEN node.parent_id END AS parent_id,
+      COALESCE(NULLIF(node.name_km,''),${isMenu ? "NULLIF(node.name_en,''),node.name_zh" : "node.name"}) AS name,
+      node.name_km,node.name_en,node.name_zh,node.sort_order,
+      node.image_url,node.image_media_id,photo.object_key AS image_object_key
+    FROM ${table} node JOIN ${catalogNodes} selected ON selected.id=node.id
+    LEFT JOIN media photo ON photo.id=node.image_media_id AND photo.business_id=node.business_id
+    WHERE node.business_id=?1 ORDER BY node.sort_order,node.id`;
+  return { products, nodes, params };
+}
+__name(catalogScope, "catalogScope");
+async function priced(env, deps, context, products, ruleIds = []) {
+  const identity = context.identity;
+  const pricing = await deps.pricing(
+    env,
+    identity.business_id,
+    context.config.default_price_list_id ? "manual" : identity.pricing_mode,
+    context.config.default_price_list_id ?? identity.default_price_list_id,
+    identity.timezone
+  );
+  const prices = await sql(
+    context.db,
+    `SELECT price_list_id AS priceListId,product_id AS productId,
+      target_key AS targetKey,price_amount AS priceCents FROM product_prices
+    WHERE business_id=? AND price_list_id IN (SELECT value FROM json_each(?))
+      AND product_id IN (SELECT value FROM json_each(?))`,
+    identity.business_id,
+    JSON.stringify([.../* @__PURE__ */ new Set([pricing.normalId, pricing.activeId, ...ruleIds])]),
+    JSON.stringify(products.map((product) => product.id))
+  ).all();
+  const normal = deps.priceMap(prices.results, pricing.normalId);
+  const active = deps.priceMap(prices.results, pricing.activeId);
+  const maps = /* @__PURE__ */ new Map([[pricing.normalId, normal], [pricing.activeId, active]]);
+  const pricesFor = /* @__PURE__ */ __name((id2) => {
+    let map = maps.get(id2);
+    if (!map) {
+      map = deps.priceMap(prices.results, id2);
+      maps.set(id2, map);
+    }
+    return map;
+  }, "pricesFor");
+  const productAtPrice = /* @__PURE__ */ __name((product, listId) => deps.pricedProduct(product, normal, pricesFor(listId), context.profile.branch_id), "productAtPrice");
+  return {
+    active,
+    priceRows: prices.results,
+    pricing,
+    pricesFor,
+    productAtPrice,
+    products: products.flatMap((product) => {
+      const entry = productAtPrice(product, pricing.activeId);
+      return entry ? [entry] : [];
+    })
+  };
+}
+__name(priced, "priced");
+function registerPriceLists(context, ids) {
+  return sql(
+    context.db,
+    `SELECT id,name,is_normal FROM price_lists WHERE business_id=? AND is_archived=0
+      ${ids ? "AND id IN (SELECT value FROM json_each(?))" : ""}
+      ORDER BY is_normal DESC,name COLLATE NOCASE,id`,
+    context.identity.business_id,
+    ...ids ? [JSON.stringify(ids)] : []
+  ).all().then((result) => result.results);
+}
+__name(registerPriceLists, "registerPriceLists");
+function modifierGroups(value, currency) {
+  return value.map((group) => ({
+    id: group.id,
+    required: Boolean(group.required),
+    multiple: Boolean(group.multiple),
+    label_km: group.labelKm,
+    label_en: group.labelEn,
+    label_zh: group.labelZh,
+    options: group.options.map((option) => ({
+      id: String(option.id),
+      label_km: String(option.labelKm ?? ""),
+      label_en: String(option.labelEn ?? ""),
+      label_zh: String(option.labelZh ?? ""),
+      prefix: String(option.prefix ?? ""),
+      price_minor: priceMinor(Number(option.priceCents ?? 0), currency)
+    }))
+  }));
+}
+__name(modifierGroups, "modifierGroups");
+async function getCatalog(env, deps, context, url) {
+  const rawMenuId = url.searchParams.get("menu_id");
+  const menuId = rawMenuId === null ? void 0 : recordId(rawMenuId, "menu_id");
+  if (menuId && context.config.catalog_mode !== "menu")
+    invalid("menu_id requires a menu-based POS profile");
+  const { products, nodes, params } = catalogScope(context, menuId);
+  const query = optionalText(url.searchParams.get("query"), "product search", 120);
+  const productId = url.searchParams.has("product_id") ? recordId(url.searchParams.get("product_id"), "product_id") : null;
+  const searchParameter = "?" + (params.length + 2);
+  const searchFilter = productId ? ` AND p.id=${searchParameter}` : query ? ` AND (p.code LIKE ${searchParameter} OR p.name LIKE ${searchParameter} OR p.name_km LIKE ${searchParameter} OR p.name_en LIKE ${searchParameter} OR p.name_zh LIKE ${searchParameter})` : "";
+  const { limit, offset, page } = pagination(url);
+  const [productRows2, nodeRows] = await context.db.batch([
+    sql(
+      context.db,
+      products + searchFilter + " ORDER BY p.sort_order,p.id LIMIT ? OFFSET ?",
+      ...params,
+      context.profile.branch_id,
+      ...productId ? [productId] : query ? ["%" + query + "%"] : [],
+      limit + 1,
+      offset
+    ),
+    sql(context.db, nodes, ...params)
+  ]);
+  if (menuId && !nodeRows.results.length) missing("Menu");
+  const { currency, catalog_version } = context.identity;
+  const publicMediaBase = env.PUBLIC_MEDIA_BASE?.trim().replace(/\/$/, "");
+  const publicAssetBase = env.PUBLIC_ASSET_BASE?.trim().replace(/\/$/, "");
+  const pageProductIds = productRows2.results.slice(0, limit).map((product) => String(product.id));
+  const [priceLists, printersByProduct, labelsByProduct, menuLabels] = await Promise.all([
+    registerPriceLists(context),
+    readProductPrinters(
+      context.db,
+      context.identity.business_id,
+      pageProductIds
+    ),
+    readProductPrinters(
+      context.db,
+      context.identity.business_id,
+      pageProductIds,
+      "Label Printer"
+    ),
+    context.config.catalog_mode === "category" && pageProductIds.length ? sql(
+      context.db,
+      `${activeCatalogNodes("menu")}
+          SELECT mp.product_id,m.name_km,m.name_en,m.name_zh
+          FROM menu_products mp JOIN active_nodes n ON n.id=mp.menu_id
+          JOIN menus m ON m.business_id=mp.business_id AND m.id=n.id
+          WHERE mp.business_id=?1 AND mp.product_id IN (SELECT value FROM json_each(?2))
+            AND NOT EXISTS (SELECT 1 FROM menu_product_exclusions x WHERE x.business_id=mp.business_id
+              AND x.menu_id=mp.menu_id AND x.product_id=mp.product_id)`,
+      context.identity.business_id,
+      JSON.stringify(pageProductIds)
+    ).all().then((rows) => rows.results) : []
+  ]);
+  const menusByProduct = /* @__PURE__ */ new Map();
+  for (const { product_id, ...labels } of menuLabels) {
+    const assigned = menusByProduct.get(product_id) ?? [];
+    assigned.push({ ...labels, name: labels.name_km || labels.name_en || labels.name_zh });
+    menusByProduct.set(product_id, assigned);
+  }
+  const result = await priced(
+    env,
+    deps,
+    context,
+    productRows2.results.slice(0, limit),
+    priceLists.map((rule) => rule.id)
+  );
+  const normalProducts = new Map(productRows2.results.slice(0, limit).map((product) => [
+    product.id,
+    result.productAtPrice(product, result.pricing.normalId)
+  ]));
+  const priceVariants = /* @__PURE__ */ new Map();
+  for (const row of result.priceRows) {
+    const key = `${row.productId}:${row.targetKey}`;
+    const variants = priceVariants.get(key) ?? [];
+    variants.push([String(row.priceListId), priceMinor(Number(row.priceCents), currency)]);
+    priceVariants.set(key, variants);
+  }
+  const variantsFor = /* @__PURE__ */ __name((key) => Object.fromEntries(priceVariants.get(key) ?? []), "variantsFor");
+  return respond({
+    catalog_version,
+    currency,
+    price_list_id: result.pricing.activeId,
+    normal_price_list_id: result.pricing.normalId,
+    price_lists: priceLists.map(({ id: id2, name, is_normal }) => ({ id: id2, name, is_normal: Boolean(is_normal) })),
+    mode: context.config.catalog_mode,
+    nodes: nodeRows.results.map(({ image_media_id, image_object_key, ...node }) => ({
+      ...node,
+      image_url: publicMediaBase && image_object_key ? `${publicMediaBase}/${String(image_object_key).split("/").map(encodeURIComponent).join("/")}` : node.image_url || (publicAssetBase && image_media_id ? `${publicAssetBase}/${image_media_id}` : null)
+    })),
+    page,
+    page_size: limit,
+    has_more: productRows2.results.length > limit,
+    products: result.products.map((product) => ({
+      id: product.id,
+      code: product.code,
+      name: product.name,
+      name_km: product.nameKm,
+      name_en: product.nameEn,
+      name_zh: product.nameZh,
+      description: product.description,
+      unit: product.unit,
+      allow_discount: Boolean(product.allowDiscount),
+      allow_change_price: Boolean(product.allowChangePrice),
+      is_open_product: Boolean(product.isOpenProduct),
+      allow_free: Boolean(product.allowFree),
+      allow_append_quantity: Boolean(product.allowAppendQuantity),
+      is_open_quantity: Boolean(product.isOpenQuantity),
+      is_open_price: Boolean(product.isOpenPrice),
+      allow_send_to_kitchen: Boolean(product.allowSendToKitchen),
+      label_printers: labelsByProduct.get(String(product.id)) ?? [],
+      printers: product.allowSendToKitchen ? printersByProduct.get(String(product.id)) ?? [] : [],
+      image_url: product.imageUrl,
+      category_id: product.categoryId,
+      revenue_group: product.revenueGroup,
+      revenue_group_name: product.revenueGroupName,
+      category_name: product.categoryName,
+      menu_ids: JSON.parse(String(product.menuIds)),
+      ...context.config.catalog_mode === "category" && { menu_labels: menusByProduct.get(String(product.id)) ?? [] },
+      price_minor: priceMinor(product.priceCents, currency),
+      normal_price_minor: priceMinor(normalProducts.get(product.id)?.priceCents ?? product.priceCents, currency),
+      prices_by_list: variantsFor(`${product.id}:base`),
+      price_list_id: result.active.has(`${product.id}:base`) ? result.pricing.activeId : result.pricing.normalId,
+      portions: product.portions.map((portion) => ({
+        id: portion.id,
+        label: portion.label,
+        label_km: portion.labelKm,
+        label_en: portion.labelEn,
+        label_zh: portion.labelZh,
+        price_minor: priceMinor(Number(portion.priceCents), currency),
+        unit: portion.unit ?? product.unit ?? null,
+        normal_price_minor: priceMinor(Number(
+          normalProducts.get(product.id)?.portions.find((entry) => entry.id === portion.id)?.priceCents ?? portion.priceCents
+        ), currency),
+        prices_by_list: variantsFor(`${product.id}:${portion.id}`),
+        price_list_id: result.active.has(`${product.id}:${portion.id}`) ? result.pricing.activeId : result.pricing.normalId
+      })),
+      modifier_groups: modifierGroups(product.modifierGroups, currency)
+    }))
+  });
+}
+__name(getCatalog, "getCatalog");
+function saleLineEdits(line) {
+  const free = line.is_free === void 0 ? false : boolean(line.is_free, "is_free");
+  const discount = integer(line.discount_minor ?? 0, "discount_minor", 0);
+  const discountBps = line.discount_bps == null ? null : integer(line.discount_bps, "discount_bps", 1, 1e4);
+  const discountNote = optionalText(line.discount_note, "discount note", 250);
+  const freeReason = optionalText(line.free_reason, "free item reason", 250);
+  if (free && (discount !== 0 || discountBps != null)) invalid("A free item cannot have a line discount");
+  if (discountNote != null && discount === 0 && discountBps == null)
+    invalid("A discount note requires a line discount");
+  if (!free && freeReason != null) invalid("A free item reason requires a free item");
+  return {
+    base_price_override_minor: line.base_price_override_minor == null ? null : integer(line.base_price_override_minor, "base_price_override_minor", 0),
+    is_free: free,
+    free_reason: freeReason,
+    discount_minor: discount,
+    discount_bps: discountBps,
+    discount_note: discountNote,
+    note: optionalText(line.note, "line note"),
+    price_change_reason: optionalText(line.price_change_reason, "price change reason", 250)
+  };
+}
+__name(saleLineEdits, "saleLineEdits");
+async function saleLines(env, deps, context, value, currency, taxMode, taxRate, taxRule, saved = []) {
+  const inputs = list(value, "lines", 60).map((entry) => {
+    const line = object(entry);
+    const previous = saved.find((old) => line.line_key != null && old.line_key === line.line_key);
+    requireLinePermissions(context, line, previous);
+    const modifiers2 = list(line.modifier_ids ?? [], "modifier_ids", 120).map(
+      (id2) => recordId(id2, "modifier ID")
+    );
+    if (new Set(modifiers2).size !== modifiers2.length)
+      invalid("Modifier IDs must be distinct");
+    return {
+      productId: recordId(line.product_id, "product_id"),
+      productName: line.product_name,
+      portionId: line.portion_id == null ? null : recordId(line.portion_id, "portion_id"),
+      modifiers: modifiers2,
+      quantity: saleQuantity(line.quantity),
+      edits: saleLineEdits(line),
+      priceListId: line.price_list_id == null ? void 0 : line.price_list_id === "" ? "" : recordId(line.price_list_id, "price_list_id"),
+      previous
+    };
+  });
+  if (!inputs.length) invalid("A bill needs at least one line");
+  const scope2 = catalogScope(context);
+  const rows = await sql(
+    context.db,
+    scope2.products + " AND p.id IN (SELECT value FROM json_each(?4))",
+    ...scope2.params,
+    context.profile.branch_id,
+    JSON.stringify([...new Set(inputs.map((line) => line.productId))])
+  ).all();
+  const ruleIds = [...new Set(inputs.flatMap((input) => input.priceListId ? [input.priceListId] : []))];
+  if (ruleIds.length > 0) {
+    const available = new Set((await registerPriceLists(context, ruleIds)).map((rule) => rule.id));
+    for (const input of inputs) {
+      const id2 = input.priceListId;
+      if (id2 && !available.has(id2) && !(input.previous?.price_list_id === id2 && input.previous.product_id === input.productId && input.previous.portion_id === input.portionId)) {
+        conflict("The selected price list is no longer available", "PRICE_LIST_UNAVAILABLE");
+      }
+    }
+  }
+  const result = await priced(env, deps, context, rows.results, ruleIds);
+  const products = new Map(rows.results.map((product) => [product.id, product]));
+  return inputs.map((input, index) => {
+    const raw = products.get(input.productId);
+    const activeId = input.priceListId ?? result.pricing.activeId;
+    const product = raw && result.productAtPrice(raw, activeId);
+    if (!product)
+      conflict(
+        "A product is unavailable for this profile",
+        "SELECTION_CHANGED"
+      );
+    let productName = product.name;
+    if (product.isOpenProduct) {
+      const customName = optionalText(input.productName ?? input.previous?.product_name, "open product name", 250);
+      if (!customName || input.edits.base_price_override_minor == null && !input.previous)
+        invalid("An open product needs a name and a price");
+      productName = customName;
+    }
+    const portion = product.portions.find(
+      (entry) => entry.id === input.portionId
+    );
+    if ((product.portions.length || input.portionId) && !portion) {
+      conflict("Choose an available portion", "SELECTION_CHANGED");
+    }
+    const modifiers2 = modifierGroups(product.modifierGroups, currency).flatMap(
+      (group) => {
+        const selected = group.options.filter(
+          (option) => input.modifiers.includes(option.id)
+        );
+        if (group.required && !selected.length || !group.multiple && selected.length > 1) {
+          conflict(
+            "Modifier selections do not satisfy this product's rules",
+            "SELECTION_CHANGED"
+          );
+        }
+        return selected.map((option) => ({ ...option, group_id: group.id }));
+      }
+    );
+    if (modifiers2.length !== input.modifiers.length)
+      conflict("A modifier is unavailable", "SELECTION_CHANGED");
+    const base = priceMinor(
+      Number(portion?.priceCents ?? product.priceCents),
+      currency
+    );
+    const unitPrice = input.edits.is_free ? 0 : (input.edits.base_price_override_minor ?? base) + modifiers2.reduce((sum2, option) => sum2 + option.price_minor, 0);
+    const gross = lineGross(unitPrice, input.quantity);
+    if (unitPrice < 0)
+      conflict(
+        "The selected options produce a negative line price",
+        "INVALID_PRICING"
+      );
+    if (gross > MAX_AMOUNT)
+      conflict("The line amount exceeds the POS limit", "AMOUNT_LIMIT");
+    const key = `${input.productId}:${input.portionId ?? "base"}`;
+    return {
+      id: newId("posl"),
+      line_number: index + 1,
+      product_id: input.productId,
+      product_code: product.code,
+      product_name: productName,
+      allow_discount: input.previous && input.previous.product_id === input.productId ? Number(input.previous.allow_discount) : Number(Boolean(product.allowDiscount)),
+      portion_id: input.portionId,
+      portion_name: portion ? String(
+        portion.label || portion.labelKm || portion.labelEn || portion.labelZh || ""
+      ) : null,
+      price_list_id: result.pricesFor(activeId).has(key) ? activeId : result.pricing.normalId,
+      modifiers: modifiers2,
+      quantity: input.quantity,
+      unit_price_minor: unitPrice,
+      ...input.edits,
+      ...saleLineTotals(gross, taxMode, taxRate, taxRule, input.edits.discount_minor, input.edits.discount_bps)
+    };
+  });
+}
+__name(saleLines, "saleLines");
+
+// worker/adminSalePayments.ts
+function adminSaleDate(value, field = "date") {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith("0000-"))
+    invalid("Choose a valid " + field);
+  const date = /* @__PURE__ */ new Date(value + "T00:00:00Z");
+  if (!Number.isFinite(date.valueOf()) || date.toISOString().slice(0, 10) !== value)
+    invalid("Choose a valid " + field);
+  return value;
+}
+__name(adminSaleDate, "adminSaleDate");
+function paidInSaleCurrency(payments, currency, exchangeRate) {
+  const sum2 = { USD: 0, KHR: 0 };
+  for (const payment of payments) sum2[payment.currency] += payment.amount_minor;
+  const secondary = currency === "USD" ? "KHR" : "USD";
+  return sum2[currency] + secondaryToPrimary(sum2[secondary], currency, exchangeRate);
+}
+__name(paidInSaleCurrency, "paidInSaleCurrency");
+function adminPaymentState(total, paid) {
+  if (paid > total)
+    invalid(
+      "Payments exceed the invoice total. Adjust the new payments or invoice items."
+    );
+  return {
+    paid_minor: paid,
+    balance_minor: total - paid,
+    payment_status: total === paid ? "paid" : paid > 0 ? "partially_paid" : "unpaid"
+  };
+}
+__name(adminPaymentState, "adminPaymentState");
+async function adminSalePayments(context, value, customerId) {
+  const input = list(value ?? [], "payments", 60);
+  if (!input.length) return [];
+  const [types, customer] = await Promise.all([
+    sql(
+      context.db,
+      "SELECT id,name,kind,currency,payment_type_group FROM pos_payment_types WHERE business_id=?",
+      context.identity.business_id
+    ).all(),
+    sql(
+      context.db,
+      "SELECT is_walk_in FROM pos_customers WHERE business_id=? AND id=?",
+      context.identity.business_id,
+      customerId
+    ).first()
+  ]);
+  const ids = /* @__PURE__ */ new Set();
+  return input.map((raw) => {
+    const entry = object(raw);
+    const id2 = recordId(entry.id, "payment row ID");
+    if (ids.has(id2)) invalid("Duplicate payment row");
+    ids.add(id2);
+    const type = types.results.find(
+      (type2) => type2.id === recordId(entry.payment_type_id, "payment type")
+    );
+    if (!type) invalid("Choose a payment type from this business");
+    const currency = currencyOf(entry.currency);
+    if (type.currency && type.currency !== currency)
+      invalid("The payment currency does not match the payment type");
+    if (["On Account", "FOC"].includes(type.payment_type_group) && (!customer || customer.is_walk_in))
+      invalid("This payment type requires a named customer");
+    return {
+      id: id2,
+      payment_type_id: type.id,
+      payment_type_name: type.name,
+      payment_kind: type.kind,
+      currency,
+      amount_minor: integer(entry.amount_minor, "payment amount", 1),
+      entry_type: "tender",
+      reference: optionalText(entry.reference, "payment reference", 160),
+      payment_date: adminSaleDate(entry.payment_date, "payment date")
+    };
+  });
+}
+__name(adminSalePayments, "adminSalePayments");
+function salePaidMinorSql(alias = "s") {
+  const same = `COALESCE((SELECT SUM(p.amount_minor) FROM active_sale_payments p WHERE p.sale_id=${alias}.id AND p.currency=${alias}.currency),0)`;
+  const other = `COALESCE((SELECT SUM(p.amount_minor) FROM active_sale_payments p WHERE p.sale_id=${alias}.id AND p.currency<>${alias}.currency),0)`;
+  return `(${same}+CAST(round(${other}*CASE ${alias}.currency WHEN 'USD' THEN 100.0 ELSE 0.01 END/CAST(${alias}.secondary_exchange_rate AS REAL)) AS INTEGER))`;
+}
+__name(salePaidMinorSql, "salePaidMinorSql");
+function salePaymentFieldsSql(alias = "s") {
+  const paid = salePaidMinorSql(alias), total = `(${alias}.total_minor+${alias}.tip_minor+${alias}.currency_rounding_minor)`;
+  return `${paid} AS paid_minor,MAX(0,${total}-${paid}) AS balance_minor,
+    CASE WHEN ${alias}.status='paid' OR ${paid}>=${total} THEN 'paid' WHEN ${paid}>0 THEN 'partially_paid' ELSE 'unpaid' END AS payment_status`;
+}
+__name(salePaymentFieldsSql, "salePaymentFieldsSql");
+
 // worker/posDeliveryCompanies.ts
 async function businessDeliveryCompanies(db, businessId, origin = "") {
   const json4 = await sql(
@@ -1101,65 +2001,61 @@ __name(manageDeliveryCompanies, "manageDeliveryCompanies");
 // ../../shared/documentSeries.ts
 var documentKinds = ["working_day", "cashier_shift", "sale"];
 
-// ../../shared/managedDocumentSeries.ts
-var seriesTables = [
-  "working_days",
-  "cashier_shifts",
-  "sales",
-  "orders"
-];
-var seriesResets = [
-  "yearly",
-  "monthly",
-  "daily",
-  "continues"
-];
-var seriesConfigFields = {
-  working_day: "working_day_series_id",
-  cashier_shift: "cashier_shift_series_id",
-  sale: "sale_series_id"
-};
-var seriesTableByKind = {
-  working_day: "working_days",
-  cashier_shift: "cashier_shifts",
-  sale: "sales"
-};
-function seriesPeriod(reset, date) {
-  return reset === "continues" ? "" : date.replaceAll("-", "").slice(0, reset === "yearly" ? 4 : reset === "monthly" ? 6 : 8);
+// ../../shared/categoryDefaults.ts
+function inheritedCategoryDefaults(categories, categoryId) {
+  const byId = new Map(categories.map((category) => [category.id, category]));
+  const visited = /* @__PURE__ */ new Set();
+  let current = byId.get(categoryId), revenueGroup = null, productCodeSeriesId = null;
+  while (current && !visited.has(current.id)) {
+    visited.add(current.id);
+    revenueGroup ||= current.defaultRevenueGroup || null;
+    productCodeSeriesId ||= current.productCodeSeriesId || null;
+    if (revenueGroup && productCodeSeriesId) break;
+    current = current.parentId ? byId.get(current.parentId) : void 0;
+  }
+  return { revenueGroup, productCodeSeriesId };
 }
-__name(seriesPeriod, "seriesPeriod");
-function renderSeriesTemplate(template, date) {
-  const tokens = {
-    YYYY: date.slice(0, 4),
-    MM: date.slice(5, 7),
-    DD: date.slice(8, 10),
-    YYYYMM: date.slice(0, 7).replaceAll("-", ""),
-    YYYYMMDD: date.replaceAll("-", "")
-  };
-  return template.replace(
-    /\{(YYYYMMDD|YYYYMM|YYYY|MM|DD)\}/g,
-    (_, token) => tokens[token]
-  );
+__name(inheritedCategoryDefaults, "inheritedCategoryDefaults");
+
+// worker/categoryDefaults.ts
+async function categoryDefaults(db, businessId, categoryId) {
+  const { results } = await sql(db, "SELECT id,parent_id AS parentId,default_revenue_group AS defaultRevenueGroup,product_code_series_id AS productCodeSeriesId FROM categories WHERE business_id=?", businessId).all();
+  return inheritedCategoryDefaults(results, categoryId);
 }
-__name(renderSeriesTemplate, "renderSeriesTemplate");
-function validSeriesTemplate(template) {
-  if (!template.trim() || template.length > 80 || /[{}\u0000-\u001f\u007f]/u.test(
-    template.replace(/\{(YYYYMMDD|YYYYMM|YYYY|MM|DD)\}/g, "")
-  ))
-    return false;
-  return true;
+__name(categoryDefaults, "categoryDefaults");
+async function categoryProductSeries(db, businessId, value, existing) {
+  if (value === void 0) return existing ?? null;
+  if (value === null || typeof value === "string" && !value.trim()) return null;
+  const id2 = recordId(value, "product code series");
+  if (!await sql(db, "SELECT 1 FROM document_series WHERE business_id=? AND id=? AND table_name='products'", businessId, id2).first())
+    invalid("Choose a Product document series from this business");
+  return id2;
 }
-__name(validSeriesTemplate, "validSeriesTemplate");
-function managedSeriesPreview(series, date, next = 1) {
-  return renderSeriesTemplate(series.template, date) + String(next).padStart(series.digits, "0");
+__name(categoryProductSeries, "categoryProductSeries");
+async function nextProductCode(db, series, date, current) {
+  const prefix = renderSeriesTemplate(series.template, date);
+  const start = (current ?? (series.current_period === seriesPeriod(series.reset, date) ? series.current : 0)) + 1;
+  const next = await sql(
+    db,
+    `WITH used(n) AS (
+    SELECT CAST(substr(code,length(?2)+1) AS INTEGER) FROM products WHERE business_id=?1
+    AND code=?2||printf('%0*d',?3,CAST(substr(code,length(?2)+1) AS INTEGER)) COLLATE NOCASE),
+    candidates(n) AS (SELECT ?4 UNION SELECT n+1 FROM used WHERE n>=?4)
+    SELECT min(n) AS n FROM candidates WHERE n BETWEEN 1 AND 999999999999 AND NOT EXISTS(SELECT 1 FROM used WHERE used.n=candidates.n)`,
+    series.business_id,
+    prefix,
+    series.digits,
+    start
+  ).first("n");
+  return next == null ? null : prefix + String(next).padStart(series.digits, "0");
 }
-__name(managedSeriesPreview, "managedSeriesPreview");
+__name(nextProductCode, "nextProductCode");
 
 // worker/posDocumentSeries.ts
 var select = "SELECT * FROM document_series WHERE business_id=?";
-var inUse = `EXISTS(SELECT 1 FROM pos_profiles p,json_each(json_array(p.config_json,p.pending_config_json)) config
+var inUse = `(EXISTS(SELECT 1 FROM categories WHERE business_id=document_series.business_id AND product_code_series_id=document_series.id) OR EXISTS(SELECT 1 FROM pos_profiles p,json_each(json_array(p.config_json,p.pending_config_json)) config
   WHERE p.business_id=document_series.business_id AND document_series.id IN (
-    json_extract(config.value,'$.working_day_series_id'),json_extract(config.value,'$.cashier_shift_series_id'),json_extract(config.value,'$.sale_series_id')))`;
+    json_extract(config.value,'$.working_day_series_id'),json_extract(config.value,'$.cashier_shift_series_id'),json_extract(config.value,'$.sale_series_id'))))`;
 async function documentSeriesOptions(db, businessId) {
   const { results } = await sql(
     db,
@@ -1200,8 +2096,9 @@ async function bounds(db, row, date) {
   };
 }
 __name(bounds, "bounds");
-async function view(db, row, date) {
-  const { floor, high } = await bounds(db, row, date);
+async function view(db, row, date, previewCurrent) {
+  const { floor, high } = row.table_name === "products" ? { floor: 0, high: row.current } : await bounds(db, row, date);
+  const categories = await sql(db, "SELECT count(*) AS count FROM categories WHERE business_id=? AND product_code_series_id=?", row.business_id, row.id).first("count");
   const assigned = await sql(
     db,
     `SELECT count(*) AS count FROM pos_profiles p WHERE p.business_id=? AND EXISTS(
@@ -1215,8 +2112,9 @@ async function view(db, row, date) {
     allow_duplicate_numbers: Boolean(row.allow_duplicate_numbers),
     minimum_current: 0,
     previous_highest: floor,
-    next_number: high >= 999999999999 ? null : managedSeriesPreview(row, date, high + 1),
-    assigned_profiles: assigned ?? 0
+    next_number: row.table_name === "products" ? await nextProductCode(db, row, date, previewCurrent) : high >= 999999999999 ? null : managedSeriesPreview(row, date, high + 1),
+    assigned_profiles: assigned ?? 0,
+    assigned_categories: categories ?? 0
   };
 }
 __name(view, "view");
@@ -1224,7 +2122,11 @@ async function manageDocumentSeries(request, db, businessId, date, id2, action) 
   const existing = id2 ? await sql(db, select + " AND id=?", businessId, id2).first() : null;
   if (id2 && !existing) missing("Document series");
   if (request.method === "GET" && !action) {
-    if (existing) return respond(await view(db, existing, date));
+    if (existing) {
+      const input = new URL(request.url).searchParams.get("preview_current");
+      const current = input === null ? void 0 : integer(Number(input), "preview_current", 0, 999999999999);
+      return respond(await view(db, existing, date, current));
+    }
     const rows = await documentSeriesOptions(db, businessId);
     return respond({
       document_series: await Promise.all(
@@ -1242,7 +2144,7 @@ async function manageDocumentSeries(request, db, businessId, date, id2, action) 
     ).run();
     if (!deleted.meta.changes)
       conflict(
-        "This series is selected by a POS profile. Change active and pending profile settings before deleting it.",
+        "This series is selected by a category or POS profile. Unassign it before deleting it.",
         "DOCUMENT_SERIES_IN_USE"
       );
     return respond({ deleted: true });
@@ -1269,7 +2171,7 @@ async function manageDocumentSeries(request, db, businessId, date, id2, action) 
       0,
       999999999999
     );
-    const { floor } = await bounds(db, existing, date);
+    const { floor } = existing.table_name === "products" ? { floor: 0 } : await bounds(db, existing, date);
     if (current < floor)
       warning = "This reset may create duplicate document numbers. Records keep their unique internal IDs.";
     const result = await sql(
@@ -1278,7 +2180,7 @@ async function manageDocumentSeries(request, db, businessId, date, id2, action) 
       WHERE business_id=? AND id=? AND revision=? AND current=? AND current_period=?`,
       current,
       seriesPeriod(existing.reset, date),
-      Number(current < floor),
+      Number(existing.table_name !== "products" && current < floor),
       businessId,
       id2,
       existing.revision,
@@ -1308,6 +2210,8 @@ async function manageDocumentSeries(request, db, businessId, date, id2, action) 
         "Use a prefix up to 80 characters. Date tokens are optional: {YYYY}, {MM}, {DD}, {YYYYMM} or {YYYYMMDD}."
       );
     const digits = integer(body.digits ?? existing?.digits, "digits", 1, 12);
+    if (table === "products" && renderSeriesTemplate(template, date).length + 12 > 64)
+      invalid("Product code prefixes must leave room for the sequence within 64 characters");
     if (existing) {
       if (body.current !== void 0)
         invalid("Use Reset current number to change the counter");
@@ -1718,604 +2622,6 @@ async function manageSaleTypes(request, db, businessId) {
 }
 __name(manageSaleTypes, "manageSaleTypes");
 
-// worker/productPrinters.ts
-async function readProductPrinters(db, businessId, productIds, type = "KOT Printer") {
-  const byProduct = /* @__PURE__ */ new Map();
-  if (!productIds.length) return byProduct;
-  const { results } = await db.prepare(`SELECT link.product_id,printer.id,printer.printer_name,printer.group_item_by
-    FROM product_printers link JOIN printers printer
-      ON printer.business_id=link.business_id AND printer.id=link.printer_id
-    WHERE link.business_id=? AND printer.printer_type=?
-      AND link.product_id IN (SELECT value FROM json_each(?))
-    ORDER BY printer.printer_name COLLATE NOCASE,printer.id`).bind(businessId, type, JSON.stringify(productIds)).all();
-  for (const { product_id, ...printer } of results) {
-    const printers = byProduct.get(product_id) ?? [];
-    printers.push(printer);
-    byProduct.set(product_id, printers);
-  }
-  return byProduct;
-}
-__name(readProductPrinters, "readProductPrinters");
-async function productPrinterAssignments(db, businessId, productId, enabledValue, printerIdsValue) {
-  if (enabledValue === null && printerIdsValue === void 0) return { statements: [] };
-  if (printerIdsValue !== void 0 && (!Array.isArray(printerIdsValue) || printerIdsValue.length > 1e3 || printerIdsValue.some((id2) => typeof id2 !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(id2))))
-    return { error: "Choose valid kitchen printers" };
-  const enabled = enabledValue ?? await db.prepare(
-    "SELECT allow_send_to_kitchen FROM products WHERE business_id=? AND id=?"
-  ).bind(businessId, productId).first("allow_send_to_kitchen") ?? 0;
-  const printerIds = printerIdsValue === void 0 ? enabled ? [...(await readProductPrinters(db, businessId, [productId])).values()].flat().map((printer) => printer.id) : [] : [...new Set(printerIdsValue)];
-  if (!enabled && printerIds.length) return { error: "Enable kitchen orders before selecting printers" };
-  if (enabled && !printerIds.length) return { error: "Select at least one KOT Printer for kitchen orders" };
-  if (printerIds.length) {
-    const count = await db.prepare(`SELECT COUNT(*) AS count FROM printers
-      WHERE business_id=? AND printer_type='KOT Printer' AND id IN (SELECT value FROM json_each(?))`).bind(businessId, JSON.stringify(printerIds)).first("count");
-    if (count !== printerIds.length) return { error: "Choose KOT Printers belonging to this business" };
-  }
-  return { statements: [
-    db.prepare("DELETE FROM product_printers WHERE business_id=? AND product_id=? AND printer_id IN (SELECT id FROM printers WHERE printer_type='KOT Printer')").bind(businessId, productId),
-    ...printerIds.length ? [db.prepare(`INSERT INTO product_printers(business_id,product_id,printer_id)
-      SELECT ?,?,value FROM json_each(?)`).bind(businessId, productId, JSON.stringify(printerIds))] : []
-  ] };
-}
-__name(productPrinterAssignments, "productPrinterAssignments");
-async function labelPrinterAssignments(db, businessId, productId, value) {
-  if (value === void 0) return { statements: [] };
-  if (!Array.isArray(value) || value.length > 1e3 || value.some((id2) => typeof id2 !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(id2))) return { error: "Choose valid label printers" };
-  const ids = [...new Set(value)];
-  if (ids.length) {
-    const count = await db.prepare("SELECT count(*) AS count FROM printers WHERE business_id=? AND printer_type='Label Printer' AND id IN (SELECT value FROM json_each(?))").bind(businessId, JSON.stringify(ids)).first("count");
-    if (count !== ids.length) return { error: "Choose Label Printers belonging to this business" };
-  }
-  return { statements: [
-    db.prepare("DELETE FROM product_printers WHERE business_id=? AND product_id=? AND printer_id IN (SELECT id FROM printers WHERE business_id=? AND printer_type='Label Printer')").bind(businessId, productId, businessId),
-    ...ids.length ? [db.prepare("INSERT INTO product_printers(business_id,product_id,printer_id) SELECT ?,?,value FROM json_each(?) WHERE 1 ON CONFLICT(business_id,product_id,printer_id) DO NOTHING").bind(businessId, productId, JSON.stringify(ids))] : []
-  ] };
-}
-__name(labelPrinterAssignments, "labelPrinterAssignments");
-
-// worker/posApiCatalog.ts
-function ratio(value) {
-  const match = String(value).match(/^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i);
-  if (!match)
-    conflict(
-      "The configured price or exchange rate is invalid",
-      "INVALID_PRICING"
-    );
-  const [, sign, whole, fraction = "", exponent = "0"] = match;
-  const scale = fraction.length - Number(exponent);
-  if (Math.abs(scale) > 330)
-    conflict(
-      "The configured price or exchange rate is invalid",
-      "INVALID_PRICING"
-    );
-  const numerator = BigInt(sign + whole + fraction);
-  return scale >= 0 ? [numerator, 10n ** BigInt(scale)] : [numerator * 10n ** BigInt(-scale), 1n];
-}
-__name(ratio, "ratio");
-var units = /* @__PURE__ */ __name((currency) => currency === "USD" ? 100n : 1n, "units");
-var rounded = /* @__PURE__ */ __name((numerator, denominator) => numerator < 0n ? -((-2n * numerator + denominator) / (2n * denominator)) : (2n * numerator + denominator) / (2n * denominator), "rounded");
-function bounded(value) {
-  if (value > BigInt(MAX_AMOUNT) || value < -BigInt(MAX_AMOUNT))
-    conflict("The amount exceeds the POS limit", "AMOUNT_LIMIT");
-  return Number(value);
-}
-__name(bounded, "bounded");
-function saleQuantity(value) {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > 999 || Math.round(value * 1e3) / 1e3 !== value)
-    invalid("Enter a quantity from 0.001 to 999 with up to three decimal places");
-  return value;
-}
-__name(saleQuantity, "saleQuantity");
-function lineGross(unitPrice, quantity) {
-  return bounded(rounded(BigInt(unitPrice) * BigInt(Math.round(quantity * 1e3)), 1000n));
-}
-__name(lineGross, "lineGross");
-function priceMinor(value, currency) {
-  const [numerator, denominator] = ratio(value);
-  return bounded(rounded(numerator * units(currency), denominator));
-}
-__name(priceMinor, "priceMinor");
-function secondaryToPrimary(amount, primary, rate) {
-  const [numerator, denominator] = ratio(rate);
-  if (numerator <= 0n)
-    conflict(
-      "The configured exchange rate must be positive",
-      "INVALID_PRICING"
-    );
-  const secondary = primary === "USD" ? "KHR" : "USD";
-  return bounded(
-    rounded(
-      BigInt(amount) * units(primary) * denominator,
-      units(secondary) * numerator
-    )
-  );
-}
-__name(secondaryToPrimary, "secondaryToPrimary");
-function primaryToSecondary(amount, primary, rate) {
-  const [numerator, denominator] = ratio(rate);
-  if (numerator <= 0n) conflict("Invalid exchange rate", "INVALID_PRICING");
-  const secondary = primary === "USD" ? "KHR" : "USD";
-  return bounded(rounded(BigInt(amount) * units(secondary) * numerator, units(primary) * denominator));
-}
-__name(primaryToSecondary, "primaryToSecondary");
-function saleLineTotals(gross, mode, bps, rule = null, discount = 0, discountBps = null) {
-  const rates = rule ? [rule.tax_1_rate, rule.tax_2_rate, rule.tax_3_rate].map(ratio) : [[BigInt(bps), 100n], [0n, 1n], [0n, 1n]];
-  const afterDiscount = rule ? [
-    rule.calculate_tax_1_after_discount,
-    rule.calculate_tax_2_after_discount,
-    rule.calculate_tax_3_after_discount
-  ] : [true, true, true];
-  const parents = [
-    [],
-    rule?.calculate_tax_2_after_adding_tax_1 ? [0] : [],
-    [
-      ...rule?.calculate_tax_3_after_adding_tax_1 ? [0] : [],
-      ...rule?.calculate_tax_3_after_adding_tax_2 ? [1] : []
-    ]
-  ];
-  let subtotal = gross;
-  let taxes = [0n, 0n, 0n];
-  const discountFor = /* @__PURE__ */ __name((base) => discountBps == null ? discount : Number(rounded(BigInt(base) * BigInt(discountBps), 10000n)), "discountFor");
-  let amountOff;
-  if (mode === "inclusive") {
-    const scale = rates.reduce((max, [, d]) => d > max ? d : max, 1n) * 100n;
-    const base = scale ** 3n;
-    const coefficients = /* @__PURE__ */ __name((discounted) => {
-      const parts = [];
-      for (const [i, [n, d]] of rates.entries()) {
-        const input = !discounted || afterDiscount[i] ? base : 0n;
-        const prior = parents[i].reduce((sum2, parent) => sum2 + parts[parent], 0n);
-        parts.push((input + prior) * (n * (scale / (d * 100n))) / scale);
-      }
-      return parts;
-    }, "coefficients");
-    const shares = coefficients(false);
-    const denominator = base + shares.reduce((sum2, share) => sum2 + share, 0n);
-    const extract = /* @__PURE__ */ __name((amounts2, divisor) => {
-      let running = 0n;
-      let prior = 0n;
-      return amounts2.map((amount) => {
-        running += amount;
-        const cumulative = rounded(running, divisor);
-        const component = cumulative - prior;
-        prior = cumulative;
-        return component;
-      });
-    }, "extract");
-    taxes = extract(shares.map((share) => BigInt(gross) * share), denominator);
-    subtotal = gross - Number(taxes.reduce((sum2, tax4) => sum2 + tax4, 0n));
-    amountOff = discountFor(subtotal);
-    if (amountOff > subtotal) invalid("The discount exceeds the line subtotal");
-    if (amountOff) {
-      const grossBase = BigInt(gross) * base;
-      const discountBase = BigInt(amountOff) * denominator;
-      const applied = discountBase > grossBase ? grossBase : discountBase;
-      const reductions = coefficients(true);
-      taxes = extract(
-        shares.map((share, i) => grossBase * share - applied * reductions[i]),
-        denominator * base
-      );
-    }
-  } else {
-    amountOff = discountFor(subtotal);
-    if (amountOff > subtotal) invalid("The discount exceeds the line subtotal");
-    if (mode === "exclusive") {
-      for (const [i, [n, d]] of rates.entries()) {
-        const net = BigInt(subtotal - (afterDiscount[i] ? amountOff : 0));
-        const prior = parents[i].reduce((sum2, parent) => sum2 + taxes[parent], 0n);
-        taxes[i] = rounded((net + prior) * n, d * 100n);
-      }
-    }
-  }
-  const [tax1, tax2, tax3] = taxes.map(bounded);
-  const tax = bounded(taxes.reduce((sum2, amount) => sum2 + amount, 0n));
-  return {
-    subtotal_minor: subtotal,
-    discount_minor: amountOff,
-    tax_1_amount: tax1,
-    tax_2_amount: tax2,
-    tax_3_amount: tax3,
-    tax_minor: tax,
-    total_minor: subtotal - amountOff + tax
-  };
-}
-__name(saleLineTotals, "saleLineTotals");
-function activeCatalogNodes(mode) {
-  const isMenu = mode === "menu";
-  const table = isMenu ? "menus" : "categories";
-  return `WITH RECURSIVE active_nodes AS (
-      SELECT id,parent_id FROM ${table} WHERE business_id=?1 AND is_active=1 AND parent_id IS NULL
-        ${isMenu ? "AND deleted_in_admin=0" : ""}
-      UNION
-      SELECT node.id,node.parent_id FROM ${table} node JOIN active_nodes parent ON parent.id=node.parent_id
-      WHERE node.business_id=?1 AND node.is_active=1 ${isMenu ? "AND node.deleted_in_admin=0" : ""}
-    )`;
-}
-__name(activeCatalogNodes, "activeCatalogNodes");
-function catalogScope(context, menuId) {
-  const mode = context.config.catalog_mode;
-  const isMenu = mode === "menu";
-  const table = isMenu ? "menus" : "categories";
-  const params = [
-    context.identity.business_id,
-    JSON.stringify(context.config.selected_ids)
-  ];
-  let scope2 = `${activeCatalogNodes(mode)}, selected_nodes(id) AS (
-      SELECT id FROM active_nodes
-      WHERE CASE WHEN ?2='null' THEN parent_id IS NULL ELSE id IN (SELECT value FROM json_each(?2)) END
-      UNION
-      SELECT node.id FROM active_nodes node JOIN selected_nodes parent ON node.parent_id=parent.id
-    )`;
-  let catalogNodes = "selected_nodes";
-  if (menuId) {
-    params.push(menuId);
-    scope2 += `, menu_subtree(id) AS (
-      SELECT id FROM selected_nodes WHERE id=?3
-      UNION
-      SELECT node.id FROM active_nodes node JOIN menu_subtree parent ON node.parent_id=parent.id
-    )`;
-    catalogNodes = "menu_subtree";
-  }
-  const assignment = `FROM menu_products mp JOIN ${catalogNodes} node ON node.id=mp.menu_id
-      WHERE mp.business_id=p.business_id AND mp.product_id=p.id
-      AND NOT EXISTS (SELECT 1 FROM menu_product_exclusions x
-        WHERE x.business_id=mp.business_id AND x.menu_id=mp.menu_id AND x.product_id=mp.product_id)`;
-  const products = `${scope2}
-    SELECT p.id,p.code,p.category_id AS categoryId,p.revenue_group AS revenueGroup,
-      (SELECT COALESCE(NULLIF(c.name_km,''),c.name) FROM categories c WHERE c.id=p.category_id AND c.business_id=p.business_id) AS categoryName,
-      COALESCE(NULLIF(p.name_km,''),p.name) AS name,
-      p.name_km AS nameKm,p.name_en AS nameEn,p.name_zh AS nameZh,p.description,p.unit,p.image_url AS imageUrl,
-      p.price_cents AS priceCents,p.portions_json AS portionsJson,p.modifier_groups_json AS modifierGroupsJson,
-      p.allow_discount AS allowDiscount,p.allow_change_price AS allowChangePrice,
-      p.is_open_product AS isOpenProduct,p.allow_free AS allowFree,
-      p.allow_append_quantity AS allowAppendQuantity,
-      p.is_open_quantity AS isOpenQuantity,p.is_open_price AS isOpenPrice,
-      p.allow_send_to_kitchen AS allowSendToKitchen,
-      ${isMenu ? `(SELECT json_group_array(mp.menu_id) ${assignment})` : "'[]'"} AS menuIds
-    FROM products p WHERE p.business_id=?1 AND p.is_available=1
-      AND ${isMenu ? `EXISTS (SELECT 1 ${assignment})` : "p.category_id IN (SELECT id FROM selected_nodes)"}
-      AND (json_array_length(p.portions_json)=0 OR EXISTS (
-        SELECT 1 FROM json_each(p.portions_json) WHERE json_extract(value,'$.branchId') IS NULL
-          OR json_extract(value,'$.branchId')=?
-      ))`;
-  const nodes = `${scope2}
-    SELECT node.id,CASE WHEN node.parent_id IN (SELECT id FROM ${catalogNodes}) THEN node.parent_id END AS parent_id,
-      COALESCE(NULLIF(node.name_km,''),${isMenu ? "NULLIF(node.name_en,''),node.name_zh" : "node.name"}) AS name,
-      node.name_km,node.name_en,node.name_zh,node.sort_order,
-      node.image_url,node.image_media_id,photo.object_key AS image_object_key
-    FROM ${table} node JOIN ${catalogNodes} selected ON selected.id=node.id
-    LEFT JOIN media photo ON photo.id=node.image_media_id AND photo.business_id=node.business_id
-    WHERE node.business_id=?1 ORDER BY node.sort_order,node.id`;
-  return { products, nodes, params };
-}
-__name(catalogScope, "catalogScope");
-async function priced(env, deps, context, products, ruleIds = []) {
-  const identity = context.identity;
-  const pricing = await deps.pricing(
-    env,
-    identity.business_id,
-    context.config.default_price_list_id ? "manual" : identity.pricing_mode,
-    context.config.default_price_list_id ?? identity.default_price_list_id,
-    identity.timezone
-  );
-  const prices = await sql(
-    context.db,
-    `SELECT price_list_id AS priceListId,product_id AS productId,
-      target_key AS targetKey,price_amount AS priceCents FROM product_prices
-    WHERE business_id=? AND price_list_id IN (SELECT value FROM json_each(?))
-      AND product_id IN (SELECT value FROM json_each(?))`,
-    identity.business_id,
-    JSON.stringify([.../* @__PURE__ */ new Set([pricing.normalId, pricing.activeId, ...ruleIds])]),
-    JSON.stringify(products.map((product) => product.id))
-  ).all();
-  const normal = deps.priceMap(prices.results, pricing.normalId);
-  const active = deps.priceMap(prices.results, pricing.activeId);
-  const maps = /* @__PURE__ */ new Map([[pricing.normalId, normal], [pricing.activeId, active]]);
-  const pricesFor = /* @__PURE__ */ __name((id2) => {
-    let map = maps.get(id2);
-    if (!map) {
-      map = deps.priceMap(prices.results, id2);
-      maps.set(id2, map);
-    }
-    return map;
-  }, "pricesFor");
-  const productAtPrice = /* @__PURE__ */ __name((product, listId) => deps.pricedProduct(product, normal, pricesFor(listId), context.profile.branch_id), "productAtPrice");
-  return {
-    active,
-    priceRows: prices.results,
-    pricing,
-    pricesFor,
-    productAtPrice,
-    products: products.flatMap((product) => {
-      const entry = productAtPrice(product, pricing.activeId);
-      return entry ? [entry] : [];
-    })
-  };
-}
-__name(priced, "priced");
-function registerPriceLists(context, ids) {
-  return sql(
-    context.db,
-    `SELECT id,name,is_normal FROM price_lists WHERE business_id=? AND is_archived=0
-      ${ids ? "AND id IN (SELECT value FROM json_each(?))" : ""}
-      ORDER BY is_normal DESC,name COLLATE NOCASE,id`,
-    context.identity.business_id,
-    ...ids ? [JSON.stringify(ids)] : []
-  ).all().then((result) => result.results);
-}
-__name(registerPriceLists, "registerPriceLists");
-function modifierGroups(value, currency) {
-  return value.map((group) => ({
-    id: group.id,
-    required: Boolean(group.required),
-    multiple: Boolean(group.multiple),
-    label_km: group.labelKm,
-    label_en: group.labelEn,
-    label_zh: group.labelZh,
-    options: group.options.map((option) => ({
-      id: String(option.id),
-      label_km: String(option.labelKm ?? ""),
-      label_en: String(option.labelEn ?? ""),
-      label_zh: String(option.labelZh ?? ""),
-      prefix: String(option.prefix ?? ""),
-      price_minor: priceMinor(Number(option.priceCents ?? 0), currency)
-    }))
-  }));
-}
-__name(modifierGroups, "modifierGroups");
-async function getCatalog(env, deps, context, url) {
-  const rawMenuId = url.searchParams.get("menu_id");
-  const menuId = rawMenuId === null ? void 0 : recordId(rawMenuId, "menu_id");
-  if (menuId && context.config.catalog_mode !== "menu")
-    invalid("menu_id requires a menu-based POS profile");
-  const { products, nodes, params } = catalogScope(context, menuId);
-  const { limit, offset, page } = pagination(url);
-  const [productRows2, nodeRows] = await context.db.batch([
-    sql(
-      context.db,
-      products + " ORDER BY p.sort_order,p.id LIMIT ? OFFSET ?",
-      ...params,
-      context.profile.branch_id,
-      limit + 1,
-      offset
-    ),
-    sql(context.db, nodes, ...params)
-  ]);
-  if (menuId && !nodeRows.results.length) missing("Menu");
-  const { currency, catalog_version } = context.identity;
-  const publicMediaBase = env.PUBLIC_MEDIA_BASE?.trim().replace(/\/$/, "");
-  const publicAssetBase = env.PUBLIC_ASSET_BASE?.trim().replace(/\/$/, "");
-  const [priceLists, printersByProduct, labelsByProduct] = await Promise.all([
-    registerPriceLists(context),
-    readProductPrinters(
-      context.db,
-      context.identity.business_id,
-      productRows2.results.slice(0, limit).map((product) => String(product.id))
-    ),
-    readProductPrinters(
-      context.db,
-      context.identity.business_id,
-      productRows2.results.slice(0, limit).map((product) => String(product.id)),
-      "Label Printer"
-    )
-  ]);
-  const result = await priced(
-    env,
-    deps,
-    context,
-    productRows2.results.slice(0, limit),
-    priceLists.map((rule) => rule.id)
-  );
-  const normalProducts = new Map(productRows2.results.slice(0, limit).map((product) => [
-    product.id,
-    result.productAtPrice(product, result.pricing.normalId)
-  ]));
-  const priceVariants = /* @__PURE__ */ new Map();
-  for (const row of result.priceRows) {
-    const key = `${row.productId}:${row.targetKey}`;
-    const variants = priceVariants.get(key) ?? [];
-    variants.push([String(row.priceListId), priceMinor(Number(row.priceCents), currency)]);
-    priceVariants.set(key, variants);
-  }
-  const variantsFor = /* @__PURE__ */ __name((key) => Object.fromEntries(priceVariants.get(key) ?? []), "variantsFor");
-  return respond({
-    catalog_version,
-    currency,
-    price_list_id: result.pricing.activeId,
-    normal_price_list_id: result.pricing.normalId,
-    price_lists: priceLists.map(({ id: id2, name, is_normal }) => ({ id: id2, name, is_normal: Boolean(is_normal) })),
-    mode: context.config.catalog_mode,
-    nodes: nodeRows.results.map(({ image_media_id, image_object_key, ...node }) => ({
-      ...node,
-      image_url: publicMediaBase && image_object_key ? `${publicMediaBase}/${String(image_object_key).split("/").map(encodeURIComponent).join("/")}` : node.image_url || (publicAssetBase && image_media_id ? `${publicAssetBase}/${image_media_id}` : null)
-    })),
-    page,
-    page_size: limit,
-    has_more: productRows2.results.length > limit,
-    products: result.products.map((product) => ({
-      id: product.id,
-      code: product.code,
-      name: product.name,
-      name_km: product.nameKm,
-      name_en: product.nameEn,
-      name_zh: product.nameZh,
-      description: product.description,
-      unit: product.unit,
-      allow_discount: Boolean(product.allowDiscount),
-      allow_change_price: Boolean(product.allowChangePrice),
-      is_open_product: Boolean(product.isOpenProduct),
-      allow_free: Boolean(product.allowFree),
-      allow_append_quantity: Boolean(product.allowAppendQuantity),
-      is_open_quantity: Boolean(product.isOpenQuantity),
-      is_open_price: Boolean(product.isOpenPrice),
-      allow_send_to_kitchen: Boolean(product.allowSendToKitchen),
-      label_printers: labelsByProduct.get(String(product.id)) ?? [],
-      printers: product.allowSendToKitchen ? printersByProduct.get(String(product.id)) ?? [] : [],
-      image_url: product.imageUrl,
-      category_id: product.categoryId,
-      revenue_group: product.revenueGroup,
-      category_name: product.categoryName,
-      menu_ids: JSON.parse(String(product.menuIds)),
-      price_minor: priceMinor(product.priceCents, currency),
-      normal_price_minor: priceMinor(normalProducts.get(product.id)?.priceCents ?? product.priceCents, currency),
-      prices_by_list: variantsFor(`${product.id}:base`),
-      price_list_id: result.active.has(`${product.id}:base`) ? result.pricing.activeId : result.pricing.normalId,
-      portions: product.portions.map((portion) => ({
-        id: portion.id,
-        label: portion.label,
-        label_km: portion.labelKm,
-        label_en: portion.labelEn,
-        label_zh: portion.labelZh,
-        price_minor: priceMinor(Number(portion.priceCents), currency),
-        normal_price_minor: priceMinor(Number(
-          normalProducts.get(product.id)?.portions.find((entry) => entry.id === portion.id)?.priceCents ?? portion.priceCents
-        ), currency),
-        prices_by_list: variantsFor(`${product.id}:${portion.id}`),
-        price_list_id: result.active.has(`${product.id}:${portion.id}`) ? result.pricing.activeId : result.pricing.normalId
-      })),
-      modifier_groups: modifierGroups(product.modifierGroups, currency)
-    }))
-  });
-}
-__name(getCatalog, "getCatalog");
-function saleLineEdits(line) {
-  const free = line.is_free === void 0 ? false : boolean(line.is_free, "is_free");
-  const discount = integer(line.discount_minor ?? 0, "discount_minor", 0);
-  const discountBps = line.discount_bps == null ? null : integer(line.discount_bps, "discount_bps", 1, 1e4);
-  const discountNote = optionalText(line.discount_note, "discount note", 250);
-  const freeReason = optionalText(line.free_reason, "free item reason", 250);
-  if (free && (discount !== 0 || discountBps != null)) invalid("A free item cannot have a line discount");
-  if (discountNote != null && discount === 0 && discountBps == null)
-    invalid("A discount note requires a line discount");
-  if (!free && freeReason != null) invalid("A free item reason requires a free item");
-  return {
-    base_price_override_minor: line.base_price_override_minor == null ? null : integer(line.base_price_override_minor, "base_price_override_minor", 0),
-    is_free: free,
-    free_reason: freeReason,
-    discount_minor: discount,
-    discount_bps: discountBps,
-    discount_note: discountNote,
-    note: optionalText(line.note, "line note"),
-    price_change_reason: optionalText(line.price_change_reason, "price change reason", 250)
-  };
-}
-__name(saleLineEdits, "saleLineEdits");
-async function saleLines(env, deps, context, value, currency, taxMode, taxRate, taxRule, saved = []) {
-  const inputs = list(value, "lines", 60).map((entry) => {
-    const line = object(entry);
-    const previous = saved.find((old) => line.line_key != null && old.line_key === line.line_key);
-    requireLinePermissions(context, line, previous);
-    const modifiers2 = list(line.modifier_ids ?? [], "modifier_ids", 120).map(
-      (id2) => recordId(id2, "modifier ID")
-    );
-    if (new Set(modifiers2).size !== modifiers2.length)
-      invalid("Modifier IDs must be distinct");
-    return {
-      productId: recordId(line.product_id, "product_id"),
-      productName: line.product_name,
-      portionId: line.portion_id == null ? null : recordId(line.portion_id, "portion_id"),
-      modifiers: modifiers2,
-      quantity: saleQuantity(line.quantity),
-      edits: saleLineEdits(line),
-      priceListId: line.price_list_id == null ? void 0 : line.price_list_id === "" ? "" : recordId(line.price_list_id, "price_list_id"),
-      previous
-    };
-  });
-  if (!inputs.length) invalid("A bill needs at least one line");
-  const scope2 = catalogScope(context);
-  const rows = await sql(
-    context.db,
-    scope2.products + " AND p.id IN (SELECT value FROM json_each(?4))",
-    ...scope2.params,
-    context.profile.branch_id,
-    JSON.stringify([...new Set(inputs.map((line) => line.productId))])
-  ).all();
-  const ruleIds = [...new Set(inputs.flatMap((input) => input.priceListId ? [input.priceListId] : []))];
-  if (ruleIds.length > 0) {
-    const available = new Set((await registerPriceLists(context, ruleIds)).map((rule) => rule.id));
-    for (const input of inputs) {
-      const id2 = input.priceListId;
-      if (id2 && !available.has(id2) && !(input.previous?.price_list_id === id2 && input.previous.product_id === input.productId && input.previous.portion_id === input.portionId)) {
-        conflict("The selected price list is no longer available", "PRICE_LIST_UNAVAILABLE");
-      }
-    }
-  }
-  const result = await priced(env, deps, context, rows.results, ruleIds);
-  const products = new Map(rows.results.map((product) => [product.id, product]));
-  return inputs.map((input, index) => {
-    const raw = products.get(input.productId);
-    const activeId = input.priceListId ?? result.pricing.activeId;
-    const product = raw && result.productAtPrice(raw, activeId);
-    if (!product)
-      conflict(
-        "A product is unavailable for this profile",
-        "SELECTION_CHANGED"
-      );
-    let productName = product.name;
-    if (product.isOpenProduct) {
-      const customName = optionalText(input.productName ?? input.previous?.product_name, "open product name", 250);
-      if (!customName || input.edits.base_price_override_minor == null && !input.previous)
-        invalid("An open product needs a name and a price");
-      productName = customName;
-    }
-    const portion = product.portions.find(
-      (entry) => entry.id === input.portionId
-    );
-    if ((product.portions.length || input.portionId) && !portion) {
-      conflict("Choose an available portion", "SELECTION_CHANGED");
-    }
-    const modifiers2 = modifierGroups(product.modifierGroups, currency).flatMap(
-      (group) => {
-        const selected = group.options.filter(
-          (option) => input.modifiers.includes(option.id)
-        );
-        if (group.required && !selected.length || !group.multiple && selected.length > 1) {
-          conflict(
-            "Modifier selections do not satisfy this product's rules",
-            "SELECTION_CHANGED"
-          );
-        }
-        return selected.map((option) => ({ ...option, group_id: group.id }));
-      }
-    );
-    if (modifiers2.length !== input.modifiers.length)
-      conflict("A modifier is unavailable", "SELECTION_CHANGED");
-    const base = priceMinor(
-      Number(portion?.priceCents ?? product.priceCents),
-      currency
-    );
-    const unitPrice = input.edits.is_free ? 0 : (input.edits.base_price_override_minor ?? base) + modifiers2.reduce((sum2, option) => sum2 + option.price_minor, 0);
-    const gross = lineGross(unitPrice, input.quantity);
-    if (unitPrice < 0)
-      conflict(
-        "The selected options produce a negative line price",
-        "INVALID_PRICING"
-      );
-    if (gross > MAX_AMOUNT)
-      conflict("The line amount exceeds the POS limit", "AMOUNT_LIMIT");
-    const key = `${input.productId}:${input.portionId ?? "base"}`;
-    return {
-      id: newId("posl"),
-      line_number: index + 1,
-      product_id: input.productId,
-      product_code: product.code,
-      product_name: productName,
-      allow_discount: input.previous && input.previous.product_id === input.productId ? Number(input.previous.allow_discount) : Number(Boolean(product.allowDiscount)),
-      portion_id: input.portionId,
-      portion_name: portion ? String(
-        portion.label || portion.labelKm || portion.labelEn || portion.labelZh || ""
-      ) : null,
-      price_list_id: result.pricesFor(activeId).has(key) ? activeId : result.pricing.normalId,
-      modifiers: modifiers2,
-      quantity: input.quantity,
-      unit_price_minor: unitPrice,
-      ...input.edits,
-      ...saleLineTotals(gross, taxMode, taxRate, taxRule, input.edits.discount_minor, input.edits.discount_bps)
-    };
-  });
-}
-__name(saleLines, "saleLines");
-
 // worker/posApiTaxRules.ts
 function readTaxRules(value) {
   if (!Array.isArray(value)) invalid("tax_rules must be an array");
@@ -2359,6 +2665,108 @@ function readTaxRules(value) {
 }
 __name(readTaxRules, "readTaxRules");
 
+// worker/posDashboardMath.ts
+function decimalRatio(value) {
+  const match = /^(\d+)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(value.trim());
+  if (!match || value.length > 40) return null;
+  const power = Number(match[3] || 0) - (match[2]?.length || 0);
+  if (Math.abs(power) > 18) return null;
+  const digits = BigInt(match[1] + (match[2] || ""));
+  if (digits <= 0n) return null;
+  return power >= 0 ? [digits * 10n ** BigInt(power), 1n] : [digits, 10n ** BigInt(-power)];
+}
+__name(decimalRatio, "decimalRatio");
+function roundRatio(numerator, denominator) {
+  if (denominator <= 0n) throw new Error("Invalid money denominator");
+  const sign = numerator < 0n ? -1n : 1n;
+  const absolute = numerator * sign;
+  const value = Number(sign * ((2n * absolute + denominator) / (2n * denominator)));
+  if (!Number.isSafeInteger(value)) throw new Error("The reporting amount exceeds the safe monetary limit");
+  return value;
+}
+__name(roundRatio, "roundRatio");
+function convertDashboardMoney(amount, source, target, saleCurrency, savedRate) {
+  if (!Number.isSafeInteger(amount)) throw new Error("Invalid monetary amount");
+  if (source === target) return amount;
+  const rate = decimalRatio(savedRate);
+  if (!rate) return null;
+  const [n, d] = source === saleCurrency ? rate : [rate[1], rate[0]];
+  const sourceUnits = source === "USD" ? 100n : 1n;
+  const targetUnits = target === "USD" ? 100n : 1n;
+  return roundRatio(BigInt(amount) * n * targetUnits, d * sourceUnits);
+}
+__name(convertDashboardMoney, "convertDashboardMoney");
+function allocateDashboardNet(lines, saleDiscount2) {
+  const lineDiscount = lines.reduce((sum2, line) => sum2 + line.discount_minor, 0);
+  const billDiscount = saleDiscount2 - lineDiscount;
+  const weights = lines.map((line) => line.allow_discount === 1 && line.discount_minor === 0 && line.discount_bps == null ? Math.abs(line.subtotal_minor) : 0);
+  const weight = weights.reduce((sum2, value) => sum2 + value, 0);
+  let through = 0, allocated = 0;
+  const amounts2 = lines.map((line, index) => {
+    through += weights[index];
+    const cumulative = weight ? roundRatio(BigInt(billDiscount) * BigInt(through), BigInt(weight)) : 0;
+    const share = cumulative - allocated;
+    allocated = cumulative;
+    return line.subtotal_minor - line.discount_minor - share;
+  });
+  return amounts2;
+}
+__name(allocateDashboardNet, "allocateDashboardNet");
+function convertDashboardLines(amounts2, convert) {
+  let through = 0, allocated = 0;
+  const result = [];
+  for (const amount of amounts2) {
+    through += amount;
+    const converted = convert(through);
+    if (converted === null) return null;
+    result.push(converted - allocated);
+    allocated = converted;
+  }
+  return result;
+}
+__name(convertDashboardLines, "convertDashboardLines");
+function emptyDashboardSummary() {
+  return {
+    gross_minor: 0,
+    discounts_minor: 0,
+    refunds_minor: 0,
+    net_minor: 0,
+    tax_minor: 0,
+    tips_minor: 0,
+    currency_rounding_minor: 0,
+    rounding_minor: 0,
+    collected_minor: 0,
+    completed_count: 0,
+    refund_count: 0,
+    guests: 0,
+    covered_bills: 0,
+    average_minor: 0,
+    conversion_rounding_minor: 0
+  };
+}
+__name(emptyDashboardSummary, "emptyDashboardSummary");
+function dashboardTaxes(row, convert) {
+  let rule = null;
+  try {
+    rule = JSON.parse(row.tax_rule_json || "null");
+  } catch {
+  }
+  const native = [row.tax_1_amount, row.tax_2_amount, row.tax_3_amount];
+  const residual = row.tax_minor - native.reduce((sum2, value) => sum2 + value, 0);
+  const amounts2 = convertDashboardLines([...native, residual], convert);
+  if (!amounts2) return [];
+  const result = [];
+  for (const [index, slot] of [1, 2, 3].entries()) {
+    if (!native[index]) continue;
+    const name = rule?.[`tax_${slot}_name`];
+    const rate = rule?.[`tax_${slot}_rate`] ?? (slot === 1 && row.tax_rate_bps > 0 ? row.tax_rate_bps / 100 : null);
+    result.push({ name: typeof name === "string" ? name : "", rate: typeof rate === "number" && Number.isFinite(rate) ? rate : null, slot, amount_minor: amounts2[index] });
+  }
+  if (residual) result.push({ name: "", rate: null, slot: null, amount_minor: amounts2[3] });
+  return result;
+}
+__name(dashboardTaxes, "dashboardTaxes");
+
 // worker/posApiShiftReports.ts
 var registerManager = /* @__PURE__ */ __name((role) => role === "manager" || role === "owner", "registerManager");
 function shiftNameColumns(alias) {
@@ -2371,6 +2779,7 @@ function saleTotals(context, column, id2) {
     context.db,
     `SELECT currency,secondary_exchange_rate AS exchange_rate,sum(total_minor) AS amount_minor,sum(tip_minor) AS tip_minor,sum(currency_rounding_minor) AS currency_rounding_minor,
       sum(CASE WHEN reverses_sale_id IS NULL THEN 1 ELSE 0 END) AS paid_bills,
+      sum(CASE WHEN reverses_sale_id IS NULL THEN coalesce(guest_cover,0) ELSE 0 END) AS guests,
       sum(CASE WHEN reverses_sale_id IS NULL THEN total_minor ELSE 0 END) AS billed_minor,
       sum(CASE WHEN reverses_sale_id IS NOT NULL THEN -total_minor ELSE 0 END) AS refunds_minor,
       sum(CASE WHEN reverses_sale_id IS NOT NULL THEN 1 ELSE 0 END) AS refund_count,
@@ -2399,12 +2808,18 @@ function taxRows(result) {
 __name(taxRows, "taxRows");
 function reportBills(context, column, id2) {
   const shift = column === "shift_id";
-  const fields2 = `s.id,s.document_number,s.currency,s.total_minor,COALESCE(s.table_label,s.table_code) AS table_label,
-    s.reverses_sale_id,s.reason`;
-  return sql(context.db, `SELECT ${fields2},s.status,COALESCE(s.settled_at,s.created_at) AS at
+  const mergedTarget = `CASE
+    WHEN s.reason LIKE 'Merge bill into %' THEN substr(s.reason,length('Merge bill into ')+1)
+    WHEN s.reason LIKE 'Merged back into %' THEN substr(s.reason,length('Merged back into ')+1)
+    WHEN s.reason LIKE 'Merged into %' THEN substr(s.reason,length('Merged into ')+1) END`;
+  const fields3 = `s.id,s.document_number,s.currency,s.total_minor,s.tip_minor,s.currency_rounding_minor,COALESCE(s.table_label,s.table_code) AS table_label,
+    s.reverses_sale_id,s.reason,${mergedTarget} AS merged_into_bill_id,
+    (SELECT target.document_number FROM sales target WHERE target.id=(${mergedTarget})
+      AND target.business_id=s.business_id AND target.branch_id=s.branch_id AND target.profile_id=s.profile_id) AS merged_into_document_number`;
+  return sql(context.db, `SELECT ${fields3},s.status,COALESCE(s.settled_at,s.created_at) AS at
     FROM sales s WHERE s.${column}=? AND s.status='paid'
     UNION ALL
-    SELECT ${fields2},s.status,s.updated_at AS at FROM ${shift ? "cashier_shifts" : "working_days"} p
+    SELECT ${fields3},s.status,s.updated_at AS at FROM ${shift ? "cashier_shifts" : "working_days"} p
     JOIN sales s ON s.business_id=p.business_id AND s.branch_id=p.branch_id
       ${shift ? "AND s.profile_id=p.profile_id" : ""}
     WHERE p.id=? AND s.status='cancelled' AND julianday(s.updated_at)>=julianday(p.opened_at)
@@ -2412,6 +2827,42 @@ function reportBills(context, column, id2) {
       AND julianday(s.updated_at)<=julianday(?)`, id2, id2, context.now);
 }
 __name(reportBills, "reportBills");
+async function reportRevenue(context, column, id2) {
+  const [sales, lines] = await Promise.all([
+    sql(context.db, `SELECT id,currency,subtotal_minor,discount_minor FROM sales
+      WHERE ${column}=? AND status='paid' ORDER BY id`, id2).all(),
+    sql(context.db, `SELECT l.*,
+      coalesce((SELECT json_extract(g.value,'$.name') FROM json_each(b.selling_settings_json,'$.revenue_groups') g
+        WHERE json_extract(g.value,'$.id')=l.revenue_group),
+        CASE WHEN l.revenue_group='general' THEN 'General' ELSE l.revenue_group END) AS revenue_group_name
+      FROM sales s JOIN sale_products l ON l.sale_id=s.id JOIN businesses b ON b.id=s.business_id
+      WHERE s.${column}=? AND s.status='paid' AND l.status<>'void'
+      ORDER BY l.sale_id,l.line_number,l.id`, id2).all()
+  ]);
+  const bySale = /* @__PURE__ */ new Map();
+  for (const line of lines.results) {
+    const rows = bySale.get(line.sale_id) ?? [];
+    rows.push(line);
+    bySale.set(line.sale_id, rows);
+  }
+  const groups = /* @__PURE__ */ new Map();
+  function add3(currency, group, name, amount) {
+    const key = JSON.stringify([currency, group]);
+    const row = groups.get(key) ?? { currency, revenue_group: group, name, amount_minor: 0 };
+    row.amount_minor += amount;
+    groups.set(key, row);
+  }
+  __name(add3, "add");
+  for (const sale of sales.results) {
+    const items = bySale.get(sale.id) ?? [];
+    const net = allocateDashboardNet(items, sale.discount_minor);
+    items.forEach((line, index) => add3(sale.currency, line.revenue_group || "__unassigned", line.revenue_group_name, net[index]));
+    const remainder = sale.subtotal_minor - sale.discount_minor - net.reduce((sum2, amount) => sum2 + amount, 0);
+    if (remainder || !items.length) add3(sale.currency, "__adjustment", null, remainder);
+  }
+  return [...groups.values()].sort((a, b) => a.currency.localeCompare(b.currency) || (a.name ?? a.revenue_group).localeCompare(b.name ?? b.revenue_group));
+}
+__name(reportRevenue, "reportRevenue");
 function reportProducts(context, column, id2) {
   return sql(context.db, `SELECT s.currency,l.category_id,max(l.category_name) AS category_name,
       l.product_id,max(l.product_name) AS product_name,l.portion_id,max(l.portion_name) AS portion_name,
@@ -2472,6 +2923,7 @@ async function shiftSummary(context, id2, includeBills, includeProducts, drawerC
   const [sales, taxes, payments, cash, activity, drawer] = results;
   return {
     bill_rows: billRows,
+    ...includeBills ? { revenue_rows: await reportRevenue(context, "shift_id", id2) } : {},
     product_rows: products,
     sales: sales.results,
     tax_rows: taxRows(taxes),
@@ -2522,6 +2974,11 @@ async function daySummary(context, id2, includeBills, includeProducts) {
   const [sales, taxes, payments, cash, shifts, bills, counts, registers, detail] = results;
   return {
     bill_rows: detail?.results,
+    ...includeBills ? { revenue_rows: await reportRevenue(context, "working_day_id", id2) } : {},
+    profile_names: (await sql(db, `SELECT DISTINCT p.name FROM pos_profiles p WHERE
+      EXISTS (SELECT 1 FROM sales s WHERE s.profile_id=p.id AND s.working_day_id=?)
+      OR EXISTS (SELECT 1 FROM cashier_shifts h WHERE h.profile_id=p.id AND h.working_day_id=?)
+      ORDER BY p.name`, id2, id2).all()).results.map((row) => row.name),
     product_rows: products,
     sales: sales.results,
     tax_rows: taxRows(taxes),
@@ -3385,7 +3842,7 @@ __name(discountedSaleAmounts, "discountedSaleAmounts");
 function findSale(context, id2) {
   return sql(
     context.db,
-    "SELECT * FROM sales WHERE id=? AND business_id=? AND profile_id=?",
+    "SELECT * FROM sales WHERE id=? AND business_id=? AND profile_id=? AND origin='pos'",
     id2,
     context.identity.business_id,
     context.profile.id
@@ -3516,17 +3973,17 @@ async function readBusinessSales(db, url, businessId) {
   if (query.length > 120) invalid("Search must be 120 characters or less");
   if (query) {
     filters.push(`instr(lower(COALESCE(s.document_number,'')||' '||s.id||' '||s.customer_name||' '||
-      COALESCE(s.table_code,'')||' '||COALESCE(s.table_label,'')||' '||p.name||' '||b.name),lower(?))>0`);
+      COALESCE(s.table_code,'')||' '||COALESCE(s.table_label,'')||' '||COALESCE(p.name,'')||' '||b.name),lower(?))>0`);
     values.push(query);
   }
   const sort = choice(params.get("sort_by") ?? "created_at", "sort_by", Object.keys(businessSaleSorts));
   const direction = choice(params.get("sort_direction") ?? "desc", "sort_direction", ["asc", "desc"]).toUpperCase();
   const { page, limit, offset } = pagination(url);
-  const scope2 = `FROM sales s JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id
+  const scope2 = `FROM sales s LEFT JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id
     JOIN branches b ON b.id=s.branch_id AND b.business_id=s.business_id WHERE ${filters.join(" AND ")}`;
   const [rows, count] = await db.batch([
     sql(db, `SELECT s.id,s.sale_type,s.delivery_company,${deliveryCompanyNameSql()} AS delivery_company_name,${saleTypeNameSql()} AS sale_type_name,
-      s.document_number,s.business_date,s.created_at,s.updated_at,s.settled_at,s.customer_id,s.customer_name,s.table_id,s.table_code,s.table_label,s.status,
+      s.document_number,s.business_date,s.created_at,s.updated_at,s.settled_at,s.customer_id,s.customer_name,s.table_id,s.table_code,s.table_label,s.status,s.origin,${salePaymentFieldsSql()},
       s.currency,s.subtotal_minor,s.discount_minor,s.tax_1_amount,s.tax_2_amount,s.tax_3_amount,s.tax_mode,s.tax_rate_bps,
       s.guest_cover,s.note,s.reason,
       (SELECT w.document_number FROM working_days w WHERE w.id=s.working_day_id AND w.business_id=s.business_id) AS working_day_number,
@@ -3549,7 +4006,7 @@ async function readBusinessSaleDetail(db, businessId, id2) {
   const [sales, lines, payments, reopens, related] = await db.batch([
     sql(
       db,
-      `SELECT ${selected},b.name AS branch_name,p.name AS profile_name,z.timezone,
+      `SELECT ${selected},s.origin,s.document_series_id,${salePaymentFieldsSql()},b.name AS branch_name,p.name AS profile_name,z.timezone,
       ${saleTypeNameSql()} AS sale_type_name,${deliveryCompanyNameSql()} AS delivery_company_name,
       (SELECT w.document_number FROM working_days w WHERE w.id=s.working_day_id AND w.business_id=s.business_id) AS working_day_number,
       (SELECT h.document_number FROM cashier_shifts h WHERE h.id=s.shift_id AND h.business_id=s.business_id) AS cashier_shift_number,
@@ -3565,7 +4022,7 @@ async function readBusinessSaleDetail(db, businessId, id2) {
       CASE WHEN s.bill_discount_json IS NOT NULL THEN s.discount_minor-COALESCE((SELECT SUM(l.discount_minor)
         FROM sale_products l WHERE l.sale_id=s.id AND l.status<>'void'),0) ELSE 0 END AS bill_discount_amount_minor
       FROM sales s JOIN branches b ON b.id=s.branch_id AND b.business_id=s.business_id
-      JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id JOIN businesses z ON z.id=s.business_id
+      LEFT JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id JOIN businesses z ON z.id=s.business_id
       WHERE s.business_id=? AND s.id=?`,
       businessId,
       id2
@@ -3574,7 +4031,7 @@ async function readBusinessSaleDetail(db, businessId, id2) {
       db,
       `SELECT l.id,l.line_key,l.order_session,l.line_number,l.product_id,l.product_code,l.product_name,l.portion_name,l.category_name,l.revenue_group,
       l.price_list_id,(SELECT name FROM price_lists x WHERE x.id=l.price_list_id AND x.business_id=s.business_id) AS price_list_name,
-      l.quantity,l.unit_price_minor,l.subtotal_minor,l.discount_minor,l.tax_minor,l.total_minor,l.modifiers_json,l.status,l.note,
+      l.quantity,l.unit,l.unit_price_minor,l.subtotal_minor,l.discount_minor,l.tax_minor,l.total_minor,l.modifiers_json,l.status,l.note,
       l.is_free,l.free_reason,l.price_change_reason,l.discount_note,l.discount_bps,l.void_reason,l.ordered_at,l.ordered_by_name
       FROM sale_products l JOIN sales s ON s.id=l.sale_id WHERE s.business_id=? AND s.id=? ORDER BY l.line_number,l.id`,
       businessId,
@@ -3582,7 +4039,7 @@ async function readBusinessSaleDetail(db, businessId, id2) {
     ),
     sql(
       db,
-      `SELECT p.id,p.payment_type_id,p.payment_type_name,p.payment_kind,p.currency,p.entry_type,p.amount_minor,p.reference,p.cancelled_at_revision
+      `SELECT p.id,p.payment_type_id,p.payment_type_name,p.payment_kind,p.currency,p.entry_type,p.amount_minor,p.reference,p.payment_date,p.cancelled_at_revision
       FROM sale_payments p JOIN sales s ON s.id=p.sale_id WHERE s.business_id=? AND s.id=? ORDER BY p.line_number,p.id`,
       businessId,
       id2
@@ -3618,6 +4075,7 @@ async function readBusinessSaleDetail(db, businessId, id2) {
     }
   );
   return respond({
+    ...await duplicateSaleDocuments(db, businessId, String(sale.document_number ?? ""), id2),
     sale,
     lines: normalizedLines.filter((line) => line.status !== "void"),
     voided_lines: normalizedLines.filter((line) => line.status === "void"),
@@ -3650,7 +4108,7 @@ async function readSales(context, url, id2) {
     const result = resultOf(id2);
     const row = await sql(
       db,
-      result.query + " AND s.business_id=? AND s.profile_id=?",
+      result.query + " AND s.business_id=? AND s.profile_id=? AND s.origin='pos'",
       id2,
       identity.business_id,
       profile.id
@@ -3664,7 +4122,7 @@ async function readSales(context, url, id2) {
     }
     return readActiveSales(context, url);
   }
-  const filters = ["s.business_id=?", "s.profile_id=?"];
+  const filters = ["s.business_id=?", "s.profile_id=?", "s.origin='pos'"];
   const values = [identity.business_id, profile.id];
   for (const field of [
     "status",
@@ -3739,7 +4197,7 @@ async function readActiveSales(context, url) {
   if (requestedIds.length > 20) invalid("Request up to 20 sales");
   for (const id2 of requestedIds) recordId(id2, "history_id");
   const idFilter = requestedIds.length ? ` AND s.id IN (${requestedIds.map(() => "?").join(",")})` : "";
-  const where = `FROM sales s WHERE s.business_id=? AND s.profile_id=? AND ? IS NOT NULL AND ${periodFilter}${idFilter}`;
+  const where = `FROM sales s WHERE s.business_id=? AND s.profile_id=? AND s.origin='pos' AND ? IS NOT NULL AND ${periodFilter}${idFilter}`;
   const args = [identity.business_id, profile.id, scope2?.id ?? null, ...periodValues, ...requestedIds];
   const historyFields = `${deliveryCompanyNameSql()} AS delivery_company_name,${saleTypeNameSql()} AS sale_type_name,
       (SELECT h.document_number FROM cashier_shifts h WHERE h.id=s.shift_id AND h.business_id=s.business_id) AS shift_number,
@@ -4267,10 +4725,10 @@ async function writeOrderLines(context, sale, lines, body, taxMode, taxRate, tax
   }));
   if (new TextEncoder().encode(serialized).length > 384e3) invalid("The bill contains too much product and modifier data");
   const columns2 = savedLineColumns.trim().split(/\s+/);
-  const insert = [...columns2, ...orderColumns.split(" "), "category_id", "category_name"];
+  const insert2 = [...columns2, ...orderColumns.split(" "), "category_id", "category_name"];
   if (append) {
-    return [sql(db, `INSERT INTO sale_products(sale_id,${insert.join(",")},modifiers_json)
-      SELECT ?,${insert.map((c) => `json_extract(value,'$.${c}')`).join(",")},json_extract(value,'$.modifiers')
+    return [sql(db, `INSERT INTO sale_products(sale_id,${insert2.join(",")},modifiers_json)
+      SELECT ?,${insert2.map((c) => `json_extract(value,'$.${c}')`).join(",")},json_extract(value,'$.modifiers')
       FROM json_each(?)`, sale, serialized)];
   }
   const voidWrites = [];
@@ -4308,14 +4766,14 @@ async function writeOrderLines(context, sale, lines, body, taxMode, taxRate, tax
       voidWrites.push(sql(db, `UPDATE sale_products SET ${Object.keys(values).map((c) => c + "=?").join(",")}
         WHERE sale_id=? AND line_key=?`, ...Object.values(values), sale, key));
     } else {
-      const fields2 = [...insert, "modifiers_json", "void_reason", "status"];
+      const fields3 = [...insert2, "modifiers_json", "void_reason", "status"];
       Object.assign(values, { id: newId("posl"), line_key: key, status: "void" });
-      const expressions = fields2.map((c) => c === "line_number" ? "-(SELECT MAX(rowid)+1 FROM sale_products)" : Object.hasOwn(values, c) ? "?" : c);
+      const expressions = fields3.map((c) => c === "line_number" ? "-(SELECT MAX(rowid)+1 FROM sale_products)" : Object.hasOwn(values, c) ? "?" : c);
       voidWrites.push(sql(
         db,
-        `INSERT INTO sale_products(sale_id,${fields2.join(",")})
+        `INSERT INTO sale_products(sale_id,${fields3.join(",")})
         SELECT sale_id,${expressions.join(",")} FROM sale_products WHERE sale_id=? AND line_key=?`,
-        ...fields2.filter((c) => Object.hasOwn(values, c)).map((c) => values[c]),
+        ...fields3.filter((c) => Object.hasOwn(values, c)).map((c) => values[c]),
         sale,
         sourceKey
       ));
@@ -4330,8 +4788,8 @@ async function writeOrderLines(context, sale, lines, body, taxMode, taxRate, tax
     ...voidWrites,
     sql(
       db,
-      `INSERT INTO sale_products(sale_id,${insert.join(",")},modifiers_json)
-      SELECT ?,${insert.map((c) => `json_extract(value,'$.${c}')`).join(",")},json_extract(value,'$.modifiers')
+      `INSERT INTO sale_products(sale_id,${insert2.join(",")},modifiers_json)
+      SELECT ?,${insert2.map((c) => `json_extract(value,'$.${c}')`).join(",")},json_extract(value,'$.modifiers')
       FROM json_each(?) WHERE true ON CONFLICT(sale_id,line_key) DO UPDATE SET
       ${columns2.filter((c) => c !== "id").map((c) => `${c}=excluded.${c}`).join(",")}, modifiers_json=excluded.modifiers_json`,
       sale,
@@ -4407,16 +4865,22 @@ function currencyRounding(body) {
   return amount;
 }
 __name(currencyRounding, "currencyRounding");
-async function requirePaymentCustomer(context, types, entries, customerId, allowNewCustomer = false) {
-  const required = entries.find((entry) => entry.entry_type === "tender" && entry.amount_minor > 0 && types.some((type) => type.id === entry.payment_type_id && type.currency === entry.currency && type.require_customer));
-  if (!required) return;
-  const customer = await sql(
+async function paymentCustomerStatus(context, id2) {
+  if (id2 === `walkin_${context.identity.business_id}`) return "walk_in";
+  const row = await sql(
     context.db,
     "SELECT is_walk_in FROM pos_customers WHERE business_id=? AND id=?",
     context.identity.business_id,
-    customerId
+    id2
   ).first();
-  if (customer?.is_walk_in || customerId === `walkin_${context.identity.business_id}` || !customer && !allowNewCustomer)
+  return row ? row.is_walk_in ? "walk_in" : "named" : "unknown";
+}
+__name(paymentCustomerStatus, "paymentCustomerStatus");
+async function requirePaymentCustomer(context, types, entries, customerId, allowNewCustomer = false) {
+  const required = entries.find((entry) => entry.entry_type === "tender" && entry.amount_minor > 0 && types.some((type) => type.id === entry.payment_type_id && type.currency === entry.currency && type.require_customer));
+  if (!required) return;
+  const status = await paymentCustomerStatus(context, customerId);
+  if (status === "walk_in" || status === "unknown" && !allowNewCustomer)
     invalid(`Select a customer before using ${required.payment_type_name}`);
 }
 __name(requirePaymentCustomer, "requirePaymentCustomer");
@@ -4468,7 +4932,11 @@ async function checkout(context, command, sale, revision4) {
     adjustment,
     context.config.currency_rounding_enabled === true
   );
-  await requirePaymentCustomer(context, types, entries, sale.customer_id);
+  const customer = await chooseCustomer(context, command.body.customer_id, sale);
+  if (customer.id !== sale.customer_id && (await paymentCustomerStatus(context, sale.customer_id) !== "walk_in" || await paymentCustomerStatus(context, customer.id) !== "named")) {
+    conflict("Reload the bill before changing its customer.", "BILL_CHANGED");
+  }
+  await requirePaymentCustomer(context, types, entries, customer.id);
   const guard = openSaleGuard(openGuard(day, shift), sale, revision4);
   guardSaleTypes(guard, identity.business_id, saleType.json);
   return command.commit(
@@ -4477,10 +4945,12 @@ async function checkout(context, command, sale, revision4) {
     [
       sql(
         db,
-        `UPDATE sales SET sale_type=?,delivery_company=?,status='paid',revision=revision+1,shift_id=?,business_date=?,tip_minor=?,
+        `UPDATE sales SET sale_type=?,delivery_company=?,customer_id=?,customer_name=?,status='paid',revision=revision+1,shift_id=?,business_date=?,tip_minor=?,
       updated_at=?,updated_by=?,settled_at=?,settled_by=?,receipt_json=json_set(receipt_json,'$.closed_by_name',?) WHERE id=?`,
         saleType.code,
         deliveryCompany,
+        customer.id,
+        customer.name,
         shift?.id ?? null,
         postingDate,
         tip,
@@ -4675,7 +5145,7 @@ async function importStoreSale(context, command, types, status = "paid") {
   if (status === "paid") await requirePaymentCustomer(context, types, entries, customer, true);
   const note = optionalText(body.note, "sale note", 500);
   const receipt = object(body.receipt);
-  const template = object(receipt.template);
+  const template = receipt.template === void 0 ? void 0 : object(receipt.template);
   const priorReceipt = previous ? object(JSON.parse(previous.receipt_json)) : null;
   const cancelPrintReason = priorReceipt?.cancel_print_reason;
   const actorName = await receiptActorName(context);
@@ -4687,12 +5157,12 @@ async function importStoreSale(context, command, types, status = "paid") {
     business_name: string(receipt.business_name, "business name", 250),
     profile_name: optionalText(receipt.profile_name, "profile name", 250) ?? profile.name,
     branch_name: optionalText(receipt.branch_name, "branch name", 250) ?? profile.branch_name,
-    template: {
+    ...template && { template: {
       title: optionalText(template.title, "receipt title", 500) ?? "",
       footer: optionalText(template.footer, "receipt footer", 500) ?? "",
       show_tax: boolean(template.show_tax, "show_tax")
-    },
-    copies: integer(receipt.copies, "copies", 1, 10)
+    } },
+    ...receipt.copies === void 0 ? {} : { copies: integer(receipt.copies, "copies", 1, 10) }
   };
   if (previous?.status === "bill_requested" && !merging) {
     const equal = /* @__PURE__ */ __name((a, b) => {
@@ -4733,7 +5203,8 @@ async function importStoreSale(context, command, types, status = "paid") {
       const old = oldVoids.find((row) => row.line_key === line.line_key);
       return old != null && ["quantity", "discount_minor", "discount_bps", "discount_note", "void_reason"].every((key) => (line[key] ?? null) === (old[key] ?? null));
     });
-    if (!unchanged || !unchangedVoids || discountChanged || currency !== previous.currency || rate !== previous.secondary_exchange_rate || taxMode !== previous.tax_mode || taxRate !== previous.tax_rate_bps || !equal(taxRule, JSON.parse(previous.tax_rule_json ?? "null")) || table !== previous.table_id || cover !== previous.guest_cover || customer !== previous.customer_id || note !== previous.note || postingDate !== previous.business_date || saleType.code !== previous.sale_type || deliveryCompany !== previous.delivery_company)
+    const customerAllowed = customer === previous.customer_id || status === "paid" && await paymentCustomerStatus(context, previous.customer_id) === "walk_in" && await paymentCustomerStatus(context, customer) !== "walk_in";
+    if (!unchanged || !unchangedVoids || discountChanged || currency !== previous.currency || rate !== previous.secondary_exchange_rate || taxMode !== previous.tax_mode || taxRate !== previous.tax_rate_bps || !equal(taxRule, JSON.parse(previous.tax_rule_json ?? "null")) || table !== previous.table_id || cover !== previous.guest_cover || !customerAllowed || note !== previous.note || postingDate !== previous.business_date || saleType.code !== previous.sale_type || deliveryCompany !== previous.delivery_company)
       conflict("Cancel Print Bill before editing this bill.", "BILL_REQUESTED");
   }
   const guard = openGuard(day, shift);
@@ -5268,7 +5739,7 @@ var controlModules = [
   {
     id: "service",
     label: "Services",
-    sections: [["orders", "bookings", "tables"]],
+    sections: [["orders", "bookings"]],
     additionalPages: []
   },
   {
@@ -5279,6 +5750,7 @@ var controlModules = [
       ["saleSummaryReport", "saleTransactionReport", "hourlySaleSummary", "topSaleReport", "paymentTypeBreakdown", "voidSaleReport"],
       [
         "posProfiles",
+        "tables",
         "documentSeries",
         "posSaleTypes",
         "posPaymentTypes",
@@ -5340,6 +5812,12 @@ async function productRevenueGroup(db, businessId, value, existing) {
   return id2;
 }
 __name(productRevenueGroup, "productRevenueGroup");
+async function categoryDefaultRevenueGroup(db, businessId, value, existing) {
+  if (value === void 0) return existing ?? null;
+  if (value === null || typeof value === "string" && !value.trim()) return null;
+  return productRevenueGroup(db, businessId, value, existing ?? void 0);
+}
+__name(categoryDefaultRevenueGroup, "categoryDefaultRevenueGroup");
 async function manageRevenueGroups(request, db, businessId, id2) {
   const saved = await businessRevenueGroups(db, businessId), current = id2 ? saved.groups.find((group2) => group2.id === id2) : null;
   if (id2 && !current) missing("Revenue group");
@@ -5386,7 +5864,8 @@ async function manageRevenueGroups(request, db, businessId, id2) {
   const groups = removing ? saved.groups.filter((group2) => group2.id !== id2) : current ? saved.groups.map((row) => row.id === id2 ? group : row) : [...saved.groups, group];
   if (!groups.some((group2) => group2.enabled))
     invalid("Keep at least one active revenue group");
-  const inUse2 = `EXISTS(SELECT 1 FROM products WHERE business_id=?1 AND revenue_group=?4)
+  const inUse2 = `EXISTS(SELECT 1 FROM categories WHERE business_id=?1 AND default_revenue_group=?4)
+    OR EXISTS(SELECT 1 FROM products WHERE business_id=?1 AND revenue_group=?4)
     OR EXISTS(SELECT 1 FROM sale_products line JOIN sales sale ON sale.id=line.sale_id WHERE sale.business_id=?1 AND line.revenue_group=?4)`;
   const result = await sql(
     db,
@@ -5407,7 +5886,7 @@ async function manageRevenueGroups(request, db, businessId, id2) {
       id2
     ).first())
       conflict(
-        "This revenue group is used by products or sale lines. Disable it instead of deleting it."
+        "This revenue group is used by categories, products or sale lines. Disable it instead of deleting it."
       );
     conflict("Revenue groups changed. Refresh and retry.");
   }
@@ -5474,12 +5953,14 @@ async function listStaffUsernames(context, url) {
   );
 }
 __name(listStaffUsernames, "listStaffUsernames");
-async function setStaffUsername(context, request, userId) {
+async function setStaffUsername(context, request, userId, editOwnProfile = false) {
   const editingOther = userId !== context.identity.user_id;
   if (editingOther) requireManager(context.identity.role);
   const command = await Command.read(request, context);
   if (command instanceof Response) return command;
-  const username = command.body.username === null ? null : staffUsername(command.body.username);
+  const displayName = editOwnProfile ? string(command.body.display_name, "display name", 120) : null;
+  const updateUsername = !editOwnProfile || command.body.username !== void 0;
+  const username = !updateUsername || command.body.username === null ? null : staffUsername(command.body.username);
   const { db, identity, profile } = context;
   const matching = editingOther ? `FROM memberships m WHERE ${eligibleStaff} AND m.user_id=?` : "FROM memberships m WHERE m.business_id=? AND m.user_id=?";
   const params = editingOther ? [identity.business_id, profile.id, userId] : [identity.business_id, identity.user_id];
@@ -5496,16 +5977,17 @@ async function setStaffUsername(context, request, userId) {
         allowStoreAuthority: true
       },
       [
-        sql(
+        ...displayName !== null ? [sql(db, "UPDATE users SET display_name=? WHERE id=?", displayName, identity.user_id)] : [],
+        ...updateUsername ? [sql(
           db,
           "UPDATE memberships SET pos_username=? WHERE business_id=? AND user_id=?",
           username,
           identity.business_id,
           userId
-        )
+        )] : []
       ],
       {
-        query: `SELECT json_object('user_id',m.user_id,'username',m.pos_username) ${matching}`,
+        query: `SELECT json_object('user_id',m.user_id,'username',m.pos_username${editOwnProfile ? ",'display_name',(SELECT display_name FROM users WHERE id=m.user_id)" : ""}) ${matching}`,
         params
       }
     );
@@ -5976,6 +6458,71 @@ async function confirmOrderProducts(db, businessId, orderId, products, reaccept 
 }
 __name(confirmOrderProducts, "confirmOrderProducts");
 
+// worker/posManageProducts.ts
+async function manageProducts(request, env, context, path, readOnly, catalog) {
+  const { db, identity } = context;
+  const { business_id: business2, currency } = identity;
+  requireManager(identity.role);
+  if (!await catalog.enabled(db, business2))
+    throw new PosError(403, "CONTROL_PAGE_DISABLED", "The product catalog is disabled for this business.");
+  if (request.method === "GET" && path === "/manage/categories") {
+    const categories = await sql(db, `SELECT id,parent_id,name,name_en,name_km FROM categories
+      WHERE business_id=? AND is_active=1 ORDER BY name COLLATE NOCASE,id`, business2).all();
+    return respond({ categories: categories.results });
+  }
+  if (request.method === "GET" && path === "/manage/products") {
+    const url = new URL(request.url);
+    const term = url.searchParams.get("q")?.trim() ?? "";
+    const filter2 = term ? ` AND (instr(lower(p.code),lower(?))>0 OR instr(lower(p.name),lower(?))>0
+      OR instr(lower(p.name_en),lower(?))>0 OR instr(lower(p.name_km),lower(?))>0)` : "";
+    const page = await pageOf(
+      db,
+      url,
+      "products",
+      `SELECT p.id,p.code,p.name,p.name_km,
+      p.name_en,p.price_cents,p.image_url,c.name AS category_name
+      FROM products p JOIN categories c ON c.business_id=p.business_id AND c.id=p.category_id
+      WHERE p.business_id=?${filter2} ORDER BY p.name COLLATE NOCASE,p.id`,
+      term ? [business2, term, term, term, term] : [business2]
+    );
+    return respond({ ...page, currency, products: page.products.map(({ price_cents, ...row }) => ({ ...row, price_minor: priceMinor(Number(price_cents), currency) })) });
+  }
+  if (request.method !== "POST" || path === "/manage/categories")
+    throw new PosError(405, "METHOD_NOT_ALLOWED", "Unsupported catalog operation.");
+  if (readOnly) throw new PosError(402, "READ_ONLY", "The subscription is read only.");
+  if (path === "/manage/products/photo") return catalog.upload(request, env, business2);
+  const command = await Command.read(request, context);
+  if (command instanceof Response) return command;
+  const { name, code, category_id, media_id, price_minor } = command.body;
+  if (typeof name !== "string" || !name.trim() || name.trim().length > 250) invalid("Enter a product name (up to 250 characters).");
+  if (typeof code !== "string" || !code.trim() || code.trim().length > 64) invalid("Enter a product code (up to 64 characters).");
+  if (typeof category_id !== "string" || !category_id) invalid("Select a category.");
+  if (media_id != null && typeof media_id !== "string") invalid("Invalid photo.");
+  if (command.body.currency !== currency) invalid("The business currency has changed. Reopen the product form.");
+  const price = integer(price_minor, "selling price", 0);
+  const category = await sql(
+    db,
+    "SELECT default_revenue_group FROM categories WHERE id=? AND business_id=? AND is_active=1",
+    category_id,
+    business2
+  ).first();
+  if (!category) throw new PosError(404, "CATEGORY_NOT_FOUND", "Choose an active category from this business.");
+  return catalog.create(env, business2, {
+    nameKm: name.trim(),
+    code: code.trim(),
+    categoryId: category_id,
+    revenueGroup: category.default_revenue_group ?? "general",
+    priceCents: price / (currency === "USD" ? 100 : 1),
+    ...media_id && { mediaIds: [media_id], primaryMediaId: media_id }
+  }, false, (writes, result) => command.commit(201, {
+    manager: true,
+    allowStoreAuthority: true,
+    query: "EXISTS (SELECT 1 FROM categories WHERE business_id=? AND id=? AND is_active=1)",
+    params: [business2, category_id]
+  }, writes, { query: "SELECT json(?)", params: [JSON.stringify(result)] }));
+}
+__name(manageProducts, "manageProducts");
+
 // ../../shared/booking.ts
 var bookingDefaults = {
   slotMinutes: 30,
@@ -6131,10 +6678,10 @@ function validateWebhookTemplate(body, table, event, includeBookingContact, form
     throw new Error(format === "text" ? "Enter a text body." : "Enter a valid JSON value.");
   if (new TextEncoder().encode(JSON.stringify(body)).length > 64 * 1024)
     throw new Error("The body template must be at most 64 KB.");
-  const fields2 = webhookFields(table, includeBookingContact);
+  const fields3 = webhookFields(table, includeBookingContact);
   function validateToken(token) {
     const [source, field] = token.split(".");
-    if (field ? !Object.hasOwn(fields2, field) || source === "previous" && event !== "updated" : !contextFields.includes(source)) throw new Error("Unsupported body placeholder: " + token);
+    if (field ? !Object.hasOwn(fields3, field) || source === "previous" && event !== "updated" : !contextFields.includes(source)) throw new Error("Unsupported body placeholder: " + token);
   }
   __name(validateToken, "validateToken");
   if (format === "text") {
@@ -6303,9 +6850,9 @@ async function send(env, job) {
     headers.set("x-emenu-delivery-id", job.id);
     headers.set("x-emenu-event", job.event);
     if (!headers.has("idempotency-key")) headers.set("idempotency-key", job.id);
-    const fields2 = webhookFields(job.table, Boolean(job.includeContact));
+    const fields3 = webhookFields(job.table, Boolean(job.includeContact));
     const snapshot = /* @__PURE__ */ __name((value) => Object.fromEntries(
-      Object.entries(JSON.parse(value)).filter(([field]) => Object.hasOwn(fields2, field))
+      Object.entries(JSON.parse(value)).filter(([field]) => Object.hasOwn(fields3, field))
     ), "snapshot");
     const template = JSON.parse(job.bodyJson);
     const record = snapshot(job.recordJson);
@@ -6478,8 +7025,8 @@ function object3(value, field) {
   return value;
 }
 __name(object3, "object");
-function knownFields(row, fields2, field) {
-  const unknown = Object.keys(row).find((key) => !fields2.includes(key));
+function knownFields(row, fields3, field) {
+  const unknown = Object.keys(row).find((key) => !fields3.includes(key));
   if (unknown)
     throw new SyncError(
       `${field}.${unknown}: is not a supported writable field`
@@ -6491,12 +7038,12 @@ function snakeCase(value) {
 }
 __name(snakeCase, "snakeCase");
 function syncFields(row, internalFields, wireNames = {}) {
-  const fields2 = {};
+  const fields3 = {};
   for (const key of internalFields) {
     const wireName = wireNames[key] ?? snakeCase(key);
-    if (has(row, wireName)) fields2[key] = row[wireName];
+    if (has(row, wireName)) fields3[key] = row[wireName];
   }
-  return fields2;
+  return fields3;
 }
 __name(syncFields, "syncFields");
 function text(value, field, max, nullable = false) {
@@ -7150,10 +7697,10 @@ function rowChunks(rows) {
   const chunks = [];
   let current = [];
   let bytes = 2;
-  const encoder4 = new TextEncoder();
+  const encoder5 = new TextEncoder();
   for (const row of rows) {
     const json4 = JSON.stringify(row);
-    const length = encoder4.encode(json4).byteLength + 1;
+    const length = encoder5.encode(json4).byteLength + 1;
     if (current.length && (current.length === 50 || bytes + length > 128 * 1024)) {
       chunks.push(`[${current.join(",")}]`);
       current = [];
@@ -8240,6 +8787,1025 @@ async function handleScopedPosOrders(request, env, execution, businessId, readOn
 }
 __name(handleScopedPosOrders, "handleScopedPosOrders");
 
+// ../../shared/customerDisplayAppearance.ts
+var customerDisplayAppearanceFields = {
+  "background": {
+    "group": "colors",
+    "kind": "color",
+    "label": "Screen background",
+    "value": "#F6F5EF"
+  },
+  "surface": {
+    "group": "colors",
+    "kind": "color",
+    "label": "Card background",
+    "value": "#FFFFFF"
+  },
+  "primary": {
+    "group": "colors",
+    "kind": "color",
+    "label": "Primary / total background",
+    "value": "#124D42"
+  },
+  "on_primary": {
+    "group": "colors",
+    "kind": "color",
+    "label": "Text on primary",
+    "value": "#FFFFFF"
+  },
+  "text": {
+    "group": "colors",
+    "kind": "color",
+    "label": "Main text",
+    "value": "#16382F"
+  },
+  "muted": {
+    "group": "colors",
+    "kind": "color",
+    "label": "Secondary text",
+    "value": "#6A7B72"
+  },
+  "accent": {
+    "group": "colors",
+    "kind": "color",
+    "label": "Accent / welcome icon",
+    "value": "#E6C784"
+  },
+  "border": {
+    "group": "colors",
+    "kind": "color",
+    "label": "Borders and separators",
+    "value": "#E5E7EB"
+  },
+  "promotion_start": {
+    "group": "colors",
+    "kind": "color",
+    "label": "Welcome background",
+    "value": "#124D42"
+  },
+  "promotion_end": {
+    "group": "colors",
+    "kind": "color",
+    "label": "Welcome gradient end",
+    "value": "#082B26"
+  },
+  "promotion_text": {
+    "group": "colors",
+    "kind": "color",
+    "label": "Welcome text",
+    "value": "#FFFFFF"
+  },
+  "success": {
+    "group": "colors",
+    "kind": "color",
+    "label": "Success icon",
+    "value": "#124D42"
+  },
+  "success_background": {
+    "group": "colors",
+    "kind": "color",
+    "label": "Success icon background",
+    "value": "#E5F2EA"
+  },
+  "quantity_background": {
+    "group": "colors",
+    "kind": "color",
+    "label": "Quantity badge background",
+    "value": "#F6F5EF"
+  },
+  "alternate_row": {
+    "group": "colors",
+    "kind": "color",
+    "label": "Alternate row background",
+    "value": "#F3F6F4"
+  },
+  "body_font": {
+    "group": "fonts",
+    "kind": "choice",
+    "label": "Body font",
+    "value": "auto",
+    "choices": {
+      "auto": "Follow language",
+      "system": "System sans serif",
+      "noto_sans": "Noto Sans",
+      "noto_khmer": "Noto Sans Khmer",
+      "battambang": "Battambang",
+      "arimo": "Arimo",
+      "moul": "Moul"
+    }
+  },
+  "heading_font": {
+    "group": "fonts",
+    "kind": "choice",
+    "label": "Heading font",
+    "value": "auto",
+    "choices": {
+      "auto": "Follow language",
+      "system": "System sans serif",
+      "noto_sans": "Noto Sans",
+      "noto_khmer": "Noto Sans Khmer",
+      "battambang": "Battambang",
+      "arimo": "Arimo",
+      "moul": "Moul"
+    }
+  },
+  "body_weight": {
+    "group": "fonts",
+    "kind": "choice",
+    "label": "Body font weight",
+    "value": "400",
+    "choices": {
+      "300": "Light",
+      "400": "Regular",
+      "500": "Medium",
+      "600": "Semibold",
+      "700": "Bold",
+      "800": "Extra bold"
+    }
+  },
+  "heading_weight": {
+    "group": "fonts",
+    "kind": "choice",
+    "label": "Heading font weight",
+    "value": "700",
+    "choices": {
+      "400": "Regular",
+      "500": "Medium",
+      "600": "Semibold",
+      "700": "Bold",
+      "800": "Extra bold",
+      "900": "Black"
+    }
+  },
+  "font_scale": {
+    "group": "fonts",
+    "kind": "number",
+    "label": "Overall text scale",
+    "value": 1,
+    "min": 0.7,
+    "max": 1.8,
+    "step": 0.05,
+    "unit": "\xD7"
+  },
+  "line_height": {
+    "group": "fonts",
+    "kind": "number",
+    "label": "Text line height",
+    "value": 1.4,
+    "min": 1,
+    "max": 2,
+    "step": 0.05,
+    "unit": "\xD7"
+  },
+  "letter_spacing": {
+    "group": "fonts",
+    "kind": "number",
+    "label": "Letter spacing",
+    "value": 0,
+    "min": 0,
+    "max": 3,
+    "step": 0.1,
+    "unit": "px"
+  },
+  "business_size": {
+    "group": "sizes",
+    "kind": "number",
+    "label": "Business name",
+    "value": 24,
+    "min": 12,
+    "max": 54,
+    "step": 1,
+    "unit": "px"
+  },
+  "heading_size": {
+    "group": "sizes",
+    "kind": "number",
+    "label": "Order heading",
+    "value": 32,
+    "min": 16,
+    "max": 72,
+    "step": 1,
+    "unit": "px"
+  },
+  "body_size": {
+    "group": "sizes",
+    "kind": "number",
+    "label": "Body / instructions",
+    "value": 18,
+    "min": 10,
+    "max": 36,
+    "step": 1,
+    "unit": "px"
+  },
+  "item_size": {
+    "group": "sizes",
+    "kind": "number",
+    "label": "Product name",
+    "value": 20,
+    "min": 12,
+    "max": 44,
+    "step": 1,
+    "unit": "px"
+  },
+  "detail_size": {
+    "group": "sizes",
+    "kind": "number",
+    "label": "Modifiers / portions",
+    "value": 14,
+    "min": 9,
+    "max": 32,
+    "step": 1,
+    "unit": "px"
+  },
+  "quantity_size": {
+    "group": "sizes",
+    "kind": "number",
+    "label": "Quantity",
+    "value": 16,
+    "min": 10,
+    "max": 36,
+    "step": 1,
+    "unit": "px"
+  },
+  "price_size": {
+    "group": "sizes",
+    "kind": "number",
+    "label": "Line prices",
+    "value": 20,
+    "min": 12,
+    "max": 48,
+    "step": 1,
+    "unit": "px"
+  },
+  "summary_label_size": {
+    "group": "sizes",
+    "kind": "number",
+    "label": "Summary labels",
+    "value": 16,
+    "min": 10,
+    "max": 36,
+    "step": 1,
+    "unit": "px"
+  },
+  "summary_value_size": {
+    "group": "sizes",
+    "kind": "number",
+    "label": "Summary amounts",
+    "value": 18,
+    "min": 12,
+    "max": 48,
+    "step": 1,
+    "unit": "px"
+  },
+  "total_label_size": {
+    "group": "sizes",
+    "kind": "number",
+    "label": "Total label",
+    "value": 22,
+    "min": 12,
+    "max": 48,
+    "step": 1,
+    "unit": "px"
+  },
+  "total_amount_size": {
+    "group": "sizes",
+    "kind": "number",
+    "label": "Order total amount",
+    "value": 38,
+    "min": 18,
+    "max": 96,
+    "step": 1,
+    "unit": "px"
+  },
+  "welcome_title_size": {
+    "group": "sizes",
+    "kind": "number",
+    "label": "Welcome title",
+    "value": 38,
+    "min": 18,
+    "max": 96,
+    "step": 1,
+    "unit": "px"
+  },
+  "welcome_subtitle_size": {
+    "group": "sizes",
+    "kind": "number",
+    "label": "Welcome subtitle",
+    "value": 18,
+    "min": 10,
+    "max": 44,
+    "step": 1,
+    "unit": "px"
+  },
+  "payment_title_size": {
+    "group": "sizes",
+    "kind": "number",
+    "label": "Payment heading",
+    "value": 32,
+    "min": 16,
+    "max": 72,
+    "step": 1,
+    "unit": "px"
+  },
+  "payment_amount_size": {
+    "group": "sizes",
+    "kind": "number",
+    "label": "Payment amount",
+    "value": 44,
+    "min": 20,
+    "max": 108,
+    "step": 1,
+    "unit": "px"
+  },
+  "bank_name_size": {
+    "group": "sizes",
+    "kind": "number",
+    "label": "Bank name",
+    "value": 20,
+    "min": 12,
+    "max": 48,
+    "step": 1,
+    "unit": "px"
+  },
+  "success_title_size": {
+    "group": "sizes",
+    "kind": "number",
+    "label": "Thank-you heading",
+    "value": 44,
+    "min": 20,
+    "max": 96,
+    "step": 1,
+    "unit": "px"
+  },
+  "screen_padding": {
+    "group": "layout",
+    "kind": "number",
+    "label": "Screen padding",
+    "value": 32,
+    "min": 0,
+    "max": 64,
+    "step": 1,
+    "unit": "px"
+  },
+  "card_padding": {
+    "group": "layout",
+    "kind": "number",
+    "label": "Card padding",
+    "value": 28,
+    "min": 8,
+    "max": 64,
+    "step": 1,
+    "unit": "px"
+  },
+  "gap": {
+    "group": "layout",
+    "kind": "number",
+    "label": "Panel spacing",
+    "value": 28,
+    "min": 4,
+    "max": 64,
+    "step": 1,
+    "unit": "px"
+  },
+  "row_spacing": {
+    "group": "layout",
+    "kind": "number",
+    "label": "Order row spacing",
+    "value": 22,
+    "min": 0,
+    "max": 48,
+    "step": 1,
+    "unit": "px"
+  },
+  "radius": {
+    "group": "layout",
+    "kind": "number",
+    "label": "Corner radius",
+    "value": 28,
+    "min": 0,
+    "max": 64,
+    "step": 1,
+    "unit": "px"
+  },
+  "border_width": {
+    "group": "layout",
+    "kind": "number",
+    "label": "Border thickness",
+    "value": 0,
+    "min": 0,
+    "max": 4,
+    "step": 1,
+    "unit": "px"
+  },
+  "shadow": {
+    "group": "layout",
+    "kind": "number",
+    "label": "Card shadow",
+    "value": 0,
+    "min": 0,
+    "max": 24,
+    "step": 1,
+    "unit": "px"
+  },
+  "logo_size": {
+    "group": "layout",
+    "kind": "number",
+    "label": "Logo size",
+    "value": 48,
+    "min": 24,
+    "max": 128,
+    "step": 1,
+    "unit": "px"
+  },
+  "welcome_icon_size": {
+    "group": "layout",
+    "kind": "number",
+    "label": "Welcome icon size",
+    "value": 64,
+    "min": 24,
+    "max": 128,
+    "step": 1,
+    "unit": "px"
+  },
+  "success_icon_size": {
+    "group": "layout",
+    "kind": "number",
+    "label": "Success icon size",
+    "value": 56,
+    "min": 24,
+    "max": 128,
+    "step": 1,
+    "unit": "px"
+  },
+  "qr_size": {
+    "group": "layout",
+    "kind": "number",
+    "label": "Maximum QR size",
+    "value": 320,
+    "min": 160,
+    "max": 520,
+    "step": 1,
+    "unit": "px"
+  },
+  "qr_margin": {
+    "group": "layout",
+    "kind": "number",
+    "label": "White QR margin",
+    "value": 20,
+    "min": 12,
+    "max": 48,
+    "step": 1,
+    "unit": "px"
+  },
+  "payment_card_width": {
+    "group": "layout",
+    "kind": "number",
+    "label": "Payment card width",
+    "value": 620,
+    "min": 360,
+    "max": 1e3,
+    "step": 1,
+    "unit": "px"
+  },
+  "success_card_width": {
+    "group": "layout",
+    "kind": "number",
+    "label": "Thank-you card width",
+    "value": 640,
+    "min": 360,
+    "max": 1e3,
+    "step": 1,
+    "unit": "px"
+  },
+  "split_min_width": {
+    "group": "layout",
+    "kind": "number",
+    "label": "Split layout minimum width",
+    "value": 1100,
+    "min": 800,
+    "max": 1800,
+    "step": 1,
+    "unit": "px"
+  },
+  "order_width_percent": {
+    "group": "layout",
+    "kind": "number",
+    "label": "Order column width",
+    "value": 55,
+    "min": 35,
+    "max": 75,
+    "step": 1,
+    "unit": "%"
+  },
+  "order_position": {
+    "group": "layout",
+    "kind": "choice",
+    "label": "Order column position",
+    "value": "right",
+    "choices": {
+      "left": "Left",
+      "right": "Right"
+    }
+  },
+  "header_alignment": {
+    "group": "layout",
+    "kind": "choice",
+    "label": "Business name alignment",
+    "value": "left",
+    "choices": {
+      "left": "Left",
+      "center": "Center",
+      "right": "Right"
+    }
+  },
+  "message_alignment": {
+    "group": "layout",
+    "kind": "choice",
+    "label": "Welcome / payment / success alignment",
+    "value": "center",
+    "choices": {
+      "left": "Left",
+      "center": "Center",
+      "right": "Right"
+    }
+  },
+  "welcome_icon": {
+    "group": "layout",
+    "kind": "choice",
+    "label": "Welcome symbol",
+    "value": "cafe",
+    "choices": {
+      "cafe": "Coffee cup",
+      "restaurant": "Restaurant",
+      "shopping_bag": "Shopping bag",
+      "heart": "Heart",
+      "star": "Star"
+    }
+  },
+  "show_header": {
+    "group": "visibility",
+    "kind": "boolean",
+    "label": "Show header",
+    "value": true
+  },
+  "show_logo": {
+    "group": "visibility",
+    "kind": "boolean",
+    "label": "Show business logo",
+    "value": true
+  },
+  "show_business_name": {
+    "group": "visibility",
+    "kind": "boolean",
+    "label": "Show business name",
+    "value": true
+  },
+  "show_header_badge": {
+    "group": "visibility",
+    "kind": "boolean",
+    "label": "Show header symbol",
+    "value": true
+  },
+  "show_welcome_icon": {
+    "group": "visibility",
+    "kind": "boolean",
+    "label": "Show welcome symbol",
+    "value": true
+  },
+  "show_order_subtitle": {
+    "group": "visibility",
+    "kind": "boolean",
+    "label": "Show order subtitle",
+    "value": true
+  },
+  "show_modifiers": {
+    "group": "visibility",
+    "kind": "boolean",
+    "label": "Show modifiers / portions",
+    "value": true
+  },
+  "show_quantities": {
+    "group": "visibility",
+    "kind": "boolean",
+    "label": "Show quantities",
+    "value": true
+  },
+  "show_prices": {
+    "group": "visibility",
+    "kind": "boolean",
+    "label": "Show line prices",
+    "value": true
+  },
+  "show_subtotal": {
+    "group": "visibility",
+    "kind": "boolean",
+    "label": "Show subtotal",
+    "value": true
+  },
+  "show_discount": {
+    "group": "visibility",
+    "kind": "boolean",
+    "label": "Show savings",
+    "value": true
+  },
+  "show_tax": {
+    "group": "visibility",
+    "kind": "boolean",
+    "label": "Show tax",
+    "value": true
+  },
+  "show_received": {
+    "group": "visibility",
+    "kind": "boolean",
+    "label": "Show received amounts",
+    "value": true
+  },
+  "show_change": {
+    "group": "visibility",
+    "kind": "boolean",
+    "label": "Show change",
+    "value": true
+  },
+  "show_success_icon": {
+    "group": "visibility",
+    "kind": "boolean",
+    "label": "Show success symbol",
+    "value": true
+  },
+  "show_success_progress": {
+    "group": "visibility",
+    "kind": "boolean",
+    "label": "Show thank-you countdown",
+    "value": true
+  },
+  "show_slide_dots": {
+    "group": "visibility",
+    "kind": "boolean",
+    "label": "Show slideshow indicators",
+    "value": true
+  },
+  "alternate_rows": {
+    "group": "visibility",
+    "kind": "boolean",
+    "label": "Alternate row backgrounds",
+    "value": false
+  },
+  "promotion_gradient": {
+    "group": "visibility",
+    "kind": "boolean",
+    "label": "Use welcome gradient",
+    "value": true
+  },
+  "logo_url": {
+    "group": "images",
+    "kind": "url",
+    "label": "Custom logo URL",
+    "value": ""
+  },
+  "background_image_url": {
+    "group": "images",
+    "kind": "url",
+    "label": "Screen background image URL",
+    "value": ""
+  },
+  "background_image_fit": {
+    "group": "images",
+    "kind": "choice",
+    "label": "Background image fit",
+    "value": "cover",
+    "choices": {
+      "cover": "Fill screen",
+      "contain": "Complete image"
+    }
+  },
+  "video_fit": {
+    "group": "images",
+    "kind": "choice",
+    "label": "Video fit",
+    "value": "contain",
+    "choices": {
+      "cover": "Fill promotion area",
+      "contain": "Complete video"
+    }
+  },
+  "background_image_opacity": {
+    "group": "images",
+    "kind": "number",
+    "label": "Background image opacity",
+    "value": 0.2,
+    "min": 0,
+    "max": 1,
+    "step": 0.05,
+    "unit": "\xD7"
+  },
+  "message_welcome": {
+    "group": "messages",
+    "kind": "text",
+    "label": "Welcome title",
+    "value": "",
+    "maxLength": 300
+  },
+  "message_welcome_hint": {
+    "group": "messages",
+    "kind": "text",
+    "label": "Welcome subtitle",
+    "value": "",
+    "maxLength": 300
+  },
+  "message_order": {
+    "group": "messages",
+    "kind": "text",
+    "label": "Order heading",
+    "value": "",
+    "maxLength": 300
+  },
+  "message_order_hint": {
+    "group": "messages",
+    "kind": "text",
+    "label": "Order subtitle",
+    "value": "",
+    "maxLength": 300
+  },
+  "message_scan": {
+    "group": "messages",
+    "kind": "text",
+    "label": "Payment heading",
+    "value": "",
+    "maxLength": 300
+  },
+  "message_scan_hint": {
+    "group": "messages",
+    "kind": "text",
+    "label": "Payment instructions",
+    "value": "",
+    "maxLength": 300
+  },
+  "message_thank_you": {
+    "group": "messages",
+    "kind": "text",
+    "label": "Thank-you heading",
+    "value": "",
+    "maxLength": 300
+  },
+  "message_thank_you_hint": {
+    "group": "messages",
+    "kind": "text",
+    "label": "Thank-you message",
+    "value": "",
+    "maxLength": 300
+  },
+  "message_total": {
+    "group": "messages",
+    "kind": "text",
+    "label": "Total label",
+    "value": "",
+    "maxLength": 300
+  },
+  "message_subtotal": {
+    "group": "messages",
+    "kind": "text",
+    "label": "Subtotal label",
+    "value": "",
+    "maxLength": 300
+  },
+  "message_discount": {
+    "group": "messages",
+    "kind": "text",
+    "label": "Savings label",
+    "value": "",
+    "maxLength": 300
+  },
+  "message_tax": {
+    "group": "messages",
+    "kind": "text",
+    "label": "Tax label",
+    "value": "",
+    "maxLength": 300
+  },
+  "message_paid": {
+    "group": "messages",
+    "kind": "text",
+    "label": "Payment complete label",
+    "value": "",
+    "maxLength": 300
+  },
+  "message_received": {
+    "group": "messages",
+    "kind": "text",
+    "label": "Received label",
+    "value": "",
+    "maxLength": 300
+  },
+  "message_change": {
+    "group": "messages",
+    "kind": "text",
+    "label": "Change label",
+    "value": "",
+    "maxLength": 300
+  },
+  "transition_ms": {
+    "group": "motion",
+    "kind": "number",
+    "label": "Screen transition duration",
+    "value": 320,
+    "min": 0,
+    "max": 1200,
+    "step": 20,
+    "unit": "ms"
+  },
+  "slide_transition_ms": {
+    "group": "motion",
+    "kind": "number",
+    "label": "Slideshow transition duration",
+    "value": 700,
+    "min": 0,
+    "max": 2e3,
+    "step": 50,
+    "unit": "ms"
+  }
+};
+
+// worker/posCustomerDisplay.ts
+var imageTypes = /* @__PURE__ */ new Set(["image/png", "image/jpeg", "image/webp"]);
+var imageLimit = 8 * 1024 * 1024;
+var videoLimit = 50 * 1024 * 1024;
+function readCustomerDisplaySettings(value) {
+  const input = object(value);
+  if ((input.schema_version ?? 1) !== 1) invalid("Unsupported customer display settings version");
+  if (!Array.isArray(input.media ?? []) || (input.media ?? []).length > 10) invalid("Choose up to 10 promotion items");
+  const bankQr = object(input.bank_qr ?? {});
+  if (Object.keys(bankQr).length > 60) invalid("Too many bank QR images");
+  return {
+    schema_version: 1,
+    ...input.appearance === void 0 ? {} : { appearance: readCustomerDisplayAppearance(input.appearance) },
+    enabled: boolean(input.enabled ?? false, "enabled"),
+    auto_launch: boolean(input.auto_launch ?? false, "auto_launch"),
+    promotion_mode: choice(input.promotion_mode ?? "image", "promotion_mode", ["image", "slideshow", "video"]),
+    image_fit: choice(input.image_fit ?? "cover", "image_fit", ["cover", "contain"]),
+    layout: choice(input.layout ?? "automatic", "layout", ["automatic", "orders_only"]),
+    language: choice(input.language ?? "follow_pos", "language", ["follow_pos", "en", "km"]),
+    slide_seconds: integer(input.slide_seconds ?? 8, "slide_seconds", 3, 60),
+    success_seconds: integer(input.success_seconds ?? 6, "success_seconds", 5, 7),
+    media: (input.media ?? []).map((item) => {
+      const media = object(item);
+      return { url: mediaUrl(media.url), type: choice(media.type, "media type", ["image", "video"]) };
+    }),
+    bank_qr: Object.fromEntries(Object.entries(bankQr).map(([id2, url]) => {
+      if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id2)) invalid("Invalid QR payment type");
+      return [id2, mediaUrl(url)];
+    }))
+  };
+}
+__name(readCustomerDisplaySettings, "readCustomerDisplaySettings");
+function readCustomerDisplayAppearance(value) {
+  const input = object(value), result = {};
+  for (const [key, field] of Object.entries(customerDisplayAppearanceFields)) {
+    const candidate = input[key] ?? field.value;
+    switch (field.kind) {
+      case "boolean":
+        result[key] = boolean(candidate, key);
+        break;
+      case "number":
+        if (typeof candidate !== "number" || !Number.isFinite(candidate) || candidate < field.min || candidate > field.max) invalid(`Invalid ${field.label}`);
+        result[key] = candidate;
+        break;
+      case "color":
+        if (typeof candidate !== "string" || !/^#[0-9a-fA-F]{6}$/.test(candidate)) invalid(`Invalid ${field.label}`);
+        result[key] = candidate.toUpperCase();
+        break;
+      case "choice":
+        if (typeof candidate !== "string" || !Object.hasOwn(field.choices, candidate)) invalid(`Invalid ${field.label}`);
+        result[key] = candidate;
+        break;
+      case "url":
+        result[key] = candidate === "" ? "" : mediaUrl(candidate);
+        break;
+      case "text":
+        if (typeof candidate !== "string" || candidate.length > field.maxLength) invalid(`Invalid ${field.label}`);
+        result[key] = candidate.trim();
+        break;
+    }
+  }
+  return result;
+}
+__name(readCustomerDisplayAppearance, "readCustomerDisplayAppearance");
+function mediaUrl(value) {
+  const text2 = string(value, "media URL", 2048);
+  if (/^\/media\/[a-zA-Z0-9_-]{1,80}$/.test(text2)) return text2;
+  let url;
+  try {
+    url = new URL(text2);
+  } catch {
+    invalid("Enter an HTTP or HTTPS media URL");
+  }
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || !url.hostname) invalid("Enter an HTTP or HTTPS media URL");
+  return url.toString();
+}
+__name(mediaUrl, "mediaUrl");
+async function normalizeSettings(env, context, value, origin) {
+  async function asset(url, video, qr = false) {
+    const parsed = new URL(url, origin);
+    if (parsed.origin !== origin || !parsed.pathname.startsWith("/media/")) return url;
+    const id2 = parsed.pathname.slice(7);
+    if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id2) || parsed.search || parsed.hash) invalid("Invalid uploaded media reference");
+    const stored = await sql(env.DB, "SELECT content_type,size_bytes FROM media WHERE id=? AND business_id=?", id2, context.identity.business_id).first();
+    if (!stored || !(video ? stored.content_type === "video/mp4" : imageTypes.has(stored.content_type)) || stored.size_bytes > (qr ? 2 * 1024 * 1024 : video ? videoLimit : imageLimit)) invalid("Choose a supported media file uploaded by this business");
+    return "/media/" + id2;
+  }
+  __name(asset, "asset");
+  const available = new Set(context.config.payment_types.map((type) => type.id));
+  const banks = Object.keys(value.bank_qr);
+  if (banks.length) {
+    const result = await sql(env.DB, "SELECT id FROM pos_payment_types WHERE business_id=? AND kind='qr'", context.identity.business_id).all();
+    const qrTypes = new Set(result.results.map((type) => type.id));
+    for (const bank of banks) if (!available.has(bank) || !qrTypes.has(bank)) invalid("Choose a QR payment method from this POS profile");
+  }
+  return {
+    ...value,
+    ...value.appearance ? { appearance: {
+      ...value.appearance,
+      logo_url: value.appearance.logo_url ? await asset(value.appearance.logo_url, false) : "",
+      background_image_url: value.appearance.background_image_url ? await asset(value.appearance.background_image_url, false) : ""
+    } } : {},
+    media: await Promise.all(value.media.map(async (item) => ({ ...item, url: await asset(item.url, item.type === "video") }))),
+    bank_qr: Object.fromEntries(await Promise.all(Object.entries(value.bank_qr).map(async ([bank, url]) => [bank, await asset(url, false, true)])))
+  };
+}
+__name(normalizeSettings, "normalizeSettings");
+function validateCustomerDisplayUpload(mime, size, prefix) {
+  const ascii = /* @__PURE__ */ __name((start, count) => String.fromCharCode(...prefix.slice(start, start + count)), "ascii");
+  const valid = prefix.length >= 12 && (mime === "image/png" && prefix[0] === 137 && ascii(1, 3) === "PNG" || mime === "image/jpeg" && prefix[0] === 255 && prefix[1] === 216 && prefix[2] === 255 || mime === "image/webp" && ascii(0, 4) === "RIFF" && ascii(8, 4) === "WEBP" || mime === "video/mp4" && ascii(4, 4) === "ftyp");
+  if (!valid || size < 12 || size > (mime === "video/mp4" ? videoLimit : imageLimit)) invalid("Upload PNG, JPG, WebP up to 8 MiB or MP4 up to 50 MiB");
+}
+__name(validateCustomerDisplayUpload, "validateCustomerDisplayUpload");
+async function customerDisplaySettings(request, env, context, readOnly) {
+  if (request.method === "GET") return respond({ settings: JSON.parse(context.profile.config_json).customer_display ?? readCustomerDisplaySettings({}), version: context.profile.version });
+  if (request.method !== "PUT") return new Response(null, { status: 405, headers: { Allow: "GET, PUT" } });
+  requireOwner(context, readOnly);
+  const body = await bodyOf(request, 256 * 1024);
+  const version = integer(body.version, "version", 0);
+  const incoming = object(body.settings);
+  const previous = JSON.parse(context.profile.config_json).customer_display?.appearance;
+  const proposed = readCustomerDisplaySettings(body.settings);
+  if (incoming.appearance === void 0 && previous) proposed.appearance = readCustomerDisplayAppearance(previous);
+  const settings = await normalizeSettings(env, context, proposed, new URL(request.url).origin);
+  const saved = await sql(
+    env.DB,
+    `UPDATE pos_profiles SET
+    config_json=json_set(config_json,'$.customer_display',json(?1)),
+    pending_config_json=CASE WHEN pending_config_json IS NULL THEN NULL ELSE json_set(pending_config_json,'$.customer_display',json(?1)) END,
+    version=version+1 WHERE business_id=?2 AND id=?3 AND is_active=1 AND version=?4 RETURNING version`,
+    JSON.stringify(settings),
+    context.identity.business_id,
+    context.profile.id,
+    version
+  ).first();
+  if (!saved) throw new PosError(409, "SETTINGS_CHANGED", "Settings changed. Reload the customer display settings and try again.");
+  return respond({ settings, version: saved.version });
+}
+__name(customerDisplaySettings, "customerDisplaySettings");
+function requireOwner(context, readOnly) {
+  if (context.identity.role !== "owner") throw new PosError(403, "OWNER_REQUIRED", "Only the owner may change customer display settings");
+  if (readOnly) throw new PosError(402, "READ_ONLY", "The profile is read only");
+}
+__name(requireOwner, "requireOwner");
+async function uploadCustomerDisplayMedia(request, env, context, readOnly) {
+  if (request.method !== "POST") return new Response(null, { status: 405 });
+  requireOwner(context, readOnly);
+  const length = Number(request.headers.get("content-length") ?? 0);
+  if (length > videoLimit + 65536) invalid("Media exceeds 50 MiB");
+  let form;
+  try {
+    form = await request.formData();
+  } catch {
+    invalid("Upload media as multipart/form-data");
+  }
+  const file = form.get("file");
+  if (!(file instanceof File)) invalid("Choose a media file");
+  const prefix = new Uint8Array(await file.slice(0, 32).arrayBuffer());
+  validateCustomerDisplayUpload(file.type, file.size, prefix);
+  const id2 = "cdm_" + crypto.randomUUID().replaceAll("-", "");
+  const key = `${context.identity.business_id}/customer-display/${id2}`;
+  await env.MEDIA.put(key, file.stream(), { httpMetadata: { contentType: file.type } });
+  try {
+    await sql(
+      env.DB,
+      "INSERT INTO media(id,business_id,object_key,filename,content_type,size_bytes) VALUES(?,?,?,?,?,?)",
+      id2,
+      context.identity.business_id,
+      key,
+      file.name.slice(0, 200),
+      file.type,
+      file.size
+    ).run();
+  } catch (error3) {
+    await env.MEDIA.delete(key);
+    throw error3;
+  }
+  return respond({ url: "/media/" + id2, type: file.type.startsWith("video/") ? "video" : "image", bytes: file.size }, 201);
+}
+__name(uploadCustomerDisplayMedia, "uploadCustomerDisplayMedia");
+
 // worker/bookingSettings.ts
 var bookingPolicyJoins = `
   LEFT JOIN business_booking_settings settings ON settings.business_id=b.id
@@ -8904,8 +10470,8 @@ var telegramExamples = {
 var businessJson = `json_object('id',b.id,'name',b.name,'slug',b.slug,'currency',b.currency,'timezone',b.timezone)`;
 var branchJson = `CASE WHEN br.id IS NOT NULL THEN
   json_object('id',br.id,'name',br.name,'slug',br.slug,'address',br.address,'phone',br.phone) END`;
-function parseFields(row, fields2) {
-  for (const name of fields2) {
+function parseFields(row, fields3) {
+  for (const name of fields3) {
     const value = row[name];
     if (typeof value === "string")
       row[name] = JSON.parse(value);
@@ -9592,11 +11158,11 @@ function arrivalSlots(date, business2, blockedDates, now) {
     hourCycle: "h23"
   });
   function localStamp(instant) {
-    const fields2 = Object.fromEntries(
+    const fields3 = Object.fromEntries(
       formatter.formatToParts(instant).map(({ type, value }) => [type, value])
     );
     return Date.parse(
-      `${fields2.year}-${fields2.month}-${fields2.day}T${fields2.hour}:${fields2.minute}:00Z`
+      `${fields3.year}-${fields3.month}-${fields3.day}T${fields3.hour}:${fields3.minute}:00Z`
     );
   }
   __name(localStamp, "localStamp");
@@ -9811,7 +11377,7 @@ async function publicBookings(request, url, env, slug2, execution) {
       "BOOKING_SLOT_UNAVAILABLE"
     );
   const reference2 = `BK-${crypto.randomUUID().replace(/-/g, "").slice(0, 16).toUpperCase()}`;
-  const insert = env.DB.prepare(
+  const insert2 = env.DB.prepare(
     `INSERT INTO bookings
     (id,business_id,branch_id,submission_id,request_hash,arrival_date,arrival_time,arrival_at,timezone,pax,
       guest_name,guest_phone,preference,preference_text,note,terms_language,terms_version,terms_text)
@@ -9847,7 +11413,7 @@ async function publicBookings(request, url, env, slug2, execution) {
     business2.hoursJson
   );
   const [insertedBooking] = await env.DB.batch([
-    insert,
+    insert2,
     captureWebhook(env.DB, "bookings", "inserted", "r.business_id=? AND r.id=?", [business2.id, reference2])
   ]);
   const inserted = insertedBooking.results[0];
@@ -10307,7 +11873,7 @@ async function handleMiniAppApi(request, env, execution) {
       if (typeof body.code !== "string" || !/^[0-9a-f]{64}$/.test(body.code))
         throw new PosError(401, "MINI_APP_CODE", "Invalid launch code");
       const hash3 = await digest(body.code), token = secret();
-      const [insert] = await env.DB.batch([
+      const [insert2] = await env.DB.batch([
         sql(
           env.DB,
           `INSERT INTO mini_app_sessions(token_hash,parent_token_hash,business_id,branch_id,app_id,app_revision,grant_revision,expires_at)
@@ -10324,7 +11890,7 @@ async function handleMiniAppApi(request, env, execution) {
           key
         )
       ]);
-      if (!insert.meta.changes)
+      if (!insert2.meta.changes)
         throw new PosError(
           401,
           "MINI_APP_CODE",
@@ -10765,16 +12331,16 @@ var customerFields = {
   photo: 2048
 };
 function parseCustomer(body, creating) {
-  const fields2 = {};
-  if (creating || body.name !== void 0) fields2.name = string(body.name, "name");
+  const fields3 = {};
+  if (creating || body.name !== void 0) fields3.name = string(body.name, "name");
   for (const [field, limit] of Object.entries(customerFields)) {
-    if (body[field] !== void 0) fields2[field] = optionalText(body[field], field, limit);
+    if (body[field] !== void 0) fields3[field] = optionalText(body[field], field, limit);
   }
-  if (fields2.customer_group_id) recordId(fields2.customer_group_id, "customer_group_id");
-  if (fields2.dob && !validBookingDate(fields2.dob)) invalid("Enter a valid date of birth (YYYY-MM-DD)");
-  if (fields2.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fields2.email)) invalid("Enter a valid email address");
-  if (fields2.photo) {
-    const url = URL.parse(fields2.photo);
+  if (fields3.customer_group_id) recordId(fields3.customer_group_id, "customer_group_id");
+  if (fields3.dob && !validBookingDate(fields3.dob)) invalid("Enter a valid date of birth (YYYY-MM-DD)");
+  if (fields3.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fields3.email)) invalid("Enter a valid email address");
+  if (fields3.photo) {
+    const url = URL.parse(fields3.photo);
     if (!url || !["https:", "http:"].includes(url.protocol) || url.username || url.password)
       invalid("Enter an HTTP or HTTPS photo URL");
   }
@@ -10782,7 +12348,7 @@ function parseCustomer(body, creating) {
   for (const field of ["is_membership", "allow_credit"]) {
     if (body[field] !== void 0) flags[field] = Number(boolean(body[field], field));
   }
-  return { ...fields2, ...flags };
+  return { ...fields3, ...flags };
 }
 __name(parseCustomer, "parseCustomer");
 function customerWriteError(error3) {
@@ -10795,11 +12361,11 @@ function groupCondition(businessId, group) {
   return group ? { query: "EXISTS (SELECT 1 FROM pos_customer_groups WHERE business_id=? AND id=?)", params: [businessId, group] } : { query: "1", params: [] };
 }
 __name(groupCondition, "groupCondition");
-function customerWrite(db, businessId, record, creating, fields2) {
-  const columns2 = Object.keys(fields2);
+function customerWrite(db, businessId, record, creating, fields3) {
+  const columns2 = Object.keys(fields3);
   if (!columns2.length) return null;
-  const values = Object.values(fields2);
-  const group = groupCondition(businessId, fields2.customer_group_id);
+  const values = Object.values(fields3);
+  const group = groupCondition(businessId, fields3.customer_group_id);
   return creating ? sql(
     db,
     `INSERT INTO pos_customers (id,business_id,${columns2.join(",")})
@@ -10821,9 +12387,9 @@ function customerWrite(db, businessId, record, creating, fields2) {
 __name(customerWrite, "customerWrite");
 var maxPhotoBytes = 256 * 1024;
 var maxEncodedPhotoBytes = 4 * Math.ceil(maxPhotoBytes / 3);
-var imageTypes = /* @__PURE__ */ new Set(["image/jpeg", "image/png", "image/webp"]);
+var imageTypes2 = /* @__PURE__ */ new Set(["image/jpeg", "image/png", "image/webp"]);
 function validateCustomerPhoto(contentType, image) {
-  if (!imageTypes.has(contentType) || image.byteLength === 0 || image.byteLength > maxPhotoBytes)
+  if (!imageTypes2.has(contentType) || image.byteLength === 0 || image.byteLength > maxPhotoBytes)
     invalid("Upload a JPG, PNG or WebP photo up to 256 KB");
   const start = String.fromCharCode(...new Uint8Array(image, 0, Math.min(12, image.byteLength)));
   const valid = contentType === "image/webp" ? start.startsWith("RIFF") && start.slice(8, 12) === "WEBP" : contentType === "image/png" ? start.startsWith("\x89PNG\r\n\n") : start.startsWith("\xFF\xD8\xFF");
@@ -10865,7 +12431,7 @@ async function customerUpload(request) {
   const data = form.get("customer");
   const file = form.get("photo");
   if (typeof data !== "string") invalid("Send customer data");
-  if (!(file instanceof File) || file.size === 0 || file.size > maxPhotoBytes || !imageTypes.has(file.type))
+  if (!(file instanceof File) || file.size === 0 || file.size > maxPhotoBytes || !imageTypes2.has(file.type))
     invalid("Upload a JPG, PNG or WebP photo up to 256 KB");
   let body;
   try {
@@ -10897,21 +12463,21 @@ async function readRegisterCustomerPhoto(context, id2) {
 }
 __name(readRegisterCustomerPhoto, "readRegisterCustomerPhoto");
 async function saveCustomer(db, businessId, body, record, creating, upload) {
-  const fields2 = parseCustomer(body, creating);
-  if (upload) fields2.photo = null;
-  const statements = customerWrites(db, businessId, record, creating, fields2, upload);
+  const fields3 = parseCustomer(body, creating);
+  if (upload) fields3.photo = null;
+  const statements = customerWrites(db, businessId, record, creating, fields3, upload);
   if (!statements.length) return;
   const [result] = await db.batch(statements).catch(customerWriteError);
   if (result.meta.changes) return;
-  const group = fields2.customer_group_id;
+  const group = fields3.customer_group_id;
   if (group && !await sql(db, "SELECT 1 FROM pos_customer_groups WHERE business_id=? AND id=?", businessId, group).first())
     invalid("Choose a customer group from this business");
   if (!creating) missing("Customer");
   conflict("The customer group changed. Refresh and retry.");
 }
 __name(saveCustomer, "saveCustomer");
-function customerWrites(db, businessId, record, creating, fields2, upload) {
-  const write = customerWrite(db, businessId, record, creating, fields2);
+function customerWrites(db, businessId, record, creating, fields3, upload) {
+  const write = customerWrite(db, businessId, record, creating, fields3);
   if (!write) return [];
   const statements = [write];
   if (upload) {
@@ -10924,7 +12490,7 @@ function customerWrites(db, businessId, record, creating, fields2, upload) {
       upload.contentType,
       upload.image
     ));
-  } else if (fields2.photo !== void 0) {
+  } else if (fields3.photo !== void 0) {
     statements.push(sql(db, "DELETE FROM pos_customer_photos WHERE customer_id=? AND changes()=1", record));
   }
   return statements;
@@ -10979,10 +12545,10 @@ async function registerCustomerDirectory(request, url, context, resource, id2, r
     }
     const creating = !id2;
     const record = id2 ?? newId("posc");
-    const fields2 = parseCustomer(command.body, creating);
+    const fields3 = parseCustomer(command.body, creating);
     const upload = registerPhotoUpload(command.body.photo_upload);
-    if (upload) fields2.photo = null;
-    const group = groupCondition(businessId, fields2.customer_group_id);
+    if (upload) fields3.photo = null;
+    const group = groupCondition(businessId, fields3.customer_group_id);
     if (!await sql(db, `SELECT 1 WHERE ${group.query}`, ...group.params).first())
       invalid("Choose a customer group from this business");
     const matching = `${customerFrom} AND c.id=?`;
@@ -10992,7 +12558,7 @@ async function registerCustomerDirectory(request, url, context, resource, id2, r
       query: creating ? group.query : `${group.query} AND EXISTS (SELECT 1 ${matching})`,
       params: creating ? group.params : [...group.params, ...params],
       allowStoreAuthority: true
-    }, customerWrites(db, businessId, record, creating, fields2, upload), {
+    }, customerWrites(db, businessId, record, creating, fields3, upload), {
       query: `SELECT ${jsonRow("c", customerColumns, { customer_group_name: "g.name", has_uploaded_photo: hasCustomerPhoto })} ${matching}`,
       params
     });
@@ -12032,6 +13598,234 @@ async function managePrinterProducts(request, url, db, businessId, printerId) {
 }
 __name(managePrinterProducts, "managePrinterProducts");
 
+// worker/posOperationCashDrawers.ts
+async function operationCashDrawers(db, businessId, kind, id2) {
+  const scope2 = kind === "working-days" ? "h.working_day_id" : "h.id";
+  const [shifts, counts, movements] = await db.batch([
+    sql(
+      db,
+      `SELECT h.id,h.document_number,h.closed_at,p.name AS profile_name FROM cashier_shifts h
+      JOIN pos_profiles p ON p.id=h.profile_id AND p.business_id=h.business_id
+      WHERE h.business_id=? AND ${scope2}=? ORDER BY h.opened_at,h.id`,
+      businessId,
+      id2
+    ),
+    sql(
+      db,
+      `SELECT c.* FROM cashier_shift_closing_counts c JOIN cashier_shifts h ON h.id=c.shift_id
+      WHERE h.business_id=? AND ${scope2}=? ORDER BY h.opened_at,h.id,c.payment_type_id,c.currency`,
+      businessId,
+      id2
+    ),
+    sql(
+      db,
+      `SELECT f.id,f.shift_id,h.document_number AS shift_number,p.name AS profile_name,
+      (SELECT json_extract(t.value,'$.name') FROM json_each(h.payment_types_json) t
+        WHERE json_extract(t.value,'$.id')=f.payment_type_id LIMIT 1) AS payment_type_name,
+      f.currency,f.kind,f.amount_minor,f.created_at,f.reason
+      FROM cash_floats f JOIN cashier_shifts h ON h.id=f.shift_id
+      JOIN pos_profiles p ON p.id=h.profile_id AND p.business_id=h.business_id
+      WHERE h.business_id=? AND ${scope2}=? AND EXISTS (SELECT 1 FROM json_each(h.payment_types_json) t
+        WHERE json_extract(t.value,'$.id')=f.payment_type_id AND json_extract(t.value,'$.kind')='cash')
+      ORDER BY f.created_at,f.id`,
+      businessId,
+      id2
+    )
+  ]);
+  const periods = shifts.results;
+  const balances = periods.length ? await db.batch(
+    periods.map((shift) => expectedCounts(db, shift.id))
+  ) : [];
+  const closing = counts.results;
+  const drawers = [];
+  periods.forEach((shift, index) => {
+    for (const balance of balances[index].results.filter(
+      (row) => row.payment_kind === "cash"
+    )) {
+      const saved = shift.closed_at ? closing.find(
+        (count) => count.shift_id === shift.id && count.payment_type_id === balance.payment_type_id && count.currency === balance.currency
+      ) : void 0;
+      const expected = saved?.expected_minor ?? balance.expected_minor;
+      drawers.push({
+        shift_id: shift.id,
+        shift_number: shift.document_number,
+        profile_name: shift.profile_name,
+        payment_type_id: balance.payment_type_id,
+        payment_type_name: saved?.payment_type_name ?? balance.payment_type_name,
+        currency: balance.currency,
+        opening_minor: balance.opening_minor,
+        // A closed drawer uses its saved reconciliation, even if the bill ledger later changes.
+        sales_minor: saved ? expected - balance.opening_minor - balance.cash_in_minor + balance.cash_out_minor : balance.sales_minor,
+        cash_in_minor: balance.cash_in_minor,
+        cash_out_minor: balance.cash_out_minor,
+        expected_minor: expected,
+        declared_minor: saved?.declared_minor ?? null,
+        variance_minor: saved?.variance_minor ?? null,
+        note: saved?.note ?? null
+      });
+    }
+  });
+  return {
+    cash_drawers: drawers,
+    cash_movements: movements.results
+  };
+}
+__name(operationCashDrawers, "operationCashDrawers");
+
+// worker/posOperationSummary.ts
+async function operationSummaryReport(db, businessId, role, kind, record) {
+  const column = kind === "working-days" ? "working_day_id" : "shift_id";
+  const context = { db, now: (/* @__PURE__ */ new Date()).toISOString(), identity: { role } };
+  const fingerprint = /* @__PURE__ */ __name(async () => {
+    const states = await db.batch([
+      sql(
+        db,
+        `SELECT count(*) AS count,coalesce(sum(s.revision),0) AS revision,
+    coalesce(sum(s.rowid),0) AS identities,max(s.updated_at) AS updated FROM sales s
+    WHERE s.business_id=? AND (s.${column}=? OR (s.status='cancelled' AND s.branch_id=?
+      ${kind === "cashier-shifts" ? "AND s.profile_id=?" : ""}
+      AND julianday(s.updated_at)>=julianday(?) AND julianday(s.updated_at)<=julianday(?)))`,
+        businessId,
+        record.id,
+        record.branch_id,
+        ...kind === "cashier-shifts" ? [record.profile_id] : [],
+        record.opened_at,
+        record.closed_at || context.now
+      ),
+      sql(
+        db,
+        `SELECT count(*) AS shifts,coalesce(sum(h.activity_revision),0) AS revision,
+        count(h.closed_at) AS closed FROM cashier_shifts h WHERE h.business_id=? AND h.${kind === "working-days" ? "working_day_id" : "id"}=?`,
+        businessId,
+        record.id
+      )
+    ]);
+    return states.map((state) => state.results);
+  }, "fingerprint");
+  const before = JSON.stringify(await fingerprint());
+  const [summary, sales, lines, profiles, revenue, drawers] = await Promise.all(
+    [
+      kind === "working-days" ? daySummary(context, record.id, true, true) : shiftSummary(context, record.id, true, true),
+      sql(
+        db,
+        `SELECT s.id,s.currency,s.subtotal_minor,s.discount_minor FROM sales s
+      WHERE s.business_id=? AND s.${column}=? AND s.status='paid' ORDER BY s.id`,
+        businessId,
+        record.id
+      ).all(),
+      sql(
+        db,
+        `SELECT l.id,l.sale_id,l.line_number,l.product_id,l.product_name,l.portion_id,l.portion_name,
+      l.category_id,l.category_name,l.revenue_group,l.quantity,l.subtotal_minor,l.discount_minor,l.allow_discount,l.discount_bps
+      FROM sale_products l JOIN sales s ON s.id=l.sale_id
+      WHERE s.business_id=? AND s.${column}=? AND s.status='paid' AND l.status<>'void'
+      ORDER BY l.sale_id,l.line_number,l.id`,
+        businessId,
+        record.id
+      ).all(),
+      sql(
+        db,
+        `SELECT DISTINCT p.name FROM pos_profiles p WHERE p.business_id=?1 AND (
+      EXISTS (SELECT 1 FROM sales s WHERE s.business_id=?1 AND s.${column}=?2 AND s.profile_id=p.id)
+      OR ${kind === "working-days" ? "EXISTS (SELECT 1 FROM cashier_shifts h WHERE h.business_id=?1 AND h.working_day_id=?2 AND h.profile_id=p.id)" : "p.id=?3"}) ORDER BY p.name`,
+        businessId,
+        record.id,
+        ...kind === "working-days" ? [] : [record.profile_id]
+      ).all(),
+      businessRevenueGroups(db, businessId),
+      operationCashDrawers(db, businessId, kind, record.id)
+    ]
+  );
+  const bySale = /* @__PURE__ */ new Map();
+  for (const line of lines.results) {
+    const group = bySale.get(line.sale_id) ?? [];
+    group.push(line);
+    bySale.set(line.sale_id, group);
+  }
+  const groups = /* @__PURE__ */ new Map();
+  function addRevenue(id2, currency, amount) {
+    const key = currency + ":" + id2;
+    const group = groups.get(key) ?? {
+      id: id2,
+      name: revenue.groups.find((group2) => group2.id === id2)?.name ?? (id2.startsWith("__") ? "" : id2),
+      currency,
+      amount_minor: 0
+    };
+    group.amount_minor += amount;
+    groups.set(key, group);
+  }
+  __name(addRevenue, "addRevenue");
+  for (const sale of sales.results) {
+    const items = bySale.get(sale.id) ?? [];
+    const net = allocateDashboardNet(items, sale.discount_minor);
+    items.forEach(
+      (item, index) => addRevenue(
+        item.revenue_group || "__unassigned",
+        sale.currency,
+        net[index]
+      )
+    );
+    const remainder = sale.subtotal_minor - sale.discount_minor - net.reduce((sum2, amount) => sum2 + amount, 0);
+    if (remainder || !items.length)
+      addRevenue("__adjustment", sale.currency, remainder);
+  }
+  const taxes = /* @__PURE__ */ new Map();
+  for (const taxSnapshot of summary.tax_rows) {
+    const snapshot = taxSnapshot;
+    const currency = snapshot.currency;
+    const components = dashboardTaxes(
+      {
+        tax_minor: Number(snapshot.tax_minor),
+        tax_1_amount: Number(snapshot.tax_1_amount),
+        tax_2_amount: Number(snapshot.tax_2_amount),
+        tax_3_amount: Number(snapshot.tax_3_amount),
+        tax_rate_bps: Number(snapshot.tax_rate_bps),
+        tax_rule_json: JSON.stringify(snapshot.tax_rule)
+      },
+      (amount) => amount
+    );
+    for (const component of components) {
+      const key = JSON.stringify([
+        currency,
+        component.name,
+        component.rate,
+        component.slot
+      ]);
+      const row = taxes.get(key) ?? { currency, ...component, amount_minor: 0 };
+      row.amount_minor += component.amount_minor;
+      taxes.set(key, row);
+    }
+  }
+  const bills = (summary.bill_rows ?? []).sort(
+    (a, b) => String(b.at).replace(" ", "T").localeCompare(String(a.at).replace(" ", "T")) || String(a.id).localeCompare(String(b.id))
+  );
+  if (before !== JSON.stringify(await fingerprint()))
+    conflict(
+      "Sales changed while the report was loading. Please try again.",
+      "OPERATION_REPORT_CHANGED"
+    );
+  return {
+    kind,
+    record,
+    profiles: profiles.results.map((profile) => profile.name),
+    sales: summary.sales,
+    taxes: [...taxes.values()],
+    revenue_groups: [...groups.values()].sort(
+      (a, b) => a.currency.localeCompare(b.currency) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
+    ),
+    payments: summary.payments,
+    products: summary.product_rows ?? [],
+    ...drawers,
+    transactions: bills.filter(
+      (bill) => bill.status === "paid" && !bill.reverses_sale_id
+    ),
+    void_bills: bills.filter(
+      (bill) => bill.status === "cancelled" || bill.reverses_sale_id
+    )
+  };
+}
+__name(operationSummaryReport, "operationSummaryReport");
+
 // worker/posAdminOperations.ts
 function operationNames(alias) {
   return ["opened", "closed"].map(
@@ -12049,13 +13843,13 @@ function operationQuery(kind) {
        JOIN businesses business ON business.id=s.business_id
        JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id
        LEFT JOIN working_days d ON d.id=s.working_day_id AND d.business_id=s.business_id`;
-  const fields2 = `${alias}.id,${alias}.document_number,${alias}.branch_id,b.name AS branch_name,
+  const fields3 = `${alias}.id,${alias}.document_number,${alias}.branch_id,b.name AS branch_name,
     ${date} AS business_date,${days ? "d.timezone" : "coalesce(d.timezone,business.timezone)"} AS timezone,
     ${alias}.opened_at,${alias}.closed_at,${alias}.base_currency,
     ${operationNames(alias)},${days ? `(SELECT count(*) FROM cashier_shifts h WHERE h.working_day_id=d.id) AS shift_count,
          (SELECT count(*) FROM cashier_shifts h WHERE h.working_day_id=d.id AND h.closed_at IS NULL) AS open_shift_count` : `s.profile_id,p.name AS profile_name,s.working_day_id,d.document_number AS working_day_number,
          s.exchange_rate,s.note,(SELECT count(*) FROM cashier_shift_closing_counts c WHERE c.shift_id=s.id AND c.variance_minor<>0) AS variance_rows`}`;
-  return { alias, date, from, fields: fields2 };
+  return { alias, date, from, fields: fields3 };
 }
 __name(operationQuery, "operationQuery");
 async function readOperationOptions(db, businessId) {
@@ -12080,7 +13874,7 @@ function validDate(value) {
 }
 __name(validDate, "validDate");
 async function readBusinessOperations(db, url, businessId, kind) {
-  const { alias, date, from, fields: fields2 } = operationQuery(kind);
+  const { alias, date, from, fields: fields3 } = operationQuery(kind);
   const filters = [`${alias}.business_id=?`];
   const values = [businessId];
   const params = url.searchParams;
@@ -12129,7 +13923,7 @@ async function readBusinessOperations(db, url, businessId, kind) {
       db,
       url,
       "records",
-      `SELECT ${fields2} ${where} ORDER BY ${alias}.opened_at DESC,${alias}.id DESC`,
+      `SELECT ${fields3} ${where} ORDER BY ${alias}.opened_at DESC,${alias}.id DESC`,
       values
     ),
     sql(db, `SELECT count(*) AS total ${where}`, ...values).first(
@@ -12139,16 +13933,17 @@ async function readBusinessOperations(db, url, businessId, kind) {
   return respond({ ...page, total: total ?? 0 });
 }
 __name(readBusinessOperations, "readBusinessOperations");
-async function readBusinessOperationDetail(db, businessId, role, kind, id2) {
-  const { alias, from, fields: fields2 } = operationQuery(kind);
+async function readBusinessOperationDetail(db, businessId, role, kind, id2, report = false) {
+  const { alias, from, fields: fields3 } = operationQuery(kind);
   const record = await sql(
     db,
-    `SELECT ${fields2} ${from} WHERE ${alias}.business_id=? AND ${alias}.id=?`,
+    `SELECT ${fields3} ${from} WHERE ${alias}.business_id=? AND ${alias}.id=?`,
     businessId,
     id2
   ).first();
   if (!record)
     missing(kind === "working-days" ? "Working day" : "Cashier shift");
+  if (report) return respond(await operationSummaryReport(db, businessId, role, kind, record));
   const context = { db, now: (/* @__PURE__ */ new Date()).toISOString(), identity: { role } };
   if (kind === "working-days") {
     const shiftQuery = operationQuery("cashier-shifts");
@@ -12200,114 +13995,12 @@ async function readBusinessOperationDetail(db, businessId, role, kind, id2) {
 }
 __name(readBusinessOperationDetail, "readBusinessOperationDetail");
 
-// worker/posDashboardMath.ts
-function decimalRatio(value) {
-  const match = /^(\d+)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(value.trim());
-  if (!match || value.length > 40) return null;
-  const power = Number(match[3] || 0) - (match[2]?.length || 0);
-  if (Math.abs(power) > 18) return null;
-  const digits = BigInt(match[1] + (match[2] || ""));
-  if (digits <= 0n) return null;
-  return power >= 0 ? [digits * 10n ** BigInt(power), 1n] : [digits, 10n ** BigInt(-power)];
-}
-__name(decimalRatio, "decimalRatio");
-function roundRatio(numerator, denominator) {
-  if (denominator <= 0n) throw new Error("Invalid money denominator");
-  const sign = numerator < 0n ? -1n : 1n;
-  const absolute = numerator * sign;
-  const value = Number(sign * ((2n * absolute + denominator) / (2n * denominator)));
-  if (!Number.isSafeInteger(value)) throw new Error("The reporting amount exceeds the safe monetary limit");
-  return value;
-}
-__name(roundRatio, "roundRatio");
-function convertDashboardMoney(amount, source, target, saleCurrency, savedRate) {
-  if (!Number.isSafeInteger(amount)) throw new Error("Invalid monetary amount");
-  if (source === target) return amount;
-  const rate = decimalRatio(savedRate);
-  if (!rate) return null;
-  const [n, d] = source === saleCurrency ? rate : [rate[1], rate[0]];
-  const sourceUnits = source === "USD" ? 100n : 1n;
-  const targetUnits = target === "USD" ? 100n : 1n;
-  return roundRatio(BigInt(amount) * n * targetUnits, d * sourceUnits);
-}
-__name(convertDashboardMoney, "convertDashboardMoney");
-function allocateDashboardNet(lines, saleDiscount2) {
-  const lineDiscount = lines.reduce((sum2, line) => sum2 + line.discount_minor, 0);
-  const billDiscount = saleDiscount2 - lineDiscount;
-  const weights = lines.map((line) => line.allow_discount === 1 && line.discount_minor === 0 && line.discount_bps == null ? Math.abs(line.subtotal_minor) : 0);
-  const weight = weights.reduce((sum2, value) => sum2 + value, 0);
-  let through = 0, allocated = 0;
-  const amounts2 = lines.map((line, index) => {
-    through += weights[index];
-    const cumulative = weight ? roundRatio(BigInt(billDiscount) * BigInt(through), BigInt(weight)) : 0;
-    const share = cumulative - allocated;
-    allocated = cumulative;
-    return line.subtotal_minor - line.discount_minor - share;
-  });
-  return amounts2;
-}
-__name(allocateDashboardNet, "allocateDashboardNet");
-function convertDashboardLines(amounts2, convert) {
-  let through = 0, allocated = 0;
-  const result = [];
-  for (const amount of amounts2) {
-    through += amount;
-    const converted = convert(through);
-    if (converted === null) return null;
-    result.push(converted - allocated);
-    allocated = converted;
-  }
-  return result;
-}
-__name(convertDashboardLines, "convertDashboardLines");
-function emptyDashboardSummary() {
-  return {
-    gross_minor: 0,
-    discounts_minor: 0,
-    refunds_minor: 0,
-    net_minor: 0,
-    tax_minor: 0,
-    tips_minor: 0,
-    currency_rounding_minor: 0,
-    rounding_minor: 0,
-    collected_minor: 0,
-    completed_count: 0,
-    refund_count: 0,
-    guests: 0,
-    covered_bills: 0,
-    average_minor: 0,
-    conversion_rounding_minor: 0
-  };
-}
-__name(emptyDashboardSummary, "emptyDashboardSummary");
-function dashboardTaxes(row, convert) {
-  let rule = null;
-  try {
-    rule = JSON.parse(row.tax_rule_json || "null");
-  } catch {
-  }
-  const native = [row.tax_1_amount, row.tax_2_amount, row.tax_3_amount];
-  const residual = row.tax_minor - native.reduce((sum2, value) => sum2 + value, 0);
-  const amounts2 = convertDashboardLines([...native, residual], convert);
-  if (!amounts2) return [];
-  const result = [];
-  for (const [index, slot] of [1, 2, 3].entries()) {
-    if (!native[index]) continue;
-    const name = rule?.[`tax_${slot}_name`];
-    const rate = rule?.[`tax_${slot}_rate`] ?? (slot === 1 && row.tax_rate_bps > 0 ? row.tax_rate_bps / 100 : null);
-    result.push({ name: typeof name === "string" ? name : "", rate: typeof rate === "number" && Number.isFinite(rate) ? rate : null, slot, amount_minor: amounts2[index] });
-  }
-  if (residual) result.push({ name: "", rate: null, slot: null, amount_minor: amounts2[3] });
-  return result;
-}
-__name(dashboardTaxes, "dashboardTaxes");
-
 // worker/posDashboard.ts
 var DAY = 864e5;
 var OPEN = "('open','submitted','bill_requested')";
 var reviewKinds = ["reversals", "cancelled", "merged", "voids", "complimentary", "overrides", "reopened", "cash", "variance"];
 var saleJoins = `FROM sales s JOIN branches b ON b.id=s.branch_id AND b.business_id=s.business_id
-  JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id`;
+  LEFT JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id`;
 var saleFields = `s.id,s.document_number,s.business_date,s.created_at,s.settled_at,s.updated_at,s.status,
   s.branch_id,s.profile_id,b.name AS branch_name,p.name AS profile_name,s.customer_name,
   COALESCE(s.table_label,s.table_code) AS table_label,s.sale_type,${saleTypeNameSql()} AS sale_type_name,
@@ -12997,7 +14690,7 @@ function add2(target, value) {
 __name(add2, "add");
 function createSaleReportAccumulator(kind, group, currency, timezone, revenueGroups, revenueGroup, paymentType) {
   const base = createSummaryAccumulator(
-    kind === "top-sale" ? "product" : group,
+    group,
     currency,
     revenueGroups,
     revenueGroup
@@ -13185,7 +14878,7 @@ function createSaleReportAccumulator(kind, group, currency, timezone, revenueGro
     accept,
     finish: finish2,
     columns: saleReportColumns(kind),
-    group: kind === "sale-summary" ? group : saleReportDefinitions[kind].group
+    group: kind === "sale-summary" || kind === "top-sale" ? group : saleReportDefinitions[kind].group
   };
 }
 __name(createSaleReportAccumulator, "createSaleReportAccumulator");
@@ -13274,7 +14967,10 @@ async function readSaleSummary(db, url, businessId, kind = "sale-summary") {
   const days = (Date.parse(to) - Date.parse(from)) / 864e5 + 1;
   if (days < 1 || days > SALE_SUMMARY_MAX_DAYS)
     invalid(`Choose a date range of 1 to ${SALE_SUMMARY_MAX_DAYS} days`);
-  const group = kind === "sale-summary" ? choice(p.get("group_by") || "category", "group_by", saleSummaryGroups) : kind === "top-sale" ? "product" : "date";
+  const group = kind === "sale-summary" ? choice(p.get("group_by") || "category", "group_by", saleSummaryGroups) : kind === "top-sale" ? choice(p.get("group_by") || "product", "group_by", topSaleGroups) : "date";
+  const topLimit = kind === "top-sale" ? Number(p.get("top_limit") || 10) : void 0;
+  if (topLimit !== void 0 && !topSaleLimits.includes(topLimit))
+    invalid("Choose a Top Sale limit of 10, 20, 50 or 100");
   const columns2 = saleReportColumns(kind);
   const sortBy = choice(
     p.get("sort_by") || saleReportDefinitions[kind].sort,
@@ -13320,6 +15016,8 @@ async function readSaleSummary(db, url, businessId, kind = "sale-summary") {
     "s.business_date BETWEEN ? AND ?"
   ];
   const values = [businessId, from, to];
+  if (kind === "top-sale" && group === "table")
+    where.push("s.table_id IS NOT NULL");
   if (filters.revenue_group) {
     recordId(filters.revenue_group, "revenue_group");
     where.push(
@@ -13354,7 +15052,7 @@ async function readSaleSummary(db, url, businessId, kind = "sale-summary") {
     where.push(
       `s.reverses_sale_id IS ${filters.reversals === "only" ? "NOT " : ""}NULL`
     );
-  const joins2 = `FROM sales s JOIN pos_profiles pp ON pp.id=s.profile_id AND pp.business_id=s.business_id
+  const joins2 = `FROM sales s LEFT JOIN pos_profiles pp ON pp.id=s.profile_id AND pp.business_id=s.business_id
     JOIN branches b ON b.id=s.branch_id AND b.business_id=s.business_id
     LEFT JOIN restaurant_tables rt ON rt.id=s.table_id AND rt.business_id=s.business_id
     LEFT JOIN table_groups tg ON tg.id=rt.group_id AND tg.business_id=s.business_id`;
@@ -13390,7 +15088,7 @@ async function readSaleSummary(db, url, businessId, kind = "sale-summary") {
       COALESCE(NULLIF(json_extract(s.receipt_json,'$.closed_by_name'),''),
         (SELECT u.display_name FROM users u JOIN memberships m ON m.user_id=u.id AND m.business_id=s.business_id WHERE u.id=s.settled_by),s.settled_by) AS cashier_name,
       s.sale_type,${saleTypeNameSql()} AS sale_type_name,
-      s.reverses_sale_id,s.profile_id,pp.name AS profile_name,s.table_id,COALESCE(s.table_label,s.table_code) AS table_name,
+      s.reverses_sale_id,s.profile_id,pp.name AS profile_name,s.table_id,COALESCE(NULLIF(s.table_label,''),NULLIF(s.table_code,''),rt.label,rt.code) AS table_name,
       tg.id AS table_group_id,tg.name AS table_group_name ${joins2} WHERE ${clause} AND (s.business_date,s.id)>(?,?)
       ORDER BY s.business_date,s.id LIMIT 500`,
       ...values,
@@ -13448,18 +15146,19 @@ async function readSaleSummary(db, url, businessId, kind = "sale-summary") {
       "Sales changed while the report was loading. Run the report again."
     );
   const result = accumulator.finish();
-  const rows = sortSaleReportRows(
+  const sortedRows = sortSaleReportRows(
     result.rows.map((row) => ({ ...row })),
     sortBy,
     sortDir
   );
+  const rows = kind === "top-sale" ? sortedRows.filter((row) => row.id !== "__adjustment").slice(0, topLimit) : sortedRows;
   if (fullOutput && rows.length > 1e4)
     invalid(
       "Printing and exporting are limited to 10,000 rows. Narrow the report filters."
     );
   const outputPageSize = fullOutput ? Math.max(1, rows.length) : pageSize;
   const pages = Math.max(1, Math.ceil(rows.length / outputPageSize)), currentPage = fullOutput ? 1 : Math.min(page, pages);
-  const chartRows = kind === "hourly-sale-summary" ? [...rows].sort((a, b) => a.label.localeCompare(b.label)) : kind === "top-sale" ? rows.filter((row) => row.id !== "__adjustment").slice(0, 10) : kind === "payment-type-breakdown" ? rows : void 0;
+  const chartRows = kind === "hourly-sale-summary" ? [...rows].sort((a, b) => a.label.localeCompare(b.label)) : kind === "top-sale" ? rows : kind === "payment-type-breakdown" ? rows : void 0;
   const report = {
     meta: {
       currency: business2.currency,
@@ -13467,7 +15166,8 @@ async function readSaleSummary(db, url, businessId, kind = "sale-summary") {
       generated_at: (/* @__PURE__ */ new Date()).toISOString(),
       filters,
       group_by: accumulator.group,
-      report_kind: kind
+      report_kind: kind,
+      ...topLimit !== void 0 ? { top_limit: topLimit } : {}
     },
     columns: columns2,
     chart_rows: chartRows?.map((row) => ({
@@ -13475,7 +15175,7 @@ async function readSaleSummary(db, url, businessId, kind = "sale-summary") {
       period: row.label,
       value: row.net_minor
     })),
-    chart_interval: kind === "hourly-sale-summary" ? "hour" : kind === "top-sale" ? "product" : kind === "payment-type-breakdown" ? "payment_type" : void 0,
+    chart_interval: kind === "hourly-sale-summary" ? "hour" : kind === "top-sale" ? group : kind === "payment-type-breakdown" ? "payment_type" : void 0,
     summary: result.summary,
     chart: Array.from({ length: days }, (_, index) => {
       const date = new Date(Date.parse(from) + index * 864e5).toISOString().slice(0, 10);
@@ -13496,6 +15196,831 @@ async function readSaleSummary(db, url, businessId, kind = "sale-summary") {
   return respond(report);
 }
 __name(readSaleSummary, "readSaleSummary");
+
+// worker/adminSaleContext.ts
+async function findAdminSale(db, businessId, id2) {
+  const sale = await sql(
+    db,
+    "SELECT * FROM sales WHERE business_id=? AND id=?",
+    businessId,
+    recordId(id2, "sale ID")
+  ).first();
+  if (!sale) missing("Sale");
+  return sale;
+}
+__name(findAdminSale, "findAdminSale");
+async function adminSaleRecord(db, businessId, id2) {
+  const sale = await findAdminSale(db, businessId, id2);
+  const [lines, payments] = await db.batch([
+    sql(
+      db,
+      "SELECT * FROM sale_products WHERE sale_id=? AND status<>'void' ORDER BY line_number,id",
+      id2
+    ),
+    sql(
+      db,
+      "SELECT * FROM active_sale_payments WHERE sale_id=? ORDER BY line_number,id",
+      id2
+    )
+  ]);
+  const normalizedPayments = payments.results.map((payment) => ({
+    ...payment,
+    payment_date: payment.payment_date || (sale.settled_at || sale.created_at).slice(0, 10)
+  }));
+  const paid = paidInSaleCurrency(
+    normalizedPayments,
+    sale.currency,
+    sale.secondary_exchange_rate
+  );
+  const payable = sale.total_minor + sale.tip_minor + sale.currency_rounding_minor;
+  const duplicates = await duplicateSaleDocuments(
+    db,
+    businessId,
+    sale.document_number,
+    id2
+  );
+  return {
+    ...sale,
+    ...duplicates,
+    created_by_name: JSON.parse(sale.receipt_json).created_by_name,
+    receipt: JSON.parse(sale.receipt_json),
+    bill_discount: JSON.parse(sale.bill_discount_json ?? "null"),
+    ...adminPaymentState(payable, Math.min(paid, payable)),
+    lines: lines.results.map(
+      (line) => ({
+        ...line,
+        is_free: Boolean(line.is_free),
+        modifiers: JSON.parse(line.modifiers_json)
+      })
+    ),
+    payments: normalizedPayments
+  };
+}
+__name(adminSaleRecord, "adminSaleRecord");
+async function adminSaleContext(request, env, auth, deps, branchId, profileId) {
+  if (!branchId && profileId)
+    branchId = await sql(
+      env.DB,
+      "SELECT branch_id FROM pos_profiles WHERE business_id=? AND id=?",
+      auth.businessId,
+      recordId(profileId, "profile ID")
+    ).first("branch_id");
+  if (!branchId)
+    branchId = await sql(
+      env.DB,
+      "SELECT id FROM branches WHERE business_id=? AND is_active=1 ORDER BY is_default DESC,name,id LIMIT 1",
+      auth.businessId
+    ).first("id");
+  const branch2 = branchId ? await sql(
+    env.DB,
+    "SELECT id,name FROM branches WHERE business_id=? AND id=? AND is_active=1",
+    auth.businessId,
+    recordId(branchId, "branch ID")
+  ).first() : null;
+  if (!branch2) missing("Active branch");
+  let profile = null;
+  if (profileId) {
+    profile = await sql(
+      env.DB,
+      `SELECT ${profileColumns} FROM pos_profiles p JOIN branches b ON b.id=p.branch_id AND b.business_id=p.business_id
+      WHERE p.business_id=? AND p.branch_id=? AND p.id=? AND p.is_active=1`,
+      auth.businessId,
+      branch2.id,
+      recordId(profileId, "profile ID")
+    ).first();
+    if (!profile) missing("Active POS profile in this branch");
+  }
+  const identity = await sql(
+    env.DB,
+    `SELECT b.id AS business_id,b.name AS business_name,b.logo_url AS business_logo_url,
+    u.id AS user_id,u.display_name,u.permissions,m.role,b.timezone,b.currency,b.secondary_exchange_rate,
+    b.menu_cache_version AS catalog_version,b.pricing_mode,b.default_price_list_id,u.password_salt AS credential_version,
+    sub.status AS subscriptionStatus,sub.current_period_end_at AS currentPeriodEndAt
+    FROM businesses b JOIN memberships m ON m.business_id=b.id JOIN users u ON u.id=m.user_id
+    LEFT JOIN business_subscriptions sub ON sub.business_id=b.id WHERE b.id=? AND u.id=?`,
+    auth.businessId,
+    auth.userId
+  ).first();
+  if (!identity) missing("Business membership");
+  const token = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") || request.headers.get("cookie")?.match(/(?:^|;\s*)mf_session=([^;]+)/)?.[1] || "";
+  identity.token_hash = await digest(token);
+  identity.profile_id = profile?.id ?? null;
+  const defaults = profile ? registerConfig(profile) : {};
+  const scope2 = {
+    ...defaults,
+    catalog_mode: "category",
+    selected_ids: null,
+    table_mode: "optional",
+    table_group_ids: null,
+    prompt_guest_cover: true,
+    working_day_enabled: false,
+    cashier_shift_enabled: false,
+    default_customer_id: defaults.default_customer_id || `walkin_${auth.businessId}`,
+    default_sale_type: defaults.default_sale_type || "dine_in",
+    allowed_sale_types: null,
+    tax_rules: defaults.tax_rules ?? [],
+    tax_mode: defaults.tax_mode ?? "disabled",
+    tax_rate_bps: defaults.tax_rate_bps ?? 0,
+    payment_types: defaults.payment_types ?? []
+  };
+  const pricingProfile = {
+    id: profile?.id ?? "admin",
+    branch_id: branch2.id,
+    branch_name: branch2.name,
+    name: profile?.name ?? "",
+    is_active: 1,
+    version: profile?.version ?? 1,
+    config_json: JSON.stringify(scope2),
+    pending_config_json: profile?.pending_config_json ?? null
+  };
+  const now = /* @__PURE__ */ new Date();
+  const context = {
+    db: env.DB,
+    identity,
+    profile: pricingProfile,
+    config: scope2,
+    now: now.toISOString(),
+    localDate: deps.localDate(now, identity.timezone)
+  };
+  return {
+    context,
+    branch: branch2,
+    selectedProfile: profile,
+    taxes: registerTaxSettings(pricingProfile)
+  };
+}
+__name(adminSaleContext, "adminSaleContext");
+
+// worker/adminSaleDiscount.ts
+function adminSaleDiscount(value, saved) {
+  if (value === void 0) return saved;
+  if (value === null) return null;
+  const input = object(value);
+  const hasAmount = input.amount_minor != null;
+  if (hasAmount === (input.percent_bps != null))
+    invalid("Choose a bill discount amount or percentage");
+  const note = optionalText(input.note, "bill discount note", 500) ?? "";
+  return hasAmount ? {
+    amount_minor: integer(input.amount_minor, "bill discount amount", 1),
+    note
+  } : {
+    percent_bps: integer(
+      input.percent_bps,
+      "bill discount percentage",
+      1,
+      1e4
+    ),
+    note
+  };
+}
+__name(adminSaleDiscount, "adminSaleDiscount");
+
+// worker/adminSaleInvoice.ts
+async function quoteAdminSale(env, deps, context, taxes, body, existing) {
+  if (existing && existing.currency !== context.identity.currency)
+    conflict(
+      "The business currency changed. Review this invoice in its original currency.",
+      "CURRENCY_CHANGED"
+    );
+  const saved = existing ? await adminSaleRecord(
+    context.db,
+    context.identity.business_id,
+    existing.id
+  ) : null;
+  const applyTax = body.apply_tax === void 0 ? void 0 : boolean(body.apply_tax, "apply tax");
+  const taxDisabled = applyTax === false || applyTax === void 0 && body.tax_rule_id === void 0 && saved?.receipt.apply_tax === false;
+  const taxId = body.tax_rule_id === void 0 ? saved?.receipt.tax_rule_id : body.tax_rule_id;
+  const rule = taxDisabled ? null : (taxId ? taxes.tax_rules.find((rule2) => rule2.id === taxId) : taxes.default_tax_rule) ?? null;
+  if (!taxDisabled && taxId && !rule)
+    invalid("The selected tax rule is no longer available");
+  const mode = taxDisabled ? "disabled" : rule?.tax_mode ?? taxes.tax_mode;
+  const rate = taxDisabled ? 0 : rule ? Math.round(rule.tax_1_rate * 100) : taxes.tax_rate_bps;
+  const lines = await saleLines(
+    env,
+    deps,
+    context,
+    body.lines,
+    existing?.currency ?? context.identity.currency,
+    mode,
+    rate,
+    rule,
+    saved?.lines ?? []
+  );
+  const inputs = list(body.lines, "lines", 60).map(object);
+  const keys = /* @__PURE__ */ new Set();
+  const items = lines.map((line, index) => {
+    const key = recordId(inputs[index].line_key, "line key");
+    if (keys.has(key)) invalid("Duplicate invoice item");
+    keys.add(key);
+    return {
+      ...line,
+      line_key: key,
+      unit: optionalText(inputs[index].unit, "unit", 40)
+    };
+  });
+  const billDiscount = adminSaleDiscount(
+    body.bill_discount,
+    JSON.parse(existing?.bill_discount_json ?? "null")
+  );
+  const totals = discountedSaleAmounts(items, billDiscount, mode, rate, rule);
+  totals.total_minor = Math.max(
+    0,
+    totals.total_minor + (existing?.split_rounding_minor ?? 0)
+  );
+  if (totals.total_minor > MAX_AMOUNT)
+    invalid("The invoice exceeds the maximum supported amount");
+  const payable = totals.total_minor + (existing?.tip_minor ?? 0) + (existing?.currency_rounding_minor ?? 0);
+  const payments = await adminSalePayments(
+    context,
+    body.payments,
+    String(
+      body.customer_id ?? existing?.customer_id ?? context.config.default_customer_id
+    )
+  );
+  const paid = paidInSaleCurrency(
+    [...saved?.payments ?? [], ...payments],
+    context.identity.currency,
+    existing?.secondary_exchange_rate ?? String(context.identity.secondary_exchange_rate)
+  );
+  return {
+    lines: items,
+    bill_discount: billDiscount,
+    bill_discount_base_minor: items.reduce(
+      (sum2, line) => sum2 + billDiscountBase(line),
+      0
+    ),
+    totals: { ...totals, payable_minor: payable },
+    ...adminPaymentState(payable, paid),
+    payments,
+    saved,
+    rule,
+    mode,
+    tax_rate_bps: rate
+  };
+}
+__name(quoteAdminSale, "quoteAdminSale");
+function insert(db, table, values) {
+  const keys = Object.keys(values);
+  return sql(
+    db,
+    `INSERT INTO ${table}(${keys.join(",")}) VALUES(${keys.map(() => "?").join(",")})`,
+    ...Object.values(values)
+  );
+}
+__name(insert, "insert");
+async function saveAdminSale(request, env, context, selectedProfile, body, existing, quote2, command) {
+  const { db, identity, profile, now } = context;
+  const businessId = identity.business_id;
+  const branchId = profile.branch_id;
+  const id2 = existing?.id ?? newId("sale");
+  if (existing) {
+    if (existing.branch_id !== branchId)
+      invalid("An existing invoice must stay in its branch");
+    if (existing.reverses_sale_id || existing.status === "cancelled" || existing.status === "bill_requested" || existing.origin !== "admin" && existing.status === "paid")
+      conflict(
+        "This invoice cannot be edited in Admin Control",
+        "SALE_NOT_EDITABLE"
+      );
+    if (integer(body.revision, "revision", 1) !== existing.revision)
+      conflict("The invoice changed. Reload it before saving.", "BILL_CHANGED");
+  }
+  if (body.expected_total_minor !== void 0 && integer(body.expected_total_minor, "expected_total_minor", 0) !== quote2.totals.total_minor)
+    conflict(
+      "The invoice total changed. Review the updated total.",
+      "PRICE_CHANGED"
+    );
+  const date = adminSaleDate(
+    body.posting_date ?? existing?.business_date ?? context.localDate,
+    "invoice date"
+  );
+  const customerId = recordId(
+    body.customer_id ?? existing?.customer_id ?? context.config.default_customer_id,
+    "customer ID"
+  );
+  const customer = await sql(
+    db,
+    "SELECT id,name FROM pos_customers WHERE business_id=? AND id=?",
+    businessId,
+    customerId
+  ).first();
+  if (!customer) missing("Customer");
+  const tableId = body.table_id ? recordId(body.table_id, "table ID") : null;
+  const table = tableId ? await sql(
+    db,
+    "SELECT id,code,label FROM restaurant_tables WHERE business_id=? AND branch_id=? AND id=? AND is_active=1",
+    businessId,
+    branchId,
+    tableId
+  ).first() : null;
+  if (tableId && !table) missing("Table in this branch");
+  const dayId = body.working_day_id ? recordId(body.working_day_id, "working day ID") : null;
+  const shiftId = body.shift_id ? recordId(body.shift_id, "cashier shift ID") : null;
+  const [day, shift] = await Promise.all([
+    dayId ? sql(
+      db,
+      "SELECT id,business_date FROM working_days WHERE business_id=? AND branch_id=? AND id=? AND (closed_at IS NULL OR id=?)",
+      businessId,
+      branchId,
+      dayId,
+      existing?.working_day_id ?? null
+    ).first() : null,
+    shiftId ? sql(
+      db,
+      "SELECT id,profile_id,working_day_id FROM cashier_shifts WHERE business_id=? AND branch_id=? AND id=? AND (closed_at IS NULL OR id=?)",
+      businessId,
+      branchId,
+      shiftId,
+      existing?.shift_id ?? null
+    ).first() : null
+  ]);
+  if (dayId && !day) missing("Open working day in this branch");
+  if (shiftId && !shift) missing("Open cashier shift in this branch");
+  if (day && day.business_date !== date)
+    invalid("The invoice date must match the selected working day");
+  if (shift && selectedProfile && shift.profile_id !== selectedProfile.id)
+    invalid("The cashier shift belongs to a different POS profile");
+  if (shift && day && shift.working_day_id !== day.id)
+    invalid("The cashier shift belongs to a different working day");
+  const dayForSale = dayId ?? shift?.working_day_id ?? null;
+  const saleType = await chooseSaleType(
+    db,
+    businessId,
+    body.sale_type,
+    context.config.default_sale_type,
+    existing?.sale_type,
+    false,
+    null
+  );
+  const company = await chooseDeliveryCompany(
+    db,
+    businessId,
+    saleType.code,
+    body.delivery_company,
+    context.config.default_delivery_company,
+    existing?.delivery_company
+  );
+  const isPaid = quote2.payment_status === "paid";
+  const status = isPaid ? "paid" : existing?.status === "submitted" ? "submitted" : "open";
+  const origin = !existing || existing.origin === "admin" || quote2.payments.length ? "admin" : "pos";
+  const values = {
+    branch_id: branchId,
+    profile_id: selectedProfile?.id ?? null,
+    working_day_id: dayForSale,
+    shift_id: shiftId,
+    origin,
+    status,
+    sale_type: saleType.code,
+    delivery_company: company,
+    business_date: date,
+    tax_mode: quote2.mode,
+    tax_rate_bps: quote2.tax_rate_bps,
+    tax_rule_json: quote2.rule ? JSON.stringify(quote2.rule) : null,
+    bill_discount_json: quote2.bill_discount ? JSON.stringify(quote2.bill_discount) : null,
+    ...Object.fromEntries(
+      Object.entries(quote2.totals).filter(
+        ([key]) => !["payable_minor"].includes(key)
+      )
+    ),
+    customer_id: customer.id,
+    customer_name: customer.name,
+    table_id: table?.id ?? null,
+    table_code: table?.code ?? null,
+    table_label: table?.label ?? null,
+    guest_cover: body.guest_cover == null ? null : integer(body.guest_cover, "guests", 1, 1e3),
+    note: optionalText(body.note, "note", 500),
+    receipt_json: JSON.stringify({
+      ...quote2.saved?.receipt ?? {},
+      tax_rule_id: quote2.rule?.id ?? null,
+      apply_tax: quote2.mode !== "disabled",
+      created_by_name: quote2.saved?.receipt.created_by_name ?? identity.display_name,
+      business_name: identity.business_name,
+      branch_name: profile.branch_name,
+      profile_name: selectedProfile?.name ?? null,
+      source: origin
+    }),
+    revision: (existing?.revision ?? 0) + 1,
+    updated_at: now,
+    updated_by: identity.user_id,
+    settled_at: isPaid ? existing?.settled_at ?? now : null,
+    settled_by: isPaid ? existing?.settled_by ?? identity.user_id : null
+  };
+  const guard = {
+    query: existing ? "EXISTS(SELECT 1 FROM sales WHERE id=? AND business_id=? AND revision=? AND status=?)" : "1",
+    params: existing ? [id2, businessId, existing.revision, existing.status] : []
+  };
+  guardSaleTypes(guard, businessId, saleType.json);
+  if (selectedProfile) {
+    guard.query += " AND EXISTS(SELECT 1 FROM pos_profiles WHERE id=? AND business_id=? AND branch_id=? AND version=? AND is_active=1)";
+    guard.params.push(
+      selectedProfile.id,
+      businessId,
+      branchId,
+      selectedProfile.version
+    );
+  }
+  if (dayForSale) {
+    guard.query += " AND EXISTS(SELECT 1 FROM working_days WHERE id=? AND business_id=? AND branch_id=? AND (closed_at IS NULL OR id=?))";
+    guard.params.push(
+      dayForSale,
+      businessId,
+      branchId,
+      existing?.working_day_id ?? null
+    );
+  }
+  if (shiftId) {
+    guard.query += " AND EXISTS(SELECT 1 FROM cashier_shifts WHERE id=? AND business_id=? AND branch_id=? AND (closed_at IS NULL OR id=?))";
+    guard.params.push(
+      shiftId,
+      businessId,
+      branchId,
+      existing?.shift_id ?? null
+    );
+  }
+  guard.query += " AND EXISTS(SELECT 1 FROM pos_customers WHERE id=? AND business_id=? AND name=?)";
+  guard.params.push(customer.id, businessId, customer.name);
+  const numbering = await prepareAdminSaleNumber(
+    context,
+    body,
+    existing,
+    date,
+    id2,
+    command.key,
+    guard
+  );
+  values.document_series_id = numbering.document_series_id;
+  values.document_number = numbering.document_number;
+  const writes = [...numbering.before];
+  if (existing)
+    writes.push(
+      sql(
+        db,
+        `UPDATE sales SET ${Object.keys(values).map((key) => key + "=?").join(",")} WHERE id=? AND business_id=?`,
+        ...Object.values(values),
+        id2,
+        businessId
+      )
+    );
+  else {
+    writes.push(
+      insert(db, "sales", {
+        id: id2,
+        business_id: businessId,
+        currency: identity.currency,
+        secondary_exchange_rate: String(identity.secondary_exchange_rate),
+        created_at: now,
+        created_by: identity.user_id,
+        ...values
+      })
+    );
+  }
+  writes.push(...numbering.after);
+  const keys = JSON.stringify(quote2.lines.map((line) => line.line_key));
+  writes.push(
+    sql(
+      db,
+      "UPDATE sale_products SET line_number=-rowid,status='void',void_reason=COALESCE(void_reason,'Removed in Admin Control') WHERE sale_id=? AND status<>'void' AND (line_key IS NULL OR line_key NOT IN(SELECT value FROM json_each(?)))",
+      id2,
+      keys
+    )
+  );
+  writes.push(
+    sql(
+      db,
+      "UPDATE sale_products SET line_number=-rowid WHERE sale_id=? AND status<>'void'",
+      id2
+    )
+  );
+  quote2.lines.forEach((line, index) => {
+    const previous = quote2.saved?.lines.find(
+      (old) => old.line_key === line.line_key
+    );
+    const { modifiers: modifiers2, ...fields3 } = line;
+    const entry = {
+      ...fields3,
+      is_free: Number(line.is_free),
+      id: previous?.id ?? line.id,
+      sale_id: id2,
+      line_number: index + 1,
+      modifiers_json: JSON.stringify(modifiers2),
+      status: status === "paid" ? "paid" : status === "submitted" ? "submitted" : "new",
+      ordered_at: previous?.ordered_at ?? now,
+      ordered_by: previous?.ordered_by ?? identity.user_id,
+      ordered_by_name: previous?.ordered_by_name ?? identity.display_name,
+      order_session: previous?.order_session ?? newId("order")
+    };
+    const fieldsToSave = Object.keys(entry);
+    writes.push(
+      sql(
+        db,
+        `INSERT INTO sale_products(${fieldsToSave.join(",")}) VALUES(${fieldsToSave.map(() => "?").join(",")})
+      ON CONFLICT(sale_id,line_key) DO UPDATE SET ${fieldsToSave.filter((key) => !["id", "sale_id"].includes(key)).map((key) => key + "=excluded." + key).join(",")}`,
+        ...Object.values(entry)
+      )
+    );
+  });
+  quote2.payments.forEach((payment) => {
+    const values2 = { ...payment, sale_id: id2 };
+    writes.push(
+      sql(
+        db,
+        `INSERT INTO sale_payments(${Object.keys(values2).join(",")},line_number)
+      SELECT ${Object.keys(values2).map(() => "?").join(
+          ","
+        )},COALESCE(MAX(line_number),0)+1 FROM sale_payments WHERE sale_id=?`,
+        ...Object.values(values2),
+        id2
+      )
+    );
+  });
+  if (shiftId)
+    writes.push(
+      sql(
+        db,
+        "UPDATE cashier_shifts SET activity_revision=activity_revision+1 WHERE id=?",
+        shiftId
+      )
+    );
+  const replay = await command.commit(existing ? 200 : 201, guard, writes, id2);
+  return {
+    id: replay ? String((await replay.json()).id) : id2,
+    status: replay?.status ?? (existing ? 200 : 201)
+  };
+}
+__name(saveAdminSale, "saveAdminSale");
+
+// worker/adminSaleCommand.ts
+function canonical2(value) {
+  if (Array.isArray(value)) return "[" + value.map(canonical2).join(",") + "]";
+  if (value && typeof value === "object")
+    return "{" + Object.keys(value).sort().map(
+      (key) => JSON.stringify(key) + ":" + canonical2(value[key])
+    ).join(",") + "}";
+  return JSON.stringify(value);
+}
+__name(canonical2, "canonical");
+var AdminSaleCommand = class _AdminSaleCommand {
+  constructor(context, key, hash2) {
+    this.context = context;
+    this.key = key;
+    this.hash = hash2;
+  }
+  context;
+  key;
+  hash;
+  static {
+    __name(this, "AdminSaleCommand");
+  }
+  static async read(request, context, body) {
+    const key = request.headers.get("idempotency-key");
+    if (!key || !/^[A-Za-z0-9_-]{8,128}$/.test(key))
+      invalid("A valid Idempotency-Key header is required");
+    return new _AdminSaleCommand(
+      context,
+      key,
+      await digest(
+        canonical2([
+          request.method,
+          new URL(request.url).pathname,
+          context.identity.user_id,
+          body
+        ])
+      )
+    );
+  }
+  async replay() {
+    const row = await sql(
+      this.context.db,
+      "SELECT request_hash,response_json,response_status FROM admin_sale_commands WHERE business_id=? AND idempotency_key=?",
+      this.context.identity.business_id,
+      this.key
+    ).first();
+    if (!row) return null;
+    if (row.request_hash !== this.hash)
+      conflict(
+        "This idempotency key belongs to another request",
+        "IDEMPOTENCY_CONFLICT"
+      );
+    return respond(JSON.parse(row.response_json), row.response_status);
+  }
+  async commit(status, guard, writes, saleId) {
+    const { db, identity, profile, now } = this.context;
+    const permissions = [...this.context.requiredPermissions ?? []].map((key) => permissionSql(key)).join(" AND ") || "1";
+    const eligible = `EXISTS(SELECT 1 FROM sessions session JOIN memberships m ON m.user_id=session.user_id AND m.business_id=?
+      JOIN users u ON u.id=m.user_id JOIN businesses b ON b.id=m.business_id
+      JOIN branches branch ON branch.business_id=b.id AND branch.id=? AND branch.is_active=1
+      WHERE session.token_hash=? AND session.user_id=? AND session.expires_at>datetime('now')
+        AND (session.business_id IS NULL OR session.business_id=b.id) AND session.session_type IN ('customer','support')
+        AND m.role IN ('owner','manager') AND (b.is_active=1 OR session.session_type='support')
+        AND ${posPlanEnabled("b.id")} AND ${permissions}
+        AND NOT EXISTS(SELECT 1 FROM json_each(b.disabled_control_pages_json) WHERE value='salesList')
+        AND (session.session_type='support' OR NOT EXISTS(SELECT 1 FROM business_subscriptions sub WHERE sub.business_id=b.id
+          AND (sub.status IN ('past_due','canceled') OR (sub.current_period_end_at IS NOT NULL AND COALESCE(unixepoch(sub.current_period_end_at),0)<=unixepoch()))))
+        AND b.menu_cache_version=?)`;
+    try {
+      await db.batch([
+        sql(
+          db,
+          `INSERT INTO admin_sale_commands(business_id,idempotency_key,request_hash,actor_id,response_status,state_valid,created_at)
+          SELECT ?,?,?,?,?,CASE WHEN ${eligible} AND (${guard.query}) THEN 1 ELSE 0 END,?`,
+          identity.business_id,
+          this.key,
+          this.hash,
+          identity.user_id,
+          status,
+          identity.business_id,
+          profile.branch_id,
+          identity.token_hash,
+          identity.user_id,
+          identity.catalog_version,
+          ...guard.params,
+          now
+        ),
+        ...writes,
+        sql(
+          db,
+          `UPDATE admin_sale_commands SET response_json=json_object('id',?) WHERE business_id=? AND idempotency_key=?`,
+          saleId,
+          identity.business_id,
+          this.key
+        )
+      ]);
+    } catch (cause) {
+      const replay = await this.replay();
+      if (replay) return replay;
+      throw cause;
+    }
+    return null;
+  }
+};
+
+// worker/posAdminSales.ts
+async function handleAdminSaleForm(request, url, env, auth, path, deps) {
+  const db = env.DB;
+  if (path === "/sales/document-number-matches" && request.method === "GET") {
+    return respond(
+      await duplicateSaleDocuments(
+        db,
+        auth.businessId,
+        saleDocumentNumber(url.searchParams.get("document_number")),
+        url.searchParams.get("exclude_id") || ""
+      )
+    );
+  }
+  if (path === "/sales/form-options" && request.method === "GET") {
+    const [branches, profiles, customers] = await db.batch([
+      sql(
+        db,
+        "SELECT id,name,is_default FROM branches WHERE business_id=? AND is_active=1 ORDER BY is_default DESC,name,id",
+        auth.businessId
+      ),
+      sql(
+        db,
+        `SELECT p.id,p.name,p.branch_id,b.name AS branch_name FROM pos_profiles p
+        JOIN branches b ON b.id=p.branch_id AND b.business_id=p.business_id
+        WHERE p.business_id=? AND p.is_active=1 AND b.is_active=1 ORDER BY b.name,p.name,p.id`,
+        auth.businessId
+      ),
+      sql(
+        db,
+        "SELECT id,name,phone_number,is_walk_in FROM pos_customers WHERE business_id=? ORDER BY is_walk_in DESC,name,id",
+        auth.businessId
+      )
+    ]);
+    return respond({
+      document_series: (await documentSeriesOptions(db, auth.businessId)).filter((series) => series.table_name === "sales"),
+      branches: branches.results,
+      profiles: profiles.results,
+      customers: customers.results
+    });
+  }
+  const edit = path.match(/^\/sales\/([a-zA-Z0-9_-]{1,80})\/form$/);
+  if (edit && request.method === "GET")
+    return respond(await adminSaleRecord(db, auth.businessId, edit[1]));
+  const body = ["POST", "PATCH"].includes(request.method) ? await bodyOf(request) : {};
+  const existing = edit ? await findAdminSale(db, auth.businessId, edit[1]) : body.sale_id ? await findAdminSale(db, auth.businessId, String(body.sale_id)) : null;
+  const branchId = String(
+    body.branch_id || url.searchParams.get("branch_id") || existing?.branch_id || ""
+  );
+  const profileId = "profile_id" in body ? String(body.profile_id || "") : url.searchParams.get("profile_id") ?? existing?.profile_id ?? "";
+  const { context, branch: branch2, selectedProfile, taxes } = await adminSaleContext(
+    request,
+    env,
+    auth,
+    deps,
+    branchId,
+    profileId
+  );
+  if (path === "/sales/products" && request.method === "GET")
+    return getCatalog(env, deps, context, url);
+  if (path === "/sales/form-context" && request.method === "GET") {
+    const [types, tables2, companies, paymentTypes2, days, shifts] = await Promise.all([
+      businessSaleTypes(db, auth.businessId),
+      sql(
+        db,
+        `SELECT t.id,t.code,t.label,g.name AS group_name FROM restaurant_tables t
+        LEFT JOIN table_groups g ON g.id=t.group_id AND g.business_id=t.business_id AND g.branch_id=t.branch_id
+        WHERE t.business_id=? AND t.branch_id=? AND t.is_active=1 ORDER BY g.sort_order,t.sort_order,t.code`,
+        auth.businessId,
+        branch2.id
+      ).all(),
+      businessDeliveryCompanies(db, auth.businessId),
+      sql(
+        db,
+        "SELECT id,name,kind,currency,payment_type_group FROM pos_payment_types WHERE business_id=? ORDER BY name,id",
+        auth.businessId
+      ).all(),
+      sql(
+        db,
+        "SELECT id,document_number,business_date FROM working_days WHERE business_id=? AND branch_id=? AND closed_at IS NULL ORDER BY opened_at DESC",
+        auth.businessId,
+        branch2.id
+      ).all(),
+      sql(
+        db,
+        `SELECT s.id,s.document_number,s.profile_id,s.working_day_id,p.name AS profile_name FROM cashier_shifts s
+        LEFT JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id
+        WHERE s.business_id=? AND s.branch_id=? AND s.closed_at IS NULL ORDER BY s.opened_at DESC`,
+        auth.businessId,
+        branch2.id
+      ).all()
+    ]);
+    return respond({
+      branch_id: branch2.id,
+      config: context.config,
+      taxes,
+      currency: context.identity.currency,
+      secondary_exchange_rate: context.identity.secondary_exchange_rate,
+      business_date: context.localDate,
+      unavailable: "",
+      sale_types: types.types.filter((type) => type.enabled),
+      tables: tables2.results,
+      delivery_companies: companies.companies.filter(
+        (company) => company.enabled
+      ),
+      payment_types: paymentTypes2.results,
+      working_days: days.results,
+      cashier_shifts: shifts.results
+    });
+  }
+  if (request.method !== (edit ? "PATCH" : "POST"))
+    return respond({ error: "Method not allowed" }, 405);
+  if (path === "/sales/quote")
+    return respond(
+      await quoteAdminSale(env, deps, context, taxes, body, existing)
+    );
+  if (path !== "/sales" && !edit) missing("Endpoint");
+  const allowed2 = /* @__PURE__ */ new Set([
+    "document_number",
+    "document_series_id",
+    "branch_id",
+    "profile_id",
+    "working_day_id",
+    "shift_id",
+    "revision",
+    "lines",
+    "customer_id",
+    "table_id",
+    "guest_cover",
+    "sale_type",
+    "delivery_company",
+    "note",
+    "posting_date",
+    "tax_rule_id",
+    "apply_tax",
+    "bill_discount",
+    "expected_total_minor",
+    "payments"
+  ]);
+  if (Object.keys(body).some((key) => !allowed2.has(key)))
+    invalid("Unsupported sale form field");
+  const command = await AdminSaleCommand.read(request, context, body);
+  const replay = await command.replay();
+  if (replay)
+    return respond(
+      await adminSaleRecord(
+        db,
+        auth.businessId,
+        String((await replay.json()).id)
+      ),
+      replay.status
+    );
+  const quote2 = await quoteAdminSale(env, deps, context, taxes, body, existing);
+  const saved = await saveAdminSale(
+    request,
+    env,
+    context,
+    selectedProfile,
+    body,
+    existing,
+    quote2,
+    command
+  );
+  return respond(
+    await adminSaleRecord(db, auth.businessId, saved.id),
+    saved.status
+  );
+}
+__name(handleAdminSaleForm, "handleAdminSaleForm");
 
 // worker/posApiSetup.ts
 async function findProfile(db, businessId, profileId) {
@@ -13641,6 +16166,7 @@ async function readConfig(db, businessId, branchId, currency, value, walkIn, sav
   const documentSettings = await readProfileSeries(db, businessId, input, saved, workingDayEnabled, shiftsEnabled);
   return {
     ...documentSettings,
+    ...saved?.customer_display ? { customer_display: saved.customer_display } : {},
     working_day_enabled: boolean(
       input.working_day_enabled ?? false,
       "working_day_enabled"
@@ -13875,7 +16401,7 @@ async function profileSetup(request, url, db, businessId, id2) {
     ]);
     if (!result.meta.changes) conflict("A payment type, default customer, price list or sale type changed. Refresh and retry.");
   } else {
-    const editedConfig = "json_patch(?3, json_object('pos_receipt', json_extract(config_json,'$.pos_receipt'), 'currency_rounding_enabled', json_extract(config_json,'$.currency_rounding_enabled')))";
+    const editedConfig = "json_patch(?3, json_object('pos_receipt', json_extract(config_json,'$.pos_receipt'), 'currency_rounding_enabled', json_extract(config_json,'$.currency_rounding_enabled'), 'customer_display', json_extract(config_json,'$.customer_display')))";
     const canDeactivate = `${idleProfile} AND NOT EXISTS (
       SELECT 1 FROM pos_store_authorities a
       WHERE a.business_id=pos_profiles.business_id AND a.branch_id=pos_profiles.branch_id
@@ -14084,7 +16610,7 @@ async function profileOptions(db, businessId, origin) {
   });
 }
 __name(profileOptions, "profileOptions");
-async function handlePosSetup(request, url, db, auth, path, businessDate, env) {
+async function handlePosSetup(request, url, db, auth, path, businessDate, env, saleDependencies) {
   try {
     requireManager(auth.role);
     if (auth.sessionType !== "customer" && auth.sessionType !== "support") {
@@ -14095,6 +16621,7 @@ async function handlePosSetup(request, url, db, auth, path, businessDate, env) {
     }
     const enabled = await sql(db, `SELECT ${posPlanEnabled("?")} AS enabled`, auth.businessId).first("enabled");
     requirePosPlan(enabled ?? 0);
+    if (saleDependencies && (["/sales/form-options", "/sales/form-context", "/sales/products", "/sales/quote", "/sales/document-number-matches"].includes(path) || /^\/sales\/[a-zA-Z0-9_-]{1,80}\/form$/.test(path) || path === "/sales" && request.method !== "GET")) return await handleAdminSaleForm(request, url, env, auth, path, saleDependencies);
     const receiptMigration = path.match(/^\/profiles\/([a-zA-Z0-9_-]{1,80})\/receipt-images\/migrate$/);
     if (receiptMigration) {
       if (request.method !== "POST") return respond({ error: "Method not allowed", code: "METHOD_NOT_ALLOWED" }, 405);
@@ -14127,11 +16654,11 @@ async function handlePosSetup(request, url, db, auth, path, businessDate, env) {
       const saleDetail = path.match(/^\/sales\/([a-zA-Z0-9_-]{1,80})$/);
       if (saleDetail) return await readBusinessSaleDetail(db, auth.businessId, saleDetail[1]);
       if (path === "/shift-audit") return await readShiftAudit(db, url, auth.businessId);
-      const operations = path.match(/^\/(working-days|cashier-shifts)(?:\/([a-zA-Z0-9_-]{1,80}))?$/);
+      const operations = path.match(/^\/(working-days|cashier-shifts)(?:\/([a-zA-Z0-9_-]{1,80})(?:\/(summary-report))?)?$/);
       if (operations) {
         const kind = operations[1];
-        if (operations[2] === "filter-options") return await readOperationOptions(db, auth.businessId);
-        return operations[2] ? await readBusinessOperationDetail(db, auth.businessId, auth.role, kind, operations[2]) : await readBusinessOperations(db, url, auth.businessId, kind);
+        if (operations[2] === "filter-options" && !operations[3]) return await readOperationOptions(db, auth.businessId);
+        return operations[2] ? await readBusinessOperationDetail(db, auth.businessId, auth.role, kind, operations[2], operations[3] === "summary-report") : await readBusinessOperations(db, url, auth.businessId, kind);
       }
       if (path === "/profile-options") return await profileOptions(db, auth.businessId, url.origin);
       if (path === "/profile-users") {
@@ -15326,7 +17853,7 @@ async function tables(context, url) {
           'guest_cover',guest_cover,'total_minor',total_minor,
           'created_at',created_at,'updated_at',updated_at
         ) ORDER BY updated_at DESC,id) AS pending_sales
-      FROM sales WHERE business_id=?2 AND profile_id=?1 AND table_id IS NOT NULL AND status IN ('open','submitted','bill_requested')
+      FROM sales WHERE business_id=?2 AND profile_id=?1 AND origin='pos' AND table_id IS NOT NULL AND status IN ('open','submitted','bill_requested')
       GROUP BY table_id
     )
     SELECT t.id,t.code,t.label,t.group_id,g.name AS group_name,
@@ -15426,7 +17953,7 @@ async function registerDefaultMenu({ db, identity, profile, config }) {
   return available ? menu : saved;
 }
 __name(registerDefaultMenu, "registerDefaultMenu");
-async function handlePosApi(request, env, deps, execution) {
+async function handlePosApi(request, env, deps, catalogManagement, execution) {
   try {
     const url = new URL(request.url);
     const path = url.pathname.slice(posApiPath.length);
@@ -15500,6 +18027,8 @@ async function handlePosApi(request, env, deps, execution) {
       localDate: deps.localDate(now, identity.timezone)
     };
     const { readOnly } = deps.subscription(identity);
+    if (["/manage/products", "/manage/products/photo", "/manage/categories"].includes(path))
+      return await manageProducts(request, env, context, path, readOnly, catalogManagement);
     if (path === "/online-orders/ws") return connectNativePosOrderEvents(request, env, context);
     const onlineOrder = path.match(/^\/online-orders(?:\/([a-zA-Z0-9_-]{1,80}))?$/);
     if (onlineOrder) return await handleScopedPosOrders(
@@ -15528,12 +18057,14 @@ async function handlePosApi(request, env, deps, execution) {
     }
     if (path === "/auth/resolve-username")
       return request.method === "POST" ? await resolveStaffUsername(context, request) : methodNotAllowed();
+    if (path === "/operator/profile" && request.method === "PUT")
+      return await setStaffUsername(context, request, identity.user_id, true);
     if (path === "/operator/username") {
       if (request.method === "PUT") return await setStaffUsername(context, request, identity.user_id);
       if (request.method !== "GET") return methodNotAllowed();
       const row = await sql(
         db,
-        "SELECT user_id,pos_username AS username FROM memberships WHERE business_id=? AND user_id=?",
+        "SELECT m.user_id,m.pos_username AS username,u.display_name FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.business_id=? AND m.user_id=?",
         identity.business_id,
         identity.user_id
       ).first();
@@ -15563,6 +18094,8 @@ async function handlePosApi(request, env, deps, execution) {
       if (readOnly) throw new PosError(402, "READ_ONLY", "The profile is read only.");
       return path.endsWith("/images") ? await uploadReceiptImage(request, env, identity.business_id) : respond(await migrateProfileReceiptImages(env, identity.business_id, profile.id));
     }
+    if (path === "/settings/customer-display") return await customerDisplaySettings(request, env, context, readOnly);
+    if (path === "/settings/customer-display/media") return await uploadCustomerDisplayMedia(request, env, context, readOnly);
     if (path === "/settings/currency-rounding") {
       if (identity.role !== "owner") throw new PosError(403, "OWNER_REQUIRED", "Only the owner may change currency rounding.");
       if (request.method === "GET") return respond({ enabled: context.config.currency_rounding_enabled === true, version: profile.version });
@@ -15612,7 +18145,7 @@ async function handlePosApi(request, env, deps, execution) {
       }
       const previous = JSON.parse(profile.config_json).pos_receipt ?? {};
       const merged = await sql(db, "SELECT json_patch(?1,?2) AS receipt", JSON.stringify(previous), JSON.stringify(receipt)).first("receipt");
-      const canonical2 = await normalizeReceiptImages(env, identity.business_id, JSON.parse(merged));
+      const canonical3 = await normalizeReceiptImages(env, identity.business_id, JSON.parse(merged));
       const saved = await sql(
         db,
         `UPDATE pos_profiles SET config_json=json_set(config_json,'$.pos_receipt',json(?1)),
@@ -15620,7 +18153,7 @@ async function handlePosApi(request, env, deps, execution) {
         version=version+1 WHERE business_id=?2 AND id=?3 AND is_active=1
           AND version=?5 AND (?4 IS NULL OR coalesce(json_extract(config_json,'$.pos_receipt.variants_version'),0)=?4)
         RETURNING json_extract(config_json,'$.pos_receipt') AS receipt`,
-        JSON.stringify(canonical2),
+        JSON.stringify(canonical3),
         identity.business_id,
         profile.id,
         expectedVersion,
@@ -15690,6 +18223,8 @@ async function handlePosApi(request, env, deps, execution) {
         read_only: readOnly,
         store_authority_required: authority !== null,
         capabilities: {
+          customer_display: true,
+          customer_display_appearance: true,
           mini_apps: true,
           additional_table_bills: true,
           table_layout_config: true,
@@ -15941,6 +18476,153 @@ var OrderEvents = class extends DurableObject {
   }
 };
 
+// worker/superPosRecovery.ts
+var encoder3 = new TextEncoder();
+var duration = 15 * 6e4;
+var ok = /* @__PURE__ */ __name((data) => ({ ok: true, data }), "ok");
+var fail = /* @__PURE__ */ __name((status, error3, code) => ({
+  ok: false,
+  status,
+  error: error3,
+  ...code ? { code } : {}
+}), "fail");
+var snapshotQuery = `SELECT json_object(
+  'businessId',b.id,'businessName',b.name,'branchId',br.id,'branchName',br.name,
+  'authority',json((SELECT json_object('deviceId',a.device_id,'publicKey',a.public_key,
+    'epoch',a.epoch,'lastSequence',a.last_sequence,'timezone',a.timezone,
+    'enrolledAt',a.enrolled_at,'enrolledBy',a.enrolled_by)
+    FROM pos_store_authorities a WHERE a.business_id=b.id AND a.branch_id=br.id)),
+  'credentials',json((SELECT json_group_array(json(value) ORDER BY credentialId) FROM (
+    SELECT d.id AS credentialId,json_object('id',d.id,'profileId',p.id,'profileName',p.name,
+      'userId',d.user_id,'deviceName',d.device_name,'publicKey',d.public_key,
+      'createdAt',d.created_at,'lastUsedAt',d.last_used_at) AS value
+    FROM pos_device_credentials d JOIN pos_profiles p ON p.business_id=d.business_id AND p.id=d.profile_id
+    JOIN pos_store_authorities a ON a.business_id=d.business_id AND a.branch_id=p.branch_id
+      AND a.device_id=d.device_id AND (a.public_key IS NULL OR a.public_key=d.public_key)
+    WHERE d.business_id=b.id AND p.branch_id=br.id AND d.revoked_at IS NULL
+  ))),
+  'activity',json_object(
+    'workingDays',(SELECT count(*) FROM working_days WHERE business_id=b.id AND branch_id=br.id AND closed_at IS NULL),
+    'cashierShifts',(SELECT count(*) FROM cashier_shifts WHERE business_id=b.id AND branch_id=br.id AND closed_at IS NULL),
+    'unpaidBills',(SELECT count(*) FROM sales WHERE business_id=b.id AND branch_id=br.id AND status IN ('open','submitted','bill_requested'))
+  )) AS snapshot FROM branches br JOIN businesses b ON b.id=br.business_id WHERE b.id=?1 AND br.id=?2`;
+async function signature(secret3, actor, snapshot, expiresAt, proof) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder3.encode(secret3),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign", "verify"]
+  );
+  const bytes = encoder3.encode(
+    JSON.stringify(["offline-server-reset-v1", actor, expiresAt, snapshot])
+  );
+  if (proof)
+    return crypto.subtle.verify(
+      "HMAC",
+      key,
+      Uint8Array.from(proof.match(/../g) ?? [], (v) => parseInt(v, 16)),
+      bytes
+    );
+  const signed = await crypto.subtle.sign("HMAC", key, bytes);
+  return Array.from(
+    new Uint8Array(signed),
+    (v) => v.toString(16).padStart(2, "0")
+  ).join("");
+}
+__name(signature, "signature");
+async function recoverOfflineServer(env, actor, businessId, branchId, action, input) {
+  if (!env.AUTH_PEPPER || env.AUTH_PEPPER.length < 32)
+    return fail(503, "Server authentication is not configured");
+  const snapshot = await env.DB.prepare(snapshotQuery).bind(businessId, branchId).first("snapshot");
+  if (!snapshot) return fail(404, "Branch not found");
+  const data = JSON.parse(snapshot);
+  const expiresAt = Date.now() + duration;
+  if (action === "preview")
+    return ok({
+      ...data,
+      expiresAt,
+      token: data.authority ? `${expiresAt}.${await signature(env.AUTH_PEPPER, actor, snapshot, expiresAt)}` : null
+    });
+  if (input.confirmation !== data.branchName)
+    return fail(400, "Type the exact branch name to confirm");
+  if (input.backupSaved !== true)
+    return fail(400, "Download and save the assignment backup first");
+  if (input.acknowledgeUnsyncedData !== true)
+    return fail(
+      400,
+      "Confirm that sales stored only on the lost device cannot be recovered by this reset"
+    );
+  const active = Object.values(data.activity).some((value) => value > 0);
+  if (active && input.acknowledgeOpenActivity !== true)
+    return fail(
+      400,
+      "Confirm that open working days, shifts and unpaid bills must be resolved before setting up the replacement server"
+    );
+  if (typeof input.reason !== "string" || !input.reason.trim() || input.reason.length > 500)
+    return fail(400, "Enter a reset reason (up to 500 characters)");
+  const proof = typeof input.token === "string" ? /^(\d{13})\.([a-f0-9]{64})$/.exec(input.token) : null;
+  const stale = /* @__PURE__ */ __name(() => fail(
+    409,
+    "The assignment or branch activity changed, or the backup expired. Refresh and download a new backup.",
+    "OFFLINE_SERVER_RESET_STALE"
+  ), "stale");
+  if (!data.authority || !proof || Number(proof[1]) <= Date.now() || Number(proof[1]) > expiresAt || !await signature(
+    env.AUTH_PEPPER,
+    actor,
+    snapshot,
+    Number(proof[1]),
+    proof[2]
+  ))
+    return stale();
+  const auditId = "aud_" + crypto.randomUUID().replaceAll("-", "");
+  const ids = JSON.stringify(
+    data.credentials.map((credential) => credential.id)
+  );
+  const guard = "EXISTS(SELECT 1 FROM super_admin_audit_log WHERE id=?3 AND business_id=?1)";
+  const scopedIds = `SELECT d.id FROM pos_device_credentials d JOIN pos_profiles p ON p.id=d.profile_id AND p.business_id=d.business_id
+    WHERE d.business_id=?1 AND p.branch_id=?2 AND d.id IN (SELECT value FROM json_each(?4))`;
+  const audit2 = env.DB.prepare(
+    `INSERT INTO super_admin_audit_log(id,actor_email,action,business_id,details_json)
+    SELECT ?3,?4,'branch.offline_server_reset',?1,?5 WHERE ?6=(${snapshotQuery})`
+  ).bind(
+    businessId,
+    branchId,
+    auditId,
+    actor,
+    JSON.stringify({
+      branchId,
+      branchName: data.branchName,
+      reason: input.reason.trim(),
+      assignmentBackup: data.authority,
+      revokedCredentialIds: data.credentials.map((d) => d.id),
+      activity: data.activity,
+      acknowledgedUnsyncedData: true,
+      acknowledgedOpenActivity: active
+    }),
+    snapshot
+  );
+  const result = await env.DB.batch([
+    audit2,
+    env.DB.prepare(
+      `DELETE FROM pos_device_proofs WHERE credential_id IN (${scopedIds}) AND ${guard}`
+    ).bind(businessId, branchId, auditId, ids),
+    env.DB.prepare(
+      `DELETE FROM pos_sessions WHERE business_id=?1 AND device_credential_id IN (${scopedIds}) AND ${guard}`
+    ).bind(businessId, branchId, auditId, ids),
+    env.DB.prepare(
+      `UPDATE pos_device_credentials SET revoked_at=unixepoch()
+      WHERE business_id=?1 AND id IN (${scopedIds}) AND revoked_at IS NULL AND ${guard}`
+    ).bind(businessId, branchId, auditId, ids),
+    env.DB.prepare(
+      `DELETE FROM pos_store_authorities WHERE business_id=?1 AND branch_id=?2 AND ${guard}`
+    ).bind(businessId, branchId, auditId)
+  ]);
+  if (!result[0].meta.changes) return stale();
+  return ok({ auditId, revokedCredentials: result[3].meta.changes });
+}
+__name(recoverOfflineServer, "recoverOfflineServer");
+
 // ../../shared/businessReset.ts
 var branchResetOptions = {
   orders: "Orders",
@@ -15966,10 +18648,73 @@ var businessResetOptions = {
   telegramLogs: "Telegram delivery logs across all branches"
 };
 
+// worker/businessResetNumbering.ts
+var fields2 = {
+  sales: "sale_series_id",
+  cashier_shifts: "cashier_shift_series_id",
+  working_days: "working_day_series_id"
+};
+var kinds = { sales: "sale", cashier_shifts: "cashier_shift", working_days: "working_day" };
+async function resetNumberingTargets(db, businessId, branchId, scope2, profileId, targets2) {
+  const records2 = targets2.filter((target) => Object.hasOwn(fields2, target.name));
+  const profileScope = /* @__PURE__ */ __name((alias) => `${alias}.business_id=?1${scope2 === "branch" ? ` AND ${alias}.branch_id=?2` : ""}${profileId ? ` AND ${alias}.id=?3` : ""}`, "profileScope");
+  const references = /* @__PURE__ */ __name((alias, field) => `(json_extract(${alias}.config_json,'$.${field}')=document_series.id
+    OR json_extract(${alias}.pending_config_json,'$.${field}')=document_series.id)`, "references");
+  const uses = records2.map(({ name }) => `(document_series.table_name='${name}' AND (
+    EXISTS (SELECT 1 FROM pos_profiles p WHERE ${profileScope("p")} AND ${references("p", fields2[name])})
+    OR EXISTS (SELECT 1 FROM pos_document_ranges r JOIN pos_profiles p ON p.id=r.profile_id
+      WHERE ${profileScope("p")} AND r.branch_id=p.branch_id AND r.series_id=document_series.id AND r.kind='${kinds[name]}')
+  ))`).join(" OR ");
+  const query = `SELECT id FROM document_series WHERE business_id=?1 AND (${uses}) ORDER BY id LIMIT 101`;
+  const bindings = query.includes("?3") ? [businessId, branchId, profileId] : query.includes("?2") ? [businessId, branchId] : [businessId];
+  const series = (await db.prepare(query).bind(...bindings).all()).results;
+  if (series.length > 100) return null;
+  const ids = series.length ? series.map(({ id: id2 }) => `'${id2.replaceAll("'", "''")}'`).join(",") : "NULL";
+  const seriesWhere = `business_id=?1 AND id IN (${ids})`;
+  const rangeWhere = `series_id IN (${ids})
+    AND profile_id IN (SELECT p.id FROM pos_profiles p WHERE ${profileScope("p")})
+    AND branch_id IN (SELECT id FROM branches WHERE business_id=?1${scope2 === "branch" ? " AND id=?2" : ""})`;
+  const affectedProfiles = `EXISTS (SELECT 1 FROM document_series WHERE ${seriesWhere} AND (
+    ${records2.map(({ name }) => references("pos_profiles", fields2[name])).join(" OR ")}
+  )) AND ${profileScope("pos_profiles")}`;
+  const checks = records2.flatMap(({ name, where }) => {
+    const field = fields2[name];
+    const usingProfiles = `SELECT p.id FROM pos_profiles p WHERE p.business_id=?1 AND (${references("p", field)}
+      OR EXISTS (SELECT 1 FROM pos_document_ranges r WHERE r.profile_id=p.id AND r.series_id=document_series.id))`;
+    const remainingUse = name === "working_days" ? `branch_id IN (SELECT branch_id FROM pos_profiles WHERE id IN (${usingProfiles}))` : `profile_id IN (${usingProfiles})`;
+    return [`NOT EXISTS (SELECT 1 FROM document_series WHERE ${seriesWhere} AND table_name='${name}' AND (
+      EXISTS (SELECT 1 FROM pos_profiles p WHERE ${references("p", field)} AND NOT (${profileScope("p")}))
+      OR EXISTS (SELECT 1 FROM pos_document_ranges r WHERE r.series_id=document_series.id
+        AND NOT (r.profile_id IN (SELECT p.id FROM pos_profiles p WHERE ${profileScope("p")})
+          AND r.branch_id IN (SELECT id FROM branches WHERE business_id=?1${scope2 === "branch" ? " AND id=?2" : ""})))
+      OR EXISTS (SELECT 1 FROM ${name} WHERE business_id=?1 AND document_number IS NOT NULL
+        AND ${remainingUse} AND (${where}) IS NOT TRUE)
+    ))`];
+  });
+  const commands = targets2.find((target) => target.name === "pos_commands");
+  const recoveries = targets2.find((target) => target.name === "pos_store_recoveries");
+  if (commands && recoveries) {
+    commands.where = `(${commands.where}) OR (business_id=?1 AND EXISTS (
+      SELECT 1 FROM json_tree(pos_commands.response_json) response CROSS JOIN pos_document_ranges
+      WHERE response.type='text' AND pos_document_ranges.id=response.atom AND pos_document_ranges.profile_id=pos_commands.profile_id AND (${rangeWhere})
+    ))`;
+    recoveries.where = `business_id=?1 AND EXISTS (SELECT 1 FROM pos_commands WHERE (${commands.where})
+      AND pos_commands.profile_id=pos_store_recoveries.profile_id AND pos_commands.idempotency_key=pos_store_recoveries.command_id)`;
+  }
+  targets2.push(
+    { name: "pos_document_ranges", where: rangeWhere },
+    { name: "pos_profiles", where: affectedProfiles },
+    { name: "document_series", where: seriesWhere }
+  );
+  return checks;
+}
+__name(resetNumberingTargets, "resetNumberingTargets");
+
 // worker/businessReset.ts
-var encoder3 = new TextEncoder();
-var maxTableBytes = 15e5;
-var maxBackupBytes = 8e6;
+var encoder4 = new TextEncoder();
+var maxChunkBytes = 75e4;
+var maxRawRowBytes = 25e4;
+var maxBackupBytes = 16e6;
 var maxTableRows = 25e3;
 var backupDurationMs = 15 * 6e4;
 var own = "business_id=?1";
@@ -15977,22 +18722,28 @@ var branchOnly = `${own} AND branch_id=?2`;
 var sourceOrders = "SELECT id FROM orders";
 var sourceBookings = "SELECT id FROM bookings";
 var quote = /* @__PURE__ */ __name((name) => '"' + name.replaceAll('"', '""') + '"', "quote");
-var fail = /* @__PURE__ */ __name((status, error3, code) => ({ ok: false, status, error: error3, code }), "fail");
+var fail2 = /* @__PURE__ */ __name((status, error3, code) => ({ ok: false, status, error: error3, code }), "fail");
 var success2 = /* @__PURE__ */ __name((data) => ({ ok: true, data }), "success");
-function targetsFor(scope2, selections) {
+function targetsFor(scope2, selections, profileId) {
   const selected = /* @__PURE__ */ __name((key) => selections.has(key), "selected");
   const targets2 = [];
   const add3 = /* @__PURE__ */ __name((name, where = own) => targets2.push({ name, where }), "add");
   const resetScope = scope2 === "business" ? own : branchOnly;
+  const profileScope = `${resetScope}${profileId ? " AND profile_id=?3" : ""}`;
   const workingDays = selected("workingDays");
   const cashierShifts = selected("cashierShifts") || workingDays;
   const dayIds = `SELECT id FROM working_days WHERE ${resetScope}`;
-  const shiftsWhere = selected("cashierShifts") ? resetScope : `${resetScope} AND working_day_id IN (${dayIds})`;
+  const daysWhere = profileId ? `${resetScope} AND (
+    EXISTS (SELECT 1 FROM cashier_shifts s WHERE s.business_id=working_days.business_id AND s.working_day_id=working_days.id AND s.profile_id=?3)
+    OR EXISTS (SELECT 1 FROM sales s WHERE s.business_id=working_days.business_id AND s.working_day_id=working_days.id AND s.profile_id=?3)
+  ) AND NOT EXISTS (SELECT 1 FROM cashier_shifts s WHERE s.working_day_id=working_days.id AND s.profile_id<>?3)
+    AND NOT EXISTS (SELECT 1 FROM sales s WHERE s.working_day_id=working_days.id AND s.profile_id<>?3)` : resetScope;
+  const shiftsWhere = selected("cashierShifts") ? profileScope : `${profileScope} AND working_day_id IN (${dayIds})`;
   const shiftIds = `SELECT id FROM cashier_shifts WHERE ${shiftsWhere}`;
   const relatedSales = [];
   if (workingDays) relatedSales.push(`working_day_id IN (${dayIds})`);
   if (cashierShifts) relatedSales.push(`shift_id IN (${shiftIds})`);
-  const salesWhere = selected("sales") ? resetScope : `${resetScope} AND (${relatedSales.join(" OR ")})`;
+  const salesWhere = selected("sales") ? profileScope : `${profileScope} AND (${relatedSales.join(" OR ")})`;
   const orders = selected("orders");
   const tables2 = selected("tables") || selected("tableGroups");
   const bookings = selected("bookings");
@@ -16019,21 +18770,27 @@ function targetsFor(scope2, selections) {
   }
   if (selected("sales") || cashierShifts) {
     const saleIds = `SELECT id FROM sales WHERE ${salesWhere}`;
-    const commands = [`EXISTS (
-      SELECT 1 FROM sales WHERE ${salesWhere} AND sales.profile_id=pos_commands.profile_id
-        AND sales.id=json_extract(pos_commands.response_json,'$.id')
-        AND json_type(pos_commands.response_json,'$.lines')='array'
-    )`];
+    const commandReference = /* @__PURE__ */ __name((table, where, profiles) => `EXISTS (
+      SELECT 1 FROM json_tree(pos_commands.response_json) response
+      CROSS JOIN ${table}
+      WHERE response.type='text' AND ${table}.id=response.atom AND (${where}) AND (${profiles})
+    )`, "commandReference");
+    const commands = [commandReference("sales", salesWhere, "sales.profile_id=pos_commands.profile_id")];
     if (cashierShifts) {
-      commands.push(`EXISTS (SELECT 1 FROM cashier_shifts WHERE ${shiftsWhere}
-        AND profile_id=pos_commands.profile_id AND (
-          id=json_extract(pos_commands.response_json,'$.id') OR
-          id=json_extract(pos_commands.response_json,'$.shift_id')
-        ))`);
+      commands.push(commandReference("cashier_shifts", shiftsWhere, "cashier_shifts.profile_id=pos_commands.profile_id"));
     }
-    if (workingDays) commands.push(`json_extract(pos_commands.response_json,'$.id') IN (${dayIds})
-      AND profile_id IN (SELECT id FROM pos_profiles WHERE ${resetScope})`);
-    add3("pos_commands", `${own} AND (${commands.map((condition) => `(${condition})`).join(" OR ")})`);
+    if (workingDays) commands.push(commandReference(
+      "working_days",
+      daysWhere,
+      `pos_commands.profile_id IN (SELECT id FROM pos_profiles WHERE ${resetScope})`
+    ));
+    const commandWhere = `${own} AND (${commands.map((condition) => `(${condition})`).join(" OR ")})`;
+    add3("pos_store_recoveries", `${own} AND EXISTS (SELECT 1 FROM pos_commands WHERE ${commandWhere}
+      AND pos_commands.profile_id=pos_store_recoveries.profile_id AND pos_commands.idempotency_key=pos_store_recoveries.command_id)`);
+    add3("pos_commands", commandWhere);
+    add3("sale_invoice_shares", `${own} AND sale_id IN (${saleIds})`);
+    add3("pos_sale_reopens", `sale_id IN (${saleIds})`);
+    add3("pos_bill_splits", `root_id IN (${saleIds})`);
     add3("sale_products", `sale_id IN (${saleIds})`);
     add3("sale_payments", `sale_id IN (${saleIds})`);
     add3("sales", salesWhere);
@@ -16043,7 +18800,7 @@ function targetsFor(scope2, selections) {
       add3(name, `shift_id IN (${shiftIds})`);
     add3("cashier_shifts", shiftsWhere);
   }
-  if (workingDays) add3("working_days", resetScope);
+  if (workingDays) add3("working_days", daysWhere);
   if (bookings) add3("bookings", branchOnly);
   if (tables2) add3("restaurant_tables", branchOnly);
   if (selected("tableGroups")) add3("table_groups", branchOnly);
@@ -16071,56 +18828,104 @@ function targetsFor(scope2, selections) {
   return targets2;
 }
 __name(targetsFor, "targetsFor");
-function snapshotQuery(target, columns2) {
+function rowidLiteral(value) {
+  if (!/^-?\d{1,19}$/.test(value)) throw new Error("Invalid backup row position");
+  return value;
+}
+__name(rowidLiteral, "rowidLiteral");
+function snapshotQuery2(target, columns2, after, through, limit = maxTableRows + 1) {
   const groups = [];
   for (let offset = 0; offset < columns2.length; offset += 32)
     groups.push(`json_array(${columns2.slice(offset, offset + 32).map(quote).join(",")})`);
+  const rawBytes = columns2.map((column) => `COALESCE(length(CAST(${quote(column)} AS BLOB)),0)`).join("+");
   return `WITH reset_rows AS MATERIALIZED (
-    SELECT rowid AS position, json_array(${groups.join(",")}) AS value
-    FROM ${target.name} WHERE ${target.where} ORDER BY rowid LIMIT ${maxTableRows + 1}
+    SELECT rowid AS position, CASE WHEN (${rawBytes})<=${maxRawRowBytes}
+      THEN json_array(${groups.join(",")}) END AS value
+    FROM ${target.name} WHERE (${target.where})
+      ${after === void 0 ? "" : `AND rowid>${rowidLiteral(after)}`}
+      ${through === void 0 ? "" : `AND rowid<=${rowidLiteral(through)}`}
+    ORDER BY rowid LIMIT ${limit}
   )
-  SELECT count(*) AS count, CASE
-    WHEN count(*)<=${maxTableRows} AND COALESCE(sum(length(CAST(value AS BLOB))+1),0)<=${maxTableBytes}
+  SELECT count(*) AS count, CAST(max(position) AS TEXT) AS lastRowid,
+    COALESCE(sum(length(CAST(value AS BLOB))+1),0) AS bytes, CASE
+    WHEN count(*)<=${maxTableRows} AND count(value)=count(*) AND COALESCE(sum(length(CAST(value AS BLOB))+1),0)<=${maxChunkBytes}
     THEN (SELECT json_group_array(json(value) ORDER BY position) FROM reset_rows)
   END AS content FROM reset_rows`;
 }
-__name(snapshotQuery, "snapshotQuery");
-async function readSnapshot(db, targets2, businessId, branchId) {
+__name(snapshotQuery2, "snapshotQuery");
+async function readSnapshot(db, targets2, businessId, branchId, profileId) {
   const schemas = await db.batch(
     targets2.map(({ name }) => db.prepare(`PRAGMA table_info(${name})`))
   );
   const tables2 = targets2.map((target, index) => {
     const columns2 = schemas[index].results.map(({ name }) => name);
-    return { ...target, columns: columns2, query: snapshotQuery(target, columns2) };
+    return {
+      ...target,
+      columns: columns2,
+      chunks: [],
+      count: 0,
+      after: void 0,
+      limit: 128,
+      done: false,
+      tail: ""
+    };
   });
-  const values = await db.batch(
-    tables2.map(({ query }) => db.prepare(query).bind(...scopeBindings(query, businessId, branchId)))
-  );
-  const snapshots = [];
   let totalBytes = 0;
-  for (const [index, table] of tables2.entries()) {
-    const { count, content } = values[index].results[0];
-    if (content === null) return null;
-    totalBytes += encoder3.encode(content).length;
-    if (totalBytes > maxBackupBytes) return null;
-    snapshots.push({ ...table, content, count });
+  for (let round = 0; tables2.some((table) => !table.done); round++) {
+    if (round >= 40) return null;
+    const pending = tables2.filter((table) => !table.done);
+    const queries = pending.map((table) => {
+      const query = snapshotQuery2(table, table.columns, table.after, void 0, table.limit);
+      return db.prepare(query).bind(...scopeBindings(query, businessId, branchId, profileId));
+    });
+    const values = await db.batch(queries);
+    for (const [index, table] of pending.entries()) {
+      const { count, content, bytes, lastRowid } = values[index].results[0];
+      if (content === null) {
+        if (table.limit === 1) return null;
+        table.limit = Math.max(1, Math.floor(table.limit / 2));
+        continue;
+      }
+      table.count += count;
+      totalBytes += encoder4.encode(content).length;
+      if (table.count > maxTableRows || totalBytes > maxBackupBytes) return null;
+      if (count) {
+        if (lastRowid === null) throw new Error("Missing backup row position");
+        table.chunks.push({ query: snapshotQuery2(table, table.columns, table.after, lastRowid), content });
+        table.after = lastRowid;
+      }
+      table.done = count < table.limit;
+      table.tail = `NOT EXISTS (SELECT 1 FROM ${table.name} WHERE (${table.where})
+        ${table.after === void 0 ? "" : `AND rowid>${rowidLiteral(table.after)}`})`;
+      if (!table.done) table.limit = Math.max(1, Math.min(2048, Math.floor(count * maxChunkBytes * 0.75 / Math.max(bytes, 1))));
+    }
   }
-  return snapshots;
+  return tables2;
 }
 __name(readSnapshot, "readSnapshot");
-function scopeBindings(sql2, businessId, branchId) {
+function scopeBindings(sql2, businessId, branchId, profileId) {
+  if (sql2.includes("?3")) return [businessId, branchId, profileId];
   return sql2.includes("?2") ? [businessId, branchId] : [businessId];
 }
 __name(scopeBindings, "scopeBindings");
-async function snapshotSignature(secret3, metadata, snapshots, signature) {
-  const key = await crypto.subtle.importKey("raw", encoder3.encode(secret3), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
-  const content = encoder3.encode(JSON.stringify([
-    "business-data-reset-v1",
+async function snapshotSignature(secret3, metadata, snapshots, signature2) {
+  const key = await crypto.subtle.importKey("raw", encoder4.encode(secret3), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+  const manifests = [];
+  for (const { name, columns: columns2, chunks, tail } of snapshots) {
+    const hashes = [];
+    for (const { query, content: content2 } of chunks) {
+      const hash2 = await crypto.subtle.digest("SHA-256", encoder4.encode(content2));
+      hashes.push([query, Array.from(new Uint8Array(hash2), (byte) => byte.toString(16).padStart(2, "0")).join("")]);
+    }
+    manifests.push([name, columns2, tail, hashes]);
+  }
+  const content = encoder4.encode(JSON.stringify([
+    "business-data-reset-v3",
     metadata,
-    snapshots.map(({ name, columns: columns2, content: content2 }) => [name, columns2, content2])
+    manifests
   ]));
-  if (signature) {
-    const bytes = Uint8Array.from(signature.match(/../g) ?? [], (part) => Number.parseInt(part, 16));
+  if (signature2) {
+    const bytes = Uint8Array.from(signature2.match(/../g) ?? [], (part) => Number.parseInt(part, 16));
     return await crypto.subtle.verify("HMAC", key, bytes, content);
   }
   const signed = await crypto.subtle.sign("HMAC", key, content);
@@ -16137,6 +18942,14 @@ function tenantChecks(targets2) {
     if (name === "sales") checks.push(`NOT EXISTS (
       SELECT 1 FROM sales WHERE reverses_sale_id IN (SELECT id FROM sales WHERE ${where})
         AND id NOT IN (SELECT id FROM sales WHERE ${where})
+    )`, `NOT EXISTS (
+      SELECT 1 FROM sales remaining WHERE remaining.id NOT IN (SELECT id FROM sales WHERE ${where})
+        AND (remaining.split_root_id IN (SELECT id FROM sales WHERE ${where})
+          OR remaining.id IN (SELECT split_root_id FROM sales WHERE ${where}))
+    )`, `NOT EXISTS (
+      SELECT 1 FROM sale_payments WHERE reverses_payment_id IN (
+        SELECT id FROM sale_payments WHERE sale_id IN (SELECT id FROM sales WHERE ${where}))
+        AND sale_id NOT IN (SELECT id FROM sales WHERE ${where})
     )`);
     const relations = name === "orders" ? [["telegram_order_deliveries", "order_id"]] : name === "products" ? [["product_images", "product_id"], ["product_prices", "product_id"]] : name === "categories" ? [["categories", "parent_id"]] : [];
     for (const [table, key] of relations) {
@@ -16147,34 +18960,59 @@ function tenantChecks(targets2) {
   return checks;
 }
 __name(tenantChecks, "tenantChecks");
+async function businessResetOptionsFor(db, businessId) {
+  if (!await db.prepare("SELECT 1 FROM businesses WHERE id=?").bind(businessId).first())
+    return fail2(404, "Business not found");
+  const [branches, profiles] = await db.batch([
+    db.prepare("SELECT id,name,slug FROM branches WHERE business_id=? ORDER BY is_default DESC,name,id").bind(businessId),
+    db.prepare("SELECT id,name,branch_id AS branchId,is_active AS isActive FROM pos_profiles WHERE business_id=? ORDER BY name,id").bind(businessId)
+  ]);
+  return success2({ branches: branches.results, profiles: profiles.results });
+}
+__name(businessResetOptionsFor, "businessResetOptionsFor");
 async function resetBusinessData(env, actor, businessId, action, input) {
   const { branchId, scope: scope2, selection, confirmation, token } = input;
   const sendDeletedWebhooks = input.sendDeletedWebhooks === true;
+  const resetNamingRules = input.resetNamingRules === true;
+  if (input.resetNamingRules !== void 0 && typeof input.resetNamingRules !== "boolean")
+    return fail2(400, "Invalid naming-rule reset selection.");
   if (input.sendDeletedWebhooks !== void 0 && typeof input.sendDeletedWebhooks !== "boolean")
-    return fail(400, "Invalid Deleted webhook selection.");
+    return fail2(400, "Invalid Deleted webhook selection.");
   if (typeof branchId !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(branchId))
-    return fail(400, "Select a valid branch");
-  if (scope2 !== "branch" && scope2 !== "business") return fail(400, "Select a reset scope");
+    return fail2(400, "Select a valid branch");
+  if (scope2 !== "branch" && scope2 !== "business") return fail2(400, "Select a reset scope");
   const options = scope2 === "branch" ? branchResetOptions : businessResetOptions;
   if (!Array.isArray(selection) || !selection.length || selection.some((value) => typeof value !== "string" || !Object.hasOwn(options, value)) || new Set(selection).size !== selection.length)
-    return fail(400, "Select valid data for this reset scope");
+    return fail2(400, "Select valid data for this reset scope");
   if (typeof env.AUTH_PEPPER !== "string" || env.AUTH_PEPPER.length < 32)
-    return fail(503, "Backup verification is unavailable");
+    return fail2(503, "Backup verification is unavailable");
   const db = env.DB;
   const branch2 = await db.prepare("SELECT id,name FROM branches WHERE business_id=? AND id=?").bind(businessId, branchId).first();
-  if (!branch2) return fail(404, "Branch does not belong to this business");
+  if (!branch2) return fail2(404, "Branch does not belong to this business");
+  const profileId = input.profileId ?? "";
+  if (typeof profileId !== "string" || profileId && !/^[a-zA-Z0-9_-]{1,128}$/.test(profileId))
+    return fail2(400, "Select a valid POS profile");
+  if (profileId && !selection.some((key) => ["sales", "cashierShifts", "workingDays"].includes(key)))
+    return fail2(400, "Select POS data to use a POS profile filter");
+  const profile = profileId ? await db.prepare(`SELECT id,name,branch_id AS branchId FROM pos_profiles
+    WHERE business_id=? AND id=? AND (?='business' OR branch_id=?)`).bind(businessId, profileId, scope2, branchId).first() : null;
+  if (profileId && !profile) return fail2(404, "POS profile does not belong to this reset scope");
   const deleting = action === "delete";
-  if (deleting && confirmation !== branch2.name) return fail(400, "Type the exact branch name to confirm");
-  if (deleting && input.backupSaved !== true) return fail(400, "Confirm that the CSV ZIP backup was saved");
+  if (deleting && confirmation !== branch2.name) return fail2(400, "Type the exact branch name to confirm");
+  if (deleting && input.backupSaved !== true) return fail2(400, "Confirm that the CSV ZIP backup was saved");
   if (deleting && scope2 === "business" && input.confirmBusinessWide !== true)
-    return fail(400, "Confirm that this reset applies across the whole business");
-  const stale = /* @__PURE__ */ __name(() => fail(409, "The backup expired or the data changed. Prepare and download a new backup.", "RESET_BACKUP_STALE"), "stale");
+    return fail2(400, "Confirm that this reset applies across the whole business");
+  const stale = /* @__PURE__ */ __name(() => fail2(409, "The backup expired or the data changed. Prepare and download a new backup.", "RESET_BACKUP_STALE"), "stale");
   const proof = typeof token === "string" ? /^(\d{13})\.([a-f0-9]{64})$/.exec(token) : null;
   if (deleting && (!proof || Number(proof[1]) <= Date.now())) return stale();
   const selected = new Set(selection);
   const menus = selected.has("menus");
   const remainingMenuOrders = menuOrderReference(scope2 === "business" && selected.has("orders"));
-  const targets2 = targetsFor(scope2, selected);
+  const targets2 = targetsFor(scope2, selected, profileId);
+  if (resetNamingRules && !targets2.some(({ name }) => name === "sales"))
+    return fail2(400, "Select POS sales, working days or cashier shifts to reset their naming rules.");
+  const numberingChecks = resetNamingRules ? await resetNumberingTargets(db, businessId, branchId, scope2, profileId, targets2) : [];
+  if (!numberingChecks) return fail2(413, "Too many naming rules. Select a branch or POS profile and try again.");
   const sales = targets2.find(({ name }) => name === "sales");
   const resettingOperations = selected.has("workingDays") || selected.has("cashierShifts");
   const commandReset = JSON.stringify({
@@ -16182,21 +19020,27 @@ async function resetBusinessData(env, actor, businessId, action, input) {
     error: resettingOperations ? "This POS working day, shift or sale was cleared by an administrator." : "This POS sale was cleared by an administrator."
   });
   if (sendDeletedWebhooks && !targets2.some(({ name }) => name === "orders" || name === "bookings"))
-    return fail(400, "Select a reset that removes orders or bookings to send Deleted webhooks.");
+    return fail2(400, "Select a reset that removes orders or bookings to send Deleted webhooks.");
   const ownership = tenantChecks(targets2);
   const blockers = menus && await db.prepare(`SELECT ${remainingMenuOrders} AS inUse`).bind(businessId).first("inUse") ? ["Saved orders outside this reset still reference these menus."] : [];
   if (ownership.length) {
     const sql2 = `SELECT (${ownership.join(" AND ")}) AS valid`;
-    if (!await db.prepare(sql2).bind(...scopeBindings(sql2, businessId, branchId)).first("valid"))
+    if (!await db.prepare(sql2).bind(...scopeBindings(sql2, businessId, branchId, profileId)).first("valid"))
       blockers.push("A related record outside this reset references the selection. Include its data in the reset or reset it first.");
   }
-  if (deleting && blockers.length) return fail(409, blockers[0]);
-  const snapshots = await readSnapshot(db, targets2, businessId, branchId);
-  if (!snapshots) return fail(413, "This backup is too large. Select fewer data types and try again.");
+  if (numberingChecks.length) {
+    const query = `SELECT (${numberingChecks.join(" AND ")}) AS valid`;
+    if (!await db.prepare(query).bind(...scopeBindings(query, businessId, branchId, profileId)).first("valid"))
+      blockers.push("A naming rule is shared outside this reset or still has numbered records. Select all affected profiles/branches, or turn off naming-rule reset.");
+    ownership.push(...numberingChecks);
+  }
+  if (deleting && blockers.length) return fail2(409, blockers[0]);
+  const snapshots = await readSnapshot(db, targets2, businessId, branchId, profileId);
+  if (!snapshots) return fail2(413, "This backup is too large. Select fewer data types and try again.");
   const counts = snapshots.map(({ name, count }) => ({ name, count }));
   if (sendDeletedWebhooks && counts.reduce((total, { name, count }) => total + (name === "orders" || name === "bookings" ? count : 0), 0) > 100) {
     const limit = "Deleted webhooks are limited to 100 orders and bookings combined. Turn off Deleted webhooks and prepare a fresh backup.";
-    if (deleting) return fail(409, limit);
+    if (deleting) return fail2(409, limit);
     blockers.push(limit);
   }
   const hasRows = counts.some(({ count }) => count > 0);
@@ -16206,20 +19050,23 @@ async function resetBusinessData(env, actor, businessId, action, input) {
     businessId,
     branch2,
     scope2,
+    profile,
     [...selection].sort(),
     expiresAt,
+    ...resetNamingRules ? ["reset-naming-rules"] : [],
     ...sendDeletedWebhooks ? ["send-deleted-webhooks"] : []
   ];
   if (!deleting) {
     const backup = {
       branch: branch2,
+      profile,
       expiresAt,
       blockers,
       token: hasRows && !blockers.length ? `${expiresAt}.${await snapshotSignature(env.AUTH_PEPPER, metadata, snapshots)}` : null,
-      tables: snapshots.map(({ name, columns: columns2, content }) => ({
+      tables: snapshots.map(({ name, columns: columns2, chunks }) => ({
         name,
         columns: columns2,
-        rows: JSON.parse(content).map((row) => row.flat())
+        rows: chunks.flatMap(({ content }) => JSON.parse(content).map((row) => row.flat()))
       }))
     };
     return success2(backup);
@@ -16227,50 +19074,61 @@ async function resetBusinessData(env, actor, businessId, action, input) {
   if (!hasRows || !await snapshotSignature(env.AUTH_PEPPER, metadata, snapshots, proof[2]) || Date.now() >= expiresAt)
     return stale();
   const auditId = `aud_${crypto.randomUUID().replaceAll("-", "")}`;
-  const checks = snapshots.map(
-    ({ query }, index) => `?${index + 7} = (SELECT content FROM (${query}))`
-  );
-  checks.push(...ownership);
-  const guarded = "EXISTS (SELECT 1 FROM super_admin_audit_log WHERE id=?3)";
+  const checks = [...ownership, ...snapshots.map(({ tail }) => tail)];
+  const guarded = "EXISTS (SELECT 1 FROM super_admin_audit_log WHERE id=?4 AND business_id=?1)";
   const audit2 = db.prepare(`INSERT INTO super_admin_audit_log (id,actor_email,action,business_id,details_json)
-    SELECT ?3,?4,'business.data_reset',?1,?5
-    WHERE EXISTS (SELECT 1 FROM branches WHERE business_id=?1 AND id=?2 AND name=?6 COLLATE BINARY)
-    ${menus ? `AND NOT ${remainingMenuOrders}` : ""}
-    AND ${checks.join(" AND ")}`).bind(
+    SELECT ?4,?5,'business.data_reset',?1,?6
+    WHERE EXISTS (SELECT 1 FROM branches WHERE business_id=?1 AND id=?2 AND name=?7 COLLATE BINARY)
+    ${profile ? `AND EXISTS (SELECT 1 FROM pos_profiles WHERE business_id=?1 AND id=?3
+      AND name=json_extract(?6,'$.profile.name') COLLATE BINARY AND branch_id=json_extract(?6,'$.profile.branchId'))` : ""}
+    ${menus ? `AND NOT ${remainingMenuOrders}` : ""}`).bind(
     businessId,
     branchId,
+    profileId,
     auditId,
     actor,
     JSON.stringify({
       branchId,
       branchName: branch2.name,
       scope: scope2,
+      profile,
       selection,
       tables: counts,
+      ...resetNamingRules ? { resetNamingRules } : {},
       ...sendDeletedWebhooks ? { sendDeletedWebhooks } : {}
     }),
-    branch2.name,
-    ...snapshots.map(({ content }) => content)
+    branch2.name
   );
+  const verifyChecks = checks.map((check) => db.prepare(`DELETE FROM super_admin_audit_log WHERE id=?4 AND business_id=?1
+    AND NOT (${check})`).bind(businessId, branchId, profileId, auditId));
+  const verifyChunks = snapshots.flatMap(({ chunks }) => chunks.map(({ query, content }) => db.prepare(`DELETE FROM super_admin_audit_log WHERE id=?4 AND business_id=?1
+      AND (?5 IS NOT (SELECT content FROM (${query})))`).bind(businessId, branchId, profileId, auditId, content)));
   try {
-    const [logged] = await db.batch([
+    const results = await db.batch([
       audit2,
-      ...sendDeletedWebhooks ? targets2.flatMap(({ name, where }) => name === "orders" || name === "bookings" ? [captureWebhook(db, name, "deleted", `(${where}) AND ${guarded}`, [businessId, branchId, auditId])] : []) : [],
+      ...verifyChecks,
+      ...verifyChunks,
+      ...sendDeletedWebhooks ? targets2.flatMap(({ name, where }) => name === "orders" || name === "bookings" ? [captureWebhook(db, name, "deleted", `(${where}) AND ${guarded}`, [businessId, branchId, profileId, auditId])] : []) : [],
       ...sales ? [db.prepare(`UPDATE cashier_shifts SET activity_revision=activity_revision+1
         WHERE business_id=?1 AND closed_at IS NULL AND id IN (
           SELECT shift_id FROM sales WHERE ${sales.where}
-        ) AND ${guarded}`).bind(businessId, branchId, auditId)] : [],
-      ...snapshots.map(({ name, where }) => {
-        const statement = name === "pos_commands" ? `UPDATE pos_commands SET response_status=410,response_json='${commandReset}'` : `DELETE FROM ${name}`;
-        return db.prepare(`${statement} WHERE (${where}) AND ${guarded}`).bind(businessId, branchId, auditId);
+        ) AND ${guarded}`).bind(businessId, branchId, profileId, auditId)] : [],
+      ...snapshots.filter(({ name }) => name !== "pos_profiles").map(({ name, where, chunks, columns: columns2 }) => {
+        const statement = name === "pos_commands" ? `UPDATE pos_commands SET response_status=410,response_json='${commandReset}'` : name === "document_series" ? "UPDATE document_series SET current=0,current_period='',counter_epoch=counter_epoch+1,revision=revision+1,allow_duplicate_numbers=1,updated_at=CURRENT_TIMESTAMP" : `DELETE FROM ${name}`;
+        if (name === "working_days" && profileId || name === "document_series") {
+          const ids = chunks.flatMap(({ content }) => JSON.parse(content).map((row) => row.flat()[columns2.indexOf("id")]));
+          return db.prepare(`${statement} WHERE ${own} AND id IN (SELECT value FROM json_each(?5)) AND ${guarded}`).bind(businessId, branchId, profileId, auditId, JSON.stringify(ids));
+        }
+        return db.prepare(`${statement} WHERE (${where}) AND ${guarded}`).bind(businessId, branchId, profileId, auditId);
       }),
       db.prepare(`UPDATE businesses SET menu_cache_version=menu_cache_version+1,updated_at=CURRENT_TIMESTAMP
-        WHERE id=?1 AND ?2 IS NOT NULL AND ${guarded}`).bind(businessId, branchId, auditId)
+        WHERE id=?1 AND ?2 IS NOT NULL AND ${guarded}`).bind(businessId, branchId, profileId, auditId),
+      db.prepare(`SELECT ${guarded} AS applied`).bind(businessId, branchId, profileId, auditId)
     ]);
-    return logged.meta.changes ? success2({ tables: counts }) : stale();
+    return results.at(-1)?.results[0]?.applied ? success2({ tables: counts }) : stale();
   } catch (error3) {
     if (String(error3).includes("FOREIGN KEY constraint failed"))
-      return fail(409, "Other records still reference this selection. The reset was rolled back.");
+      return fail2(409, "Other records still reference this selection. The reset was rolled back.");
     throw error3;
   }
 }
@@ -16283,16 +19141,16 @@ var ruleColumns = `rule.id, rule.revision, rule.name, rule.enabled, rule.archive
   config.header_names_json AS headerNamesJson, config.headers_ciphertext AS headersCiphertext`;
 var ruleJoin = `FROM branch_webhooks rule JOIN branch_webhook_revisions config
   ON config.webhook_id=rule.id AND config.revision=rule.revision`;
-var fail2 = /* @__PURE__ */ __name((status, error3) => ({ ok: false, status, error: error3 }), "fail");
+var fail3 = /* @__PURE__ */ __name((status, error3) => ({ ok: false, status, error: error3 }), "fail");
 var success3 = /* @__PURE__ */ __name((data) => ({ ok: true, data }), "success");
 async function clearWebhookHistory(env, actor, businessId, branchId, webhookId) {
   const db = env.DB;
   if (webhookId !== null) {
     const rule = await db.prepare("SELECT 1 FROM branch_webhooks WHERE business_id=? AND branch_id=? AND id=?").bind(businessId, branchId, webhookId).first();
-    if (!rule) return fail2(404, "Webhook rule not found.");
+    if (!rule) return fail3(404, "Webhook rule not found.");
   } else {
     const exists = branchId === null ? await db.prepare("SELECT 1 FROM businesses WHERE id=?").bind(businessId).first() : await db.prepare("SELECT 1 FROM branches WHERE business_id=? AND id=?").bind(businessId, branchId).first();
-    if (!exists) return fail2(404, branchId === null ? "Business not found." : "Branch not found.");
+    if (!exists) return fail3(404, branchId === null ? "Business not found." : "Branch not found.");
   }
   const eventScope = branchId === null ? "business_id=?" : "business_id=? AND branch_id=?";
   const eventBindings = branchId === null ? [businessId] : [businessId, branchId];
@@ -16337,12 +19195,12 @@ function publicRule(row) {
 __name(publicRule, "publicRule");
 function filterConditions(input, table, event, contact) {
   if (!Array.isArray(input) || input.length > 12) throw new Error("The filter must be a JSON array of up to 12 conditions.");
-  const fields2 = webhookFields(table, contact);
+  const fields3 = webhookFields(table, contact);
   return input.map((condition) => {
-    if (!condition || typeof condition !== "object" || Array.isArray(condition) || typeof condition.field !== "string" || !Object.hasOwn(fields2, condition.field) || fields2[condition.field] === "items" || !["eq", "neq", "in", "changed"].includes(condition.op) || Object.keys(condition).some((key) => !["field", "op", "value"].includes(key)))
+    if (!condition || typeof condition !== "object" || Array.isArray(condition) || typeof condition.field !== "string" || !Object.hasOwn(fields3, condition.field) || fields3[condition.field] === "items" || !["eq", "neq", "in", "changed"].includes(condition.op) || Object.keys(condition).some((key) => !["field", "op", "value"].includes(key)))
       throw new Error("Each condition needs an allowed field and operator.");
     const { field, op, value } = condition;
-    const valid = /* @__PURE__ */ __name((item) => item === null || (fields2[field] === "number" ? typeof item === "number" && Number.isFinite(item) : typeof item === "string" && item.length <= 400), "valid");
+    const valid = /* @__PURE__ */ __name((item) => item === null || (fields3[field] === "number" ? typeof item === "number" && Number.isFinite(item) : typeof item === "string" && item.length <= 400), "valid");
     if (op === "changed") {
       if (event !== "updated" || Object.hasOwn(condition, "value"))
         throw new Error("Changed is available only for Updated and takes no value.");
@@ -16416,7 +19274,7 @@ __name(validateRule, "validateRule");
 async function manageBranchWebhooks(env, actor, businessId, branchId, action, id2, input) {
   const db = env.DB;
   if (!await db.prepare("SELECT 1 FROM branches WHERE business_id=? AND id=?").bind(businessId, branchId).first())
-    return fail2(404, "Branch not found.");
+    return fail3(404, "Branch not found.");
   const audit2 = /* @__PURE__ */ __name((operation, recordId2, details = {}) => db.prepare(`
     INSERT INTO super_admin_audit_log (id,actor_email,action,business_id,details_json)
     SELECT ?,?,?,?,? WHERE changes()=1
@@ -16451,20 +19309,20 @@ async function manageBranchWebhooks(env, actor, businessId, branchId, action, id
     const scope2 = `FROM branch_webhook_deliveries d JOIN branch_webhook_events e ON e.sequence=d.event_sequence
       JOIN branch_webhooks rule ON rule.id=d.webhook_id WHERE d.id=? AND e.business_id=? AND e.branch_id=?`;
     const current2 = await db.prepare(`SELECT d.status, rule.enabled ${scope2}`).bind(id2, businessId, branchId).first();
-    if (!current2) return fail2(404, "Delivery not found.");
-    if (current2.status !== "failed" || !current2.enabled) return fail2(409, "Only failed deliveries for enabled rules can be retried.");
+    if (!current2) return fail3(404, "Delivery not found.");
+    if (current2.status !== "failed" || !current2.enabled) return fail3(409, "Only failed deliveries for enabled rules can be retried.");
     const [updated2] = await db.batch([
       db.prepare(`UPDATE branch_webhook_deliveries SET status='pending', retry_count=0, due_at=unixepoch()
         WHERE id IN (SELECT d.id ${scope2} AND d.status='failed' AND rule.enabled=1 AND rule.archived=0
           AND e.created_at>unixepoch()-${webhookRetentionSeconds} AND NOT ${webhookBlocked})`).bind(id2, businessId, branchId),
       audit2("retry", id2)
     ]);
-    return updated2.meta.changes ? success3({ id: id2 }) : fail2(409, "This delivery is blocked, expired, or no longer failed.");
+    return updated2.meta.changes ? success3({ id: id2 }) : fail3(409, "This delivery is blocked, expired, or no longer failed.");
   }
   const current = action === "create" ? null : await db.prepare(`SELECT ${ruleColumns} ${ruleJoin}
     WHERE rule.business_id=? AND rule.branch_id=? AND rule.id=?`).bind(businessId, branchId, id2).first();
-  if (action !== "create" && !current) return fail2(404, "Webhook rule not found.");
-  if (current?.archived) return fail2(409, "This webhook rule is archived.");
+  if (action !== "create" && !current) return fail3(404, "Webhook rule not found.");
+  if (current?.archived) return fail3(409, "This webhook rule is archived.");
   const stop = /* @__PURE__ */ __name((ruleId2, revision5) => db.prepare(`
     UPDATE branch_webhook_deliveries SET status='stopped', error='The rule was disabled or archived.'
     WHERE webhook_id=? AND status IN ('pending','failed') AND EXISTS (
@@ -16477,18 +19335,18 @@ async function manageBranchWebhooks(env, actor, businessId, branchId, action, id
       audit2("archive", current.id),
       stop(current.id, current.revision)
     ]);
-    return updated2.meta.changes ? success3({ id: current.id }) : fail2(409, "Reload the rule before archiving.");
+    return updated2.meta.changes ? success3({ id: current.id }) : fail3(409, "Reload the rule before archiving.");
   }
-  if (current && input.revision !== current.revision) return fail2(409, "This rule changed. Reload before saving.");
+  if (current && input.revision !== current.revision) return fail3(409, "This rule changed. Reload before saving.");
   if (action === "toggle" && current) {
-    if (typeof input.enabled !== "boolean") return fail2(400, "Invalid enabled value.");
+    if (typeof input.enabled !== "boolean") return fail3(400, "Invalid enabled value.");
     const enabled2 = Number(input.enabled);
     if (enabled2 === current.enabled) return success3({ id: current.id });
     if (enabled2) {
       try {
         webhookDestination(env, current.url);
       } catch (error3) {
-        return fail2(400, error3.message);
+        return fail3(400, error3.message);
       }
     }
     const [updated2] = await db.batch([
@@ -16497,7 +19355,7 @@ async function manageBranchWebhooks(env, actor, businessId, branchId, action, id
       audit2(enabled2 ? "enable" : "disable", current.id),
       ...!enabled2 ? [stop(current.id, current.revision)] : []
     ]);
-    return updated2.meta.changes ? success3({ id: current.id }) : fail2(409, "Reload the rule before changing its status.");
+    return updated2.meta.changes ? success3({ id: current.id }) : fail3(409, "Reload the rule before changing its status.");
   }
   let config;
   let headers;
@@ -16507,7 +19365,7 @@ async function manageBranchWebhooks(env, actor, businessId, branchId, action, id
     if (current && !headers && JSON.parse(current.headerNamesJson).length && new URL(current.url).origin !== new URL(config.url).origin)
       throw new Error("Replace or clear the saved headers when changing the destination origin.");
   } catch (error3) {
-    return fail2(400, error3.message);
+    return fail3(400, error3.message);
   }
   const ciphertext = headers || !current ? await encryptWebhookHeaders(env, businessId, branchId, headers ?? {}) : current.headersCiphertext;
   const names = headers || !current ? JSON.stringify(Object.keys(headers ?? {})) : current.headerNamesJson;
@@ -16540,7 +19398,7 @@ async function manageBranchWebhooks(env, actor, businessId, branchId, action, id
     audit2(action, ruleId, { revision: revision4, enabled, table: config.table, event: config.event, host: config.host }),
     ...!enabled && current ? [stop(ruleId, revision4)] : []
   ]);
-  return updated.meta.changes ? success3({ id: ruleId }) : fail2(409, current ? "This rule changed. Reload before saving." : "This branch already has 20 webhook rules.");
+  return updated.meta.changes ? success3({ id: ruleId }) : fail3(409, current ? "This rule changed. Reload before saving." : "This branch already has 20 webhook rules.");
 }
 __name(manageBranchWebhooks, "manageBranchWebhooks");
 
@@ -16556,7 +19414,7 @@ var catalogCacheKey = /* @__PURE__ */ __name((slug2, version, priceListId, banne
   return `catalog:v13:${mediaBase}:${slug2}:${version}:${priceListId}:${bannerState}`;
 }, "catalogCacheKey");
 var workerMediaUrl = /* @__PURE__ */ __name((env, mediaId) => `${env.PUBLIC_ASSET_BASE.replace(/\/$/, "")}/${mediaId}`, "workerMediaUrl");
-var mediaUrl = /* @__PURE__ */ __name((env, objectKey, fallback = "") => {
+var mediaUrl2 = /* @__PURE__ */ __name((env, objectKey, fallback = "") => {
   const publicBase = env.PUBLIC_MEDIA_BASE?.trim().replace(/\/$/, "");
   if (!publicBase || !objectKey) return fallback;
   const encodedKey = String(objectKey).split("/").map(encodeURIComponent).join("/");
@@ -18374,7 +21232,7 @@ async function listAdminMenuProducts(env, url, businessId, menuId, isRoot, order
   return json3({
     products: products.results.map(({ objectKey, primaryMediaId, ...product }) => ({
       ...product,
-      imageUrl: mediaUrl(env, objectKey, String(product.imageUrl ?? (primaryMediaId ? `${env.PUBLIC_ASSET_BASE.replace(/\/$/, "")}/${primaryMediaId}` : "")))
+      imageUrl: mediaUrl2(env, objectKey, String(product.imageUrl ?? (primaryMediaId ? `${env.PUBLIC_ASSET_BASE.replace(/\/$/, "")}/${primaryMediaId}` : "")))
     })),
     pagination: { page, pageSize, total: Number(count.results[0]?.total ?? 0) },
     counts: counts?.results[0]
@@ -18659,7 +21517,7 @@ async function publicMenu(slug2, env, branch2, root, resolvedPricing, resolvedBa
       ...imagesByProduct.get(productId) ?? [],
       {
         ...publicImage,
-        url: mediaUrl(
+        url: mediaUrl2(
           env,
           objectKey,
           `${env.PUBLIC_ASSET_BASE.replace(/\/$/, "")}/${image.id}`
@@ -18683,7 +21541,7 @@ async function publicMenu(slug2, env, branch2, root, resolvedPricing, resolvedBa
     pricingMode: _pricingMode,
     ...publicBusiness
   } = business2;
-  publicBusiness.logoUrl = mediaUrl(
+  publicBusiness.logoUrl = mediaUrl2(
     env,
     logoObjectKey,
     String(publicBusiness.logoUrl ?? "")
@@ -18739,7 +21597,7 @@ async function publicMenu(slug2, env, branch2, root, resolvedPricing, resolvedBa
       const { imageObjectKey, ...publicCategory } = category;
       return {
         ...publicCategory,
-        imageUrl: mediaUrl(
+        imageUrl: mediaUrl2(
           env,
           imageObjectKey,
           String(publicCategory.imageUrl ?? (publicCategory.imageMediaId ? `${env.PUBLIC_ASSET_BASE.replace(/\/$/, "")}/${publicCategory.imageMediaId}` : ""))
@@ -19269,16 +22127,16 @@ async function handle(request, env, execution) {
       headers: {
         ...cors(request, env),
         "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
-        "access-control-allow-headers": isPosApiPath(path) ? "content-type,authorization,idempotency-key" : "content-type,authorization"
+        "access-control-allow-headers": isPosApiPath(path) || path.startsWith(posAdminPath + "/sales") ? "content-type,authorization,idempotency-key" : "content-type,authorization"
       }
     });
   const publicBusiness = path.match(/^\/api\/public\/businesses\/([a-z0-9-]+)(\/.*)$/);
   if (publicBusiness) {
-    const canonical2 = await env.DB.prepare(
+    const canonical3 = await env.DB.prepare(
       `SELECT b.slug FROM business_slug_aliases a JOIN businesses b ON b.id=a.business_id
        WHERE a.slug=?`
     ).bind(publicBusiness[1]).first("slug");
-    if (canonical2) path = `/api/public/businesses/${canonical2}${publicBusiness[2]}`;
+    if (canonical3) path = `/api/public/businesses/${canonical3}${publicBusiness[2]}`;
   }
   const publicInvoice = path.match(/^\/api\/public\/invoices\/([^/]+)$/);
   if (publicInvoice) return readPublicInvoice(request, env.DB, publicInvoice[1]);
@@ -19298,6 +22156,16 @@ async function handle(request, env, execution) {
     pricing: resolvePriceList,
     priceMap,
     pricedProduct: applyResolvedPrices
+  }, {
+    create: createCatalogProduct,
+    upload: uploadCatalogPhoto,
+    async enabled(db, businessId) {
+      const access = await db.prepare(`SELECT b.disabled_control_pages_json AS pages,
+        b.disabled_control_modules_json AS modules,sp.features_json AS features
+        FROM businesses b LEFT JOIN business_subscriptions bs ON bs.business_id=b.id
+        LEFT JOIN subscription_plans sp ON sp.id=bs.plan_id WHERE b.id=?`).bind(businessId).first();
+      return !!access && !jsonArray(access.pages).includes("catalog") && !hiddenModulePages(jsonArray(access.modules)).includes("catalog") && (access.features === null || planFeatures(access.features).includes("catalog"));
+    }
   }, execution);
   if (path === "/api/integrations/pos/orders/ws")
     return connectPosOrderEvents(request, env);
@@ -19823,7 +22691,16 @@ async function handle(request, env, execution) {
       auth,
       path.slice(posAdminPath.length),
       () => localDateKey(/* @__PURE__ */ new Date(), auth.timezone || "UTC"),
-      env
+      env,
+      {
+        verifyCredentials: /* @__PURE__ */ __name(async () => null, "verifyCredentials"),
+        localDate: localDateKey,
+        startOfLocalDate: /* @__PURE__ */ __name((date, timezone) => endOfLocalDateUtc(date, timezone, 0), "startOfLocalDate"),
+        subscription: /* @__PURE__ */ __name((identity) => subscriptionSummary(identity, identity.timezone), "subscription"),
+        pricing: resolvePriceList,
+        priceMap,
+        pricedProduct: applyResolvedPrices
+      }
     );
   if (request.method === "GET" && path === "/api/admin/branches") {
     const { results } = await listBranches(env.DB, auth.businessId);
@@ -19841,7 +22718,7 @@ async function handle(request, env, execution) {
           FROM categories WHERE business_id=? ORDER BY sort_order,name,id`).bind(auth.businessId) : null;
     const [menuResult, categoryResult] = await env.DB.batch(categories ? [menus, categories] : [menus]);
     return json3({
-      menus: menuResult.results.map(({ objectKey, ...menu }) => ({ ...menu, imageUrl: mediaUrl(
+      menus: menuResult.results.map(({ objectKey, ...menu }) => ({ ...menu, imageUrl: mediaUrl2(
         env,
         objectKey,
         String(menu.imageUrl ?? (menu.imageMediaId ? `${env.PUBLIC_ASSET_BASE.replace(/\/$/, "")}/${menu.imageMediaId}` : ""))
@@ -20090,17 +22967,17 @@ async function handle(request, env, execution) {
       if (!saved2.meta.changes) return json3({ error: "The menu changed. Reopen it and try again." }, 409);
       return json3({ id: menuId });
     }
-    const fields2 = [parentId, nameKm, nameEn, nameZh, sortOrder2, imageMediaId, isActive];
+    const fields3 = [parentId, nameKm, nameEn, nameZh, sortOrder2, imageMediaId, isActive];
     const write = existingId ? db.prepare(`WITH RECURSIVE ancestors(id,parent_id) AS (
           SELECT id,parent_id FROM menus WHERE business_id=? AND id=?
           UNION SELECT m.id,m.parent_id FROM menus m JOIN ancestors a ON a.parent_id=m.id WHERE m.business_id=?
         ) UPDATE menus SET parent_id=?,name_km=?,name_en=?,name_zh=?,sort_order=?,image_media_id=?,is_active=?
         WHERE id=? AND business_id=? AND source='local' AND NOT EXISTS (SELECT 1 FROM ancestors WHERE id=?)
           AND (? IS NULL OR EXISTS (SELECT 1 FROM ancestors JOIN menus parent USING (id)
-            WHERE parent.id=? AND parent.deleted_in_admin=0))`).bind(businessId, parentId, businessId, ...fields2, menuId, businessId, menuId, parentId, parentId) : db.prepare(`INSERT INTO menus (id,business_id,slug,parent_id,name_km,name_en,name_zh,sort_order,image_media_id,is_active)
+            WHERE parent.id=? AND parent.deleted_in_admin=0))`).bind(businessId, parentId, businessId, ...fields3, menuId, businessId, menuId, parentId, parentId) : db.prepare(`INSERT INTO menus (id,business_id,slug,parent_id,name_km,name_en,name_zh,sort_order,image_media_id,is_active)
         SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10
         WHERE ?4 IS NULL OR EXISTS (SELECT 1 FROM menus WHERE business_id=?2 AND id=?4 AND deleted_in_admin=0)
-        ON CONFLICT (business_id,slug) DO NOTHING`).bind(menuId, businessId, slug2, ...fields2);
+        ON CONFLICT (business_id,slug) DO NOTHING`).bind(menuId, businessId, slug2, ...fields3);
     const [saved] = await db.batch([
       write,
       publicMenuVersionStatement(db, businessId, true),
@@ -20251,8 +23128,8 @@ async function handle(request, env, execution) {
     const toDate = parseLocalDate(to);
     if (!fromDate || !toDate || fromDate > toDate)
       return json3({ error: "Invalid report date range" }, 400);
-    const duration = Math.floor((toDate.getTime() - fromDate.getTime()) / 864e5) + 1;
-    if (duration > 397)
+    const duration2 = Math.floor((toDate.getTime() - fromDate.getTime()) / 864e5) + 1;
+    if (duration2 > 397)
       return json3({ error: "Reports are limited to 13 months" }, 400);
     const language = String(url.searchParams.get("language") || "");
     const tableId = String(url.searchParams.get("tableId") || "");
@@ -20265,7 +23142,7 @@ async function handle(request, env, execution) {
     const report = await analyticsReport(env, auth.businessId, {
       from,
       to,
-      previousFrom: shiftDate2(from, -duration),
+      previousFrom: shiftDate2(from, -duration2),
       previousTo: shiftDate2(from, -1),
       language,
       tableId,
@@ -20502,7 +23379,7 @@ async function handle(request, env, execution) {
       if (!logo) return json3({ error: "Business logo was not found" }, 404);
       logoObjectKey = logo.objectKey;
     }
-    const logoUrl2 = logoMediaId ? mediaUrl(
+    const logoUrl2 = logoMediaId ? mediaUrl2(
       env,
       logoObjectKey,
       `${env.PUBLIC_ASSET_BASE.replace(/\/$/, "")}/${logoMediaId}`
@@ -20579,7 +23456,7 @@ async function handle(request, env, execution) {
       const image = images.find(({ id: id2 }) => id2 === imageId2);
       if (!image) return json3({ error: missingMessage }, 404);
       const assetUrl = workerMediaUrl(env, imageId2);
-      nextTheme[url2] = url2 === "productPlaceholderUrl" ? assetUrl : mediaUrl(env, image.objectKey, assetUrl);
+      nextTheme[url2] = url2 === "productPlaceholderUrl" ? assetUrl : mediaUrl2(env, image.objectKey, assetUrl);
     }
     if (nextTheme.backgroundType === "image" && !nextTheme.backgroundImageMediaId) {
       return json3(
@@ -20631,14 +23508,14 @@ async function handle(request, env, execution) {
   }
   if (request.method === "POST" && path === "/api/admin/price-lists") {
     const body = await readJson(request);
-    const fields2 = priceListFields(body);
-    if ("error" in fields2) return json3({ error: fields2.error }, 400);
-    if (fields2.scheduleEnabled) {
+    const fields3 = priceListFields(body);
+    if ("error" in fields3) return json3({ error: fields3.error }, 400);
+    if (fields3.scheduleEnabled) {
       const overlap = await overlappingPriceList(
         env,
         auth.businessId,
-        String(fields2.scheduleStartLocal),
-        String(fields2.scheduleEndLocal)
+        String(fields3.scheduleStartLocal),
+        String(fields3.scheduleEndLocal)
       );
       if (overlap)
         return json3({ error: `Schedule overlaps ${overlap.name}` }, 409);
@@ -20652,10 +23529,10 @@ async function handle(request, env, execution) {
       ).bind(
         priceListId,
         auth.businessId,
-        fields2.name,
-        fields2.scheduleEnabled ? 1 : 0,
-        fields2.scheduleStartLocal,
-        fields2.scheduleEndLocal
+        fields3.name,
+        fields3.scheduleEnabled ? 1 : 0,
+        fields3.scheduleStartLocal,
+        fields3.scheduleEndLocal
       ).run();
     } catch {
       return json3({ error: "A price list with this name already exists" }, 409);
@@ -20674,15 +23551,15 @@ async function handle(request, env, execution) {
     ).bind(priceListId, auth.businessId).first();
     if (!existing) return json3({ error: "Price list not found" }, 404);
     const body = await readJson(request);
-    const fields2 = priceListFields(body, Boolean(existing.isNormal));
-    if ("error" in fields2) return json3({ error: fields2.error }, 400);
+    const fields3 = priceListFields(body, Boolean(existing.isNormal));
+    if ("error" in fields3) return json3({ error: fields3.error }, 400);
     const isArchived = existing.isNormal ? false : Boolean(body.isArchived);
-    if (fields2.scheduleEnabled && !isArchived) {
+    if (fields3.scheduleEnabled && !isArchived) {
       const overlap = await overlappingPriceList(
         env,
         auth.businessId,
-        String(fields2.scheduleStartLocal),
-        String(fields2.scheduleEndLocal),
+        String(fields3.scheduleStartLocal),
+        String(fields3.scheduleEndLocal),
         priceListId
       );
       if (overlap)
@@ -20700,7 +23577,7 @@ async function handle(request, env, execution) {
           },
           409
         );
-      if (fields2.scheduleEnabled && String(fields2.scheduleEndLocal) > localDateTimeNow(String(business2?.timezone || "Asia/Phnom_Penh")))
+      if (fields3.scheduleEnabled && String(fields3.scheduleEndLocal) > localDateTimeNow(String(business2?.timezone || "Asia/Phnom_Penh")))
         return json3(
           { error: "Disable the current or future schedule before archiving" },
           409
@@ -20712,10 +23589,10 @@ async function handle(request, env, execution) {
           schedule_end_local=?,is_archived=?,updated_at=CURRENT_TIMESTAMP
          WHERE id=? AND business_id=?`
       ).bind(
-        existing.isNormal ? "Normal Rate" : fields2.name,
-        fields2.scheduleEnabled ? 1 : 0,
-        fields2.scheduleStartLocal,
-        fields2.scheduleEndLocal,
+        existing.isNormal ? "Normal Rate" : fields3.name,
+        fields3.scheduleEnabled ? 1 : 0,
+        fields3.scheduleStartLocal,
+        fields3.scheduleEndLocal,
         isArchived ? 1 : 0,
         priceListId,
         auth.businessId
@@ -21312,7 +24189,8 @@ async function handle(request, env, execution) {
         `SELECT id, parent_id AS parentId, COALESCE(name_km, name) AS name,
           name_km AS nameKm, name_en AS nameEn, name_zh AS nameZh,
           slug, image_url AS imageUrl, image_media_id AS imageMediaId,
-          sort_order AS sortOrder, is_active AS isActive
+          sort_order AS sortOrder, is_active AS isActive,
+          default_revenue_group AS defaultRevenueGroup, product_code_series_id AS productCodeSeriesId
          FROM categories WHERE business_id=? ORDER BY sort_order, name`
       ).bind(auth.businessId),
       env.DB.prepare(
@@ -21400,6 +24278,7 @@ async function handle(request, env, execution) {
     const [printersByProduct, labelsByProduct] = await Promise.all([readProductPrinters(env.DB, auth.businessId, productIds), readProductPrinters(env.DB, auth.businessId, productIds, "Label Printer")]);
     return json3({
       categories: categories.results,
+      productCodeSeries: (await env.DB.prepare("SELECT id,name,template,digits FROM document_series WHERE business_id=? AND table_name='products' ORDER BY name COLLATE NOCASE,id").bind(auth.businessId).all()).results,
       revenueGroups: (await businessRevenueGroups(env.DB, auth.businessId)).groups,
       products: pageProducts.map(({ assignedMenuIdsJson, ...product }) => ({
         ...hydrateProduct(product),
@@ -21422,6 +24301,17 @@ async function handle(request, env, execution) {
         )
       }
     });
+  }
+  if (path === "/api/admin/categories/product-code-series") {
+    if (request.method !== "POST") return json3({ error: "Method not allowed" }, 405);
+    const body = await readJson(request);
+    if (body.table_name !== void 0 && body.table_name !== "products") return json3({ error: "Only Product code series can be created from categories" }, 400);
+    if (body.current !== void 0 && body.current !== 0) return json3({ error: "New category product code series must start at zero" }, 400);
+    return manageDocumentSeries(new Request(request.url, {
+      method: "POST",
+      headers: request.headers,
+      body: JSON.stringify({ ...body, table_name: "products", current: 0 })
+    }), env.DB, auth.businessId, localDateKey(/* @__PURE__ */ new Date(), auth.timezone));
   }
   if (request.method === "POST" && path === "/api/admin/categories") {
     const body = await readJson(request);
@@ -21454,10 +24344,16 @@ async function handle(request, env, execution) {
       ).bind(parentId, auth.businessId).first();
       if (!parent) return json3({ error: "Parent category not found" }, 404);
     }
+    const defaultRevenueGroup = await categoryDefaultRevenueGroup(
+      env.DB,
+      auth.businessId,
+      body.defaultRevenueGroup === void 0 ? body.default_revenue_group : body.defaultRevenueGroup
+    );
+    const productCodeSeriesId = await categoryProductSeries(env.DB, auth.businessId, body.productCodeSeriesId === void 0 ? body.product_code_series_id : body.productCodeSeriesId);
     await env.DB.prepare(
       `INSERT INTO categories
-       (id,business_id,parent_id,name,name_km,name_en,name_zh,slug,image_url,image_media_id,sort_order,is_active)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
+       (id,business_id,parent_id,name,name_km,name_en,name_zh,slug,image_url,image_media_id,sort_order,is_active,default_revenue_group,product_code_series_id)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
     ).bind(
       categoryId,
       auth.businessId,
@@ -21471,14 +24367,16 @@ async function handle(request, env, execution) {
         "category",
         categoryId
       ),
-      imageMediaId ? mediaUrl(
+      imageMediaId ? mediaUrl2(
         env,
         imageObjectKey,
         `${env.PUBLIC_ASSET_BASE.replace(/\/$/, "")}/${imageMediaId}`
       ) : null,
       imageMediaId || null,
       sortOrder2,
-      isActive
+      isActive,
+      defaultRevenueGroup,
+      productCodeSeriesId
     ).run();
     await invalidatePublicMenu(env, auth.businessId);
     return json3({ id: categoryId }, 201);
@@ -21493,179 +24391,7 @@ async function handle(request, env, execution) {
     return json3({ printers: results });
   }
   if (request.method === "POST" && path === "/api/admin/products") {
-    const body = await readJson(request);
-    const productId = id("prd");
-    const nameKm = String(body.nameKm ?? "").trim();
-    const nameEn = String(body.nameEn ?? "").trim();
-    const nameZh = String(body.nameZh ?? "").trim();
-    const options = await productOptions(body, env.DB, auth.businessId);
-    if ("error" in options) return json3({ error: options.error }, 400);
-    const submittedPriceEntries = body.priceEntries === void 0 ? void 0 : parsePriceEntries(body.priceEntries);
-    if (body.priceEntries !== void 0 && !submittedPriceEntries)
-      return json3({ error: "Product price entries are invalid" }, 400);
-    const submittedBasePrice = Number(body.priceCents ?? 0);
-    const { minPrice: basePrice, maxPrice } = productPriceRange(
-      options.portions,
-      submittedBasePrice
-    );
-    const sortOrder2 = parseSortOrder(body.sortOrder);
-    const code = String(body.code ?? "").trim() || null;
-    const ratingInput = body.rating;
-    const rating = ratingInput == null || String(ratingInput).trim() === "" ? null : Number(ratingInput);
-    const mediaIds = Array.isArray(body.mediaIds) ? [...new Set(body.mediaIds.map(String))].slice(0, 6) : [];
-    const primaryMediaId = String(body.primaryMediaId ?? "");
-    let primaryObjectKey = "";
-    if (!nameKm) return json3({ error: "Khmer menu name is required" }, 400);
-    if (sortOrder2 == null)
-      return json3(
-        { error: "Sort order must be zero or a positive whole number" },
-        400
-      );
-    if (!Number.isFinite(submittedBasePrice) || submittedBasePrice < 0)
-      return json3({ error: "Product price must be zero or greater" }, 400);
-    if (rating != null && (!Number.isFinite(rating) || rating < 0 || rating > 5))
-      return json3({ error: "Guest rating must be between 0 and 5" }, 400);
-    if (code && code.length > 64)
-      return json3(
-        { error: "Menu item code must be 64 characters or less" },
-        400
-      );
-    if (code) {
-      const duplicateCode = await env.DB.prepare(
-        "SELECT id FROM products WHERE business_id=? AND code=? COLLATE NOCASE"
-      ).bind(auth.businessId, code).first();
-      if (duplicateCode)
-        return json3(
-          { error: "This menu item code is already used by your business" },
-          409
-        );
-    }
-    if (mediaIds.length > 5)
-      return json3({ error: "Upload no more than 5 product photos" }, 400);
-    if (mediaIds.length > 0 && !mediaIds.includes(primaryMediaId))
-      return json3(
-        { error: "Select one uploaded photo as the product photo" },
-        400
-      );
-    if (mediaIds.length > 0) {
-      const mediaPlaceholders = mediaIds.map(() => "?").join(",");
-      const ownedMedia = await env.DB.prepare(
-        `SELECT id, object_key AS objectKey FROM media
-         WHERE business_id=? AND id IN (${mediaPlaceholders})`
-      ).bind(auth.businessId, ...mediaIds).all();
-      if (ownedMedia.results.length !== mediaIds.length)
-        return json3(
-          { error: "One or more product photos were not found" },
-          404
-        );
-      primaryObjectKey = String(
-        ownedMedia.results.find(
-          (media) => media.id === primaryMediaId
-        )?.objectKey ?? ""
-      );
-    }
-    const categoryId = String(body.categoryId ?? "");
-    const category = await env.DB.prepare(
-      "SELECT id FROM categories WHERE id=? AND business_id=?"
-    ).bind(categoryId, auth.businessId).first();
-    if (!category) return json3({ error: "Category not found" }, 404);
-    const primaryUrl = primaryMediaId ? mediaUrl(
-      env,
-      primaryObjectKey,
-      `${env.PUBLIC_ASSET_BASE.replace(/\/$/, "")}/${primaryMediaId}`
-    ) : null;
-    if (body.menuIds !== void 0 && disabledControlPages.has("menus"))
-      return json3({ error: "The Menus module is disabled" }, 403);
-    const assignments = await localMenuAssignments(env.DB, auth.businessId, productId, body.menuIds);
-    if (!assignments) return json3({ error: "Choose submenus managed by this business" }, 400);
-    const revenueGroup = await productRevenueGroup(
-      env.DB,
-      auth.businessId,
-      body.revenueGroup === void 0 ? body.revenue_group : body.revenueGroup
-    );
-    const printerAssignments = await productPrinterAssignments(
-      env.DB,
-      auth.businessId,
-      productId,
-      options.posOptions.allowSendToKitchen,
-      body.printerIds
-    );
-    if ("error" in printerAssignments) return json3({ error: printerAssignments.error }, 400);
-    const labelAssignments = await labelPrinterAssignments(env.DB, auth.businessId, productId, body.labelPrinterIds);
-    if ("error" in labelAssignments) return json3({ error: labelAssignments.error }, 400);
-    const pricing = await productPriceStatements(
-      env,
-      auth.businessId,
-      productId,
-      basePrice,
-      options.portions,
-      submittedPriceEntries || void 0
-    );
-    if ("error" in pricing) return json3({ error: pricing.error }, 400);
-    await env.DB.batch([
-      env.DB.prepare(
-        `INSERT INTO products
-         (id,business_id,category_id,revenue_group,code,rating,name,name_km,name_en,name_zh,slug,description,
-          price_cents,max_price,unit,portions_json,modifier_groups_json,image_url,primary_media_id,
-          is_featured,is_available,sort_order,allow_discount,allow_change_price,is_open_product,allow_free,
-          allow_append_quantity,is_open_quantity,is_open_price,allow_send_to_kitchen)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
-      ).bind(
-        productId,
-        auth.businessId,
-        categoryId,
-        revenueGroup,
-        code,
-        rating,
-        nameKm,
-        nameKm,
-        nameEn || null,
-        nameZh || null,
-        recordSlug(
-          String(body.slug || nameEn || nameKm),
-          "menu-item",
-          productId
-        ),
-        String(body.description ?? ""),
-        basePrice,
-        maxPrice,
-        options.unit,
-        JSON.stringify(options.portions),
-        JSON.stringify(options.modifierGroups),
-        primaryUrl,
-        primaryMediaId || null,
-        body.isFeatured ? 1 : 0,
-        body.isAvailable === false ? 0 : 1,
-        sortOrder2,
-        options.posOptions.allowDiscount ?? 1,
-        options.posOptions.allowChangePrice ?? 1,
-        options.posOptions.isOpenProduct ?? 0,
-        options.posOptions.allowFree ?? 1,
-        options.posOptions.allowAppendQuantity ?? 1,
-        options.posOptions.isOpenQuantity ?? 0,
-        options.posOptions.isOpenPrice ?? 0,
-        options.posOptions.allowSendToKitchen ?? 0
-      ),
-      ...mediaIds.map(
-        (mediaId, index) => env.DB.prepare(
-          `INSERT INTO product_images
-           (product_id,media_id,business_id,sort_order,is_primary)
-           VALUES (?,?,?,?,?)`
-        ).bind(
-          productId,
-          mediaId,
-          auth.businessId,
-          index,
-          mediaId === primaryMediaId ? 1 : 0
-        )
-      ),
-      ...pricing.statements,
-      ...assignments,
-      ...printerAssignments.statements,
-      ...labelAssignments.statements,
-      publicMenuVersionStatement(env.DB, auth.businessId)
-    ]);
-    return json3({ id: productId }, 201);
+    return createCatalogProduct(env, auth.businessId, await readJson(request), disabledControlPages.has("menus"));
   }
   if (request.method === "PUT" && path === "/api/admin/categories/reorder") {
     const body = await readJson(request);
@@ -21733,7 +24459,7 @@ async function handle(request, env, execution) {
   if (request.method === "PUT" && categoryUpdateMatch) {
     const categoryId = categoryUpdateMatch[1];
     const existing = await env.DB.prepare(
-      "SELECT id FROM categories WHERE id=? AND business_id=?"
+      "SELECT id,default_revenue_group,product_code_series_id FROM categories WHERE id=? AND business_id=?"
     ).bind(categoryId, auth.businessId).first();
     if (!existing) return json3({ error: "Category not found" }, 404);
     const body = await readJson(request);
@@ -21766,9 +24492,21 @@ async function handle(request, env, execution) {
       if (!image) return json3({ error: "Category photo not found" }, 404);
       imageObjectKey = image.objectKey;
     }
+    const defaultRevenueGroup = await categoryDefaultRevenueGroup(
+      env.DB,
+      auth.businessId,
+      body.defaultRevenueGroup === void 0 ? body.default_revenue_group : body.defaultRevenueGroup,
+      existing.default_revenue_group
+    );
+    const productCodeSeriesId = await categoryProductSeries(
+      env.DB,
+      auth.businessId,
+      body.productCodeSeriesId === void 0 ? body.product_code_series_id : body.productCodeSeriesId,
+      existing.product_code_series_id
+    );
     await env.DB.prepare(
       `UPDATE categories SET parent_id=?, name=?, name_km=?, name_en=?, name_zh=?,
-       slug=?, image_url=?, image_media_id=?, sort_order=?, is_active=?
+       slug=?, image_url=?, image_media_id=?, sort_order=?, is_active=?, default_revenue_group=?, product_code_series_id=?
        WHERE id=? AND business_id=?`
     ).bind(
       parentId,
@@ -21781,7 +24519,7 @@ async function handle(request, env, execution) {
         "category",
         categoryId
       ),
-      imageMediaId ? mediaUrl(
+      imageMediaId ? mediaUrl2(
         env,
         imageObjectKey,
         `${env.PUBLIC_ASSET_BASE.replace(/\/$/, "")}/${imageMediaId}`
@@ -21789,6 +24527,8 @@ async function handle(request, env, execution) {
       imageMediaId || null,
       sortOrder2,
       isActive,
+      defaultRevenueGroup,
+      productCodeSeriesId,
       categoryId,
       auth.businessId
     ).run();
@@ -21998,7 +24738,7 @@ async function handle(request, env, execution) {
         )?.objectKey ?? ""
       );
     }
-    const primaryUrl = primaryMediaId ? mediaUrl(
+    const primaryUrl = primaryMediaId ? mediaUrl2(
       env,
       primaryObjectKey,
       `${env.PUBLIC_ASSET_BASE.replace(/\/$/, "")}/${primaryMediaId}`
@@ -22110,8 +24850,8 @@ async function handle(request, env, execution) {
   }
   if (request.method === "POST" && path === "/api/admin/banners") {
     const body = await readJson(request);
-    const fields2 = bannerFields(body);
-    if ("error" in fields2) return json3({ error: fields2.error }, 400);
+    const fields3 = bannerFields(body);
+    if ("error" in fields3) return json3({ error: fields3.error }, 400);
     const bannerId = id("ban");
     await env.DB.prepare(
       `INSERT INTO banners
@@ -22121,15 +24861,15 @@ async function handle(request, env, execution) {
     ).bind(
       bannerId,
       auth.businessId,
-      fields2.title,
-      fields2.subtitle,
-      fields2.imageUrl,
-      fields2.detailText,
-      fields2.ctaLabel,
-      fields2.ctaUrl,
-      fields2.isActive,
-      fields2.startsAt,
-      fields2.endsAt
+      fields3.title,
+      fields3.subtitle,
+      fields3.imageUrl,
+      fields3.detailText,
+      fields3.ctaLabel,
+      fields3.ctaUrl,
+      fields3.isActive,
+      fields3.startsAt,
+      fields3.endsAt
     ).run();
     await invalidatePublicMenu(env, auth.businessId);
     return json3({ id: bannerId }, 201);
@@ -22142,22 +24882,22 @@ async function handle(request, env, execution) {
     ).bind(bannerId, auth.businessId).first();
     if (!existing) return json3({ error: "Banner not found" }, 404);
     const body = await readJson(request);
-    const fields2 = bannerFields(body);
-    if ("error" in fields2) return json3({ error: fields2.error }, 400);
+    const fields3 = bannerFields(body);
+    if ("error" in fields3) return json3({ error: fields3.error }, 400);
     await env.DB.prepare(
       `UPDATE banners SET title=?,subtitle=?,image_url=?,detail_text=?,
         cta_label=?,cta_url=?,is_active=?,starts_at=?,ends_at=?
        WHERE id=? AND business_id=?`
     ).bind(
-      fields2.title,
-      fields2.subtitle,
-      fields2.imageUrl,
-      fields2.detailText,
-      fields2.ctaLabel,
-      fields2.ctaUrl,
-      fields2.isActive,
-      fields2.startsAt,
-      fields2.endsAt,
+      fields3.title,
+      fields3.subtitle,
+      fields3.imageUrl,
+      fields3.detailText,
+      fields3.ctaLabel,
+      fields3.ctaUrl,
+      fields3.isActive,
+      fields3.startsAt,
+      fields3.endsAt,
       bannerId,
       auth.businessId
     ).run();
@@ -22216,49 +24956,240 @@ async function handle(request, env, execution) {
     return json3({ ok: true });
   }
   if (request.method === "POST" && path === "/api/admin/media") {
-    const form = await request.formData();
-    const file = form.get("file");
-    const allowedImageTypes = /* @__PURE__ */ new Set([
-      "image/jpeg",
-      "image/png",
-      "image/webp"
-    ]);
-    if (!(file instanceof File) || file.size > 8 * 1024 * 1024 || !allowedImageTypes.has(file.type))
-      return json3({ error: "Upload a JPG, PNG or WebP image up to 8 MB" }, 400);
-    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "-");
-    const objectKey = `businesses/${auth.businessId}/${crypto.randomUUID()}-${safeName}`;
-    await env.MEDIA.put(objectKey, file.stream(), {
-      httpMetadata: {
-        contentType: file.type,
-        cacheControl: "public, max-age=31536000, immutable"
-      }
-    });
-    const mediaId = id("med");
-    await env.DB.prepare(
-      "INSERT INTO media (id,business_id,object_key,filename,content_type,size_bytes) VALUES (?,?,?,?,?,?)"
-    ).bind(
-      mediaId,
-      auth.businessId,
-      objectKey,
-      file.name,
-      file.type,
-      file.size
-    ).run();
-    return json3(
-      {
-        id: mediaId,
-        url: mediaUrl(
-          env,
-          objectKey,
-          `${env.PUBLIC_ASSET_BASE.replace(/\/$/, "")}/${mediaId}`
-        )
-      },
-      201
-    );
+    return uploadCatalogPhoto(request, env, auth.businessId);
   }
   return json3({ error: "Not found" }, 404);
 }
 __name(handle, "handle");
+async function createCatalogProduct(env, businessId, body, menusDisabled, commit) {
+  const productId = id("prd");
+  const nameKm = String(body.nameKm ?? "").trim();
+  const nameEn = String(body.nameEn ?? "").trim();
+  const nameZh = String(body.nameZh ?? "").trim();
+  const options = await productOptions(body, env.DB, businessId);
+  if ("error" in options) return json3({ error: options.error }, 400);
+  const submittedPriceEntries = body.priceEntries === void 0 ? void 0 : parsePriceEntries(body.priceEntries);
+  if (body.priceEntries !== void 0 && !submittedPriceEntries)
+    return json3({ error: "Product price entries are invalid" }, 400);
+  const submittedBasePrice = Number(body.priceCents ?? 0);
+  const { minPrice: basePrice, maxPrice } = productPriceRange(
+    options.portions,
+    submittedBasePrice
+  );
+  const sortOrder2 = parseSortOrder(body.sortOrder);
+  const code = String(body.code ?? "").trim() || null;
+  const ratingInput = body.rating;
+  const rating = ratingInput == null || String(ratingInput).trim() === "" ? null : Number(ratingInput);
+  const mediaIds = Array.isArray(body.mediaIds) ? [...new Set(body.mediaIds.map(String))].slice(0, 6) : [];
+  const primaryMediaId = String(body.primaryMediaId ?? "");
+  let primaryObjectKey = "";
+  if (!nameKm) return json3({ error: "Khmer menu name is required" }, 400);
+  if (sortOrder2 == null)
+    return json3(
+      { error: "Sort order must be zero or a positive whole number" },
+      400
+    );
+  if (!Number.isFinite(submittedBasePrice) || submittedBasePrice < 0)
+    return json3({ error: "Product price must be zero or greater" }, 400);
+  if (rating != null && (!Number.isFinite(rating) || rating < 0 || rating > 5))
+    return json3({ error: "Guest rating must be between 0 and 5" }, 400);
+  if (code && code.length > 64)
+    return json3(
+      { error: "Menu item code must be 64 characters or less" },
+      400
+    );
+  if (code) {
+    const duplicateCode = await env.DB.prepare(
+      "SELECT id FROM products WHERE business_id=? AND code=? COLLATE NOCASE"
+    ).bind(businessId, code).first();
+    if (duplicateCode)
+      return json3(
+        { error: "This menu item code is already used by your business" },
+        409
+      );
+  }
+  if (mediaIds.length > 5)
+    return json3({ error: "Upload no more than 5 product photos" }, 400);
+  if (mediaIds.length > 0 && !mediaIds.includes(primaryMediaId))
+    return json3(
+      { error: "Select one uploaded photo as the product photo" },
+      400
+    );
+  if (mediaIds.length > 0) {
+    const mediaPlaceholders = mediaIds.map(() => "?").join(",");
+    const ownedMedia = await env.DB.prepare(
+      `SELECT id, object_key AS objectKey FROM media
+         WHERE business_id=? AND id IN (${mediaPlaceholders})`
+    ).bind(businessId, ...mediaIds).all();
+    if (ownedMedia.results.length !== mediaIds.length)
+      return json3(
+        { error: "One or more product photos were not found" },
+        404
+      );
+    primaryObjectKey = String(
+      ownedMedia.results.find(
+        (media) => media.id === primaryMediaId
+      )?.objectKey ?? ""
+    );
+  }
+  const categoryId = String(body.categoryId ?? "");
+  const category = await env.DB.prepare(
+    "SELECT id,default_revenue_group FROM categories WHERE id=? AND business_id=?"
+  ).bind(categoryId, businessId).first();
+  if (!category) return json3({ error: "Category not found" }, 404);
+  const primaryUrl = primaryMediaId ? mediaUrl2(
+    env,
+    primaryObjectKey,
+    `${env.PUBLIC_ASSET_BASE.replace(/\/$/, "")}/${primaryMediaId}`
+  ) : null;
+  if (body.menuIds !== void 0 && menusDisabled)
+    return json3({ error: "The Menus module is disabled" }, 403);
+  const assignments = await localMenuAssignments(env.DB, businessId, productId, body.menuIds);
+  if (!assignments) return json3({ error: "Choose submenus managed by this business" }, 400);
+  const selectedRevenueGroup = body.revenueGroup === void 0 ? body.revenue_group : body.revenueGroup;
+  const useCategoryDefault = selectedRevenueGroup == null || typeof selectedRevenueGroup === "string" && !selectedRevenueGroup.trim();
+  const inherited = await categoryDefaults(env.DB, businessId, categoryId);
+  const revenueGroup = await productRevenueGroup(
+    env.DB,
+    businessId,
+    useCategoryDefault ? inherited.revenueGroup ?? void 0 : selectedRevenueGroup
+  );
+  const printerAssignments = await productPrinterAssignments(
+    env.DB,
+    businessId,
+    productId,
+    options.posOptions.allowSendToKitchen,
+    body.printerIds
+  );
+  if ("error" in printerAssignments) return json3({ error: printerAssignments.error }, 400);
+  const labelAssignments = await labelPrinterAssignments(env.DB, businessId, productId, body.labelPrinterIds);
+  if ("error" in labelAssignments) return json3({ error: labelAssignments.error }, 400);
+  const pricing = await productPriceStatements(
+    env,
+    businessId,
+    productId,
+    basePrice,
+    options.portions,
+    submittedPriceEntries || void 0
+  );
+  if ("error" in pricing) return json3({ error: pricing.error }, 400);
+  const timezone = await env.DB.prepare("SELECT timezone FROM businesses WHERE id=?").bind(businessId).first("timezone");
+  const codeStatements = !code && inherited.productCodeSeriesId ? [env.DB.prepare(
+    "INSERT INTO product_code_requests(product_id,business_id,series_id,business_date) VALUES (?,?,?,?)"
+  ).bind(productId, businessId, inherited.productCodeSeriesId, localDateKey(/* @__PURE__ */ new Date(), timezone || "UTC"))] : [];
+  const writes = [
+    env.DB.prepare(
+      `INSERT INTO products
+         (id,business_id,category_id,revenue_group,code,rating,name,name_km,name_en,name_zh,slug,description,
+          price_cents,max_price,unit,portions_json,modifier_groups_json,image_url,primary_media_id,
+          is_featured,is_available,sort_order,allow_discount,allow_change_price,is_open_product,allow_free,
+          allow_append_quantity,is_open_quantity,is_open_price,allow_send_to_kitchen)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+    ).bind(
+      productId,
+      businessId,
+      categoryId,
+      revenueGroup,
+      code,
+      rating,
+      nameKm,
+      nameKm,
+      nameEn || null,
+      nameZh || null,
+      recordSlug(
+        String(body.slug || nameEn || nameKm),
+        "menu-item",
+        productId
+      ),
+      String(body.description ?? ""),
+      basePrice,
+      maxPrice,
+      options.unit,
+      JSON.stringify(options.portions),
+      JSON.stringify(options.modifierGroups),
+      primaryUrl,
+      primaryMediaId || null,
+      body.isFeatured ? 1 : 0,
+      body.isAvailable === false ? 0 : 1,
+      sortOrder2,
+      options.posOptions.allowDiscount ?? 1,
+      options.posOptions.allowChangePrice ?? 1,
+      options.posOptions.isOpenProduct ?? 0,
+      options.posOptions.allowFree ?? 1,
+      options.posOptions.allowAppendQuantity ?? 1,
+      options.posOptions.isOpenQuantity ?? 0,
+      options.posOptions.isOpenPrice ?? 0,
+      options.posOptions.allowSendToKitchen ?? 0
+    ),
+    ...codeStatements,
+    ...mediaIds.map(
+      (mediaId, index) => env.DB.prepare(
+        `INSERT INTO product_images
+           (product_id,media_id,business_id,sort_order,is_primary)
+           VALUES (?,?,?,?,?)`
+      ).bind(
+        productId,
+        mediaId,
+        businessId,
+        index,
+        mediaId === primaryMediaId ? 1 : 0
+      )
+    ),
+    ...pricing.statements,
+    ...assignments,
+    ...printerAssignments.statements,
+    ...labelAssignments.statements,
+    publicMenuVersionStatement(env.DB, businessId)
+  ];
+  const result = { id: productId, revenueGroup };
+  if (commit) return commit(writes, result);
+  await env.DB.batch(writes);
+  const savedCode = await env.DB.prepare("SELECT code FROM products WHERE id=? AND business_id=?").bind(productId, businessId).first("code");
+  return json3({ ...result, code: savedCode }, 201);
+}
+__name(createCatalogProduct, "createCatalogProduct");
+async function uploadCatalogPhoto(request, env, businessId) {
+  const form = await request.formData();
+  const file = form.get("file");
+  const allowedImageTypes = /* @__PURE__ */ new Set([
+    "image/jpeg",
+    "image/png",
+    "image/webp"
+  ]);
+  if (!(file instanceof File) || file.size > 8 * 1024 * 1024 || !allowedImageTypes.has(file.type))
+    return json3({ error: "Upload a JPG, PNG or WebP image up to 8 MB" }, 400);
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "-");
+  const objectKey = `businesses/${businessId}/${crypto.randomUUID()}-${safeName}`;
+  await env.MEDIA.put(objectKey, file.stream(), {
+    httpMetadata: {
+      contentType: file.type,
+      cacheControl: "public, max-age=31536000, immutable"
+    }
+  });
+  const mediaId = id("med");
+  await env.DB.prepare(
+    "INSERT INTO media (id,business_id,object_key,filename,content_type,size_bytes) VALUES (?,?,?,?,?,?)"
+  ).bind(
+    mediaId,
+    businessId,
+    objectKey,
+    file.name,
+    file.type,
+    file.size
+  ).run();
+  return json3(
+    {
+      id: mediaId,
+      url: mediaUrl2(
+        env,
+        objectKey,
+        `${env.PUBLIC_ASSET_BASE.replace(/\/$/, "")}/${mediaId}`
+      )
+    },
+    201
+  );
+}
+__name(uploadCatalogPhoto, "uploadCatalogPhoto");
 var rpcSuccess = /* @__PURE__ */ __name((data) => ({ ok: true, data }), "rpcSuccess");
 var rpcFailure = /* @__PURE__ */ __name((status, error3, code) => ({ ok: false, status, error: error3, ...code ? { code } : {} }), "rpcFailure");
 function auditStatement(env, actorEmail, action, businessId, userId, details = {}, onlyAfterChanges = false) {
@@ -22540,9 +25471,9 @@ function jsonRowChunks(rows) {
   const chunks = [];
   let current = [];
   let currentBytes = 2;
-  const encoder4 = new TextEncoder();
+  const encoder5 = new TextEncoder();
   for (const row of rows) {
-    const bytes = encoder4.encode(JSON.stringify(row)).byteLength + 1;
+    const bytes = encoder5.encode(JSON.stringify(row)).byteLength + 1;
     if (current.length && currentBytes + bytes > 15e5) {
       chunks.push(current);
       current = [];
@@ -22615,7 +25546,7 @@ async function stageCloneMedia(env, targetBusinessId, sourceMedia) {
       mediaMap.set(String(item.id), {
         id: mediaId,
         objectKey,
-        url: mediaUrl(
+        url: mediaUrl2(
           env,
           objectKey,
           `${env.PUBLIC_ASSET_BASE.replace(/\/$/, "")}/${mediaId}`
@@ -23254,6 +26185,18 @@ var SuperAdminService = class extends WorkerEntrypoint {
     if (!RECORD_ID_PATTERN.test(businessId) || branchId !== null && !RECORD_ID_PATTERN.test(branchId) || webhookId !== null && (branchId === null || !RECORD_ID_PATTERN.test(webhookId)))
       return rpcFailure(400, "Invalid webhook scope or ID");
     return clearWebhookHistory(this.env, actor, businessId, branchId, webhookId);
+  }
+  async offlineServer(actorEmail, businessId, branchId, action, input) {
+    const actor = normalizedAdminEmail(actorEmail);
+    if (!validAccountEmail(actor)) return rpcFailure(403, "Super-admin identity is invalid");
+    if (!RECORD_ID_PATTERN.test(businessId) || !RECORD_ID_PATTERN.test(branchId)) return rpcFailure(400, "Business or branch ID is invalid");
+    if (!["preview", "reset"].includes(action) || !input || typeof input !== "object" || Array.isArray(input)) return rpcFailure(400, "Expected a valid recovery request");
+    return recoverOfflineServer(this.env, actor, businessId, branchId, action, input);
+  }
+  async resetDataOptions(actorEmail, businessId) {
+    if (!validAccountEmail(normalizedAdminEmail(actorEmail))) return rpcFailure(403, "Super-admin identity is invalid");
+    if (!RECORD_ID_PATTERN.test(businessId)) return rpcFailure(400, "Business ID is invalid");
+    return businessResetOptionsFor(this.env.DB, businessId);
   }
   async resetData(actorEmail, businessId, action, input) {
     const actor = normalizedAdminEmail(actorEmail);
@@ -24149,8 +27092,12 @@ var index_default = {
       if (!headers.has("referrer-policy")) headers.set("referrer-policy", "strict-origin-when-cross-origin");
       return new Response(response2.body, { status: response2.status, headers });
     } catch (error3) {
+      if (String(error3).includes("INVALID_CATEGORY_PARENT")) return json3({ error: "Choose a parent category from this business without creating a category cycle", code: "INVALID_CATEGORY_PARENT" }, 400, { ...cors(request, env), "cache-control": "private, no-store" });
+      if (String(error3).includes("CATEGORY_PRODUCT_SERIES_CHANGED")) return json3({ error: "The category product code series changed. Refresh and select a Product series from this business.", code: "CATEGORY_PRODUCT_SERIES_CHANGED" }, 409, { ...cors(request, env), "cache-control": "private, no-store" });
+      if (String(error3).includes("PRODUCT_CODE_SERIES_EXHAUSTED") || String(error3).includes("PRODUCT_CODE_TOO_LONG")) return json3({ error: "The product code series has no usable numbers. Update its format or counter.", code: "PRODUCT_CODE_SERIES_EXHAUSTED" }, 409, { ...cors(request, env), "cache-control": "private, no-store" });
+      if (String(error3).includes("DOCUMENT_SERIES_IN_USE")) return json3({ error: "This series is selected by a category or POS profile. Unassign it before changing its document table or deleting it.", code: "DOCUMENT_SERIES_IN_USE" }, 409, { ...cors(request, env), "cache-control": "private, no-store" });
       if (error3 instanceof PosError) return json3({ error: error3.message, code: error3.code }, error3.status, { ...cors(request, env), "cache-control": "private, no-store" });
-      if (String(error3).includes("PRODUCT_REVENUE_GROUP_CHANGED")) return json3({
+      if (String(error3).includes("PRODUCT_REVENUE_GROUP_CHANGED") || String(error3).includes("CATEGORY_DEFAULT_REVENUE_GROUP_CHANGED")) return json3({
         error: "The revenue group changed. Refresh and select an active group.",
         code: "REVENUE_GROUP_CHANGED"
       }, 409, { ...cors(request, env), "cache-control": "private, no-store" });

@@ -9,6 +9,7 @@ import {
 } from "./posApiCore";
 import { daySummary, shiftSummary } from "./posApiShiftReports";
 import { expectedCounts } from "./posApiShifts";
+import { operationSummaryReport } from "./posOperationSummary";
 import type {
   OperationKind,
   OperationRecord,
@@ -146,6 +147,7 @@ export async function readBusinessOperationDetail(
   role: string,
   kind: OperationKind,
   id: string,
+  report = false,
 ) {
   const { alias, from, fields } = operationQuery(kind);
   const record = await sql(
@@ -156,6 +158,7 @@ export async function readBusinessOperationDetail(
   ).first<OperationRecord>();
   if (!record)
     missing(kind === "working-days" ? "Working day" : "Cashier shift");
+  if (report) return respond(await operationSummaryReport(db, businessId, role, kind, record));
   const context = { db, now: new Date().toISOString(), identity: { role } };
   if (kind === "working-days") {
     const shiftQuery = operationQuery("cashier-shifts");

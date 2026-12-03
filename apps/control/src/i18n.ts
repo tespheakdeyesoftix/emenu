@@ -15,6 +15,10 @@ import summaryEn from "./locales/saleSummary.en.json";
 import summaryKm from "./locales/saleSummary.km.json";
 import operationsEn from "./locales/operations.en.json";
 import operationsKm from "./locales/operations.km.json";
+import saleFormEn from "./locales/saleForm.en.json";
+import saleFormKm from "./locales/saleForm.km.json";
+import branchesEn from "./locales/branches.en.json";
+import branchesKm from "./locales/branches.km.json";
 
 export type ControlLocale = "en" | "km";
 
@@ -34,8 +38,11 @@ export const i18n = createI18n({
       ...en,
       tablePlan: tablePlanEn,
       operations: operationsEn,
+      saleForm: saleFormEn,
+      branches: branchesEn,
       nav: {
         ...en.nav,
+        branches: branchesEn.title,
         workingDays: operationsEn.workingDays,
         cashierShifts: operationsEn.cashierShifts,
         saleSummaryReport: summaryEn.title,
@@ -56,8 +63,11 @@ export const i18n = createI18n({
       ...km,
       tablePlan: tablePlanKm,
       operations: operationsKm,
+      saleForm: saleFormKm,
+      branches: branchesKm,
       nav: {
         ...km.nav,
+        branches: branchesKm.title,
         workingDays: operationsKm.workingDays,
         cashierShifts: operationsKm.cashierShifts,
         saleSummaryReport: summaryKm.title,

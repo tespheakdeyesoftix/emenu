@@ -9,6 +9,7 @@ export function salesDashboardCsv(report: DashboardReport, label: (key: string) 
     [label("register"), r.options.profiles.find(row => row.id === m.profile_id)?.name || label("allRegisters")],
     [label("comparison"), m.previous_from, m.previous_to], [label("incompleteRecords"), m.incomplete_sales], [],
     [label("salesSummary"), label("currentPeriod"), label("comparisonPeriod")]];
+  rows.push([label('salesRevenue'), major(r.summary.net_minor + r.summary.tax_minor), r.previous ? major(r.previous.net_minor + r.previous.tax_minor) : '']);
   const metrics = { gross_minor: "gross", net_minor: "net", discounts_minor: "discounts", refunds_minor: "refunds", tax_minor: "totalVat", tips_minor: "tips", currency_rounding_minor: "currencyRounding", rounding_minor: "rounding", collected_minor: "collected", completed_count: "bills", refund_count: "reversalCountLabel", guests: "guests", covered_bills: "coveredBills", average_minor: "average", conversion_rounding_minor: "reconciliation" } as const;
   for (const [key, title] of Object.entries(metrics)) { const field = key as keyof typeof metrics; rows.push([label(title), key.endsWith("_minor") ? major(r.summary[field]) : r.summary[field], r.previous ? key.endsWith("_minor") ? major(r.previous[field]) : r.previous[field] : ""]); }
   rows.push([], [label('vatBreakdown'), label('amount')]);

@@ -8,6 +8,14 @@ import 'register_database.dart';
 
 bool shiftManager(String role) => role == 'owner' || role == 'manager';
 
+String? shiftMergedBillId(Json bill) {
+  final id = bill['merged_into_bill_id'];
+  if (id is String && id.trim().isNotEmpty) return id.trim();
+  return RegExp(r'^(?:Merge bill into|Merged back into|Merged into) (\S+)$')
+      .firstMatch((bill['reason'] as String? ?? '').trim())
+      ?.group(1);
+}
+
 String shiftCountKey(Json row) =>
     '${row['payment_type_id']}:${row['currency']}';
 
@@ -54,9 +62,7 @@ Json reviewRegisterShift(Json shift, Json input) {
   }
   final rows = jsonRows(shift['counts']);
   final counts = jsonRows(input['counts']);
-  final declared = {
-    for (final row in counts) shiftCountKey(row): row,
-  };
+  final declared = {for (final row in counts) shiftCountKey(row): row};
   if (counts.length != rows.length || declared.length != rows.length) {
     throw const FormatException('INVALID_AMOUNT');
   }
@@ -110,6 +116,7 @@ class RegisterShiftReports {
       'local_only': true,
       ..._saleTotals(sales),
       if (includeProducts) 'product_rows': await _productRows(sales),
+      if (includeBills) 'revenue_rows': await _revenueRows(sales),
       if (includeBills)
         'bill_rows': await _reportBills(
           sales,
@@ -151,7 +158,7 @@ class RegisterShiftReports {
         snapshot['counts'] = await _closingBreakdown(store.epoch, current);
       }
       return {
-        ... (kind == 'review'
+        ...(kind == 'review'
             ? reviewRegisterShift(snapshot, jsonObject(input['count']))
             : cashierShiftMetadata(snapshot, manager || showClosingAmounts)),
         'pending_bill_ids': pending,
@@ -422,9 +429,35 @@ class RegisterShiftReports {
     if (profileId != null) {
       query.where((row) => row.profileId.equals(profileId));
     }
-    return (await query.get()).map((bill) {
+    final rows = <Json>[];
+    for (final bill in await query.get()) {
       final payload = jsonObjectFromString(bill.payload);
-      return {
+      final mergedId = shiftMergedBillId(payload);
+      Object? mergedNumber = payload['merged_into_document_number'];
+      if (mergedId != null && mergedNumber == null) {
+        final held = await database.heldBill(bill.profileId, mergedId);
+        if (held != null) {
+          mergedNumber = jsonObjectFromString(held.payload)['document_number'];
+        } else {
+          final paid =
+              await (database.select(database.localSales)..where(
+                    (row) =>
+                        row.id.equals(mergedId) &
+                        row.profileId.equals(bill.profileId),
+                  ))
+                  .getSingleOrNull();
+          if (paid != null) {
+            mergedNumber =
+                (paid.settlement == null
+                    ? null
+                    : jsonObjectFromString(
+                        paid.settlement!,
+                      )['document_number']) ??
+                jsonObjectFromString(paid.request)['document_number'];
+          }
+        }
+      }
+      rows.add({
         'id': bill.billId,
         'document_number': ?payload['document_number'],
         'status': 'cancelled',
@@ -433,8 +466,11 @@ class RegisterShiftReports {
         'total_minor': payload['total_minor'],
         'table_label': payload['table_label'] ?? payload['table_code'],
         'reason': payload['reason'],
-      };
-    }).toList();
+        'merged_into_bill_id': ?mergedId,
+        'merged_into_document_number': ?mergedNumber,
+      });
+    }
+    return rows;
   }
 
   Future<List<Json>> _reportBills(
@@ -447,19 +483,138 @@ class RegisterShiftReports {
     for (final sale in sales) {
       final request = jsonObjectFromString(sale.request);
       final receipt = request['receipt'] as Map?;
+      final settlement = sale.settlement == null
+          ? null
+          : jsonObjectFromString(sale.settlement!);
       rows.add({
         'id': sale.id,
-        'document_number': ?request['document_number'],
+        'document_number':
+            ?(settlement?['document_number'] ?? request['document_number']),
         'status': 'paid',
-        'at': sale.createdAt.toUtc().toIso8601String(),
+        'at':
+            settlement?['settled_at'] ??
+            request['settled_at'] ??
+            sale.createdAt.toUtc().toIso8601String(),
         'currency': sale.currency,
         'total_minor': sale.total,
+        'tip_minor': settlement?['tip_minor'] ?? request['tip_minor'] ?? 0,
+        'currency_rounding_minor':
+            settlement?['currency_rounding_minor'] ??
+            request['currency_rounding_minor'] ??
+            0,
         'table_label': receipt?['table_label'] ?? request['table_label'],
         'reverses_sale_id': sale.reversesSaleId,
         'reason': request['reason'],
       });
     }
     return [...rows, ...await voidBillRows(id, day: day, profileId: profileId)];
+  }
+
+  Future<List<Json>?> _revenueRows(List<LocalSale> sales) async {
+    final groups = <(String, String), Json>{};
+    for (final profileId in sales.map((sale) => sale.profileId).toSet()) {
+      final snapshot = await database.readSnapshot(profileId);
+      final catalog = snapshot?['catalog'] as Map?;
+      final products = {
+        for (final row in jsonRows(catalog?['products'])) row['id']: row,
+      };
+      for (final sale in sales.where((sale) => sale.profileId == profileId)) {
+        final request = jsonObjectFromString(sale.request);
+        final settlement = sale.settlement == null
+            ? null
+            : jsonObjectFromString(sale.settlement!);
+        final lines = jsonRows(settlement?['lines'] ?? request['quote'])
+            .where((line) => line['status'] != 'void')
+            .toList();
+        final totals = jsonRows(_saleTotals([sale])['sales']).single;
+        final subtotal = totals['subtotal_minor'];
+        final discount = totals['discount_minor'];
+        if (subtotal is! int ||
+            discount is! int ||
+            lines.any((line) => line['subtotal_minor'] is! int)) {
+          return null;
+        }
+        final lineDiscount = lines.fold<int>(
+          0,
+          (sum, line) => sum + (line['discount_minor'] as int? ?? 0),
+        );
+        final weights = [
+          for (final line in lines)
+            (line.containsKey('allow_discount')
+                        ? line['allow_discount'] != false &&
+                              line['allow_discount'] != 0
+                        : products[line['product_id']]?['allow_discount'] !=
+                              false) &&
+                    (line['discount_minor'] as int? ?? 0) == 0 &&
+                    line['discount_bps'] == null
+                ? (line['subtotal_minor'] as int).abs()
+                : 0,
+        ];
+        final weight = weights.fold<int>(0, (sum, value) => sum + value);
+        var through = 0, allocated = 0, net = 0;
+        void add(String id, String name, int amount) {
+          final row = groups.putIfAbsent(
+            (sale.currency, id),
+            () => {
+              'currency': sale.currency,
+              'revenue_group': id,
+              'name': name,
+              'amount_minor': 0,
+            },
+          );
+          row['amount_minor'] = (row['amount_minor'] as int) + amount;
+        }
+
+        for (final (index, line) in lines.indexed) {
+          through += weights[index];
+          final numerator =
+              BigInt.from(discount - lineDiscount) * BigInt.from(through);
+          final denominator = BigInt.from(weight);
+          final cumulative = weight == 0
+              ? 0
+              : ((numerator.abs() * BigInt.two + denominator) ~/
+                            (denominator * BigInt.two))
+                        .toInt() *
+                    numerator.sign;
+          final amount =
+              (line['subtotal_minor'] as int) -
+              (line['discount_minor'] as int? ?? 0) -
+              cumulative +
+              allocated;
+          allocated = cumulative;
+          net += amount;
+          final Json? product = products[line['product_id']];
+          final id =
+              (line.containsKey('revenue_group')
+                      ? line['revenue_group']
+                      : product?['revenue_group'])
+                  as String?;
+          final name =
+              line['revenue_group_name'] ??
+              (product != null && product['revenue_group'] == id
+                  ? product['revenue_group_name']
+                  : null);
+          add(
+            id ?? '__unassigned',
+            name?.toString() ??
+                (id == 'general' ? 'General' : id ?? 'report_unassigned'),
+            amount,
+          );
+        }
+        final remainder = subtotal - discount - net;
+        if (remainder != 0 || lines.isEmpty) {
+          add('__adjustment', 'report_revenue_adjustment', remainder);
+        }
+      }
+    }
+    return groups.values.toList()..sort((a, b) {
+      final currency = (a['currency'] as String).compareTo(
+        b['currency'] as String,
+      );
+      return currency != 0
+          ? currency
+          : (a['name'] as String).compareTo(b['name'] as String);
+    });
   }
 
   Future<List<Json>?> _productRows(List<LocalSale> sales) async {
@@ -576,6 +731,7 @@ class RegisterShiftReports {
           'tip_minor': 0,
           'currency_rounding_minor': 0,
           'paid_bills': 0,
+          'guests': 0,
           'billed_minor': 0,
           'refunds_minor': 0,
           'refund_count': 0,
@@ -585,13 +741,25 @@ class RegisterShiftReports {
         },
       );
       row['amount_minor'] = (row['amount_minor'] as int) + sale.total;
-      row['currency_rounding_minor'] = (row['currency_rounding_minor'] as int) +
-          ((settlement?['currency_rounding_minor'] ?? data['currency_rounding_minor'] ?? 0) as int);
+      row['currency_rounding_minor'] =
+          (row['currency_rounding_minor'] as int) +
+          ((settlement?['currency_rounding_minor'] ??
+                  data['currency_rounding_minor'] ??
+                  0)
+              as int);
       row['tip_minor'] =
           (row['tip_minor'] as int) +
           ((settlement?['tip_minor'] ?? data['tip_minor'] ?? 0) as int);
       if (sale.reversesSaleId == null) {
         row['paid_bills'] = (row['paid_bills'] as int) + 1;
+        row['guests'] =
+            (row['guests'] as int) +
+            ((settlement?['guest_cover'] ??
+                    data['guest_cover'] ??
+                    draft?['guest_cover'] ??
+                    (data['receipt'] as Map?)?['guest_cover'] ??
+                    0)
+                as int);
         row['billed_minor'] = (row['billed_minor'] as int) + sale.total;
       } else {
         row['refund_count'] = (row['refund_count'] as int) + 1;
@@ -599,13 +767,18 @@ class RegisterShiftReports {
       }
       final quote = jsonRows(data['quote']);
       int? savedAmount(String field) {
-        final value = settlement?[field] ??
+        final value =
+            settlement?[field] ??
             (data['bill_totals'] as Map?)?[field] ??
             data[field];
         if (value is int) return value;
         if (quote.isEmpty) return null;
-        return quote.fold<int>(0, (sum, line) => sum + (line[field] as int? ?? 0));
+        return quote.fold<int>(
+          0,
+          (sum, line) => sum + (line[field] as int? ?? 0),
+        );
       }
+
       for (final field in ['subtotal_minor', 'discount_minor', 'tax_minor']) {
         final accumulated = row[field] as int?;
         final amount = savedAmount(field);
@@ -619,8 +792,11 @@ class RegisterShiftReports {
         for (var i = 1; i <= 3; i++) savedAmount('tax_${i}_amount') ?? 0,
       ];
       final rule = settlement?['tax_rule'] ?? data['tax_rule'];
-      final legacyRate = (settlement?['tax_rate_bps'] ?? data['tax_rate_bps'] ??
-          (data['receipt'] as Map?)?['tax_rate_bps']) as num?;
+      final legacyRate =
+          (settlement?['tax_rate_bps'] ??
+                  data['tax_rate_bps'] ??
+                  (data['receipt'] as Map?)?['tax_rate_bps'])
+              as num?;
       final itemized = tax == amounts.fold<int>(0, (sum, value) => sum + value);
       final group = taxes.putIfAbsent(
         (sale.currency, rate, jsonEncode(rule), legacyRate, itemized),
@@ -644,8 +820,9 @@ class RegisterShiftReports {
 
   Future<List<Json>> _closingBreakdown(String epoch, Json shift) async {
     final id = shift['id'] as String;
-    final movements = await database.customSelect(
-      r"""WITH cash AS (
+    final movements = await database
+        .customSelect(
+          r"""WITH cash AS (
         SELECT json_extract(o.value,'$.payment_type_id') AS tender,
           json_extract(o.value,'$.currency') AS currency,'opening' AS kind,
           json_extract(o.value,'$.amount_minor') AS amount
@@ -657,19 +834,33 @@ class RegisterShiftReports {
         FROM store_operating_events WHERE epoch=?1 AND kind='cash_movement'
           AND json_extract(envelope,'$.payload.shift_id')=?2
       ) SELECT tender,currency,kind,sum(amount) AS total FROM cash GROUP BY tender,currency,kind""",
-      variables: [Variable(epoch), Variable(id)],
-    ).get();
+          variables: [Variable(epoch), Variable(id)],
+        )
+        .get();
     final amounts = {
       for (final row in movements)
-        (row.read<String>('tender'), row.read<String>('currency'), row.read<String>('kind')): row.read<int>('total'),
+        (
+          row.read<String>('tender'),
+          row.read<String>('currency'),
+          row.read<String>('kind'),
+        ): row.read<int>(
+          'total',
+        ),
     };
     return jsonRows(shift['counts']).map((row) {
-      int amount(String kind) => amounts[(row['payment_type_id'], row['currency'], kind)] ?? 0;
+      int amount(String kind) =>
+          amounts[(row['payment_type_id'], row['currency'], kind)] ?? 0;
       final opening = amount('opening');
       final cashIn = amount('cash_in');
       final cashOut = amount('cash_out');
-      return {...row, 'opening_minor': opening, 'cash_in_minor': cashIn,
-        'cash_out_minor': cashOut, 'sales_minor': (row['expected_minor'] as int) - opening - cashIn + cashOut};
+      return {
+        ...row,
+        'opening_minor': opening,
+        'cash_in_minor': cashIn,
+        'cash_out_minor': cashOut,
+        'sales_minor':
+            (row['expected_minor'] as int) - opening - cashIn + cashOut,
+      };
     }).toList();
   }
 
@@ -722,6 +913,7 @@ class RegisterShiftReports {
       ],
       ..._saleTotals(sales),
       if (includeProducts) 'product_rows': await _productRows(sales),
+      if (includeBills) 'revenue_rows': await _revenueRows(sales),
       if (includeBills) 'bill_rows': await _reportBills(sales, id, day: false),
       'payments': _paymentTotals(
         sales,
@@ -841,12 +1033,23 @@ class RegisterShiftReports {
           ],
         )
         .get();
+    final profileNames = <String>{};
+    for (final profileId in registers.cast<String>()) {
+      final snapshot = await database.readSnapshot(profileId);
+      final profile = (snapshot?['context'] as Map?)?['profile'] as Map?;
+      final activeProfile = (profiles[profileId] as Map?)?['profile'] as Map?;
+      profileNames.add(
+        (profile?['name'] ?? activeProfile?['name'] ?? profileId).toString(),
+      );
+    }
     return {
       ...day,
       'shifts': shifts,
       'register_count': registers.length,
+      'profile_names': profileNames.toList()..sort(),
       ..._saleTotals(sales),
       if (includeProducts) 'product_rows': await _productRows(sales),
+      if (includeBills) 'revenue_rows': await _revenueRows(sales),
       if (includeBills) 'bill_rows': await _reportBills(sales, id, day: true),
       'payments': _paymentTotals(sales, const []),
       'cash': [for (final row in cash) row.data],

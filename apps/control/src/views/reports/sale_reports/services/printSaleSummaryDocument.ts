@@ -74,7 +74,7 @@ export async function captureSaleSummaryChart(
   }
 }
 
-function fontFaces() {
+export function printFontFaces() {
   const result = new Set<string>();
   function read(rules: CSSRuleList, base: string) {
     for (const rule of Array.from(rules)) {
@@ -100,10 +100,11 @@ function fontFaces() {
   return [...result].join("\n");
 }
 
-export async function printSaleSummaryDocument(
+export async function printReportDocument(
   html: string,
   title: string,
   signal: AbortSignal,
+  options: { width?: number; paginate?: (doc: Document) => unknown } = {},
 ) {
   signal.throwIfAborted();
   const frame = document.createElement("iframe");
@@ -114,7 +115,7 @@ export async function printSaleSummaryDocument(
     position: "fixed",
     left: "-10000px",
     top: "0",
-    width: "1040px",
+    width: (options.width ?? 1040) + "px",
     height: "1px",
     border: "0",
   });
@@ -129,7 +130,7 @@ export async function printSaleSummaryDocument(
       frame.addEventListener("load", () => resolve(), { once: true }),
     );
     doc.open();
-    doc.write(html.replace("/*FONT_FACES*/", () => fontFaces()));
+    doc.write(html.replace("/*FONT_FACES*/", () => printFontFaces()));
     doc.close();
     await Promise.race([
       loaded,
@@ -142,7 +143,7 @@ export async function printSaleSummaryDocument(
     ]);
     await doc.fonts.ready;
     signal.throwIfAborted();
-    paginateSaleSummaryDocument(doc);
+    options.paginate?.(doc);
     const timer = setTimeout(dispose, 60000);
     target.addEventListener(
       "afterprint",
@@ -159,4 +160,14 @@ export async function printSaleSummaryDocument(
   } finally {
     signal.removeEventListener("abort", dispose);
   }
+}
+
+export function printSaleSummaryDocument(
+  html: string,
+  title: string,
+  signal: AbortSignal,
+) {
+  return printReportDocument(html, title, signal, {
+    paginate: paginateSaleSummaryDocument,
+  });
 }

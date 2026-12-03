@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import 'dialog_action_bar.dart';
 import '../core/register_database.dart';
 import 'forms/reusable_reason_field.dart';
 
@@ -101,7 +102,7 @@ class _NoteDialogWidgetState extends State<NoteDialogWidget> {
         ],
       ),
     ),
-    actions: [
+    actions: dialogActions([
       TextButton(
         onPressed: () => Navigator.pop(context),
         child: Text('back'.tr),
@@ -113,6 +114,6 @@ class _NoteDialogWidgetState extends State<NoteDialogWidget> {
             : () => Navigator.pop<CartReason>(context, _note),
         child: Text((widget.requireReason ? 'confirm' : 'save').tr),
       ),
-    ],
+    ]),
   );
 }

@@ -48,6 +48,8 @@
   "versus": "vs {from} – {to}",
   "gross": "Gross sales",
   "net": "Net sales",
+  "salesRevenue": "Sales Revenue",
+  "salesRevenueHelp": "Closed sales after discounts and voids, including VAT. Excludes tips and rounding adjustments.",
   "bills": "Paid bills",
   "average": "Average bill",
   "collected": "Collected",

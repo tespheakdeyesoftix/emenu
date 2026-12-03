@@ -524,6 +524,23 @@
             ]"
           /></label
         >
+        <div>
+          <Select
+            v-model="newCategory.defaultRevenueGroup"
+            size="lg"
+            variant="outline"
+            :label="t('revenueGroups.categoryDefault')"
+            :options="categoryRevenueGroupOptions"
+            :disabled="saving"
+          />
+          <p class="mt-1 text-xs text-ink-gray-5">{{ t('revenueGroups.categoryDefaultHelp') }}</p>
+        </div>
+        <div>
+          <Select v-model="newCategory.productCodeSeriesId" size="lg" variant="outline"
+            :label="t('productCodes.categorySeries')" :options="categoryProductSeriesOptions" :disabled="saving" />
+          <Button type="button" size="sm" variant="ghost" class="mt-2" :disabled="saving || store.isReadOnly" @click="createProductSeriesOpen = true"><template #prefix><Plus :size="14" aria-hidden="true" /></template>{{ t('productCodes.create') }}</Button>
+          <p class="mt-1 text-xs text-ink-gray-5">{{ t('productCodes.categoryHelp') }}</p>
+        </div>
         <label
           ><span class="label">លំដាប់បង្ហាញ</span
           ><TextInput size="lg" variant="outline"
@@ -593,6 +610,8 @@
         </Button>
       </template>
     </ModalPanel>
+
+    <CreateProductCodeSeriesDialog :open="categoryOpen && createProductSeriesOpen" :category-name="newCategory.nameEn || newCategory.nameKm" @close="createProductSeriesOpen = false" @created="selectCreatedProductSeries" />
 
     <ProductEditorDialog
       ref="productEditor"
@@ -697,8 +716,10 @@ import {
   PencilLine,
   Clock3,
 } from "lucide-vue-next";
+import { inheritedCategoryDefaults } from "../../../../shared/categoryDefaults";
 import ModalPanel from "../components/ModalPanel.vue";
 import MenuActionPopover from "../components/MenuActionPopover.vue";
+import CreateProductCodeSeriesDialog from "../components/catalog/CreateProductCodeSeriesDialog.vue";
 import ProductEditorDialog from "../components/ProductEditorDialog.vue";
 import FallbackImage from "../../../../shared/FallbackImage.vue";
 import ImageUploader from "../components/ImageUploader.vue";
@@ -857,11 +878,34 @@ const newCategory = reactive({
   nameEn: "",
   nameZh: "",
   parentId: "",
+  defaultRevenueGroup: "",
+  productCodeSeriesId: "",
   imageMediaId: "",
   images: [] as MediaImage[],
   sortOrder: 0,
   isActive: true,
 });
+const createProductSeriesOpen = ref(false);
+function selectCreatedProductSeries(id: string) {
+  newCategory.productCodeSeriesId = id;
+  createProductSeriesOpen.value = false;
+}
+const parentDefaults = computed(() => inheritedCategoryDefaults(store.categories, newCategory.parentId));
+const categoryProductSeriesOptions = computed(() => {
+  const inherited = store.catalogProductCodeSeries.find(series => series.id === parentDefaults.value.productCodeSeriesId);
+  return [
+    { value: "", label: inherited ? t("productCodes.inheritSeries", { name: inherited.name }) : t("productCodes.noSeries") },
+    ...store.catalogProductCodeSeries.map(series => ({ value: series.id, label: series.name })),
+  ];
+});
+const categoryRevenueGroupOptions = computed(() => [
+  { value: "", label: parentDefaults.value.revenueGroup
+    ? t("revenueGroups.useCategoryDefault", { name: store.catalogRevenueGroups.find(group => group.id === parentDefaults.value.revenueGroup)?.name || "" })
+    : t("revenueGroups.noDefault") },
+  ...store.catalogRevenueGroups
+    .filter(group => group.enabled || group.id === store.categories.find(category => category.id === editingCategoryId.value)?.defaultRevenueGroup)
+    .map(group => ({ value: group.id, label: group.name + (group.enabled ? "" : " (" + t("revenueGroups.inactive") + ")") })),
+]);
 const searchPending = ref(false);
 const catalogBusy = computed(() => searchPending.value || store.catalogLoading);
 const filtered = computed(() => catalogBusy.value ? [] : store.products);
@@ -1258,6 +1302,7 @@ watch(
 );
 
 function resetCategory() {
+  createProductSeriesOpen.value = false;
   editingCategoryId.value = "";
   subcategoryParentId.value = "";
   Object.assign(newCategory, {
@@ -1265,6 +1310,8 @@ function resetCategory() {
     nameEn: "",
     nameZh: "",
     parentId: "",
+    defaultRevenueGroup: "",
+    productCodeSeriesId: "",
     imageMediaId: "",
     images: [],
     sortOrder: 0,
@@ -1302,6 +1349,8 @@ function openEditCategory(item: Category) {
     nameEn: item.nameEn || "",
     nameZh: item.nameZh || "",
     parentId: item.parentId || "",
+    defaultRevenueGroup: item.defaultRevenueGroup || "",
+    productCodeSeriesId: item.productCodeSeriesId || "",
     imageMediaId: item.imageMediaId || "",
     sortOrder: Number(item.sortOrder ?? 0),
     isActive: item.isActive !== 0 && item.isActive !== false,

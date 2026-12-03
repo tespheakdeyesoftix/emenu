@@ -32,15 +32,19 @@ import 'package:get/get.dart';
 class _StaffRegister extends RegisterController {
   _StaffRegister(super.database);
 
-  (String, String)? saved;
+  (String, String?, String?)? saved;
+
+  @override
+  Json get operatingContext => {'business_date': '2026-12-02'};
 
   @override
   Future<String?> loadOwnUsername() async => 'bakery-${operator.value!.id}';
 
   @override
-  Future<Json?> saveOwnUsername(String id, String input) async {
-    saved = (id, input);
-    return {'user_id': id, 'username': input};
+  Future<Json?> saveOwnProfile(String id, {String? username, String? displayName}) async {
+    saved = (id, username, displayName);
+    if (displayName != null) operator.value = operator.value!.copyWith(displayName: displayName);
+    return {'user_id': id, 'username': username ?? 'bakery-$id'};
   }
 }
 
@@ -397,6 +401,7 @@ void main() {
         theme: AppTheme.light,
         locale: const Locale('en'),
         translations: PosTranslations(),
+        builder: (_, child) => RegisterFeedbackLayer(controller: controller, child: child!),
         home: const LoginScreen(),
       ),
     );
@@ -405,6 +410,7 @@ void main() {
     final field = find.widgetWithText(TextField, '6-digit PIN');
     final signIn = find.widgetWithText(FilledButton, 'Sign in');
     final pin = tester.widget<TextField>(field).controller!;
+    expect(find.byIcon(Icons.circle_outlined), findsNWidgets(6));
     expect(tester.widget<TextField>(field).obscureText, isTrue);
     expect(signIn, findsNothing);
     Future<void> tap(Finder button) async {
@@ -425,11 +431,18 @@ void main() {
     expect(pin.text, '0123');
     await tap(find.widgetWithText(OutlinedButton, '4'));
     expect(pin.text, '01234');
+    expect(find.byIcon(Icons.circle), findsNWidgets(5));
+    expect(find.byIcon(Icons.circle_outlined), findsOneWidget);
     expect(login.attempts, isEmpty);
     await tap(find.widgetWithText(OutlinedButton, '5'));
     expect(login.attempts, [('cashier', '012345')]);
     expect(pin.text, isEmpty);
+    expect(find.byIcon(Icons.circle_outlined), findsNWidgets(6));
     expect(find.text('Incorrect PIN'), findsOneWidget);
+    final toast = find.byKey(const ValueKey('register-toast'));
+    expect(find.descendant(of: toast, matching: find.text('Incorrect PIN')), findsOneWidget);
+    await tap(find.descendant(of: toast, matching: find.byType(IconButton)));
+    expect(controller.message.value, isNull);
 
     await tester.ensureVisible(field);
     await tester.enterText(field, '12x3456');
@@ -496,7 +509,7 @@ void main() {
   }
 
   for (final width in [1150.0, 420.0]) {
-    testWidgets('operators edit only their own username from Profile at width $width', (
+    testWidgets('operators edit only their own profile names at width $width', (
       tester,
     ) async {
       final database = RegisterDatabase(NativeDatabase.memory());
@@ -544,23 +557,36 @@ void main() {
         await tester.tap(find.byIcon(Icons.menu));
         await tester.pumpAndSettle();
         expect(find.text('Staff usernames'), findsNothing);
-        await tester.tap(find.widgetWithText(ListTile, 'Profile'));
+        final profileTile = find.descendant(of: find.byType(Drawer),
+            matching: find.widgetWithText(ListTile, 'Manager'));
+        await tester.ensureVisible(profileTile);
+        await tester.tap(profileTile);
       }
       await tester.pumpAndSettle();
       expect(find.text('Role: Manager'), findsOneWidget);
       expect(find.text('Username: bakery-manager'), findsOneWidget);
-      final ownSetting = find.widgetWithText(ListTile, 'Change your username');
+      final ownSetting = find.widgetWithText(ListTile, 'Edit display name and username');
+      final logout = find.widgetWithText(OutlinedButton, 'Logout');
+      expect(tester.getSize(logout).width, tester.getSize(ownSetting).width);
       await tester.ensureVisible(ownSetting);
       await tester.tap(ownSetting);
       await tester.pumpAndSettle();
       expect(find.text('Cashier'), findsNothing);
+      final nameField = find.widgetWithText(TextField, 'Display name');
+      expect(tester.widget<TextField>(nameField).controller!.text, 'Manager');
+      await tester.enterText(nameField, '   ');
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(controller.saved, isNull);
+      await tester.enterText(nameField, 'Front Desk');
       await tester.enterText(
         find.widgetWithText(TextField, 'Username'),
         'front-till',
       );
       await tester.tap(find.widgetWithText(FilledButton, 'Save'));
       await tester.pumpAndSettle();
-      expect(controller.saved, ('manager', 'front-till'));
+      expect(controller.saved, ('manager', 'front-till', 'Front Desk'));
+      expect(find.text('Front Desk'), findsOneWidget);
       expect(find.text('Username: front-till'), findsOneWidget);
       controller.operator.value = controller.operator.value!.copyWith(
         id: 'cashier', displayName: 'Cashier', role: 'editor',
@@ -578,7 +604,7 @@ void main() {
       await tester.enterText(username, 'my-till');
       await tester.tap(find.widgetWithText(FilledButton, 'Save'));
       await tester.pumpAndSettle();
-      expect(controller.saved, ('cashier', 'my-till'));
+      expect(controller.saved, ('cashier', 'my-till', null));
       expect(tester.takeException(), isNull);
     });
   }

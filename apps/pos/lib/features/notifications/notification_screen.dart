@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -13,6 +15,7 @@ Future<void> showNotifications(BuildContext context) async {
   final actor = controller.register.operator.value?.id;
   final profile = controller.register.installation.value?.profileId;
   final compact = MediaQuery.sizeOf(context).width < 800;
+  unawaited(controller.refreshNotifications());
   final order = compact
       ? await Navigator.of(context).push<OnlineOrder>(
           MaterialPageRoute(
@@ -56,7 +59,7 @@ class NotificationScreen extends StatefulWidget {
 }
 
 class _NotificationScreenState extends State<NotificationScreen> {
-  late bool sales = widget.controller.orders.isEmpty;
+  bool? sales;
 
   @override
   Widget build(BuildContext context) {
@@ -72,12 +75,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
         actions: [
           IconButton(
             tooltip: 'refresh'.tr,
-            onPressed: () {
-              controller.refreshQueue();
-              if (controller.register.config['accept_online_order'] == true) {
-                controller.onlineOrders.refresh();
-              }
-            },
+            onPressed: controller.refreshNotifications,
             icon: const Icon(Icons.refresh),
           ),
           if (!widget.fullscreen)
@@ -94,7 +92,9 @@ class _NotificationScreenState extends State<NotificationScreen> {
           final orders = controller.orders;
           final showOnline =
               controller.register.config['accept_online_order'] == true;
-          final showSales = sales || !showOnline;
+          final showSales =
+              !showOnline ||
+              (sales ?? (orders.isEmpty && controller.unsyncedCount > 0));
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -148,7 +148,21 @@ class _NotificationScreenState extends State<NotificationScreen> {
                     style: TextStyle(color: theme.colorScheme.error),
                   ),
                 ),
-              if (showSales && controller.loading.value)
+              if (controller.onlineOrders.error.value case final String error
+                  when !showSales)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 4,
+                  ),
+                  child: Text(
+                    error,
+                    style: TextStyle(color: theme.colorScheme.error),
+                  ),
+                ),
+              if (showSales
+                  ? controller.loading.value
+                  : controller.onlineOrders.loading.value)
                 const LinearProgressIndicator(minHeight: 2),
               Expanded(
                 child: showSales
@@ -181,7 +195,13 @@ class _NotificationScreenState extends State<NotificationScreen> {
                               color: theme.colorScheme.outline,
                             ),
                             const SizedBox(height: 12),
-                            Text('notification_no_orders'.tr),
+                            if (controller.onlineOrders.error.value == null)
+                              Text(
+                                (controller.onlineOrders.loading.value
+                                        ? 'online_loading'
+                                        : 'notification_no_orders')
+                                    .tr,
+                              ),
                           ],
                         ),
                       )

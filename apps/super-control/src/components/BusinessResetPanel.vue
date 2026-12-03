@@ -6,7 +6,7 @@
         Permanently delete selected records. Prepare and save a CSV backup before confirming.
       </p>
     </div>
-    <p v-if="loading" role="status" class="m-0 text-sm">Loading branches…</p>
+    <p v-if="loading" role="status" class="m-0 text-sm">Loading branches and POS profiles…</p>
     <p v-else-if="!branches.length && !error" class="m-0 text-sm">This business has no branches.</p>
     <fieldset v-if="branches.length" class="m-0 grid gap-4 border-0 p-0" :disabled="busy">
       <div class="grid gap-4 sm:grid-cols-2">
@@ -28,7 +28,8 @@
         </label>
       </div>
       <p v-if="scope === 'business'" class="m-0 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
-        This selection affects every branch. The branch you choose is used to confirm the reset.
+        This scope covers every branch. A specific POS profile narrows only the POS data below.
+        The branch you choose is used to confirm the reset.
       </p>
       <fieldset class="m-0 grid gap-3 rounded-xl border border-black/10 p-4 sm:grid-cols-2">
         <legend class="px-1 text-sm font-bold">Data to reset</legend>
@@ -37,6 +38,24 @@
           {{ label }}
         </label>
       </fieldset>
+      <label v-if="hasPosSelection">
+        <span class="label">POS profile</span>
+        <select v-model="profileId" aria-label="POS profile" class="input" :disabled="scope === 'branch' && !branchId" @change="clearBackup">
+          <option value="">{{ scope === 'branch' ? 'All profiles in the selected branch' : 'All profiles in the business' }}</option>
+          <option v-for="profile in availableProfiles" :key="profile.id" :value="profile.id">
+            {{ profile.name }} · {{ branches.find(branch => branch.id === profile.branchId)?.name }}{{ profile.isActive ? '' : ' (Archived)' }}
+          </option>
+        </select>
+        <span class="mt-2 block text-sm leading-6 text-black/55">
+          Applies to POS sales, cashier shifts and working days. Other checked data follows the reset scope above.
+        </span>
+      </label>
+      <label v-if="hasPosSelection" class="flex items-start gap-2 text-sm">
+        <input v-model="resetNamingRules" type="checkbox" class="mt-1 size-4 accent-ink" @change="clearBackup" />
+        <span>Reset the selected POS naming counters to 0. The next number starts at 1.
+          Old reserved number ranges are cleared and display numbers may be reused.
+          Shared rules require all affected profiles and branches to be selected.</span>
+      </label>
       <label v-if="canNotify" class="flex items-center gap-2 text-sm">
         <input v-model="sendDeletedWebhooks" type="checkbox" class="size-4 accent-ink" @change="clearBackup" />
         Send Deleted webhooks for the orders or bookings removed by this reset
@@ -54,9 +73,25 @@
         cash movements, closing counts and reopen history. These records are included in the CSV ZIP backup.
         POS profiles and their settings are kept.
       </p>
-      <p v-if="selection.includes('sales')" class="m-0 text-sm leading-6 text-black/55">
-        POS sales include their line items and payments. Removing sales changes the totals for any open cashier shifts they belong to.
+      <p v-if="profileId && selection.includes('workingDays')" class="m-0 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+        Only this profile's linked shifts and sales are removed. Shared working days used by another profile are kept.
+        Working days used exclusively by this profile are removed.
       </p>
+      <p v-if="selection.includes('sales')" class="m-0 text-sm leading-6 text-black/55">
+        POS sales include line items, payments, split-bill data, reopen history and shared invoice links.
+        Removing sales changes the totals for their cashier shifts. Old retries of cleared transactions are rejected.
+      </p>
+      <div v-if="hasPosSelection" role="alert" class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950">
+        <p class="m-0 font-bold">Check every local POS device before resetting</p>
+        <ol class="mb-2 mt-2 list-decimal space-y-1 pl-5">
+          <li>On every device in the selected reset scope, close all cashier shifts, then close the working day.</li>
+          <li>Sync all device data to the online server. Verify that no pending or failed syncs remain on any device.</li>
+        </ol>
+        <p class="m-0">
+          Complete these steps before preparing the backup or resetting data. Do not reopen shifts or working days until the reset is complete.
+          Local register databases need a separate reset.
+        </p>
+      </div>
       <button type="button" class="btn-soft justify-self-start" :disabled="!branchId || !selection.length" @click="prepare">
         {{ busy && !backup ? "Preparing…" : "Prepare backup" }}
       </button>
@@ -64,6 +99,9 @@
       <template v-if="backup">
         <div class="grid gap-2 rounded-xl border border-black/10 p-4">
           <h3 class="m-0 text-sm font-bold">CSV files and row counts</h3>
+          <p v-if="hasPosSelection" class="m-0 text-sm font-bold">
+            POS profile: {{ backup.profile?.name || (scope === 'branch' ? 'All profiles in the selected branch' : 'All profiles in the business') }}
+          </p>
           <ul class="m-0 grid list-none gap-1 p-0 text-sm text-black/65 sm:grid-cols-2">
             <li v-for="table in backup.tables" :key="table.name">
               {{ table.name }} · {{ table.rows.length }}
@@ -106,23 +144,28 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef } from "vue";
+import { computed, onMounted, ref, shallowRef, watch } from "vue";
 import { Download, Trash2 } from "lucide-vue-next";
-import { branchResetOptions, businessResetOptions, type ResetBackup, type ResetScope } from "../../../../shared/businessReset";
+import { branchResetOptions, businessResetOptions, type ResetBackup, type ResetOptions, type ResetScope } from "../../../../shared/businessReset";
 import { api, ApiError } from "../api";
 
 const props = defineProps<{ businessId: string }>();
 const emit = defineEmits<{ reset: [] }>();
 const base = `/api/super/businesses/${encodeURIComponent(props.businessId)}`;
-const branches = ref<{ id: string; name: string; slug: string }[]>([]);
+const branches = ref<ResetOptions["branches"]>([]);
+const profiles = ref<ResetOptions["profiles"]>([]);
 const loading = ref(true);
 const busy = ref(false);
 const error = ref("");
 const message = ref("");
 const scope = ref<ResetScope>("branch");
 const branchId = ref("");
+const profileId = ref("");
 const selection = ref<string[]>([]);
+const hasPosSelection = computed(() => selection.value.some(key => ["sales", "workingDays", "cashierShifts"].includes(key)));
+const availableProfiles = computed(() => profiles.value.filter(profile => scope.value === "business" || profile.branchId === branchId.value));
 const sendDeletedWebhooks = ref(false);
+const resetNamingRules = ref(true);
 const canNotify = computed(() => selection.value.includes("orders") || (scope.value === "branch" &&
   selection.value.some(key => ["bookings", "tables", "tableGroups"].includes(key))));
 const options = computed(() => scope.value === "branch" ? branchResetOptions : businessResetOptions);
@@ -132,6 +175,9 @@ const downloadStarted = ref(false);
 const backupSaved = ref(false);
 const confirmBusinessWide = ref(false);
 const confirmation = ref("");
+watch([scope, branchId, hasPosSelection], () => {
+  if (!hasPosSelection.value || !availableProfiles.value.some(profile => profile.id === profileId.value)) profileId.value = "";
+});
 
 function clearBackup() {
   backup.value = null;
@@ -153,15 +199,19 @@ async function load() {
   loading.value = true;
   error.value = "";
   try {
-    branches.value = (await api<{ branches: typeof branches.value }>(`${base}/branches`)).branches;
+    const options = await api<ResetOptions>(`${base}/reset-data/options`);
+    branches.value = options.branches;
+    profiles.value = options.profiles;
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : "Could not load branches";
+    error.value = cause instanceof Error ? cause.message : "Could not load branches and POS profiles";
   } finally {
     loading.value = false;
   }
 }
 
 const payload = () => ({ scope: scope.value, branchId: branchId.value, selection: selection.value,
+  profileId: hasPosSelection.value ? profileId.value : "",
+  resetNamingRules: hasPosSelection.value && resetNamingRules.value,
   sendDeletedWebhooks: canNotify.value && sendDeletedWebhooks.value });
 
 async function prepare() {
@@ -201,7 +251,9 @@ async function download() {
       businessId: props.businessId,
       branch: backup.value.branch,
       scope: scope.value,
+      profile: backup.value.profile,
       selection: selection.value,
+      resetNamingRules: hasPosSelection.value && resetNamingRules.value,
       sendDeletedWebhooks: canNotify.value && sendDeletedWebhooks.value,
       tables: backup.value.tables.map(({ name, rows }) => ({ name, rows: rows.length })),
       csv: "Unquoted empty fields represent NULL. Quoted empty fields represent empty text. A leading apostrophe was added to text that starts with a spreadsheet formula character, apostrophe, tab, CR or LF. Remove the added apostrophe when importing as raw data.",
@@ -209,7 +261,7 @@ async function download() {
     const url = URL.createObjectURL(await zip.generateAsync({ type: "blob", compression: "DEFLATE" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = `emenu-${props.businessId}-${scope.value === "branch" ? branchId.value : "business"}-${new Date().toISOString().replace(/[:.]/g, "-")}.zip`;
+    link.download = `emenu-${props.businessId}-${scope.value === "branch" ? branchId.value : "business"}${profileId.value ? `-${profileId.value}` : ""}-${new Date().toISOString().replace(/[:.]/g, "-")}.zip`;
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
     downloadStarted.value = true;

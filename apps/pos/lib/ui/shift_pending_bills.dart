@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../core/currency_format.dart';
+import '../shared/mobile_pull_to_refresh.dart';
 import '../auths/login_service.dart';
 import '../auths/widgets/switch_user_dialog_widget.dart';
 import '../core/pos_api.dart';
@@ -108,56 +109,59 @@ class _ShiftPendingBillsState extends State<ShiftPendingBills> {
         ),
         if (sending != null) const LinearProgressIndicator(minHeight: 2),
         Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.fromLTRB(20, 6, 20, 20),
-            itemCount: ordered.length + 1,
-            itemBuilder: (context, index) {
-              if (index == 0) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (widget.storeAttention != null) widget.storeAttention!,
-                    if (!widget.online)
-                      _QueueNotice(
-                        Icons.cloud_off_outlined,
-                        'queue_offline'.tr,
-                      ),
-                    if (widget.failed)
-                      _QueueNotice(
-                        Icons.sync_problem,
-                        'queue_unavailable'.tr,
-                        action: TextButton(
-                          onPressed: widget.onRefresh,
-                          child: Text('retry'.tr),
+          child: MobilePullToRefresh(
+            onRefresh: widget.onRefresh,
+            child: ListView.builder(
+              padding: const EdgeInsets.fromLTRB(20, 6, 20, 20),
+              itemCount: ordered.length + 1,
+              itemBuilder: (context, index) {
+                if (index == 0) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (widget.storeAttention != null) widget.storeAttention!,
+                      if (!widget.online)
+                        _QueueNotice(
+                          Icons.cloud_off_outlined,
+                          'queue_offline'.tr,
                         ),
-                      )
-                    else if (widget.jobs == null)
-                      const Padding(
-                        padding: EdgeInsets.all(28),
-                        child: Center(child: CircularProgressIndicator()),
-                      )
-                    else if (ordered.isEmpty)
-                      _QueueNotice(
-                        Icons.check_circle_outline,
-                        'queue_empty'.tr,
-                      ),
-                  ],
+                      if (widget.failed)
+                        _QueueNotice(
+                          Icons.sync_problem,
+                          'queue_unavailable'.tr,
+                          action: TextButton(
+                            onPressed: widget.onRefresh,
+                            child: Text('retry'.tr),
+                          ),
+                        )
+                      else if (widget.jobs == null)
+                        const Padding(
+                          padding: EdgeInsets.all(28),
+                          child: Center(child: CircularProgressIndicator()),
+                        )
+                      else if (ordered.isEmpty)
+                        _QueueNotice(
+                          Icons.check_circle_outline,
+                          'queue_empty'.tr,
+                        ),
+                    ],
+                  );
+                }
+                final bill = ordered[index - 1];
+                return Padding(
+                  key: ValueKey(bill.key),
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: _PendingBillCard(
+                    jobs: bill.value,
+                    currency: widget.currency,
+                    stamp: widget.timestamp,
+                    sending: sending == bill.key,
+                    canSend: canSend,
+                    onSend: () => _send(bill.key),
+                  ),
                 );
-              }
-              final bill = ordered[index - 1];
-              return Padding(
-                key: ValueKey(bill.key),
-                padding: const EdgeInsets.only(bottom: 8),
-                child: _PendingBillCard(
-                  jobs: bill.value,
-                  currency: widget.currency,
-                  stamp: widget.timestamp,
-                  sending: sending == bill.key,
-                  canSend: canSend,
-                  onSend: () => _send(bill.key),
-                ),
-              );
-            },
+              },
+            ),
           ),
         ),
       ],

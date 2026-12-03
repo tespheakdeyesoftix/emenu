@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../shared/dialog_action_bar.dart';
 import '../../core/store_discovery.dart';
 import '../../core/store_transport.dart';
 import '../../shared/forms/app_text_field.dart';
 import '../../ui/pairing_scan_dialog.dart';
 import '../../ui/nearby_store_picker.dart';
+import '../../ui/till_approval_dialog.dart';
 import '../login_service.dart';
 import 'login_status.dart';
 
@@ -153,6 +155,19 @@ class _PairFromLoginDialogState extends State<PairFromLoginDialog> {
                   maxLength: 64,
                   enabled: !busy,
                 ),
+                if (nearby case final store?)
+                  OutlinedButton(onPressed: busy ? null : () async {
+                    final name = label.text.trim();
+                    if (name.isEmpty) {
+                      setState(() => error = 'TILL_NAME_REQUIRED');
+                      return;
+                    }
+                    final invite = await showDialog<StoreInvitation>(context: context,
+                        builder: (_) => TillApprovalDialog(store: store, label: name));
+                    if (!mounted || invite == null) return;
+                    code.text = invite.encode();
+                    _readCode(code.text);
+                  }, child: Text('request_pairing'.tr)),
                 AppTextField(
                   key: const ValueKey('setup-pairing-account'),
                   controller: account,
@@ -177,7 +192,7 @@ class _PairFromLoginDialogState extends State<PairFromLoginDialog> {
             ),
           ),
         ),
-        actions: [
+        actions: dialogActions([
           TextButton(
             onPressed: busy ? null : () => Navigator.of(context).pop(),
             child: Text('cancel'.tr),
@@ -186,7 +201,7 @@ class _PairFromLoginDialogState extends State<PairFromLoginDialog> {
             onPressed: busy || setup == null ? null : _pair,
             child: Text('pair_till'.tr),
           ),
-        ],
+        ]),
       ),
     );
   }

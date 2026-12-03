@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import '../../../shared/detail_dialog.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/dialog_action_bar.dart';
 import '../../printing/receipt_printer.dart';
 import '../printer_discovery.dart';
 import 'printer_test_button.dart';
@@ -525,7 +526,7 @@ class _DeviceOptionsState extends State<_DeviceOptions> {
         ),
       ),
     ),
-    actions: [
+    actions: dialogActions([
       TextButton(
         onPressed: () => Navigator.pop(context),
         child: Text('cancel'.tr),
@@ -552,6 +553,6 @@ class _DeviceOptionsState extends State<_DeviceOptions> {
         },
         child: Text('save'.tr),
       ),
-    ],
+    ]),
   );
 }

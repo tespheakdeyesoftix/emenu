@@ -1,0 +1,23 @@
+{
+  "title": "Branches",
+  "name": "Branch name",
+  "slug": "Branch link",
+  "status": "Status",
+  "default": "Default",
+  "active": "Active",
+  "inactive": "Inactive",
+  "phone": "Phone",
+  "address": "Address",
+  "info": "Branch information",
+  "taxRules": "Tax rules",
+  "chooseTaxMode": "Choose tax mode",
+  "taxModeRequired": "Select Tax included or Add tax for each tax rule.",
+  "taxHelp": "These tax rules apply to admin sales in this branch when no POS profile is selected. Choose an optional default for new sales. Sales with a POS profile use that profile’s tax settings.",
+  "search": "Search branches…",
+  "empty": "No branches found.",
+  "loadFailed": "Could not load branch information.",
+  "saveFailed": "Could not save branch settings.",
+  "saved": "Branch settings saved.",
+  "nameRequired": "Enter a branch name.",
+  "sharedContactHelp": "The default branch shares its phone and address with Business Information. Changes here update those details there too."
+}

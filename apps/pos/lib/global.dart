@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import 'shared/dialog_action_bar.dart';
 import 'shared/forms/input_number_dialog_widget.dart';
 import 'shared/loading_dialog_widget.dart';
 
@@ -26,7 +27,7 @@ class App {
             builder: (context) => AlertDialog(
               scrollable: true,
               content: Text(message),
-              actions: [
+              actions: dialogActions([
                 TextButton(
                   onPressed: () => Navigator.pop(context, false),
                   child: Text('cancel'.tr),
@@ -35,7 +36,7 @@ class App {
                   onPressed: () => Navigator.pop(context, true),
                   child: Text('confirm'.tr),
                 ),
-              ],
+              ]),
             ),
           ),
         ) ??

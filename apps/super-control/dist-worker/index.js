@@ -966,6 +966,11 @@ async function handleApi(request, env, actorEmail) {
       body
     ));
   }
+  const resetOptions = path.match(/^\/api\/super\/businesses\/([a-zA-Z0-9_-]+)\/reset-data\/options$/);
+  if (resetOptions) {
+    if (request.method !== "GET") return responseJson({ error: "Method not allowed" }, 405);
+    return fromRpc(await env.CONTROL_ADMIN.resetDataOptions(actorEmail, resetOptions[1]));
+  }
   const resetMatch = path.match(/^\/api\/super\/businesses\/([a-zA-Z0-9_-]+)\/reset-data\/(backup|delete)$/);
   if (resetMatch && request.method === "POST") {
     const body = await bodyJson(request).catch(() => null);
@@ -1089,6 +1094,17 @@ async function handleApi(request, env, actorEmail) {
         await admin.branchWebhooks(actorEmail, businessId, branchId, action, resource ?? null, body),
         action === "create" ? 201 : 200
       );
+    }
+    return responseJson({ error: "Method not allowed" }, 405);
+  }
+  const offlineServerMatch = path.match(/^\/api\/super\/businesses\/([a-zA-Z0-9_-]+)\/branches\/([a-zA-Z0-9_-]+)\/offline-server(\/reset)?$/);
+  if (offlineServerMatch) {
+    const [, businessId, branchId, reset] = offlineServerMatch;
+    if (!reset && request.method === "GET") return fromRpc(await env.CONTROL_ADMIN.offlineServer(actorEmail, businessId, branchId, "preview", {}));
+    if (reset && request.method === "POST") {
+      const body = await bodyJson(request).catch(() => null);
+      if (!body || Array.isArray(body)) return responseJson({ error: "Expected a JSON object" }, 400);
+      return fromRpc(await env.CONTROL_ADMIN.offlineServer(actorEmail, businessId, branchId, "reset", body));
     }
     return responseJson({ error: "Method not allowed" }, 405);
   }

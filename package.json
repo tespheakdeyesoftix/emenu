@@ -16,7 +16,7 @@
     "dev:menu:lan": "npm run dev:lan -w @menuflow/menu",
     "dev:site": "npm run dev -w @menuflow/site",
     "build": "npm run build -w @menuflow/control && npm run build -w @menuflow/menu && npm run build -w @menuflow/site && npm run build -w @menuflow/super-control && npm run build -w @menuflow/mini-apps",
-    "typecheck": "npm run typecheck -ws --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
     "test:pos-sync": "node --test --test-concurrency=1 tests/pos-sync.test.mjs",
     "test:pos-api": "node --test --test-concurrency=1 tests/pos-api.test.mjs",
     "auth:setup": "node scripts/setup-auth-secret.mjs",
@@ -28,13 +28,23 @@
     "dev:mini-apps": "npm run dev -w @menuflow/mini-apps",
     "dev:mini-dashboard": "npm run dev:dashboard -w @menuflow/mini-apps",
     "test:mini-apps": "node --test --test-concurrency=1 tests/mini-apps.test.mjs",
-    "test:super-local": "node --test --test-concurrency=1 tests/super-local-api.test.mjs"
+    "test:super-local": "node --test --test-concurrency=1 tests/super-local-api.test.mjs",
+    "test:offline-server-reset": "node --test --test-concurrency=1 tests/offline-server-reset.test.mjs"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.18.0"
   },
   "devDependencies": {
     "prettier": "^3.6.2",
     "typescript": "5.9.3"
+  },
+  "overrides": {
+    "ws": "8.23.0",
+    "postcss-selector-parser": "6.1.5",
+    "dompurify": "3.4.18",
+    "@vue/language-core": {
+      "minimatch": "^11.0.8"
+    },
+    "undici@^7.0.0": "^7.30.1"
   }
 }

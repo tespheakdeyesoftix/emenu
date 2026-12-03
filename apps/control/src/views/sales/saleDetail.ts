@@ -1,7 +1,9 @@
 import type { SupportedCurrency } from "../../utils/currency";
 import type { SaleRow } from "../../utils/salesTable";
+import type { SaleDocumentDuplicates } from "../../../../../shared/saleDocumentNumbers";
 
 export type SaleDetailLine = {
+  unit?: string | null;
   id: string;
   line_key: string | null;
   order_session?: string | null;
@@ -38,6 +40,7 @@ export type SaleDetailModifier = {
   prefix?: string;
 };
 export type SaleDetailPayment = {
+  payment_date?: string | null;
   id: string;
   payment_type_name: string;
   payment_type_id: string;
@@ -48,6 +51,8 @@ export type SaleDetailPayment = {
   cancelled_at_revision: number | null;
 };
 export type SaleDetail = {
+  duplicate_sales?: SaleDocumentDuplicates["duplicate_sales"];
+  duplicate_count?: number;
   sale: SaleRow & {
     timezone: string;
     updated_by_name?: string | null;

@@ -3,6 +3,7 @@ import '../../core/device_mode.dart';
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:get/get.dart';
 import 'package:uuid/uuid.dart';
@@ -18,12 +19,15 @@ import '../../core/pricing.dart';
 import '../../core/register_access.dart';
 import '../../core/register_authority.dart';
 import '../../core/register_database.dart';
+import '../../core/register_directory.dart';
 import '../../core/register_network.dart';
 import '../../core/register_shift_reports.dart';
 import '../../global.dart';
 import '../sales/sale/sale_sync.dart';
 import '../printing/receipt_assets.dart';
 import '../printing/kitchen_dispatcher.dart';
+import '../printing/receipt_printer.dart';
+import '../shifts/shift_report_printing.dart';
 
 export '../sales/sale/cart_line.dart' show CartLine;
 
@@ -54,6 +58,11 @@ class RegisterController extends GetxController implements SalesRegister {
   bool get mobileOrderMode => deviceMode.value == DeviceMode.mobileOrder;
   bool get canAccessSettings =>
       operator.value?.role == 'owner' && operator.value?.accessRevoked == false;
+  bool get canManageProducts {
+    final actor = operator.value;
+    return !mobileOrderMode && stage.value == RegisterStage.ready && actor != null &&
+        !actor.accessRevoked && (actor.role == 'owner' || actor.role == 'manager');
+  }
 
   Future<void> loadDeviceMode() async {
     deviceMode.value = DeviceMode.parse(
@@ -68,7 +77,8 @@ class RegisterController extends GetxController implements SalesRegister {
     }
     await access.vault.storage.write(key: DeviceMode.storageKey, value: mode.value);
     deviceMode.value = mode;
-    if (mobileOrderMode && (tab.value == historyTab || tab.value == shiftTab)) {
+    if (mobileOrderMode &&
+        (tab.value == historyTab || tab.value == shiftTab || tab.value == manageTab)) {
       tab.value = landingTab;
     }
     // Invalidate subscriptions that also serve the pending-order desk.
@@ -109,7 +119,8 @@ class RegisterController extends GetxController implements SalesRegister {
       customersTab = 5,
       settingsTab = 6,
       miniAppsTab = 7,
-      onlineOrdersTab = 8;
+      onlineOrdersTab = 8,
+      manageTab = 9;
   @override
   final tab = sellTab.obs;
   @override
@@ -257,6 +268,7 @@ class RegisterController extends GetxController implements SalesRegister {
   @override
   void onInit() {
     super.onInit();
+    WindowsReceiptPrinter.coordinate = network.withPrinterTurn;
     unawaited(_kitchen.start(showError).catchError((Object e) => showError(e)));
     _storeEvents = database.watchStoreEventHead().listen(
       (event) => storeSyncHead.value = event,
@@ -383,6 +395,19 @@ class RegisterController extends GetxController implements SalesRegister {
   String _usernameCacheKey(String businessId, String id) =>
       'emenu.pos.username.$businessId.$id';
 
+  Future<void> _applyOwnDisplayName(String id, String profileId, Json row) async {
+    final name = row['display_name'];
+    if (name is! String || operator.value?.id != id ||
+        installation.value?.profileId != profileId || operator.value!.displayName == name) {
+      return;
+    }
+    await database.updateOperatorDisplayName(id, name);
+    if (operator.value?.id != id || installation.value?.profileId != profileId) return;
+    operator.value = operator.value!.copyWith(displayName: name);
+    final index = staff.indexWhere((actor) => actor.id == id);
+    if (index >= 0) staff[index] = staff[index].copyWith(displayName: name);
+  }
+
   Future<String?> loadOwnUsername() async {
     final setup = installation.value!;
     final id = operator.value!.id;
@@ -397,6 +422,7 @@ class RegisterController extends GetxController implements SalesRegister {
         throw const FormatException('WRONG_REGISTER_SESSION');
       }
       final username = row['username'] as String?;
+      await _applyOwnDisplayName(id, setup.profileId, row);
       await access.vault.write(key: key, value: username ?? '');
       return username;
     } on PosApiError catch (error) {
@@ -407,7 +433,7 @@ class RegisterController extends GetxController implements SalesRegister {
     }
   }
 
-  Future<Json?> saveOwnUsername(String expectedOperatorId, String input) async {
+  Future<Json?> saveOwnProfile(String expectedOperatorId, {String? username, String? displayName}) async {
     Json? saved;
     await run(() async {
       final id = operator.value?.id;
@@ -416,26 +442,37 @@ class RegisterController extends GetxController implements SalesRegister {
       }
       final api = _api!;
       final setup = installation.value!;
-      final username = input.trim();
       final commandId = const Uuid().v4();
-      final result = await access.withSession(
-        api, id,
-        (token) => api.request(
-          ApiEndpoint.ownUsername,
-          method: 'PUT',
-          token: token,
-          commandId: commandId,
-          body: {'username': username.isEmpty ? null : username},
-        ),
-        profileId: setup.profileId,
-      );
+      final Json result;
+      try {
+        result = await access.withSession(
+          api, id,
+          (token) => api.request(
+            displayName == null ? ApiEndpoint.ownUsername : ApiEndpoint.ownProfile,
+            method: 'PUT',
+            token: token,
+            commandId: commandId,
+            body: {
+              if (username != null) 'username': username.trim().isEmpty ? null : username.trim(),
+              if (displayName != null) 'display_name': displayName.trim(),
+            },
+          ),
+          profileId: setup.profileId,
+        );
+      } on PosApiError catch (error) {
+        if (displayName != null && error.status == 404) {
+          throw const FormatException('SERVER_UPGRADE_REQUIRED');
+        }
+        rethrow;
+      }
       if (result['user_id'] != id) {
         throw const FormatException('WRONG_REGISTER_SESSION');
       }
       await access.vault.write(key: _usernameCacheKey(setup.businessId, id),
           value: result['username'] as String? ?? '');
+      await _applyOwnDisplayName(id, setup.profileId, result);
       saved = result;
-      message.value = 'POS_USERNAME_SAVED';
+      message.value = 'profile_changes_saved';
     });
     return saved;
   }
@@ -462,7 +499,8 @@ class RegisterController extends GetxController implements SalesRegister {
 
   @override
   void selectTab(int destination) {
-    if (destination == settingsTab && !canAccessSettings) {
+    if ((destination == settingsTab && !canAccessSettings) ||
+        (destination == manageTab && !canManageProducts)) {
       message.value = 'PERMISSION_DENIED';
       return;
     }
@@ -665,6 +703,10 @@ class RegisterController extends GetxController implements SalesRegister {
           }
           if (identical(operator.value, active)) {
             commandPending.value = false;
+            if (resumed == RegisterAction.closeDay || resumed == RegisterAction.closeShift) {
+              final day = resumed == RegisterAction.closeDay;
+              _printClosedReport(pendingBody[day ? 'day_id' : 'shift_id'] as String, day: day);
+            }
             final mergeTarget = pendingBody['merge_target_id'];
             final merged =
                 resumed == RegisterAction.hold && mergeTarget is String;
@@ -1036,6 +1078,68 @@ class RegisterController extends GetxController implements SalesRegister {
     unawaited(_sync?.wake());
   });
 
+  Future<String?> resetLocalTransactions(LocalResetPreview preview, String confirmation,
+      RegisterInstallation setup, String ownerId) async {
+    String? backupPath;
+    await run(() async {
+      bool stillOwner() => canAccessSettings && operator.value?.id == ownerId &&
+          installation.value == setup && !network.isTill && !paired.value;
+      if (!stillOwner()) throw const FormatException('OWNER_REQUIRED');
+      if (confirmation != setup.businessSlug) throw const FormatException('local_reset_changed');
+      final worker = _sync;
+      if (worker == null || commandPending.value) throw const FormatException('local_reset_in_progress');
+      await worker.withUploadsPaused(() => authority.serialize(() async {
+        await sales.flushCart();
+        if (!stillOwner()) throw const FormatException('OWNER_REQUIRED');
+        await access.withSession(api, ownerId, (token) async {
+          final cloud = await api.request(ApiEndpoint.context, token: token);
+          if (cloud['operator']?['role'] != 'owner' || cloud['operator']?['id'] != ownerId ||
+              cloud['business']?['id'] != setup.businessId || cloud['profile']?['id'] != setup.profileId ||
+              cloud['profile']?['branch_id'] != setup.branchId) {
+            throw const FormatException('OWNER_REQUIRED');
+          }
+          final info = await api.request(ApiEndpoint.storeAuthority, token: token);
+          if (!info.containsKey('authority') || !cloud.containsKey('store_authority_required') ||
+              (info['authority'] != null) != cloud['store_authority_required']) {
+            throw const FormatException('local_reset_authority');
+          }
+          final assignment = info['authority'] as Json?;
+          if (assignment != null || await database.storeOperatingState() != null) {
+            // Context only reports the selected profile's drawer. A store journal
+            // also serves other profiles in this branch.
+            for (final (path, collection) in [(ApiEndpoint.workingDays, 'working_days'), (ApiEndpoint.cashierShifts, 'cashier_shifts')]) {
+              for (var page = 1; ; page++) {
+                final reply = await api.request(path, token: token,
+                  query: {'scope': 'branch', 'page': '$page', 'page_size': '100'});
+                if (reply[collection] is! List || reply['has_more'] is! bool) {
+                  throw const FormatException('local_reset_authority');
+                }
+                if (jsonRows(reply[collection]).any((row) => row['closed_at'] == null)) {
+                  throw const FormatException('local_reset_cloud_open');
+                }
+                if (reply['has_more'] == false) break;
+              }
+            }
+          }
+          final tables = await api.pages(ApiEndpoint.tables, 'tables', token);
+          final cached = await database.profileSnapshot(setup.profileId);
+          if (cached == null) throw const FormatException('SYNC_REQUIRED');
+          final backup = File('${(await registerSupportDirectory()).path}/transaction-backups/${const Uuid().v4()}.sqlite');
+          await database.resetLocalTransactions(ownerId: ownerId, businessId: setup.businessId,
+            profileId: setup.profileId, expected: preview, assignment: assignment, backup: backup,
+            stillOwner: stillOwner, cloudSnapshot: {...jsonObjectFromString(cached.payload),
+              'context': cloud, 'tables': tables});
+          backupPath = backup.path;
+        }, profileId: setup.profileId);
+        _operatingRevision++;
+        sales.clearSession();
+        applyProfileSnapshot(await database.readSnapshot(setup.profileId));
+        shiftRefreshRevision.value++;
+      }));
+    });
+    return backupPath;
+  }
+
   bool canApproveStoreSync(StoreOperatingEvent event) =>
       hosting.value &&
       operator.value?.role == 'owner' &&
@@ -1098,6 +1202,9 @@ class RegisterController extends GetxController implements SalesRegister {
         };
         await sendCommand(action, payload);
         saved = true;
+        if (action == RegisterAction.closeDay || action == RegisterAction.closeShift) {
+          _printClosedReport(parts[2], day: action == RegisterAction.closeDay);
+        }
         await refreshAfterStoreOperation();
         shiftRefreshRevision.value++;
         unawaited(_sync?.wake());
@@ -1253,6 +1360,9 @@ class RegisterController extends GetxController implements SalesRegister {
         if (operator.value?.id == operatorId) applyProfileSnapshot(next);
       }
       await database.removeTillCommand(command.commandId);
+      if (closing && operator.value?.id == operatorId && installation.value?.profileId == profileId) {
+        _printClosedReport(parts[2], day: parts[1] == 'working-days');
+      }
     } on PosApiError catch (error) {
       if (!error.transient && !const {401, 403, 408}.contains(error.status)) {
         await database.removeTillCommand(command.commandId);
@@ -1263,6 +1373,29 @@ class RegisterController extends GetxController implements SalesRegister {
         commandPending.value = await database.tillCommand(operatorId) != null;
       }
     }
+  }
+
+  ShiftReportPrinting get reportPrinting => ShiftReportPrinting.instance;
+
+  void _printClosedReport(String id, {required bool day}) {
+    final setup = installation.value;
+    final actor = operator.value;
+    if (setup == null || actor == null) return;
+    unawaited(reportPrinting.printAfterClose(
+      database: database, installation: setup, id: id, day: day, context: context,
+      manager: const {'owner', 'manager'}.contains(actor.role),
+      readSummary: () {
+        if (installation.value != setup || operator.value?.id != actor.id) {
+          throw const FormatException('SIGN_IN_REQUIRED');
+        }
+        return readShiftManagement({'kind': day ? 'day' : 'summary', 'id': id,
+            'historical': true, 'include_bills': true});
+      },
+    ).catchError((Object error) {
+      if (isClosed) return;
+      final detail = error is FormatException ? error.message.tr : '';
+      message.value = ['report_auto_print_failed'.tr, if (detail.isNotEmpty) detail].join(' ');
+    }));
   }
 
   Future<List<Json>> readShiftCashMovements(String shiftId) async {
@@ -1585,9 +1718,11 @@ class RegisterController extends GetxController implements SalesRegister {
   }
 
   Future<void>? _stopping;
+  Future<void> Function()? stopCustomerDisplay;
   Future<void> stop() => _stopping ??= _stop();
 
   Future<void> _stop() async {
+    await stopCustomerDisplay?.call();
     _refreshTimer?.cancel();
     _storeTimer?.cancel();
     await Future.wait([
@@ -1599,6 +1734,9 @@ class RegisterController extends GetxController implements SalesRegister {
       if (_refreshFinished != null) _refreshFinished!.future,
     ]);
     await _disconnect();
+    if (WindowsReceiptPrinter.coordinate == network.withPrinterTurn) {
+      WindowsReceiptPrinter.coordinate = null;
+    }
   }
 
   Future<void> _disconnect() async {

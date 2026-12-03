@@ -55,6 +55,16 @@ export async function productRevenueGroup(
     invalid("Select an active revenue group from this business");
   return id;
 }
+export async function categoryDefaultRevenueGroup(
+  db: D1Database,
+  businessId: string,
+  value: unknown,
+  existing?: string | null,
+): Promise<string | null> {
+  if (value === undefined) return existing ?? null;
+  if (value === null || (typeof value === "string" && !value.trim())) return null;
+  return productRevenueGroup(db, businessId, value, existing ?? undefined);
+}
 export async function manageRevenueGroups(
   request: Request,
   db: D1Database,
@@ -124,7 +134,8 @@ export async function manageRevenueGroups(
       : [...saved.groups, group!];
   if (!groups.some((group) => group.enabled))
     invalid("Keep at least one active revenue group");
-  const inUse = `EXISTS(SELECT 1 FROM products WHERE business_id=?1 AND revenue_group=?4)
+  const inUse = `EXISTS(SELECT 1 FROM categories WHERE business_id=?1 AND default_revenue_group=?4)
+    OR EXISTS(SELECT 1 FROM products WHERE business_id=?1 AND revenue_group=?4)
     OR EXISTS(SELECT 1 FROM sale_products line JOIN sales sale ON sale.id=line.sale_id WHERE sale.business_id=?1 AND line.revenue_group=?4)`;
   const result = await sql(
     db,
@@ -148,7 +159,7 @@ export async function manageRevenueGroups(
       ).first())
     )
       conflict(
-        "This revenue group is used by products or sale lines. Disable it instead of deleting it.",
+        "This revenue group is used by categories, products or sale lines. Disable it instead of deleting it.",
       );
     conflict("Revenue groups changed. Refresh and retry.");
   }

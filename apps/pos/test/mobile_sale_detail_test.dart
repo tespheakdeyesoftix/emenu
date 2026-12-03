@@ -65,10 +65,20 @@ void main() {
                               activity: DateTime.utc(2026, 11, 12),
                               currency: 'USD',
                               amount: 600,
-                              quantity: 0,
+                              quantity: 2,
                               data: const {
                                 'currency': 'USD',
-                                'lines': [],
+                                'lines': [
+                                  {
+                                    'product_name':
+                                        'Hot and spicy pork spare ribs',
+                                    'quantity': 2,
+                                    'unit_price_minor': 350,
+                                    'discount_minor': 100,
+                                    'total_minor': 600,
+                                    'note': 'Extra spicy',
+                                  },
+                                ],
                                 'total_minor': 600,
                               },
                             ),
@@ -89,6 +99,28 @@ void main() {
         await tester.tap(find.text('Open'));
         await tester.pumpAndSettle();
         expect(find.byType(Dialog), fullScreen ? findsNothing : findsOneWidget);
+        if (!temporary) {
+          expect(
+            find.widgetWithText(TextButton, 'Close'),
+            fullScreen ? findsNothing : findsOneWidget,
+          );
+          if (fullScreen) {
+            expect(find.text('Hot and spicy pork spare ribs'), findsOneWidget);
+            expect(find.text(r'2 × $3.50'), findsOneWidget);
+            expect(find.text('Extra spicy'), findsOneWidget);
+            expect(find.text(r'Discount · $1.00'), findsOneWidget);
+            expect(
+              find.byWidgetPredicate(
+                (widget) =>
+                    widget is SingleChildScrollView &&
+                    widget.scrollDirection == Axis.horizontal,
+              ),
+              findsNothing,
+            );
+          } else {
+            expect(find.text('Description'), findsOneWidget);
+          }
+        }
         if (fullScreen) {
           expect(find.byType(AppBar), findsOneWidget);
           final page = find

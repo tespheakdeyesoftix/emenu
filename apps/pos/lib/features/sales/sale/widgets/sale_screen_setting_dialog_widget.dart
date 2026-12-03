@@ -31,6 +31,7 @@ class _SaleScreenSettingDialogWidgetState
   final _form = GlobalKey<FormState>();
   late SaleScreenLayout _layout = widget.initialSettings.layout;
   late SaleProductLanguage _language = widget.initialSettings.productLanguage;
+  late SaleProductSort _sort = widget.initialSettings.productSort;
   late final _width = TextEditingController(
     text: '${widget.initialSettings.orderProductListWidth}',
   );
@@ -50,6 +51,7 @@ class _SaleScreenSettingDialogWidgetState
       SaleScreenSettings(
         layout: _layout,
         productLanguage: _language,
+        productSort: _sort,
         productNameSize: _nameSize,
         productPriceSize: _priceSize,
         showSubmittedDeletions: _showSubmittedDeletions,
@@ -179,6 +181,19 @@ class _SaleScreenSettingDialogWidgetState
               ),
               _fontSize('product_card_name_size', _nameSize, (size) => _nameSize = size),
               _fontSize('product_card_price_size', _priceSize, (size) => _priceSize = size),
+              AppSelectionField<SaleProductSort>(
+                label: 'sort_products_by',
+                initialValue: _sort,
+                isExpanded: true,
+                items: [
+                  for (final sort in SaleProductSort.values)
+                    DropdownMenuItem(
+                      value: sort,
+                      child: Text('sell_sort_${sort.key}'.tr),
+                    ),
+                ],
+                onChanged: _saving ? null : (value) => setState(() => _sort = value!),
+              ),
             ],
           ),
         ),

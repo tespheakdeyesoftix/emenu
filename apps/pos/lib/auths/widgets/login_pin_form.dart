@@ -33,6 +33,7 @@ class LoginPinForm extends GetView<LoginController> {
         PinInputField(
           submitLabel: 'sign_in',
           showSubmitButton: false,
+          showPinDots: true,
           pin: controller.pin,
           length: LoginController.pinLength,
           enabled: !busy && selected != null,

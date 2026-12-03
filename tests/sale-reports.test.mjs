@@ -141,3 +141,24 @@ test("Custom chart dimensions keep all metrics and are independent of paged rows
   assert.equal(chart.rows[12].total_minor, 990);
   assert.equal(chart.rows[12].period, "12:00");
 });
+
+test("Top Sale headings and exports reflect the selected grouping and limit", () => {
+  const translate = (key, params) =>
+    params ? `${key}:${params.limit}:${params.group}` : key;
+  const source = report("top-sale");
+  source.meta.group_by = "table";
+  source.meta.top_limit = 20;
+  assert.equal(
+    presentation.reportText(translate, "top-sale", "trend", source.meta),
+    "saleReports.top-sale.trend:20:saleReports.topGroups.table",
+  );
+  assert.equal(
+    presentation.reportColumnLabel(t, "top-sale", "table", "label"),
+    "saleReports.topViewGroups.table",
+  );
+  const data = excel.saleSummaryExcelData(source, t);
+  assert.equal(data.headers[0], "saleReports.topViewGroups.table");
+  assert.equal(data.rows.at(-1)[0], "saleReports.topAllMatching");
+  assert.deepEqual(reports.topSaleGroups, ["product", "category", "table"]);
+  assert.deepEqual(reports.topSaleLimits, [10, 20, 50, 100]);
+});

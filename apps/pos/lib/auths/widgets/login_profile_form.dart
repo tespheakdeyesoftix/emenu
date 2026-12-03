@@ -33,10 +33,18 @@ class LoginProfileForm extends GetView<LoginController> {
           ],
           onChanged: busy ? null : controller.selectProfileId,
         ),
-        RegisterButton(
-          'save',
-          onPressed: busy || selected == null ? null : controller.selectProfile,
-        ),
+        if (controller.register.message.value == 'TILL_PAIRING_REJECTED' &&
+            selected == controller.register.installation.value?.profileId)
+          RegisterButton(
+            'continue_online',
+            onPressed: busy || selected == null ? null :
+                () => controller.service.selectProfile(selected, recoverPairing: true),
+          )
+        else
+          RegisterButton(
+            'save',
+            onPressed: busy || selected == null ? null : controller.selectProfile,
+          ),
         TextButton(
           onPressed: busy ? null : controller.cancelProfileSelection,
           child: Text('back'.tr),

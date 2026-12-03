@@ -84,6 +84,25 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets(
+    'pulling a short table grid refreshes its saved layout',
+    (tester) async {
+      await pump(tester, const TablePlanView(), size: const Size(390, 760));
+      api.groupRows = [planGroup('fresh')];
+      final grid = find.byType(GridView);
+      await tester.dragFrom(
+        tester.getTopLeft(grid) + const Offset(32, 12),
+        const Offset(0, 320),
+      );
+      await tester.pumpAndSettle();
+      expect(plan.groups.map((group) => group.id), ['fresh']);
+    },
+    variant: TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
   Future<void> openEditor(WidgetTester tester) async {
     await pump(
       tester,
@@ -139,6 +158,15 @@ void main() {
       await plan.refreshDisplay();
       for (final width in [1200.0, 900.0, 799.0, 390.0, 1200.0]) {
         await pump(tester, const TablePlanView(), size: Size(width, 850));
+        final groupSelector = find.descendant(
+          of: find.byType(GroupedTableCards),
+          matching: find.byType(TabBar),
+        );
+        // Only the desktop layout includes the second, empty table group.
+        expect(
+          groupSelector,
+          width >= tablePlanBreakpoint ? findsOneWidget : findsNothing,
+        );
         expect(
           find.byType(SpatialTablePlan),
           width >= tablePlanBreakpoint ? findsOneWidget : findsNothing,

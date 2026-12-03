@@ -270,6 +270,31 @@ void main() {
       expect((await host.devices()).single.name, 'Order phone');
       final state = await register.network.state('owner');
       expect(state.snapshot?['context']?['business']?['id'], 'business');
+      await host.revoke((await host.devices()).single.id);
+      await database.into(database.registerOperators).insert(
+        RegisterOperatorsCompanion.insert(id: 'other', email: 'other@example.test',
+          displayName: 'Other cashier', role: 'cashier'),
+      );
+      await database.saveCartDraft(operatorId: 'other', profileId: 'profile',
+          billId: null, payload: '{"note":"keep"}');
+      await service.signIn(_installation.apiOrigin, 'shop', 'owner@example.test', 'secret');
+      expect(register.stage.value, RegisterStage.selectProfile);
+      expect(register.message.value, 'TILL_PAIRING_REJECTED');
+      expect(register.network.isTill, isTrue);
+
+      await database.into(database.tillCommands).insert(const TillCommand(
+        operatorId: 'other', commandId: 'pending', action: 'checkout', payload: '{}',
+      ));
+      await service.selectProfile('profile', recoverPairing: true);
+      expect(register.message.value, 'TILL_RECOVERY_PENDING');
+      expect((await database.networkSettings())?.mode, 'till');
+      await database.removeTillCommand('pending');
+      await service.selectProfile('profile', recoverPairing: true);
+      expect(register.message.value, isNull);
+      expect(register.stage.value, RegisterStage.ready);
+      expect(register.network.isTill, isFalse);
+      expect(await database.networkSettings(), isNull);
+      expect((await database.cartDraft('other', 'profile'))?.payload, '{"note":"keep"}');
     } finally {
       await host.close();
       await hostDb.close();
@@ -548,6 +573,39 @@ void main() {
     expect(controller.showPassword, isTrue);
     expect(await restartedService.prefersPasswordLogin(), isFalse);
     restartedService.onClose();
+  });
+
+  test('PIN login remembers the selected user after lock and restart for each business', () async {
+    const first = RegisterOperator(id: 'first', email: 'first@example.test',
+        displayName: 'First', role: 'staff', failedPins: 0, accessRevoked: false);
+    final second = first.copyWith(id: 'second', displayName: 'Second');
+    register.staff.assignAll([first, second]);
+    register.installation.value = _installation;
+    register.stage.value = RegisterStage.locked;
+    var controller = Get.put(LoginController(service));
+    controller.selectStaff(second.id);
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.selectedStaffId, second.id);
+    expect(await service.lastSelectedStaff(_installation.businessId), second.id);
+    register.stage.value = RegisterStage.ready;
+    register.stage.value = RegisterStage.locked;
+    expect(controller.selectedStaffId, second.id);
+
+    await Get.delete<LoginController>();
+    final restarted = LoginService(register);
+    controller = Get.put(LoginController(restarted));
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.selectedStaffId, second.id);
+    expect(controller.pin.text, isEmpty);
+    register.installation.value = _installation.copyWith(businessId: 'another-business');
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.selectedStaffId, first.id);
+    register.installation.value = _installation;
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.selectedStaffId, second.id);
+    register.staff.removeWhere((user) => user.id == second.id);
+    expect(controller.selectedStaffId, first.id);
+    restarted.onClose();
   });
 
   test('six-digit PIN validates once even with repeated submit and selection changes', () async {

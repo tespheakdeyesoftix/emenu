@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/dialog_action_bar.dart';
 import '../../../core/device_mode.dart';
 import '../../register/register_controller.dart';
+import 'settings_row.dart';
 
 class DeviceModeCard extends StatelessWidget {
   const DeviceModeCard({super.key, required this.register});
@@ -10,27 +12,18 @@ class DeviceModeCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Obx(
-    () => !register.canAccessSettings ? const SizedBox.shrink() : Card(
-      clipBehavior: Clip.antiAlias,
-      child: ListTile(
-        key: const ValueKey('device-mode-card'),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 24,
-          vertical: 12,
-        ),
-        leading: const Icon(Icons.devices_outlined, size: 32),
-        title: Text(
-          'device_mode'.tr,
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
-        subtitle: Text(register.deviceMode.value.label.tr),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: () => showDialog<void>(
-          context: context,
-          builder: (_) => _DeviceModeDialog(register: register),
-        ),
-      ),
-    ),
+    () => !register.canAccessSettings
+        ? const SizedBox.shrink()
+        : SettingsRow(
+            key: const ValueKey('device-mode-card'),
+            icon: Icons.devices_outlined,
+            title: 'device_mode'.tr,
+            description: register.deviceMode.value.label.tr,
+            onTap: () => showDialog<void>(
+              context: context,
+              builder: (_) => _DeviceModeDialog(register: register),
+            ),
+          ),
   );
 }
 
@@ -119,13 +112,13 @@ class _DeviceModeDialogState extends State<_DeviceModeDialog> {
           ),
         ),
       ),
-      actions: [
+      actions: dialogActions([
         TextButton(
           onPressed: saving ? null : () => Navigator.pop(context),
           child: Text('cancel'.tr),
         ),
         FilledButton(onPressed: saving ? null : save, child: Text('save'.tr)),
-      ],
+      ]),
     ),
   );
 }

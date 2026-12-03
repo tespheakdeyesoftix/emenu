@@ -234,12 +234,27 @@ class PosApi {
     return _send(request, expectedStatus: 201);
   }
 
-  Future<Json> _send(http.BaseRequest request, {int? expectedStatus}) async {
+  Future<Json> uploadCustomerDisplayMedia(String token, String filename, String mime, List<int> bytes) {
+    return _uploadFile(ApiEndpoint.customerDisplayMedia, token, filename, mime, bytes);
+  }
+
+  Future<Json> uploadProductPhoto(String token, List<int> bytes) =>
+      _uploadFile(ApiEndpoint.manageProductPhoto, token, 'product.png', 'image/png', bytes);
+
+  Future<Json> _uploadFile(String path, String token, String filename, String mime, List<int> bytes) {
+    final request = http.MultipartRequest('POST', origin.resolve('${ApiEndpoint.prefix}$path'))
+      ..followRedirects = false
+      ..headers['Authorization'] = 'Bearer $token'
+      ..files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename, contentType: http.MediaType.parse(mime)));
+    return _send(request, expectedStatus: 201, timeout: const Duration(minutes: 2));
+  }
+
+  Future<Json> _send(http.BaseRequest request, {int? expectedStatus, Duration timeout = const Duration(seconds: 15)}) async {
     final http.Response response;
     try {
       response = await (() async {
         return http.Response.fromStream(await _client.send(request));
-      })().timeout(const Duration(seconds: 15));
+      })().timeout(timeout);
     } on TimeoutException {
       throw const PosApiError(
         0,

@@ -1,6 +1,10 @@
 import type { SupportedCurrency } from "./currency";
 
 export type SaleRow = {
+  origin?: "pos" | "admin";
+  payment_status?: "unpaid" | "partially_paid" | "paid";
+  paid_minor?: number;
+  balance_minor?: number;
   id: string;
   document_number: string | null;
   business_date: string;

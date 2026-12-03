@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
+import '../dialog_action_bar.dart';
 import 'app_text_field.dart';
 import 'number_pad.dart';
 
@@ -253,12 +254,12 @@ class _InputNumberDialogWidgetState extends State<InputNumberDialogWidget> {
         ],
       ),
     ),
-    actions: [
+    actions: dialogActions([
       TextButton(onPressed: () => Navigator.pop(context), child: Text('back'.tr)),
       FilledButton(
         onPressed: _number == null || !widget.canConfirm ? null : _save,
         child: Text(widget.confirmText ?? 'save'.tr),
       ),
-    ],
+    ]),
   );
 }

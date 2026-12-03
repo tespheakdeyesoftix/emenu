@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/dialog_action_bar.dart';
 import '../../../helpers/helper.dart';
 import '../../sales/sale/sale_service.dart';
 import '../../sales/table/widgets/table_elapsed_clock.dart';
@@ -70,7 +71,7 @@ class _TablePlanEditorState extends State<TablePlanEditor> {
         builder: (context) => AlertDialog(
           title: Text(title.tr),
           content: Text(message.tr),
-          actions: [
+          actions: dialogActions([
             TextButton(
               onPressed: () => Navigator.pop(context, false),
               child: Text('cancel'.tr),
@@ -79,7 +80,7 @@ class _TablePlanEditorState extends State<TablePlanEditor> {
               onPressed: () => Navigator.pop(context, true),
               child: Text('confirm'.tr),
             ),
-          ],
+          ]),
         ),
       ) ??
       false;
@@ -109,7 +110,7 @@ class _TablePlanEditorState extends State<TablePlanEditor> {
                   : 'table_plan_uncertain')
               .tr,
         ),
-        actions: [
+        actions: dialogActions([
           TextButton(
             onPressed: () => Navigator.pop(context, _LeaveChoice.cancel),
             child: Text('cancel'.tr),
@@ -124,7 +125,7 @@ class _TablePlanEditorState extends State<TablePlanEditor> {
                 : null,
             child: Text('save'.tr),
           ),
-        ],
+        ]),
       ),
     );
     if (choice == _LeaveChoice.discard) {

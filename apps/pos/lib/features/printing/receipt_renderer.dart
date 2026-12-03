@@ -104,7 +104,8 @@ class ReceiptRasterBand {
 }
 
 class RenderedReceipt {
-  RenderedReceipt(this.picture, this.width, this.height, this.records);
+  RenderedReceipt(this.picture, this.width, this.height, this.records, {this.singleRoll = false});
+  final bool singleRoll;
   final ui.Picture picture;
   final int width, height;
   final List<ReceiptPaintRecord> records;

@@ -184,6 +184,9 @@
                   <th scope="col">{{ t("operations.openedBy") }}</th>
                   <th scope="col">{{ t("operations.openedAt") }}</th>
                   <th scope="col">{{ t("pages.orders.status") }}</th>
+                  <th v-if="canViewShifts" scope="col">
+                    {{ t("operations.report.summaryReport") }}
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -216,6 +219,20 @@
                         )
                       "
                     />
+                  </td>
+                  <td v-if="canViewShifts">
+                    <Button
+                      variant="subtle"
+                      :aria-label="
+                        t('operations.report.printShiftReference', {
+                          reference: reference(shift),
+                        })
+                      "
+                      @click="openReport('cashier-shifts', shift.id)"
+                    >
+                      <template #prefix><Printer :size="14" /></template
+                      >{{ t("operations.report.printSummary") }}
+                    </Button>
                   </td>
                 </tr>
               </tbody>
@@ -399,7 +416,22 @@
       </template>
     </div>
     <template #footer>
-      <div class="flex justify-end gap-2">
+      <div class="flex flex-wrap justify-end gap-2">
+        <Button
+          variant="subtle"
+          size="lg"
+          :disabled="loading || !detail"
+          @click="openReport(kind, recordId)"
+        >
+          <template #prefix><Printer :size="16" /></template
+          >{{
+            t(
+              isDay
+                ? "operations.report.printDay"
+                : "operations.report.printShift",
+            )
+          }}
+        </Button>
         <Button variant="subtle" size="lg" :loading="loading" @click="load"
           ><template #prefix><RefreshCw :size="16" /></template
           >{{ t("pages.orders.refresh") }}</Button
@@ -410,14 +442,31 @@
       </div>
     </template>
   </ModalPanel>
+  <OperationSummaryPreview
+    v-model:report-type="reportType"
+    :report-type-options="reportTypeOptions"
+    v-model:paper="paper"
+    :paper-options="paperOptions"
+    :open="reportOpen"
+    :title="reportTitle"
+    :html="previewHtml"
+    :loading="reportLoading"
+    :printing="printing"
+    :error="reportError"
+    @close="closeReport"
+    @retry="loadReport"
+    @print="printReport"
+  />
 </template>
 
 <script setup lang="ts">
 import { Alert, Badge, Button, LoadingText } from "frappe-ui";
-import { RefreshCw } from "lucide-vue-next";
+import { Printer, RefreshCw } from "lucide-vue-next";
 import type { OperationKind } from "../../../../../../shared/posOperations";
 import ModalPanel from "../../../components/ModalPanel.vue";
 import { useOperationDetail } from "../composables/useOperationDetail";
+import { useOperationSummaryPrint } from "../composables/useOperationSummaryPrint";
+import OperationSummaryPreview from "./OperationSummaryPreview.vue";
 const props = withDefaults(
   defineProps<{ kind: OperationKind; recordId: string; open?: boolean }>(),
   { open: true },
@@ -448,6 +497,22 @@ const {
   shiftReference,
   load,
 } = useOperationDetail(props);
+const {
+  reportOpen,
+  reportType,
+  reportTypeOptions,
+  paper,
+  paperOptions,
+  reportLoading,
+  reportError,
+  printing,
+  reportTitle,
+  previewHtml,
+  openReport,
+  closeReport,
+  loadReport,
+  printReport,
+} = useOperationSummaryPrint(props);
 </script>
 
 <style scoped>

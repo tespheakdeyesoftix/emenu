@@ -8,7 +8,7 @@ const DAY = 86_400_000;
 const OPEN = "('open','submitted','bill_requested')";
 const reviewKinds = ["reversals", "cancelled", "merged", "voids", "complimentary", "overrides", "reopened", "cash", "variance"] as const;
 const saleJoins = `FROM sales s JOIN branches b ON b.id=s.branch_id AND b.business_id=s.business_id
-  JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id`;
+  LEFT JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id`;
 const saleFields = `s.id,s.document_number,s.business_date,s.created_at,s.settled_at,s.updated_at,s.status,
   s.branch_id,s.profile_id,b.name AS branch_name,p.name AS profile_name,s.customer_name,
   COALESCE(s.table_label,s.table_code) AS table_label,s.sale_type,${saleTypeNameSql()} AS sale_type_name,

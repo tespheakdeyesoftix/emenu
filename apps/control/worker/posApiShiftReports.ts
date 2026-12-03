@@ -1,5 +1,7 @@
 import { pageOf, requireManager, respond, sql } from "./posApiCore";
 
+import { allocateDashboardNet, type DashboardLine } from "./posDashboardMath";
+
 type PeriodReportContext = { db: D1Database; now: string; identity: { role: string } };
 
 export const registerManager = (role: string) => role === "manager" || role === "owner";
@@ -13,6 +15,7 @@ function saleTotals(context: PeriodReportContext, column: "shift_id" | "working_
   return sql(context.db,
     `SELECT currency,secondary_exchange_rate AS exchange_rate,sum(total_minor) AS amount_minor,sum(tip_minor) AS tip_minor,sum(currency_rounding_minor) AS currency_rounding_minor,
       sum(CASE WHEN reverses_sale_id IS NULL THEN 1 ELSE 0 END) AS paid_bills,
+      sum(CASE WHEN reverses_sale_id IS NULL THEN coalesce(guest_cover,0) ELSE 0 END) AS guests,
       sum(CASE WHEN reverses_sale_id IS NULL THEN total_minor ELSE 0 END) AS billed_minor,
       sum(CASE WHEN reverses_sale_id IS NOT NULL THEN -total_minor ELSE 0 END) AS refunds_minor,
       sum(CASE WHEN reverses_sale_id IS NOT NULL THEN 1 ELSE 0 END) AS refund_count,
@@ -38,8 +41,14 @@ function taxRows(result: D1Result<Record<string, unknown>>) {
 
 function reportBills(context: PeriodReportContext, column: "shift_id" | "working_day_id", id: string) {
   const shift = column === "shift_id";
-  const fields = `s.id,s.document_number,s.currency,s.total_minor,COALESCE(s.table_label,s.table_code) AS table_label,
-    s.reverses_sale_id,s.reason`;
+  const mergedTarget = `CASE
+    WHEN s.reason LIKE 'Merge bill into %' THEN substr(s.reason,length('Merge bill into ')+1)
+    WHEN s.reason LIKE 'Merged back into %' THEN substr(s.reason,length('Merged back into ')+1)
+    WHEN s.reason LIKE 'Merged into %' THEN substr(s.reason,length('Merged into ')+1) END`;
+  const fields = `s.id,s.document_number,s.currency,s.total_minor,s.tip_minor,s.currency_rounding_minor,COALESCE(s.table_label,s.table_code) AS table_label,
+    s.reverses_sale_id,s.reason,${mergedTarget} AS merged_into_bill_id,
+    (SELECT target.document_number FROM sales target WHERE target.id=(${mergedTarget})
+      AND target.business_id=s.business_id AND target.branch_id=s.branch_id AND target.profile_id=s.profile_id) AS merged_into_document_number`;
   // A carried-over bill belongs to the period in which the cashier voided it.
   return sql(context.db, `SELECT ${fields},s.status,COALESCE(s.settled_at,s.created_at) AS at
     FROM sales s WHERE s.${column}=? AND s.status='paid'
@@ -50,6 +59,44 @@ function reportBills(context: PeriodReportContext, column: "shift_id" | "working
     WHERE p.id=? AND s.status='cancelled' AND julianday(s.updated_at)>=julianday(p.opened_at)
       AND (p.closed_at IS NULL OR julianday(s.updated_at)<julianday(p.closed_at))
       AND julianday(s.updated_at)<=julianday(?)`, id, id, context.now);
+}
+
+async function reportRevenue(context: PeriodReportContext, column: "shift_id" | "working_day_id", id: string) {
+  const [sales, lines] = await Promise.all([
+    sql(context.db, `SELECT id,currency,subtotal_minor,discount_minor FROM sales
+      WHERE ${column}=? AND status='paid' ORDER BY id`, id)
+      .all<{ id: string; currency: string; subtotal_minor: number; discount_minor: number }>(),
+    sql(context.db, `SELECT l.*,
+      coalesce((SELECT json_extract(g.value,'$.name') FROM json_each(b.selling_settings_json,'$.revenue_groups') g
+        WHERE json_extract(g.value,'$.id')=l.revenue_group),
+        CASE WHEN l.revenue_group='general' THEN 'General' ELSE l.revenue_group END) AS revenue_group_name
+      FROM sales s JOIN sale_products l ON l.sale_id=s.id JOIN businesses b ON b.id=s.business_id
+      WHERE s.${column}=? AND s.status='paid' AND l.status<>'void'
+      ORDER BY l.sale_id,l.line_number,l.id`, id)
+      .all<DashboardLine & { revenue_group_name: string | null }>(),
+  ]);
+  const bySale = new Map<string, (typeof lines.results)>();
+  for (const line of lines.results) {
+    const rows = bySale.get(line.sale_id) ?? [];
+    rows.push(line);
+    bySale.set(line.sale_id, rows);
+  }
+  const groups = new Map<string, { currency: string; revenue_group: string; name: string | null; amount_minor: number }>();
+  function add(currency: string, group: string, name: string | null, amount: number) {
+    const key = JSON.stringify([currency, group]);
+    const row = groups.get(key) ?? { currency, revenue_group: group, name, amount_minor: 0 };
+    row.amount_minor += amount;
+    groups.set(key, row);
+  }
+  for (const sale of sales.results) {
+    const items = bySale.get(sale.id) ?? [];
+    const net = allocateDashboardNet(items, sale.discount_minor);
+    items.forEach((line, index) => add(sale.currency, line.revenue_group || '__unassigned', line.revenue_group_name, net[index]));
+    const remainder = sale.subtotal_minor - sale.discount_minor - net.reduce((sum, amount) => sum + amount, 0);
+    if (remainder || !items.length) add(sale.currency, '__adjustment', null, remainder);
+  }
+  return [...groups.values()].sort((a, b) => a.currency.localeCompare(b.currency) ||
+    (a.name ?? a.revenue_group).localeCompare(b.name ?? b.revenue_group));
 }
 
 function reportProducts(context: PeriodReportContext, column: "shift_id" | "working_day_id", id: string) {
@@ -102,6 +149,7 @@ export async function shiftSummary(context: PeriodReportContext, id: string, inc
   const [sales, taxes, payments, cash, activity, drawer] = results;
   return {
     bill_rows: billRows,
+    ...(includeBills ? { revenue_rows: await reportRevenue(context, "shift_id", id) } : {}),
     product_rows: products,
     sales: sales.results,
     tax_rows: taxRows(taxes),
@@ -143,6 +191,11 @@ export async function daySummary(context: PeriodReportContext, id: string, inclu
   const [sales, taxes, payments, cash, shifts, bills, counts, registers, detail] = results;
   return {
     bill_rows: detail?.results,
+    ...(includeBills ? { revenue_rows: await reportRevenue(context, "working_day_id", id) } : {}),
+    profile_names: (await sql(db, `SELECT DISTINCT p.name FROM pos_profiles p WHERE
+      EXISTS (SELECT 1 FROM sales s WHERE s.profile_id=p.id AND s.working_day_id=?)
+      OR EXISTS (SELECT 1 FROM cashier_shifts h WHERE h.profile_id=p.id AND h.working_day_id=?)
+      ORDER BY p.name`, id, id).all<{ name: string }>()).results.map(row => row.name),
     product_rows: products,
     sales: sales.results,
     tax_rows: taxRows(taxes),

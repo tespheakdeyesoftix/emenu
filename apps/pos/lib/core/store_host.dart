@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 
 import 'api_endpoint.dart';
 import 'pos_api.dart';
+import 'printer_queue.dart';
 import 'register_authority.dart';
 import 'register_database.dart';
 import 'register_history_scope.dart';
@@ -25,7 +26,8 @@ class StoreHost {
     this.requestCustomerDirectory,
     this.discoveryName,
     this.onError,
-  });
+    PrinterQueue? printerQueue,
+  }) : printerQueue = printerQueue ?? PrinterQueue();
 
   final RegisterAuthority authority;
   final StoreCertificate certificate;
@@ -48,9 +50,71 @@ class StoreHost {
   final Future<String?> Function()? discoveryName;
 
   RegisterDatabase get _db => authority.database;
+  final PrinterQueue printerQueue;
+  final _printerConnections = <WebSocket>{};
   HttpServer? _server;
   RawDatagramSocket? _discovery;
   _Pairing? _pairing;
+  final _approvals = <String, TillApproval>{};
+  void _expireApprovals() => _approvals.removeWhere(
+    (_, request) => !DateTime.now().isBefore(request.expires),
+  );
+  List<TillApproval> get pendingApprovals {
+    _expireApprovals();
+    return _approvals.values.where((r) => r.status == 'pending').toList();
+  }
+
+  void decideApproval(
+    TillApproval request, {
+    required bool allow,
+    required StorePairingSetup setup,
+  }) {
+    if (!pendingApprovals.contains(request)) return;
+    request.status = allow ? 'approved' : 'denied';
+    if (allow) {
+      request.setup = setup;
+      request._pairing = _Pairing(request.hash, request.expires);
+    }
+  }
+
+  Future<Json> _approval(String hash, Json body) async {
+    _expireApprovals();
+    final label = body['label'];
+    if (label is! String ||
+        label.trim().isEmpty ||
+        label.length > 64 ||
+        RegExp(r'[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]').hasMatch(label)) {
+      throw RegisterAuthority.invalidCommand;
+    }
+    var request = _approvals[hash];
+    if (request == null && body['start'] == true) {
+      if (await discoveryName?.call() == null) throw _notFound;
+      if (_approvals.length >= 16) {
+        throw const PosApiError(
+          429,
+          'PAIRING_REQUEST_BUSY',
+          'Try again in a few minutes.',
+        );
+      }
+      request = _approvals.putIfAbsent(
+        hash,
+        () => TillApproval(
+          hash,
+          label,
+          pairingVerification(certificate.fingerprint, hash),
+          DateTime.now().add(const Duration(minutes: 3)),
+        ),
+      );
+    }
+    if (request == null || request.label != label) {
+      throw const PosApiError(403, 'PAIRING_EXPIRED', 'Request pairing again.');
+    }
+    return {
+      'status': request.status,
+      if (request.setup != null) 'setup': request.setup!.toJson(),
+    };
+  }
+
   int? get port => _server?.port;
 
   Future<void> start({InternetAddress? address, int port = 8879}) async {
@@ -82,6 +146,10 @@ class StoreHost {
     final server = _server;
     _server = null;
     _pairing = null;
+    _approvals.clear();
+    for (final socket in _printerConnections.toList()) {
+      unawaited(socket.close());
+    }
     _discovery?.close();
     _discovery = null;
     await server?.close(force: true);
@@ -121,17 +189,53 @@ class StoreHost {
 
   Future<void> _handle(HttpRequest request) async {
     final response = request.response;
+    var upgraded = false;
     response.headers.contentType = ContentType.json;
     response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
     try {
-      if (request.method != 'POST') throw _notFound;
       final header = request.headers.value(HttpHeaders.authorizationHeader);
       if (header == null || !header.startsWith('Bearer ')) throw _unauthorized;
       final credential = header.substring(7);
       if (!isStoreSecret(credential)) throw _unauthorized;
       final hash = storeCredentialHash(credential);
+      if (request.uri.path == StoreApiEndpoint.printerTurn &&
+          WebSocketTransformer.isUpgradeRequest(request)) {
+        final device = await _activeDevice(hash);
+        if (device == null) throw _unauthorized;
+        final destination = request.uri.queryParameters['destination'];
+        if (destination == null || destination.length > 300 ||
+            !(destination == 'bluetooth' || destination.startsWith('network:'))) {
+          throw RegisterAuthority.invalidCommand;
+        }
+        if (_printerConnections.length >= 128) {
+          throw const PosApiError(409, 'PRINTER_BUSY', 'Printer connection is busy.');
+        }
+        final socket = await WebSocketTransformer.upgrade(request);
+        upgraded = true;
+        _printerConnections.add(socket);
+        socket.pingInterval = const Duration(seconds: 10);
+        // A disconnected or stopped till releases its place even if it never
+        // sends a completion message. No printer data passes through this API.
+        final released = socket.drain<void>().then<void>((_) {},
+            onError: (Object _, StackTrace _) {});
+        try {
+          await printerQueue.run(destination, () async {
+            if (socket.readyState != WebSocket.open || await _activeDevice(hash) == null) return;
+            socket.add('ready');
+            await released;
+          });
+        } catch (error) {
+          onError?.call(error);
+        } finally {
+          _printerConnections.remove(socket);
+          unawaited(socket.close().catchError((Object _) {}));
+        }
+        return;
+      }
+      if (request.method != 'POST') throw _notFound;
       final body = await _readBody(request);
       final result = switch (request.uri.path) {
+        StoreApiEndpoint.pairingApproval => await _approval(hash, body),
         StoreApiEndpoint.pair => await _pair(hash, body),
         StoreApiEndpoint.enroll => await _enroll(hash, body),
         StoreApiEndpoint.state => await _state(hash, body),
@@ -180,7 +284,7 @@ class StoreHost {
       );
     } finally {
       try {
-        await response.close();
+        if (!upgraded) await response.close();
       } on IOException {
         // A lost response can be retried with the same command ID.
       }
@@ -205,7 +309,9 @@ class StoreHost {
   }
 
   Future<Json> _pair(String hash, Json body) async {
-    final pairing = _pairing;
+    _expireApprovals();
+    final approval = _approvals[hash];
+    final pairing = approval == null ? _pairing : approval._pairing;
     if (pairing == null ||
         pairing.hash != hash ||
         DateTime.now().isAfter(pairing.expires)) {
@@ -216,6 +322,7 @@ class StoreHost {
       );
     }
     final label = (body['label'] as String).trim();
+    if (approval != null && approval.label != label) throw _unauthorized;
     final attempt = body['attempt_id'] as String;
     final token = body['pos_token'] as String;
     if (label.isEmpty ||
@@ -258,7 +365,8 @@ class StoreHost {
     }
     await onVerified?.call(context, token);
     return _db.transaction(() async {
-      if (!identical(_pairing, pairing) ||
+      if ((!identical(_pairing, pairing) &&
+              !identical(_approvals[pairing.hash]?._pairing, pairing)) ||
           DateTime.now().isAfter(pairing.expires)) {
         throw const PosApiError(
           403,
@@ -640,4 +748,15 @@ class _Pairing {
   final DateTime expires;
   String? attemptKey;
   Future<Json>? result;
+}
+
+class TillApproval {
+  TillApproval(this.hash, this.label, this.verification, this.expires);
+  final String hash;
+  final String label;
+  final String verification;
+  final DateTime expires;
+  String status = 'pending';
+  StorePairingSetup? setup;
+  _Pairing? _pairing;
 }

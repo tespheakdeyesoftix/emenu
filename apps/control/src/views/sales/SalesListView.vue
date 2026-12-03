@@ -4,7 +4,7 @@
       <template #prefix><RefreshCw :size="16" /></template
       >{{ t("pages.orders.refresh") }}
     </Button>
-    <Button variant="solid" size="lg" @click="showNewSaleNotice">
+    <Button variant="solid" size="lg" @click="openNewSale">
       <template #prefix><Plus :size="16" /></template>{{ t("sales.addNew") }}
     </Button>
     <Dropdown :options="pageActions" align="end">
@@ -200,8 +200,8 @@
           >
           <Badge
             v-else-if="column.key === 'status'"
-            :theme="statusTheme(row)"
-            :label="t('selling.statuses.' + displaySaleStatus(row))"
+            :theme="row.payment_status === 'partially_paid' ? 'amber' : statusTheme(row)"
+            :label="row.payment_status === 'partially_paid' ? t('saleForm.paymentStatuses.partially_paid') : t('selling.statuses.' + displaySaleStatus(row))"
           />
           <span
             v-else-if="columnKind(column.key) === 'money'"
@@ -255,6 +255,7 @@
     v-if="selectedSaleId"
     :sale-id="selectedSaleId"
     navigation-enabled
+    edit-enabled
     :can-previous="canPreviousSale"
     :can-next="canNextSale"
     :navigation-loading="navigationLoading"
@@ -263,6 +264,13 @@
     @next="nextSale"
     @close="closeSaleDetail"
     @select="openSaleDetail"
+    @edit="editSale"
+  />
+  <ComSaleForm
+    v-if="saleFormOpen"
+    :sale-id="editingSaleId || undefined"
+    @close="closeSaleForm"
+    @saved="saleSaved"
   />
 
   <BottomSheet
@@ -453,6 +461,7 @@ import { useI18n } from "vue-i18n";
 import ModalPanel from "../../components/ModalPanel.vue";
 import PageHeader from "../../components/PageHeader.vue";
 import ComSaleDetail from "./component/ComSaleDetail.vue";
+import ComSaleForm from "./component/ComSaleForm.vue";
 import SalesColumnPicker from "./component/SalesColumnPicker.vue";
 import SalesFilterFields from "./component/SalesFilterFields.vue";
 import { useSalesList } from "./composables/useSalesList";
@@ -524,7 +533,12 @@ const {
   error,
   load,
   pageActions,
-  showNewSaleNotice,
+  saleFormOpen,
+  editingSaleId,
+  openNewSale,
+  editSale,
+  closeSaleForm,
+  saleSaved,
 } = useSalesList(props.pendingOnly);
 </script>
 

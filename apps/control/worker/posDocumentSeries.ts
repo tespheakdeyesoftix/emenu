@@ -1,3 +1,4 @@
+import { nextProductCode } from "./categoryDefaults";
 import {
   managedSeriesPreview,
   renderSeriesTemplate,
@@ -30,9 +31,9 @@ type StoredSeries = Omit<ManagedDocumentSeries, "allow_duplicate_numbers"> & {
   allow_duplicate_numbers: number;
 };
 const select = "SELECT * FROM document_series WHERE business_id=?";
-const inUse = `EXISTS(SELECT 1 FROM pos_profiles p,json_each(json_array(p.config_json,p.pending_config_json)) config
+const inUse = `(EXISTS(SELECT 1 FROM categories WHERE business_id=document_series.business_id AND product_code_series_id=document_series.id) OR EXISTS(SELECT 1 FROM pos_profiles p,json_each(json_array(p.config_json,p.pending_config_json)) config
   WHERE p.business_id=document_series.business_id AND document_series.id IN (
-    json_extract(config.value,'$.working_day_series_id'),json_extract(config.value,'$.cashier_shift_series_id'),json_extract(config.value,'$.sale_series_id')))`;
+    json_extract(config.value,'$.working_day_series_id'),json_extract(config.value,'$.cashier_shift_series_id'),json_extract(config.value,'$.sale_series_id'))))`;
 
 export async function documentSeriesOptions(
   db: D1Database,
@@ -87,8 +88,10 @@ async function view(
   db: D1Database,
   row: ManagedDocumentSeries | StoredSeries,
   date: string,
+  previewCurrent?: number,
 ) {
-  const { floor, high } = await bounds(db, row, date);
+  const { floor, high } = row.table_name === "products" ? { floor: 0, high: row.current } : await bounds(db, row, date);
+  const categories = await sql(db, "SELECT count(*) AS count FROM categories WHERE business_id=? AND product_code_series_id=?", row.business_id, row.id).first<number>("count");
   const assigned = await sql(
     db,
     `SELECT count(*) AS count FROM pos_profiles p WHERE p.business_id=? AND EXISTS(
@@ -103,8 +106,9 @@ async function view(
     minimum_current: 0,
     previous_highest: floor,
     next_number:
-      high >= 999999999999 ? null : managedSeriesPreview(row, date, high + 1),
+      row.table_name === "products" ? await nextProductCode(db, row, date, previewCurrent) : high >= 999999999999 ? null : managedSeriesPreview(row, date, high + 1),
     assigned_profiles: assigned ?? 0,
+    assigned_categories: categories ?? 0,
   };
 }
 export async function manageDocumentSeries(
@@ -120,7 +124,11 @@ export async function manageDocumentSeries(
     : null;
   if (id && !existing) missing("Document series");
   if (request.method === "GET" && !action) {
-    if (existing) return respond(await view(db, existing, date));
+    if (existing) {
+      const input = new URL(request.url).searchParams.get("preview_current");
+      const current = input === null ? undefined : integer(Number(input), "preview_current", 0, 999999999999);
+      return respond(await view(db, existing, date, current));
+    }
     const rows = await documentSeriesOptions(db, businessId);
     return respond({
       document_series: await Promise.all(
@@ -138,7 +146,7 @@ export async function manageDocumentSeries(
     ).run();
     if (!deleted.meta.changes)
       conflict(
-        "This series is selected by a POS profile. Change active and pending profile settings before deleting it.",
+        "This series is selected by a category or POS profile. Unassign it before deleting it.",
         "DOCUMENT_SERIES_IN_USE",
       );
     return respond({ deleted: true });
@@ -169,7 +177,7 @@ export async function manageDocumentSeries(
       0,
       999999999999,
     );
-    const { floor } = await bounds(db, existing, date);
+    const { floor } = existing.table_name === "products" ? { floor: 0 } : await bounds(db, existing, date);
     if (current < floor)
       warning =
         "This reset may create duplicate document numbers. Records keep their unique internal IDs.";
@@ -179,7 +187,7 @@ export async function manageDocumentSeries(
       WHERE business_id=? AND id=? AND revision=? AND current=? AND current_period=?`,
       current,
       seriesPeriod(existing.reset, date),
-      Number(current < floor),
+      Number(existing.table_name !== "products" && current < floor),
       businessId,
       id,
       existing.revision,
@@ -209,6 +217,8 @@ export async function manageDocumentSeries(
         "Use a prefix up to 80 characters. Date tokens are optional: {YYYY}, {MM}, {DD}, {YYYYMM} or {YYYYMMDD}.",
       );
     const digits = integer(body.digits ?? existing?.digits, "digits", 1, 12);
+    if (table === "products" && renderSeriesTemplate(template, date).length + 12 > 64)
+      invalid("Product code prefixes must leave room for the sequence within 64 characters");
     if (existing) {
       if (body.current !== undefined)
         invalid("Use Reset current number to change the counter");

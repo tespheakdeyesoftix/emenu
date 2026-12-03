@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
 import '../../../helpers/helper.dart';
-import '../../../shared/register_toast.dart';
 import '../sale_controller.dart';
 import 'widgets/product_scan_camera.dart';
 import 'widgets/sale_cart.dart';
@@ -87,82 +86,72 @@ class _QrSellViewState extends State<QrSellView> {
     appBar: AppBar(title: Text('qr_sell'.tr)),
     body: SafeArea(
       top: false,
-      child: Obx(() {
-        final service = controller.service;
-        final message = service.commandPending.value
-            ? 'STORE_COMMAND_PENDING'
-            : service.message.value;
-        return RegisterToastHost(
-          message: message,
-          onDismissed: (value) {
-            if (service.message.value == value) service.message.value = null;
-          },
-          child: LayoutBuilder(
-            builder: (context, bounds) => Column(
-              children: [
-                SizedBox(
-                  key: const ValueKey('qr-sell-camera'),
-                  height: bounds.maxHeight * .35,
-                  width: double.infinity,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      ProductScanCamera(
-                        enabled: service.cartEditable,
-                        onScan: _scan,
-                      ),
-                      if (_feedback != null)
-                        Positioned(
-                          bottom: 8,
-                          left: 12,
-                          right: 12,
-                          child: IgnorePointer(
-                            child: Semantics(
-                              liveRegion: true,
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: _scanFailed
-                                      ? Theme.of(context).colorScheme.error
-                                      : Colors.black87,
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(8),
-                                  child: Text(
-                                    _feedback!,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    textAlign: TextAlign.center,
-                                    style: const TextStyle(color: Colors.white),
-                                  ),
-                                ),
+      child: LayoutBuilder(
+        builder: (context, bounds) => Column(
+          children: [
+            SizedBox(
+              key: const ValueKey('qr-sell-camera'),
+              height: bounds.maxHeight * .35,
+              width: double.infinity,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Obx(
+                    () => ProductScanCamera(
+                      enabled: controller.service.cartEditable,
+                      onScan: _scan,
+                    ),
+                  ),
+                  if (_feedback != null)
+                    Positioned(
+                      bottom: 8,
+                      left: 12,
+                      right: 12,
+                      child: IgnorePointer(
+                        child: Semantics(
+                          liveRegion: true,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: _scanFailed
+                                  ? Theme.of(context).colorScheme.error
+                                  : Colors.black87,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(8),
+                              child: Text(
+                                _feedback!,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(color: Colors.white),
                               ),
                             ),
                           ),
                         ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-                    child: SaleCart(
-                      sheetHeader: const SizedBox.shrink(),
-                      alwaysPinFooter: true,
-                      onOrderFinished: () {
-                        if (context.mounted &&
-                            ModalRoute.of(context)?.isCurrent == true) {
-                          Navigator.of(context).pop();
-                        }
-                      },
+                      ),
                     ),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-        );
-      }),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                child: SaleCart(
+                  sheetHeader: const SizedBox.shrink(),
+                  alwaysPinFooter: true,
+                  onOrderFinished: () {
+                    if (context.mounted &&
+                        ModalRoute.of(context)?.isCurrent == true) {
+                      Navigator.of(context).pop();
+                    }
+                  },
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     ),
   );
 }

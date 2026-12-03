@@ -8,7 +8,7 @@ export function readTaxRules(value: unknown): PosTaxRule[] {
     const rule = object(entry);
     const prefix = "tax_rules[" + index + "].";
     const id = rule.id === undefined ? newId("tax") : recordId(rule.id, prefix + "id");
-    if (ids.has(id)) invalid("Tax rule IDs must be unique within the profile");
+    if (ids.has(id)) invalid("Tax rule IDs must be unique within the settings");
     ids.add(id);
     const name = (key: "tax_1_name" | "tax_2_name" | "tax_3_name") => {
       const value = rule[key];

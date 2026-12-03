@@ -154,10 +154,14 @@ void main() {
     sockets.last.add(jsonEncode({'type': 'order.submitted', 'order': fresh}));
     await until(
       () =>
-          service.notification.value?.id == 'fresh' && service.unaccepted == 2,
+          service.notification.value?.id == 'fresh' && service.unaccepted == 3,
     );
     expect((await service.detail('fresh')).date, '2026-11-12');
     expect(soundCount, 1); // Wrong branch and earlier dates stayed silent.
+    expect((await service.detail('older')).submitted, isTrue);
+    older['status'] = 'accepted';
+    await service.refresh();
+    expect(service.unaccepted, 2);
     await expectLater(service.detail('older'), throwsFormatException);
     service.notification.value = null;
     sockets.last.add(jsonEncode({'type': 'order.submitted', 'order': fresh}));
@@ -179,6 +183,9 @@ void main() {
     expect(service.notification.value?.id, 'poll_only');
     await service.refresh();
     expect(soundCount, 3);
+    orders.last['status'] = 'accepted';
+    await service.refresh();
+    expect(service.notification.value, isNull);
     register.snapshot.value!['context']['profile']['config'] = {
       ...fixture.config,
       'accept_online_order': false,

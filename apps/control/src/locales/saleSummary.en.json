@@ -71,8 +71,10 @@
     "month": "Monthly totals across the selected period",
     "year": "Yearly totals across the selected period",
     "hour": "Totals by local closing hour",
-    "product": "First 10 products in the selected sort order",
-    "payment_type": "Net collections by payment type"
+    "product": "Products in the selected rank order",
+    "payment_type": "Net collections by payment type",
+    "category": "Categories in the selected rank order",
+    "table": "Serve tables in the selected rank order"
   },
   "net": "Net sales",
   "bills": "Paid bills",

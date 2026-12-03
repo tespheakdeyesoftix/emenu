@@ -233,6 +233,9 @@ function catalogScope(context: PosContext, menuId?: string) {
         WHERE x.business_id=mp.business_id AND x.menu_id=mp.menu_id AND x.product_id=mp.product_id)`;
   const products = `${scope}
     SELECT p.id,p.code,p.category_id AS categoryId,p.revenue_group AS revenueGroup,
+      coalesce((SELECT json_extract(g.value,'$.name') FROM businesses b,json_each(b.selling_settings_json,'$.revenue_groups') g
+        WHERE b.id=p.business_id AND json_extract(g.value,'$.id')=p.revenue_group),
+        CASE WHEN p.revenue_group='general' THEN 'General' ELSE p.revenue_group END) AS revenueGroupName,
       (SELECT COALESCE(NULLIF(c.name_km,''),c.name) FROM categories c WHERE c.id=p.category_id AND c.business_id=p.business_id) AS categoryName,
       COALESCE(NULLIF(p.name_km,''),p.name) AS name,
       p.name_km AS nameKm,p.name_en AS nameEn,p.name_zh AS nameZh,p.description,p.unit,p.image_url AS imageUrl,
@@ -361,15 +364,24 @@ export async function getCatalog(
     invalid("menu_id requires a menu-based POS profile");
 
   const { products, nodes, params } = catalogScope(context, menuId);
+  const query = optionalText(url.searchParams.get("query"), "product search", 120);
+  const productId = url.searchParams.has("product_id") ? recordId(url.searchParams.get("product_id"), "product_id") : null;
+  const searchParameter = "?" + (params.length + 2);
+  // D1's LIKE pattern limit counts UTF-8 bytes; Khmer names can exceed it.
+  const productSearch = ["p.code", "p.name", "p.name_km", "p.name_en", "p.name_zh"]
+    .map(column => `instr(lower(COALESCE(${column},'')),lower(${searchParameter}))>0`).join(" OR ");
+  const searchFilter = productId ? ` AND p.id=${searchParameter}` : query
+    ? ` AND (${productSearch})` : "";
   const { limit, offset, page } = pagination(url);
   const [productRows, nodeRows] = await context.db.batch<
     Record<string, unknown>
   >([
     sql(
       context.db,
-      products + " ORDER BY p.sort_order,p.id LIMIT ? OFFSET ?",
+      products + searchFilter + " ORDER BY p.sort_order,p.id LIMIT ? OFFSET ?",
       ...params,
       context.profile.branch_id,
+      ...(productId ? [productId] : query ? [query] : []),
       limit + 1,
       offset,
     ),
@@ -379,13 +391,37 @@ export async function getCatalog(
   const { currency, catalog_version } = context.identity;
   const publicMediaBase = env.PUBLIC_MEDIA_BASE?.trim().replace(/\/$/, "");
   const publicAssetBase = env.PUBLIC_ASSET_BASE?.trim().replace(/\/$/, "");
-  const [priceLists, printersByProduct, labelsByProduct] = await Promise.all([
+  const pageProductIds = productRows.results.slice(0, limit).map(product => String(product.id));
+  const [priceLists, printersByProduct, labelsByProduct, menuLabels] = await Promise.all([
     registerPriceLists(context),
     readProductPrinters(context.db,context.identity.business_id,
-      productRows.results.slice(0,limit).map(product => String(product.id))),
+      pageProductIds),
     readProductPrinters(context.db,context.identity.business_id,
-      productRows.results.slice(0,limit).map(product => String(product.id)), "Label Printer"),
+      pageProductIds, "Label Printer"),
+    context.config.catalog_mode === "category" && pageProductIds.length
+      ? sql(context.db, `${activeCatalogNodes("menu")}
+          SELECT mp.product_id,m.id,m.name_km,m.name_en,m.name_zh,
+            (WITH RECURSIVE parents(id,parent_id) AS (
+              SELECT id,parent_id FROM active_nodes WHERE id=m.id
+              UNION ALL
+              SELECT n.id,n.parent_id FROM active_nodes n JOIN parents p ON n.id=p.parent_id
+            ) SELECT json_group_array(id) FROM parents WHERE id<>m.id) AS ancestor_ids
+          FROM menu_products mp JOIN active_nodes n ON n.id=mp.menu_id
+          JOIN menus m ON m.business_id=mp.business_id AND m.id=n.id
+          WHERE mp.business_id=?1 AND mp.product_id IN (SELECT value FROM json_each(?2))
+            AND NOT EXISTS (SELECT 1 FROM menu_product_exclusions x WHERE x.business_id=mp.business_id
+              AND x.menu_id=mp.menu_id AND x.product_id=mp.product_id)`,
+          context.identity.business_id, JSON.stringify(pageProductIds))
+          .all<{ product_id: string; id: string; ancestor_ids: string; name_km: string; name_en: string; name_zh: string }>()
+          .then(rows => rows.results)
+      : [],
   ]);
+  const menusByProduct = new Map<string, { id: string; ancestor_ids: string[]; name: string; name_km: string; name_en: string; name_zh: string }[]>();
+  for (const { product_id, ancestor_ids, ...labels } of menuLabels) {
+    const assigned = menusByProduct.get(product_id) ?? [];
+    assigned.push({ ...labels, ancestor_ids: JSON.parse(ancestor_ids), name: labels.name_km || labels.name_en || labels.name_zh });
+    menusByProduct.set(product_id, assigned);
+  }
   const result = await priced(
     env,
     deps,
@@ -443,8 +479,10 @@ export async function getCatalog(
       image_url: product.imageUrl,
       category_id: product.categoryId,
       revenue_group: product.revenueGroup,
+      revenue_group_name: product.revenueGroupName,
       category_name: product.categoryName,
       menu_ids: JSON.parse(String(product.menuIds)),
+      ...(context.config.catalog_mode === "category" && { menu_labels: menusByProduct.get(String(product.id)) ?? [] }),
       price_minor: priceMinor(product.priceCents, currency),
       normal_price_minor: priceMinor(normalProducts.get(product.id)?.priceCents ?? product.priceCents, currency),
       prices_by_list: variantsFor(`${product.id}:base`),
@@ -458,6 +496,7 @@ export async function getCatalog(
         label_en: portion.labelEn,
         label_zh: portion.labelZh,
         price_minor: priceMinor(Number(portion.priceCents), currency),
+        unit: portion.unit ?? product.unit ?? null,
         normal_price_minor: priceMinor(Number(
           normalProducts.get(product.id)?.portions.find(entry => entry.id === portion.id)?.priceCents ?? portion.priceCents,
         ), currency),

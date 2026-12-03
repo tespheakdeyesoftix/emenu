@@ -63,7 +63,10 @@ class LoginScreen extends GetView<LoginController> {
               ],
             ),
           ),
-          Obx(() => LoginStatus(message: controller.register.message.value)),
+          Obx(() {
+            final message = controller.register.message.value;
+            return LoginStatus(message: LoginStatus.isPinToast(message) ? null : message);
+          }),
           Obx(
             () =>
                 controller.register.installation.value == null &&

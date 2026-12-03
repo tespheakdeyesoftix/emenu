@@ -17,7 +17,7 @@ export function useSalePrint(detail: Readonly<Ref<SaleDetail | null>>) {
         address: store.business.address,
         phone:
           store.business.phone ||
-          store.business.contactNumbers[0]?.number ||
+          store.business.contactNumbers?.[0]?.number ||
           "",
         email: store.business.email,
         logoUrl: store.business.logoUrl,

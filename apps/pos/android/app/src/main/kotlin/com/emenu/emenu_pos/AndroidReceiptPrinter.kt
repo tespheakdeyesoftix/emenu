@@ -13,8 +13,10 @@ import android.provider.Settings
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 /** Paired Classic Bluetooth / SPP receipt printers. Network jobs stay in Dart. */
@@ -22,7 +24,7 @@ class AndroidReceiptPrinter(private val activity: Activity, messenger: BinaryMes
     private val channel = MethodChannel(messenger, "emenu/receipt_printer")
     private val sunmi = SunmiReceiptPrinter(activity)
     private val jobs = Executors.newSingleThreadExecutor()
-    private val timeouts = Executors.newSingleThreadScheduledExecutor()
+    private val timeouts = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
     private var permissionResult: MethodChannel.Result? = null
     @Volatile private var disposed = false
     @Volatile private var activeSocket: BluetoothSocket? = null
@@ -107,16 +109,23 @@ class AndroidReceiptPrinter(private val activity: Activity, messenger: BinaryMes
                 if (device.bondState != BluetoothDevice.BOND_BONDED) {
                     throw PrinterFailure("printer_bluetooth_not_paired")
                 }
-                device.createRfcommSocketToServiceRecord(spp).use { socket ->
-                    activeSocket = socket
-                    // Closing a socket interrupts both a blocked connect and write.
-                    val deadline = timeouts.schedule({ runCatching { socket.close() } }, 20, TimeUnit.SECONDS)
+                connectPrinter(device).use { socket ->
+                    // Bound stalled I/O without timing out a large, progressing receipt.
+                    fun deadline() = timeouts.schedule({ runCatching { socket.close() } }, 30, TimeUnit.SECONDS)
+                    var timer = deadline()
                     try {
-                        socket.connect()
-                        socket.outputStream.write(bytes)
-                        socket.outputStream.flush()
+                        val output = socket.outputStream
+                        var offset = 0
+                        while (offset < bytes.size) {
+                            timer.cancel(false)
+                            timer = deadline()
+                            val count = minOf(4096, bytes.size - offset)
+                            output.write(bytes, offset, count)
+                            offset += count
+                        }
+                        output.flush()
                     } finally {
-                        deadline.cancel(false)
+                        timer.cancel(false)
                         activeSocket = null
                     }
                 }
@@ -125,6 +134,32 @@ class AndroidReceiptPrinter(private val activity: Activity, messenger: BinaryMes
                 activity.runOnUiThread { if (!disposed) fail(result, error) }
             }
         }
+    }
+
+    private fun connectPrinter(device: BluetoothDevice): BluetoothSocket {
+        for (attempt in 1..3) {
+            val socket = device.createRfcommSocketToServiceRecord(spp)
+            activeSocket = socket
+            val timer = timeouts.schedule({ runCatching { socket.close() } }, 15, TimeUnit.SECONDS)
+            var connected = false
+            try {
+                socket.connect()
+                connected = true
+                return socket
+            } catch (error: IOException) {
+                if (attempt == 3 || disposed) throw error
+            } finally {
+                timer.cancel(false)
+                if (!connected) {
+                    runCatching { socket.close() }
+                    activeSocket = null
+                }
+            }
+            // Some printers release the last client's RFCOMM session slowly.
+            // Repeat only the connection, never a partially written ticket.
+            Thread.sleep(250L * attempt)
+        }
+        throw PrinterFailure("printer_bluetooth_connect_failed")
     }
 
     private fun fail(result: MethodChannel.Result, error: Exception) {

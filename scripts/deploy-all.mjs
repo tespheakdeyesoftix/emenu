@@ -104,9 +104,9 @@ wrangler(
 
 console.log(`
 Angkor eMenu deployment completed successfully:
-- Website: https://angkor-emenu.pages.dev
-- Management: https://angkor-emenu-admin.pages.dev
-- QR menu: https://angkor-emenu-menu.pages.dev/angkor-kitchen
-- API: https://angkor-emenu-api.pheakdey-micronet.workers.dev/health
+- Website: https://epos.aagj7.com
+- Management: https://pos-admin.aagj7.com
+- QR menu: https://emenu.aagj7.com/angkor-kitchen
+- API: https://pos-api.aagj7.com/health
 - Super control: https://angkor-emenu-super-control.pheakdey-micronet.workers.dev
 `);

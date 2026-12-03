@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../shared/dialog_action_bar.dart';
 import 'templates/pos_receipt.dart';
 
 class ReceiptTemplatePicker extends StatelessWidget {
@@ -93,7 +94,7 @@ Future<PosReceiptSettings?> chooseReceiptTemplate(
           ],
         ),
       ),
-      actions: [
+      actions: dialogActions([
         TextButton(
           onPressed: () => Navigator.pop(ctx),
           child: Text('cancel'.tr),
@@ -102,7 +103,7 @@ Future<PosReceiptSettings?> chooseReceiptTemplate(
           onPressed: () => Navigator.pop(ctx, selected),
           child: Text(confirmationAction ?? 'confirm'.tr),
         ),
-      ],
+      ]),
     ),
   );
 }

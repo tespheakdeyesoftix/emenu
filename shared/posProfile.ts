@@ -121,6 +121,7 @@ export type ReceiptSettings = {
   };
 
 export type ProfileConfig = {
+  customer_display?: import('./customerDisplay').CustomerDisplaySettings;
   currency_rounding_enabled?: boolean;
   pos_receipt?: ReceiptSettings & {variants?: ReceiptSettings[]; variants_version?: number};
   working_day_series_id?: string | null;

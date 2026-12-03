@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../../shared/dialog_action_bar.dart';
 import '../sale_screen_settings.dart';
 
 Color _fromHex(String hex) =>
@@ -154,7 +155,7 @@ class _PriceColorDialogState extends State<_PriceColorDialog> {
           ],
         ),
       ),
-      actions: [
+      actions: dialogActions([
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: Text('cancel'.tr),
@@ -165,7 +166,7 @@ class _PriceColorDialogState extends State<_PriceColorDialog> {
               : null,
           child: Text('bill_cell_apply'.tr),
         ),
-      ],
+      ]),
     );
   }
 }

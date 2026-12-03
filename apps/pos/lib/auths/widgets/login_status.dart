@@ -7,6 +7,9 @@ class LoginStatus extends StatelessWidget {
 
   final String? message;
 
+  static bool isPinToast(String? message) =>
+      message == 'INVALID_PIN' || message == 'PIN_LOCKED';
+
   @override
   Widget build(BuildContext context) => RegisterNotice(message);
 }

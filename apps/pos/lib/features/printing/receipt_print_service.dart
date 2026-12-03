@@ -25,7 +25,8 @@ class ReceiptPrintService {
   }) async {
     data.validateEvent(event);
     final copies = template.copies(event);
-    if (automatic && !_attempted.add('${data.jobKey}|${settings.identity}')) {
+    final key = '${data.jobKey}|${settings.identity}';
+    if (automatic && _attempted.contains(key)) {
       return false;
     }
     // A spool failure may be partial. Do not automatically resend the same action.
@@ -45,6 +46,7 @@ class ReceiptPrintService {
       bankQr: bankQr,
     );
     try {
+      if (automatic && !_attempted.add(key)) return false;
       await printer.send(
         settings,
         raster,

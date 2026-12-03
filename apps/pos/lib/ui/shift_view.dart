@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../shared/dialog_action_bar.dart';
 import '../auths/login_service.dart';
 import '../auths/widgets/authorize_action_dialog.dart';
 import '../core/currency_format.dart';
@@ -12,6 +13,7 @@ import '../core/pricing.dart';
 import '../core/register_database.dart';
 import '../core/register_shift_reports.dart';
 import '../features/register/register_controller.dart';
+import '../features/shifts/summary_report_settings.dart';
 import '../features/shifts/widgets/close_shift_dialog_widget.dart';
 import '../features/shifts/widgets/open_shift_dialog_widget.dart';
 import '../features/shifts/widgets/pending_shift_orders_dialog.dart';
@@ -21,9 +23,11 @@ import '../shared/detail_dialog.dart';
 import '../shared/forms/app_selection_field.dart';
 import '../shared/forms/app_text_field.dart';
 import '../shared/surface_card.dart';
+import '../shared/mobile_pull_to_refresh.dart';
 import 'shared_widgets.dart';
 import 'shift_reports_view.dart';
 import 'shift_pending_bills.dart';
+import 'local_transaction_reset_dialog.dart';
 
 enum _ShiftTab { current, pending, reports }
 
@@ -276,6 +280,7 @@ class _ShiftViewState extends State<ShiftView> {
   }
 
   Future<void> _refresh() async {
+    if (loading || controller.busy.value) return;
     await controller.refreshRegister();
     if (!mounted) return;
     refreshDelay?.cancel();
@@ -326,7 +331,7 @@ class _ShiftViewState extends State<ShiftView> {
   ];
 
   Future<void> _cashMovement(String id, String kind) async {
-    final input = await showDialog<Json>(
+    final input = await showResponsiveDialog<Json>(
       context: context,
       builder: (_) => _CashMovementDialog(kind, floatTypes),
     );
@@ -493,10 +498,7 @@ class _ShiftViewState extends State<ShiftView> {
       if (!mounted) return;
       if (saved) {
         if (detailsEnabled) {
-          await showResponsiveDialog<bool>(
-            context: context,
-            builder: (_) => ShiftReportDialog(controller, id),
-          );
+          await _previewClosedReport(id, day: false);
         }
         return;
       }
@@ -550,7 +552,7 @@ class _ShiftViewState extends State<ShiftView> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('close_day'.tr),
-        actions: [
+        actions: dialogActions([
           TextButton(
             onPressed: () => Navigator.pop(context, false),
             child: Text('cancel'.tr),
@@ -559,7 +561,7 @@ class _ShiftViewState extends State<ShiftView> {
             onPressed: () => Navigator.pop(context, true),
             child: Text('confirm'.tr),
           ),
-        ],
+        ]),
       ),
     );
     if (confirmed == true) {
@@ -648,16 +650,27 @@ class _ShiftViewState extends State<ShiftView> {
         {},
       );
       if (ok && mounted && manager && detailsEnabled) {
-        await showResponsiveDialog<void>(
-          context: context,
-          builder: (_) => ShiftReportDialog(controller, id, day: true),
-        );
+        await _previewClosedReport(id, day: true);
       } else if (!ok &&
           mounted &&
           controller.message.value == 'WORKING_DAY_HAS_ACTIVITY') {
         await _reviewDay(id, connected);
       }
     }
+  }
+
+  Future<void> _previewClosedReport(String id, {required bool day}) async {
+    final setup = controller.installation.value;
+    if (setup == null) return;
+    try {
+      final settings = await controller.database.reportSettings(setup.profileId);
+      if ((day ? settings.day : settings.shift).autoPrint) return;
+    } catch (_) {
+      // Manual printing remains available if the device preference cannot load.
+    }
+    if (!mounted || controller.installation.value != setup) return;
+    await showResponsiveDialog<void>(context: context,
+        builder: (_) => ShiftReportDialog(controller, id, day: day));
   }
 
   Widget _sessionOverview(List<Widget> sessions) => SurfaceCard(
@@ -712,6 +725,14 @@ class _ShiftViewState extends State<ShiftView> {
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                   if (error != null) Text(error.tr),
+                  if (const {'WORKING_DAY_REQUIRED', 'CASHIER_SHIFT_REQUIRED', 'SALE_CONTEXT_CHANGED',
+                    'POS_DATA_RESET', 'SALE_RESET'}.contains(error)) ...[
+                    Text('local_reset_sync_help'.tr),
+                    if (controller.canAccessSettings && !controller.paired.value)
+                      TextButton(onPressed: controller.busy.value ? null :
+                        () => showLocalTransactionReset(context, controller),
+                        child: Text('local_reset_title'.tr)),
+                  ],
                   if (head != null && head.status == 'attention')
                     Wrap(
                       spacing: 8,
@@ -1089,51 +1110,54 @@ class _ShiftViewState extends State<ShiftView> {
                       controller,
                       key: ValueKey((profile, operator?.id)),
                     )
-                  : ListView(
-                      padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
-                      children: [
-                        if (paired && !store)
-                          const RegisterNotice('USE_STORE_REGISTER'),
-                        if (store &&
-                            (syncError != null ||
-                                head?.status == 'attention')) ...[
-                          _syncAttention(head, syncError),
-                          const SizedBox(height: 12),
-                        ],
-                        if (sessions.isEmpty)
-                          SurfaceCard(child: Text('shift_disabled'.tr))
-                        else
-                          _sessionOverview(sessions),
-                        if (summary != null && totals != null) ...[
-                          const SizedBox(height: 16),
-                          _PerformanceSummary(
-                            totals: totals,
-                            updated: updatedAt == null
-                                ? null
-                                : stamp(updatedAt),
-                            notes: reportNotes,
-                          ),
-                        ],
-                        if (shiftId != null) ...[
-                          const SizedBox(height: 16),
-                          if (unavailable && summary == null)
-                            const RegisterNotice('SHIFT_DETAILS_UNAVAILABLE'),
-                          shiftPanels([
-                            ShiftCashActivity(
-                              summary ?? const {},
-                              currency:
-                                  totals?.currency ??
-                                  business['currency'] as String,
-                              timezone: zone,
-                              manager: manager,
-                              loading: summary == null && !unavailable,
-                              actions: cashActions,
+                  : MobilePullToRefresh(
+                      onRefresh: _refresh,
+                      child: ListView(
+                        padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+                        children: [
+                          if (paired && !store)
+                            const RegisterNotice('USE_STORE_REGISTER'),
+                          if (store &&
+                              (syncError != null ||
+                                  head?.status == 'attention')) ...[
+                            _syncAttention(head, syncError),
+                            const SizedBox(height: 12),
+                          ],
+                          if (sessions.isEmpty)
+                            SurfaceCard(child: Text('shift_disabled'.tr))
+                          else
+                            _sessionOverview(sessions),
+                          if (summary != null && totals != null) ...[
+                            const SizedBox(height: 16),
+                            _PerformanceSummary(
+                              totals: totals,
+                              updated: updatedAt == null
+                                  ? null
+                                  : stamp(updatedAt),
+                              notes: reportNotes,
                             ),
-                            if (summary != null)
-                              ShiftActivity(summary, business: business),
-                          ], minWidth: 440),
+                          ],
+                          if (shiftId != null) ...[
+                            const SizedBox(height: 16),
+                            if (unavailable && summary == null)
+                              const RegisterNotice('SHIFT_DETAILS_UNAVAILABLE'),
+                            shiftPanels([
+                              ShiftCashActivity(
+                                summary ?? const {},
+                                currency:
+                                    totals?.currency ??
+                                    business['currency'] as String,
+                                timezone: zone,
+                                manager: manager,
+                                loading: summary == null && !unavailable,
+                                actions: cashActions,
+                              ),
+                              if (summary != null)
+                                ShiftActivity(summary, business: business),
+                            ], minWidth: 440),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
             ),
           ],
@@ -1389,7 +1413,7 @@ class _CashMovementDialogState extends State<_CashMovementDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => ResponsiveFormDialog(
     title: Text(widget.kind.tr),
     content: SizedBox(
       width: 390,
@@ -1447,11 +1471,15 @@ class _CashMovementDialogState extends State<_CashMovementDialog> {
       ),
     ),
     actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: Text('back'.tr),
+      if (!usesFullScreenDetail(context))
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text('back'.tr),
+        ),
+      SizedBox(
+        width: usesFullScreenDetail(context) ? double.infinity : null,
+        child: RegisterButton('save', onPressed: _save),
       ),
-      RegisterButton('save', onPressed: _save),
     ],
   );
 }

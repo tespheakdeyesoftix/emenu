@@ -329,6 +329,24 @@ void main() {
     },
   );
 
+  test('unsynced sales update notifications without opening or refreshing the panel', () async {
+    final notifications = Get.put(NotificationController(register, service));
+    addTearDown(() => Get.delete<NotificationController>(force: true));
+    Future<void> waitForCount(int expected) async {
+      await Stream.periodic(const Duration(milliseconds: 10), (_) => notifications.unsyncedCount)
+          .firstWhere((count) => count == expected)
+          .timeout(const Duration(seconds: 3));
+    }
+    await db.queueSale(id: 'notify_sale', profileId: fixture.profileId,
+        operatorId: 'owner', total: 110, currency: 'USD', request: {'draft': {}});
+    await waitForCount(1);
+    expect(notifications.unsyncedCount, 1);
+    expect(notifications.count, 3);
+    await db.saveSettlement('notify_sale', {'id': 'paid'});
+    await waitForCount(0);
+    expect(notifications.count, 2);
+  });
+
   for (final mobile in [false, true]) {
     testWidgets(
       'notifications combine sources, deduplicate bills and open ${mobile ? 'fullscreen' : 'a dialog'}',
@@ -370,6 +388,8 @@ void main() {
         expect(notifications.failedCount, 1);
         expect(notifications.count, 3);
         if (mobile) {
+          expect(find.descendant(of: find.byTooltip('Open navigation menu'),
+              matching: find.text('3')), findsOneWidget);
           await tester.tap(find.byTooltip('Open navigation menu'));
           await tester.pumpAndSettle();
           await tester.tap(

@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 
 import 'api_endpoint.dart';
 import 'pos_api.dart';
+import 'printer_queue.dart';
 import 'online_order_store.dart';
 import 'register_history_scope.dart';
 import 'register_access.dart';
@@ -26,6 +27,7 @@ class RegisterNetwork {
   static const _certificateKey = 'emenu.pos.store.certificate';
   static const _deviceKey = 'emenu.pos.store.device';
   StoreHost? host;
+  final _printerQueue = PrinterQueue();
   StoreClient? _till;
   Timer? _staffValidation;
   Completer<void>? _validatingStaff;
@@ -34,6 +36,16 @@ class RegisterNetwork {
   String? _attemptCode;
 
   bool get isTill => _till != null;
+
+  Future<void> withPrinterTurn(String destination, Future<void> Function() write) async {
+    final client = _till;
+    if (client != null) {
+      final credential = await access.vault.read(key: _deviceKey);
+      if (credential == null) throw _signInRequired;
+      return client.withPrinterTurn(credential, destination, write);
+    }
+    return _printerQueue.run(destination, write);
+  }
 
   Future<void> restore(PosApi api) async {
     final settings = await _db.networkSettings();
@@ -91,6 +103,7 @@ class RegisterNetwork {
     final server = StoreHost(
       authority,
       certificate,
+      printerQueue: _printerQueue,
       verifyPosSession: (token) =>
           api.request(ApiEndpoint.context, token: token),
       reloadProfile: (operatorId, profileId) async {
@@ -311,6 +324,26 @@ class RegisterNetwork {
     if (device == null) throw _signInRequired;
     final reply = await _till!.enroll(device, posToken);
     await _saveStaff(operatorId, reply);
+  }
+
+  Future<void> checkDetachedTillCommands() async {
+    if (await (_db.select(_db.tillCommands)..limit(1)).getSingleOrNull() != null) {
+      throw const FormatException('TILL_RECOVERY_PENDING');
+    }
+  }
+
+  Future<void> removeTillSettings() async {
+    await (_db.delete(_db.storeNetworkSettings)
+          ..where((row) => row.mode.equals('till')))
+        .go();
+  }
+
+  void closeDetachedTill() {
+    _till?.close();
+    _till = null;
+    _snapshotVersion = null;
+    _attemptId = null;
+    _attemptCode = null;
   }
 
   Future<void> _saveStaff(String operatorId, Json reply) async {

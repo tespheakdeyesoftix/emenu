@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:emenu_pos/core/api_endpoint.dart';
+import 'package:emenu_pos/core/document_numbers.dart';
 import 'package:emenu_pos/features/sales/sale/cart_line.dart';
 import 'package:emenu_pos/core/pos_api.dart';
 import 'package:emenu_pos/core/pos_device_key.dart';
@@ -62,7 +63,9 @@ class InterruptedCheckout extends http.BaseClient {
   void close() => _client.close();
 }
 
-Future<void> main() async {
+Future<void> main() => runSmoke();
+
+Future<void> runSmoke({void Function(Json)? report}) async {
   timezones.initializeTimeZones();
   final env = Platform.environment;
   final revocationToken = env['POS_SMOKE_REVOKE_CASHIER_TOKEN'];
@@ -262,6 +265,20 @@ Future<void> main() async {
     );
     final epoch = authority['epoch'] as String;
     await database.startStoreAuthority(epoch, authority['timezone'] as String);
+    // Reserve the fixture's continuous series before removing API access.
+    for (final profileToken in [token, sideToken]) {
+      final profileContext = await api.request(
+        ApiEndpoint.context,
+        token: profileToken,
+      );
+      await refreshDocumentRanges(
+        database,
+        api,
+        profileToken,
+        profileContext,
+        storeOperations: true,
+      );
+    }
     await api.request(
       ApiEndpoint.currentSession,
       method: 'DELETE',
@@ -284,12 +301,16 @@ Future<void> main() async {
       RegisterAction action,
       Json body, {
       String? id,
-    }) => till.command(
-      staffCredential: grant,
-      id: id ?? const Uuid().v4(),
-      action: action,
-      body: body,
-    );
+    }) async {
+      try {
+        return await till.command(
+          staffCredential: grant, id: id ?? const Uuid().v4(),
+          action: action, body: body,
+        );
+      } on PosApiError catch (error) {
+        throw PosApiError(error.status, error.code, '${action.name}: ${error.message}');
+      }
+    }
     Future<Json> registerContext() async {
       final state = await counter!.state(counterGrant);
       return jsonObject(jsonObject(state['snapshot'])['context']);
@@ -408,12 +429,10 @@ Future<void> main() async {
     } on PosApiError catch (error) {
       if (error.code != 'IDEMPOTENCY_CONFLICT') rethrow;
     }
-    await command(
-      front,
-      frontGrant,
-      RegisterAction.closeShift,
-      countInput(await frontCount()),
-    );
+    await command(front, frontGrant, RegisterAction.closeShift, {
+      ...countInput(await frontCount()),
+      'acknowledged_pending_bill_ids': [localId],
+    });
     try {
       await command(front, frontGrant, RegisterAction.closeDay, {
         'day_id': day['id'],
@@ -436,6 +455,9 @@ Future<void> main() async {
     );
     await command(counter, counterGrant, RegisterAction.checkout, {
       ...bill,
+      // Pay the printed version, including line identifiers assigned on hold.
+      'quote': CartLine.billLines(jsonObjectFromString(pairedBill['payload'] as String))
+          .map((line) => line.quote(config)).toList(),
       'expected_context': registerOperatingContext(
         await registerContext(),
         clock,
@@ -498,6 +520,41 @@ Future<void> main() async {
       'shift_id': lastShift['id'],
       'reason': 'Validate reopening while offline',
     });
+    final refund = {
+      'sale_id': localId,
+      'reason': 'Customer returned order',
+      'expected_context': registerOperatingContext(
+        await registerContext(),
+        clock,
+      ),
+    };
+    try {
+      await command(counter, counterGrant, RegisterAction.reverseSale, refund);
+      throw StateError('A cashier reversed a sale');
+    } on PosApiError catch (error) {
+      if (error.code != 'PERMISSION_DENIED') rethrow;
+    }
+    final reversalId = const Uuid().v4();
+    await command(
+      front,
+      frontGrant,
+      RegisterAction.reverseSale,
+      refund,
+      id: reversalId,
+    );
+    await command(
+      front,
+      frontGrant,
+      RegisterAction.reverseSale,
+      refund,
+      id: reversalId,
+    );
+    try {
+      await command(front, frontGrant, RegisterAction.reverseSale, refund);
+      throw StateError('The sale was reversed twice');
+    } on PosApiError catch (error) {
+      if (error.code != 'SALE_ALREADY_REVERSED') rethrow;
+    }
     await command(
       front,
       frontGrant,
@@ -540,73 +597,6 @@ Future<void> main() async {
     );
     await command(front, frontGrant, RegisterAction.closeDay, {
       'day_id': day['id'],
-    });
-    clock = openingTime.add(const Duration(hours: 5));
-    final refundDay = await command(
-      front,
-      frontGrant,
-      RegisterAction.openDay,
-      {},
-    );
-    final refundShift = await command(
-      front,
-      frontGrant,
-      RegisterAction.openShift,
-      {
-        'day_id': refundDay['id'],
-        'opening_cash': [
-          {'payment_type_id': drawerId, 'currency': 'USD', 'amount_minor': 500},
-          {
-            'payment_type_id': khrCash['id'],
-            'currency': 'KHR',
-            'amount_minor': 10000,
-          },
-        ],
-      },
-    );
-    final refund = {
-      'sale_id': localId,
-      'reason': 'Customer returned order',
-      'expected_context': registerOperatingContext(
-        await registerContext(),
-        clock,
-      ),
-    };
-    try {
-      await command(counter, counterGrant, RegisterAction.reverseSale, refund);
-      throw StateError('A cashier reversed a sale');
-    } on PosApiError catch (error) {
-      if (error.code != 'MANAGER_REQUIRED') rethrow;
-    }
-    final reversalId = const Uuid().v4();
-    await command(
-      front,
-      frontGrant,
-      RegisterAction.reverseSale,
-      refund,
-      id: reversalId,
-    );
-    await command(
-      front,
-      frontGrant,
-      RegisterAction.reverseSale,
-      refund,
-      id: reversalId,
-    );
-    try {
-      await command(front, frontGrant, RegisterAction.reverseSale, refund);
-      throw StateError('The sale was reversed twice');
-    } on PosApiError catch (error) {
-      if (error.code != 'SALE_ALREADY_REVERSED') rethrow;
-    }
-    await command(
-      front,
-      frontGrant,
-      RegisterAction.closeShift,
-      countInput(await frontCount()),
-    );
-    await command(front, frontGrant, RegisterAction.closeDay, {
-      'day_id': refundDay['id'],
     });
     final lastSequence = (await database.storeOperatingState())!.sequence;
     front.close();
@@ -722,24 +712,27 @@ Future<void> main() async {
       body: {'epoch': epoch, 'last_sequence': lastSequence},
     );
     final receipt = jsonObject(jsonDecode(sale.settlement!));
-    stdout.writeln(
-      jsonEncode({
-        'server_sale_id': receipt['id'],
-        'amount_minor': receipt['total_minor'],
-        'day_id': day['id'],
-        'business_date': day['business_date'],
-        'opened_at': openingTime.toIso8601String(),
-        'first_shift_id': firstShift['id'],
-        'last_shift_id': lastShift['id'],
-        'checkout_at': checkoutTime.toIso8601String(),
-        'reversal_id': reversalId,
-        'reversal_day_id': refundDay['id'],
-        'reversal_shift_id': refundShift['id'],
-        'side_shift_id': sideShift['id'],
-        'side_sale_id': retailSale,
-        'approved_commands': approved,
-      }),
-    );
+    final result = <String, dynamic>{
+      'server_sale_id': receipt['id'],
+      'amount_minor': receipt['total_minor'],
+      'day_id': day['id'],
+      'business_date': day['business_date'],
+      'opened_at': openingTime.toIso8601String(),
+      'first_shift_id': firstShift['id'],
+      'last_shift_id': lastShift['id'],
+      'checkout_at': checkoutTime.toIso8601String(),
+      'reversal_id': reversalId,
+      'reversal_day_id': day['id'],
+      'reversal_shift_id': lastShift['id'],
+      'side_shift_id': sideShift['id'],
+      'side_sale_id': retailSale,
+      'approved_commands': approved,
+    };
+    if (report != null) {
+      report(result);
+    } else {
+      stdout.writeln(jsonEncode(result));
+    }
   } finally {
     front?.close();
     counter?.close();

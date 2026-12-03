@@ -27,10 +27,12 @@ void main() {
     FlutterSecureStorage.setMockInitialValues({});
     Get.reset();
     Get.locale = null;
+    AppLanguage.current.value = null;
   });
   tearDown(() {
     Get.reset();
     Get.locale = null;
+    AppLanguage.current.value = null;
   });
 
   test('new devices and unsupported preferences default to Khmer', () async {
@@ -42,6 +44,7 @@ void main() {
   test('both languages survive fresh preference instances', () async {
     for (final code in ['en', 'km']) {
       await AppLanguage().save(Locale(code));
+      expect(AppLanguage.current.value, Locale(code));
       expect(await AppLanguage().restore(), Locale(code));
     }
   });
@@ -53,6 +56,7 @@ void main() {
       throwsArgumentError,
     );
     expect(await const AppLanguage().restore(), const Locale('en'));
+    expect(AppLanguage.current.value, const Locale('en'));
   });
 
   for (final style in ['text', 'icon', 'withIcon']) {

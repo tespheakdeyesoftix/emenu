@@ -18,7 +18,7 @@ export function saleSummaryApi(
     report: (query: SaleSummaryQuery, signal: AbortSignal) => {
       const params = new URLSearchParams();
       for (const [key, value] of Object.entries(query))
-        if (value !== "") params.set(key, String(value));
+        if (value !== "" && value !== undefined) params.set(key, String(value));
       return request<SaleSummaryReport>(endpoint + "?" + params, { signal });
     },
   };

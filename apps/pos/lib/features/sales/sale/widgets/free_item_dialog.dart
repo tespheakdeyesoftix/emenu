@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../../shared/dialog_action_bar.dart';
 import '../../../../core/pricing.dart';
 import '../../../../shared/forms/input_number_dialog_widget.dart';
 import '../../../../shared/forms/reusable_reason_field.dart';
@@ -71,7 +72,7 @@ class _FreeItemDialogState extends State<FreeItemDialog> {
           ],
         ),
       ),
-      actions: [
+      actions: dialogActions([
         TextButton(
           onPressed: () => setState(() => _showReason = false),
           child: Text('back'.tr),
@@ -85,7 +86,7 @@ class _FreeItemDialogState extends State<FreeItemDialog> {
                 ),
           child: Text('save'.tr),
         ),
-      ],
+      ]),
     );
   }
 }

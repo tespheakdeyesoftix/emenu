@@ -22,6 +22,7 @@ class SaleSync {
   final Random _random = Random();
   Timer? _timer;
   Future<void>? _inFlight;
+  bool _paused = false;
 
   bool _billDiscountMatches(Json sent, Json received) =>
       !sent.containsKey('bill_discount') ||
@@ -33,7 +34,18 @@ class SaleSync {
   }
 
   Future<void> wake() =>
-      _inFlight ??= _flush().whenComplete(() => _inFlight = null);
+      _paused ? Future.value() : _inFlight ??= _flush().whenComplete(() => _inFlight = null);
+
+  Future<T> withUploadsPaused<T>(Future<T> Function() operation) async {
+    if (_paused) throw const FormatException('local_reset_in_progress');
+    _paused = true;
+    try {
+      await _inFlight;
+      return await operation();
+    } finally {
+      _paused = false;
+    }
+  }
 
   Future<void> close() async {
     _timer?.cancel();
@@ -43,7 +55,7 @@ class SaleSync {
 
   Future<void> _flush() async {
     try {
-      while (true) {
+      while (!_paused) {
         // A failed pre-merge update can outlive a later acknowledged checkout.
         // Retire it only when the recorded merge and paid line history prove it.
         await database.reconcileClosedMergedOrders();
@@ -624,6 +636,7 @@ class SaleSync {
       commandId: '${checkoutKey}_checkout',
       body: {
         'revision': draft['revision'],
+        'customer_id': ?request['checkout_customer_id'],
         if (savedDraft.containsKey('sale_type')) 'sale_type': savedDraft['sale_type'],
         if (savedDraft.containsKey('delivery_company')) 'delivery_company': savedDraft['delivery_company'],
         'document_claim': ?request['document_claim'],
@@ -639,7 +652,9 @@ class SaleSync {
         if (rounding != 0) 'currency_rounding_rule': request['currency_rounding_rule'],
       },
     );
-    if ((receipt['tip_minor'] ?? 0) != tip ||
+    if ((request['checkout_customer_id'] != null &&
+            receipt['customer_id'] != request['checkout_customer_id']) ||
+        (receipt['tip_minor'] ?? 0) != tip ||
         (receipt['currency_rounding_minor'] ?? 0) != rounding ||
         (rounding != 0 && receipt['currency_rounding_rule'] != request['currency_rounding_rule'])) {
       throw const PosApiError(

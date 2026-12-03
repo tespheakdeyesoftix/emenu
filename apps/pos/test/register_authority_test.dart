@@ -1445,6 +1445,30 @@ void main() {
       final secondGrant = cashier['staff_credential'] as String;
       wanUp = false;
 
+      for (final destination in ['network:127.0.0.1:9100', 'bluetooth']) {
+        var active = 0;
+        final printed = <String>[];
+        Future<void> ticket(String label) async {
+          expect(++active, 1);
+          try {
+            await Future<void>.delayed(const Duration(milliseconds: 15));
+            printed.add(label);
+          } finally {
+            active--;
+          }
+        }
+        await Future.wait([
+          first.withPrinterTurn(owner['device_credential'] as String,
+              destination, () => ticket('receipt A')),
+          second.withPrinterTurn(secondDevice, destination, () => ticket('receipt B')),
+          host.printerQueue.run(destination, () => ticket('food')),
+          host.printerQueue.run(destination, () => ticket('drink')),
+        ]);
+        expect(printed, unorderedEquals(['food', 'drink', 'receipt A', 'receipt B']));
+        await expectLater(first.withPrinterTurn(storeSecret(), destination,
+            () => ticket('unpaired')), throwsFormatException);
+      }
+
       const free = CartLine(coffee, isFree: true, note: 'Complimentary');
       final freeQuote = free.quote(config);
 

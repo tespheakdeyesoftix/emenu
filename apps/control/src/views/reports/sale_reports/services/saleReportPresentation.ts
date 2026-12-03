@@ -17,10 +17,16 @@ import {
 } from "./saleSummaryFormatting";
 
 export function reportText(
-  t: (key: string) => string,
+  t: (key: string, params?: Record<string, string | number>) => string,
   kind: SaleReportKind,
   field: "title" | "detail" | "detailHelp" | "trend",
+  meta?: Pick<SaleReport["meta"], "group_by" | "top_limit">,
 ) {
+  if (kind === "top-sale")
+    return t(`saleReports.${kind}.${field}`, {
+      limit: meta?.top_limit || 10,
+      group: t("saleReports.topGroups." + (meta?.group_by || "product")),
+    });
   return t(
     kind === "sale-summary"
       ? `saleSummary.${field}`
@@ -34,7 +40,12 @@ export function reportColumnLabel(
   key: string,
   kpi = false,
 ) {
-  if (key === "label") return t("saleSummary.groups." + group);
+  if (key === "label")
+    return t(
+      (kind === "top-sale"
+        ? "saleReports.topViewGroups."
+        : "saleSummary.groups.") + group,
+    );
   if (kind === "payment-type-breakdown")
     return t("saleReports.paymentColumns." + key);
   return t(`saleSummary.${kpi ? "kpis" : "columns"}.${key}`);
@@ -81,10 +92,31 @@ export function reportCell(
       : number(value)
     : String(value);
 }
-export function reportChart(report: SaleReport) {
+export function reportTotalLabel(
+  t: (key: string) => string,
+  kind: SaleReportKind,
+) {
+  return t(
+    kind === "top-sale"
+      ? "saleReports.topAllMatching"
+      : "saleSummary.allResults",
+  );
+}
+export function reportChart(
+  report: SaleReport,
+  t: (key: string) => string = (key) => key,
+) {
   const chart = report.chart_rows
     ? {
-        rows: report.chart_rows,
+        rows: report.chart_rows.map((row) =>
+          row.label
+            ? row
+            : {
+                ...row,
+                label: t("saleSummary.unassigned"),
+                period: t("saleSummary.unassigned"),
+              },
+        ),
         interval: report.chart_interval || ("date" as const),
       }
     : summarizeSaleChart(

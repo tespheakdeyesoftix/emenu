@@ -2,6 +2,17 @@ enum ProductCardLayout { imageTop, imageLeft }
 
 enum SaleProductLanguage { auto, en, km }
 
+enum SaleProductSort {
+  sortOrder('sort_order'),
+  category('category'),
+  menu('menu'),
+  productCode('product_code'),
+  productName('product_name');
+
+  const SaleProductSort(this.key);
+  final String key;
+}
+
 enum SaleScreenLayout {
   menuTop('menu_top'),
   menuLeft('menu_left'),
@@ -18,6 +29,7 @@ class SaleScreenSettings {
     this.orderProductListWidth = defaultWidth,
     this.catalogWidth = defaultCatalogWidth,
     this.productLanguage = SaleProductLanguage.auto,
+    this.productSort = SaleProductSort.sortOrder,
     this.productPriceColor,
     this.productNameSize = 14,
     this.productPriceSize = 16,
@@ -35,6 +47,7 @@ class SaleScreenSettings {
   final int orderProductListWidth;
   final int catalogWidth;
   final SaleProductLanguage productLanguage;
+  final SaleProductSort productSort;
   final String? productPriceColor;
   final bool showSubmittedDeletions;
   final int productNameSize, productPriceSize;
@@ -49,6 +62,9 @@ class SaleScreenSettings {
     final width = data?['order_product_list_width'];
     final catalogWidth = data?['catalog_width'];
     return SaleScreenSettings(
+      productSort: SaleProductSort.values
+          .where((sort) => sort.key == data?['product_sort'])
+          .firstOrNull ?? SaleProductSort.sortOrder,
       showSubmittedDeletions: data?['show_submitted_deletions'] != false,
       productPriceColor: validPriceColor(data?['product_price_color']) ? data!['product_price_color'] as String : null,
       productNameSize: fontSizes.contains(data?['product_name_size']) ? data!['product_name_size'] as int : 14,

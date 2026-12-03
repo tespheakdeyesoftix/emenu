@@ -7,6 +7,7 @@ import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../shared/dialog_action_bar.dart';
 import '../../../core/pos_api.dart';
 import '../../../core/image_resize.dart';
 import '../../../shared/customer_avatar.dart';
@@ -209,7 +210,7 @@ class _AddCustomerDialogState extends State<AddCustomerDialogWidget> {
         content: Text(
           'customer_delete_confirm'.trParams({'name': _initialValue('name')}),
         ),
-        actions: [
+        actions: dialogActions([
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: Text('cancel'.tr),
@@ -218,7 +219,7 @@ class _AddCustomerDialogState extends State<AddCustomerDialogWidget> {
             onPressed: () => Navigator.pop(context, true),
             child: Text('cart_delete'.tr),
           ),
-        ],
+        ]),
       ),
     );
     if (!mounted || confirmed != true) return;

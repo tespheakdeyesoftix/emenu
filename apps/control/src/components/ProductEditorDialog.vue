@@ -43,7 +43,7 @@
             maxlength="64"
             autocomplete="off"
             placeholder="ឧ. BURGER-001"
-        /></label>
+        /><small v-if="inheritedProductCodeSeries && !newProduct.code" class="mt-2 block text-sm text-ink-gray-6">{{ t("productCodes.generatedOnSave", { name: inheritedProductCodeSeries.name }) }}</small></label>
         <div>
           <label for="catalog-product-category" class="label">
             {{ t("pages.catalog.productCategory.label") }}
@@ -85,7 +85,10 @@
         <div class="sm:col-span-2">
           <Select v-model="newProduct.revenueGroup" size="lg" variant="outline"
             :label="t('revenueGroups.label')" :placeholder="t('revenueGroups.choose')"
-            :options="revenueGroupOptions" required :disabled="saving || revenueGroupsLoading || Boolean(revenueGroupsError)" />
+            :options="revenueGroupOptions" :required="!inheritedRevenueGroup" :disabled="saving || revenueGroupsLoading || Boolean(revenueGroupsError)" />
+          <p v-if="inheritedRevenueGroup && !newProduct.revenueGroup" class="m-0 mt-2 text-sm text-ink-gray-6">
+            {{ t('revenueGroups.inheritedHelp', { name: inheritedRevenueGroup.name }) }}
+          </p>
           <LoadingText v-if="revenueGroupsLoading" :text="t('common.loading')" role="status" class="mt-2" />
           <Alert v-else-if="revenueGroupsError" theme="red" :description="revenueGroupsError"
             :primary-action="{label:t('common.tryAgain'),onClick:loadRevenueGroups}" class="mt-2" />
@@ -426,6 +429,7 @@ import { Alert, Button, Checkbox, LoadingText, Select, TabPanel, TextInput, Text
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Check, ChevronDown } from "lucide-vue-next";
+import { inheritedCategoryDefaults } from "../../../../shared/categoryDefaults";
 import type { RevenueGroup } from "../../../../shared/revenueGroups";
 import type { Printer } from "../../../../shared/printers";
 import { descriptionText } from "../../../../shared/descriptionText";
@@ -514,9 +518,14 @@ const newProduct = reactive({
 const originalRevenueGroup = ref("");
 const revenueGroups = ref<RevenueGroup[]>([]), revenueGroupsLoading = ref(false), revenueGroupsError = ref("");
 let revenueGroupsRequest = 0;
-const revenueGroupOptions = computed(() => revenueGroups.value
+const revenueGroupOptions = computed(() => [
+  ...(!editingProductId.value && inheritedRevenueGroup.value
+    ? [{ value: "", label: t("revenueGroups.useCategoryDefault", { name: inheritedRevenueGroup.value.name }) }]
+    : []),
+  ...revenueGroups.value
   .filter(group => group.enabled || group.id === originalRevenueGroup.value)
-  .map(group => ({value:group.id,label:group.name + (group.enabled?"":" ("+t("revenueGroups.inactive")+")")})));
+  .map(group => ({value:group.id,label:group.name + (group.enabled?"":" ("+t("revenueGroups.inactive")+")")})),
+]);
 watch(productOpen, open => {
   if(open) void loadRevenueGroups();
   else { revenueGroupsRequest++; revenueGroupsLoading.value=false; revenueGroupsError.value=""; }
@@ -577,6 +586,12 @@ const categorySearchInput = ref<InstanceType<typeof TextInput>>();
 const selectedCategory = computed(() =>
   props.categories.find(({ id }) => id === newProduct.categoryId),
 );
+const inheritedDefaults = computed(() => inheritedCategoryDefaults(props.categories, newProduct.categoryId));
+const inheritedProductCodeSeries = computed(() => editingProductId.value ? undefined :
+  store.catalogProductCodeSeries.find(series => series.id === inheritedDefaults.value.productCodeSeriesId));
+const inheritedRevenueGroup = computed(() => editingProductId.value ? undefined : revenueGroups.value.find(group =>
+  group.enabled && group.id === inheritedDefaults.value.revenueGroup));
+const effectiveRevenueGroup = computed(() => newProduct.revenueGroup || inheritedRevenueGroup.value?.id || "");
 const matchingCategories = computed(() => {
   const term = categorySearch.value.trim().toLowerCase();
   if (!term) return props.categories;
@@ -921,7 +936,7 @@ async function submitProduct(event: SubmitEvent) {
 
 async function saveProduct(saveAndNew = false) {
   if(revenueGroupsLoading.value || revenueGroupsError.value || !revenueGroups.value.some(group =>
-    group.id===newProduct.revenueGroup && (group.enabled || group.id===originalRevenueGroup.value))){
+    group.id===effectiveRevenueGroup.value && (group.enabled || group.id===originalRevenueGroup.value))){
     productTab.value="details";
     formError.value=revenueGroupsLoading.value?t("common.loading"):revenueGroupsError.value || t("revenueGroups.required");
     return;

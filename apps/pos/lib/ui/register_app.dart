@@ -4,6 +4,9 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:get/get.dart';
 
 import '../features/mini_apps/mini_apps_screen.dart';
+import '../features/manages/manage_sreen.dart';
+import '../features/customer_display/customer_display_binding.dart';
+import '../features/customer_display/customer_display_controller.dart';
 import '../features/notifications/notification_controller.dart';
 import '../features/notifications/notification_screen.dart';
 import '../features/online_orders/online_order_binding.dart';
@@ -16,6 +19,7 @@ import '../features/sales/table/order_desk.dart';
 import '../auths/login_binding.dart';
 import '../auths/login_screen.dart';
 import '../auths/login_service.dart';
+import '../auths/widgets/login_status.dart';
 import '../auths/widgets/switch_user_dialog_widget.dart';
 import '../auths/widgets/profile_switch_button.dart';
 import '../core/pos_api.dart';
@@ -94,6 +98,8 @@ class _PosAppState extends State<PosApp> {
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     translations: PosTranslations(),
     theme: AppTheme.light,
+    builder: (_, navigator) =>
+        RegisterFeedbackLayer(controller: controller, child: navigator!),
     home: Obx(
       () => switch (controller.stage.value) {
         RegisterStage.loading => PosSplashScreen(
@@ -117,6 +123,44 @@ class _PosAppState extends State<PosApp> {
       },
     ),
   );
+}
+
+/// Keeps register feedback above the navigator, including its modal routes.
+class RegisterFeedbackLayer extends StatelessWidget {
+  const RegisterFeedbackLayer({
+    super.key,
+    required this.controller,
+    required this.child,
+  });
+
+  final RegisterController controller;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Obx(() {
+    String? message;
+    if (controller.stage.value == RegisterStage.ready) {
+      message = controller.commandPending.value
+          ? 'STORE_COMMAND_PENDING'
+          : controller.message.value;
+    } else if (controller.stage.value == RegisterStage.locked &&
+        LoginStatus.isPinToast(controller.message.value)) {
+      message = controller.message.value;
+    }
+    return RegisterToastHost(
+      message: message,
+      onDismissed: (dismissed) {
+        if (controller.message.value == dismissed &&
+            (CartProductEdit.isWarning(dismissed) ||
+                dismissed == 'MERGE_SAME_BILL' ||
+                (controller.stage.value == RegisterStage.locked &&
+                    LoginStatus.isPinToast(dismissed)))) {
+          controller.message.value = null;
+        }
+      },
+      child: child,
+    );
+  });
 }
 
 class RegisterShell extends StatefulWidget {
@@ -252,12 +296,7 @@ class _RegisterShellState extends State<RegisterShell> {
         onPopInvokedWithResult: (didPop, _) { if (!didPop) back(); },
         child: Scaffold(
           key: const ValueKey('table-sale-stack'),
-          body: SafeArea(child: Obx(() => RegisterToastHost(
-            message: controller.message.value,
-            onDismissed: (message) {
-              if (controller.message.value == message) controller.message.value = null;
-            },
-            child: _withOperatingSetupOverlay(
+          body: SafeArea(child: Obx(() => _withOperatingSetupOverlay(
               visible: controller.needsOperatingSetup,
               child: Column(children: [
                 Padding(
@@ -289,7 +328,6 @@ class _RegisterShellState extends State<RegisterShell> {
                 const Divider(height: 1),
                 const Expanded(child: SellView()),
               ]),
-            ),
           ))),
         ),
       ),
@@ -396,6 +434,7 @@ class _RegisterShellState extends State<RegisterShell> {
   void initState() {
     super.initState();
     SaleBinding(controller).dependencies();
+    CustomerDisplayBinding(controller).dependencies();
     controller.sales.onOpenBillCart = _requestBillCart;
     controller.sales.onOpenTableSale = _requestTableSale;
     _tableSaleWatcher = ever(controller.sales.tableId, (_) {
@@ -466,6 +505,8 @@ class _RegisterShellState extends State<RegisterShell> {
           (profileConfig['working_day_enabled'] == true ||
           profileConfig['cashier_shift_enabled'] == true);
       final selected = switch (controller.tab.value) {
+        RegisterController.manageTab when !controller.canManageProducts =>
+          controller.landingTab,
         RegisterController.settingsTab when !controller.canAccessSettings =>
           controller.landingTab,
         RegisterController.historyTab when controller.mobileOrderMode =>
@@ -521,6 +562,8 @@ class _RegisterShellState extends State<RegisterShell> {
           (RegisterController.onlineOrdersTab, Icons.shopping_bag_outlined, 'online_orders'),
         if (showShiftManagement)
           (RegisterController.shiftTab, Icons.schedule, 'shift'),
+        if (controller.canManageProducts)
+          (RegisterController.manageTab, Icons.inventory_2_outlined, 'manage'),
       ];
       final bottomDestinations = primaryDestinations
           .where((row) => row.$1 != RegisterController.onlineOrdersTab)
@@ -542,9 +585,6 @@ class _RegisterShellState extends State<RegisterShell> {
         _ => primaryDestinations.firstWhere((row) => row.$1 == selected).$3.tr,
       };
       final colors = Theme.of(context).colorScheme;
-      final notice = controller.commandPending.value
-          ? 'STORE_COMMAND_PENDING'
-          : controller.message.value;
       final showOperatingSetup =
           controller.needsOperatingSetup && (selling || tablePlan);
 
@@ -574,7 +614,7 @@ class _RegisterShellState extends State<RegisterShell> {
                       : Theme.of(context).textTheme.titleMedium?.copyWith(fontSize: 18)),
                   leading: wide ? null : Builder(builder: (context) => IconButton(
                     tooltip: MaterialLocalizations.of(context).openAppDrawerTooltip,
-                    icon: const Icon(Icons.menu), onPressed: () => Scaffold.of(context).openDrawer())),
+                    icon: _navigationIcon(Icons.menu, notificationCount), onPressed: () => Scaffold.of(context).openDrawer())),
                 )
               : RegisterAppBar(
               search: search,
@@ -594,7 +634,7 @@ class _RegisterShellState extends State<RegisterShell> {
                   ? Builder(
                       builder: (context) => IconButton(
                         tooltip: MaterialLocalizations.of(context).openAppDrawerTooltip,
-                        icon: const Icon(Icons.menu),
+                        icon: _navigationIcon(Icons.menu, notificationCount),
                         onPressed: () => Scaffold.of(context).openDrawer(),
                       ),
                     )
@@ -638,6 +678,12 @@ class _RegisterShellState extends State<RegisterShell> {
                 ],
               ),
               actions: [
+                if (mobileTableSale && notificationCount > 0)
+                  IconButton(
+                    tooltip: 'online_notifications'.tr,
+                    onPressed: () => showNotifications(context),
+                    icon: _notificationIcon(notificationCount),
+                  ),
                 if (mobile && selling)
                   IconButton(
                     tooltip: 'qr_sell'.tr,
@@ -697,6 +743,7 @@ class _RegisterShellState extends State<RegisterShell> {
       final screen = switch (selected) {
         RegisterController.onlineOrdersTab => pane(const OnlineOrderScreen(showHeading: false)),
         RegisterController.miniAppsTab => pane(MiniAppsScreen(controller)),
+        RegisterController.manageTab => pane(ManageScreen(register: controller)),
         RegisterController.settingsTab => pane(SettingScreen(key: ValueKey(actor?.id))),
         RegisterController.historyTab => SaleListScreen(layout: pane),
         RegisterController.shiftTab => ShiftView(
@@ -772,52 +819,67 @@ class _RegisterShellState extends State<RegisterShell> {
                               selectDestination(id);
                             },
                           ),
+                        ListTile(
+                          leading: const Icon(Icons.connected_tv_outlined),
+                          title: Text('cd_title'.tr),
+                          onTap: () {
+                            Navigator.pop(context);
+                            Get.find<CustomerDisplayController>().launch(this.context);
+                          },
+                        ),
                       ]),
                     ),
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: Align(
-                        alignment: Alignment.bottomCenter,
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Column(mainAxisSize: MainAxisSize.min, children: [
-                            const Divider(),
-                            Row(children: [
-                              const LanguageButton(withIcon: true),
-                              const Spacer(),
-                              IconButton(
-                                tooltip: 'lock_out'.tr,
-                                icon: const Icon(Icons.lock_outline),
-                                onPressed: () {
-                                  Navigator.pop(context);
-                                  _leaveSale(selling, controller.lock);
-                                },
-                              ),
-                            ]),
-                            if (actor != null)
-                              Card.outlined(
-                                margin: EdgeInsets.zero,
-                                clipBehavior: Clip.antiAlias,
-                                child: ListTile(
-                                  leading: ClipOval(
-                                    child: SizedBox.square(
-                                      dimension: 44,
-                                      child: NetworkCachedImageWidget(
-                                        imageUrl: (controller.context['operator'] as Map?)?['photo'] as String?,
-                                        label: actor.displayName,
+                    SliverLayoutBuilder(
+                      builder: (_, constraints) => SliverToBoxAdapter(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minHeight: (constraints.viewportMainAxisExtent - constraints.precedingScrollExtent)
+                                .clamp(0.0, constraints.viewportMainAxisExtent),
+                          ),
+                          child: Align(
+                            alignment: Alignment.bottomCenter,
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                                const Divider(),
+                                Row(children: [
+                                  const LanguageButton(withIcon: true),
+                                  const Spacer(),
+                                  IconButton(
+                                    tooltip: 'lock_out'.tr,
+                                    icon: const Icon(Icons.lock_outline),
+                                    onPressed: () {
+                                      Navigator.pop(context);
+                                      _leaveSale(selling, controller.lock);
+                                    },
+                                  ),
+                                ]),
+                                if (actor != null)
+                                  Card.outlined(
+                                    margin: EdgeInsets.zero,
+                                    clipBehavior: Clip.antiAlias,
+                                    child: ListTile(
+                                      leading: ClipOval(
+                                        child: SizedBox.square(
+                                          dimension: 44,
+                                          child: NetworkCachedImageWidget(
+                                            imageUrl: (controller.context['operator'] as Map?)?['photo'] as String?,
+                                            label: actor.displayName,
+                                          ),
+                                        ),
                                       ),
+                                      title: Text(actor.displayName),
+                                      subtitle: Text(operatorRoleLabel(actor.role)),
+                                      trailing: const Icon(Icons.chevron_right),
+                                      onTap: () {
+                                        Navigator.pop(context);
+                                        selectDestination(RegisterController.profileTab);
+                                      },
                                     ),
                                   ),
-                                  title: Text(actor.displayName),
-                                  subtitle: Text(operatorRoleLabel(actor.role)),
-                                  trailing: const Icon(Icons.chevron_right),
-                                  onTap: () {
-                                    Navigator.pop(context);
-                                    selectDestination(RegisterController.profileTab);
-                                  },
-                                ),
-                              ),
-                          ]),
+                              ]),
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -843,14 +905,6 @@ class _RegisterShellState extends State<RegisterShell> {
             enabled: showOnlineOrders,
             service: Get.find<OnlineOrderService>(),
             onOpen: (order) => Get.find<OnlineOrderController>().showDetail(context, order),
-            child: RegisterToastHost(
-            message: notice,
-            onDismissed: (message) {
-              if (CartProductEdit.isWarning(message) &&
-                  controller.message.value == message) {
-                controller.message.value = null;
-              }
-            },
             child: Row(
               children: [
                 if (wide)
@@ -903,6 +957,12 @@ class _RegisterShellState extends State<RegisterShell> {
                             ],
                           ),
                         ),
+                        _RailItem(
+                          icon: const Icon(Icons.connected_tv_outlined),
+                          label: 'cd_title'.tr,
+                          selected: false,
+                          onTap: () => Get.find<CustomerDisplayController>().launch(context),
+                        ),
                         if (controller.canAccessSettings)
                           _RailItem(icon: const Icon(Icons.settings_outlined),
                           label: 'settings'.tr,
@@ -949,7 +1009,6 @@ class _RegisterShellState extends State<RegisterShell> {
                 ),
               ],
             ),
-            ),
           ),
         ),
       );
@@ -992,10 +1051,19 @@ class _RegisterShellState extends State<RegisterShell> {
       // Navigation labels retain the user's full accessibility text scale.
       child: MediaQuery.withClampedTextScaling(
         maxScaleFactor: 1,
-        child: Badge.count(
-          count: count,
-          isLabelVisible: count > 0,
-          child: Icon(icon, size: 24),
+        child: Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.center,
+          fit: StackFit.expand,
+          children: [
+            Icon(icon, size: 24),
+            if (count > 0)
+              PositionedDirectional(
+                top: -3,
+                end: -4,
+                child: Badge.count(count: count),
+              ),
+          ],
         ),
       ),
     ),

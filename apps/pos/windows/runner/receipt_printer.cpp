@@ -67,7 +67,8 @@ struct Printer {
     settings->dmPaperSize = DMPAPER_USER;
     settings->dmPaperWidth = static_cast<short>(Number(args, "paperMm") * 10);
     if (args.count(Value("labelHeightMm"))) length_mm = Number(args, "labelHeightMm");
-    settings->dmPaperLength = static_cast<short>(std::clamp(length_mm, args.count(Value("labelHeightMm")) ? 10 : 30, 300) * 10);
+    const int max_length = args.count(Value("singleRoll")) ? 3276 : 300;
+    settings->dmPaperLength = static_cast<short>(std::clamp(length_mm, args.count(Value("labelHeightMm")) ? 10 : 30, max_length) * 10);
     settings->dmOrientation = DMORIENT_PORTRAIT;
     settings->dmCopies = 1;
     settings->dmScale = 100;
@@ -205,6 +206,21 @@ Value Run(const std::string& method, const Map& args) {
     return Value(true);
   }
   if (method == "printers") return Value(Printers());
+  if (method == "silentReportPrinter") {
+    auto name = Wide(std::get<std::string>(Get(args, "name")));
+    HANDLE handle = nullptr;
+    if (!OpenPrinterW(name.data(), &handle, nullptr)) throw std::runtime_error("Cannot open selected printer");
+    DWORD size = 0;
+    GetPrinterW(handle, 2, nullptr, 0, &size);
+    std::vector<BYTE> data(size);
+    const bool loaded = size && GetPrinterW(handle, 2, data.data(), size, &size);
+    ClosePrinter(handle);
+    if (!loaded) throw std::runtime_error("Cannot read printer port");
+    const auto* info = reinterpret_cast<const PRINTER_INFO_2W*>(data.data());
+    const auto* port = info->pPortName;
+    return Value(port && _wcsicmp(port, L"PORTPROMPT:") != 0 && _wcsicmp(port, L"FILE:") != 0 &&
+                 !(info->Attributes & PRINTER_ATTRIBUTE_FAX));
+  }
   if (method == "drawerOption") return Value(DrawerOption(args));
   if (method == "devices") {
     List result;
@@ -224,7 +240,15 @@ Value Run(const std::string& method, const Map& args) {
       throw std::runtime_error("Invalid serial printer port");
     }
     auto path = Wide("\\\\.\\" + name);
-    HANDLE serial = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    HANDLE serial = INVALID_HANDLE_VALUE;
+    for (int attempt = 1; attempt <= 3; ++attempt) {
+      serial = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+      if (serial != INVALID_HANDLE_VALUE) break;
+      const auto error = GetLastError();
+      if (attempt == 3 || (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION &&
+          error != ERROR_BUSY)) break;
+      Sleep(250 * attempt);
+    }
     if (serial == INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot open serial printer");
     DCB state{}; state.DCBlength = sizeof(state);
     bool success = GetCommState(serial, &state) != 0;
@@ -243,6 +267,17 @@ Value Run(const std::string& method, const Map& args) {
       DWORD count = static_cast<DWORD>(std::min<size_t>(4096, bytes.size() - offset));
       success = WriteFile(serial, bytes.data() + offset, count, &written, nullptr) && written > 0;
       offset += written;
+    }
+    // A Bluetooth COM driver can accept the final raster band and cut command
+    // into its transmit queue while the radio is still sending.
+    const auto deadline = GetTickCount64() + 60000;
+    while (success) {
+      DWORD errors = 0;
+      COMSTAT status{};
+      success = ClearCommError(serial, &errors, &status) && errors == 0;
+      if (!success || status.cbOutQue == 0) break;
+      if (GetTickCount64() >= deadline) { success = false; break; }
+      Sleep(10);
     }
     CloseHandle(serial);
     if (!success) throw std::runtime_error("Serial print failed; check printer before retrying");
@@ -315,6 +350,9 @@ Value Run(const std::string& method, const Map& args) {
   const int dpi = Number(args, "dpi"), width = Number(args, "width"), height = Number(args, "height"), copies = Number(args, "copies");
   if (dpi < 72 || width < 1 || height < 1 || copies < 1 || copies > 10) throw std::runtime_error("Invalid raster job");
   Printer printer(args, static_cast<int>(height * 25.4 / dpi + 6));
+  if (args.count(Value("singleRoll")) && GetDeviceCaps(printer.dc, VERTRES) < height) {
+    throw std::runtime_error("REPORT_ROLL_TOO_LONG");
+  }
   if (GetDeviceCaps(printer.dc, LOGPIXELSX) != dpi || GetDeviceCaps(printer.dc, LOGPIXELSY) != dpi || GetDeviceCaps(printer.dc, HORZRES) < width) throw std::runtime_error("Printer geometry changed; reconfigure printer");
   auto title = Wide(std::get<std::string>(Get(args, "title")));
   std::wstring output;

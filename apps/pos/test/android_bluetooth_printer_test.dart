@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:emenu_pos/features/printing/receipt_printer.dart';
@@ -33,6 +34,32 @@ void main() {
     Get.reset();
   });
 
+  test('shared Bluetooth aliases serialize writes and a short write leaves the next job runnable', () async {
+    const food = ReceiptPrinterSettings(name: 'Food', transport: 'bluetooth', host: address);
+    const drink = ReceiptPrinterSettings(name: 'Drink', transport: 'bluetooth', host: address);
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    var writes = 0;
+    messenger.setMockMethodCallHandler(WindowsReceiptPrinter.channel, (call) async {
+      final length = (call.arguments['bytes'] as Uint8List).length;
+      if (++writes == 1) {
+        entered.complete();
+        await release.future;
+        return length - 1;
+      }
+      return length;
+    });
+    final first = expectLater(WindowsReceiptPrinter().printTest(food), throwsFormatException);
+    await entered.future;
+    final second = WindowsReceiptPrinter().printTest(drink);
+    await Future<void>.delayed(Duration.zero);
+    expect(writes, 1);
+    release.complete();
+    await first;
+    await second;
+    expect(writes, 2);
+  });
+
   testWidgets(
     'Android shows Bluetooth, handles access errors, pairs and saves the address',
     (tester) async {
@@ -57,7 +84,7 @@ void main() {
             return true;
           case 'bluetoothPrint':
             testJobs.add(call);
-            return 1;
+            return (call.arguments['bytes'] as Uint8List).length;
         }
         throw MissingPluginException();
       });
@@ -139,7 +166,7 @@ void main() {
         call,
       ) async {
         job = call;
-        return 1;
+        return (call.arguments['bytes'] as Uint8List).length;
       });
       final settings = DiscoveredPrinter.fromNative(row).settings;
       final recorder = ui.PictureRecorder();

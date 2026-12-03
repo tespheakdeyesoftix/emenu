@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../shared/dialog_action_bar.dart';
 import '../../core/register_history_scope.dart';
 import 'history_browser.dart';
 import 'sale_list_controller.dart';
@@ -345,7 +346,7 @@ class _FilterDialogState extends State<_FilterDialog> {
         ),
       ),
     ),
-    actions: [
+    actions: dialogActions([
       TextButton(
         onPressed: () => setState(() {
           dates = null;
@@ -372,7 +373,7 @@ class _FilterDialogState extends State<_FilterDialog> {
         )),
         child: Text('history_apply'.tr),
       ),
-    ],
+    ]),
   );
 }
 
@@ -427,7 +428,7 @@ class _ColumnDialogState extends State<_ColumnDialog> {
         },
       ),
     ),
-    actions: [
+    actions: dialogActions([
       TextButton(
         onPressed: () => Navigator.pop(context),
         child: Text('cancel'.tr),
@@ -436,6 +437,6 @@ class _ColumnDialogState extends State<_ColumnDialog> {
         onPressed: () => Navigator.pop(context, ColumnLayout(order, shown)),
         child: Text('save'.tr),
       ),
-    ],
+    ]),
   );
 }

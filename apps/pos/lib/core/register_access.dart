@@ -3,12 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:cryptography/cryptography.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'api_endpoint.dart';
 import 'document_numbers.dart';
+import 'pin_derivation.dart';
 import 'pos_api.dart';
 import 'pos_device_key.dart';
 import 'register_database.dart';
@@ -291,7 +291,7 @@ class RegisterAccess {
     final salt = List<int>.generate(32, (_) => random.nextInt(256));
     return {
       'salt': base64Encode(salt),
-      'verifier': base64Encode(await _derivePin(pin, salt)),
+      'verifier': base64Encode(await deriveRegisterPin(pin, salt)),
     };
   }
 
@@ -325,15 +325,6 @@ class RegisterAccess {
         blockedUntil: Value(null),
       ),
     );
-  }
-
-  Future<List<int>> _derivePin(String pin, List<int> salt) async {
-    final key = await Pbkdf2(
-      macAlgorithm: Hmac.sha256(),
-      iterations: 210000,
-      bits: 256,
-    ).deriveKey(secretKey: SecretKey(utf8.encode(pin)), nonce: salt);
-    return key.extractBytes();
   }
 
   Future<Json?> _secret(String operatorId) async {
@@ -663,7 +654,7 @@ class RegisterAccess {
       );
     }
     final expected = base64Decode(data!['verifier'] as String);
-    final actual = await _derivePin(pin, base64Decode(data['salt'] as String));
+    final actual = await deriveRegisterPin(pin, base64Decode(data['salt'] as String));
     var difference = expected.length ^ actual.length;
     for (var i = 0; i < expected.length && i < actual.length; i++) {
       difference |= expected[i] ^ actual[i];

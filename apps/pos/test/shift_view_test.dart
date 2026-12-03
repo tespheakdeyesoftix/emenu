@@ -9,7 +9,9 @@ import 'package:emenu_pos/features/register/register_controller.dart';
 import 'package:emenu_pos/features/sales/sale/sale_service.dart';
 import 'package:emenu_pos/features/shifts/widgets/close_shift_dialog_widget.dart';
 import 'package:emenu_pos/features/shifts/widgets/pending_shift_orders_dialog.dart';
+import 'package:emenu_pos/shared/detail_dialog.dart';
 import 'package:emenu_pos/ui/shift_view.dart';
+import 'package:emenu_pos/ui/local_transaction_reset_dialog.dart';
 import 'package:emenu_pos/ui/shift_reports_view.dart';
 import 'package:emenu_pos/ui/translations.dart';
 import 'package:flutter/material.dart';
@@ -81,6 +83,10 @@ class _ShiftRegister extends RegisterController {
     'currency': 'USD',
   };
   Json? closingInput;
+  int registerReads = 0;
+
+  @override
+  Future<void> refreshRegister() async { registerReads++; }
   bool closeSucceeds = false;
   List<String> pendingIds = [];
   int drawerCommands = 0;
@@ -169,6 +175,157 @@ void expectShiftPresentation(WidgetTester tester, Finder finder, Size size) {
 
 void main() {
   setUpAll(timezones.initializeTimeZones);
+
+  testWidgets(
+    'pulling the current shift refreshes the register',
+    (tester) async {
+      final db = RegisterDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final register = _ShiftRegister(db, showClosingAmounts: true);
+      await tester.pumpWidget(
+        GetMaterialApp(
+          translations: PosTranslations(),
+          locale: const Locale('en'),
+          home: Scaffold(body: ShiftView(register)),
+        ),
+      );
+      await tester.runAsync(() => db.customSelect('SELECT 1').get());
+      await tester.pumpAndSettle();
+      final list = find.byType(ListView);
+      final initial = register.registerReads;
+      await tester.dragFrom(
+        tester.getTopLeft(list) + const Offset(36, 12),
+        const Offset(0, 320),
+      );
+      await tester.pumpAndSettle();
+      expect(register.registerReads, initial + 1);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+    },
+    variant: TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
+  testWidgets('local reset asks an unpaired owner to verify the business before clearing', (tester) async {
+    final database = RegisterDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    final register = _ShiftRegister(database, showClosingAmounts: true);
+    await tester.pumpWidget(GetMaterialApp(
+      locale: const Locale('en'),
+      translations: PosTranslations(),
+      home: Scaffold(body: Builder(builder: (ctx) => TextButton(
+        onPressed: () => showLocalTransactionReset(ctx, register), child: const Text('Review')))),
+    ));
+    Future<void> review() async {
+      await tester.tap(find.text('Review'));
+      await tester.pumpAndSettle();
+    }
+    await review();
+    expect(find.byType(AlertDialog), findsNothing);
+    register.operator.value = register.operator.value!.copyWith(role: 'owner');
+    register.paired.value = true;
+    await review();
+    expect(find.byType(AlertDialog), findsNothing);
+    register.paired.value = false;
+    await review();
+    expect(find.text('Reset local transactions'), findsOneWidget);
+    final confirm = find.widgetWithText(FilledButton, 'Back up and reset');
+    expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+    await tester.enterText(find.byType(TextField), 'fixture');
+    await tester.pump();
+    expect(tester.widget<FilledButton>(confirm).onPressed, isNotNull);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+  });
+
+  for (final size in [const Size(390, 844), const Size(1280, 800)]) {
+    testWidgets('pending bill acknowledgment stays in the review footer at $size', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(GetMaterialApp(
+        locale: const Locale('km'),
+        translations: PosTranslations(),
+        supportedLocales: const [Locale('km')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: Scaffold(body: CloseShiftDialogWidget(
+          subtitle: '', pendingBills: 2, review: true,
+          rows: [
+            for (var i = 0; i < 18; i++)
+              {..._ShiftRegister.tender, 'payment_type_id': 'tender-$i',
+                'payment_type_name': 'Tender $i', 'expected_minor': 100,
+                'declared_minor': 100, 'variance_minor': 0},
+          ],
+        )),
+      ));
+      await tester.pumpAndSettle();
+      final acknowledgment = find.byType(CheckboxListTile);
+      final close = find.widgetWithText(FilledButton, 'shift_close_anyway'.tr);
+      final footerPosition = tester.getRect(acknowledgment);
+      expect(acknowledgment.hitTestable(), findsOneWidget);
+      expect(footerPosition.bottom, lessThanOrEqualTo(tester.getTopLeft(close).dy));
+      expect(tester.widget<FilledButton>(close).enabled, isFalse);
+      final scroll = Scrollable.of(tester.element(find.text('Tender 0'))).position;
+      expect(scroll.maxScrollExtent, greaterThan(0));
+      scroll.jumpTo(scroll.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(acknowledgment), footerPosition);
+      await tester.tap(acknowledgment);
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(close).enabled, isTrue);
+    });
+  }
+
+  for (final size in [const Size(390, 844), const Size(1280, 800)]) {
+    testWidgets('cash in and cash out use responsive forms at $size', (tester) async {
+      final db = RegisterDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      addTearDown(Get.reset);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      final controller = _ShiftRegister(db, showClosingAmounts: true);
+      await tester.pumpWidget(GetMaterialApp(
+        translations: PosTranslations(),
+        locale: const Locale('en'),
+        home: Scaffold(body: ShiftView(controller)),
+      ));
+      await tester.runAsync(() => db.customSelect('SELECT 1').get());
+      await tester.pumpAndSettle();
+      for (final (kind, code) in [('cash_in', 'add_change'), ('cash_out', 'safe_drop')]) {
+        final open = find.widgetWithText(FilledButton, kind.tr);
+        await tester.scrollUntilVisible(open.hitTestable(), 200, scrollable: find.descendant(
+          of: find.byType(ListView), matching: find.byType(Scrollable),
+        ).first);
+        await tester.pumpAndSettle();
+        await tester.tap(open);
+        await tester.pumpAndSettle();
+        final form = find.byType(ResponsiveFormDialog);
+        expectShiftPresentation(tester, form, size);
+        expect(find.descendant(of: form, matching: find.byType(BackButton)),
+            size.width < 600 ? findsOneWidget : findsNothing);
+        expect(find.widgetWithText(TextButton, 'Back'),
+            size.width < 600 ? findsNothing : findsOneWidget);
+        await tester.enterText(find.widgetWithText(TextField, 'Amount'), '2.50');
+        await tester.tap(find.text('Reason'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('shift_reason_$code'.tr).last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+        await tester.pumpAndSettle();
+        expect(form, findsNothing);
+        expect(controller.closingInput, {
+          'kind': kind, 'payment_type_id': 'cash', 'currency': 'USD',
+          'amount_minor': 250, 'reason': code, 'reason_code': code,
+        });
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    });
+  }
 
   testWidgets('manual drawer requires authentication; cancel and wrong PIN do not open it', (tester) async {
     FlutterSecureStorage.setMockInitialValues({});

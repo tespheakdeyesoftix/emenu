@@ -67,4 +67,4 @@ run(
   menuRoot,
 );
 
-console.log("\nQR menu published: https://angkor-emenu-menu.pages.dev\n");
+console.log("\nQR menu published: https://emenu.aagj7.com\n");

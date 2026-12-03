@@ -24,6 +24,15 @@ async function request(path: string, init?: RequestInit) {
   return data;
 }
 
+async function requestTables() {
+  const [groups, tables, branches] = await Promise.all([
+    request("/api/admin/table-groups"),
+    request("/api/admin/tables"),
+    request("/api/admin/branches"),
+  ]);
+  return { groups: groups.groups, tables: tables.tables, branches: branches.branches };
+}
+
 export const useQrDesignStore = defineStore("qr-designs", {
   state: () => ({
     designs: [] as QrDesign[],
@@ -34,6 +43,7 @@ export const useQrDesignStore = defineStore("qr-designs", {
     allowCategoryBrowsing: false,
     loading: false,
     loaded: false,
+    tablesLoaded: false,
   }),
   getters: {
     activeBranches: (state) => state.branches.filter((branch) => branch.isActive),
@@ -45,23 +55,30 @@ export const useQrDesignStore = defineStore("qr-designs", {
       ),
   },
   actions: {
+    async loadTables(force = false) {
+      if (this.tablesLoaded && !force) return;
+      this.loading = true;
+      try {
+        Object.assign(this, await requestTables());
+        this.tablesLoaded = true;
+      } finally {
+        this.loading = false;
+      }
+    },
     async load(force = false) {
       if (this.loaded && !force) return;
       this.loading = true;
       try {
-        const [designs, groups, tables, branches, menus] = await Promise.all([
+        const [designs, tableData, menus] = await Promise.all([
           request("/api/admin/qr-designs"),
-          request("/api/admin/table-groups"),
-          request("/api/admin/tables"),
-          request("/api/admin/branches"),
+          requestTables(),
           request("/api/admin/menus"),
         ]);
         this.designs = designs.designs;
-        this.groups = groups.groups;
-        this.tables = tables.tables;
-        this.branches = branches.branches;
+        Object.assign(this, tableData);
         this.menus = menus.menus;
         this.allowCategoryBrowsing = designs.allowCategoryBrowsing === true;
+        this.tablesLoaded = true;
         this.loaded = true;
       } finally {
         this.loading = false;
@@ -105,14 +122,14 @@ export const useQrDesignStore = defineStore("qr-designs", {
         method: "POST",
         body: JSON.stringify({ name, branchId, sortOrder: this.groups.filter((group) => group.branchId === branchId).length }),
       });
-      await this.load(true);
+      await this.loadTables(true);
     },
     async updateGroup(group: TableGroup) {
       await request(`/api/admin/table-groups/${group.id}`, {
         method: "PUT",
         body: JSON.stringify(group),
       });
-      await this.load(true);
+      await this.loadTables(true);
     },
     async reorderGroups(groups: TableGroup[]) {
       await request("/api/admin/table-groups/reorder", {
@@ -124,27 +141,27 @@ export const useQrDesignStore = defineStore("qr-designs", {
           })),
         }),
       });
-      await this.load(true);
+      await this.loadTables(true);
     },
     async archiveGroup(group: TableGroup) {
       await request(`/api/admin/table-groups/${group.id}`, {
         method: "DELETE",
       });
-      await this.load(true);
+      await this.loadTables(true);
     },
     async addTable(payload: Partial<RestaurantTable>) {
       await request("/api/admin/tables", {
         method: "POST",
         body: JSON.stringify({ ...payload, sortOrder: this.tables.length }),
       });
-      await this.load(true);
+      await this.loadTables(true);
     },
     async updateTable(table: RestaurantTable) {
       await request(`/api/admin/tables/${table.id}`, {
         method: "PUT",
         body: JSON.stringify(table),
       });
-      await this.load(true);
+      await this.loadTables(true);
     },
     async reorderTables(groupId: string, tables: RestaurantTable[]) {
       await request("/api/admin/tables/reorder", {
@@ -157,11 +174,11 @@ export const useQrDesignStore = defineStore("qr-designs", {
           })),
         }),
       });
-      await this.load(true);
+      await this.loadTables(true);
     },
     async archiveTable(table: RestaurantTable) {
       await request(`/api/admin/tables/${table.id}`, { method: "DELETE" });
-      await this.load(true);
+      await this.loadTables(true);
     },
     async deleteTables(tableIds: string[], groupIds: string[], includeGroupTables: boolean) {
       const result = (await request("/api/admin/tables/bulk-delete", {

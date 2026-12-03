@@ -1,4 +1,6 @@
+import { manageProducts, type CatalogManagement } from "./posManageProducts";
 import { handleScopedPosOrders } from './posOrders';
+import { customerDisplaySettings, uploadCustomerDisplayMedia } from './posCustomerDisplay';
 import { connectNativePosOrderEvents } from './orderEvents';
 import { isAccountIdentifier, normalizeAccountIdentifier } from "../../../shared/accountIdentifier";
 import { handlePosMiniApps } from "./miniApps";
@@ -471,7 +473,7 @@ async function tables(context: PosContext, url: URL) {
           'guest_cover',guest_cover,'total_minor',total_minor,
           'created_at',created_at,'updated_at',updated_at
         ) ORDER BY updated_at DESC,id) AS pending_sales
-      FROM sales WHERE business_id=?2 AND profile_id=?1 AND table_id IS NOT NULL AND status IN ('open','submitted','bill_requested')
+      FROM sales WHERE business_id=?2 AND profile_id=?1 AND origin='pos' AND table_id IS NOT NULL AND status IN ('open','submitted','bill_requested')
       GROUP BY table_id
     )
     SELECT t.id,t.code,t.label,t.group_id,g.name AS group_name,
@@ -548,7 +550,7 @@ function posProfileView(profile: PosProfile, origin: string) {
   };
 }
 
-function registerConfig(profile: PosProfile): ProfileConfig {
+export function registerConfig(profile: PosProfile): ProfileConfig {
   const active: ProfileConfig = JSON.parse(profile.config_json);
   if (!profile.pending_config_json) return active;
   const pending: ProfileConfig = JSON.parse(profile.pending_config_json);
@@ -594,6 +596,7 @@ export async function handlePosApi(
   request: Request,
   env: Env,
   deps: PosDependencies,
+  catalogManagement: CatalogManagement,
   execution?: ExecutionContext,
 ) {
   try {
@@ -675,6 +678,8 @@ export async function handlePosApi(
       localDate: deps.localDate(now, identity.timezone),
     };
     const { readOnly } = deps.subscription(identity);
+    if (["/manage/products", "/manage/products/photo", "/manage/categories"].includes(path))
+      return await manageProducts(request, env, context, path, readOnly, catalogManagement);
     if (path === '/online-orders/ws') return connectNativePosOrderEvents(request, env, context);
     const onlineOrder = path.match(/^\/online-orders(?:\/([a-zA-Z0-9_-]{1,80}))?$/);
     if (onlineOrder) return await handleScopedPosOrders(
@@ -694,10 +699,12 @@ export async function handlePosApi(
       return request.method === "POST"
         ? await resolveStaffUsername(context, request)
         : methodNotAllowed();
+    if (path === "/operator/profile" && request.method === "PUT")
+      return await setStaffUsername(context, request, identity.user_id, true);
     if (path === "/operator/username") {
       if (request.method === "PUT") return await setStaffUsername(context, request, identity.user_id);
       if (request.method !== "GET") return methodNotAllowed();
-      const row = await sql(db, "SELECT user_id,pos_username AS username FROM memberships WHERE business_id=? AND user_id=?",
+      const row = await sql(db, "SELECT m.user_id,m.pos_username AS username,u.display_name FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.business_id=? AND m.user_id=?",
         identity.business_id, identity.user_id).first();
       if (!row) missing("Operator");
       return respond(row);
@@ -736,6 +743,8 @@ export async function handlePosApi(
       if(readOnly)throw new PosError(402,"READ_ONLY","The profile is read only.");
       return path.endsWith('/images')?await uploadReceiptImage(request,env,identity.business_id):respond(await migrateProfileReceiptImages(env,identity.business_id,profile.id));
     }
+    if (path === '/settings/customer-display') return await customerDisplaySettings(request, env, context, readOnly);
+    if (path === '/settings/customer-display/media') return await uploadCustomerDisplayMedia(request, env, context, readOnly);
     if (path === "/settings/currency-rounding") {
       if (identity.role !== "owner") throw new PosError(403, "OWNER_REQUIRED", "Only the owner may change currency rounding.");
       if (request.method === "GET") return respond({enabled: context.config.currency_rounding_enabled === true, version: profile.version});
@@ -847,6 +856,8 @@ export async function handlePosApi(
         read_only: readOnly,
         store_authority_required: authority !== null,
         capabilities: {
+          customer_display: true,
+          customer_display_appearance: true,
           mini_apps: true,
           additional_table_bills: true,
           table_layout_config: true,

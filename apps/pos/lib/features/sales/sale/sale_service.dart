@@ -17,6 +17,7 @@ import '../../../core/sale_types.dart';
 import '../../../core/register_authority.dart';
 import '../../../core/register_database.dart';
 import '../sales_register.dart';
+import '../../customer_display/customer_display_models.dart';
 import 'cart_action.dart';
 import 'cart_line.dart';
 import 'editable_bill_snapshot.dart';
@@ -148,6 +149,13 @@ class SaleService extends GetxService {
   bool get mobileOrderMode =>
       register.snapshot.value != null && isMobileOrderContext(context);
   final cart = <CartLine>[].obs;
+  final customerDisplayPayment = Rxn<CustomerPaymentPreview>();
+  final customerDisplayCompleted = Rxn<CustomerCheckoutCompleted>();
+  /// Quote inputs are observed together so taxes and discounts update displays.
+  List<RxInterface> get customerDisplayInputs => [
+    cart, _billDiscount, _quoteContext, _selectedTaxRule, _activeBill,
+    tableId, customerDisplayPayment,
+  ];
   final _lastAdded = Rxn<CartLine>();
   CartLine? get lastAddedLine => _lastAdded.value;
   final voidedLines = <CartLine>[].obs;
@@ -516,6 +524,7 @@ class SaleService extends GetxService {
         settings.orderProductListWidth,
         catalogWidth: settings.catalogWidth,
         productLanguage: settings.productLanguage.name,
+        productSort: settings.productSort.key,
         productPriceColor: settings.productPriceColor,
         showSubmittedDeletions: settings.showSubmittedDeletions,
         productPriceSize: settings.productPriceSize,
@@ -532,6 +541,7 @@ class SaleService extends GetxService {
     String? section,
     bool favoritesOnly = false,
     bool openProductsOnly = false,
+    bool sortForDisplay = false,
   }) {
     final navigation = catalogNavigation;
     final sectionIds = !favoritesOnly && term.isEmpty && section != null
@@ -545,7 +555,7 @@ class SaleService extends GetxService {
         ? navigation.scopedProducts(source)
         : source;
     final seen = <String>{};
-    return _pricedProducts(candidates.where((product) {
+    final filtered = _pricedProducts(candidates.where((product) {
       if (openProductsOnly && product['is_open_product'] != true) return false;
       final matches = term.isEmpty
           ? sectionIds == null ||
@@ -557,6 +567,16 @@ class SaleService extends GetxService {
             );
       return matches && seen.add(product['id'] as String);
     }));
+    if (sortForDisplay) {
+      final settings = screenSettings.value;
+      navigation.sortProducts(
+        filtered,
+        settings.productSort,
+        settings.languageCode(Get.locale?.languageCode ?? 'km'),
+        sectionId: term.isEmpty && !favoritesOnly ? section : null,
+      );
+    }
+    return filtered;
   }
 
   Json? productByCode(String input, {bool favoritesOnly = false}) {
@@ -663,6 +683,7 @@ class SaleService extends GetxService {
   }
 
   void clearCart({bool keepTable = false}) {
+    customerDisplayPayment.value = null;
     _saleType.value = null;
     _deliveryCompany.value = null;
     _lastAdded.value = null;
@@ -1154,6 +1175,7 @@ class SaleService extends GetxService {
 
   Future<Json?> checkout(
     List<Json> payments, {
+    String? assignedCustomerId,
     int tip = 0,
     bool closeSaleOnSuccess = false,
     bool printReceipt = true,
@@ -1173,11 +1195,16 @@ class SaleService extends GetxService {
       final rounding = paymentRounding(payments, tip: tip);
       completed = await register.sendCommand(RegisterAction.checkout, {
         ..._cartCommand(),
+        if (assignedCustomerId != null) 'customer_id': assignedCustomerId,
         'payments': payments,
         if (rounding != 0) 'currency_rounding_minor': rounding,
         if (rounding != 0) 'currency_rounding_rule': currencyRoundingRule,
         if (tip != 0) 'tip_minor': tip,
       });
+      if (completed?['sale'] is Map) {
+        customerDisplayCompleted.value = CustomerCheckoutCompleted(jsonObject(completed!['sale']));
+      }
+      customerDisplayPayment.value = null;
       clearCart();
       if (tableMode == 'required' || (closeSaleOnSuccess && tableSale)) {
         tab.value = tablesTab;

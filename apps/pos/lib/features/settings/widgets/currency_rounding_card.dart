@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/dialog_action_bar.dart';
 import '../../../core/pos_api.dart';
 import '../../register/register_controller.dart';
+import 'settings_row.dart';
 
 class CurrencyRoundingCard extends StatelessWidget {
   const CurrencyRoundingCard({super.key, required this.register});
@@ -10,19 +12,16 @@ class CurrencyRoundingCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Obx(
-    () => Card(
-      child: ListTile(
-        leading: const Icon(Icons.currency_exchange),
-        title: Text('currency_rounding'.tr),
-        subtitle: Text('currency_rounding_hint'.tr),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: register.canAccessSettings
-            ? () => showDialog<void>(
-                context: context,
-                builder: (_) => _RoundingDialog(register),
-              )
-            : null,
-      ),
+    () => SettingsRow(
+      icon: Icons.currency_exchange,
+      title: 'currency_rounding'.tr,
+      description: 'settings_rounding_summary'.tr,
+      onTap: register.canAccessSettings
+          ? () => showDialog<void>(
+              context: context,
+              builder: (_) => _RoundingDialog(register),
+            )
+          : null,
     ),
   );
 }
@@ -146,7 +145,7 @@ class _RoundingDialogState extends State<_RoundingDialog> {
           ),
         ),
       ),
-      actions: [
+      actions: dialogActions([
         TextButton(
           onPressed: busy ? null : () => Navigator.pop(context),
           child: Text('cancel'.tr),
@@ -155,7 +154,7 @@ class _RoundingDialogState extends State<_RoundingDialog> {
           onPressed: busy || version == null ? null : save,
           child: Text('save'.tr),
         ),
-      ],
+      ]),
     ),
   );
 }

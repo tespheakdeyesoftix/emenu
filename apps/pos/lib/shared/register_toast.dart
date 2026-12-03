@@ -17,6 +17,8 @@ bool isSuccessfulRegisterMessage(String? message) => const {
   'PRINT_SENT',
   'PRINT_BILL_CANCELLED',
   'POS_USERNAME_SAVED',
+  'profile_changes_saved',
+  'manage_product_saved',
   'REVERSAL_SAVED',
   'REVERSAL_QUEUED',
   'MENU_RELOADED',
@@ -82,23 +84,26 @@ class _RegisterToastHostState extends State<RegisterToastHost> {
     fit: StackFit.expand,
     children: [
       widget.child,
-      Positioned(
-        top: 16,
-        left: 16,
-        right: 16,
-        child: Align(
-          alignment: AlignmentDirectional.topEnd,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 180),
-              child: _message == null
-                  ? const SizedBox.shrink()
-                  : _ToastMessage(
-                      key: ValueKey(_message),
-                      message: _message!,
-                      onDismiss: _dismiss,
-                    ),
+      // The close button's tooltip needs an overlay outside the navigator too.
+      Overlay.wrap(
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Align(
+              alignment: AlignmentDirectional.topEnd,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 180),
+                  child: _message == null
+                      ? const SizedBox.shrink()
+                      : _ToastMessage(
+                          key: ValueKey(_message),
+                          message: _message!,
+                          onDismiss: _dismiss,
+                        ),
+                ),
+              ),
             ),
           ),
         ),

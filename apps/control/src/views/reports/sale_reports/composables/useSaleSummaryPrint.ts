@@ -4,6 +4,7 @@ import {
 } from "../../../../../../../shared/saleReports";
 import {
   reportText,
+  reportTotalLabel,
   reportColumnLabel,
   reportCell,
   reportChart,
@@ -108,6 +109,7 @@ export function useSaleSummaryPrint(
         {
           ...source.meta.filters,
           group_by: source.meta.group_by,
+          top_limit: source.meta.top_limit,
           sort_by: source.sort.by,
           sort_dir: source.sort.direction,
           page: 1,
@@ -174,7 +176,7 @@ export function useSaleSummaryPrint(
                   selected,
           })),
       ];
-      const chart = reportChart(snapshot);
+      const chart = reportChart(snapshot, t);
       const chartImage =
         config.chart && selectedMetrics.length
           ? await captureSaleSummaryChart(
@@ -199,13 +201,13 @@ export function useSaleSummaryPrint(
         title: reportText(t, kind, "title"),
         locale: locale.value,
         period: `${t("saleSummary.groups.date")}: ${dateRange}`,
-        group: `${t("saleSummary.groupBy")}: ${t("saleSummary.groups." + snapshot.meta.group_by)}`,
+        group: `${t(kind === "top-sale" ? "saleReports.topViewBy" : "saleSummary.groupBy")}: ${reportColumnLabel(t, kind, snapshot.meta.group_by, "label")}${kind === "top-sale" ? ` · ${t("saleReports.topLimit", { count: snapshot.meta.top_limit || 10 })}` : ""}`,
         filters,
         kpis: saleReportMetricKeys(kind).map((key) => ({
           label: reportColumnLabel(t, kind, snapshot.meta.group_by, key, true),
           value: value(key, snapshot.summary),
         })),
-        chartTitle: `${reportText(t, kind, "trend")} · ${t("saleSummary.chartIntervals." + chart.interval)}`,
+        chartTitle: `${reportText(t, kind, "trend", snapshot.meta)} · ${t("saleSummary.chartIntervals." + chart.interval)}`,
         chartImage,
         chartLegend: selectedMetrics.map((key) => ({
           label: reportColumnLabel(t, kind, snapshot.meta.group_by, key),
@@ -233,7 +235,7 @@ export function useSaleSummaryPrint(
           snapshot.columns.map((column) => [
             column.key,
             column.key === "label"
-              ? t("saleSummary.allResults")
+              ? reportTotalLabel(t, kind)
               : value(column.key, snapshot.summary),
           ]),
         ),

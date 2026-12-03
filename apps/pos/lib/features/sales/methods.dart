@@ -78,7 +78,7 @@ extension SaleMethods on SaleController {
         builder: (dialogContext) => AlertDialog(
           title: Text('requested_bill_edit_title'.tr),
           content: Text(messageKey.tr),
-          actions: [
+          actions: dialogActions([
             TextButton(
               onPressed: () => Navigator.pop(dialogContext, false),
               child: Text('cancel'.tr),
@@ -87,7 +87,7 @@ extension SaleMethods on SaleController {
               onPressed: () => Navigator.pop(dialogContext, true),
               child: Text('cancel_print_bill'.tr),
             ),
-          ],
+          ]),
         ),
       );
       if (cancelPrint == true && context.mounted && !isClosed &&
@@ -131,7 +131,14 @@ extension SaleMethods on SaleController {
       receiptTemplates: PosReceiptSettings.templates(service.config),
       requestedTemplateName: service.requestedTemplateName,
       customer: service.selectedCustomer,
+      customers: service.customerDirectory.customers,
+      onPaymentPreviewChanged: (preview) {
+        if (generation == service.billGeneration && operator.id == service.operator.value?.id && profileId == service.installation.value?.profileId) {
+          service.customerDisplayPayment.value = preview;
+        }
+      },
     );
+    try {
     final payment = fullScreen
         ? await Navigator.of(context, rootNavigator: true).push<PaymentSelection>(
             MaterialPageRoute<PaymentSelection>(builder: (_) => checkout),
@@ -150,11 +157,15 @@ extension SaleMethods on SaleController {
     }
     await service.checkout(
       payment.entries,
+      assignedCustomerId: payment.assignedCustomerId,
       tip: payment.tip,
       printReceipt: payment.printReceipt,
       receiptTemplate: payment.receiptTemplate,
       onCompleted: onCompleted,
     );
+    } finally {
+      service.customerDisplayPayment.value = null;
+    }
   }
 
   Future<void> quickPay(BuildContext context, {VoidCallback? onCompleted}) async {
@@ -169,48 +180,36 @@ extension SaleMethods on SaleController {
 
     try {
       final tender = _quickPayTender(total);
-      var confirmation = tender == null
-          ? 'payment_settle_confirm'.trParams({
-              'amount': total.toMinorCurrency(service.currency),
-            })
-          : 'quick_pay_confirm'.trParams({
-              'amount': tender.amount.toMinorCurrency(tender.currency),
-              'method': tender.name,
-            });
-      if (tender != null) {
-        final rounding = service.paymentRounding([{
-          'payment_type_id': tender.id, 'currency': tender.currency,
-          'amount_minor': tender.amount,
-        }]);
-        if (rounding != 0) confirmation += '\n${'currency_rounding'.tr}: ${rounding.toMinorCurrency(service.currency)}';
+      final displayType = service.quotePaymentTypes.firstWhereOrNull((type) => type['id'] == tender?.id);
+      if (tender != null && displayType?['kind'] == 'qr') {
+        service.customerDisplayPayment.value = (id: tender.id, name: tender.name, kind: 'qr', currency: tender.currency, amount: tender.amount);
       }
+      final amount = tender == null
+          ? total.toMinorCurrency(service.currency)
+          : tender.amount.toMinorCurrency(tender.currency);
+      final rounding = tender == null
+          ? 0
+          : service.paymentRounding([
+              {
+                'payment_type_id': tender.id,
+                'currency': tender.currency,
+                'amount_minor': tender.amount,
+              },
+            ]);
       final templates = PosReceiptSettings.templates(service.config);
-      var selected = preferredReceiptTemplate(templates, service.requestedTemplateName);
+      var selected = preferredReceiptTemplate(
+        templates,
+        service.requestedTemplateName,
+      );
       final printReceipt = await showDialog<bool>(
         context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: Text('sale_quick_pay'.tr),
-          content: templates.length == 1 ? Text(confirmation) : SizedBox(width: 360,
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Text(confirmation), const SizedBox(height: 16),
-              ReceiptTemplatePicker(templates: templates, initialSelection: selected, onChanged: (v) => selected = v),
-            ]),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: Text('cancel'.tr),
-            ),
-            OutlinedButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: Text('payment_pay_without_print'.tr),
-            ),
-            FilledButton.icon(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              icon: const Icon(Icons.print_outlined),
-              label: Text('payment_pay_and_print'.tr),
-            ),
-          ],
+        builder: (_) => QuickPayDialog(
+          amount: amount,
+          method: tender?.name,
+          rounding: rounding == 0 ? null : rounding.toMinorCurrency(service.currency),
+          templates: templates,
+          selected: selected,
+          onTemplateChanged: (value) => selected = value,
         ),
       );
       if (!context.mounted ||
@@ -240,6 +239,8 @@ extension SaleMethods on SaleController {
       );
     } on FormatException catch (error) {
       service.register.showError(error);
+    } finally {
+      service.customerDisplayPayment.value = null;
     }
   }
 

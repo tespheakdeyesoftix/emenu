@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../shared/dialog_action_bar.dart';
+
 class BusinessSwitchSelection {
   const BusinessSwitchSelection(this.slug, {this.identifier, this.password});
 
@@ -131,7 +133,7 @@ class _SwitchBusinessDialogState extends State<SwitchBusinessDialog> {
         ),
       ),
     ),
-    actions: [
+    actions: dialogActions([
       TextButton(
         onPressed: () => Navigator.of(context).pop(),
         child: Text('cancel'.tr),
@@ -140,6 +142,6 @@ class _SwitchBusinessDialogState extends State<SwitchBusinessDialog> {
         onPressed: _submit,
         child: Text((_signIn ? 'sign_in' : 'next').tr),
       ),
-    ],
+    ]),
   );
 }

@@ -8,6 +8,7 @@ import '../../../../core/pos_api.dart';
 import '../../../../core/pricing.dart';
 import '../../../../helpers/helper.dart';
 import '../../../../shared/empty_state_widget.dart';
+import '../../../../shared/mobile_pull_to_refresh.dart';
 import '../../sale_controller.dart';
 import '../sale_screen_settings.dart';
 import 'catalog_folder_card.dart';
@@ -39,35 +40,31 @@ class CatalogProductGrid extends GetView<SaleController> {
   @override
   Widget build(BuildContext context) => Obx(() {
     final favoritesOnly = controller.favoritesOnly.value;
+    final settings = controller.screenSettings;
     final scope = (
       controller.section.value,
       controller.term.value,
       favoritesOnly,
+      settings.productSort,
+      settings.languageCode(Get.locale?.languageCode ?? 'km'),
     );
     final folders = controller.visibleFolders;
     final products = controller.visibleProducts;
-    if (products.isEmpty && controller.term.value.isNotEmpty) {
-      return Padding(
-        padding: EdgeInsets.only(bottom: bottomPadding),
-        child: Center(
-          child: SingleChildScrollView(
-            child: EmptyStateWidget(
-              icon: Icons.search_off_outlined,
-              title: 'catalog_no_matches'.tr,
-              action: OutlinedButton(
-                onPressed: favoritesOnly
-                    ? controller.clearSearch
-                    : controller.resetCatalog,
-                child: Text(
-                  (favoritesOnly ? 'clear_search' : 'catalog_show_all').tr,
-                ),
+    final noMatches = products.isEmpty && controller.term.value.isNotEmpty;
+    final emptyProducts = noMatches
+        ? EmptyStateWidget(
+            icon: Icons.search_off_outlined,
+            title: 'catalog_no_matches'.tr,
+            action: OutlinedButton(
+              onPressed: favoritesOnly
+                  ? controller.clearSearch
+                  : controller.resetCatalog,
+              child: Text(
+                (favoritesOnly ? 'clear_search' : 'catalog_show_all').tr,
               ),
             ),
-          ),
-        ),
-      );
-    }
-    final emptyProducts = products.isNotEmpty
+          )
+        : products.isNotEmpty
         ? null
         : favoritesOnly
         ? EmptyStateWidget(
@@ -86,22 +83,35 @@ class CatalogProductGrid extends GetView<SaleController> {
                 (controller.service.catalogMenuIssue ?? 'catalog_empty_detail')
                     .tr,
           );
-    if (folders.isEmpty && emptyProducts != null) {
-      if (!favoritesOnly) return emptyProducts;
+    if ((folders.isEmpty || noMatches) && emptyProducts != null) {
+      if (MobilePullToRefresh.supported) {
+        return MobilePullToRefresh(
+          onRefresh: controller.reloadMenu,
+          scrollable: false,
+          child: Padding(
+            padding: EdgeInsets.only(bottom: bottomPadding),
+            child: emptyProducts,
+          ),
+        );
+      }
+      if (!favoritesOnly && !noMatches) return emptyProducts;
       return Padding(
         padding: EdgeInsets.only(bottom: bottomPadding),
         child: Center(child: SingleChildScrollView(child: emptyProducts)),
       );
     }
-    return _PagedCatalogGrid(
-      key: ValueKey(scope),
-      controller: controller,
-      layout: controller.productCardLayout.value,
-      settings: controller.screenSettings,
-      folders: folders,
-      products: products,
-      emptyProducts: emptyProducts,
-      bottomPadding: bottomPadding,
+    return MobilePullToRefresh(
+      onRefresh: controller.reloadMenu,
+      child: _PagedCatalogGrid(
+        key: ValueKey(scope),
+        controller: controller,
+        layout: controller.productCardLayout.value,
+        settings: settings,
+        folders: folders,
+        products: products,
+        emptyProducts: emptyProducts,
+        bottomPadding: bottomPadding,
+      ),
     );
   });
 }

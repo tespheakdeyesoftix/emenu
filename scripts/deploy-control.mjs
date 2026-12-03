@@ -88,6 +88,6 @@ run(
 
 console.log(`
 Control deployment completed successfully:
-- Management: https://angkor-emenu-admin.pages.dev
-- API: https://angkor-emenu-api.pheakdey-micronet.workers.dev/health
+- Management: https://pos-admin.aagj7.com
+- API: https://pos-api.aagj7.com/health
 `);

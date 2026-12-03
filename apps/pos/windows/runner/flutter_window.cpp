@@ -4,6 +4,7 @@
 
 #include "flutter/generated_plugin_registrant.h"
 #include "receipt_printer.h"
+#include "customer_display.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -28,6 +29,7 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   RegisterReceiptPrinter(flutter_controller_->engine()->messenger());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  customer_display_ = std::make_unique<CustomerDisplayHost>(flutter_controller_->engine(), GetHandle(), project_);
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -42,6 +44,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  customer_display_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -64,6 +67,12 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_DISPLAYCHANGE:
+      if (customer_display_) customer_display_->DisplaysChanged();
+      break;
+    case WM_MOVE:
+      if (customer_display_) customer_display_->CashierMoved();
+      break;
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;

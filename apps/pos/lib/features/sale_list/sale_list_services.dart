@@ -44,8 +44,9 @@ class SaleListService extends GetxService {
   List<Json> _server = const [];
   var _localUnavailable = false;
   var _serverUnavailable = false;
-  var _readingLocal = false;
-  var _readingServer = false;
+  Completer<void>? _localRead, _serverRead;
+  bool get _readingServer => _serverRead != null;
+  bool _hydratingRows = false;
   DateTime? _lastServerRead;
 
   void start() {
@@ -101,7 +102,8 @@ class SaleListService extends GetxService {
       _server = const [];
       _overview.clear();
       _localUnavailable = _serverUnavailable = false;
-      _readingLocal = _readingServer = false;
+      _localRead = _serverRead = null;
+      _hydratingRows = false;
       _lastServerRead = null;
     });
     if (scope == null) return;
@@ -136,9 +138,11 @@ class SaleListService extends GetxService {
   Future<void> _loadPaired() async {
     final scope = _scope;
     final actor = _selection?.$1;
-    if (scope == null || actor == null || _readingLocal) return;
+    if (scope == null || actor == null) return;
+    final running = _localRead;
+    if (running != null) return running.future;
     final generation = _generation;
-    _readingLocal = true;
+    final read = _localRead = Completer<void>();
     try {
       final range = historySelection;
       final data = range == null
@@ -172,7 +176,8 @@ class SaleListService extends GetxService {
         }
       });
     } finally {
-      if (_current(generation)) _readingLocal = false;
+      if (_current(generation)) _localRead = null;
+      read.complete();
     }
   }
 
@@ -204,9 +209,12 @@ class SaleListService extends GetxService {
   Future<void> _loadServer({List<String>? ids}) async {
     final scope = _scope;
     final actor = _selection?.$1;
-    if (scope == null || actor == null || _readingServer) return;
+    if (scope == null || actor == null) return;
+    final running = _serverRead;
+    if (running != null) return running.future;
     final generation = _generation;
-    _readingServer = true;
+    final read = _serverRead = Completer<void>();
+    _hydratingRows = ids != null;
     if (ids != null) revision.value++;
     if (ids == null) _lastServerRead = DateTime.now();
     try {
@@ -297,16 +305,26 @@ class SaleListService extends GetxService {
       });
     } finally {
       if (_current(generation)) {
-        _readingServer = false;
+        _serverRead = null;
+        _hydratingRows = false;
         revision.value++;
       }
+      read.complete();
     }
   }
 
-  void refresh() {
+  Future<void> refresh() async {
     if (!_active) return;
-    if (register.paired.value) unawaited(_loadPaired());
-    unawaited(_loadServer());
+    // A visible-row fetch only updates a batch. Finish it before reloading the list.
+    if (_hydratingRows) {
+      final generation = _generation;
+      await _serverRead?.future;
+      if (!_current(generation)) return;
+    }
+    await Future.wait([
+      if (register.paired.value) _loadPaired(),
+      _loadServer(),
+    ]);
   }
 
   RegisterHistoryScope? get scope => _scope;

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 import '../../core/pos_api.dart';
+import '../../core/printer_queue.dart';
 import 'receipt_assets.dart' show receiptDirectory;
 import 'receipt_data.dart';
 import 'receipt_renderer.dart';
@@ -142,6 +143,8 @@ class TicketPrintTarget {
 
 class WindowsReceiptPrinter implements ReceiptPrinter {
   static const channel = MethodChannel('emenu/receipt_printer');
+  static final _queue = PrinterQueue();
+  static Future<void> Function(String, Future<void> Function())? coordinate;
 
   /// The XP driver can pulse on every GDI job. Disable its queue option before
   /// printing, and send drawer pulses as separate RAW jobs after checkout.
@@ -280,7 +283,18 @@ class WindowsReceiptPrinter implements ReceiptPrinter {
     if (copies < 1 || copies > 10) {
       throw const FormatException('receipt_invalid_copies');
     }
-    final bands = await raster.bands(rows: settings.bandRows).toList();
+    final stream = raster.bands(rows: settings.bandRows);
+    if (settings.raw && !geometry.labelTspl) {
+      // Pack each band as it is rendered. A long roll should never require its
+      // entire full-color bitmap in memory or separate jobs per raster band.
+      final ticket = _EscPosTicket();
+      await for (final band in stream) {
+        ticket.add(band);
+      }
+      await _sendRaw(settings, ticket.finish(copies), title);
+      return;
+    }
+    final bands = await stream.toList();
     if (geometry.labelTspl) {
       final heightMm = settings.labelHeightMm;
       if (heightMm == null || settings.transport != 'windows') {
@@ -296,8 +310,6 @@ class WindowsReceiptPrinter implements ReceiptPrinter {
           copies: copies,
         ),
       });
-    } else if (settings.raw) {
-      await _sendRaw(settings, encodeEscPos(bands, copies: copies), title);
     } else {
       if (outputPath == null && settings.labelHeightMm == null) {
         await prepareDriverDrawer(settings);
@@ -310,6 +322,7 @@ class WindowsReceiptPrinter implements ReceiptPrinter {
         'dpi': geometry.dpi,
         'width': raster.width,
         'height': raster.height,
+        if (raster.singleRoll) 'singleRoll': true,
         'copies': copies,
         'outputPath': ?outputPath,
         'bands': [
@@ -322,17 +335,36 @@ class WindowsReceiptPrinter implements ReceiptPrinter {
 
   Future<void> _sendRaw(
     ReceiptPrinterSettings settings, Uint8List bytes, String title,
+  ) {
+    // Windows identifies Bluetooth printers by COM port, Android by address.
+    // One Bluetooth lane on the host covers both names for the same device.
+    final destination = switch (settings.transport) {
+      'network' => settings.identity,
+      'bluetooth' || 'serial' => 'bluetooth',
+      _ => null,
+    };
+    final shared = coordinate;
+    Future<void> write() => _writeRaw(settings, bytes, title);
+    return _queue.run(settings.identity, () =>
+        destination != null && shared != null ? shared(destination, write) : write());
+  }
+
+  Future<void> _writeRaw(
+    ReceiptPrinterSettings settings, Uint8List bytes, String title,
   ) async {
     if (settings.transport == 'network') {
-      final socket = await Socket.connect(
-        settings.host!,
-        settings.port,
-        timeout: const Duration(seconds: 3),
-      );
+      final socket = await _connectPrinter(settings);
+      // Read the peer's FIN before opening another connection to this printer.
+      // Some embedded print servers keep their read side open indefinitely.
+      final finished = socket.drain<void>().then<Object?>((_) => null,
+          onError: (Object error) => error);
       try {
         socket.add(bytes);
-        await socket.flush().timeout(const Duration(seconds: 15));
+        await socket.flush().timeout(const Duration(seconds: 60));
         await socket.close().timeout(const Duration(seconds: 3));
+        final error = await finished.timeout(const Duration(seconds: 2),
+            onTimeout: () => null);
+        if (error != null) throw error;
       } finally {
         socket.destroy();
       }
@@ -341,10 +373,11 @@ class WindowsReceiptPrinter implements ReceiptPrinter {
         'bytes': bytes,
       });
     } else if (settings.transport == 'bluetooth') {
-      await channel.invokeMethod<int>('bluetoothPrint', {
+      final written = await channel.invokeMethod<int>('bluetoothPrint', {
         'address': settings.host,
         'bytes': bytes,
       });
+      if (written != bytes.length) throw const FormatException('receipt_print_failed');
     } else if (settings.transport == 'serial') {
       await channel.invokeMethod<int>('serial', {
         'name': settings.name,
@@ -359,41 +392,63 @@ class WindowsReceiptPrinter implements ReceiptPrinter {
       });
     }
   }
+
+  Future<Socket> _connectPrinter(ReceiptPrinterSettings settings) async {
+    for (var attempt = 1; ; attempt++) {
+      try {
+        return await Socket.connect(settings.host!, settings.port,
+            timeout: const Duration(seconds: 3));
+      } on SocketException {
+        if (attempt >= 3) rethrow;
+        // A single-client print server may still be releasing its last socket.
+        // Retrying is safe here because no job bytes have been written.
+        await Future<void>.delayed(Duration(milliseconds: 250 * attempt));
+      }
+    }
+  }
 }
 
 /// Copies are emitted here only for RAW jobs. The printer driver receives one job.
 Uint8List encodeEscPos(List<ReceiptRasterBand> bands, {required int copies}) {
-  if (copies < 1 || copies > 10 || bands.isEmpty) {
-    throw ArgumentError('Invalid raster job');
+  final ticket = _EscPosTicket();
+  for (final band in bands) {
+    ticket.add(band);
   }
-  final output = BytesBuilder(copy: false);
-  for (var copy = 0; copy < copies; copy++) {
-    output.add([0x1b, 0x40, 0x1b, 0x61, 0]);
-    var top = 0;
-    for (final band in bands) {
-      if (band.top != top ||
-          band.height < 1 ||
-          band.height > 4096 ||
-          band.rgba.length != band.width * band.height * 4) {
-        throw ArgumentError('Non-contiguous raster bands');
-      }
-      top += band.height;
-      final rowBytes = (band.width + 7) ~/ 8;
-      output.add([
-        0x1d,
-        0x76,
-        0x30,
-        0,
-        rowBytes & 255,
-        rowBytes >> 8,
-        band.height & 255,
-        band.height >> 8,
-      ]);
-      output.add(_blackDots(band));
+  return ticket.finish(copies);
+}
+
+class _EscPosTicket {
+  final output = BytesBuilder(copy: false)..add([0x1b, 0x40, 0x1b, 0x61, 0]);
+  int top = 0;
+
+  void add(ReceiptRasterBand band) {
+    if (band.top != top ||
+        band.height < 1 ||
+        band.height > 4096 ||
+        band.rgba.length != band.width * band.height * 4) {
+      throw ArgumentError('Non-contiguous raster bands');
     }
-    output.add([0x1b, 0x64, 3, 0x1d, 0x56, 1]);
+    top += band.height;
+    final rowBytes = (band.width + 7) ~/ 8;
+    output.add([
+      0x1d, 0x76, 0x30, 0,
+      rowBytes & 255, rowBytes >> 8,
+      band.height & 255, band.height >> 8,
+    ]);
+    output.add(_blackDots(band));
   }
-  return output.takeBytes();
+
+  Uint8List finish(int copies) {
+    if (top == 0 || copies < 1 || copies > 10) throw ArgumentError('Invalid raster job');
+    output.add([0x1b, 0x64, 3, 0x1d, 0x56, 1]);
+    final bytes = output.takeBytes();
+    if (copies == 1) return bytes;
+    final job = BytesBuilder(copy: false);
+    for (var i = 0; i < copies; i++) {
+      job.add(bytes);
+    }
+    return job.takeBytes();
+  }
 }
 
 /// The XP-420B keeps media and coordinate settings between jobs. Set the

@@ -110,9 +110,16 @@
             <tr>
               <th class="p-3 text-left">
                 {{
-                  ["hour", "product", "payment_type"].includes(interval)
+                  periodLabel ||
+                  ([
+                    "hour",
+                    "product",
+                    "category",
+                    "table",
+                    "payment_type",
+                  ].includes(interval)
                     ? t("saleSummary.groups." + interval)
-                    : t("saleSummary.chartPeriod")
+                    : t("saleSummary.chartPeriod"))
                 }}
               </th>
               <th
@@ -189,6 +196,7 @@ defineProps<{
   rows: SaleSummaryChartRow[];
   interval: string;
   title?: string;
+  periodLabel?: string;
   config: SaleSummaryChartConfig;
   selectedMetrics: SaleSummaryChartMetric[];
   metricOptions: {

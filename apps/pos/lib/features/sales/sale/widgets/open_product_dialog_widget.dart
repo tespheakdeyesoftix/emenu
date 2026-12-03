@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
+import '../../../../shared/dialog_action_bar.dart';
 import '../../../../core/currency_format.dart';
 import '../../../../core/pos_api.dart';
 import '../../../../core/pricing.dart';
@@ -138,7 +139,7 @@ class _OpenProductDialogWidgetState extends State<OpenProductDialogWidget> {
       builder: (context) => AlertDialog(
         title: Text('open_product_delete_preset'.tr),
         content: Text(preset['name'] as String),
-        actions: [
+        actions: dialogActions([
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: Text('cancel'.tr),
@@ -147,7 +148,7 @@ class _OpenProductDialogWidgetState extends State<OpenProductDialogWidget> {
             onPressed: () => Navigator.pop(context, true),
             child: Text('delete'.tr),
           ),
-        ],
+        ]),
       ),
     );
     if (confirmed != true || !mounted || !widget.isCurrent()) return;
@@ -403,10 +404,7 @@ class _OpenProductDialogWidgetState extends State<OpenProductDialogWidget> {
           const Divider(height: 1),
           Padding(
             padding: const EdgeInsets.all(12),
-            child: Wrap(
-              alignment: WrapAlignment.end,
-              spacing: 8,
-              runSpacing: 8,
+            child: DialogActionBar(
               children: [
                 TextButton(
                   onPressed: saving ? null : () => Navigator.pop(context),

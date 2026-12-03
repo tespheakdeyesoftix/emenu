@@ -15,7 +15,7 @@ The API uses the production D1 database `angkor-emenu`, the R2 bucket
 
 ## 1. Requirements
 
-Install Node.js 20 or newer, then open PowerShell in the project folder:
+Use Node.js 22.18 or newer (Node.js 24 LTS is recommended for the full test suite), then open PowerShell in the project folder:
 
 ```powershell
 Set-Location D:\Projects\eMenu
@@ -183,10 +183,11 @@ database or live customer menus, use the [staged rollout](#6-staged-rollout-for-
 Set-Location D:\Projects\eMenu
 npm install
 npm run typecheck
+node --test --test-concurrency=1 tests/*.test.mjs
 npm run build
 ```
 
-Do not deploy if type checking or the build reports an error.
+Do not deploy if type checking, the API/regression tests, or the build reports an error. The tests use isolated local databases; the two optional native POS runtime checks require their separate SDK configuration.
 
 ### Step 2: apply D1 migrations
 
@@ -200,6 +201,8 @@ Pop-Location
 ```
 
 `No migrations to apply` is a successful result. Never use `--local` for the production database.
+
+This source version requires migrations through `0131_branch_tax_settings.sql` before the API Worker is updated. Migration 0131 adds branch tax settings with empty defaults and a revision counter; it does not change existing tax rules or sales. Keep the Product category series migration (0130) and the category revenue-group migration (0129) applied as well.
 
 Migrations do not upload the built-in TypeScript demo catalog. They only update the D1 schema. Existing restaurant data remains in D1 unless a migration explicitly changes or deletes it.
 
@@ -262,14 +265,16 @@ npm run deploy:all
 
 The command runs these operations in order, with no smoke-test pause between live changes:
 
-1. Type-checks all four applications.
-2. Builds all four frontends and validates both Workers.
+1. Type-checks all five web workspace applications.
+2. Builds all five frontends and validates the API, Super Control and mini-app Worker bundles.
 3. Applies pending migrations to the remote `angkor-emenu` D1 database.
 4. Deploys the API Worker.
 5. Deploys the private super-control Worker.
 6. Deploys the management app to Pages.
 7. Deploys the QR menu to Pages.
 8. Deploys the SaaS website to Pages.
+
+Run the API/regression tests from Step 1 before this combined command; `deploy:all` does not run them automatically. The mini-app frontend and Worker are built and checked, but publishing the optional mini-app Worker remains a separate deployment.
 
 It stops immediately when any operation fails, so later services are not deployed after a failed check, build, migration, or upload. Run `npm install` first if it reports that dependencies are missing.
 

@@ -131,7 +131,11 @@ class RegisterAuthority {
               'This command ID belongs to a different request.',
             );
           }
-          return jsonObject(jsonDecode(prior.result));
+          final result = jsonObject(jsonDecode(prior.result));
+          if (result['local_transactions_reset'] == true) {
+            throw const PosApiError(410, 'local_transactions_reset', 'The owner cleared local transactions. Refresh this till.');
+          }
+          return result;
         }
         final time = _now();
         final snapshot = await database.readSnapshot(profileId);
@@ -567,6 +571,7 @@ class RegisterAuthority {
             'status': 'void',
             'reason': 'Merged back into ${root.id}',
             'merged_into_bill_id': root.id,
+            'merged_into_document_number': ?rootData['document_number'],
           },
         );
       }
@@ -1088,6 +1093,7 @@ class RegisterAuthority {
         'status': 'void',
         'reason': 'Merge bill into ${target.id}',
         'merged_into_bill_id': target.id,
+        'merged_into_document_number': ?targetData['document_number'],
       },
     );
     final merged = (await database.heldBill(profileId, target.id))!;
@@ -1317,6 +1323,17 @@ class RegisterAuthority {
     final pricingHistory = [...previous, ...?merge?.lines];
     final priorQuotes = pricingHistory.map((line) => line.quote(config)).toList();
     final locked = saved?['status'] == 'bill_requested' && merge == null;
+    final customerChanged = customerId != saved?['customer_id'];
+    var assigningAtCheckout = false;
+    if (locked && customerChanged && action == RegisterAction.checkout &&
+        isNamedPaymentCustomer(customer)) {
+      final originalId = saved?['customer_id'];
+      final original = jsonRows(snapshot['customers'])
+          .where((row) => row['id'] == originalId)
+          .firstOrNull;
+      assigningAtCheckout = (originalId is String && originalId.startsWith('walkin_')) ||
+          (original != null && !isNamedPaymentCustomer(original));
+    }
     const lockedFields = [
       'line_key','product_id','portion_id','modifier_ids','quantity',
       'unit_price_minor','subtotal_minor','total_minor','tax_minor',
@@ -1327,7 +1344,7 @@ class RegisterAuthority {
     Json project(Json line, List<String> fields) => {for (final field in fields) field: line[field]};
     if (locked && (
         (!moving && tableId != held?.tableId) || cover != saved?['guest_cover'] ||
-        customerId != saved?['customer_id'] || note != saved?['note'] ||
+        (customerChanged && !assigningAtCheckout) || note != saved?['note'] ||
         billDiscount != oldBillDiscount ||
         postingDate != (saved?['posting_date'] ?? operating['business_date']) ||
         _canonicalJson(quoted.map((line) => project(line, lockedFields)).toList()) !=
@@ -1579,6 +1596,9 @@ class RegisterAuthority {
     };
     Json productDetails(CartLine line) => {
       'product_name': line.saleProductName,
+      'revenue_group': line.product['revenue_group'],
+      'revenue_group_name': line.product['revenue_group_name'],
+      'allow_discount': line.product['allow_discount'] != false,
       'portion_name': [
         for (final key in ['label', 'label_km', 'label_en', 'label_zh'])
           line.portion?[key],
@@ -1787,6 +1807,7 @@ class RegisterAuthority {
         'note': ?note,
         'register_command_id': commandId,
         'checkout_sync_id': commandId,
+        if (assigningAtCheckout) 'checkout_customer_id': customerId,
         'created_at': heldBillOpenedAt(saved ?? {}, held?.updatedAt ?? time).toUtc().toIso8601String(),
         'settled_at': time.toUtc().toIso8601String(),
         'created_by': creatorId,

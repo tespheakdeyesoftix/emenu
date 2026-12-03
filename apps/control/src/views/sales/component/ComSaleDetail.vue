@@ -85,7 +85,7 @@
               <p class="m-0 text-sm text-ink-gray-5">
                 {{
                   t(
-                    (sale.tip_minor || sale.currency_rounding_minor)
+                    sale.tip_minor || sale.currency_rounding_minor
                       ? "saleDetail.payable"
                       : "saleDetail.billTotal",
                   )
@@ -98,6 +98,14 @@
               </p>
             </div>
           </div>
+          <ComSaleDuplicateWarning
+            class="mt-4"
+            :number="sale.document_number || ''"
+            :sales="detail.duplicate_sales || []"
+            :total="detail.duplicate_count || 0"
+            :disabled="loading || navigationLoading"
+            @select="$emit('select', $event)"
+          />
           <dl
             class="mb-0 mt-5 grid grid-cols-2 gap-x-4 gap-y-4 border-t border-outline-gray-1 pt-4 sm:grid-cols-3"
           >
@@ -416,6 +424,9 @@
                 </div>
                 <p class="mb-0 mt-1 text-xs text-ink-gray-5">
                   {{ paymentLabel(payment) }} · {{ payment.currency }}
+                  <span v-if="payment.payment_date">
+                    · {{ payment.payment_date }}</span
+                  >
                 </p>
                 <p
                   v-if="payment.reference"
@@ -508,6 +519,22 @@
         </Dropdown>
         <div class="ml-auto flex items-center gap-2">
           <Button
+            v-if="
+              editEnabled &&
+              sale &&
+              (['open', 'submitted'].includes(sale.status) ||
+                (sale.origin === 'admin' && sale.status === 'paid')) &&
+              !sale.reverses_sale_id
+            "
+            variant="subtle"
+            size="lg"
+            :disabled="loading || navigationLoading"
+            @click="$emit('edit', sale.id)"
+          >
+            <template #prefix><Pencil :size="16" /></template
+            >{{ t("saleForm.editTitle") }}
+          </Button>
+          <Button
             variant="subtle"
             size="lg"
             :disabled="loading"
@@ -542,7 +569,13 @@ import {
   LoadingText,
   TabButtons,
 } from "frappe-ui";
-import { ArrowUpRight, ChevronDown, Printer, RefreshCw } from "lucide-vue-next";
+import {
+  ArrowUpRight,
+  ChevronDown,
+  Pencil,
+  Printer,
+  RefreshCw,
+} from "lucide-vue-next";
 import ModalPanel from "../../../components/ModalPanel.vue";
 import {
   useSaleDetail,
@@ -550,11 +583,13 @@ import {
 } from "../composables/useSaleDetail";
 import ComInvoicePreview from "./ComInvoicePreview.vue";
 import ComSaleTimeline from "./ComSaleTimeline.vue";
+import ComSaleDuplicateWarning from "./ComSaleDuplicateWarning.vue";
 import { useSalePrint } from "../composables/useSalePrint";
 const props = withDefaults(
   defineProps<
     SaleDetailProps & {
       navigationEnabled?: boolean;
+      editEnabled?: boolean;
       canPrevious?: boolean;
       canNext?: boolean;
       navigationLoading?: boolean;
@@ -564,13 +599,20 @@ const props = withDefaults(
   {
     open: true,
     navigationEnabled: false,
+    editEnabled: false,
     canPrevious: false,
     canNext: false,
     navigationLoading: false,
     navigationError: "",
   },
 );
-defineEmits<{ close: []; select: [id: string]; previous: []; next: [] }>();
+defineEmits<{
+  close: [];
+  select: [id: string];
+  edit: [id: string];
+  previous: [];
+  next: [];
+}>();
 const {
   t,
   detail,

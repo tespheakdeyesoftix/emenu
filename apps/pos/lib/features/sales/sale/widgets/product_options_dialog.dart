@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../../shared/dialog_action_bar.dart';
 import '../../../../core/currency_format.dart';
 import '../../../../core/pos_api.dart';
 import '../../../../helpers/helper.dart';
@@ -166,7 +167,7 @@ class ProductOptionsDialogDialogState extends State<ProductOptionsDialog> {
           ),
         ),
       ),
-      actions: [
+      actions: dialogActions([
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: Text('back'.tr),
@@ -186,7 +187,7 @@ class ProductOptionsDialogDialogState extends State<ProductOptionsDialog> {
                 )
               : null,
         ),
-      ],
+      ]),
     );
   }
 }

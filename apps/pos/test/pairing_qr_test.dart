@@ -10,7 +10,7 @@ import 'package:emenu_pos/auths/widgets/pair_from_login_dialog.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
 import 'package:emenu_pos/ui/pairing_qr_card.dart';
 import 'package:emenu_pos/ui/pairing_scan_dialog.dart';
-import 'package:emenu_pos/ui/store_view.dart';
+import 'package:emenu_pos/ui/store_device_dialog.dart';
 import 'package:emenu_pos/ui/translations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -307,7 +307,7 @@ void main() {
     'scan validates QR, ignores repeats, and requires explicit pair with a till name',
     (tester) async {
       final controller = await register();
-      await tester.pumpWidget(app(StoreView(controller)));
+      await tester.pumpWidget(app(StoreDeviceDialog.client(controller)));
       expect(find.text('Find nearby servers'), findsOneWidget);
       await tester.tap(find.text('Scan pairing QR'));
       await tester.pumpAndSettle();
@@ -342,7 +342,7 @@ void main() {
   testWidgets('denied camera can return to paste a code', (tester) async {
     camera.denied = true;
     final controller = await register();
-    await tester.pumpWidget(app(StoreView(controller)));
+    await tester.pumpWidget(app(StoreDeviceDialog.client(controller)));
     await tester.tap(find.text('Scan pairing QR'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Allow camera access'), findsOneWidget);
@@ -357,7 +357,10 @@ void main() {
     (tester) async {
       final controller = await register();
       await tester.pumpWidget(
-        app(StoreView(controller), platform: TargetPlatform.windows),
+        app(
+          StoreDeviceDialog.client(controller),
+          platform: TargetPlatform.windows,
+        ),
       );
       expect(find.text('Scan pairing QR'), findsNothing);
       expect(find.textContaining('2D USB scanner'), findsOneWidget);
@@ -381,7 +384,7 @@ void main() {
     'switching operator while scanning cannot use the previous owner dialog',
     (tester) async {
       final controller = await register();
-      await tester.pumpWidget(app(StoreView(controller)));
+      await tester.pumpWidget(app(StoreDeviceDialog.client(controller)));
       await tester.tap(find.text('Scan pairing QR'));
       await tester.pumpAndSettle();
       controller.operator.value = null;
@@ -408,26 +411,31 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('mobile pairing fits 390px in $locale with large text', (
+    testWidgets('store device dialogs fit mobile in $locale with large text', (
       tester,
     ) async {
       await tester.binding.setSurfaceSize(const Size(390, 844));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final controller = await register();
-      await tester.pumpWidget(
-        app(
-          MediaQuery(
-            data: const MediaQueryData(
-              size: Size(390, 844),
-              textScaler: TextScaler.linear(1.4),
+      for (final dialog in [
+        StoreDeviceDialog.server(controller),
+        StoreDeviceDialog.client(controller),
+      ]) {
+        await tester.pumpWidget(
+          app(
+            MediaQuery(
+              data: const MediaQueryData(
+                size: Size(390, 844),
+                textScaler: TextScaler.linear(1.4),
+              ),
+              child: KeyedSubtree(key: ObjectKey(dialog), child: dialog),
             ),
-            child: StoreView(controller),
+            locale: locale,
           ),
-          locale: locale,
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
     });
   }
 }

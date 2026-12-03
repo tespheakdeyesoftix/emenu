@@ -13,6 +13,7 @@ import 'register_history_scope.dart';
 part 'register_database.g.dart';
 part 'shift_sync_queue.dart';
 part 'order_sync_recovery.dart';
+part 'local_transaction_reset.dart';
 
 typedef PendingBusiness = ({String id, String slug, String apiOrigin});
 
@@ -24,6 +25,7 @@ class RegisterUiPreferences extends Table {
       integer().withDefault(const Constant(350))();
   IntColumn get catalogWidth => integer().withDefault(const Constant(200))();
   TextColumn get productLanguage => text().withDefault(const Constant('auto'))();
+  TextColumn get productSort => text().withDefault(const Constant('sort_order'))();
   TextColumn get productPriceColor => text().nullable()();
   IntColumn get productNameSize => integer().withDefault(const Constant(14))();
   IntColumn get productPriceSize => integer().withDefault(const Constant(16))();
@@ -311,7 +313,7 @@ class RegisterDatabase extends _$RegisterDatabase {
       RegisterDatabase(NativeDatabase.createInBackground(file));
 
   @override
-  int get schemaVersion => 36;
+  int get schemaVersion => 37;
 
   Future<void> _createOnlineOrderReviews() async {
     await customStatement('''
@@ -590,6 +592,9 @@ class RegisterDatabase extends _$RegisterDatabase {
       await _createOpenProductPresets();
     },
     onUpgrade: (migrator, from, to) async {
+      if (from >= 13 && from < 37) {
+        await migrator.addColumn(registerUiPreferences, registerUiPreferences.productSort);
+      }
       if (from < 36) await _createOnlineOrderReviews();
       if (from < 35) await _createPaidCorrectionArchive();
       if (from < 34) await _createPendingBusiness();
@@ -713,6 +718,7 @@ class RegisterDatabase extends _$RegisterDatabase {
             'order_product_list_width': row.orderProductListWidth,
             'catalog_width': row.catalogWidth,
             'product_language': row.productLanguage,
+            'product_sort': row.productSort,
             'product_price_color': row.productPriceColor,
             'product_name_size': row.productNameSize,
             'product_price_size': row.productPriceSize,
@@ -733,6 +739,7 @@ class RegisterDatabase extends _$RegisterDatabase {
     int width, {
     int catalogWidth = 200,
     String productLanguage = 'auto',
+    String productSort = 'sort_order',
     String? productPriceColor,
     int productNameSize = 14,
     int productPriceSize = 16,
@@ -744,6 +751,7 @@ class RegisterDatabase extends _$RegisterDatabase {
       orderProductListWidth: Value(width),
       catalogWidth: Value(catalogWidth),
       productLanguage: Value(productLanguage),
+      productSort: Value(productSort),
       productPriceColor: Value(productPriceColor),
       productNameSize: Value(productNameSize),
       productPriceSize: Value(productPriceSize),
@@ -1329,6 +1337,11 @@ class RegisterDatabase extends _$RegisterDatabase {
   Future<List<RegisterOperator>> operators() => (select(
     registerOperators,
   )..orderBy([(row) => OrderingTerm.asc(row.displayName)])).get();
+
+  Future<void> updateOperatorDisplayName(String id, String name) async {
+    await (update(registerOperators)..where((row) => row.id.equals(id)))
+        .write(RegisterOperatorsCompanion(displayName: Value(name)));
+  }
 
   Future<void> queueSale({
     required String id,

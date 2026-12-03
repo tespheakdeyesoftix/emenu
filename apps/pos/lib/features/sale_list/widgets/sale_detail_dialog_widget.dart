@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../../shared/dialog_action_bar.dart';
 import '../../../core/currency_format.dart';
 import '../../../core/pos_api.dart';
 import '../../../core/pricing.dart';
@@ -70,7 +71,7 @@ class SaleDetailDialogWidget extends StatefulWidget {
             builder: (dialogContext) => AlertDialog(
               title: Text('${'sales_details'.tr} ${entry.displayReference}'),
               content: Text('pending_bill_connection_retry'.tr),
-              actions: [
+              actions: dialogActions([
                 TextButton(
                   onPressed: () => Navigator.pop(dialogContext, false),
                   child: Text('close'.tr),
@@ -80,7 +81,7 @@ class SaleDetailDialogWidget extends StatefulWidget {
                   icon: const Icon(Icons.refresh),
                   label: Text('retry'.tr),
                 ),
-              ],
+              ]),
             ),
           );
           if (retry != true) return;
@@ -212,7 +213,7 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
           icon: const Icon(Icons.edit_note), label: Text('reopen_order'.tr))
       : const SizedBox.shrink());
 
-  Widget _hostedCorrectionButtons(Json paid) => Wrap(spacing: 8, children: [
+  Widget _hostedCorrectionButtons(Json paid) => DialogActionBar(children: [
     Obx(() => _service.mayCorrectPaidBill(paid, 'allow_void_closed_bill') &&
         !_service.storeOperations && !_service.paired.value && _service.online.value
         ? TextButton(onPressed: _opening ? null : () async {
@@ -240,6 +241,7 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
   Widget build(BuildContext context) {
     final sale = _entry.sale;
     final colors = Theme.of(context).colorScheme;
+    final fullScreen = usesFullScreenDetail(context);
     final content = _server == null
         ? _details(_entry.data)
         : FutureBuilder<Json>(
@@ -277,93 +279,122 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (!usesFullScreenDetail(context)) Padding(
-              padding: const EdgeInsets.fromLTRB(20, 6, 8, 6),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${'sales_details'.tr} ${_entry.displayReference}',
-                      style: Theme.of(context).textTheme.titleLarge,
+            if (!fullScreen)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 6, 8, 6),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${'sales_details'.tr} ${_entry.displayReference}',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
                     ),
-                  ),
-                  IconButton(
-                    tooltip: 'close'.tr,
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close),
-                  ),
-                ],
+                    IconButton(
+                      tooltip: 'close'.tr,
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
+                ),
               ),
-            ),
             const Divider(height: 1),
             if (_entry.serverOnly) _pendingBillControl(banner: true),
-            Flexible(
-              child: ColoredBox(
-                color: colors.surfaceContainerHigh,
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(12),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: colors.surface,
-                      border: Border.all(color: colors.outlineVariant),
-                      borderRadius: BorderRadius.circular(8),
+            if (fullScreen)
+              Expanded(
+                child: ColoredBox(
+                  color: colors.surface,
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
                     ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: content,
+                    child: content,
+                  ),
+                ),
+              )
+            else
+              Flexible(
+                child: ColoredBox(
+                  color: colors.surfaceContainerHigh,
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(12),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: colors.surface,
+                        border: Border.all(color: colors.outlineVariant),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: content,
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-            const Divider(height: 1),
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Wrap(
-                alignment: WrapAlignment.end,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  if (_entry.serverOnly) _pendingBillControl(banner: false),
-                  if (_entry.bill != null) ...[
-                    Obx(
-                      () => TextButton(
-                        onPressed: _service.canVoidBills ? _voidBill : null,
-                        style: TextButton.styleFrom(
-                          foregroundColor: Theme.of(context).colorScheme.error,
+            if (!fullScreen ||
+                _entry.serverOnly ||
+                _entry.bill != null ||
+                sale != null) ...[
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: DialogActionBar(
+                  children: [
+                    if (_entry.serverOnly) _pendingBillControl(banner: false),
+                    if (_entry.bill != null) ...[
+                      Obx(
+                        () => TextButton(
+                          onPressed: _service.canVoidBills ? _voidBill : null,
+                          style: TextButton.styleFrom(
+                            foregroundColor: Theme.of(context)
+                                .colorScheme
+                                .error,
+                          ),
+                          child: Text('sale_void_bill'.tr),
                         ),
-                        child: Text('sale_void_bill'.tr),
                       ),
-                    ),
-                    FilledButton(
-                      onPressed: _opening ? null : _resume,
-                      child: Text('sales_resume'.tr),
-                    ),
+                      FilledButton(
+                        onPressed: _opening ? null : _resume,
+                        child: Text('sales_resume'.tr),
+                      ),
+                    ],
+                    if (_service.paidBillForReopen(sale) case final Json paid)
+                      _reopenButton(paid),
+                    if (_entry.serverOnly &&
+                        _entry.status == SaleHistoryStatus.closed)
+                      FutureBuilder<Json>(
+                        future: _server,
+                        builder: (_, result) => result.hasData
+                            ? _hostedCorrectionButtons(result.requireData)
+                            : const SizedBox.shrink(),
+                      ),
+                    if (sale != null) ...[
+                      if (_entry.reversalStatus == null)
+                        Obx(
+                          () => _service.canReverseSale(sale)
+                              ? TextButton(
+                                  onPressed: _reverse,
+                                  child: Text('reverse_sale'.tr),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
+                      FilledButton.icon(
+                        onPressed: _receipt,
+                        icon: const Icon(Icons.receipt_long_outlined),
+                        label: Text('receipt_reprint'.tr),
+                      ),
+                    ],
+                    if (!fullScreen)
+                      TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: Text('close'.tr),
+                      ),
                   ],
-                  if (_service.paidBillForReopen(sale) case final Json paid)
-                    _reopenButton(paid),
-                  if (_entry.serverOnly && _entry.status == SaleHistoryStatus.closed)
-                    FutureBuilder<Json>(future: _server, builder: (_, result) =>
-                        result.hasData ? _hostedCorrectionButtons(result.requireData) : const SizedBox.shrink()),
-                  if (sale != null) ...[
-                    if (_entry.reversalStatus == null)
-                      Obx(() => _service.canReverseSale(sale)
-                          ? TextButton(onPressed: _reverse, child: Text('reverse_sale'.tr))
-                          : const SizedBox.shrink()),
-                    FilledButton.icon(
-                      onPressed: _receipt,
-                      icon: const Icon(Icons.receipt_long_outlined),
-                      label: Text('receipt_reprint'.tr),
-                    ),
-                  ],
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: Text('close'.tr),
-                  ),
-                ],
+                ),
               ),
-            ),
+            ],
           ],
         ),
       ),
@@ -468,13 +499,40 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
     final business = historyObject(
       historyObject(data['quote_context'])['business'],
     );
+    final businessName =
+        (tender['business_name'] ??
+                business['name'] ??
+                _service.business['name'] ??
+                'ePOS')
+            .toString();
+    if (usesFullScreenDetail(context)) {
+      final theme = Theme.of(context);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(businessName, style: theme.textTheme.titleLarge),
+          const SizedBox(height: 4),
+          Text(
+            salesActivityLabel(context, _entry.activity, widget.timeZone),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 12),
+          _detailRow('sales_status'.tr, labels.join(' · ')),
+          _detailRow(
+            'bill_preview_bill_to'.tr,
+            customer ?? 'default_customer'.tr,
+          ),
+          if (operatorName != null)
+            _detailRow('bill_preview_cashier'.tr, operatorName),
+          _detailRow('table'.tr, table ?? 'counter'.tr),
+          if (cover is int && cover > 0) _detailRow('guest_cover'.tr, '$cover'),
+        ],
+      );
+    }
     final issuer = _SaleInfoGroup(
-      title:
-          (tender['business_name'] ??
-                  business['name'] ??
-                  _service.business['name'] ??
-                  'ePOS')
-              .toString(),
+      title: businessName,
       fields: [
         if (operatorName != null) ('bill_preview_cashier', operatorName),
       ],
@@ -546,6 +604,7 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
         data['reverses_sale_id'] as String? ?? _entry.sale?.reversesSaleId;
     final reversedBy = data['reversed_by_sale_id'] as String?;
 
+    final compact = usesFullScreenDetail(context);
     final itemRows = <Widget>[];
     final catalogUnits = {
       for (final product in jsonRows(_service.catalog['products']))
@@ -609,33 +668,53 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
           totals.update(field, (sum) => sum + amount, ifAbsent: () => amount);
         }
       }
+      final notes = [
+        if (modifiers.isNotEmpty) modifiers,
+        if (note != null && note.isNotEmpty) note,
+        if (line['is_free'] == true || freeReason != null)
+          ['cart_free'.tr, ?freeReason].join(' · '),
+        if (discountDetails.isNotEmpty)
+          ['cart_discount'.tr, ...discountDetails].join(' · '),
+        ?voidReason,
+      ];
+      final quantity = '${line['quantity'] ?? '—'}';
+      final price = line['unit_price_minor'] is int
+          ? (line['unit_price_minor'] as int).toMinorCurrency(currency)
+          : '—';
+      final discount = line['discount_minor'] is int
+          ? (line['discount_minor'] as int).toMinorCurrency(currency)
+          : '—';
+      final amount = voided
+          ? 'sales_void'.tr
+          : line['total_minor'] is int
+          ? (line['total_minor'] as int).toMinorCurrency(currency)
+          : '—';
       itemRows.add(
-        _SaleItemRow(
-          number: '${line['line_number']}',
-          description: [
-            [name, ...details].join(' · '),
-            if (modifiers.isNotEmpty) modifiers,
-            if (note != null && note.isNotEmpty) note,
-            if (line['is_free'] == true || freeReason != null)
-              ['cart_free'.tr, ?freeReason].join(' · '),
-            if (discountDetails.isNotEmpty)
-              ['cart_discount'.tr, ...discountDetails].join(' · '),
-            if (voidReason != null) voidReason,
-          ].join('\n'),
-          quantity: '${line['quantity'] ?? '—'}',
-          price: line['unit_price_minor'] is int
-              ? (line['unit_price_minor'] as int).toMinorCurrency(currency)
-              : '—',
-          discount: line['discount_minor'] is int
-              ? (line['discount_minor'] as int).toMinorCurrency(currency)
-              : '—',
-          voided: voided,
-          amount: voided
-              ? 'sales_void'.tr
-              : line['total_minor'] is int
-              ? (line['total_minor'] as int).toMinorCurrency(currency)
-              : '—',
-        ),
+        compact
+            ? _CompactSaleItem(
+                name: name.toString(),
+                amount: amount,
+                voided: voided,
+                pricing: ['$quantity × $price', ...details].join(' · '),
+                notes: [
+                  ...notes,
+                  if ((line['discount_minor'] as int? ?? 0) != 0 &&
+                      line['discount_bps'] == null)
+                    '${'cart_discount'.tr} · $discount',
+                ],
+              )
+            : _SaleItemRow(
+                number: '${line['line_number']}',
+                description: [
+                  [name, ...details].join(' · '),
+                  ...notes,
+                ].join('\n'),
+                quantity: quantity,
+                price: price,
+                discount: discount,
+                voided: voided,
+                amount: amount,
+              ),
       );
     }
     final savedBillTotals = historyObject(data['bill_totals']);
@@ -687,7 +766,7 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
         const Divider(),
         Text('sales_items'.tr, style: Theme.of(context).textTheme.titleSmall),
         const SizedBox(height: 8),
-        _SaleItems(children: itemRows),
+        if (compact) ...itemRows else _SaleItems(children: itemRows),
         const SizedBox(height: 18),
         Align(
           alignment: AlignmentDirectional.centerEnd,
@@ -730,8 +809,13 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
                     'payment_bill_total'.tr,
                     total.toMinorCurrency(currency),
                   ),
-                  if (tip != 0) _detailRow('payment_tip'.tr, tip.toMinorCurrency(currency)),
-                  if (currencyRounding != 0) _detailRow('currency_rounding'.tr, currencyRounding.toMinorCurrency(currency)),
+                  if (tip != 0)
+                    _detailRow('payment_tip'.tr, tip.toMinorCurrency(currency)),
+                  if (currencyRounding != 0)
+                    _detailRow(
+                      'currency_rounding'.tr,
+                      currencyRounding.toMinorCurrency(currency),
+                    ),
                 ],
                 Container(
                   margin: const EdgeInsets.only(top: 8),
@@ -788,9 +872,70 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
         children: [
           Expanded(child: Text(label, style: style)),
           const SizedBox(width: 12),
-          Text(value, style: style),
+          Flexible(
+            child: Align(
+              alignment: AlignmentDirectional.topEnd,
+              child: Text(value, textAlign: TextAlign.end, style: style),
+            ),
+          ),
         ],
       ),
+    );
+  }
+}
+
+class _CompactSaleItem extends StatelessWidget {
+  const _CompactSaleItem({
+    required this.name,
+    required this.amount,
+    required this.voided,
+    required this.pricing,
+    required this.notes,
+  });
+  final String name, amount, pricing;
+  final bool voided;
+  final List<String> notes;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 8),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              flex: 2,
+              child: Text(name, style: theme.textTheme.titleSmall),
+            ),
+            const SizedBox(width: 12),
+            Flexible(
+              child: Align(
+                alignment: AlignmentDirectional.topEnd,
+                child: Text(
+                  amount,
+                  textAlign: TextAlign.end,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: voided ? theme.colorScheme.error : null,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          pricing,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        for (final note in notes) Text(note, style: theme.textTheme.bodySmall),
+        const SizedBox(height: 8),
+        const Divider(height: 1),
+      ],
     );
   }
 }

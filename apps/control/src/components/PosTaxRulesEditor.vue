@@ -44,7 +44,9 @@
             ruleLabel(rule, index)
           }}</span>
           <span class="text-xs text-black/60">{{
-            t("selling.modes." + rule.tax_mode)
+            taxModes.includes(rule.tax_mode)
+              ? t("selling.modes." + rule.tax_mode)
+              : modePlaceholder || t("selling.taxMode")
           }}</span>
         </span>
         <span
@@ -82,13 +84,20 @@
       </summary>
       <div class="space-y-3 border-t border-black/10 p-3">
         <div class="flex flex-wrap items-end gap-3">
-          <label class="min-w-0 flex-1">
+          <label class="min-w-0 basis-full sm:basis-0 sm:flex-1">
             <span class="label">{{ t("selling.taxRules.name") }}</span>
             <TextInput v-model.trim="rule.tax_name" required maxlength="120" />
           </label>
           <label>
             <span class="label">{{ t("selling.taxMode") }}</span>
-            <Select v-model="rule.tax_mode" :options="modeOptions" />
+            <Select
+              :model-value="
+                taxModes.includes(rule.tax_mode) ? rule.tax_mode : undefined
+              "
+              :options="modeOptions"
+              :placeholder="modePlaceholder || t('selling.taxMode')"
+              @update:model-value="changeTaxMode(rule, $event)"
+            />
           </label>
           <Button type="button" variant="ghost" @click="removeRule(rule.id)">
             {{ t("selling.taxRules.remove") }}
@@ -141,7 +150,19 @@ import { Button, Checkbox, Select, TextInput } from "frappe-ui";
 import { ArrowDown, ArrowUp, ChevronRight, Plus } from "lucide-vue-next";
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { posTaxModes, type PosTaxRule } from "../../../../shared/posProfile";
+import {
+  posTaxModes,
+  type PosTaxMode,
+  type PosTaxRule,
+} from "../../../../shared/posProfile";
+
+const props = withDefaults(
+  defineProps<{
+    taxModes?: readonly PosTaxMode[];
+    modePlaceholder?: string;
+  }>(),
+  { taxModes: () => posTaxModes },
+);
 
 const rules = defineModel<PosTaxRule[]>({ required: true });
 const defaultRuleId = defineModel<string | null>("defaultRuleId", {
@@ -152,7 +173,7 @@ const expandedRuleIds = ref(new Set<string>());
 const ruleLabel = (rule: PosTaxRule, index: number) =>
   rule.tax_name || t("selling.taxRules.rule", { number: index + 1 });
 const modeOptions = computed(() =>
-  posTaxModes.map((mode) => ({
+  props.taxModes.map((mode) => ({
     label: t("selling.modes." + mode),
     value: mode,
   })),
@@ -190,6 +211,11 @@ const levels = [
   },
 ] as const;
 
+function changeTaxMode(rule: PosTaxRule, value: unknown) {
+  if (typeof value === "string" && props.taxModes.includes(value as PosTaxMode))
+    rule.tax_mode = value as PosTaxMode;
+}
+
 function addRule() {
   const id = "tax_" + crypto.randomUUID().replaceAll("-", "");
   rules.value = [
@@ -197,7 +223,7 @@ function addRule() {
     {
       id,
       tax_name: "",
-      tax_mode: "disabled",
+      tax_mode: "exclusive",
       tax_1_name: "",
       tax_1_rate: 0,
       calculate_tax_1_after_discount: true,

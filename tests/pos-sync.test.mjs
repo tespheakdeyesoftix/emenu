@@ -1664,7 +1664,8 @@ test("Reset data backs up and clears orders and POS sales at the selected scope"
 
   const branchSales = { branchId: main, scope: "branch", selection: ["sales"] };
   const backup = await snapshot(branchSales);
-  assert.deepEqual(files(backup), { pos_commands: 2, sale_products: 2, sale_payments: 2, sales: 2 });
+  assert.deepEqual(files(backup), { pos_store_recoveries: 0, pos_commands: 2, sale_invoice_shares: 0,
+    pos_sale_reopens: 0, pos_bill_splits: 0, sale_products: 2, sale_payments: 2, sales: 2 });
   await db.prepare("UPDATE sale_products SET note='edited' WHERE sale_id='sale-main'").run();
   await expectStatus(await reset("delete", command(branchSales, backup)), 409);
   await expectStatus(await reset("delete", command(branchSales, await snapshot(branchSales))), 200);
@@ -1681,7 +1682,8 @@ test("Reset data backs up and clears orders and POS sales at the selected scope"
   assert.equal(combined.blockers.length, 0);
   assert.deepEqual(files(combined), {
     telegram_notification_deliveries: 0, telegram_order_deliveries: 0, order_products: 2, orders: 2,
-    pos_commands: 1, sale_products: 1, sale_payments: 1, sales: 1,
+    pos_store_recoveries: 0, pos_commands: 1, sale_invoice_shares: 0, pos_sale_reopens: 0,
+    pos_bill_splits: 0, sale_products: 1, sale_payments: 1, sales: 1,
     menu_products: 0, menu_product_exclusions: 0, menus: 1,
   });
   await expectStatus(await reset("delete", command(wholeBusiness, combined)), 400);
@@ -1801,7 +1803,7 @@ test("Reset data backs up working days, cashier shifts and their dependents with
   const shiftBackup = await backup(shiftInput);
   assert.deepEqual(shiftBackup.blockers,[]);
   assert.deepEqual(shiftBackup.tables.map(table => table.name),[
-    "pos_commands","sale_products","sale_payments","sales","cash_floats","cashier_shift_closing_counts","cashier_shift_reopens","cashier_shifts",
+    "pos_store_recoveries","pos_commands","sale_invoice_shares","pos_sale_reopens","pos_bill_splits","sale_products","sale_payments","sales","cash_floats","cashier_shift_closing_counts","cashier_shift_reopens","cashier_shifts",
   ]);
   assert.equal(rows(shiftBackup,"sales").length,3);
   assert.equal(rows(shiftBackup,"sale_products").length,3);
@@ -2681,6 +2683,7 @@ test("Control sidebar settings restrict pages and actions per business", async (
     "overview",
     "users",
     "business",
+    "branches",
     "appearance",
     "catalog",
     "menus",

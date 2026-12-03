@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../shared/dialog_action_bar.dart';
 import '../core/app_language.dart';
 import '../shared/forms/app_text_form_field.dart';
 import '../shared/register_toast.dart';
@@ -141,7 +142,7 @@ class _ReasonDialogState extends State<ReasonDialog> {
         ),
       ),
     ),
-    actions: [
+    actions: dialogActions([
       TextButton(
         onPressed: () => Navigator.pop(context),
         child: Text('back'.tr),
@@ -154,7 +155,7 @@ class _ReasonDialogState extends State<ReasonDialog> {
           }
         },
       ),
-    ],
+    ]),
   );
 }
 

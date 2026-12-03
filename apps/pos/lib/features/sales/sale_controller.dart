@@ -5,12 +5,12 @@ import '../../shared/detail_dialog.dart';
 import 'package:get/get.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../shared/dialog_action_bar.dart';
 import '../../core/pos_api.dart';
 import '../../core/sale_types.dart';
 import '../../core/bill_information.dart';
 import '../../shared/forms/posting_date_picker.dart';
 import '../../shared/note_dialog_widget.dart';
-import '../../shared/register_toast.dart';
 import '../../core/pricing.dart';
 import '../../core/register_database.dart' show HeldBill;
 import '../../global.dart';
@@ -27,6 +27,7 @@ import 'sale/catalog_navigation.dart';
 import 'sale/sale_screen_settings.dart';
 import 'sale/widgets/sale_screen_setting_dialog_widget.dart';
 import 'sale/widgets/confirm_exit_sale_dialog_widget.dart';
+import 'sale/widgets/quick_pay_dialog.dart';
 import 'sale/widgets/payment_dialog.dart';
 import '../printing/templates/pos_receipt.dart';
 import '../printing/receipt_template_picker.dart';
@@ -244,6 +245,7 @@ class SaleController extends GetxController {
           service.needsTableSelection);
 
   List<Json> get visibleProducts => service.filterProducts(
+    sortForDisplay: true,
     term: term.value,
     section: section.value,
     favoritesOnly: favoritesOnly.value,

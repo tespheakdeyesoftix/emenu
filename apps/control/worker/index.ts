@@ -1,7 +1,10 @@
 import { saleReportKinds, saleReportDefinitions } from "../../../shared/saleReports";
 import { readPublicInvoice } from "./saleInvoiceShares";
+import { manageBranchSettings } from "./branchTaxSettings";
 import { controlModuleIds, hiddenModulePages, type ControlModule } from "../../../shared/controlNavigation";
-import { businessRevenueGroups, productRevenueGroup } from "./posRevenueGroups";
+import { manageDocumentSeries } from "./posDocumentSeries";
+import { categoryDefaults, categoryProductSeries } from "./categoryDefaults";
+import { businessRevenueGroups, categoryDefaultRevenueGroup, productRevenueGroup } from "./posRevenueGroups";
 import { labelPrinterAssignments, productPrinterAssignments, readProductPrinters } from "./productPrinters";
 import { adminUsers } from "./adminUsers";
 import { WorkerEntrypoint } from "cloudflare:workers";
@@ -34,7 +37,8 @@ import { liveControlParent, redeemSetupAdmin } from "./posSetupAdmin";
 import { PosError, isPosAdminPath, isPosApiPath, posAdminPath } from "./posApiCore";
 import { handlePosSetup } from "./posApiSetup";
 import { adminBookings, publicBookings } from "./bookings";
-import { resetBusinessData } from "./businessReset";
+import { recoverOfflineServer } from "./superPosRecovery";
+import { businessResetOptionsFor, resetBusinessData } from "./businessReset";
 import { clearWebhookHistory, manageBranchWebhooks, type WebhookAdminAction } from "./webhookAdmin";
 import { runBranchWebhookScheduler, scheduleBranchWebhooks } from "./webhookDelivery";
 import { captureWebhook } from "./webhookEvents";
@@ -1955,7 +1959,9 @@ function controlPagesForResource(
     case "products":
       return ["catalog"];
     case "branches":
-      return ["catalog", "tables", "qrDesigns", "orders", "reports", "posProfiles"];
+      return readOnly && path === "/api/admin/branches"
+        ? ["branches", "catalog", "tables", "qrDesigns", "orders", "reports", "posProfiles"]
+        : ["branches"];
     case "menus":
       return readOnly && path === "/api/admin/menus"
         ? ["menus", "catalog", "qrDesigns", "tables"]
@@ -3501,7 +3507,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       headers: {
         ...cors(request, env),
         "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
-        "access-control-allow-headers": isPosApiPath(path)
+        "access-control-allow-headers": isPosApiPath(path) || path.startsWith(posAdminPath + "/sales")
           ? "content-type,authorization,idempotency-key" : "content-type,authorization",
       },
     });
@@ -3533,6 +3539,19 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     pricing: resolvePriceList,
     priceMap,
     pricedProduct: applyResolvedPrices,
+  }, {
+    create: createCatalogProduct,
+    upload: uploadCatalogPhoto,
+    async enabled(db, businessId) {
+      const access = await db.prepare(`SELECT b.disabled_control_pages_json AS pages,
+        b.disabled_control_modules_json AS modules,sp.features_json AS features
+        FROM businesses b LEFT JOIN business_subscriptions bs ON bs.business_id=b.id
+        LEFT JOIN subscription_plans sp ON sp.id=bs.plan_id WHERE b.id=?`)
+        .bind(businessId).first<{ pages: string; modules: string; features: string | null }>();
+      return !!access && !jsonArray(access.pages).includes("catalog") &&
+        !hiddenModulePages(jsonArray(access.modules)).includes("catalog") &&
+        (access.features === null || planFeatures(access.features).includes("catalog"));
+    },
   }, execution);
 
   if (path === "/api/integrations/pos/orders/ws")
@@ -4122,6 +4141,8 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   const disabledControlPages = new Set(hiddenControlPages);
   if (auth.subscriptionFeaturesJson !== null) {
     const included = new Set(planFeatures(auth.subscriptionFeaturesJson));
+    // Branch settings are included with Business Information in existing plans.
+    if (included.has("business")) included.add("branches");
     for (const page of controlPageIds)
       if (page !== "users" && !sellingControlPages.includes(page) && !included.has(page)) disabledControlPages.add(page);
   }
@@ -4150,6 +4171,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   const accessibleControlPages = controlPageIds.filter(
     (page) =>
       page === "users" ? !hiddenControlPages.has(page) && auth.role === "owner" && auth.sessionType === "customer" :
+      page === "branches" ? !disabledControlPages.has(page) && canViewBusinessActivity && (auth.sessionType === "customer" || auth.sessionType === "support") :
       page === "bookings" ? !hiddenControlPages.has(page) && bookingAccess.visible :
         page === "telegramNotifications" ? telegramAccess :
         sellingControlPages.includes(page) ? canAccessSelling && !disabledControlPages.has(page) &&
@@ -4199,7 +4221,23 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     return handlePosSetup(
       request, url, env.DB, auth, path.slice(posAdminPath.length),
       () => localDateKey(new Date(), auth.timezone || "UTC"), env,
+      {
+        verifyCredentials: async () => null,
+        localDate: localDateKey,
+        startOfLocalDate: (date, timezone) => endOfLocalDateUtc(date, timezone, 0),
+        subscription: (identity) => subscriptionSummary(identity, identity.timezone),
+        pricing: resolvePriceList,
+        priceMap,
+        pricedProduct: applyResolvedPrices,
+      },
     );
+
+  const branchSettingsMatch = path.match(/^\/api\/admin\/branches\/([^/]+)(\/tax-settings)?$/);
+  if (branchSettingsMatch) {
+    if (!canViewBusinessActivity || !["customer", "support"].includes(auth.sessionType))
+      return json({ error: "Branch settings require an owner or manager account" }, 403);
+    return manageBranchSettings(request, env.DB, auth.businessId, branchSettingsMatch[1], Boolean(branchSettingsMatch[2]));
+  }
 
   if (request.method === "GET" && path === "/api/admin/branches") {
     const { results } = await listBranches(env.DB, auth.businessId);
@@ -5961,7 +5999,8 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         `SELECT id, parent_id AS parentId, COALESCE(name_km, name) AS name,
           name_km AS nameKm, name_en AS nameEn, name_zh AS nameZh,
           slug, image_url AS imageUrl, image_media_id AS imageMediaId,
-          sort_order AS sortOrder, is_active AS isActive
+          sort_order AS sortOrder, is_active AS isActive,
+          default_revenue_group AS defaultRevenueGroup, product_code_series_id AS productCodeSeriesId
          FROM categories WHERE business_id=? ORDER BY sort_order, name`,
       ).bind(auth.businessId),
       env.DB.prepare(
@@ -6051,6 +6090,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     const [printersByProduct,labelsByProduct] = await Promise.all([readProductPrinters(env.DB,auth.businessId,productIds),readProductPrinters(env.DB,auth.businessId,productIds,"Label Printer")]);
     return json({
       categories: categories.results,
+      productCodeSeries: (await env.DB.prepare("SELECT id,name,template,digits FROM document_series WHERE business_id=? AND table_name='products' ORDER BY name COLLATE NOCASE,id").bind(auth.businessId).all()).results,
       revenueGroups: (await businessRevenueGroups(env.DB, auth.businessId)).groups,
       products: pageProducts.map(({ assignedMenuIdsJson, ...product }) => ({
         ...hydrateProduct(product),
@@ -6078,6 +6118,17 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         ),
       },
     });
+  }
+
+  if (path === "/api/admin/categories/product-code-series") {
+    if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+    const body = await readJson(request);
+    if (body.table_name !== undefined && body.table_name !== "products") return json({ error: "Only Product code series can be created from categories" }, 400);
+    if (body.current !== undefined && body.current !== 0) return json({ error: "New category product code series must start at zero" }, 400);
+    return manageDocumentSeries(new Request(request.url, {
+      method: "POST", headers: request.headers,
+      body: JSON.stringify({ ...body, table_name: "products", current: 0 }),
+    }), env.DB, auth.businessId, localDateKey(new Date(), auth.timezone));
   }
 
   if (request.method === "POST" && path === "/api/admin/categories") {
@@ -6115,10 +6166,13 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         .first();
       if (!parent) return json({ error: "Parent category not found" }, 404);
     }
+    const defaultRevenueGroup = await categoryDefaultRevenueGroup(env.DB, auth.businessId,
+      body.defaultRevenueGroup === undefined ? body.default_revenue_group : body.defaultRevenueGroup);
+    const productCodeSeriesId = await categoryProductSeries(env.DB, auth.businessId, body.productCodeSeriesId === undefined ? body.product_code_series_id : body.productCodeSeriesId);
     await env.DB.prepare(
       `INSERT INTO categories
-       (id,business_id,parent_id,name,name_km,name_en,name_zh,slug,image_url,image_media_id,sort_order,is_active)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+       (id,business_id,parent_id,name,name_km,name_en,name_zh,slug,image_url,image_media_id,sort_order,is_active,default_revenue_group,product_code_series_id)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     )
       .bind(
         categoryId,
@@ -6143,6 +6197,8 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         imageMediaId || null,
         sortOrder,
         isActive,
+        defaultRevenueGroup,
+        productCodeSeriesId,
       )
       .run();
     await invalidatePublicMenu(env, auth.businessId);
@@ -6161,190 +6217,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   }
 
   if (request.method === "POST" && path === "/api/admin/products") {
-    const body = await readJson(request);
-    const productId = id("prd");
-    const nameKm = String(body.nameKm ?? "").trim();
-    const nameEn = String(body.nameEn ?? "").trim();
-    const nameZh = String(body.nameZh ?? "").trim();
-    const options = await productOptions(body, env.DB, auth.businessId);
-    if ("error" in options) return json({ error: options.error }, 400);
-    const submittedPriceEntries =
-      body.priceEntries === undefined
-        ? undefined
-        : parsePriceEntries(body.priceEntries);
-    if (body.priceEntries !== undefined && !submittedPriceEntries)
-      return json({ error: "Product price entries are invalid" }, 400);
-    const submittedBasePrice = Number(body.priceCents ?? 0);
-    const { minPrice: basePrice, maxPrice } = productPriceRange(
-      options.portions,
-      submittedBasePrice,
-    );
-    const sortOrder = parseSortOrder(body.sortOrder);
-    const code = String(body.code ?? "").trim() || null;
-    const ratingInput = body.rating;
-    const rating =
-      ratingInput == null || String(ratingInput).trim() === ""
-        ? null
-        : Number(ratingInput);
-    const mediaIds = Array.isArray(body.mediaIds)
-      ? [...new Set(body.mediaIds.map(String))].slice(0, 6)
-      : [];
-    const primaryMediaId = String(body.primaryMediaId ?? "");
-    let primaryObjectKey = "";
-    if (!nameKm) return json({ error: "Khmer menu name is required" }, 400);
-    if (sortOrder == null)
-      return json(
-        { error: "Sort order must be zero or a positive whole number" },
-        400,
-      );
-    if (!Number.isFinite(submittedBasePrice) || submittedBasePrice < 0)
-      return json({ error: "Product price must be zero or greater" }, 400);
-    if (
-      rating != null &&
-      (!Number.isFinite(rating) || rating < 0 || rating > 5)
-    )
-      return json({ error: "Guest rating must be between 0 and 5" }, 400);
-    if (code && code.length > 64)
-      return json(
-        { error: "Menu item code must be 64 characters or less" },
-        400,
-      );
-    if (code) {
-      const duplicateCode = await env.DB.prepare(
-        "SELECT id FROM products WHERE business_id=? AND code=? COLLATE NOCASE",
-      )
-        .bind(auth.businessId, code)
-        .first();
-      if (duplicateCode)
-        return json(
-          { error: "This menu item code is already used by your business" },
-          409,
-        );
-    }
-    if (mediaIds.length > 5)
-      return json({ error: "Upload no more than 5 product photos" }, 400);
-    if (mediaIds.length > 0 && !mediaIds.includes(primaryMediaId))
-      return json(
-        { error: "Select one uploaded photo as the product photo" },
-        400,
-      );
-    if (mediaIds.length > 0) {
-      const mediaPlaceholders = mediaIds.map(() => "?").join(",");
-      const ownedMedia = await env.DB.prepare(
-        `SELECT id, object_key AS objectKey FROM media
-         WHERE business_id=? AND id IN (${mediaPlaceholders})`,
-      )
-        .bind(auth.businessId, ...mediaIds)
-        .all();
-      if (ownedMedia.results.length !== mediaIds.length)
-        return json(
-          { error: "One or more product photos were not found" },
-          404,
-        );
-      primaryObjectKey = String(
-        (ownedMedia.results as Array<Record<string, unknown>>).find(
-          (media) => media.id === primaryMediaId,
-        )?.objectKey ?? "",
-      );
-    }
-    const categoryId = String(body.categoryId ?? "");
-    const category = await env.DB.prepare(
-      "SELECT id FROM categories WHERE id=? AND business_id=?",
-    )
-      .bind(categoryId, auth.businessId)
-      .first();
-    if (!category) return json({ error: "Category not found" }, 404);
-    const primaryUrl = primaryMediaId
-      ? mediaUrl(
-          env,
-          primaryObjectKey,
-          `${env.PUBLIC_ASSET_BASE.replace(/\/$/, "")}/${primaryMediaId}`,
-        )
-      : null;
-    if (body.menuIds !== undefined && disabledControlPages.has("menus"))
-      return json({ error: "The Menus module is disabled" },403);
-    const assignments = await localMenuAssignments(env.DB,auth.businessId,productId,body.menuIds);
-    if (!assignments) return json({ error: "Choose submenus managed by this business" },400);
-    const revenueGroup = await productRevenueGroup(env.DB, auth.businessId,
-      body.revenueGroup === undefined ? body.revenue_group : body.revenueGroup);
-    const printerAssignments = await productPrinterAssignments(env.DB,auth.businessId,productId,
-      options.posOptions.allowSendToKitchen,body.printerIds);
-    if ("error" in printerAssignments) return json({ error: printerAssignments.error },400);
-    const labelAssignments=await labelPrinterAssignments(env.DB,auth.businessId,productId,body.labelPrinterIds);
-    if("error" in labelAssignments)return json({error:labelAssignments.error},400);
-    const pricing = await productPriceStatements(
-      env,
-      auth.businessId,
-      productId,
-      basePrice,
-      options.portions,
-      submittedPriceEntries || undefined,
-    );
-    if ("error" in pricing) return json({ error: pricing.error }, 400);
-    await env.DB.batch([
-      env.DB.prepare(
-        `INSERT INTO products
-         (id,business_id,category_id,revenue_group,code,rating,name,name_km,name_en,name_zh,slug,description,
-          price_cents,max_price,unit,portions_json,modifier_groups_json,image_url,primary_media_id,
-          is_featured,is_available,sort_order,allow_discount,allow_change_price,is_open_product,allow_free,
-          allow_append_quantity,is_open_quantity,is_open_price,allow_send_to_kitchen)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      ).bind(
-        productId,
-        auth.businessId,
-        categoryId,
-        revenueGroup,
-        code,
-        rating,
-        nameKm,
-        nameKm,
-        nameEn || null,
-        nameZh || null,
-        recordSlug(
-          String(body.slug || nameEn || nameKm),
-          "menu-item",
-          productId,
-        ),
-        String(body.description ?? ""),
-        basePrice,
-        maxPrice,
-        options.unit,
-        JSON.stringify(options.portions),
-        JSON.stringify(options.modifierGroups),
-        primaryUrl,
-        primaryMediaId || null,
-        body.isFeatured ? 1 : 0,
-        body.isAvailable === false ? 0 : 1,
-        sortOrder,
-        options.posOptions.allowDiscount ?? 1,
-        options.posOptions.allowChangePrice ?? 1,
-        options.posOptions.isOpenProduct ?? 0,
-        options.posOptions.allowFree ?? 1,
-        options.posOptions.allowAppendQuantity ?? 1,
-        options.posOptions.isOpenQuantity ?? 0,
-        options.posOptions.isOpenPrice ?? 0,
-        options.posOptions.allowSendToKitchen ?? 0,
-      ),
-      ...mediaIds.map((mediaId, index) =>
-        env.DB.prepare(
-          `INSERT INTO product_images
-           (product_id,media_id,business_id,sort_order,is_primary)
-           VALUES (?,?,?,?,?)`,
-        ).bind(
-          productId,
-          mediaId,
-          auth.businessId,
-          index,
-          mediaId === primaryMediaId ? 1 : 0,
-        ),
-      ),
-      ...pricing.statements,
-      ...assignments,
-      ...printerAssignments.statements,
-      ...labelAssignments.statements,
-      publicMenuVersionStatement(env.DB,auth.businessId),
-    ]);
-    return json({ id: productId }, 201);
+    return createCatalogProduct(env, auth.businessId, await readJson(request), disabledControlPages.has("menus"));
   }
 
   if (request.method === "PUT" && path === "/api/admin/categories/reorder") {
@@ -6430,10 +6303,10 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   if (request.method === "PUT" && categoryUpdateMatch) {
     const categoryId = categoryUpdateMatch[1];
     const existing = await env.DB.prepare(
-      "SELECT id FROM categories WHERE id=? AND business_id=?",
+      "SELECT id,default_revenue_group,product_code_series_id FROM categories WHERE id=? AND business_id=?",
     )
       .bind(categoryId, auth.businessId)
-      .first();
+      .first<{ id: string; default_revenue_group: string | null; product_code_series_id: string | null }>();
     if (!existing) return json({ error: "Category not found" }, 404);
 
     const body = await readJson(request);
@@ -6470,9 +6343,14 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       if (!image) return json({ error: "Category photo not found" }, 404);
       imageObjectKey = image.objectKey;
     }
+    const defaultRevenueGroup = await categoryDefaultRevenueGroup(env.DB, auth.businessId,
+      body.defaultRevenueGroup === undefined ? body.default_revenue_group : body.defaultRevenueGroup,
+      existing.default_revenue_group);
+    const productCodeSeriesId = await categoryProductSeries(env.DB, auth.businessId,
+      body.productCodeSeriesId === undefined ? body.product_code_series_id : body.productCodeSeriesId, existing.product_code_series_id);
     await env.DB.prepare(
       `UPDATE categories SET parent_id=?, name=?, name_km=?, name_en=?, name_zh=?,
-       slug=?, image_url=?, image_media_id=?, sort_order=?, is_active=?
+       slug=?, image_url=?, image_media_id=?, sort_order=?, is_active=?, default_revenue_group=?, product_code_series_id=?
        WHERE id=? AND business_id=?`,
     )
       .bind(
@@ -6496,6 +6374,8 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         imageMediaId || null,
         sortOrder,
         isActive,
+        defaultRevenueGroup,
+        productCodeSeriesId,
         categoryId,
         auth.businessId,
       )
@@ -6975,6 +6855,215 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   }
 
   if (request.method === "POST" && path === "/api/admin/media") {
+    return uploadCatalogPhoto(request, env, auth.businessId);
+  }
+
+  return json({ error: "Not found" }, 404);
+}
+
+async function createCatalogProduct(
+  env: Env, businessId: string, body: Json, menusDisabled: boolean,
+  commit?: (writes: D1PreparedStatement[], result: Json) => Promise<Response>,
+) {
+    const productId = id("prd");
+    const nameKm = String(body.nameKm ?? "").trim();
+    const nameEn = String(body.nameEn ?? "").trim();
+    const nameZh = String(body.nameZh ?? "").trim();
+    const options = await productOptions(body, env.DB, businessId);
+    if ("error" in options) return json({ error: options.error }, 400);
+    const submittedPriceEntries =
+      body.priceEntries === undefined
+        ? undefined
+        : parsePriceEntries(body.priceEntries);
+    if (body.priceEntries !== undefined && !submittedPriceEntries)
+      return json({ error: "Product price entries are invalid" }, 400);
+    const submittedBasePrice = Number(body.priceCents ?? 0);
+    const { minPrice: basePrice, maxPrice } = productPriceRange(
+      options.portions,
+      submittedBasePrice,
+    );
+    const sortOrder = parseSortOrder(body.sortOrder);
+    const code = String(body.code ?? "").trim() || null;
+    const ratingInput = body.rating;
+    const rating =
+      ratingInput == null || String(ratingInput).trim() === ""
+        ? null
+        : Number(ratingInput);
+    const mediaIds = Array.isArray(body.mediaIds)
+      ? [...new Set(body.mediaIds.map(String))].slice(0, 6)
+      : [];
+    const primaryMediaId = String(body.primaryMediaId ?? "");
+    let primaryObjectKey = "";
+    if (!nameKm) return json({ error: "Khmer menu name is required" }, 400);
+    if (sortOrder == null)
+      return json(
+        { error: "Sort order must be zero or a positive whole number" },
+        400,
+      );
+    if (!Number.isFinite(submittedBasePrice) || submittedBasePrice < 0)
+      return json({ error: "Product price must be zero or greater" }, 400);
+    if (
+      rating != null &&
+      (!Number.isFinite(rating) || rating < 0 || rating > 5)
+    )
+      return json({ error: "Guest rating must be between 0 and 5" }, 400);
+    if (code && code.length > 64)
+      return json(
+        { error: "Menu item code must be 64 characters or less" },
+        400,
+      );
+    if (code) {
+      const duplicateCode = await env.DB.prepare(
+        "SELECT id FROM products WHERE business_id=? AND code=? COLLATE NOCASE",
+      )
+        .bind(businessId, code)
+        .first();
+      if (duplicateCode)
+        return json(
+          { error: "This menu item code is already used by your business" },
+          409,
+        );
+    }
+    if (mediaIds.length > 5)
+      return json({ error: "Upload no more than 5 product photos" }, 400);
+    if (mediaIds.length > 0 && !mediaIds.includes(primaryMediaId))
+      return json(
+        { error: "Select one uploaded photo as the product photo" },
+        400,
+      );
+    if (mediaIds.length > 0) {
+      const mediaPlaceholders = mediaIds.map(() => "?").join(",");
+      const ownedMedia = await env.DB.prepare(
+        `SELECT id, object_key AS objectKey FROM media
+         WHERE business_id=? AND id IN (${mediaPlaceholders})`,
+      )
+        .bind(businessId, ...mediaIds)
+        .all();
+      if (ownedMedia.results.length !== mediaIds.length)
+        return json(
+          { error: "One or more product photos were not found" },
+          404,
+        );
+      primaryObjectKey = String(
+        (ownedMedia.results as Array<Record<string, unknown>>).find(
+          (media) => media.id === primaryMediaId,
+        )?.objectKey ?? "",
+      );
+    }
+    const categoryId = String(body.categoryId ?? "");
+    const category = await env.DB.prepare(
+      "SELECT id,default_revenue_group FROM categories WHERE id=? AND business_id=?",
+    )
+      .bind(categoryId, businessId)
+      .first<{ id: string; default_revenue_group: string | null }>();
+    if (!category) return json({ error: "Category not found" }, 404);
+    const primaryUrl = primaryMediaId
+      ? mediaUrl(
+          env,
+          primaryObjectKey,
+          `${env.PUBLIC_ASSET_BASE.replace(/\/$/, "")}/${primaryMediaId}`,
+        )
+      : null;
+    if (body.menuIds !== undefined && menusDisabled)
+      return json({ error: "The Menus module is disabled" },403);
+    const assignments = await localMenuAssignments(env.DB,businessId,productId,body.menuIds);
+    if (!assignments) return json({ error: "Choose submenus managed by this business" },400);
+    const selectedRevenueGroup = body.revenueGroup === undefined ? body.revenue_group : body.revenueGroup;
+    const useCategoryDefault = selectedRevenueGroup == null ||
+      (typeof selectedRevenueGroup === "string" && !selectedRevenueGroup.trim());
+    const inherited = await categoryDefaults(env.DB, businessId, categoryId);
+    const revenueGroup = await productRevenueGroup(env.DB, businessId,
+      useCategoryDefault ? inherited.revenueGroup ?? undefined : selectedRevenueGroup);
+    const printerAssignments = await productPrinterAssignments(env.DB,businessId,productId,
+      options.posOptions.allowSendToKitchen,body.printerIds);
+    if ("error" in printerAssignments) return json({ error: printerAssignments.error },400);
+    const labelAssignments=await labelPrinterAssignments(env.DB,businessId,productId,body.labelPrinterIds);
+    if("error" in labelAssignments)return json({error:labelAssignments.error},400);
+    const pricing = await productPriceStatements(
+      env,
+      businessId,
+      productId,
+      basePrice,
+      options.portions,
+      submittedPriceEntries || undefined,
+    );
+    if ("error" in pricing) return json({ error: pricing.error }, 400);
+    const timezone = await env.DB.prepare("SELECT timezone FROM businesses WHERE id=?").bind(businessId).first<string>("timezone");
+    const codeStatements = !code && inherited.productCodeSeriesId ? [env.DB.prepare(
+      "INSERT INTO product_code_requests(product_id,business_id,series_id,business_date) VALUES (?,?,?,?)",
+    ).bind(productId, businessId, inherited.productCodeSeriesId, localDateKey(new Date(), timezone || "UTC"))] : [];
+    const writes = [
+      env.DB.prepare(
+        `INSERT INTO products
+         (id,business_id,category_id,revenue_group,code,rating,name,name_km,name_en,name_zh,slug,description,
+          price_cents,max_price,unit,portions_json,modifier_groups_json,image_url,primary_media_id,
+          is_featured,is_available,sort_order,allow_discount,allow_change_price,is_open_product,allow_free,
+          allow_append_quantity,is_open_quantity,is_open_price,allow_send_to_kitchen)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ).bind(
+        productId,
+        businessId,
+        categoryId,
+        revenueGroup,
+        code,
+        rating,
+        nameKm,
+        nameKm,
+        nameEn || null,
+        nameZh || null,
+        recordSlug(
+          String(body.slug || nameEn || nameKm),
+          "menu-item",
+          productId,
+        ),
+        String(body.description ?? ""),
+        basePrice,
+        maxPrice,
+        options.unit,
+        JSON.stringify(options.portions),
+        JSON.stringify(options.modifierGroups),
+        primaryUrl,
+        primaryMediaId || null,
+        body.isFeatured ? 1 : 0,
+        body.isAvailable === false ? 0 : 1,
+        sortOrder,
+        options.posOptions.allowDiscount ?? 1,
+        options.posOptions.allowChangePrice ?? 1,
+        options.posOptions.isOpenProduct ?? 0,
+        options.posOptions.allowFree ?? 1,
+        options.posOptions.allowAppendQuantity ?? 1,
+        options.posOptions.isOpenQuantity ?? 0,
+        options.posOptions.isOpenPrice ?? 0,
+        options.posOptions.allowSendToKitchen ?? 0,
+      ),
+      ...codeStatements,
+      ...mediaIds.map((mediaId, index) =>
+        env.DB.prepare(
+          `INSERT INTO product_images
+           (product_id,media_id,business_id,sort_order,is_primary)
+           VALUES (?,?,?,?,?)`,
+        ).bind(
+          productId,
+          mediaId,
+          businessId,
+          index,
+          mediaId === primaryMediaId ? 1 : 0,
+        ),
+      ),
+      ...pricing.statements,
+      ...assignments,
+      ...printerAssignments.statements,
+      ...labelAssignments.statements,
+      publicMenuVersionStatement(env.DB,businessId),
+    ];
+    const result = { id: productId, revenueGroup };
+    if (commit) return commit(writes, result);
+    await env.DB.batch(writes);
+    const savedCode = await env.DB.prepare("SELECT code FROM products WHERE id=? AND business_id=?").bind(productId, businessId).first<string | null>("code");
+    return json({ ...result, code: savedCode }, 201);
+}
+
+async function uploadCatalogPhoto(request: Request, env: Env, businessId: string) {
     const form = await request.formData();
     const file = form.get("file");
     const allowedImageTypes = new Set([
@@ -6989,7 +7078,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     )
       return json({ error: "Upload a JPG, PNG or WebP image up to 8 MB" }, 400);
     const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "-");
-    const objectKey = `businesses/${auth.businessId}/${crypto.randomUUID()}-${safeName}`;
+    const objectKey = `businesses/${businessId}/${crypto.randomUUID()}-${safeName}`;
     await env.MEDIA.put(objectKey, file.stream(), {
       httpMetadata: {
         contentType: file.type,
@@ -7002,7 +7091,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     )
       .bind(
         mediaId,
-        auth.businessId,
+        businessId,
         objectKey,
         file.name,
         file.type,
@@ -7020,9 +7109,6 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       },
       201,
     );
-  }
-
-  return json({ error: "Not found" }, 404);
 }
 
 type RpcSuccess<T> = { ok: true; data: T };
@@ -8168,6 +8254,20 @@ export class SuperAdminService extends WorkerEntrypoint<Env> {
     return clearWebhookHistory(this.env, actor, businessId, branchId, webhookId);
   }
 
+  async offlineServer(actorEmail: string,businessId: string,branchId: string,action: "preview"|"reset",input: Json): Promise<RpcResult<unknown>> {
+    const actor=normalizedAdminEmail(actorEmail);
+    if(!validAccountEmail(actor)) return rpcFailure(403,"Super-admin identity is invalid");
+    if(!RECORD_ID_PATTERN.test(businessId) || !RECORD_ID_PATTERN.test(branchId)) return rpcFailure(400,"Business or branch ID is invalid");
+    if(!["preview","reset"].includes(action) || !input || typeof input!=="object" || Array.isArray(input)) return rpcFailure(400,"Expected a valid recovery request");
+    return recoverOfflineServer(this.env,actor,businessId,branchId,action,input);
+  }
+
+  async resetDataOptions(actorEmail: string, businessId: string): Promise<RpcResult<unknown>> {
+    if (!validAccountEmail(normalizedAdminEmail(actorEmail))) return rpcFailure(403, "Super-admin identity is invalid");
+    if (!RECORD_ID_PATTERN.test(businessId)) return rpcFailure(400, "Business ID is invalid");
+    return businessResetOptionsFor(this.env.DB, businessId);
+  }
+
   async resetData(
     actorEmail: string,
     businessId: string,
@@ -9275,8 +9375,12 @@ export default {
       if (!headers.has("referrer-policy")) headers.set("referrer-policy", "strict-origin-when-cross-origin");
       return new Response(response.body, { status: response.status, headers });
     } catch (error) {
+      if (String(error).includes("INVALID_CATEGORY_PARENT")) return json({ error: "Choose a parent category from this business without creating a category cycle", code: "INVALID_CATEGORY_PARENT" },400,{...cors(request,env),"cache-control":"private, no-store"});
+      if (String(error).includes("CATEGORY_PRODUCT_SERIES_CHANGED")) return json({ error: "The category product code series changed. Refresh and select a Product series from this business.", code: "CATEGORY_PRODUCT_SERIES_CHANGED" },409,{...cors(request,env),"cache-control":"private, no-store"});
+      if (String(error).includes("PRODUCT_CODE_SERIES_EXHAUSTED") || String(error).includes("PRODUCT_CODE_TOO_LONG")) return json({ error: "The product code series has no usable numbers. Update its format or counter.", code: "PRODUCT_CODE_SERIES_EXHAUSTED" },409,{...cors(request,env),"cache-control":"private, no-store"});
+      if (String(error).includes("DOCUMENT_SERIES_IN_USE")) return json({ error: "This series is selected by a category or POS profile. Unassign it before changing its document table or deleting it.", code: "DOCUMENT_SERIES_IN_USE" },409,{...cors(request,env),"cache-control":"private, no-store"});
       if (error instanceof PosError) return json({error:error.message,code:error.code},error.status,{...cors(request,env),"cache-control":"private, no-store"});
-      if (String(error).includes("PRODUCT_REVENUE_GROUP_CHANGED")) return json({
+      if (String(error).includes("PRODUCT_REVENUE_GROUP_CHANGED") || String(error).includes("CATEGORY_DEFAULT_REVENUE_GROUP_CHANGED")) return json({
         error: "The revenue group changed. Refresh and select an active group.", code: "REVENUE_GROUP_CHANGED",
       },409,{ ...cors(request,env), "cache-control": "private, no-store" });
       if (String(error).includes("PRODUCT_PRINTER_REQUIRES_KOT")) return json({

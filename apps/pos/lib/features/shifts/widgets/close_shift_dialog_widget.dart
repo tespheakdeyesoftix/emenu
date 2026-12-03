@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/dialog_action_bar.dart';
 import '../../../core/pos_api.dart';
 import '../../../core/pricing.dart';
 import '../../../core/register_shift_reports.dart';
@@ -453,14 +454,6 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
         if (pending) pendingWarning(colors),
         if (!widget.review) Text('shift_count_instructions'.tr),
         LayoutBuilder(builder: (_, constraints) => breakdown(constraints.maxWidth)),
-        if (widget.review && pending)
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            controlAffinity: ListTileControlAffinity.leading,
-            title: Text('shift_acknowledge_unpaid'.tr),
-            value: acknowledged,
-            onChanged: (value) => setState(() => acknowledged = value == true),
-          ),
       ],
     );
     final actions = [
@@ -490,11 +483,23 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
         ),
       ),
     ];
+    final footer = Column(mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: [
+        if (widget.review && pending)
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: Text('shift_acknowledge_unpaid'.tr),
+            value: acknowledged,
+            onChanged: (value) => setState(() => acknowledged = value == true),
+          ),
+        DialogActionBar(children: actions),
+      ]);
     if (fullScreen) {
       return ResponsiveFormDialog(
         title: Text(title),
         content: content,
-        actions: actions,
+        actions: [footer],
         scrollable: true,
       );
     }
@@ -521,12 +526,7 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
                 child: SingleChildScrollView(child: content),
               ),
               const SizedBox(height: 12),
-              Wrap(
-                alignment: WrapAlignment.end,
-                spacing: 8,
-                runSpacing: 4,
-                children: actions,
-              ),
+              footer,
             ],
           ),
         ),

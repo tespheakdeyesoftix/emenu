@@ -189,6 +189,8 @@ export type Category = {
   nameEn?: string;
   nameZh?: string;
   parentId?: string | null;
+  defaultRevenueGroup?: string | null;
+  productCodeSeriesId?: string | null;
   imageUrl?: string;
   imageMediaId?: string;
   sortOrder?: number;
@@ -368,6 +370,7 @@ export const useAdminStore = defineStore("admin", {
     dashboardCounts: { products: 0, categories: 0, banners: 0 },
     catalogCounts: emptyCatalogCounts(),
     catalogRevenueGroups: [] as RevenueGroup[],
+    catalogProductCodeSeries: [] as { id: string; name: string; template: string; digits: number }[],
     catalogPagination: { page: 1, pageSize: 50, total: 0 },
     catalogLoading: false,
     catalogRequestId: 0,
@@ -606,6 +609,7 @@ export const useAdminStore = defineStore("admin", {
         };
         this.catalogCounts = catalog?.counts || emptyCatalogCounts();
         this.catalogRevenueGroups = catalog?.revenueGroups || [];
+        this.catalogProductCodeSeries = catalog?.productCodeSeries || [];
         this.priceLists = pricing?.priceLists || [];
         this.activePriceListId = pricing?.activePriceListId || this.business.activePriceListId;
         this.business.activePriceListId = this.activePriceListId;
@@ -672,6 +676,7 @@ export const useAdminStore = defineStore("admin", {
         };
         this.catalogCounts = catalog.counts || emptyCatalogCounts();
         this.catalogRevenueGroups = catalog.revenueGroups || [];
+        this.catalogProductCodeSeries = catalog.productCodeSeries || [];
       } finally {
         if (requestId === this.catalogRequestId) this.catalogLoading = false;
       }
@@ -813,6 +818,12 @@ export const useAdminStore = defineStore("admin", {
         filename: compressed.name,
       };
     },
+    async createCategoryProductCodeSeries(payload: { name: string; template: string; digits: number; reset: "yearly" | "monthly" | "daily" | "continues" }) {
+      const series = await this.request("/api/admin/categories/product-code-series", { method: "POST", body: JSON.stringify(payload) });
+      const option = { id: String(series.id), name: String(series.name), template: String(series.template), digits: Number(series.digits) };
+      this.catalogProductCodeSeries = [...this.catalogProductCodeSeries.filter(row => row.id !== option.id), option].sort((a, b) => a.name.localeCompare(b.name));
+      return option;
+    },
     async addCategory(payload: Partial<Category>) {
       let item = {
         id: `cat_${Date.now()}`,
@@ -821,6 +832,8 @@ export const useAdminStore = defineStore("admin", {
         nameEn: payload.nameEn,
         nameZh: payload.nameZh,
         parentId: payload.parentId || null,
+        defaultRevenueGroup: payload.defaultRevenueGroup || null,
+        productCodeSeriesId: payload.productCodeSeriesId || null,
         imageUrl: payload.imageUrl,
         imageMediaId: payload.imageMediaId,
         sortOrder: Number(payload.sortOrder ?? 0),
@@ -892,6 +905,8 @@ export const useAdminStore = defineStore("admin", {
         body: JSON.stringify(payload),
       });
       item.id = response.id;
+      item.revenueGroup = response.revenueGroup ?? item.revenueGroup;
+      item.code = response.code ?? item.code;
       this.connected = true;
       this.products.push(item);
       this.dashboardCounts.products += 1;

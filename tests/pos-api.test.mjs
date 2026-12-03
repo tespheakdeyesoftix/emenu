@@ -4,7 +4,7 @@ import { createHash, createHmac, generateKeyPairSync, pbkdf2Sync, randomBytes, r
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
-import { after, before, test } from "node:test";
+import { after, before, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -32,6 +32,12 @@ let cashKHR;
 let qr;
 let main;
 let defaultSeriesConfig={};
+
+// Each test gets its own login-throttle window in this isolated database.
+// Otherwise a fast full-suite run can exhaust the shared localhost IP bucket.
+beforeEach(async () => {
+  await db.prepare("DELETE FROM pos_login_limits").run();
+});
 
 const prepare = (query, ...params) => db.prepare(query).bind(...params);
 const proofFor = (email) =>
@@ -613,6 +619,31 @@ test("Control POS profile allowance stays live across branches, plan edits and c
   }
 });
 
+test("operators edit their own display name independently or with their username", async () => {
+  const id = "profile-names-cashier";
+  await account(id, "cafe", "editor");
+  const profile = await newProfile("Profile names", {});
+  await adminWrite(`/profiles/${profile.id}/grants`, "PUT", { user_ids: [id] }, 200);
+  const token = await start(profile, await login(id));
+  const save = (body, expected = 200, key = randomUUID()) =>
+    write(token, "/operator/profile", body, expected, key, "PUT");
+  const both = {display_name: "  ???  ", username: "front.names"};
+  const key = randomUUID();
+  const result = await save(both, 200, key);
+  assert.deepEqual(result, {user_id: id, username: "front.names", display_name: "???"});
+  assert.deepEqual(await save(both, 200, key), result);
+  await save({display_name: " ", username: null}, 400);
+  assert.deepEqual(await read(token, "/operator/username"), result);
+  const renamed = await save({display_name: "Counter staff"});
+  assert.equal(renamed.username, "front.names");
+  assert.equal((await read(token, "/context")).operator.name, "Counter staff");
+  const owner = await start(profile);
+  await write(owner, "/operator/username", {username: "taken.profile.name"}, 200, randomUUID(), "PUT");
+  await save({display_name: "Should roll back", username: "taken.profile.name"}, 409);
+  assert.deepEqual(await read(token, "/operator/username"), renamed);
+  await write(owner, "/operator/username", {username: null}, 200, randomUUID(), "PUT");
+});
+
 test("staff usernames use the existing password proof and respect business and profile access", async () => {
   await account("username-ungranted", "cafe", "editor");
   const profile = await newProfile("Staff usernames", {});
@@ -1152,6 +1183,216 @@ test("profile APIs omit retired receipt settings from new, existing and pending 
   assert.deepEqual((await read(token,"/sales/"+bill.id)).receipt,historicReceipt);
 });
 
+test("POS product management grants owners and managers catalog access and creates a photographed product once", async () => {
+  const profile = await newProfile("Manage products", {catalog_mode: "category"});
+  const owner = await start(profile);
+  const manager = await start(profile, await login("username-manager"));
+  await adminWrite(`/profiles/${profile.id}/grants`, "PUT", {user_ids: ["cashier"]}, 200);
+  const cashier = await start(profile, await login("cashier"));
+  const path = "/manage/products";
+  await read(cashier, path, 403);
+  await read(cashier, "/manage/categories", 403);
+  await write(cashier, path, {}, 403);
+  await status(await request(prefix + path + "/photo", cashier, "POST"), 403);
+  const categories = (await read(manager, "/manage/categories")).categories;
+  assert.ok(categories.some(row => row.id === "drinks"));
+  assert.equal(categories.find(row => row.id === "coffee-category").parent_id, "drinks");
+  assert.ok(!categories.some(row => row.id === "other-cat"));
+  const first = await read(manager, path + "?page_size=1");
+  assert.equal(first.products.length, 1);
+  assert.equal(first.has_more, true);
+
+  await prepare(`INSERT INTO price_lists(id,business_id,name,is_normal)
+    SELECT 'manage-test-normal','cafe','Normal Rate',1 WHERE NOT EXISTS
+    (SELECT 1 FROM price_lists WHERE business_id='cafe' AND is_normal=1)`).run();
+  let product;
+  try {
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=", "base64");
+    const form = new FormData();
+    form.set("file", new Blob([png], {type: "image/png"}), "product.png");
+    const image = new Request("http://localhost" + prefix + path + "/photo", {method: "POST", body: form});
+    const media = await status(await runtime.dispatchFetch(image.url, {method: "POST",
+      headers: {authorization: "Bearer " + manager, "content-type": image.headers.get("content-type")},
+      body: await image.arrayBuffer()}), 201);
+    const body = {code: "MNG01", name: "Test tea", price_minor: 375, currency: "USD", category_id: "drinks", media_id: media.id};
+    const key = randomUUID();
+    await write(manager, path, {...body, category_id: "other-cat"}, 404);
+    await write(owner, path, {...body, price_minor: -1}, 400);
+    product = await write(manager, path, body, 201, key);
+    assert.deepEqual(await write(manager, path, body, 201, key), product);
+    await write(owner, path, body, 409);
+    const row = (await read(owner, path)).products.find(p => p.id === product.id);
+    assert.equal(row.price_minor, 375);
+    assert.deepEqual((await read(owner, path + "?q=mNg01")).products.map(p => p.id), [product.id]);
+    assert.deepEqual((await read(owner, path + "?q=Test%20tea")).products.map(p => p.id), [product.id]);
+    assert.deepEqual((await read(owner, path + "?q=no-such-item")).products, []);
+    assert.equal(row.category_name, "Drinks");
+    assert.equal(row.image_url, media.url);
+    assert.equal((await read(owner, "/catalog")).products.find(p => p.id === product.id).price_minor, 375);
+  } finally {
+    if (product) await prepare("DELETE FROM products WHERE id=?", product.id).run();
+    await prepare("DELETE FROM price_lists WHERE id='manage-test-normal'").run();
+  }
+});
+
+test("POS product management pages through 20 products at a time", async () => {
+  const profile = await newProfile("Manage pagination", {catalog_mode: "category"});
+  const token = await start(profile);
+  const ids = Array.from({length: 45}, (_, i) => "manage-scroll-" + String(i).padStart(2, "0"));
+  try {
+    await db.batch(ids.map(id => prepare(`INSERT INTO products(id,business_id,category_id,name,slug,price_cents)
+      VALUES(?,'cafe','drinks',?,?,1)`, id, "Manage scroll " + id, id)));
+    const pages = [];
+    for (let page = 1; page <= 3; page++) {
+      pages.push(await read(token, "/manage/products?q=Manage%20scroll&page=" + page + (page === 1 ? "" : "&page_size=20")));
+    }
+    assert.deepEqual(pages.map(page => page.products.length), [20,20,5]);
+    assert.deepEqual(pages.map(page => page.has_more), [true,true,false]);
+    assert.deepEqual(pages.flatMap(page => page.products.map(row => row.id)), ids);
+  } finally {
+    await prepare("DELETE FROM products WHERE business_id='cafe' AND id LIKE 'manage-scroll-%'").run();
+  }
+});
+
+test("POS product management filters and sorts the whole catalog before paging", async () => {
+  const profile = await newProfile("Manage filters", {catalog_mode: "category"});
+  const token = await start(profile);
+  const settings = await prepare("SELECT selling_settings_json FROM businesses WHERE id='cafe'").first("selling_settings_json");
+  const ids = ["manage-filter-a", "manage-filter-b", "manage-filter-c", "manage-filter-d"];
+  const [a,b,c,d] = ids;
+  try {
+    await db.batch([
+      prepare(`UPDATE businesses SET selling_settings_json=json_set(selling_settings_json,'$.revenue_groups',json(?))
+        WHERE id='cafe'`, JSON.stringify([
+          {id: "general", name: "General", enabled: true},
+          {id: "manage-disabled", name: "Old group", enabled: true},
+        ])),
+      prepare(`INSERT INTO categories(id,business_id,parent_id,name,slug,is_active) VALUES
+        ('manage-filter-cat-a','cafe','drinks','Same category','manage-filter-cat-a',1),
+        ('manage-filter-cat-b','cafe','drinks','Same category','manage-filter-cat-b',0)`),
+      ...[
+        [a,"Zebra","SORT02","manage-filter-cat-a","general",8,1,0,0,0,"2025-01-01"],
+        [b,"Apple","SORT03","manage-filter-cat-a","general",2,1,1,0,1,"2025-01-03"],
+        [c,"Apple","SORT01","manage-filter-cat-b","manage-disabled",2,0,1,1,0,"2025-01-02"],
+        [d,"Mango","SORT04","manage-filter-cat-b","general",5,0,0,1,1,"2025-01-04"],
+      ].map(([id,name,code,category,revenue,price,available,featured,open,kitchen,created]) => prepare(
+        `INSERT INTO products(id,business_id,name,slug,code,category_id,revenue_group,price_cents,
+          is_available,is_featured,is_open_product,allow_send_to_kitchen,created_at)
+          VALUES(?,'cafe',?,?,?,?,?,?,?,?,?,?,?)`,
+        id, "Manage filter " + name, id, code, category, revenue, price, available, featured, open, kitchen, created)),
+      prepare(`INSERT INTO products(id,business_id,category_id,name,slug,price_cents)
+        VALUES('manage-filter-foreign','other','other-cat','Manage filter Foreign','manage-filter-foreign',0)`),
+    ]);
+    // A group may be disabled after products have been assigned to it.
+    await prepare(`UPDATE businesses SET selling_settings_json=json_set(selling_settings_json,
+      '$.revenue_groups[1].enabled',json('false')) WHERE id='cafe'`).run();
+    const page = query => read(token, "/manage/products?q=Manage%20filter" + (query ? "&" + query : ""));
+    const ordered = async query => (await page(query)).products.map(row => row.id);
+    assert.deepEqual(await ordered("sort=name"), [b,c,d,a]);
+    assert.deepEqual(await ordered("sort=name_desc"), [a,d,b,c]);
+    assert.deepEqual(await ordered("sort=code"), [c,a,b,d]);
+    assert.deepEqual(await ordered("sort=newest"), [d,b,c,a]);
+    assert.deepEqual(await ordered("sort=category"), [b,a,c,d]);
+    assert.deepEqual(await ordered("sort=price_desc"), [a,d,b,c]);
+    const pages = [];
+    for (let number = 1; number <= 4; number++) pages.push(await page("sort=price_asc&page_size=1&page=" + number));
+    assert.deepEqual(pages.flatMap(p => p.products.map(row => row.id)), [b,c,d,a]);
+    assert.deepEqual(pages.map(p => p.has_more), [true,true,true,false]);
+    assert.equal(pages[1].filter_options, undefined);
+    const options = pages[0].filter_options;
+    assert.equal(options.categories.find(row => row.id === "manage-filter-cat-b").is_active, 0);
+    assert.equal(options.revenue_groups.find(row => row.id === "manage-disabled").enabled, false);
+    assert.ok(!options.categories.some(row => row.id === "other-cat"));
+    assert.deepEqual(await ordered("category_id=manage-filter-cat-b"), [c,d]);
+    assert.deepEqual(await ordered("category_id=other-cat"), []);
+    assert.deepEqual(await ordered("revenue_group=manage-disabled"), [c]);
+    assert.deepEqual(await ordered("revenue_group=general"), [b,d,a]);
+    for (const [key, positive, negative] of [
+      ["is_available",[b,a],[c,d]], ["is_featured",[b,c],[d,a]],
+      ["is_open_product",[c,d],[b,a]], ["allow_send_to_kitchen",[b,d],[c,a]],
+    ]) {
+      assert.deepEqual(await ordered(key + "=1"), positive);
+      assert.deepEqual(await ordered(key + "=0"), negative);
+      await read(token, "/manage/products?" + key + "=true", 400);
+    }
+    const combined = await page("category_id=manage-filter-cat-b&revenue_group=manage-disabled&is_available=0&is_featured=1&is_open_product=1&allow_send_to_kitchen=0&sort=price_asc");
+    assert.deepEqual(combined.products.map(row => row.id), [c]);
+    assert.equal(combined.products[0].is_available, false);
+    assert.equal(combined.products[0].is_open_product, true);
+    await read(token, "/manage/products?sort=__proto__", 400);
+    await read(token, "/manage/products?sort=price_cents%20DESC", 400);
+    await read(token, "/manage/products?category_id='", 400);
+    await read(token, "/manage/products?revenue_group=bad%20group", 400);
+    await read(token, "/manage/products?language=en%3B", 400);
+    await db.batch([
+      prepare("UPDATE products SET name_en=? WHERE id=?", "Manage filter Beta", a),
+      prepare("UPDATE products SET name_en=? WHERE id=?", "Manage filter Zulu", b),
+      prepare("UPDATE products SET name_en='   ' WHERE id=?", c),
+      prepare("UPDATE products SET name_en='' WHERE id=?", d),
+      prepare("UPDATE categories SET name_en='Z category' WHERE id='manage-filter-cat-a'"),
+    ]);
+    assert.deepEqual(await ordered("sort=name&language=en"), [c,a,d,b]);
+    assert.deepEqual(await ordered("sort=category&language=en"), [c,d,a,b]);
+    const localized = await page("category_id=manage-filter-cat-a&language=en");
+    assert.equal(localized.products[0].category_name, "Z category");
+  } finally {
+    await prepare("DELETE FROM products WHERE id LIKE 'manage-filter-%'").run();
+    await prepare("DELETE FROM categories WHERE id LIKE 'manage-filter-cat-%'").run();
+    await prepare("UPDATE businesses SET selling_settings_json=? WHERE id='cafe'", settings).run();
+  }
+});
+
+test("POS product management inherits category code series and replays generated codes once", async () => {
+  const profile = await newProfile("Manage category codes", {catalog_mode: "category"});
+  const token = await start(profile);
+  const path = "/manage/products";
+  const series = "manage-code-series", ownSeries = "manage-own-series";
+  await db.batch([
+    prepare("INSERT INTO price_lists(id,business_id,name,is_normal) SELECT 'manage-series-normal','cafe','Normal Rate',1 WHERE NOT EXISTS(SELECT 1 FROM price_lists WHERE business_id='cafe' AND is_normal=1)"),
+    prepare(`INSERT INTO document_series(id,business_id,name,table_name,template,reset,digits)
+      VALUES(?,'cafe','Manage codes','products','MNG-A-','continues',4),
+      (?,'cafe','Manage child codes','products','MNG-B-','continues',4)`, series, ownSeries),
+    prepare(`INSERT INTO categories(id,business_id,parent_id,name,slug,product_code_series_id)
+      VALUES('manage-root','cafe',NULL,'Manage root','manage-root',?),
+      ('manage-child','cafe','manage-root','Manage child','manage-child',NULL),
+      ('manage-own','cafe','manage-root','Manage own','manage-own',?)`, series, ownSeries),
+  ]);
+  const products = [];
+  try {
+    const categories = (await read(token, "/manage/categories")).categories;
+    const child = categories.find(row => row.id === "manage-child");
+    assert.equal(child.product_code_series_id, null);
+    assert.equal(child.effective_product_code_series_id, series);
+    assert.equal(categories.find(row => row.id === "manage-own").effective_product_code_series_id, ownSeries);
+    const body = {name: "Auto code product", category_id: child.id, price_minor: 100, currency: "USD"};
+    const key = randomUUID();
+    const first = await write(token, path, body, 201, key);
+    products.push(first.id);
+    assert.equal(first.code, "MNG-A-0001");
+    assert.deepEqual(await write(token, path, body, 201, key), first);
+    const concurrent = await Promise.all([1,2].map(i => write(token, path, {...body, name: "Concurrent auto code " + i}, 201)));
+    products.push(...concurrent.map(row => row.id));
+    assert.deepEqual(concurrent.map(row => row.code).sort(), ["MNG-A-0002", "MNG-A-0003"]);
+    const manual = await write(token, path, {...body, code: "MNG-MANUAL"}, 201);
+    products.push(manual.id);
+    assert.equal(manual.code, "MNG-MANUAL");
+    assert.equal(await prepare("SELECT current FROM document_series WHERE id=?", series).first("current"), 3);
+    const overridden = await write(token, path, {...body, category_id: "manage-own"}, 201);
+    products.push(overridden.id);
+    assert.equal(overridden.code, "MNG-B-0001");
+    await write(token, path, {...body, category_id: "drinks"}, 400);
+    await write(token, path, {...body, category_id: "other-cat"}, 404);
+    await write(token, path, {...body, code: 123}, 400);
+  } finally {
+    if (products.length) await db.batch(products.map(id => prepare("DELETE FROM products WHERE id=?", id)));
+    await prepare("DELETE FROM categories WHERE id IN ('manage-child','manage-own')").run();
+    await prepare("DELETE FROM categories WHERE id='manage-root'").run();
+    await prepare("DELETE FROM document_series WHERE id IN (?,?)", series, ownSeries).run();
+    await prepare("DELETE FROM price_lists WHERE id='manage-series-normal'").run();
+  }
+});
+
+
 test("product POS options round-trip through the editor API and register catalog", async () => {
   const profile = await newProfile("Product POS options", { catalog_mode: "category", selected_ids: ["drinks"] });
   const token = await start(profile);
@@ -1299,7 +1540,18 @@ test("POS catalog scopes products and nodes to a menu or submenu", async () => {
     await catalog("?menu_id=missing-menu", 404);
     await catalog("?menu_id=", 400);
     const categoryProfile = await newProfile("Category without menu filter", { catalog_mode: "category" });
-    await read(await start(categoryProfile), "/catalog?menu_id=main-menu", 400);
+    const categoryToken = await start(categoryProfile);
+    const categoryCatalog = await read(categoryToken, "/catalog");
+    const coffee = categoryCatalog.products.find(row => row.id === "coffee");
+    assert.deepEqual(coffee.menu_labels.map(menu => menu.name_en).sort(), ["Coffee", "Menu"]);
+    assert.deepEqual(Object.fromEntries(coffee.menu_labels.map(menu => [menu.id, menu.ancestor_ids.toSorted()])), {
+      "coffee-menu": ["main-menu"], "main-menu": [],
+    });
+    const nestedMenu = categoryCatalog.products.find(row => row.id === "food-product")
+      .menu_labels.find(menu => menu.id === "nested-test");
+    assert.deepEqual(nestedMenu.ancestor_ids.toSorted(), ["coffee-menu", "main-menu"]);
+    assert.deepEqual(coffee.menu_ids, []);
+    await read(categoryToken, "/catalog?menu_id=main-menu", 400);
   } finally {
     await db.batch([
       prepare("DELETE FROM menu_products WHERE business_id='cafe' AND menu_id IN ('main-menu','nested-test') AND product_id IN ('coffee','food-product')"),
@@ -2305,12 +2557,23 @@ test(
       prepare(`INSERT INTO restaurant_tables(id,business_id,branch_id,group_id,code,label,public_token)
         VALUES ('offline-table','cafe',?,'offline-floor','1','Table 1','offline-table-token')`, branch),
     ]);
+    // Continuous fixture series keep historical offline timestamps valid at month boundaries.
+    const smokeSeries = {};
+    for (const [kind, table] of [["working_day", "working_days"], ["cashier_shift", "cashier_shifts"], ["sale", "sales"]]) {
+      const series = await adminWrite("/document-series", "POST", {
+        name: "Offline smoke " + kind, table_name: table,
+        template: "SMOKE-" + kind.toUpperCase() + "-", reset: "continues", digits: 6,
+      }, 201);
+      smokeSeries[kind + "_series_id"] = series.id;
+    }
     const profile = await newProfile("Dart register", {
+      ...smokeSeries,
       table_mode: "required",
       working_day_enabled: true,
       cashier_shift_enabled: true,
     }, branch);
     const second = await newProfile("Dart retail", {
+      ...smokeSeries,
       table_mode: "disabled", working_day_enabled: true, cashier_shift_enabled: true,
     }, branch);
     const token = await start(profile);
@@ -2326,7 +2589,10 @@ test(
     try {
       const { stdout } = await exec(
         process.env.POS_DART_EXECUTABLE,
-        ["run", "tool/worker_sync_smoke.dart"],
+        [
+          process.env.POS_FLUTTER_TOOL_SNAPSHOT ?? resolve(process.env.POS_DART_EXECUTABLE, "../../../flutter_tools.snapshot"),
+          "test", "--no-pub", "--reporter=expanded", "tool/worker_sync_smoke_test.dart",
+        ],
         {
           cwd: resolve(root, "apps/pos"),
           env: {
@@ -2341,10 +2607,13 @@ test(
             POS_SMOKE_REVOKE_CASHIER_TOKEN: admin,
             POS_PRODUCT_ID: "coffee",
           },
-          timeout: 90_000,
+          timeout: 120_000,
+          maxBuffer: 4 * 1024 * 1024,
         },
       );
-      result = JSON.parse(stdout.trim().split(/\r?\n/).at(-1));
+      const output = stdout.split(/\r?\n/).find(line => line.includes("POS_SMOKE_RESULT "));
+      assert.ok(output, "Flutter smoke test did not report its result");
+      result = JSON.parse(output.slice(output.indexOf("POS_SMOKE_RESULT ") + "POS_SMOKE_RESULT ".length));
       assert.equal(await prepare("SELECT price_cents FROM products WHERE id='coffee'").first("price_cents"), 9.99);
     } finally {
       await db.batch([
@@ -2375,14 +2644,13 @@ test(
     assert.equal(reversal.total_minor, -251);
     assert.deepEqual(reversal.payments.map(row => row.amount_minor), [-125, -6000, 960]);
     assert.deepEqual(reversal.payments.map(row => row.reverses_payment_id), receipt.payments.map(row => row.id));
-    const refund = await read(token, `/cashier-shifts/${result.reversal_shift_id}`);
-    assert.equal(refund.closing_counts.find(row => row.payment_type_id === cash && row.currency === "USD").expected_minor, 375);
-    assert.equal(refund.closing_counts.find(row => row.payment_type_id === cashKHR && row.currency === "KHR").expected_minor, 4960);
-    assert.ok(refund.closing_counts.every(row => row.variance_minor === 0));
+    assert.equal(result.reversal_shift_id, result.last_shift_id);
+    assert.equal(result.reversal_day_id, result.day_id);
     const first = await read(token, `/cashier-shifts/${result.first_shift_id}`);
     assert.equal(first.closing_counts.find(row => row.currency === "KHR").expected_minor, 4000);
     const last = await read(token, `/cashier-shifts/${result.last_shift_id}`);
-    assert.equal(last.closing_counts.find(row => row.payment_type_id === cash && row.currency === "USD").expected_minor, 300);
+    assert.equal(last.closing_counts.find(row => row.payment_type_id === cash && row.currency === "USD").expected_minor, 175);
+    assert.equal(last.closing_counts.find(row => row.payment_type_id === cashKHR && row.currency === "KHR").expected_minor, 0);
     assert.ok(last.closing_counts.every(row => row.variance_minor === 0));
     const day = await read(token, `/working-days/${result.day_id}`);
     assert.equal(day.opened_at, result.opened_at);
@@ -3783,7 +4051,12 @@ test("store imports lock requested bills, preserve their quote, and support Canc
   const unlocked=await write(token,"/store-operations",event(2,"cancel_print_bill",{}),200);
   assert.equal(unlocked.status,"submitted");
   assert.equal((await write(token,"/store-operations",event(3,"submit_sale"))).status,"bill_requested");
-  const paid=await write(token,"/store-operations",event(4,"checkout",{...payload,payments:[cashPayment(200)]}));
+  const customer=await adminWrite("/customers","POST",{name:"Assigned after print"});
+  const paid=await write(token,"/store-operations",event(4,"checkout",{
+    ...payload,customer_id:customer.id,customer_name:customer.name,payments:[cashPayment(200)],
+  }));
+  assert.equal(paid.customer_id,customer.id);
+  assert.equal(paid.customer_name,customer.name);
   assert.equal(paid.status,"paid");
   assert.equal(paid.lines[0].base_price_override_minor,200);
 });
@@ -4166,6 +4439,14 @@ test("per-payment customer requirements preserve saved flags and reject Walk-in 
   const named = await write(token,"/sales",{lines:[coffee()],customer_id:customer.id});
   const paid = await write(token,"/sales/"+named.id+"/checkout",checkout(named,[requiredTender(named)]),200);
   assert.equal(paid.status,"paid");
+  const draft = await write(token,"/sales",{lines:[coffee()]});
+  const printed = await write(token,`/sales/${draft.id}/request-bill`,{revision:draft.revision},200);
+  const settled = await write(token,`/sales/${printed.id}/checkout`,{
+    ...checkout(printed,[requiredTender(printed)]),customer_id:customer.id,
+  },200);
+  assert.equal(settled.customer_id,customer.id);
+  assert.equal(settled.customer_name,"Selected customer");
+  assert.equal(settled.total_minor,printed.total_minor);
   const disabled = await adminWrite("/profiles/"+profile.id,"PATCH",{config:profileConfig({...settings,
     payment_types:payments.map(row=>({...row,require_customer:false})),
   })},200);
@@ -4776,6 +5057,90 @@ test("printer product assignment rejects foreign, invalid and unauthorized reque
   }
 });
 
+test("customer display settings round trip, version conflicts and profile preservation", async () => {
+  const profile = await newProfile('Customer display profile');
+  const token = await start(profile);
+  const original = await read(token, '/settings/customer-display');
+  assert.equal(original.settings.enabled, false);
+  assert.equal(original.settings.success_seconds, 6);
+  const settings = {...original.settings, enabled:true, auto_launch:true,
+    media:[{type:'image',url:'https://example.test/promotion.png'}], bank_qr:{[qr]:'https://example.test/bank.png'}};
+  const save = (settings, version, expected=200) => write(token,'/settings/customer-display',{settings,version},expected,randomUUID(),'PUT');
+  const result = await save(settings,original.version);
+  assert.deepEqual((await read(token,'/context')).profile.config.customer_display,settings);
+  assert.equal((await read(token,'/context')).capabilities.customer_display,true);
+  await save({...settings,success_seconds:8},result.version,400);
+  await save({...settings,media:[{type:'image',url:'file:///private'}]},result.version,400);
+  await save({...settings,bank_qr:{[cash]:'https://example.test/wrong.png'}},result.version,400);
+  await save(settings,original.version,409);
+  await adminWrite('/profiles/'+profile.id,'PATCH',{config:profileConfig({})},200);
+  assert.deepEqual((await read(token,'/context')).profile.config.customer_display,settings);
+  const active = await prepare('SELECT config_json FROM pos_profiles WHERE id=?',profile.id).first('config_json');
+  await prepare('UPDATE pos_profiles SET pending_config_json=? WHERE id=?',active,profile.id).run();
+  const latest = await read(token,'/settings/customer-display');
+  const revised = {...settings, success_seconds:7};
+  await save(revised,latest.version);
+  const pending = await prepare('SELECT pending_config_json FROM pos_profiles WHERE id=?',profile.id).first('pending_config_json');
+  assert.deepEqual(JSON.parse(pending).customer_display,revised);
+  const user='customer-display-staff';
+  await account(user,'cafe','editor');
+  await prepare("INSERT INTO pos_profile_grants(business_id,profile_id,user_id) VALUES('cafe',?,?)",profile.id,user).run();
+  const staff=await start(profile,await login(user));
+  await write(staff,'/settings/customer-display',{settings,version:latest.version},403,randomUUID(),'PUT');
+});
+
+test("customer display appearance validates and survives profile edits with URL-only images", async () => {
+  const profile=await newProfile('Customer display branding'),token=await start(profile);
+  const initial=await read(token,'/settings/customer-display');
+  const appearance={primary:'#aabbcc',item_size:32,font_scale:1.2,body_font:'arimo',heading_font:'moul',order_position:'left',
+    message_welcome:'Welcome to our café',logo_url:'https://example.test/logo.png',background_image_url:'https://example.test/background.jpg'};
+  const put=(settings,version,code=200)=>write(token,'/settings/customer-display',{settings,version},code,randomUUID(),'PUT');
+  const saved=await put({...initial.settings,appearance},initial.version);
+  assert.equal(saved.settings.appearance.primary,'#AABBCC');assert.equal(saved.settings.appearance.item_size,32);
+  assert.equal(saved.settings.appearance.message_welcome,appearance.message_welcome);
+  for(const invalid of [{primary:'blue'},{item_size:999},{font_scale:0},{body_font:'external-font'},{logo_url:'data:image/png;base64,secret'},{background_image_url:'file:///private.png'}]) {
+    await put({...saved.settings,appearance:{...saved.settings.appearance,...invalid}},saved.version,400);
+  }
+  await adminWrite('/profiles/'+profile.id,'PATCH',{config:profileConfig({})},200);
+  assert.deepEqual((await read(token,'/context')).profile.config.customer_display.appearance,saved.settings.appearance);
+  const raw=JSON.parse(await prepare('SELECT config_json FROM pos_profiles WHERE id=?',profile.id).first('config_json')).customer_display;
+  assert.equal(raw.appearance.logo_url,appearance.logo_url);assert.equal(raw.appearance.background_image_url,appearance.background_image_url);
+  assert.ok(!JSON.stringify(raw).includes('base64'));
+  const latest=await read(token,'/settings/customer-display');
+  const legacy={...latest.settings};delete legacy.appearance;
+  assert.deepEqual((await put(legacy,latest.version)).settings.appearance,saved.settings.appearance);
+  const beforeReset=await read(token,'/settings/customer-display');
+  const reset=await put({...beforeReset.settings,appearance:{}},beforeReset.version);
+  assert.equal(reset.settings.appearance.primary,'#124D42');assert.equal(reset.settings.appearance.logo_url,'');
+});
+
+test("customer display media upload validates format and business ownership", async () => {
+  const profile=await newProfile('Customer display media');
+  const token=await start(profile);
+  const upload=async(bytes,type,expected=201)=>{
+    const form=new FormData();form.set('file',new Blob([bytes],{type}),'display.png');
+    const serialized=new Request('http://localhost'+prefix+'/settings/customer-display/media',{method:'POST',body:form});
+    return status(await runtime.dispatchFetch(serialized.url,{
+      method:'POST',headers:{authorization:'Bearer '+token,'content-type':serialized.headers.get('content-type')},body:await serialized.arrayBuffer()}),expected);
+  };
+  await upload(new TextEncoder().encode('This is not a PNG image'),'image/png',400);
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=','base64');
+  const media=await upload(png,'image/png');
+  const initial=await read(token,'/settings/customer-display');
+  const settings={...initial.settings,enabled:true,media:[{type:'image',url:media.url,bytes:[1,2],base64:'secret',path:'C:/cache/local.png'}],bank_qr:{[qr]:media.url},appearance:{logo_url:media.url,background_image_url:media.url}};
+  await write(token,'/settings/customer-display',{settings,version:initial.version},200,randomUUID(),'PUT');
+  const row=await prepare('SELECT object_key FROM media WHERE id=?',media.url.split('/').at(-1)).first();
+  assert.ok(row.object_key.includes('/customer-display/'));
+  const config=JSON.parse(await prepare('SELECT config_json FROM pos_profiles WHERE id=?',profile.id).first('config_json')).customer_display;
+  assert.deepEqual(config.media,[{type:'image',url:media.url}]);
+  assert.equal(config.appearance.logo_url,media.url);
+  for(const forbidden of ['base64','secret','C:/cache','"bytes"'])assert.ok(!JSON.stringify(config).includes(forbidden));
+  await prepare("INSERT INTO media(id,business_id,object_key,filename,content_type,size_bytes) VALUES('cd-foreign','other','other/foreign.png','qr.png','image/png',68)").run();
+  const fresh=await read(token,'/settings/customer-display');
+  await write(token,'/settings/customer-display',{settings:{...settings,media:[{type:'image',url:'/media/cd-foreign'}]},version:fresh.version},400,randomUUID(),'PUT');
+  await write(token,'/settings/customer-display',{settings:{...settings,appearance:{logo_url:'/media/cd-foreign'}},version:fresh.version},400,randomUUID(),'PUT');
+});
+
 test("register thermal receipt settings round trip and survive profile edits", async () => {
   const series = await adminWrite("/document-series", "POST", {
     name: "Thermal receipt tests", table_name: "sales", template: "TEST-", reset: "continues", digits: 6,
@@ -5073,6 +5438,293 @@ async function saleTypeFixture(business) {
   return {business,branch,product,owner,token,manage,profile,discovery,options,patch,line,tender,settings,deliveryCompany};
 }
 
+test("Admin sale form creates and edits pending invoices with scoped catalog, quotes and revision guards", async () => {
+  const f = await saleTypeFixture("admin-sale-form");
+  const profile = await f.profile("Admin invoice", { tax_rules: [compoundTax], default_tax_rule_id: compoundTax.id });
+  const base = setup + "/sales";
+  const scoped = "?profile_id=" + profile.id;
+  const preflight = await request(base + scoped, null, "OPTIONS", undefined, undefined, {
+    origin: "https://admin.test", "access-control-request-method": "POST",
+    "access-control-request-headers": "content-type,authorization,idempotency-key",
+  });
+  assert.equal(preflight.status, 204);
+  assert.match(preflight.headers.get("access-control-allow-headers"), /idempotency-key/i);
+  const options = await status(await request(base + "/form-options", f.token), 200);
+  assert.ok(options.profiles.some(row => row.id === profile.id));
+  const customer = options.customers.find(row => row.is_walk_in);
+  assert.ok(customer);
+  const context = await status(await request(base + "/form-context" + scoped, f.token), 200);
+  assert.equal(context.unavailable, "");
+  assert.equal(context.currency, "USD");
+  assert.equal(context.sale_types.length, 4);
+  const catalog = await status(await request(base + "/products" + scoped + "&query=Coffee", f.token), 200);
+  assert.deepEqual(catalog.products.map(row => row.id), [f.product]);
+  assert.deepEqual((await status(await request(base + "/products" + scoped + "&query=missing", f.token), 200)).products, []);
+  assert.equal((await status(await request(base + "/products" + scoped + "&product_id=" + f.product, f.token), 200)).products[0].id, f.product);
+  const body = { customer_id: customer.id, sale_type: "take_away", table_id: null, guest_cover: null,
+    posting_date: context.business_date, tax_rule_id: compoundTax.id, note: "Admin invoice",
+    lines: [{ ...f.line, line_key: "admin-item", quantity: 2.5, discount_minor: 50, discount_note: "Offer" }] };
+  const quote = await status(await request(base + "/quote" + scoped, f.token, "POST", body), 200);
+  const key = randomUUID();
+  const save = { ...body, expected_total_minor: quote.totals.total_minor };
+  const sale = await status(await request(base + scoped, f.token, "POST", save, key), 201);
+  assert.equal(sale.total_minor, quote.totals.total_minor);
+  assert.equal(sale.status, "open");
+  assert.equal(sale.created_by_name, f.owner);
+  assert.equal((await status(await request(base + scoped, f.token, "POST", save, key), 201)).id, sale.id);
+  const editPath = base + "/" + sale.id + "/form";
+  const loaded = await status(await request(editPath, f.token), 200);
+  assert.equal(loaded.lines[0].quantity, 2.5);
+  const changes = { ...body, revision: sale.revision, note: "Changed", lines: [{ ...body.lines[0], quantity: 3 }] };
+  const updatedQuote = await status(await request(base + "/quote" + scoped, f.token, "POST", { ...changes, sale_id: sale.id }), 200);
+  const updated = await status(await request(editPath, f.token, "PATCH", { ...changes, expected_total_minor: updatedQuote.totals.total_minor }, randomUUID()), 200);
+  assert.equal(updated.revision, sale.revision + 1);
+  assert.equal(updated.lines[0].line_key, "admin-item");
+  assert.equal(updated.note, "Changed");
+  await status(await request(editPath, f.token, "PATCH", changes, randomUUID()), 409);
+  await status(await request(base + scoped, f.token, "POST", { ...save, move_table: true }, randomUUID()), 400);
+  await status(await request(base + "/form-options", null), 401);
+  await status(await request(base + "/form-context" + scoped, admin), 404);
+  await status(await request(editPath, admin), 404);
+  const editor = "admin-form-editor";
+  await account(editor, f.business, "editor");
+  const editorToken = (await status(await request("/api/auth/login", null, "POST", {
+    email: emailFor(editor), passwordProof: proofFor(emailFor(editor)), authVersion: version,
+  }), 200)).token;
+  await status(await request(base + "/form-options", editorToken), 403);
+  const native = await start(profile, f.discovery);
+  await write(native, "/sales/" + updated.id + "/checkout", {
+    revision: updated.revision, expected_total_minor: updated.total_minor, payments: [f.tender(updated.total_minor)],
+  }, 404);
+  const required = await f.profile("Shift required", { working_day_enabled: true, cashier_shift_enabled: true });
+  const requiredContext = await status(await request(base + "/form-context?profile_id=" + required.id, f.token), 200);
+  assert.equal(requiredContext.unavailable, "");
+  const independent = await status(await request(base + "?profile_id=" + required.id, f.token, "POST", { ...body, tax_rule_id: undefined }, randomUUID()), 201);
+  assert.equal(independent.working_day_id, null);
+  assert.equal(independent.shift_id, null);
+});
+
+test("Branch settings list scoped information and save validated tax rules with access and revision guards", async () => {
+  const f = await saleTypeFixture("branch-tax-settings");
+  const other = await saleTypeFixture("branch-tax-foreign");
+  const base = "/api/admin/branches", path = base + "/" + f.branch;
+  const get = async () => status(await request(path, f.token), 200);
+  const empty = await get();
+  assert.equal(empty.branch.name, "Sale types");
+  assert.equal(empty.branch.id, f.branch);
+  assert.deepEqual(empty.tax_settings, { tax_rules: [], default_tax_rule_id: null, revision: 0 });
+  const rules = [{ ...compoundTax, id: "branch-vat", tax_name: "Branch VAT" }];
+  const body = { revision: 0, tax_rules: rules, default_tax_rule_id: rules[0].id };
+  const patch = (fields, expected = 200) => request(path + "/tax-settings", f.token, "PATCH", fields).then(response => status(response, expected));
+  const saved = await patch(body);
+  assert.deepEqual(saved.tax_settings, { ...body, revision: 1 });
+  assert.deepEqual((await get()).tax_settings, saved.tax_settings);
+  await patch(body, 409);
+  for (const change of [
+    { tax_rules: [{ ...rules[0], tax_1_rate: -1 }] },
+    { tax_rules: [{ ...rules[0], tax_mode: "disabled" }] },
+    { tax_rules: [rules[0], rules[0]] },
+    { default_tax_rule_id: "foreign-default" },
+    { tax_rules: {} },
+  ]) await patch({ ...body, revision: 1, ...change }, 400);
+  assert.equal((await get()).tax_settings.revision, 1);
+  await status(await request(path, f.token, "PATCH", { revision: 1,
+    information: { name: "Must not save", phone: "", address: "" }, information_revision: empty.information_revision,
+    tax_rules: [{ ...rules[0], tax_mode: "disabled" }], default_tax_rule_id: rules[0].id }), 400);
+  assert.equal((await get()).branch.name, empty.branch.name);
+  await status(await request(path, null), 401);
+  await status(await request(path, other.token), 404);
+  await status(await request(path + "/tax-settings", other.token, "PATCH", body), 404);
+  await account("branch-tax-editor", f.business, "editor");
+  const editor = (await status(await request("/api/auth/login", null, "POST", {
+    email: emailFor("branch-tax-editor"), passwordProof: proofFor(emailFor("branch-tax-editor")), authVersion: version,
+  }), 200)).token;
+  await status(await request(base, editor), 200);
+  await status(await request(path, editor), 403);
+  await status(await request(path + "/tax-settings", editor, "PATCH", { ...body, revision: 1 }), 403);
+  const access = await status(await request("/api/admin/workspace-access", f.token), 200);
+  assert.ok(access.accessibleControlPages.includes("branches"));
+  assert.ok(!(await status(await request("/api/admin/workspace-access", editor), 200)).accessibleControlPages.includes("branches"));
+  await prepare("UPDATE businesses SET disabled_control_modules_json='[\"business\"]' WHERE id=?", f.business).run();
+  await status(await request(path, f.token), 403);
+  await status(await request(path + "/tax-settings", f.token, "PATCH", { ...body, revision: 1 }), 403);
+  assert.ok(!(await status(await request("/api/admin/workspace-access", f.token), 200)).accessibleControlPages.includes("branches"));
+});
+
+test("Branch information edits save with taxes, reject stale changes and keep default business contact details synchronized", async () => {
+  const f = await saleTypeFixture("branch-info-edits");
+  const path = "/api/admin/branches/" + f.branch;
+  const get = route => request(route || path, f.token).then(response => status(response, 200));
+  const patch = (route, body, expected = 200, who = f.token) => request(route, who, "PATCH", body).then(response => status(response, expected));
+  const initial = await get();
+  const information = { name: "  Riverside bakery  ", phone: " 012 345 678 ", address: " Street 1\nPhnom Penh " };
+  const saved = await patch(path, { revision: 0, information_revision: initial.information_revision, information,
+    tax_rules: [compoundTax], default_tax_rule_id: compoundTax.id });
+  assert.equal(saved.branch.name, "Riverside bakery");
+  assert.equal(saved.branch.phone, "012 345 678");
+  assert.equal(saved.branch.address, "Street 1\nPhnom Penh");
+  assert.equal(saved.tax_settings.revision, 1);
+  assert.deepEqual(saved.tax_settings.tax_rules, [compoundTax]);
+  assert.notEqual(saved.information_revision, initial.information_revision);
+  assert.equal((await get("/api/admin/branches")).branches.find(branch => branch.id === f.branch).name, "Riverside bakery");
+  assert.equal((await prepare("SELECT phone FROM businesses WHERE id=?", f.business).first()).phone, "");
+  for (const invalid of [{ ...information, name: " " }, { ...information, phone: 123 }, { ...information, address: "x".repeat(501) }])
+    await patch(path, { revision: 1, information_revision: saved.information_revision, information: invalid, tax_rules: [], default_tax_rule_id: null }, 400);
+  assert.deepEqual((await get()).tax_settings.tax_rules, [compoundTax], "invalid information must not save tax edits");
+  await patch(path, { revision: 0, information_revision: initial.information_revision, information }, 409);
+  await prepare("UPDATE branches SET name='Changed by another editor' WHERE id=?", f.branch).run();
+  await patch(path, { revision: 1, information_revision: saved.information_revision, information, tax_rules: [], default_tax_rule_id: null }, 409);
+  assert.deepEqual((await get()).tax_settings.tax_rules, [compoundTax]);
+  await patch(path, { revision: 1, information }, 404, admin);
+
+  const defaultId = await prepare("SELECT id FROM branches WHERE business_id=? AND is_default=1", f.business).first("id");
+  const defaultPath = "/api/admin/branches/" + defaultId;
+  const contacts = [{ label: "Main", number: "old phone" }, { label: "Delivery", number: "second phone" }];
+  const locations = [{ label: "Main", address: "Old address", mapUrl: "https://maps.example.test/main", showInMenu: true }, { label: "Warehouse", address: "Second address" }];
+  await prepare("UPDATE businesses SET phone='old phone',address='Old address',contact_numbers_json=?,locations_json=? WHERE id=?", JSON.stringify(contacts), JSON.stringify(locations), f.business).run();
+  const before = await get(defaultPath);
+  const primary = await patch(defaultPath, { revision: 0, information_revision: before.information_revision,
+    information: { name: "Main branch", phone: "new phone", address: "New address" } });
+  assert.equal(primary.branch.phone, "new phone");
+  assert.equal(primary.branch.address, "New address");
+  const business = await prepare("SELECT name,phone,address,contact_numbers_json,locations_json FROM businesses WHERE id=?", f.business).first();
+  assert.equal(business.name, f.business, "branch name is independent of the business name");
+  assert.equal(business.phone, "new phone");
+  assert.equal(business.address, "New address");
+  assert.deepEqual(JSON.parse(business.contact_numbers_json), [{ ...contacts[0], number: "new phone" }, contacts[1]]);
+  assert.deepEqual(JSON.parse(business.locations_json), [{ ...locations[0], address: "New address" }, locations[1]]);
+  const cleared = await patch(defaultPath, { revision: 1, information_revision: primary.information_revision,
+    information: { name: "Main branch", phone: "", address: "" } });
+  assert.equal(cleared.branch.phone, "");
+  assert.equal(cleared.branch.address, "");
+});
+
+test("Product searches support full Khmer names and literal wildcard characters without LIKE pattern errors", async () => {
+  const f = await saleTypeFixture("khmer-product-search");
+  const name = "ឆាខាត់ណាផ្សិតខ្មៅ";
+  await prepare("UPDATE products SET name_km=?,code='101_%',name_en='STIR-FRIED BABY BROCCOLI' WHERE id=?", name, f.product).run();
+  const base = setup + "/sales/products?branch_id=" + f.branch + "&query=";
+  for (const query of [name, "ខាត់ណា", "stir-fried baby", "101_%"])
+    assert.deepEqual((await status(await request(base + encodeURIComponent(query), f.token), 200)).products.map(row => row.id), [f.product]);
+  assert.deepEqual((await status(await request(base + encodeURIComponent("%no-match"), f.token), 200)).products, []);
+  assert.equal((await status(await request(base + "&product_id=" + f.product, f.token), 200)).products[0].id, f.product);
+});
+
+test("Admin sales without a POS profile use branch tax rules for quotes, discounts, balances and saved bills", async () => {
+  const f = await saleTypeFixture("admin-branch-taxes");
+  await prepare("UPDATE products SET price_cents=10 WHERE id=?", f.product).run();
+  const vat = { ...compoundTax, id: "branch-vat-10", tax_name: "Branch VAT 10%", tax_2_rate: 0, tax_3_rate: 0 };
+  const inclusive = { ...vat, id: "branch-included", tax_mode: "inclusive", tax_name: "Included VAT" };
+  const taxPath = "/api/admin/branches/" + f.branch + "/tax-settings";
+  await status(await request(taxPath, f.token, "PATCH", { revision: 0, tax_rules: [vat, inclusive], default_tax_rule_id: vat.id }), 200);
+  const base = setup + "/sales", scope = "?branch_id=" + f.branch;
+  const context = await status(await request(base + "/form-context" + scope, f.token), 200);
+  assert.deepEqual(context.taxes.tax_rules, [vat, inclusive]);
+  assert.equal(context.taxes.default_tax_rule_id, vat.id);
+  const body = { branch_id: f.branch, profile_id: null, sale_type: "take_away", posting_date: context.business_date,
+    lines: [{ ...f.line, line_key: "branch-tax-item", quantity: 2, discount_minor: 200 }],
+    payments: [{ id: randomUUID(), ...f.tender(100), payment_date: context.business_date }] };
+  const quote = fields => request(base + "/quote" + scope, f.token, "POST", fields).then(response => status(response, 200));
+  const quoted = await quote(body);
+  assert.equal(quoted.totals.subtotal_minor, 2000);
+  assert.equal(quoted.totals.discount_minor, 200);
+  assert.equal(quoted.totals.tax_minor, 180);
+  assert.equal(quoted.totals.total_minor, 1980);
+  assert.equal(quoted.balance_minor, 1880);
+  const sale = await status(await request(base + scope, f.token, "POST", { ...body, expected_total_minor: 1980 }, randomUUID()), 201);
+  assert.equal(sale.profile_id, null);
+  assert.equal(sale.tax_mode, "exclusive");
+  assert.equal(sale.tax_minor, 180);
+  assert.equal(sale.receipt.tax_rule_id, vat.id);
+  assert.equal(sale.balance_minor, 1880);
+  assert.equal((await quote({ ...body, apply_tax: false })).totals.tax_minor, 0);
+  const inclusiveBody = { ...body, apply_tax: true, tax_rule_id: inclusive.id, tax_mode: "exclusive", payments: [] };
+  const included = await quote(inclusiveBody);
+  assert.equal(included.totals.tax_minor, 162);
+  assert.equal(included.totals.total_minor, 1780);
+  await status(await request(base + scope, f.token, "POST", { ...inclusiveBody, expected_total_minor: 1780 }, randomUUID()), 400);
+  const { tax_mode: ignoredMode, ...includedSave } = inclusiveBody;
+  const includedSale = await status(await request(base + scope, f.token, "POST", { ...includedSave, expected_total_minor: 1780 }, randomUUID()), 201);
+  assert.equal(includedSale.tax_mode, "inclusive", "the selected branch rule owns the tax mode");
+  assert.equal(includedSale.tax_minor, 162);
+  assert.equal(includedSale.total_minor, 1780);
+  assert.equal(JSON.parse(includedSale.tax_rule_json).tax_mode, "inclusive");
+  const profile = await f.profile("No tax register");
+  const profileContext = await status(await request(base + "/form-context" + scope + "&profile_id=" + profile.id, f.token), 200);
+  assert.deepEqual(profileContext.taxes.tax_rules, []);
+  assert.equal((await status(await request(base + "/quote" + scope + "&profile_id=" + profile.id, f.token, "POST", { ...body, profile_id: profile.id }), 200)).totals.tax_minor, 0);
+  await status(await request(base + "/quote" + scope, f.token, "POST", { ...body, tax_rule_id: "another-branch-rule" }), 400);
+  await status(await request(taxPath, f.token, "PATCH", { revision: 1, tax_rules: [{ ...vat, tax_1_rate: 20 }], default_tax_rule_id: vat.id }), 200);
+  const reopened = await status(await request(base + "/" + sale.id + "/form", f.token), 200);
+  assert.equal(reopened.tax_minor, 180);
+  assert.equal(JSON.parse(reopened.tax_rule_json).tax_1_rate, 10);
+});
+
+test("Admin sale form supports branch-only invoices, dated partial payments and full settlement", async () => {
+  const f = await saleTypeFixture("admin-branch-payments");
+  const base = setup + "/sales";
+  const options = await status(await request(base + "/form-options", f.token), 200);
+  assert.equal(options.profiles.length, 0);
+  const branch = options.branches.find(row => row.id === f.branch);
+  assert.ok(branch);
+  const customer = options.customers.find(row => row.is_walk_in);
+  const scope = "?branch_id=" + branch.id;
+  const context = await status(await request(base + "/form-context" + scope, f.token), 200);
+  assert.equal(context.unavailable, "");
+  assert.equal(context.tables.length, 0);
+  assert.ok((await status(await request(base + "/products" + scope, f.token), 200)).products.some(product => product.id === f.product));
+  const body = { branch_id: branch.id, profile_id: null, working_day_id: null, shift_id: null,
+    customer_id: customer.id, sale_type: "take_away", posting_date: "2026-12-01",
+    lines: [{ ...f.line, line_key: "branch-item", quantity: 2, unit: "cup" }],
+    payments: [{ id: randomUUID(), ...f.tender(100), payment_date: "2026-11-30", reference: "Deposit" }] };
+  const key = randomUUID();
+  const partial = await status(await request(base + scope, f.token, "POST", body, key), 201);
+  assert.equal(partial.branch_id, branch.id);
+  assert.equal(partial.profile_id, null);
+  assert.equal(partial.working_day_id, null);
+  assert.equal(partial.shift_id, null);
+  assert.equal(partial.payment_status, "partially_paid");
+  assert.equal(partial.paid_minor, 100);
+  assert.equal(partial.balance_minor, 300);
+  assert.equal(partial.lines[0].unit, "cup");
+  assert.equal(partial.payments[0].payment_date, "2026-11-30");
+  assert.match(partial.document_number, /^ADM-/);
+  await status(await request(base + scope, f.token, "POST", body, key), 201);
+  assert.equal((await status(await request(base + "/" + partial.id + "/form", f.token), 200)).payments.length, 1);
+  const closedDay = "admin-payment-prior-day";
+  await prepare("INSERT INTO working_days(id,business_id,branch_id,business_date,timezone,opened_at,opened_by,closed_at,closed_by) VALUES(?,?,?,'2026-12-01','Asia/Phnom_Penh','2026-12-01T00:00:00Z',?,'2026-12-01T12:00:00Z',?)", closedDay, f.business, branch.id, f.owner, f.owner).run();
+  await prepare("UPDATE sales SET working_day_id=? WHERE id=?", closedDay, partial.id).run();
+  const more = { ...body, working_day_id: closedDay, revision: partial.revision, payments: [
+    { id: randomUUID(), ...f.tender(100), payment_date: "2026-12-01" },
+    { id: randomUUID(), ...f.tender(200), payment_date: "2026-12-02", reference: "Balance" },
+  ] };
+  const paid = await status(await request(base + "/" + partial.id + "/form", f.token, "PATCH", more, randomUUID()), 200);
+  assert.equal(paid.payment_status, "paid");
+  assert.equal(paid.status, "paid");
+  assert.equal(paid.balance_minor, 0);
+  assert.equal(paid.payments.length, 3);
+  assert.deepEqual(paid.payments.map(payment => payment.payment_date), ["2026-11-30", "2026-12-01", "2026-12-02"]);
+  const list = await status(await request(base + "?branch_id=" + branch.id, f.token), 200);
+  assert.ok(list.sales.some(row => row.id === partial.id && row.payment_status === "paid"));
+  const detail = await status(await request(base + "/" + partial.id, f.token), 200);
+  assert.equal(detail.payments[2].payment_date, "2026-12-02");
+  await status(await request(base + "/" + partial.id + "/form", f.token, "PATCH", { ...more, revision: paid.revision,
+    payments: [{ id: randomUUID(), ...f.tender(1), payment_date: "2026-12-03" }] }, randomUUID()), 400);
+  await status(await request(base + scope, f.token, "POST", { ...body, payments: [{ ...body.payments[0], payment_date: "2026-02-30" }] }, randomUUID()), 400);
+  const noBranch = { ...body, branch_id: undefined, payments: [] };
+  const auto = await status(await request(base, f.token, "POST", noBranch, randomUUID()), 201);
+  assert.equal(auto.branch_id, (options.branches.find(row => row.is_default) || options.branches[0]).id);
+  const removableBody = { ...body, payments: [], lines: [{ ...f.line, line_key: "remove-first" }, { ...f.line, line_key: "keep-second" }] };
+  const removable = await status(await request(base, f.token, "POST", removableBody, randomUUID()), 201);
+  const removed = await status(await request(base + "/" + removable.id + "/form", f.token, "PATCH", { ...removableBody,
+    revision: removable.revision, lines: [removableBody.lines[1]] }, randomUUID()), 200);
+  assert.equal(removed.lines.length, 1);
+  assert.equal(removed.lines[0].line_key, "keep-second");
+  const removedDetail = await status(await request(base + "/" + removable.id, f.token), 200);
+  assert.equal(removedDetail.voided_lines[0].line_key, "remove-first");
+  assert.deepEqual((await prepare("PRAGMA foreign_key_check").all()).results, []);
+});
+
 test("new custom sale types can submit and pay without a table while profile restrictions remain enforced",async()=>{
   const f=await saleTypeFixture('sale-types-custom-counter');
   const profile=await f.profile('Custom counter',{table_mode:'required',allowed_sale_types:null});
@@ -5255,6 +5907,67 @@ async function seriesFixture(name) {
   const get=id=>manage("/"+id);
   return {...f,manage,create,get};
 }
+
+test("Admin sale form shares document-series counters with POS and allows linked duplicate manual numbers", async () => {
+  const f = await seriesFixture('admin-sale-numbering');
+  const series = await f.create({ template: 'BACK-{YYYY}-', reset: 'yearly' });
+  const base = setup + '/sales';
+  const options = await status(await request(base + '/form-options', f.token), 200);
+  assert.ok(options.document_series.some(row => row.id === series.id));
+  assert.ok(options.document_series.every(row => row.table_name === 'sales'));
+  const customer = options.customers.find(row => row.is_walk_in);
+  const body = { branch_id: f.branch, profile_id: null, customer_id: customer.id, sale_type: 'take_away',
+    posting_date: '2026-12-02', document_series_id: series.id, document_number: null,
+    lines: [{ ...f.line, line_key: 'numbered-item' }], payments: [] };
+  const key = randomUUID();
+  const first = await status(await request(base, f.token, 'POST', body, key), 201);
+  assert.equal(first.document_number, 'BACK-2026-0001');
+  assert.equal(first.document_series_id, series.id);
+  assert.equal((await status(await request(base, f.token, 'POST', body, key), 201)).id, first.id);
+  assert.equal((await f.get(series.id)).current, 1);
+  const nativeProfile = await f.profile('Shared series register', { sale_series_id: series.id });
+  const native = await start(nativeProfile, f.discovery);
+  let posSale = await write(native, '/sales', { lines: [f.line], posting_date: '2026-12-02' });
+  posSale = await write(native, '/sales/' + posSale.id + '/checkout', {
+    revision: posSale.revision, expected_total_minor: posSale.total_minor, payments: [f.tender(posSale.total_minor)],
+  }, 200);
+  assert.equal(posSale.document_number, 'BACK-2026-0002');
+  const third = await status(await request(base, f.token, 'POST', body, randomUUID()), 201);
+  assert.equal(third.document_number, 'BACK-2026-0003');
+  const manualBody = { ...body, document_number: 'MANUAL-42' };
+  const manual = await status(await request(base, f.token, 'POST', manualBody, randomUUID()), 201);
+  const otherBranch = options.branches.find(branch => branch.id !== f.branch);
+  assert.ok(otherBranch);
+  const duplicate = await status(await request(base, f.token, 'POST', { ...manualBody, branch_id: otherBranch.id }, randomUUID()), 201);
+  assert.equal(duplicate.document_number, 'MANUAL-42');
+  assert.equal(duplicate.duplicate_count, 1);
+  assert.equal(duplicate.duplicate_sales[0].id, manual.id);
+  assert.equal((await f.get(series.id)).current, 3, 'manual numbers do not consume the automatic counter');
+  for (const suffix of ['', '/form']) {
+    const opened = await status(await request(base + '/' + manual.id + suffix, f.token), 200);
+    assert.equal(opened.duplicate_count, 1);
+    assert.equal(opened.duplicate_sales[0].id, duplicate.id);
+  }
+  const matches = await status(await request(base + '/document-number-matches?document_number=manual-42&exclude_id=' + manual.id, f.token), 200);
+  assert.equal(matches.duplicate_count, 1);
+  assert.equal(matches.duplicate_sales[0].id, duplicate.id);
+  const changed = await status(await request(base + '/' + duplicate.id + '/form', f.token, 'PATCH', {
+    ...manualBody, branch_id: otherBranch.id, revision: duplicate.revision, document_number: 'MANUAL-43',
+  }, randomUUID()), 200);
+  assert.equal(changed.duplicate_count, 0);
+  assert.equal((await status(await request(base + '/' + manual.id, f.token), 200)).duplicate_count, 0);
+  const foreign = await seriesFixture('admin-numbering-other');
+  const foreignOptions = await status(await request(base + '/form-options', foreign.token), 200);
+  await status(await request(base, foreign.token, 'POST', { ...manualBody, branch_id: foreign.branch,
+    document_series_id: undefined, customer_id: foreignOptions.customers.find(row => row.is_walk_in).id,
+    lines: [{ ...foreign.line, line_key: 'foreign-line' }],
+  }, randomUUID()), 201);
+  assert.equal((await status(await request(base + '/document-number-matches?document_number=MANUAL-42&exclude_id=' + manual.id, f.token), 200)).duplicate_count, 0);
+  await status(await request(base, f.token, 'POST', { ...body, document_series_id: foreignOptions.document_series[0].id }, randomUUID()), 404);
+  const wrongTable = (await f.manage()).document_series.find(row => row.table_name === 'working_days');
+  await status(await request(base, f.token, 'POST', { ...body, document_series_id: wrongTable.id }, randomUUID()), 404);
+  await status(await request(base + '/document-number-matches?document_number=MANUAL-42', null), 401);
+});
 test("document series CRUD validates templates, is tenant isolated and supports safe manual resets",async()=>{
   const f=await seriesFixture("series-crud");
   const initial=await f.manage();assert.equal(initial.document_series.length,3);
@@ -5934,6 +6647,73 @@ test("revenue groups CRUD uses tenant business JSON with revision, access and re
   await f.directory("","GET",undefined,403);
 });
 
+test("category default revenue groups are optional, tenant isolated and reference protected",async()=>{
+  const f=await revenueFixture("category-revenue-default"),foreign=await revenueFixture("category-revenue-foreign");
+  const food=(await f.create("Food")).revenue_group,other=(await foreign.create("Foreign group")).revenue_group;
+  const inactive=(await f.create("Retired",{enabled:false})).revenue_group;
+  const api=async(path,method="GET",body,expected=200,token=f.token)=>status(await request("/api/admin/"+path,token,method,body),expected);
+  const create=(body,expected=201)=>api("categories","POST",{nameKm:"Category",...body},expected);
+  const blank=await create({});
+  assert.equal(await prepare("SELECT default_revenue_group FROM categories WHERE id=?",blank.id).first("default_revenue_group"),null);
+  const category=await create({default_revenue_group:food.id});
+  const detail=async()=> (await api("catalog")).categories.find(row=>row.id===category.id);
+  assert.equal((await detail()).defaultRevenueGroup,food.id);
+  await api("categories/"+category.id,"PUT",{nameKm:"Renamed"});
+  assert.equal((await detail()).defaultRevenueGroup,food.id,"Older category editors preserve the saved default");
+  await f.remove(food.id,409);
+  for(const value of [other.id,inactive.id,"missing",123,false,{}]) {
+    await create({defaultRevenueGroup:value},400);
+    await api("categories/"+category.id,"PUT",{nameKm:"Rejected",defaultRevenueGroup:value},400);
+  }
+  assert.equal((await detail()).defaultRevenueGroup,food.id);
+  await api("categories/"+category.id,"PUT",{nameKm:"Foreign edit",defaultRevenueGroup:other.id},404,foreign.token);
+  await assert.rejects(prepare("UPDATE categories SET default_revenue_group=? WHERE id=?",other.id,category.id).run(),/CATEGORY_DEFAULT_REVENUE_GROUP_CHANGED/);
+  await assert.rejects(prepare("INSERT INTO categories(id,business_id,name,slug,default_revenue_group) VALUES (?,?,?,?,?)","foreign-category-default",foreign.business,"Foreign","foreign-default",food.id).run(),/CATEGORY_DEFAULT_REVENUE_GROUP_CHANGED/);
+  await f.edit(food.id,{enabled:false});
+  await api("categories/"+category.id,"PUT",{nameKm:"Keep inactive default",defaultRevenueGroup:food.id});
+  assert.equal((await detail()).defaultRevenueGroup,food.id);
+  await create({defaultRevenueGroup:food.id},400);
+  await api("categories/"+category.id,"PUT",{nameKm:"Clear default",defaultRevenueGroup:""});
+  assert.equal((await detail()).defaultRevenueGroup,null);
+  await f.edit(food.id,{enabled:true});
+  await api("categories/"+category.id,"PUT",{nameKm:"Set default",defaultRevenueGroup:food.id});
+  await api("categories/"+category.id,"PUT",{nameKm:"Clear nullable",default_revenue_group:null});
+  assert.equal((await detail()).defaultRevenueGroup,null);
+  assert.equal((await f.remove(food.id)).deleted,true);
+});
+
+test("new products inherit category revenue groups only when an explicit group is not selected",async()=>{
+  const f=await revenueFixture("product-category-revenue"),foreign=await revenueFixture("product-category-revenue-foreign");
+  const food=(await f.create("Food")).revenue_group,drinks=(await f.create("Drinks")).revenue_group,other=(await foreign.create("Other")).revenue_group;
+  const api=async(path,method="GET",body,expected=200)=>status(await request("/api/admin/"+path,f.token,method,body),expected);
+  const category=await api("categories","POST",{nameKm:"Food category",defaultRevenueGroup:food.id},201);
+  const body={nameKm:"Inherited product",categoryId:category.id,priceCents:2};
+  const created=[];
+  for(const option of [{},{revenueGroup:""},{revenueGroup:null},{revenue_group:"  "}]) {
+    const product=await api("products","POST",{...body,...option},201);created.push(product);
+    assert.equal(product.revenueGroup,food.id);
+    assert.equal(await prepare("SELECT revenue_group FROM products WHERE id=?",product.id).first("revenue_group"),food.id);
+  }
+  const override=await api("products","POST",{...body,revenueGroup:drinks.id},201);
+  assert.equal(override.revenueGroup,drinks.id);
+  const snakeOverride=await api("products","POST",{...body,revenue_group:drinks.id},201);
+  assert.equal(snakeOverride.revenueGroup,drinks.id);
+  for(const revenueGroup of [other.id,"missing",false,123])await api("products","POST",{...body,revenueGroup},400);
+  await f.edit(food.id,{enabled:false});
+  await api("products","POST",body,400);
+  assert.equal((await api("products","POST",{...body,revenueGroup:drinks.id},201)).revenueGroup,drinks.id);
+  await f.edit(food.id,{enabled:true});
+  await api("categories/"+category.id,"PUT",{nameKm:"New default",defaultRevenueGroup:drinks.id});
+  assert.equal((await api("products","POST",body,201)).revenueGroup,drinks.id);
+  await api("products/"+created[0].id,"PUT",{...body,nameKm:"Keep saved classification"});
+  assert.equal(await prepare("SELECT revenue_group FROM products WHERE id=?",created[0].id).first("revenue_group"),food.id);
+  const profile=await f.profile("Category inheritance sales"),token=await start(profile,f.discovery);
+  const sale=await write(token,"/sales",{lines:[{product_id:created[0].id,quantity:1}]});
+  assert.equal(sale.lines[0].revenue_group,food.id);
+  await api("categories/"+category.id,"PUT",{nameKm:"No default",defaultRevenueGroup:null});
+  await api("products","POST",body,400);
+});
+
 test("revenue group is required for new products and validates business, activity and catalog output",async()=>{
   const f=await revenueFixture("revenue-products"),foreign=await revenueFixture("revenue-products-foreign");
   const food=(await f.create("Food")).revenue_group,other=(await foreign.create("Other")).revenue_group;
@@ -6281,6 +7061,7 @@ test('Control module visibility persists independently of pages and blocks modul
   const otherBefore=await access(other.token);
   const profile=await f.profile('Module independent POS'),posToken=await start(profile,f.discovery);
   assert.ok((await access()).includes('bookings'));assert.ok((await access()).includes('telegramNotifications'));
+  assert.ok((await access()).includes('branches'), 'Branches inherit existing Business plan access');
   await status(await request('/api/admin/bookings',f.token),200);
   assert.deepEqual(await set(['menu']),{disabledControlPages:['priceLists'],disabledControlModules:['menu']});
   let detail=await rpc('detail');assert.deepEqual(detail.business.disabledControlModules,['menu']);assert.deepEqual(detail.business.disabledControlPages,['priceLists']);
@@ -6297,7 +7078,13 @@ test('Control module visibility persists independently of pages and blocks modul
   assert.ok((await access()).every(page=>!['business','users','telegramNotifications'].includes(page)));
   await set(['service']);
   for(const path of ['/api/admin/bookings','/api/admin/orders'])assert.equal((await status(await request(path,f.token),403)).code,'CONTROL_PAGE_DISABLED');
-  assert.ok((await access()).every(page=>!['orders','bookings','tables'].includes(page)));
+  assert.ok((await access()).every(page=>!['orders','bookings'].includes(page)));
+  assert.ok((await access()).includes('tables'), 'Table Management belongs to Selling');
+  await status(await request('/api/admin/tables',f.token),200);
+  await set(['selling']);
+  assert.ok(!(await access()).includes('tables'));
+  assert.equal((await status(await request('/api/admin/tables',f.token,'POST',{}),403)).code,'CONTROL_PAGE_DISABLED');
+  await set(['service']);
   assert.equal(await prepare('SELECT enabled FROM business_booking_settings WHERE business_id=?',f.business).first('enabled'),1);
   for(const invalid of [['design'],['menu','menu'],'menu',null,[1]])await set(invalid,['priceLists'],400);
   await rpc('set',{disabledControlPages:[],disabledControlModules:[]},403,'');
@@ -6564,6 +7351,114 @@ test("Admin operation details reconcile live and closed shifts and enforce page,
   await get("/cashier-shifts/" + shift.id, 403, support);
 });
 
+test("Admin operation summary reports reconcile guests, taxes, revenue groups, all transactions and void reasons", async () => {
+  const f = await saleTypeFixture("operation-summary-report");
+  const foreign = await saleTypeFixture("operation-summary-other");
+  await db.batch([
+    prepare("UPDATE businesses SET selling_settings_json=json_set(selling_settings_json,'$.revenue_groups',json(?)) WHERE id=?", JSON.stringify([{ id: "general", name: "Food", enabled: true }, { id: "drinks", name: "Drink", enabled: true }]), f.business),
+    prepare("UPDATE products SET price_cents=1000 WHERE id=?", f.product),
+  ]);
+  const drinkId = f.business + "_drink";
+  await prepare("INSERT INTO products(id,business_id,category_id,name,slug,price_cents,revenue_group) SELECT ?,business_id,category_id,'Juice','juice',500,'drinks' FROM products WHERE id=?", drinkId, f.product).run();
+  const qrReport = await adminWrite("/payment-types", "POST", { name: "Report QR", kind: "qr", currency: "USD" }, 201, f.token);
+  const config = { working_day_enabled: true, cashier_shift_enabled: true, prompt_guest_cover: true, tax_rules: [compoundTax], default_tax_rule_id: compoundTax.id,
+    payment_types: [{ ...f.settings.payment_types[0], allow_cash_float: true }, { id: qrReport.id, currency: "USD", allow_cash_float: false }] };
+  const profile = await f.profile("Main counter", config);
+  const secondProfile = await f.profile("Garden bar", config);
+  const native = await start(profile, f.discovery);
+  const day = await write(native, "/working-days", {});
+  const shift = await write(native, "/cashier-shifts", { opening_cash: [f.tender(1000)] });
+  await write(native, "/cashier-shifts/" + shift.id + "/cash-floats", { ...f.tender(250), kind: "cash_in", reason: "Top up" });
+  await write(native, "/cashier-shifts/" + shift.id + "/cash-floats", { ...f.tender(100), kind: "cash_out", reason: "Safe drop" });
+  const api = (kind, id, token = f.token, expected = 200) => adminWrite(`/${kind}/${id}/summary-report`, "GET", undefined, expected, token);
+  assert.equal((await api("cashier-shifts", shift.id)).sales.length, 0);
+  let bill = await write(native, "/sales", { lines: [f.line, { product_id: drinkId, quantity: 1 }], guest_cover: 3, bill_discount: { amount_minor: 100, note: "Loyalty discount" } });
+  bill = await write(native, "/sales/" + bill.id + "/checkout", { revision: bill.revision, expected_total_minor: bill.total_minor, tip_minor: 50, payments: [f.tender(bill.total_minor + 50 - 100), { payment_type_id: qrReport.id, currency: "USD", amount_minor: 100 }] }, 200);
+  const cancelled = await write(native, "/sales", { lines: [f.line], guest_cover: 1 });
+  await write(native, "/sales/" + cancelled.id + "/cancel", { revision: cancelled.revision, reason: "Customer left" }, 200);
+  let returned = await write(native, "/sales", { lines: [f.line], guest_cover: 2 });
+  returned = await write(native, "/sales/" + returned.id + "/checkout", { revision: returned.revision, expected_total_minor: returned.total_minor, payments: [f.tender(returned.total_minor)] }, 200);
+  const reversal = await write(native, "/sales/" + returned.id + "/reverse", { reason: "Returned meal" });
+  const report = await api("cashier-shifts", shift.id);
+  assert.equal(report.kind, "cashier-shifts");
+  assert.equal(report.record.document_number, shift.document_number);
+  assert.deepEqual(report.profiles, ["Main counter"]);
+  assert.equal(report.sales[0].paid_bills, 2);
+  assert.equal(report.sales[0].guests, 5, "refunds must not count the original guests again");
+  assert.equal(report.sales[0].billed_minor, bill.total_minor + returned.total_minor);
+  assert.equal(report.sales[0].amount_minor, bill.total_minor);
+  assert.equal(report.sales[0].tip_minor, 50);
+  assert.equal(report.products.reduce((sum, product) => sum + product.quantity_units, 0), 2000);
+  assert.equal(report.products.reduce((sum, product) => sum + product.subtotal_minor, 0), bill.subtotal_minor);
+  assert.equal(report.cash_drawers.length, 1, "QR payments must not create a cash drawer");
+  assert.equal(report.cash_drawers[0].opening_minor, 1000);
+  assert.equal(report.cash_drawers[0].cash_in_minor, 250);
+  assert.equal(report.cash_drawers[0].cash_out_minor, 100);
+  assert.equal(report.cash_drawers[0].sales_minor, bill.total_minor + 50 - 100);
+  assert.equal(report.cash_drawers[0].expected_minor, 1150 + bill.total_minor + 50 - 100);
+  assert.equal(report.cash_drawers[0].declared_minor, null);
+  assert.equal(report.cash_movements.length, 3);
+  assert.ok(report.cash_movements.some(movement => movement.reason === "Safe drop"));
+  assert.equal(report.taxes.reduce((sum, tax) => sum + tax.amount_minor, 0), bill.tax_minor);
+  assert.ok(report.taxes.some(tax => tax.name === compoundTax.tax_1_name && tax.rate === compoundTax.tax_1_rate));
+  assert.equal(report.revenue_groups.reduce((sum, group) => sum + group.amount_minor, 0), bill.subtotal_minor - bill.discount_minor);
+  assert.deepEqual(report.revenue_groups.map(group => group.name).sort(), ["Drink", "Food"]);
+  assert.equal(report.payments.reduce((sum, payment) => sum + payment.amount_minor, 0), bill.total_minor + 50);
+  assert.deepEqual(report.transactions.map(row => row.id).sort(), [bill.id, returned.id].sort());
+  assert.equal(report.transactions.find(row => row.id === bill.id).tip_minor, 50);
+  assert.equal(report.void_bills.find(row => row.id === cancelled.id).reason, "Customer left");
+  assert.equal(report.void_bills.find(row => row.id === reversal.id).reason, "Returned meal");
+  const otherNative = await start(secondProfile, f.discovery);
+  const otherShift = await write(otherNative, "/cashier-shifts", {});
+  let gardenBill = await write(otherNative, "/sales", { lines: [f.line], guest_cover: 1 });
+  gardenBill = await write(otherNative, "/sales/" + gardenBill.id + "/checkout", { revision: gardenBill.revision, expected_total_minor: gardenBill.total_minor, payments: [f.tender(gardenBill.total_minor)] }, 200);
+  const dayReport = await api("working-days", day.id);
+  assert.deepEqual(dayReport.profiles, ["Garden bar", "Main counter"]);
+  assert.equal(dayReport.sales[0].paid_bills, 3);
+  assert.equal(dayReport.sales[0].guests, 6);
+  assert.equal(dayReport.sales[0].amount_minor, bill.total_minor + gardenBill.total_minor);
+  assert.equal(dayReport.transactions.length, 3);
+  assert.equal(dayReport.void_bills.length, 2);
+  assert.equal(dayReport.cash_drawers.length, 2);
+  assert.equal(dayReport.products.reduce((sum, product) => sum + product.quantity_units, 0), 3000);
+  const drawerPreview = await reconciliation(native, shift);
+  await write(native, "/cashier-shifts/" + shift.id + "/close", { activity_revision: drawerPreview.activity_revision,
+    counts: drawerPreview.counts.map(row => ({ payment_type_id: row.payment_type_id, currency: row.currency,
+      declared_minor: row.expected_minor - (row.payment_type_id === f.tender(0).payment_type_id ? 5 : 0),
+      note: row.payment_type_id === f.tender(0).payment_type_id ? "Short five cents" : undefined })) }, 200);
+  const closedDrawerReport = await api("cashier-shifts", shift.id);
+  assert.equal(closedDrawerReport.cash_drawers[0].declared_minor, report.cash_drawers[0].expected_minor - 5);
+  assert.equal(closedDrawerReport.cash_drawers[0].variance_minor, -5);
+  assert.equal(closedDrawerReport.cash_drawers[0].note, "Short five cents");
+  assert.equal((await api("working-days", day.id)).cash_drawers.find(row => row.shift_id === otherShift.id).declared_minor, null);
+  assert.equal((await api("cashier-shifts", otherShift.id)).transactions.length, 1);
+  const nativeShift = await read(native, '/cashier-shifts/' + shift.id + '/summary?include_bills=true');
+  assert.deepEqual(nativeShift.revenue_rows.map(row => row.name).sort(), ['Drink', 'Food']);
+  assert.equal(nativeShift.revenue_rows.reduce((sum, row) => sum + row.amount_minor, 0), bill.subtotal_minor - bill.discount_minor);
+  assert.equal(nativeShift.sales[0].guests, 5);
+  assert.equal(nativeShift.bill_rows.find(row => row.id === cancelled.id).reason, 'Customer left');
+  const nativeDay = await read(native, '/working-days/' + day.id + '/summary?include_bills=true');
+  assert.deepEqual(nativeDay.profile_names, ['Garden bar', 'Main counter']);
+  assert.equal(nativeDay.sales[0].guests, 6);
+  assert.equal(nativeDay.revenue_rows.reduce((sum, row) => sum + row.amount_minor, 0),
+    bill.subtotal_minor - bill.discount_minor + gardenBill.subtotal_minor - gardenBill.discount_minor);
+  const catalog = await read(native, '/catalog');
+  assert.equal(catalog.products.find(row => row.id === f.product).revenue_group_name, 'Food');
+  const support = await supportSessionFor(f.business);
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[\"salesList\",\"posProfiles\"]' WHERE id=?", f.business).run();
+  for (const [kind, id] of [["working-days", day.id], ["cashier-shifts", shift.id]]) {
+    await api(kind, id, support);
+    await api(kind, id, foreign.token, 404);
+    await api(kind, "missing-id", f.token, 404);
+    await adminWrite(`/${kind}/${id}/summary-report`, "POST", {}, 404, f.token);
+  }
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[\"cashierShifts\"]' WHERE id=?", f.business).run();
+  await api("cashier-shifts", shift.id, f.token, 403);
+  await api("working-days", day.id);
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[\"workingDays\"]' WHERE id=?", f.business).run();
+  await api("working-days", day.id, support, 403);
+});
+
 test("Admin Sales filters combine date range, search, status, customer and table before pagination",async()=>{
   const f=await saleTypeFixture("admin-sales-filters");
   const profile=await f.profile("Filter register"),native=await start(profile,f.discovery);
@@ -6819,6 +7714,50 @@ test('Sale reports expose independent endpoints with closed sales, payments and 
     await get(kind,'',403); await adminWrite(`/reports/${kind}/options`,'GET',undefined,403,f.token);
     await get('sale-summary');
   }
+});
+
+test('Top Sale ranks products, categories and serve tables with consistent Top N pages and snapshots', async () => {
+  const f = await saleTypeFixture('top-sale-ranking');
+  const profile = await f.profile('Ranking counter');
+  const insert = (table, data) => prepare(`INSERT INTO ${table}(${Object.keys(data).join(',')}) VALUES (${Object.keys(data).map(() => '?').join(',')})`, ...Object.values(data)).run();
+  const get = (suffix = '', expected = 200, token = f.token) => adminWrite('/reports/top-sale?from=2026-11-01&to=2026-11-30' + suffix, 'GET', undefined, expected, token);
+  await insert('table_groups', {id:'rank-floor',business_id:f.business,branch_id:f.branch,name:'Ranking floor'});
+  for (let index=0; index<3; index++) await insert('restaurant_tables', {id:'rank-table-'+index,business_id:f.business,branch_id:f.branch,group_id:'rank-floor',code:'T'+index,label:'Table '+index,public_token:randomUUID()});
+  for (let index=1; index<=22; index++) {
+    const id='rank-sale-'+String(index).padStart(2,'0'), table=index===22?null:'rank-table-'+index%3;
+    await insert('sales', {id,business_id:f.business,branch_id:f.branch,profile_id:profile.id,status:'paid',business_date:'2026-11-01',currency:'USD',secondary_exchange_rate:'4000',tax_mode:'exclusive',tax_rate_bps:0,
+      subtotal_minor:index*100,discount_minor:0,tax_minor:0,total_minor:index*100,guest_cover:1,table_id:table,table_label:table?'Table '+index%3:null,customer_id:'rank-guest',customer_name:'Guest',receipt_json:'{}',
+      created_at:'2026-11-01T01:00:00Z',updated_at:'2026-11-01T05:00:00Z',settled_at:'2026-11-01T05:00:00Z',created_by:f.owner,updated_by:f.owner});
+    await insert('sale_products', {id:'rank-line-'+index,sale_id:id,line_number:1,product_id:'rank-product-'+index,product_name:'Product '+index,category_id:'rank-category-'+index%2,category_name:'Category '+index%2,revenue_group:'general',quantity:index,unit_price_minor:100,price_list_id:'normal',modifiers_json:'[]',subtotal_minor:index*100,discount_minor:0,tax_minor:0,total_minor:index*100,allow_discount:1});
+  }
+  const ten=await get();
+  assert.equal(ten.meta.group_by,'product'); assert.equal(ten.meta.top_limit,10);
+  assert.equal(ten.rows.length,10); assert.equal(ten.pagination.total,10); assert.equal(ten.chart_rows.length,10);
+  assert.equal(ten.rows[0].label,'Product 22'); assert.equal(ten.rows[9].label,'Product 13');
+  assert.equal(ten.rows.reduce((sum,row)=>sum+row.total_minor,0),17500);
+  assert.equal(ten.summary.bills,22); assert.equal(ten.summary.total_minor,25300,'KPIs cover all matching sales');
+  const first=await get('&top_limit=20&page_size=10'), second=await get('&top_limit=20&page_size=10&page=2');
+  assert.equal(first.rows.length,10); assert.equal(second.rows.length,10); assert.equal(second.pagination.total,20);
+  assert.equal(first.chart_rows.length,20); assert.equal(second.chart_rows.length,20);
+  for (const output of ['print','export']) {
+    const snapshot=await get('&top_limit=20&output='+output);
+    assert.equal(snapshot.meta.top_limit,20); assert.deepEqual(snapshot.rows,[...first.rows,...second.rows]);
+    assert.deepEqual(snapshot.chart_rows,first.chart_rows); assert.deepEqual(snapshot.summary,first.summary);
+  }
+  for (const limit of [50,100]) assert.equal((await get('&top_limit='+limit)).pagination.total,22);
+  const quantity=await get('&sort_by=quantity'); assert.equal(quantity.rows[0].quantity,22); assert.equal(quantity.rows.length,10);
+  const categories=await get('&group_by=category&top_limit=20');
+  assert.equal(categories.meta.group_by,'category'); assert.equal(categories.chart_interval,'category'); assert.equal(categories.rows.length,2);
+  assert.equal(categories.rows.reduce((sum,row)=>sum+row.total_minor,0),25300);
+  const tables=await get('&group_by=table');
+  assert.equal(tables.meta.group_by,'table'); assert.equal(tables.chart_interval,'table'); assert.equal(tables.rows.length,3);
+  assert.ok(tables.rows.every(row=>row.id.startsWith('rank-table-')));
+  assert.equal(tables.summary.bills,21); assert.equal(tables.summary.total_minor,23100);
+  assert.equal(tables.rows.reduce((sum,row)=>sum+row.total_minor,0),23100);
+  assert.equal((await get('&group_by=table&table_id=rank-table-1')).rows.length,1);
+  assert.equal((await get('&group_by=category&profile_id=missing')).rows.length,0);
+  assert.equal((await get('&top_limit=20',200,admin)).rows.length,0,'tenant isolation');
+  for (const suffix of ['&top_limit=0','&top_limit=5','&top_limit=21','&top_limit=1000','&top_limit=abc','&group_by=date','&group_by=revenue_group']) await get(suffix,400);
 });
 
 test('Sale Summary report reconciles all dimensions, pages, filters and access', async () => {
@@ -7172,6 +8111,10 @@ test('currency rounding owner policy, strict settlement, receipts, reports and r
   assert.equal((await read(f.token,'/sales')).sales.find(row=>row.id===sale.id).currency_rounding_minor,10);
   const report=await read(f.token,'/cashier-shifts/'+shift.id+'/summary');
   assert.equal(report.sales[0].currency_rounding_minor,10);assert.equal(report.sales[0].amount_minor,417950);
+  const printable = await adminWrite('/cashier-shifts/'+shift.id+'/summary-report','GET',undefined,200,f.admin);
+  assert.equal(printable.record.working_day_id,null);
+  assert.equal(printable.sales[0].currency_rounding_minor,10);
+  assert.equal(printable.transactions.find(row=>row.id===sale.id).currency_rounding_minor,10);
   const dashboard=await adminWrite('/dashboard?from='+paid.business_date+'&to='+paid.business_date,'GET',undefined,200,f.admin);
   assert.equal(dashboard.summary.net_minor,417950);assert.equal(dashboard.summary.currency_rounding_minor,10);
   assert.equal(dashboard.summary.collected_minor,417960);assert.equal(dashboard.summary.conversion_rounding_minor,0);
@@ -7320,4 +8263,372 @@ test("Admin table plan separates live occupancy from today's table totals and sc
     await prepare('UPDATE businesses SET disabled_control_pages_json=? WHERE id=?',JSON.stringify(disabled),f.business).run();
     await get('',403);await status(await request(imagePath,f.token),403);assert.equal((await access()).includes('tablePlan'),false);
   }
+});
+
+
+test("native shift and working day reports include merge destinations and cash drawer activity", async () => {
+  const f = await saleTypeFixture("native-report-merge-cash");
+  const paymentId = f.settings.payment_types[0].id;
+  const profile = await f.profile("Merge counter", {
+    working_day_enabled: true, cashier_shift_enabled: true,
+    payment_types: [{ id: paymentId, currency: "USD", allow_cash_float: true }],
+  });
+  const native = await start(profile, f.discovery);
+  const day = await write(native, "/working-days", {});
+  const shift = await write(native, "/cashier-shifts", { opening_cash: [f.tender(1000)] });
+  await write(native, "/cashier-shifts/" + shift.id + "/cash-floats", { ...f.tender(200), kind: "cash_in", reason: "Top up" });
+  await write(native, "/cashier-shifts/" + shift.id + "/cash-floats", { ...f.tender(100), kind: "cash_out", reason: "Drop" });
+  let target = await write(native, "/sales", { lines: [f.line] });
+  target = await write(native, "/sales/" + target.id + "/checkout", {
+    revision: target.revision, expected_total_minor: target.total_minor, payments: [f.tender(target.total_minor)],
+  }, 200);
+  const source = await write(native, "/sales", { lines: [f.line] });
+  await write(native, "/sales/" + source.id + "/cancel", { revision: source.revision, reason: "Merge bill into " + target.id }, 200);
+  for (const [kind, id] of [["cashier-shifts", shift.id], ["working-days", day.id]]) {
+    const report = await read(native, "/" + kind + "/" + id + "/summary?include_bills=true");
+    const row = report.bill_rows.find(row => row.id === source.id);
+    assert.equal(row.reason, "Merge bill into " + target.id);
+    assert.equal(row.merged_into_bill_id, target.id);
+    assert.equal(row.merged_into_document_number, target.document_number);
+    assert.equal(report.cash.find(row => row.kind === "opening").amount_minor, 1000);
+    assert.equal(report.cash.find(row => row.kind === "cash_in").amount_minor, 200);
+    assert.equal(report.cash.find(row => row.kind === "cash_out").amount_minor, 100);
+    assert.equal(report.payments.filter(row => row.payment_kind === "cash").reduce((sum, row) => sum + row.amount_minor, 0), target.total_minor);
+  }
+});
+
+test('Admin sale form applies amount and percentage item discounts with optional tax, retaining no-tax edits', async () => {
+  const f = await saleTypeFixture('admin-discount-tax');
+  await prepare('UPDATE products SET price_cents=10 WHERE id=?', f.product).run();
+  const vat = { ...compoundTax, id: 'vat-10', tax_name: 'VAT 10%', tax_2_rate: 0, tax_3_rate: 0 };
+  const inclusive = { ...vat, id: 'vat-inclusive', tax_name: 'VAT included', tax_mode: 'inclusive' };
+  const profile = await f.profile('Invoice tax register', { tax_rules: [vat, inclusive], default_tax_rule_id: vat.id });
+  const base = setup + '/sales', scoped = '?profile_id=' + profile.id;
+  const options = await status(await request(base + '/form-options', f.token), 200);
+  const context = await status(await request(base + '/form-context' + scoped, f.token), 200);
+  const customer = options.customers.find(row => row.is_walk_in);
+  let body = { customer_id: customer.id, sale_type: 'take_away', posting_date: context.business_date,
+    apply_tax: true, tax_rule_id: vat.id,
+    lines: [{ ...f.line, line_key: 'discounted-item', quantity: 2, discount_minor: 300, discount_note: 'Offer' }] };
+  const quote = async input => status(await request(base + '/quote' + scoped, f.token, 'POST', input), 200);
+  const amount = await quote(body);
+  assert.equal(amount.lines[0].subtotal_minor, 2000);
+  assert.equal(amount.lines[0].discount_minor, 300);
+  assert.equal(amount.lines[0].tax_minor, 170);
+  assert.equal(amount.lines[0].total_minor, 1870);
+  assert.equal(amount.totals.discount_minor, 300);
+  assert.equal(amount.totals.tax_minor, 170);
+  assert.equal(amount.totals.total_minor, 1870);
+  let sale = await status(await request(base + scoped, f.token, 'POST', { ...body, expected_total_minor: 1870 }, randomUUID()), 201);
+  const edit = base + '/' + sale.id + '/form';
+  body = { ...body, sale_id: sale.id, lines: [{ ...body.lines[0], quantity: 3, discount_minor: 0, discount_bps: 1500 }] };
+  const percent = await quote(body);
+  assert.equal(percent.lines[0].discount_minor, 450);
+  assert.equal(percent.lines[0].tax_minor, 255);
+  assert.equal(percent.totals.total_minor, 2805);
+  const save = async (input, total) => {
+    const { sale_id, ...fields } = input;
+    sale = await status(await request(edit, f.token, 'PATCH', { ...fields, revision: sale.revision, expected_total_minor: total }, randomUUID()), 200);
+    assert.equal(sale.total_minor, total);
+    assert.equal(sale.lines[0].discount_minor, input.lines[0].discount_bps ? 450 : input.lines[0].discount_minor);
+  };
+  await save(body, 2805);
+  body = { ...body, apply_tax: false, tax_rule_id: null };
+  const noTax = await quote(body);
+  assert.equal(noTax.lines[0].tax_minor, 0);
+  assert.equal(noTax.totals.discount_minor, 450);
+  assert.equal(noTax.totals.total_minor, 2550);
+  await save(body, 2550);
+  const reopened = await status(await request(edit, f.token), 200);
+  assert.equal(reopened.tax_mode, 'disabled');
+  assert.equal(reopened.tax_rate_bps, 0);
+  assert.equal(reopened.receipt.apply_tax, false);
+  assert.equal(reopened.receipt.tax_rule_id, null);
+  const { apply_tax, tax_rule_id, ...legacy } = body;
+  assert.equal((await quote(legacy)).totals.tax_minor, 0, 'omitted fields must not restore profile default tax');
+  body = { ...body, apply_tax: true, tax_rule_id: inclusive.id, lines: [{ ...body.lines[0], discount_bps: null, discount_minor: 100 }] };
+  const included = await quote(body);
+  assert.equal(included.lines[0].subtotal_minor, 2727);
+  assert.equal(included.lines[0].discount_minor, 100);
+  assert.equal(included.totals.tax_minor, 263);
+  assert.equal(included.totals.total_minor, 2890);
+  await save(body, 2890);
+  assert.equal(sale.tax_mode, 'inclusive');
+  assert.equal(sale.receipt.apply_tax, true);
+  assert.equal(sale.receipt.tax_rule_id, inclusive.id);
+  await status(await request(base + '/quote' + scoped, f.token, 'POST', { ...body, apply_tax: 'true' }), 400);
+});
+
+test('Admin sale form whole-bill discounts recalculate tax and partial balances and persist edits', async () => {
+  const f = await saleTypeFixture('admin-bill-discount');
+  await prepare('UPDATE products SET price_cents=10 WHERE id=?', f.product).run();
+  const vat = { ...compoundTax, id: 'bill-vat', tax_name: 'VAT 10%', tax_2_rate: 0, tax_3_rate: 0 };
+  const inclusive = { ...vat, id: 'bill-included', tax_name: 'Included VAT', tax_mode: 'inclusive' };
+  const profile = await f.profile('Bill discounts', { tax_rules: [vat, inclusive], default_tax_rule_id: vat.id });
+  const base = setup + '/sales', scoped = '?profile_id=' + profile.id;
+  const options = await status(await request(base + '/form-options', f.token), 200);
+  const context = await status(await request(base + '/form-context' + scoped, f.token), 200);
+  let body = { customer_id: options.customers.find(row => row.is_walk_in).id, sale_type: 'take_away', posting_date: context.business_date,
+    tax_rule_id: vat.id, apply_tax: true, note: 'Customer note', bill_discount: { percent_bps: 1000 },
+    lines: [{ ...f.line, line_key: 'item-discount', discount_minor: 100 }, { ...f.line, line_key: 'bill-discount' }], payments: [] };
+  const getQuote = async input => status(await request(base + '/quote' + scoped, f.token, 'POST', input), 200);
+  const first = await getQuote(body);
+  assert.equal(first.bill_discount_base_minor, 1000);
+  assert.equal(first.totals.discount_minor, 200);
+  assert.equal(first.totals.tax_minor, 180);
+  assert.equal(first.totals.total_minor, 1980);
+  assert.equal(first.lines[0].discount_minor, 100);
+  assert.equal(first.lines[1].discount_minor, 0);
+  body.payments = [{ ...f.tender(1500), id: randomUUID(), payment_date: context.business_date }];
+  let sale = await status(await request(base + scoped, f.token, 'POST', { ...body, expected_total_minor: 1980 }, randomUUID()), 201);
+  assert.equal(sale.paid_minor, 1500);
+  assert.equal(sale.balance_minor, 480);
+  assert.equal(sale.payment_status, 'partially_paid');
+  assert.deepEqual(sale.bill_discount, { percent_bps: 1000, note: '' });
+  assert.equal(sale.note, 'Customer note');
+  const edit = base + '/' + sale.id + '/form';
+  body = { ...body, sale_id: sale.id, payments: [], bill_discount: { amount_minor: 200, note: 'Member' } };
+  const fixed = await getQuote(body);
+  assert.equal(fixed.totals.discount_minor, 300);
+  assert.equal(fixed.totals.tax_minor, 170);
+  assert.equal(fixed.totals.total_minor, 1870);
+  assert.equal(fixed.balance_minor, 370);
+  const save = async (input, total) => {
+    const { sale_id, ...fields } = input;
+    sale = await status(await request(edit, f.token, 'PATCH', { ...fields, revision: sale.revision, expected_total_minor: total }, randomUUID()), 200);
+  };
+  await save(body, 1870);
+  const reopened = await status(await request(edit, f.token), 200);
+  assert.deepEqual(reopened.bill_discount, { amount_minor: 200, note: 'Member' });
+  assert.equal(reopened.balance_minor, 370);
+  const moreItems = await getQuote({ ...body, lines: [body.lines[0], { ...body.lines[1], quantity: 2 }] });
+  assert.equal(moreItems.totals.total_minor, 2970);
+  assert.equal(moreItems.totals.tax_minor, 270);
+  assert.equal(moreItems.balance_minor, 1470);
+  await status(await request(base + '/quote' + scoped, f.token, 'POST', { ...body, bill_discount: { percent_bps: 10000 } }), 400);
+  // Omitting a bill discount retains it; null explicitly removes it.
+  const { bill_discount, ...omitted } = body;
+  assert.equal((await getQuote(omitted)).totals.total_minor, 1870);
+  body = { ...body, bill_discount: null };
+  assert.equal((await getQuote(body)).balance_minor, 590);
+  await save(body, 2090);
+  assert.equal(sale.bill_discount, null);
+  body = { ...body, tax_rule_id: inclusive.id, bill_discount: { amount_minor: 100 } };
+  const included = await getQuote(body);
+  assert.equal(included.totals.discount_minor, 200);
+  assert.equal(included.totals.tax_minor, 162);
+  assert.equal(included.totals.total_minor, 1780);
+  assert.equal(included.balance_minor, 280);
+  body.payments = [{ ...f.tender(280), id: randomUUID(), payment_date: context.business_date }];
+  await save(body, 1780);
+  assert.equal(sale.payment_status, 'paid');
+  assert.equal(sale.balance_minor, 0);
+  assert.equal(sale.payments.length, 2);
+  for (const invalid of [{ amount_minor: 1, percent_bps: 1000 }, { percent_bps: 10001 }, { amount_minor: -1 }])
+    await status(await request(base + '/quote' + scoped, f.token, 'POST', { ...body, payments: [], bill_discount: invalid }), 400);
+});
+
+test('Admin sale tax-discount matrix keeps quotes, saved totals and partial balances consistent in both tax modes', async () => {
+  // Each pair of prices represents the same 100.00 pretax item: 100.00 + tax
+  // or 110.00/115.50 including tax. Expected amounts are hand-calculated.
+  const cases = [
+    { name: 'no discounts', item: {}, bill: null, off: 0, taxes: [2000, 2000, 3100, 3100, 2000] },
+    { name: 'item amount', item: { discount_minor: 2000 }, bill: null, off: 2000, taxes: [1800, 1800, 2790, 3000, 2000] },
+    { name: 'item percentage', item: { discount_bps: 2000 }, bill: null, off: 2000, taxes: [1800, 1800, 2790, 3000, 2000] },
+    { name: 'bill amount', item: {}, bill: { amount_minor: 2000 }, off: 2000, taxes: [1800, 1800, 2790, 3000, 2000] },
+    { name: 'bill percentage', item: {}, bill: { percent_bps: 1000 }, off: 2000, taxes: [1800, 1800, 2790, 3000, 2000] },
+    { name: 'item amount and bill percentage', item: { discount_minor: 2000 }, bill: { percent_bps: 1000 }, off: 3000, taxes: [1700, 1700, 2635, 2950, 2000] },
+    { name: 'item percentage and bill amount', item: { discount_bps: 2000 }, bill: { amount_minor: 2000 }, off: 4000, taxes: [1600, 1600, 2480, 2900, 2000] },
+    { name: 'bill amount capped to eligible items', item: { discount_minor: 2000 }, bill: { amount_minor: 50000 }, off: 12000, taxes: [800, 800, 1240, 2500, 2000] },
+    { name: 'full item and bill discounts', item: { discount_bps: 10000 }, bill: { percent_bps: 10000 }, off: 20000, taxes: [0, 0, 0, 2100, 2000] },
+  ];
+  const simple = { ...compoundTax, tax_2_rate: 0, tax_3_rate: 0 };
+  const families = [
+    { name: 'tax-one-after-discount', rule: simple, included: 11000 },
+    { name: 'tax-three-after-discount', rule: { ...simple, tax_1_rate: 0, tax_3_rate: 10 }, included: 11000 },
+    { name: 'compound-after-discount', rule: { ...compoundTax, tax_3_rate: 0, calculate_tax_2_after_discount: true }, included: 11550 },
+    { name: 'compound-mixed-discount-bases', rule: { ...compoundTax, tax_3_rate: 0, calculate_tax_1_after_discount: false, calculate_tax_2_after_discount: true }, included: 11550 },
+    { name: 'tax-before-discount', rule: { ...simple, calculate_tax_1_after_discount: false }, included: 11000 },
+  ];
+  for (const currency of ['USD', 'KHR']) {
+    const f = await saleTypeFixture('tax-discount-matrix-' + currency.toLowerCase());
+    let paymentType = f.settings.payment_types[0].id;
+    if (currency === 'KHR') {
+      await prepare("UPDATE businesses SET currency='KHR',secondary_exchange_rate='0.00025' WHERE id=?", f.business).run();
+      paymentType = (await adminWrite('/payment-types', 'POST', { name: 'Matrix KHR', payment_type_group: 'Cash', currency: 'KHR' }, 201, f.token)).id;
+    }
+    const rules = families.flatMap(family => ['exclusive', 'inclusive'].map(mode => ({ ...family.rule, id: family.name + '-' + mode, tax_name: family.name + ' ' + mode, tax_mode: mode })));
+    await status(await request('/api/admin/branches/' + f.branch + '/tax-settings', f.token, 'PATCH', { revision: 0, tax_rules: rules, default_tax_rule_id: rules[0].id }), 200);
+    const base = setup + '/sales', scope = '?branch_id=' + f.branch;
+    const context = await status(await request(base + '/form-context' + scope, f.token), 200);
+    const quote = (body, expected = 200) => request(base + '/quote' + scope, f.token, 'POST', body).then(response => status(response, expected));
+    for (const [familyIndex, family] of families.entries()) for (const mode of ['exclusive', 'inclusive']) {
+      const unitMinor = mode === 'inclusive' ? family.included : 10000;
+      await prepare('UPDATE products SET price_cents=? WHERE id=?', unitMinor / (currency === 'USD' ? 100 : 1), f.product).run();
+      const template = { branch_id: f.branch, profile_id: null, sale_type: 'take_away', posting_date: context.business_date,
+        apply_tax: true, tax_rule_id: family.name + '-' + mode };
+      let saved;
+      for (const scenario of cases) {
+        const label = `${currency} / ${family.name} / ${mode} / ${scenario.name}`;
+        const tax = scenario.taxes[familyIndex], total = 20000 - scenario.off + tax;
+        const paid = scenario.name.startsWith('full') ? 0 : 5000;
+        const body = { ...template, bill_discount: scenario.bill,
+          lines: [{ ...f.line, line_key: 'item-off', ...scenario.item }, { ...f.line, line_key: 'bill-off' }],
+          payments: paid ? [{ id: randomUUID(), payment_type_id: paymentType, currency, amount_minor: paid, payment_date: context.business_date }] : [] };
+        const result = await quote(body);
+        assert.equal(result.totals.subtotal_minor, 20000, label + ' subtotal');
+        assert.equal(result.totals.discount_minor, scenario.off, label + ' discounts');
+        assert.equal(result.totals.tax_minor, tax, label + ' tax');
+        assert.equal(result.totals.tax_1_amount + result.totals.tax_2_amount + result.totals.tax_3_amount, tax, label + ' tax levels');
+        assert.equal(result.totals.total_minor, total, label + ' total');
+        assert.equal(result.totals.payable_minor, total, label + ' payable');
+        assert.equal(result.paid_minor, paid, label + ' paid');
+        assert.equal(result.balance_minor, total - paid, label + ' balance');
+        assert.equal(result.payment_status, paid === total ? 'paid' : paid ? 'partially_paid' : 'unpaid', label + ' payment status');
+        if (scenario.name === 'item amount and bill percentage') {
+          saved = await status(await request(base + scope, f.token, 'POST', { ...body, expected_total_minor: total }, randomUUID()), 201);
+          assert.equal(saved.tax_mode, mode, label);
+          assert.equal(saved.discount_minor, scenario.off, label);
+          assert.equal(saved.tax_minor, tax, label);
+          assert.equal(saved.total_minor, total, label);
+          assert.equal(saved.balance_minor, total - paid, label);
+        }
+        if (scenario.name === 'item percentage and bill amount') {
+          const changed = { ...body, sale_id: saved.id, payments: [] };
+          const edited = await quote(changed);
+          assert.equal(edited.paid_minor, 5000, label + ' retained payments');
+          assert.equal(edited.balance_minor, total - 5000, label + ' edited balance');
+          const updated = await status(await request(base + '/' + saved.id + '/form', f.token, 'PATCH', { ...body, payments: [], revision: saved.revision, expected_total_minor: total }, randomUUID()), 200);
+          const reopened = await status(await request(base + '/' + updated.id + '/form', f.token), 200);
+          assert.equal(reopened.tax_minor, tax, label + ' saved tax');
+          assert.equal(reopened.total_minor, total, label + ' saved total');
+          assert.equal(reopened.balance_minor, total - 5000, label + ' saved balance');
+          saved = updated;
+        }
+        if (scenario.name.startsWith('full')) await quote({ ...body, sale_id: saved.id }, 400);
+      }
+      if (currency === 'USD' && familyIndex < 2) {
+        await prepare('UPDATE products SET price_cents=? WHERE id=?', mode === 'inclusive' ? 11 : 10, f.product).run();
+        const fraction = await quote({ ...template, bill_discount: { amount_minor: 100 },
+          lines: [{ ...f.line, line_key: 'fraction-item', quantity: 1.25, discount_bps: 1250 }, { ...f.line, line_key: 'fraction-bill', quantity: 0.75 }],
+          payments: [{ id: randomUUID(), payment_type_id: paymentType, currency, amount_minor: 500, payment_date: context.business_date }] });
+        assert.equal(fraction.totals.discount_minor, 256);
+        assert.equal(fraction.totals.tax_minor, 174);
+        assert.equal(fraction.totals.total_minor, 1918);
+        assert.equal(fraction.balance_minor, 1418);
+      }
+    }
+  }
+});
+
+test('Admin sale form whole-bill discounts keep whole-riel amounts and tax rounding', async () => {
+  const f = await saleTypeFixture('admin-bill-khr');
+  await prepare("UPDATE businesses SET currency='KHR',secondary_exchange_rate='0.00025' WHERE id=?", f.business).run();
+  await prepare('UPDATE products SET price_cents=10000 WHERE id=?', f.product).run();
+  const vat = { ...compoundTax, id: 'khr-vat', tax_name: 'VAT 10%', tax_2_rate: 0, tax_3_rate: 0 };
+  const cash = await adminWrite('/payment-types', 'POST', { name: 'Cash KHR', payment_type_group: 'Cash', currency: 'KHR' }, 201, f.token);
+  const profile = await f.profile('KHR discounts', { tax_rules: [vat], default_tax_rule_id: vat.id,
+    payment_types: [...f.settings.payment_types, { id: cash.id, currency: 'KHR', allow_cash_float: false }] });
+  const base = setup + '/sales', scoped = '?profile_id=' + profile.id;
+  const options = await status(await request(base + '/form-options', f.token), 200);
+  const context = await status(await request(base + '/form-context' + scoped, f.token), 200);
+  const body = { customer_id: options.customers.find(row => row.is_walk_in).id, sale_type: 'take_away', posting_date: context.business_date,
+    apply_tax: true, tax_rule_id: vat.id, lines: [{ ...f.line, line_key: 'khr-item' }], bill_discount: { amount_minor: 500 } };
+  const amount = await status(await request(base + '/quote' + scoped, f.token, 'POST', body), 200);
+  assert.equal(amount.totals.discount_minor, 500);
+  assert.equal(amount.totals.tax_minor, 950);
+  assert.equal(amount.totals.total_minor, 10450);
+  body.bill_discount = { percent_bps: 2500 };
+  const percent = await status(await request(base + '/quote' + scoped, f.token, 'POST', body), 200);
+  assert.equal(percent.totals.discount_minor, 2500);
+  assert.equal(percent.totals.tax_minor, 750);
+  assert.equal(percent.balance_minor, 8250);
+  const sale = await status(await request(base + scoped, f.token, 'POST', { ...body, expected_total_minor: 8250 }, randomUUID()), 201);
+  assert.equal(sale.currency, 'KHR');
+  assert.deepEqual(sale.bill_discount, { percent_bps: 2500, note: '' });
+  assert.equal(sale.total_minor, 8250);
+});
+
+test("category ancestors independently inherit revenue groups and product series, with tenant-safe CRUD",async()=>{
+ const f=await revenueFixture('category-parent-defaults'),foreign=await revenueFixture('category-parent-foreign');
+ const food=(await f.create('Food')).revenue_group,drink=(await f.create('Drink')).revenue_group;
+ const call=async(path,method='GET',body,expected=200,token=f.token)=>status(await request('/api/admin/'+path,token,method,body),expected);
+ const series=await adminWrite('/document-series','POST',{name:'Drink codes',table_name:'products',template:'D',digits:4,reset:'continues'},201,f.token);
+ const other=await adminWrite('/document-series','POST',{name:'Foreign codes',table_name:'products',template:'D',digits:4,reset:'continues'},201,foreign.token);
+ const root=await call('categories','POST',{nameKm:'Drinks',defaultRevenueGroup:food.id,productCodeSeriesId:series.id},201);
+ const child=await call('categories','POST',{nameKm:'Soft drinks',parentId:root.id,defaultRevenueGroup:drink.id},201);
+ const leaf=await call('categories','POST',{nameKm:'Cola',parentId:child.id},201);
+ const body={nameKm:'Inherited product',categoryId:leaf.id,priceCents:2};
+ const first=await call('products','POST',body,201);assert.equal(first.revenueGroup,drink.id);assert.equal(first.code,'D0001');
+ const saved=await prepare('SELECT code,revenue_group FROM products WHERE id=?',first.id).first();assert.equal(saved.revenue_group,drink.id);
+ const childSeries=await adminWrite('/document-series','POST',{name:'Cola codes',table_name:'products',template:'C',digits:3,reset:'continues'},201,f.token);
+ await call('categories/'+leaf.id,'PUT',{nameKm:'Cola',parentId:child.id,product_code_series_id:childSeries.id});
+ const own=await call('products','POST',{...body,revenueGroup:food.id},201);assert.equal(own.revenueGroup,food.id);assert.equal(own.code,'C001');
+ await call('categories/'+leaf.id,'PUT',{nameKm:'Keep defaults',parentId:child.id});
+ assert.equal((await call('catalog')).categories.find(row=>row.id===leaf.id).productCodeSeriesId,childSeries.id);
+ await call('categories/'+leaf.id,'PUT',{nameKm:'Inherit',parentId:child.id,productCodeSeriesId:null});
+ assert.equal((await call('products','POST',body,201)).code,'D0002');
+ for(const productCodeSeriesId of [other.id,f.settings.sale_series_id,123,false,{},'missing'])await call('categories','POST',{nameKm:'Invalid',productCodeSeriesId},400);
+ await call('categories/'+root.id,'PUT',{nameKm:'Foreign',productCodeSeriesId:other.id},400);
+ await call('categories/'+root.id,'PUT',{nameKm:'Cycle',parentId:leaf.id},400);
+ await assert.rejects(prepare('UPDATE categories SET product_code_series_id=? WHERE id=?',other.id,child.id).run(),/CATEGORY_PRODUCT_SERIES_CHANGED/);
+ await assert.rejects(prepare('UPDATE document_series SET table_name=? WHERE id=?','sales',series.id).run(),/DOCUMENT_SERIES_IN_USE/);
+ await adminWrite('/document-series/'+series.id,'DELETE',undefined,409,f.token);
+ await call('categories/'+root.id,'PUT',{nameKm:'Drinks',defaultRevenueGroup:food.id,productCodeSeriesId:series.id});
+ assert.deepEqual(await prepare('SELECT code,revenue_group FROM products WHERE id=?',first.id).first(),saved,'Existing product snapshots do not change');
+ const plain=await call('categories','POST',{nameKm:'No series',defaultRevenueGroup:food.id},201);
+ assert.equal((await call('products','POST',{...body,categoryId:plain.id},201)).code,null);
+ assert.ok(!(await call('catalog')).productCodeSeries.some(row=>row.id===other.id));
+ await f.edit(drink.id,{enabled:false});await call('products','POST',body,400);
+});
+
+test("product numbering shares category counters, supports reset previews, skips existing codes and handles concurrent saves",async()=>{
+ const f=await seriesFixture('product-series-numbering');
+ const call=async(path,method='GET',body,expected=200)=>status(await request('/api/admin/'+path,f.token,method,body),expected);
+ const series=await f.create({name:'Product codes',table_name:'products',template:'D',reset:'continues',digits:4});
+ const root=await call('categories','POST',{nameKm:'Drinks',productCodeSeriesId:series.id,defaultRevenueGroup:'general'},201);
+ const child=await call('categories','POST',{nameKm:'Soft drinks',parentId:root.id},201);
+ const product=async(extra={})=>call('products','POST',{nameKm:'Numbered product',categoryId:child.id,priceCents:2,...extra},201);
+ assert.equal((await product()).code,'D0001');assert.equal((await product({code:'d0002'})).code,'d0002');
+ const third=await product();assert.equal(third.code,'D0003');assert.equal((await f.get(series.id)).current,3);
+ async function reset(current=0){const saved=await f.get(series.id);return f.manage('/'+series.id+'/reset','POST',{revision:saved.revision,expected_current:saved.current,current});}
+ const zero=await reset();assert.equal(zero.current,0);assert.equal(zero.allow_duplicate_numbers,false);assert.equal(zero.next_number,'D0004');
+ assert.equal((await f.manage('/'+series.id+'?preview_current=0')).next_number,'D0004');
+ assert.equal((await product()).code,'D0004');
+ await prepare('DELETE FROM products WHERE id=?',third.id).run();await reset();assert.equal((await product()).code,'D0003','Reset reuses unused gaps without duplicating existing codes');
+ const concurrent=await Promise.all(Array.from({length:8},()=>product()));
+ assert.equal(new Set(concurrent.map(row=>row.code)).size,8);
+ assert.deepEqual(concurrent.map(row=>row.code).sort(),Array.from({length:8},(_,i)=>'D'+String(i+5).padStart(4,'0')));
+ assert.equal((await f.get(series.id)).current,12);
+ const before=await f.get(series.id);await call('products','POST',{nameKm:'Duplicate manual',categoryId:child.id,code:'D0001',priceCents:2},409);assert.equal((await f.get(series.id)).current,before.current);
+ await f.manage('/'+series.id+'/reset','POST',{revision:before.revision,expected_current:0,current:0},409);
+ await reset(999999999999);await call('products','POST',{nameKm:'Exhausted',categoryId:child.id,priceCents:2},409);
+ assert.equal((await f.get(series.id)).next_number,null);
+ const other=await seriesFixture('product-series-other');const same=await other.create({table_name:'products',template:'D',digits:4,reset:'continues'});
+ const category=await status(await request('/api/admin/categories',other.token,'POST',{nameKm:'Other drinks',defaultRevenueGroup:'general',productCodeSeriesId:same.id}),201);
+ assert.equal((await status(await request('/api/admin/products',other.token,'POST',{nameKm:'Other product',categoryId:category.id,priceCents:2}),201)).code,'D0001');
+});
+
+test("category form creates Product series with catalog access, tenant validation and zero counters",async()=>{
+ const f=await seriesFixture('inline-category-series'),foreign=await seriesFixture('inline-category-series-foreign');
+ const endpoint='/api/admin/categories/product-code-series';
+ const base={name:'Drink product codes',template:'D',digits:4,reset:'continues'};
+ const call=async(body=base,expected=201,token=f.token,method='POST')=>status(await request(endpoint,token,method,method==='GET'?undefined:body),expected);
+ const created=await call();
+ assert.equal(created.business_id,f.business);assert.equal(created.table_name,'products');assert.equal(created.current,0);assert.equal(created.next_number,'D0001');
+ const category=await status(await request('/api/admin/categories',f.token,'POST',{nameKm:'Drinks',productCodeSeriesId:created.id,defaultRevenueGroup:'general'}),201);
+ const first=await status(await request('/api/admin/products',f.token,'POST',{nameKm:'Juice',categoryId:category.id,priceCents:2}),201);assert.equal(first.code,'D0001');
+ const before=await prepare('SELECT count(*) AS n FROM document_series WHERE business_id=?',f.business).first('n');
+ for(const body of [{...base,table_name:'sales'},{...base,table_name:null},{...base,current:1},{...base,current:'0'},{...base,business_id:foreign.business},{...base,name:''},{...base,template:'D{0000}'},{...base,template:'X'.repeat(53)},{...base,digits:0},{...base,digits:13},{...base,digits:2.5},{...base,reset:'weekly'}])await call(body,400);
+ assert.equal(await prepare('SELECT count(*) AS n FROM document_series WHERE business_id=?',f.business).first('n'),before,'Rejected requests create no series');
+ await call(base,401,null);await call(undefined,405,f.token,'GET');await call(base,405,f.token,'PATCH');
+ // This catalog-only shortcut works without access to the Selling module or its document-series page.
+ await prepare("UPDATE businesses SET disabled_control_modules_json='[\"selling\"]',disabled_control_pages_json='[\"documentSeries\"]' WHERE id=?",f.business).run();
+ const owner=await call({...base,name:'Catalog series'});assert.equal(owner.table_name,'products');
+ const user=f.business+'-editor';await account(user,f.business,'editor');
+ const editor=(await status(await request('/api/auth/login',null,'POST',{email:emailFor(user),passwordProof:proofFor(emailFor(user)),authVersion:version}),200)).token;
+ const edited=await call({...base,name:'Editor product codes',template:'E'},201,editor);assert.equal(edited.business_id,f.business);
+ await call({...base,business_id:foreign.business},400,editor);
+ assert.ok(!(await status(await request('/api/admin/catalog',foreign.token),200)).productCodeSeries.some(row=>row.id===edited.id));
+ await prepare("UPDATE businesses SET disabled_control_pages_json='[\"catalog\"]' WHERE id=?",f.business).run();await call(base,403);await call(base,403,editor);
 });

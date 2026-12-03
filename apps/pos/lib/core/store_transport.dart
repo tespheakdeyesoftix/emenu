@@ -185,6 +185,14 @@ bool isStoreSecret(String value) =>
 
 const invalidPairingCode = FormatException('INVALID_PAIRING_CODE');
 
+// Bind both the requesting till and the discovered server certificate to
+// the value compared on the two screens before sending a POS session.
+String pairingVerification(String pin, String requestHash) {
+  final digits = storeCredentialHash('EMPOS-APPROVAL-1:$pin:$requestHash')
+      .substring(0, 12).toUpperCase();
+  return '${digits.substring(0, 4)} ${digits.substring(4, 8)} ${digits.substring(8)}';
+}
+
 /// Every credential is sent only over TLS pinned to the invitation certificate.
 class StoreClient {
   StoreClient(this.endpoint)
@@ -204,6 +212,41 @@ class StoreClient {
 
   final StoreEndpoint endpoint;
   final HttpClient _http;
+
+  Future<void> withPrinterTurn(String deviceCredential, String destination,
+      Future<void> Function() write) async {
+    final uri = endpoint.uri.replace(scheme: 'wss', path: StoreApiEndpoint.printerTurn,
+        queryParameters: {'destination': destination});
+    final WebSocket socket;
+    try {
+      socket = await WebSocket.connect(uri.toString(), customClient: _http,
+          headers: {HttpHeaders.authorizationHeader: 'Bearer $deviceCredential'});
+    } on IOException {
+      throw const FormatException('printer_store_unavailable');
+    }
+    socket.pingInterval = const Duration(seconds: 10);
+    final ready = Completer<void>();
+    var disconnected = false;
+    void closed() {
+      disconnected = true;
+      if (!ready.isCompleted) ready.completeError(const FormatException('receipt_print_failed'));
+    }
+    final messages = socket.listen((message) {
+      if (message == 'ready' && !ready.isCompleted) ready.complete();
+    }, onDone: closed, onError: (Object _) => closed());
+    try {
+      await ready.future;
+      await write();
+      if (disconnected) throw const FormatException('receipt_print_failed');
+    } finally {
+      await socket.close();
+      await messages.cancel();
+    }
+  }
+
+  Future<Json> approvalStatus(String secret, String label, {bool start = false}) =>
+      _request(StoreApiEndpoint.pairingApproval, credential: secret,
+          body: {'label': label, 'start': start});
 
   Future<Json> pair({
     required StoreInvitation invitation,

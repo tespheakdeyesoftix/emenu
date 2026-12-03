@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/dialog_action_bar.dart';
 import '../../printing/receipt_printer.dart';
 import '../../../shared/detail_dialog.dart';
 import '../setting_controller.dart';
@@ -48,7 +49,7 @@ class _PrinterSettingState extends State<PrinterSetting> {
           decoration: InputDecoration(hintText: device.name),
           onChanged: (value) => alias = value,
         ),
-        actions: [
+        actions: dialogActions([
           TextButton(
             onPressed: () => Navigator.pop(ctx),
             child: Text('cancel'.tr),
@@ -57,7 +58,7 @@ class _PrinterSettingState extends State<PrinterSetting> {
             onPressed: () => Navigator.pop(ctx, alias.trim()),
             child: Text('save'.tr),
           ),
-        ],
+        ]),
       ),
     );
     if (!mounted || result == null || scope != controller.service.scope) return;

@@ -23,17 +23,7 @@ class NotificationController extends GetxController {
   bool _reading = false;
 
   List<OnlineOrder> get orders => register.config['accept_online_order'] == true
-      ? onlineOrders.orders
-            .where(
-              (order) =>
-                  order.submitted &&
-                  !onlineOrders.localReviews.any(
-                    (review) =>
-                        review['order_id'] == order.id &&
-                        review['state'] != 'staged',
-                  ),
-            )
-            .toList()
+      ? onlineOrders.awaitingReview
       : const [];
 
   int get unsyncedCount => jobs.map((job) => job['bill_id']).toSet().length;
@@ -43,6 +33,13 @@ class NotificationController extends GetxController {
       .toSet()
       .length;
   int get count => orders.length + unsyncedCount;
+
+  Future<void> refreshNotifications() => Future.wait<void>([
+    refreshQueue(),
+    if (register.snapshot.value != null &&
+        register.config['accept_online_order'] == true)
+      onlineOrders.refresh(),
+  ]);
 
   @override
   void onInit() {

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/dialog_action_bar.dart';
 import '../table_plan_controller.dart';
 import '../table_plan_models.dart';
 
@@ -93,7 +94,7 @@ class _TablePlanBulkSizeDialogState extends State<TablePlanBulkSizeDialog> {
         ),
       ),
     ),
-    actions: [
+    actions: dialogActions([
       TextButton(
         onPressed: () => Navigator.pop(context),
         child: Text('cancel'.tr),
@@ -104,6 +105,6 @@ class _TablePlanBulkSizeDialogState extends State<TablePlanBulkSizeDialog> {
           child: Text('table_plan_bulk_apply'.tr),
         ),
       ),
-    ],
+    ]),
   );
 }

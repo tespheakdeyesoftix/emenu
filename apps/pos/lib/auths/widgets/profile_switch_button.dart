@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../shared/dialog_action_bar.dart';
 import '../../features/register/register_controller.dart';
 import '../login_service.dart';
 
@@ -201,7 +202,7 @@ class _ProfilePasswordDialogState extends State<_ProfilePasswordDialog> {
         ],
       ),
     ),
-    actions: [
+    actions: dialogActions([
       TextButton(
         onPressed: () => Navigator.pop(context),
         child: Text('cancel'.tr),
@@ -212,6 +213,6 @@ class _ProfilePasswordDialogState extends State<_ProfilePasswordDialog> {
         },
         child: Text('confirm'.tr),
       ),
-    ],
+    ]),
   );
 }

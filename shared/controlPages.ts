@@ -2,6 +2,7 @@ export const controlPages = {
   overview: { path: "/", label: "Overview" },
   users: { path: "/users", label: "Users and Permissions" },
   business: { path: "/business", label: "Business Information" },
+  branches: { path: "/business/branches", label: "Branches" },
   appearance: { path: "/appearance", label: "Menu Appearance" },
   catalog: { path: "/catalog", label: "Product Catalog" },
   menus: { path: "/menus", label: "Menus" },
@@ -31,7 +32,7 @@ export const controlPages = {
   bookings: { path: "/bookings", label: "Bookings" },
   telegramNotifications: { path: "/telegram-notifications", label: "Telegram notifications" },
   reports: { path: "/reports", label: "Reports" },
-  tables: { path: "/tables", label: "Tables" },
+  tables: { path: "/tables", label: "Table Management" },
   banners: { path: "/banners", label: "Promotion Banner" },
   qrDesigns: { path: "/qr-designs", label: "QR Designs" },
 } as const;

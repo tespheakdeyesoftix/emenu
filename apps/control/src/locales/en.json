@@ -103,7 +103,7 @@
     "bookings": "Bookings",
     "telegramNotifications": "Telegram notifications",
     "reports": "Reports",
-    "tables": "Tables",
+    "tables": "Table Management",
     "banners": "Promotion Banner",
     "qrDesigns": "QR Designs",
     "sellingOverview": "Dashboard",
@@ -123,7 +123,8 @@
     "deliveryCompanies": "Delivery Company",
     "revenueGroups": "Revenue Groups",
     "pendingSales": "Pending Sales",
-    "tablePlan": "Table Plan"
+    "tablePlan": "Table Plan",
+    "branches": "Branches"
   },
   "customers": {
     "searchPlaceholder": "Search by name, phone number, or customer code",
@@ -1068,7 +1069,8 @@
       "working_days": "Working day",
       "cashier_shifts": "Cashier shift",
       "sales": "Sale",
-      "orders": "Order"
+      "orders": "Order",
+      "products": "Product"
     },
     "resets": {
       "yearly": "Yearly",
@@ -1082,7 +1084,7 @@
     "resetCurrent": "Reset current number",
     "setCurrent": "Set current number",
     "resetSafety": "Previously issued or reserved numbers reach {highest}. You can reset to any number from 0. The next number will be current + 1.",
-    "deleteHelp": "Delete “{name}”? Series selected by active or pending POS profile settings must be unassigned first. Existing document numbers are kept.",
+    "deleteHelp": "Delete “{name}”? Unassign this series from categories and POS profiles first. Existing numbers and product codes are kept.",
     "saved": "Document series saved",
     "deleted": "Document series deleted",
     "counterSaved": "Current number updated",
@@ -1096,7 +1098,9 @@
     "selectionRequired": "Choose a document series for {table}.",
     "invalidTemplate": "Use a prefix up to 80 characters and only the supported date tokens.",
     "duplicateWarning": "This reset may create duplicate document numbers. You can still save.",
-    "duplicateWarningTitle": "Duplicate number warning"
+    "duplicateWarningTitle": "Duplicate number warning",
+    "productResetHelp": "Product codes stay unique. Reset to any number from 0; existing codes are skipped automatically. Existing products keep their codes.",
+    "productTemplateHelp": "For D0001, use template D and minimum digits 4. Leave the product code empty to generate it when saving."
   },
   "deliveryCompanies": {
     "add": "Add delivery company",
@@ -1122,6 +1126,11 @@
     "deleteMessage": "Delete {name}? Companies used by sales must be disabled instead. Change profile defaults before disabling or deleting a company."
   },
   "revenueGroups": {
+    "categoryDefault": "Default revenue group",
+    "noDefault": "No default",
+    "categoryDefaultHelp": "Optional. If empty, inherit the nearest parent category’s default. Used for new products when no revenue group is selected.",
+    "useCategoryDefault": "Use category default · {name}",
+    "inheritedHelp": "Uses {name} from this category or its nearest configured parent unless you choose another revenue group.",
     "add": "Add revenue group",
     "edit": "Edit revenue group",
     "editFor": "Edit {name}",
@@ -1130,7 +1139,7 @@
     "inactive": "Inactive",
     "activeHelp": "Inactive groups stay on existing products and sale lines, but cannot be assigned to new products. Keep at least one group active.",
     "delete": "Delete revenue group",
-    "deleteMessage": "Delete “{name}”? Groups used by products or sale lines must be disabled instead.",
+    "deleteMessage": "Delete “{name}”? Groups used by category defaults, products or sale lines must be disabled instead.",
     "failed": "Could not update revenue groups.",
     "saved": "Revenue group saved",
     "deleted": "Revenue group deleted",
@@ -1336,5 +1345,18 @@
     "exportFailed": "Could not prepare the invoice. Please try again.",
     "unavailable": "Invoice unavailable",
     "unavailableHelp": "This link may have expired or been revoked. Please ask the business for a new link."
+  },
+  "productCodes": {
+    "categorySeries": "Product code series",
+    "categoryHelp": "Optional. Inherits the nearest parent series when empty. Create a series here, or manage formats and reset counters in Selling → Document Series.",
+    "inheritSeries": "Use parent series · {name}",
+    "noSeries": "Use parent series, if configured",
+    "generatedOnSave": "Leave empty to generate a code from “{name}” when saving. Existing codes are skipped.",
+    "create": "Create product code series",
+    "createAndSelect": "Create and select",
+    "defaultSeriesName": "{name} product codes",
+    "createHelp": "The new series starts at 0 and will be selected for this category. Save the category to apply it. Existing product codes are skipped automatically.",
+    "invalidTemplate": "Use a prefix with only supported date tokens and leave room for the sequence within 64 characters.",
+    "createFailed": "Could not create the product code series. Please try again."
   }
 }

@@ -219,61 +219,89 @@ void main() {
     },
   );
 
+  Future<HistoryRegister> openHistory(WidgetTester tester, Size size) async {
+    final register = HistoryRegister(
+      RegisterDatabase(NativeDatabase.memory()),
+    );
+    addTearDown(() async {
+      Get.reset();
+      await register.database.close();
+    });
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    register.paired.value = true;
+    register.operator.value = const RegisterOperator(
+      id: 'cashier',
+      displayName: 'Cashier',
+      email: 'cashier@example.test',
+      role: 'cashier',
+      failedPins: 0,
+      accessRevoked: false,
+    );
+    register.snapshot.value = {
+      'catalog': {'nodes': [], 'products': []},
+      'context': {
+        'profile': {
+          'id': 'register',
+          'config': {
+            'cashier_shift_enabled': true,
+            'table_status_colors': {'occupied': '#2A5483'},
+          },
+        },
+        'cashier_shift': {
+          'id': 'second',
+          'opened_at': secondShift.toIso8601String(),
+        },
+        'business': {'currency': 'USD', 'timezone': 'Asia/Phnom_Penh'},
+      },
+    };
+    SaleBinding(register).dependencies();
+    SaleListBinding(register).dependencies();
+    await tester.pumpWidget(
+      GetMaterialApp(
+        translations: PosTranslations(),
+        locale: const Locale('en'),
+        supportedLocales: const [Locale('en'), Locale('km')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: const Scaffold(body: SaleListScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return register;
+  }
+
+  testWidgets(
+    'pulling Sales reloads bills on a mobile register',
+    (tester) async {
+      final register = await openHistory(tester, const Size(390, 800));
+      final before = register.reads;
+      final grid = find.byType(GridView);
+      await tester.dragFrom(
+        tester.getTopLeft(grid) + const Offset(36, 12),
+        const Offset(0, 320),
+      );
+      await tester.pumpAndSettle();
+      expect(register.reads, greaterThan(before));
+      await tester.pumpWidget(const SizedBox());
+    },
+    variant: TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
   testWidgets(
     'desktop table and cards open the same server detail; phone and Khmer fit',
     (tester) async {
-      final register = HistoryRegister(
-        RegisterDatabase(NativeDatabase.memory()),
-      );
-      addTearDown(() async {
-        Get.reset();
-        await register.database.close();
-      });
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(1340, 900);
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      register.paired.value = true;
-      register.operator.value = const RegisterOperator(
-        id: 'cashier',
-        displayName: 'Cashier',
-        email: 'cashier@example.test',
-        role: 'cashier',
-        failedPins: 0,
-        accessRevoked: false,
-      );
-      register.snapshot.value = {
-        'catalog': {'nodes': [], 'products': []},
-        'context': {
-          'profile': {
-            'id': 'register',
-            'config': {
-              'cashier_shift_enabled': true,
-              'table_status_colors': {'occupied': '#2A5483'},
-            },
-          },
-          'cashier_shift': {
-            'id': 'second',
-            'opened_at': secondShift.toIso8601String(),
-          },
-          'business': {'currency': 'USD', 'timezone': 'Asia/Phnom_Penh'},
-        },
-      };
-      SaleBinding(register).dependencies();
-      SaleListBinding(register).dependencies();
-      await tester.pumpWidget(
-        GetMaterialApp(
-          translations: PosTranslations(),
-          locale: const Locale('en'),
-          supportedLocales: const [Locale('en'), Locale('km')],
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
-          home: const Scaffold(body: SaleListScreen()),
-        ),
-      );
-      await tester.pumpAndSettle();
+      final register = await openHistory(tester, const Size(1340, 900));
       expect(find.text('Closed · 1'), findsOneWidget);
       expect(
-        tester.widget<Text>(find.text('Submitted · 1')).style?.color,
+        tester.widget<Icon>(find.descendant(
+          of: find.ancestor(of: find.text('Submitted · 1'), matching: find.byType(Row)).first,
+          matching: find.byIcon(Icons.circle),
+        )).color,
         const Color(0xff2a5483),
       );
       expect(
@@ -295,7 +323,9 @@ void main() {
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byTooltip('Card view'));
+      await tester.tap(find.byTooltip('history_view_options'.tr));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(MenuItemButton, 'sales_card_view'.tr));
       await tester.pumpAndSettle();
       expect(find.text('Reference'), findsNothing);
       expect(find.byIcon(Icons.cloud_done_outlined), findsNWidgets(2));
@@ -314,7 +344,9 @@ void main() {
       await tester.pumpAndSettle();
 
       register.serverUnavailable = true;
-      await tester.tap(find.byTooltip('Refresh'));
+      await tester.tap(find.byTooltip('history_view_options'.tr));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(MenuItemButton, 'refresh'.tr));
       await tester.pumpAndSettle();
       expect(find.textContaining('Totals may be incomplete'), findsOneWidget);
       expect(find.text('#AAAAAAAA'), findsOneWidget);
@@ -331,10 +363,10 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.tap(find.text('#AAAAAAAA'));
       await tester.pumpAndSettle();
-      expect(find.text('Coffee'), findsOneWidget);
-      expect(find.text('close'.tr).hitTestable(), findsOneWidget);
+      expect(find.text('Coffee'), findsWidgets);
+      expect(find.byType(BackButton).hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
-      await tester.tap(find.text('close'.tr));
+      await tester.tap(find.byType(BackButton).hitTestable());
       await tester.pumpAndSettle();
 
       // Responses from the previous operator must not populate the next scope.

@@ -4,7 +4,39 @@ Flutter register for ePOS API v1. Khmer is the default language. Use the languag
 
 Run `emenu_pos.exe` from its Windows release folder with the bundled DLLs and `data` directory. Close the previous POS window before opening an updated build.
 
+If MSBuild reports `MSB3027` or `MSB3021` for `WebView2Loader.dll`, check the process named in the error. An ePOS instance running from `build/windows/x64/runner/Release` locks that folder. Close it normally when the register can go offline, then rerun the build. To keep the server available during future builds, copy the entire release folder to a separate deployment directory and run the server from that copy.
+
 Changes to `windows/runner` (including cash drawer support) require a full Windows rebuild and app restart; Flutter hot reload and hot restart do not update the native executable. If printing reports `Unsupported print operation` after a drawer update, stop the running app and run `flutter run -d windows --dart-define-from-file=config/production.json` again, or rebuild and launch the complete release folder with `flutter build windows --release --dart-define-from-file=config/production.json`.
+
+## Windows setup package
+
+Run `powershell -ExecutionPolicy Bypass -File tool/build_windows_setup.ps1` from
+this directory. It builds the production Windows release and creates
+`build/windows/installer/ePOS-Setup-<version>-x64.exe`, a SHA-256 file, and a JSON
+bundle manifest. Use `-SkipBuild` only to package an already-built release, or
+pass `-BuildName 0.1.1 -BuildNumber 2` to set the app and setup version together.
+
+The build downloads portable NSIS and the official Microsoft x64 Visual C++ and
+WebView2 Evergreen standalone installers into the ignored `.tools` directory.
+Microsoft signatures are verified before packaging. The full runtime installers
+are embedded, so installation needs no internet. Activation and cloud features
+still need their normal network connection. Use `-RefreshPrerequisites` to refresh
+cached runtime downloads. WebView2's recorded installer version is the updater
+version; setup detects the installed browser runtime separately.
+
+On the destination PC, close ePOS, run setup, approve the administrator prompt,
+and restart if requested. Open ePOS from its new desktop/Start menu shortcut using
+the usual Windows account. Setup installs into Program Files by default, blocks
+installation while the POS window is open, and never force-closes the register.
+It retains AppData databases, credentials, PINs and device configuration. Uninstall
+removes only packaged application files and shortcuts, retaining local register
+data and shared Microsoft runtimes. Printer and graphics drivers remain specific
+to the target hardware.
+
+The build runs a non-installing runtime detection smoke check. Test the resulting
+setup on a clean Windows 10/11 x64 PC before rolling it out to active registers.
+The generated setup is unsigned; use your publishing certificate for signed
+distribution.
 
 ## Local setup
 
@@ -59,14 +91,16 @@ Profile names accept up to 64 letters, digits, hyphens, or underscores and must 
 ## Pair tills on the store network
 
 1. Connect both devices to the same store Wi-Fi/Ethernet network and keep internet available for activation and owner verification. Install the updated POS app on both devices.
-2. Choose one main register per branch. Sign in as the owner while online, close any open working day, shifts and bills, and sync queued sales. Open **Settings → Store devices → Set up offline server**. This starts the local service and assigns the branch to this register. Other devices should pair with it. To invite a client, select the main register's store Wi-Fi/Ethernet IPv4 address and tap **New pairing code**. The one-use QR code lasts five minutes.
-3. On a fresh second device, tap **Pair with main POS** on the login screen. On an already activated device, use **Settings → Store devices** in the same business and branch. Tap **Find nearby servers** to select a running offline server on the same network. Scan that server's QR or paste its code to verify the connection. On a fresh device, check the business name and ID, enter a till name and the owner's credentials, then tap **Pair this till**. The app uses the main register's branch and profile after verifying them. Generate a fresh QR if the invitation expires. Pair before recording local bills or sales.
+2. Choose one main register per branch. Sign in as the owner while online, close any open working day, shifts and bills, and sync queued sales. Open **Settings → Offline POS server → Set up offline server**. This starts the local service and assigns the branch to this register. Other devices should pair with it. To invite a client, select the main register's store Wi-Fi/Ethernet IPv4 address and tap **New pairing code**. The one-use QR code lasts five minutes.
+3. On a fresh second device, tap **Pair with main POS** on the login screen. On an already activated device, use **Settings → Client device** in the same business and branch. Tap **Find nearby servers** to select a running offline server on the same network. Enter a till name and request approval on the main register, or scan or paste its pairing code. On a fresh device, check the business name and ID, enter a till name and the owner's credentials, then tap **Pair this till**. The app uses the main register's branch and profile after verifying them. Generate a fresh QR if the invitation expires. Pair before recording local bills or sales.
 4. On Windows, focus the pairing-code field and use a 2D USB QR scanner, or use **Copy code** on the main register and paste it on the second device. Windows camera scanning is not supported by the current scanner plugin. Android camera permission failures also offer manual entry. Use a fresh code for each device; used, replaced or expired codes are hidden and cannot pair another till.
 5. Enroll each staff member on the tills they use with their account password and a local PIN. For an order-only phone, the owner can select **Settings → Device mode → Mobile order mode**. Pairing and device mode are separate settings.
 
-Pairing verifies the main register using the TLS certificate fingerprint in the QR and checks the owner's business and branch. Discovery broadcasts a local address hint and never sends the pairing secret or owner credentials. It can correct the QR's address only for a matching certificate. QR and paste still work when discovery is unavailable. Keep the main register app running. Windows private-network firewalls need incoming TCP port 8879 for pairing and UDP port 8879 for discovery. Check the selected address, firewall, or Wi-Fi client isolation if clients cannot connect. **Store devices** on the main register lists paired tills and can revoke access.
+To pair through Windows approval, select the discovered server, enter a till name and tap **Request pairing**. On Windows, sign in as the Owner and open **Settings → Offline POS server**. Compare the verification numbers on both devices. When they match, click **Allow** beside the correct till on Windows, then **Numbers match** on the requesting device. On a fresh device, finish the Owner sign-in. Requests expire after three minutes. Both devices need the approval update. Older servers support QR or pasted invitations.
 
-To move the offline server, open **Store devices → Reset offline server** on the original main register and confirm. Reset releases the branch and stops that register's local server only when its drafts, bills, open shifts and working day are finished and all operations are synced. Then use **Set up offline server** on the replacement. A reset on a different device can clear its unused host setup but cannot release another device's branch. If the original device is unavailable, recover its register data and enrolled identity before releasing the assignment.
+Pairing verifies the main register using the TLS certificate fingerprint in the QR and checks the owner's business and branch. Discovery broadcasts a local address hint and never sends the pairing secret or owner credentials. It can correct the QR's address only for a matching certificate. QR and paste still work when discovery is unavailable. Keep the main register app running. Windows private-network firewalls need incoming TCP port 8879 for pairing and UDP port 8879 for discovery. Check the selected address, firewall, or Wi-Fi client isolation if clients cannot connect. Open **Offline POS server** on the main register to view paired tills or revoke access. Open **Client device** on a paired till to see its connection status.
+
+To move the offline server, open **Settings → Offline POS server → Reset offline server** on the original main register and confirm. Reset releases the branch and stops that register's local server only when its drafts, bills, open shifts and working day are finished and all operations are synced. Then use **Set up offline server** on the replacement. A reset on a different device can clear its unused host setup but cannot release another device's branch. If the original device is unavailable, recover its register data and enrolled identity before releasing the assignment.
 
 If the main POS reports **Use the designated store register** when opening a shift, hosting and branch ownership may be out of sync. Shift operations reload persisted local ownership first. A host can restore an unused assignment only when the server confirms this device owns it and no operation history would be lost. An assignment belonging to another device must be released from that device; missing operation history requires the original register data. A rejected enable attempt leaves setup retryable instead of stuck pending.
 
@@ -75,6 +109,27 @@ During an internet outage, tills on the same profile share shifts and held bills
 After an interrupted response, the till retries the same command. The store register uploads operations in order when internet access returns. A rejected upload appears under **Shift** with its error and a **Retry** button. Fix the reported access or data issue, then retry. To move the branch, use **Reset offline server** on the main register while online once everything is closed and synced.
 
 If an operator loses access before a saved entry uploads, the owner can select **Approve sync** under **Shift** on the designated register. Review the entry and enter a reason. The register saves the approval locally and retries it in order. The entry keeps its original operator. Recovery requires migration `0067_pos_store_recovery.sql` and a Worker that advertises `store_recovery`.
+
+### Android emulator with the local Windows API
+
+Use the same API service on both apps. An activated Windows register keeps its saved API address, even after rebuilding. If it uses `http://127.0.0.1:8787`, build the fresh Android client with `--dart-define=POS_API_ORIGIN=http://127.0.0.1:8787` and forward the emulator's loopback port to Windows:
+
+```powershell
+adb -s emulator-5554 reverse tcp:8787 tcp:8787
+```
+
+If reverse reports success but API requests still fail, the following emulator-only relay is an alternative. `10.0.2.2` is the Android emulator's alias for the Windows host loopback address. Keep the local API running on Windows port 8787. The relay must be started again after restarting the emulator; app restarts do not require restarting it. Use this only for local development, not physical Android devices.
+
+```powershell
+adb -s emulator-5554 reverse --remove tcp:8787
+adb -s emulator-5554 shell 'nohup toybox nc -s 127.0.0.1 -p 8787 -L toybox nc 10.0.2.2 8787 > /data/local/tmp/pos-api-proxy.log 2>&1 < /dev/null &'
+```
+
+On the Android emulator, **Find nearby servers** searches the LAN and also queries the Windows host at `10.0.2.2:8879`. Select the business in the results, enter a till name and tap **Request pairing**, or scan or paste a fresh pairing code from Windows. A QR invitation expires after five minutes and can be used once. If the list is empty, check that Windows ePOS is running as the branch’s offline server and retry. Discovery uses UDP port 8879, separate from the development API relay.
+
+If server setup reports **Close and sync existing activity first**, check unfinished current and table carts as well as held bills, open shifts, the working day, and pending sync entries. Finish them normally. Back up the register before any approved manual recovery; do not clear completed sales or reset the branch assignment to bypass the check.
+
+If Android shows **Hold the current bill first** during pairing, return to Sell and check the current cart and any parked table orders. Selecting a table can leave an empty current cart. Keep orders that are still needed and pair a fresh till instead. If the drafts are disposable, clear them on the till, return to **Settings → Client device**, and request approval again. Holding an order locally also blocks enrollment.
 
 ## Sales and synchronization
 
@@ -191,3 +246,6 @@ Checkout (including quick pay), store imports, acknowledgments, local/server rec
 Reversals negate the original adjustment and payments even when the policy is subsequently disabled; `expected_currency_rounding_minor` guards the original amount. Reopening archives the paid snapshot and resets the active adjustment/rule; paying again evaluates the current policy.
 
 Deploy the migration and Worker, rebuild the POS app, refresh designated hosts and paired tills, then enable the policy. Synchronize pending sales on all tills before disabling it. A queued rounded payment rejected by a disabled policy stays saved and unsynced for review; re-enable the policy to sync it, then disable it after all queues clear. No tender, invoice or adjustment is silently rewritten.
+====
+window exe build setup exe
+powershell -ExecutionPolicy Bypass -File tool/build_windows_setup.ps1

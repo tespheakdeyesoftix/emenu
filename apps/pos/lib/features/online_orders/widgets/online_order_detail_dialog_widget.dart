@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/dialog_action_bar.dart';
 import '../../../core/pos_api.dart';
 import '../../../core/currency_format.dart';
 import '../online_order_controller.dart';
@@ -78,7 +79,7 @@ class _OnlineOrderDetailState extends State<OnlineOrderDetailDialogWidget> {
       builder: (ctx) => AlertDialog(
         title: Text('online_reject_order'.tr),
         content: Text('online_reject_prompt'.tr),
-        actions: [
+        actions: dialogActions([
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
             child: Text('cancel'.tr),
@@ -87,7 +88,7 @@ class _OnlineOrderDetailState extends State<OnlineOrderDetailDialogWidget> {
             onPressed: () => Navigator.pop(ctx, true),
             child: Text('online_reject'.tr),
           ),
-        ],
+        ]),
       ),
     );
     if (yes != true) return false;

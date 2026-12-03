@@ -28,6 +28,18 @@ class StoreDiscovery {
   static const _query = 'EMPOS-DISCOVER-1';
   static const _reply = 'EMPOS-STORE-1';
 
+  static final Future<bool> _androidEmulator = _isAndroidEmulator();
+
+  static Future<bool> _isAndroidEmulator() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final result = await Process.run('/system/bin/getprop', ['ro.kernel.qemu']);
+      return result.exitCode == 0 && result.stdout.toString().trim() == '1';
+    } on ProcessException {
+      return false;
+    }
+  }
+
   static Future<List<NearbyStore>> find({
     InternetAddress? target,
     int discoveryPort = port,
@@ -37,7 +49,12 @@ class StoreDiscovery {
     final nonce = storeSecret();
     final query = utf8.encode('$_query $nonce');
     final results = <String, NearbyStore>{};
-    final destination = target ?? InternetAddress('255.255.255.255');
+    final destinations = [
+      target ?? InternetAddress('255.255.255.255'),
+      // The Android emulator routes this address to the host's loopback.
+      // Its virtual network may not forward the LAN broadcast to that host.
+      if (target == null && await _androidEmulator) InternetAddress('10.0.2.2'),
+    ];
     final subscription = socket.listen((event) {
       if (event != RawSocketEvent.read) return;
       while (true) {
@@ -65,7 +82,7 @@ class StoreDiscovery {
             pin,
           );
           if (results.length < 32) {
-            results['${endpoint.uri}/$pin'] = NearbyStore(name, endpoint);
+            results.putIfAbsent(pin, () => NearbyStore(name, endpoint));
           }
         } on FormatException {
           // The LAN is untrusted. Ignore incomplete or unrelated replies.
@@ -75,7 +92,13 @@ class StoreDiscovery {
     try {
       socket.broadcastEnabled = true;
       for (var attempt = 0; attempt < 2; attempt++) {
-        socket.send(query, destination, discoveryPort);
+        for (final destination in destinations) {
+          try {
+            socket.send(query, destination, discoveryPort);
+          } on SocketException {
+            // A route may be unavailable while another route still works.
+          }
+        }
         await Future<void>.delayed(timeout ~/ 2);
       }
       return results.values.toList();

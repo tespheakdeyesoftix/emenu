@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../../shared/detail_dialog.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/dialog_action_bar.dart';
 import '../../../core/pos_api.dart';
 import '../../printing/receipt_assets.dart';
 import '../../printing/receipt_renderer.dart';
@@ -345,10 +346,10 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
                 decoration: InputDecoration(labelText: 'password'.tr, helperText: service.register.operator.value?.email),
                 onChanged: (value) => password = value,
                 onSubmitted: (value) { if (value.isNotEmpty) Navigator.pop(ctx, value); }),
-              actions: [
+              actions: dialogActions([
                 TextButton(onPressed: () => Navigator.pop(ctx), child: Text('cancel'.tr)),
                 FilledButton(onPressed: () { if (password.isNotEmpty) Navigator.pop(ctx, password); }, child: Text('confirm'.tr)),
-              ],
+              ]),
             ));
           });
         if (mounted) Navigator.of(context).pop();
@@ -725,11 +726,11 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
           content: TextFormField(initialValue: clone ? '' : displayName(settings),
             autofocus: true, maxLength: 80, decoration: InputDecoration(labelText: 'receipt_template_name'.tr),
             onChanged: (v) => refresh(() => name = v)),
-          actions: [
+          actions: dialogActions([
             TextButton(onPressed: () => Navigator.pop(ctx), child: Text('cancel'.tr)),
             FilledButton(onPressed: valid ? () => Navigator.pop(ctx, name.trim()) : null,
               child: Text('confirm'.tr)),
-          ],
+          ]),
         );
       }));
     if (!mounted || chosen == null) return;
@@ -757,7 +758,7 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
           'template': displayName(settings),
           'profile': (profileContext['profile'] as Map?)?['name'] as String? ?? 'POS',
         })),
-        actions: [
+        actions: dialogActions([
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('cancel'.tr)),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: Theme.of(ctx).colorScheme.error,
@@ -765,7 +766,7 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
             onPressed: () => Navigator.pop(ctx, true),
             child: Text('cart_delete'.tr),
           ),
-        ],
+        ]),
       ),
     );
     if (confirmed == true && mounted && service.canSaveReceipt && service.scope == scope) {

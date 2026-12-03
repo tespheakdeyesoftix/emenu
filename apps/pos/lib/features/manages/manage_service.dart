@@ -1,0 +1,87 @@
+import 'dart:typed_data';
+
+import 'package:get/get.dart';
+
+import '../../core/api_endpoint.dart';
+import '../../core/pos_api.dart';
+import '../../core/register_database.dart' show RegisterInstallation;
+import '../register/register_controller.dart';
+
+/// A management route belongs to the operator and register that opened it.
+class ManageService extends GetxService {
+  ManageService(this.register)
+    : actor = register.operator.value!.id,
+      setup = register.installation.value!;
+  final RegisterController register;
+  final String actor;
+  final RegisterInstallation setup;
+
+  bool get allowed =>
+      register.canManageProducts &&
+      register.operator.value?.id == actor &&
+      register.installation.value == setup;
+
+  Future<Json> _request(
+    Future<Json> Function(PosApi api, String token) send,
+  ) async {
+    void check() {
+      if (!allowed) throw const FormatException('PERMISSION_DENIED');
+    }
+
+    check();
+    final api = register.api;
+    final result = await register.access.withSession(api, actor, (token) {
+      check();
+      return send(api, token);
+    }, profileId: setup.profileId);
+    check();
+    return result;
+  }
+
+  Future<Json> products(
+    int page, {
+    String search = '',
+    Map<String, String> options = const {},
+  }) => _request(
+    (api, token) => api.request(
+      ApiEndpoint.manageProducts,
+      token: token,
+      query: {
+        'page': '$page',
+        'page_size': '20',
+        'language': Get.locale?.languageCode == 'en' ? 'en' : 'km',
+        if (search.isNotEmpty) 'q': search,
+        ...options,
+      },
+    ),
+  );
+
+  Future<List<Json>> categories() async => jsonRows(
+    (await _request(
+      (api, token) => api.request(ApiEndpoint.manageCategories, token: token),
+    ))['categories'],
+  );
+
+  Future<String> upload(Uint8List bytes) async =>
+      (await _request(
+            (api, token) => api.uploadProductPhoto(token, bytes),
+          ))['id']
+          as String;
+
+  Future<Json> create(Json product, String command) => _request(
+    (api, token) => api.request(
+      ApiEndpoint.manageProducts,
+      method: 'POST',
+      token: token,
+      commandId: command,
+      body: product,
+    ),
+  );
+}
+
+String manageError(Object error) => switch (error) {
+  PosApiError(status: 0) => 'online_internet_required'.tr,
+  PosApiError() => error.message,
+  FormatException() => error.message.tr,
+  _ => 'LOCAL_ERROR'.tr,
+};

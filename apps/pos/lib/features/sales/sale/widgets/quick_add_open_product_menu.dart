@@ -29,6 +29,7 @@ class QuickAddOpenProductMenu extends GetView<SaleController> {
         ),
         itemBuilder: (_) {
           final products = service.filterProducts(
+            sortForDisplay: true,
             term: '',
             openProductsOnly: true,
           );

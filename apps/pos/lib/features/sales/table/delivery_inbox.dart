@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../../core/pos_api.dart';
+import '../../../shared/mobile_pull_to_refresh.dart';
 import '../../../shared/network_cached_image_widget.dart';
 import '../sale/sale_history_entry.dart';
 import 'pending_bill_row.dart';
@@ -9,6 +10,7 @@ import 'pending_bill_row.dart';
 class DeliveryInbox extends StatefulWidget {
   const DeliveryInbox({
     super.key,
+    required this.onRefresh,
     required this.companies,
     required this.bills,
     required this.loading,
@@ -20,6 +22,7 @@ class DeliveryInbox extends StatefulWidget {
     required this.billBuilder,
   });
 
+  final RefreshCallback onRefresh;
   final List<Json> companies;
   final List<SaleHistoryEntry> bills;
   final bool loading, partial;
@@ -246,87 +249,95 @@ class _DeliveryInboxState extends State<DeliveryInbox> {
                 color: colors.surface,
                 shape: shape,
                 clipBehavior: Clip.antiAlias,
-                child: rows.isEmpty
-                    ? Center(
-                        child: widget.loading
-                            ? const SizedBox.shrink()
-                            : Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.inbox_outlined,
-                                    color: colors.onSurfaceVariant,
-                                    size: 30,
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    (names.isEmpty
-                                            ? 'no_delivery_companies'
-                                            : 'order_no_pending')
-                                        .tr,
-                                  ),
-                                ],
-                              ),
-                      )
-                    : LayoutBuilder(
-                        builder: (_, bounds) {
-                          Widget billAt(int index) {
-                            final row = rows[index];
-                            return widget.billBuilder(
-                              row,
-                              names[row.data['delivery_company'] ?? '']!,
-                            );
-                          }
-
-                          const gap = 12.0;
-                          final columns = widget.cards
-                              ? ((bounds.maxWidth - 24 + gap) / (320 + gap))
-                                    .floor()
-                                    .clamp(1, 6)
-                                    .toInt()
-                              : 1;
-                          final list = ListView.builder(
-                            key: ValueKey((current, widget.cards)),
-                            padding: widget.cards
-                                ? EdgeInsets.fromLTRB(
-                                    12,
-                                    12,
-                                    12,
-                                    widget.bottomInset,
-                                  )
-                                : EdgeInsets.only(bottom: widget.bottomInset),
-                            itemCount: (rows.length + columns - 1) ~/ columns,
-                            itemBuilder: (_, i) {
-                              if (columns == 1) return billAt(i);
-                              final start = i * columns;
-                              return Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                spacing: gap,
-                                children: [
-                                  for (var j = start; j < start + columns; j++)
-                                    Expanded(
-                                      child: j < rows.length
-                                          ? billAt(j)
-                                          : const SizedBox.shrink(),
+                child: MobilePullToRefresh(
+                  onRefresh: widget.onRefresh,
+                  scrollable: rows.isNotEmpty,
+                  child: rows.isEmpty
+                      ? Center(
+                          child: widget.loading
+                              ? const SizedBox.shrink()
+                              : Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.inbox_outlined,
+                                      color: colors.onSurfaceVariant,
+                                      size: 30,
                                     ),
-                                ],
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      (names.isEmpty
+                                              ? 'no_delivery_companies'
+                                              : 'order_no_pending')
+                                          .tr,
+                                    ),
+                                  ],
+                                ),
+                        )
+                      : LayoutBuilder(
+                          builder: (_, bounds) {
+                            Widget billAt(int index) {
+                              final row = rows[index];
+                              return widget.billBuilder(
+                                row,
+                                names[row.data['delivery_company'] ?? '']!,
                               );
-                            },
-                          );
-                          if (widget.cards) return list;
-                          final table = Column(
-                            children: [
-                              const PendingBillHeader(deliveryQueue: true),
-                              Expanded(child: list),
-                            ],
-                          );
-                          if (bounds.maxWidth >= 720) return table;
-                          return SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: SizedBox(width: 720, child: table),
-                          );
-                        },
-                      ),
+                            }
+
+                            const gap = 12.0;
+                            final columns = widget.cards
+                                ? ((bounds.maxWidth - 24 + gap) / (320 + gap))
+                                      .floor()
+                                      .clamp(1, 6)
+                                      .toInt()
+                                : 1;
+                            final list = ListView.builder(
+                              key: ValueKey((current, widget.cards)),
+                              padding: widget.cards
+                                  ? EdgeInsets.fromLTRB(
+                                      12,
+                                      12,
+                                      12,
+                                      widget.bottomInset,
+                                    )
+                                  : EdgeInsets.only(bottom: widget.bottomInset),
+                              itemCount: (rows.length + columns - 1) ~/ columns,
+                              itemBuilder: (_, i) {
+                                if (columns == 1) return billAt(i);
+                                final start = i * columns;
+                                return Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  spacing: gap,
+                                  children: [
+                                    for (
+                                      var j = start;
+                                      j < start + columns;
+                                      j++
+                                    )
+                                      Expanded(
+                                        child: j < rows.length
+                                            ? billAt(j)
+                                            : const SizedBox.shrink(),
+                                      ),
+                                  ],
+                                );
+                              },
+                            );
+                            if (widget.cards) return list;
+                            final table = Column(
+                              children: [
+                                const PendingBillHeader(deliveryQueue: true),
+                                Expanded(child: list),
+                              ],
+                            );
+                            if (bounds.maxWidth >= 720) return table;
+                            return SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: SizedBox(width: 720, child: table),
+                            );
+                          },
+                        ),
+                ),
               ),
             ),
           ],

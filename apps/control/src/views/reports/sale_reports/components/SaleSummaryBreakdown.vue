@@ -162,7 +162,10 @@
             >
               {{
                 column.key === "label"
-                  ? t("saleSummary.allResults")
+                  ? reportTotalLabel(
+                      t,
+                      report.meta.report_kind || "sale-summary",
+                    )
                   : cell(
                       { ...report.summary, id: "total", label: "" },
                       column.key,
@@ -227,6 +230,7 @@ import type {
 import { Button, Select } from "frappe-ui";
 import { ArrowDown, ArrowDownUp, Layers3, ReceiptText } from "lucide-vue-next";
 import { useI18n } from "vue-i18n";
+import { reportTotalLabel } from "../services/saleReportPresentation";
 defineProps<{
   report: SaleSummaryReport;
   columns: SaleReportColumn[];

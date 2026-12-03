@@ -24,8 +24,14 @@ export const businessResetOptions = {
 } as const;
 
 export type ResetScope = "branch" | "business";
+export type ResetProfile = { id: string; name: string; branchId: string };
+export type ResetOptions = {
+  branches: { id: string; name: string; slug: string }[];
+  profiles: (ResetProfile & { isActive: number })[];
+};
 export type ResetBackup = {
   branch: { id: string; name: string };
+  profile: ResetProfile | null;
   expiresAt: number;
   token: string | null;
   blockers: string[];

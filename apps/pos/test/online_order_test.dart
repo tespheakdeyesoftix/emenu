@@ -264,7 +264,8 @@ void main() {
           );
         }
         final page = request.url.queryParameters['page'];
-        expect(request.url.queryParameters['posting_date_from'], '2026-11-11');
+        expect(request.url.queryParameters['posting_date_from'],
+            request.url.queryParameters['status'] == 'submitted' ? isNull : '2026-11-11');
         expect(
           request.url.queryParameters.containsKey('posting_date'),
           isFalse,
@@ -301,6 +302,9 @@ void main() {
       ['page_1', 'page_2'],
     );
     expect((await api.detail('online_1')).products.length, 2);
+    final backlog = await api.list(date: '2026-11-11', branchId: 'branch', earlierPending: true);
+    expect(backlog.map((o) => o.id), ['other_date']);
+    expect(requests.last.url.queryParameters['status'], 'submitted');
     final review = {
       'status': 'accepted',
       'products': [
@@ -578,6 +582,7 @@ void main() {
       final old = RegisterDatabase(NativeDatabase(file));
       await fixture.prepare(old);
       await old.customStatement('DROP TABLE online_order_reviews');
+      await old.customStatement('ALTER TABLE register_ui_preferences DROP COLUMN product_sort');
       await old.customStatement('PRAGMA user_version = 35');
       await old.close();
       final migrated = RegisterDatabase(NativeDatabase(file));

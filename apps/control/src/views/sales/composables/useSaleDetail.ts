@@ -42,11 +42,12 @@ export function useSaleDetail(props: Readonly<SaleDetailProps>) {
     sale.value ? fullSaleReference(sale.value) : props.saleId,
   );
   const statusLabel = computed(() =>
-    sale.value ? t("selling.statuses." + displaySaleStatus(sale.value)) : "",
+    sale.value ? sale.value.payment_status === "partially_paid" ? t("saleForm.paymentStatuses.partially_paid") : t("selling.statuses." + displaySaleStatus(sale.value)) : "",
   );
   const statusTheme = computed<"gray" | "green" | "blue" | "amber" | "red">(
     () => {
       if (!sale.value) return "gray";
+      if (sale.value.payment_status === "partially_paid") return "amber";
       const status = displaySaleStatus(sale.value);
       return status === "paid"
         ? "green"

@@ -77,27 +77,25 @@
       <Select
         v-if="mobileFilters"
         v-model="groupBy"
-        :placeholder="t('saleSummary.groupBy')"
-        :aria-label="t('saleSummary.groupBy')"
+        :placeholder="groupByLabel"
+        :aria-label="groupByLabel"
         :options="groupOptions"
         size="lg"
         variant="outline"
         class="w-full sm:w-auto sm:min-w-48"
       >
         <template #prefix
-          ><span class="text-ink-gray-5"
-            >{{ t("saleSummary.groupBy") }}:</span
-          ></template
+          ><span class="text-ink-gray-5">{{ groupByLabel }}:</span></template
         >
       </Select>
       <template v-else>
         <span class="shrink-0 text-sm font-medium text-slate-500"
-          >{{ t("saleSummary.groupBy") }}:</span
+          >{{ groupByLabel }}:</span
         >
         <div
           class="flex flex-wrap gap-2"
           role="group"
-          :aria-label="t('saleSummary.groupBy')"
+          :aria-label="groupByLabel"
         >
           <Button
             v-for="option in groupOptions"
@@ -112,6 +110,15 @@
           >
         </div>
       </template>
+      <Select
+        v-if="kind === 'top-sale'"
+        v-model="topLimit"
+        :options="topLimitOptions"
+        :aria-label="t('saleReports.topLimitLabel')"
+        size="lg"
+        variant="outline"
+        class="min-w-28"
+      />
     </div>
     <p
       v-if="groupChangePending"
@@ -280,6 +287,7 @@
         :mobile="mobileFilters"
         :rows="chartRows"
         :interval="chartInterval"
+        :period-label="kind === 'top-sale' ? columnLabel('label') : undefined"
         :title="trendTitle"
         :config="chartConfig"
         :selected-metrics="chartMetrics"
@@ -412,6 +420,9 @@ const {
   groupBy,
   groupChangePending,
   groupOptions,
+  groupByLabel,
+  topLimit,
+  topLimitOptions,
   choices,
   mobileFilters,
   filterSheetOpen,

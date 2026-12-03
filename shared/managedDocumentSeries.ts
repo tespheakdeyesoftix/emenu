@@ -3,6 +3,7 @@ export const seriesTables = [
   "cashier_shifts",
   "sales",
   "orders",
+  "products",
 ] as const;
 export type SeriesTable = (typeof seriesTables)[number];
 export const seriesResets = [
@@ -39,6 +40,7 @@ export type ManagedDocumentSeries = {
   previous_highest?: number;
   allow_duplicate_numbers?: boolean;
   assigned_profiles?: number;
+  assigned_categories?: number;
 };
 export function seriesPeriod(reset: SeriesReset, date: string) {
   return reset === "continues"

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/dialog_action_bar.dart';
 import '../../../core/api_endpoint.dart';
 import '../../../core/bill_information.dart';
 import '../../../core/pos_api.dart';
@@ -49,7 +50,7 @@ Future<void> openRegisterOperatingSetup(
           (openShift ? 'shift_confirm_open_for_sale' : 'shift_confirm_open_day')
               .tr,
         ),
-        actions: [
+        actions: dialogActions([
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
             child: Text('cancel'.tr),
@@ -58,7 +59,7 @@ Future<void> openRegisterOperatingSetup(
             onPressed: () => Navigator.pop(dialogContext, true),
             child: Text((openShift ? 'open_shift' : 'open_day').tr),
           ),
-        ],
+        ]),
       ),
     );
     if (confirmed != true ||
@@ -333,7 +334,7 @@ class _OpenShiftDialogWidgetState extends State<OpenShiftDialogWidget> {
             ],
           ),
         ),
-        actions: [
+        actions: dialogActions([
           TextButton(
             onPressed: _saving ? null : () => Navigator.pop(context),
             child: Text('back'.tr),
@@ -345,7 +346,7 @@ class _OpenShiftDialogWidgetState extends State<OpenShiftDialogWidget> {
                 ? null
                 : () => _save(businessDate, entries, note),
           ),
-        ],
+        ]),
       ),
     );
   }

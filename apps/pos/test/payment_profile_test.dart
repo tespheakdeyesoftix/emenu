@@ -110,14 +110,18 @@ void main() {
           'quote': CartLine.billLines(saved)
               .map((line) => line.quote(fixture.config))
               .toList(),
+          'customer_id': 'member',
           'payments': [
-            {'payment_type_id': 'aba', 'currency': 'USD', 'amount_minor': 110},
+            {'payment_type_id': 'foc', 'currency': 'USD', 'amount_minor': 110},
           ],
         },
       );
       final sale = await db.sale(held.id);
       expect(sale.total, 110);
-      expect(jsonDecode(sale.request)['payments'][0]['payment_type_id'], 'aba');
+      expect(jsonDecode(sale.request)['payments'][0]['payment_type_id'], 'foc');
+      expect(jsonDecode(sale.request)['draft']['customer_id'], 'member');
+      expect(jsonDecode(sale.request)['checkout_customer_id'],
+          status == 'bill_requested' ? 'member' : isNull);
       expect(await db.heldBill(fixture.profileId, held.id), isNull);
       expect((await db.nextJob())?.saleId, held.id);
     });
@@ -202,7 +206,7 @@ void main() {
   });
 
   testWidgets(
-    'payment dialog shows all six configured methods and accepts QR',
+    'desktop checkout prompts for a named customer and resumes the selected tender',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(1560, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -217,6 +221,10 @@ void main() {
               rate: '4000',
               types: methods,
               defaultType: 'cash',
+              customers: [
+                {'id': 'walk_in', 'name': 'Walk-in', 'is_walk_in': true},
+                {'id': 'member', 'name': 'Member'},
+              ],
             ),
           ),
         ),
@@ -230,12 +238,21 @@ void main() {
       }
       await tester.tap(find.widgetWithText(OutlinedButton, 'On Account'));
       await tester.pumpAndSettle();
-      expect(find.text('PAYMENT_CUSTOMER_REQUIRED'.tr), findsOneWidget);
+      expect(find.text('To use On Account, select a named customer for this bill.'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
       expect(find.byIcon(Icons.delete_outline_rounded), findsNothing);
-      await tester.tap(find.widgetWithText(OutlinedButton, 'ABA QR USD'));
+      await tester.tap(find.widgetWithText(OutlinedButton, 'FOC'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Assign now'));
+      await tester.pumpAndSettle();
+      expect(find.ancestor(of: find.text('Member'), matching: find.byType(Dialog)), findsOneWidget);
+      expect(find.text('Walk-in'), findsNothing);
+      await tester.tap(find.text('Member'));
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.delete_outline_rounded), findsOneWidget);
-      expect(find.text('ABA QR USD'), findsNWidgets(2));
+      expect(find.text('FOC'), findsNWidgets(2));
+      expect(find.text('Customer: Member'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

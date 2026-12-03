@@ -54,6 +54,10 @@ export function useSalesDashboard() {
   const branchOptions = computed(() => [{ label: t('salesDashboard.allBranches'), value: '' }, ...(report.value?.options.branches || []).map(row => ({ label: row.name, value: row.id }))]);
   const profileOptions = computed(() => [{ label: t('salesDashboard.allRegisters'), value: '' }, ...(report.value?.options.profiles || []).filter(row => !branch.value || row.branch_id === branch.value).map(row => ({ label: row.name, value: row.id }))]);
   const draftProfileOptions = computed(() => [{ label: t('salesDashboard.allRegisters'), value: '' }, ...(report.value?.options.profiles || []).filter(row => !draft.value.branch || row.branch_id === draft.value.branch).map(row => ({ label: row.name, value: row.id }))]);
+  // Option lists include an "All" entry; it is not an additional branch/register.
+  const showBranchFilter = computed(() => branchOptions.value.length > 2);
+  const showProfileFilter = computed(() => profileOptions.value.length > 2);
+  const showDraftProfileFilter = computed(() => draftProfileOptions.value.length > 2);
   const comparisonOptions = computed(() => [{ label: t('salesDashboard.previous'), value: 'previous' }, { label: t('salesDashboard.lastWeek'), value: 'week' }, { label: t('salesDashboard.off'), value: 'off' }]);
   const reportContext = computed(() => {
     if (!report.value) return '';
@@ -120,17 +124,19 @@ export function useSalesDashboard() {
   const number = (value: number) => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 3 }).format(value);
   const time = (value: string) => new Intl.DateTimeFormat(locale.value, { timeZone: report.value?.meta.timezone || store.business.timezone || 'Asia/Phnom_Penh', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(value));
   const kpiPalettes = [
-    ['#f0fdfa', '#99f6e4', '#115e59'], ['#eff6ff', '#bfdbfe', '#1e40af'],
+    ['#f0fdfa', '#99f6e4', '#115e59'],
     ['#f5f3ff', '#ddd6fe', '#5b21b6'], ['#eef2ff', '#c7d2fe', '#3730a3'],
     ['#ecfdf5', '#a7f3d0', '#065f46'], ['#fffbeb', '#fde68a', '#92400e'],
     ['#fff1f2', '#fecdd3', '#9f1239'], ['#ecfeff', '#a5f3fc', '#155e75'],
   ].map(([background, border, color]) => ({ '--kpi-bg': background, '--kpi-border': border, '--kpi-ink': color }));
-  type Metric = { key: keyof DashboardSummary; label: string; help: string; value: number; old: number | null; formatted: string; count: boolean; negativeBetter: boolean; note?: string; palette: typeof kpiPalettes[number] };
+  type Metric = { key: keyof DashboardSummary | 'sales_revenue_minor'; label: string; help: string; value: number; old: number | null; formatted: string; count: boolean; negativeBetter: boolean; note?: string; palette: typeof kpiPalettes[number] };
   const metrics = computed<Metric[]>(() => {
     if (!report.value) return []; const s = report.value.summary, old = report.value.previous;
-    return ([['net_minor', 'net'], ['gross_minor', 'gross'], ['completed_count', 'bills'], ['average_minor', 'average'], ['collected_minor', 'collected'], ['discounts_minor', 'discounts'], ['refunds_minor', 'refunds'], ['guests', 'guests']] as const).map(([key, label], index) => {
+    const values = { ...s, sales_revenue_minor: s.net_minor + s.tax_minor };
+    const previousValues = old ? { ...old, sales_revenue_minor: old.net_minor + old.tax_minor } : null;
+    return ([['sales_revenue_minor', 'salesRevenue'], ['completed_count', 'bills'], ['average_minor', 'average'], ['collected_minor', 'collected'], ['discounts_minor', 'discounts'], ['refunds_minor', 'refunds'], ['guests', 'guests']] as const).map(([key, label], index) => {
       const count = key === 'completed_count' || key === 'guests';
-      return { key, palette: kpiPalettes[index], label: t('salesDashboard.' + label), help: t('salesDashboard.' + label + 'Help'), value: s[key], old: old?.[key] ?? null, count, formatted: count ? number(s[key]) : amount(s[key]), negativeBetter: key === 'discounts_minor' || key === 'refunds_minor', note: key === 'guests' ? t('salesDashboard.coverage', { covered: s.covered_bills, total: s.completed_count }) : key === 'discounts_minor' ? t('salesDashboard.discountRate', { percent: s.gross_minor ? (s.discounts_minor / s.gross_minor * 100).toFixed(1) : '0.0' }) : key === 'refunds_minor' ? t('salesDashboard.reversalCount', { count: s.refund_count }) : undefined };
+      return { key, palette: kpiPalettes[index], label: t('salesDashboard.' + label), help: t('salesDashboard.' + label + 'Help'), value: values[key], old: previousValues?.[key] ?? null, count, formatted: count ? number(values[key]) : amount(values[key]), negativeBetter: key === 'discounts_minor' || key === 'refunds_minor', note: key === 'guests' ? t('salesDashboard.coverage', { covered: s.covered_bills, total: s.completed_count }) : key === 'discounts_minor' ? t('salesDashboard.discountRate', { percent: s.gross_minor ? (s.discounts_minor / s.gross_minor * 100).toFixed(1) : '0.0' }) : key === 'refunds_minor' ? t('salesDashboard.reversalCount', { count: s.refund_count }) : undefined };
     });
   });
   function change(metric: Metric) { if (metric.old === null || metric.old === 0) return t('salesDashboard.noComparison'); const difference = metric.value - metric.old; return t('salesDashboard.change', { amount: (difference > 0 ? '+' : '') + (metric.count ? number(difference) : amount(difference)), percent: (difference / Math.abs(metric.old) * 100).toFixed(1) }); }
@@ -159,7 +165,7 @@ export function useSalesDashboard() {
       filterSheetOpen, sheetError, draft, presetOptions, advancedFilterCount, pageActions,
       sectionLabels, sectionKeys, defaultSections, sections, draftSections, settingsOpen, settingsError, saveSettings,
       trendMetric, productSort, groupBy, chartDataOpen, closeChartData, selectedSale, selectedReview,
-      currency, branchOptions, profileOptions, draftProfileOptions, comparisonOptions, reportContext,
+      currency, branchOptions, profileOptions, draftProfileOptions, showBranchFilter, showProfileFilter, showDraftProfileFilter, comparisonOptions, reportContext,
       openFilters, restoreFilterFocus, chooseMobilePreset, applySheetFilters, activePreset, appliedQuery,
       applyFilters, choosePreset, load, amount, time, metrics, change, changePercent, deltaClass, summaryRows,
       chartRows, chartSeries, chartValue, ageMinutes, age, salesRoute, openList, canViewSales, hasRankingSections

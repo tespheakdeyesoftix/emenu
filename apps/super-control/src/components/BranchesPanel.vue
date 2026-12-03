@@ -39,6 +39,7 @@
             {{ branch.id }}
           </p>
         </div>
+        <button class="btn-soft" type="button" :aria-label="`Offline server for ${branch.name}`" :aria-expanded="offlineBranch?.id===branch.id" @click="offlineBranch=offlineBranch?.id===branch.id?null:branch">Offline server</button>
         <button class="btn-soft" type="button" :aria-label="`Mini apps for ${branch.name}`" :aria-expanded="miniBranch?.id===branch.id" @click="miniBranch=miniBranch?.id===branch.id?null:branch">Mini apps</button>
         <button
           class="btn-soft"
@@ -173,6 +174,7 @@
     <p v-if="error" class="m-0 mt-3 text-sm text-red-700" role="alert">
       {{ error }}
     </p>
+    <BranchOfflineServerPanel v-if="offlineBranch" :key="offlineBranch.id" :business-id="businessId" :branch-id="offlineBranch.id" :branch-name="offlineBranch.name" />
     <BranchMiniAppsPanel v-if="miniBranch" :key="miniBranch.id" :business-id="businessId" :branch-id="miniBranch.id" :branch-name="miniBranch.name" />
     <BranchWebhooksPanel v-if="webhookBranch" :key="webhookBranch.id" :business-id="businessId"
       :branch-id="webhookBranch.id" :branch-name="webhookBranch.name" />
@@ -182,6 +184,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from "vue";
 import { api } from "../api";
+import BranchOfflineServerPanel from "./BranchOfflineServerPanel.vue";
 import BranchMiniAppsPanel from "./BranchMiniAppsPanel.vue";
 import BranchWebhooksPanel from "./BranchWebhooksPanel.vue";
 import { currentLocation } from "../utils/currentLocation";
@@ -200,6 +203,7 @@ type Branch = {
   orderRadiusMeters: number | null;
   enableSubmitOrder: number | null;
 };
+const offlineBranch=ref<Branch|null>(null);
 const miniBranch=ref<Branch|null>(null);
 const props = defineProps<{ businessId: string }>();
 const branches = ref<Branch[]>([]);

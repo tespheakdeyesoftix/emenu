@@ -31,21 +31,24 @@ class OnlineOrderService extends GetxService with WidgetsBindingObserver {
   Worker? _scopeWorker;
   String? _scope;
   int _generation = 0;
-  bool _fetching = false,
+  Future<void>? _refreshing;
+  bool _refreshAgain = false,
       _syncing = false,
       _connecting = false,
       _initial = true;
   final _seen = <String>{};
   OnlineOrderStore get store => OnlineOrderStore(register.database);
-  int get unaccepted => orders
-      .where(
-        (o) =>
-            o.submitted &&
-            !localReviews.any(
-              (r) => r['order_id'] == o.id && r['state'] != 'staged',
-            ),
-      )
-      .length;
+  List<OnlineOrder> get awaitingReview {
+    final reviewed = {
+      for (final review in localReviews)
+        if (review['state'] != 'staged') review['order_id'],
+    };
+    return orders
+        .where((o) => o.submitted && !reviewed.contains(o.id))
+        .toList();
+  }
+
+  int get unaccepted => awaitingReview.length;
   Json? review(String id) =>
       localReviews.where((r) => r['order_id'] == id).firstOrNull;
   String get workingDate {
@@ -126,7 +129,7 @@ class OnlineOrderService extends GetxService with WidgetsBindingObserver {
     final next = '${setup.apiOrigin}|${setup.businessId}';
     final scope =
         '$next|${setup.branchId}|${setup.profileId}|${register.operator.value!.id}|$nextDate';
-    if (_scope == scope) return;
+    if (_scope == scope && _api != null) return;
     _scope = scope;
     final generation = ++_generation;
     _api = null;
@@ -134,7 +137,8 @@ class OnlineOrderService extends GetxService with WidgetsBindingObserver {
     _socket = null;
     live.value = false;
     connectionUnavailable.value = false;
-    _fetching = false;
+    _refreshing = null;
+    _refreshAgain = false;
     _syncing = false;
     _connecting = false;
     loading.value = false;
@@ -160,7 +164,7 @@ class OnlineOrderService extends GetxService with WidgetsBindingObserver {
                   profileId: setup.profileId,
                 ),
           );
-      await _connect(); // Subscribe before fetching the startup/reconnect gap.
+      unawaited(_connect());
       await refresh();
     } catch (e) {
       if (!isClosed && generation == _generation) error.value = '$e';
@@ -199,7 +203,9 @@ class OnlineOrderService extends GetxService with WidgetsBindingObserver {
                 row['branch_id'] != register.installation.value?.branchId) {
               return;
             }
-            _announce(OnlineOrder({...row, 'status': 'submitted'}));
+            final order = OnlineOrder({...row, 'status': 'submitted'});
+            if (!_seen.contains(order.id)) orders.insert(0, order);
+            _announce(order);
             unawaited(refresh());
           } catch (_) {
             /* Ignore unsupported event frames. */
@@ -209,6 +215,8 @@ class OnlineOrderService extends GetxService with WidgetsBindingObserver {
         onError: (Object _) => disconnected(),
         cancelOnError: true,
       );
+      // Reconcile orders placed between starting the HTTP read and subscribing.
+      unawaited(refresh());
     } catch (_) {
       if (generation == _generation && !isClosed) live.value = false;
       // HTTP polling remains available when a proxy cannot upgrade WebSockets.
@@ -224,22 +232,46 @@ class OnlineOrderService extends GetxService with WidgetsBindingObserver {
       unawaited(OnlineOrderSound.play());
     }
     _dismiss?.cancel();
-    _dismiss = Timer(
-      notificationDuration,
-      () => notification.value = null,
-    );
+    _dismiss = Timer(notificationDuration, () => notification.value = null);
   }
 
-  Future<void> refresh() async {
+  Future<void> refresh() {
+    final running = _refreshing;
+    if (running != null) {
+      _refreshAgain = true;
+      return running;
+    }
+    final generation = _generation;
+    Future<void> read() async {
+      do {
+        _refreshAgain = false;
+        await _readOrders();
+      } while (_refreshAgain && generation == _generation && !isClosed);
+    }
+
+    return _refreshing = read().whenComplete(() {
+      if (generation == _generation) _refreshing = null;
+    });
+  }
+
+  Future<void> _readOrders() async {
     final api = _api;
     final setup = register.installation.value;
-    if (api == null || setup == null || _fetching || isClosed) return;
-    _fetching = true;
+    if (api == null || setup == null || isClosed) return;
     loading.value = true;
     final generation = _generation;
     try {
       await syncReviews();
-      final rows = await api.list(date: date.value, branchId: setup.branchId);
+      final lists = await Future.wait([
+        api.list(date: date.value, branchId: setup.branchId),
+        if (register.config['accept_online_order'] == true)
+          api.list(
+            date: date.value,
+            branchId: setup.branchId,
+            earlierPending: true,
+          ),
+      ]);
+      final rows = lists.expand((list) => list).toList();
       final reviews = await store.records(
         setup.businessId,
         orderIds: rows.map((o) => o.id).toSet(),
@@ -247,7 +279,7 @@ class OnlineOrderService extends GetxService with WidgetsBindingObserver {
       if (generation != _generation || isClosed) return;
       localReviews.assignAll(reviews);
       for (final row in rows) {
-        if (_initial || !row.submitted) {
+        if (_initial || !row.submitted || row.date.compareTo(date.value) < 0) {
           _seen.add(row.id);
         } else {
           _announce(row);
@@ -259,6 +291,13 @@ class OnlineOrderService extends GetxService with WidgetsBindingObserver {
             '${b.data['submitted_at']}'.compareTo('${a.data['submitted_at']}'),
       );
       orders.assignAll(rows);
+      final alert = notification.value;
+      if (alert != null &&
+          !_refreshAgain &&
+          !awaitingReview.any((order) => order.id == alert.id)) {
+        _dismiss?.cancel();
+        notification.value = null;
+      }
       connectionUnavailable.value = false;
       error.value = null;
     } catch (e) {
@@ -269,7 +308,6 @@ class OnlineOrderService extends GetxService with WidgetsBindingObserver {
       }
     } finally {
       if (generation == _generation && !isClosed) {
-        _fetching = false;
         loading.value = false;
       }
     }
@@ -330,7 +368,10 @@ class OnlineOrderService extends GetxService with WidgetsBindingObserver {
       rethrow;
     }
     if (api != _api ||
-        result.date.compareTo(date.value) < 0 ||
+        result.date.isEmpty ||
+        (result.date.compareTo(date.value) < 0 &&
+            !(result.submitted &&
+                register.config['accept_online_order'] == true)) ||
         result.data['branch_id'] != register.installation.value?.branchId) {
       throw const FormatException(
         'This order is before the current POS working date or belongs to another branch.',

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../../shared/dialog_action_bar.dart';
 import '../../../../core/pos_api.dart';
 import '../../../../core/pricing.dart';
 import '../../../../core/register_database.dart';
@@ -582,10 +583,7 @@ class _SplitBillDialogWidgetState extends State<SplitBillDialogWidget> {
                                 : theme.colorScheme.error,
                           ),
                         ),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          alignment: WrapAlignment.end,
+                        DialogActionBar(
                           children: [
                             OutlinedButton.icon(
                               onPressed:
