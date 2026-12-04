@@ -9,14 +9,14 @@
       :disabled="!v.report || v.loading || v.pending || !!v.error"
       @click="v.showPrint"
     />
-    <Button
-      icon-left="lucide-refresh-cw"
+    <ResponsiveActionButton
+      icon="lucide-refresh-cw"
+      :label="v.t('saleSummary.refresh')"
       variant="outline"
       size="lg"
       :loading="v.loading"
       @click="v.load"
-      >{{ v.t("saleSummary.refresh") }}</Button
-    >
+    />
     <Dropdown :options="v.actions" align="end"
       ><template #trigger
         ><Button
@@ -318,6 +318,7 @@
   /></SaleSummaryPrintOptions>
 </template>
 <script setup lang="ts">
+import ResponsiveActionButton from "../../../../components/ResponsiveActionButton.vue";
 import SaleReportKpis from "./SaleReportKpis.vue";
 import { computed, reactive } from "vue";
 import {

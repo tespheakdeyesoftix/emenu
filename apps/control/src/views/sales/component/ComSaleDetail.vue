@@ -541,19 +541,7 @@
             <template #prefix><Pencil :size="16" /></template
             >{{ t("saleForm.editTitle") }}
           </Button>
-          <Button
-            variant="subtle"
-            size="lg"
-            :disabled="loading"
-            :aria-label="t('pages.orders.refresh')"
-            :title="t('pages.orders.refresh')"
-            @click="load"
-          >
-            <template #prefix><RefreshCw :size="16" /></template
-            ><span class="hidden sm:inline">{{
-              t("pages.orders.refresh")
-            }}</span>
-          </Button>
+          <ResponsiveActionButton variant="subtle" size="lg" :disabled="loading" icon="lucide-refresh-cw" :label="t('pages.orders.refresh')" @click="load" />
           <Button variant="solid" size="lg" @click="$emit('close')">{{
             t("common.close")
           }}</Button>
@@ -582,8 +570,8 @@ import {
   ChevronDown,
   Pencil,
   Printer,
-  RefreshCw,
 } from "lucide-vue-next";
+import ResponsiveActionButton from "../../../components/ResponsiveActionButton.vue";
 import ModalPanel from "../../../components/ModalPanel.vue";
 import {
   useSaleDetail,

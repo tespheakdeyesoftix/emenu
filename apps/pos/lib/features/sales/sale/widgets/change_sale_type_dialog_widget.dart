@@ -15,14 +15,14 @@ class ChangeSaleTypeDialogWidget extends StatelessWidget {
   const ChangeSaleTypeDialogWidget({
     super.key,
     required this.types,
+    required this.requiresTable,
     this.selected,
     this.tablesDisabled = false,
-    this.unavailableDineIn,
   });
   final List<Json> types;
+  final bool Function(String) requiresTable;
   final String? selected;
   final bool tablesDisabled;
-  final ({String name, String reason})? unavailableDineIn;
 
   @override
   Widget build(BuildContext context) => AlertDialog(
@@ -35,33 +35,18 @@ class ChangeSaleTypeDialogWidget extends StatelessWidget {
           spacing: 8,
           children: [
             if (types.isEmpty) Text('sale_type_unavailable'.tr),
-            if (unavailableDineIn case final unavailable?)
-              Card(
-                child: ListTile(
-                  enabled: false,
-                  leading: Icon(saleTypeIcon('dine_in')),
-                  title: Text(unavailable.name),
-                  subtitle: Text(unavailable.reason),
-                ),
-              ),
             for (final type in types)
               Card(
                 child: ListTile(
                   leading: Icon(saleTypeIcon(type['code'])),
                   title: Text(type['name']),
-                  subtitle:
-                      type['code'] == 'dine_in' &&
-                          tablesDisabled &&
-                          selected != 'dine_in'
-                      ? Text('dine_in_requires_tables'.tr)
+                  subtitle: tablesDisabled && requiresTable(type['code'])
+                      ? Text('sale_type_requires_tables'.tr)
                       : null,
                   trailing: type['code'] == selected
                       ? const Icon(Icons.check)
                       : null,
-                  enabled:
-                      type['code'] != 'dine_in' ||
-                      !tablesDisabled ||
-                      selected == 'dine_in',
+                  enabled: !tablesDisabled || !requiresTable(type['code']),
                   onTap: () => Navigator.pop(context, type['code']),
                 ),
               ),

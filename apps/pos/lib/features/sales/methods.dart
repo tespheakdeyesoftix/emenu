@@ -50,6 +50,11 @@ extension SaleMethods on SaleController {
       return;
     }
     final generation = service.billGeneration;
+    if (service.missingRequiredTable &&
+        !await assignRequiredSaleTable(context)) {
+      return;
+    }
+    if (!context.mounted || generation != service.billGeneration) return;
     final line =
         product['is_open_product'] != true && jsonRows(product['portions']).isEmpty &&
             jsonRows(product['modifier_groups']).isEmpty
@@ -319,50 +324,52 @@ extension SaleMethods on SaleController {
     return true;
   }
 
-  Future<void> submitOrder(
+  Future<bool> submitOrder(
     BuildContext context, {
     bool startNew = false,
   }) async {
     final alreadyRequested = startNew && service.billRequested;
     final canSubmit = startNew ? service.canSubmitAndNew : service.canStartSubmit;
-    if (_confirmingSubmit || (!alreadyRequested && !canSubmit)) return;
+    if (_confirmingSubmit || (!alreadyRequested && !canSubmit)) return false;
     final generation = service.billGeneration;
     _confirmingSubmit = true;
     try {
       if (!alreadyRequested && service.register.needsOperatingSetup) {
         await _promptOperatingSetup(context);
-        return;
+        return false;
       }
       if (!alreadyRequested && !await app.onConfirm('cart_submit_confirm'.tr)) {
-        return;
+        return false;
       }
       if (!context.mounted ||
           isClosed ||
           generation != service.billGeneration) {
-        return;
+        return false;
       }
       if (!alreadyRequested && service.register.needsOperatingSetup) {
         await _promptOperatingSetup(context);
-        return;
+        return false;
       }
       final started = alreadyRequested
           ? await service.startNewAfterRequestedBill()
           : await service.submitOrder(startNew: startNew);
-      if (!started || isClosed) return;
+      if (!started || isClosed) return false;
       selectedLine.value = null;
-      if (!startNew || !context.mounted || !service.promptGuestCover) return;
+      if (!context.mounted) return false;
+      if (!startNew || !service.promptGuestCover) return true;
 
       final table = service.selectedTable;
-      if (table == null) return;
+      if (table == null) return true;
       final newBill = service.billGeneration;
       final cover = await inputGuestCover(table, null);
-      if (cover != null &&
-          context.mounted &&
-          !isClosed &&
-          newBill == service.billGeneration &&
-          service.tableId.value == table['id']) {
-        service.setGuestCover(cover);
+      if (!context.mounted ||
+          isClosed ||
+          newBill != service.billGeneration ||
+          service.tableId.value != table['id']) {
+        return false;
       }
+      if (cover != null) service.setGuestCover(cover);
+      return true;
     } finally {
       _confirmingSubmit = false;
     }

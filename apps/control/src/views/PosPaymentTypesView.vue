@@ -1,12 +1,14 @@
 <template>
   <PageHeader :title="t('nav.posPaymentTypes')">
-    <Button variant="solid" size="lg"
+    <ResponsiveActionButton
+      icon="lucide-plus"
+      :label="t('selling.addPaymentType')"
+      variant="solid"
+      size="lg"
       type="button"
       :disabled="store.isReadOnly"
       @click="edit()"
-    >
-      <template #prefix><Plus :size="16" /></template>{{ t("selling.addPaymentType") }}
-    </Button>
+    />
   </PageHeader>
 
   <section class="card overflow-hidden" :aria-busy="loading">
@@ -131,12 +133,12 @@
 </template>
 
 <script setup lang="ts">
+import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import { List, ListRow } from "frappe-ui/list";
 import { LoadingText, Alert, Button, Select, TextInput } from "frappe-ui";
 import { onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { Plus } from "lucide-vue-next";
 import { defaultPaymentGroup, paymentTypeGroups, type PaymentTypeGroup, type PosCurrency } from "../../../../shared/posProfile";
 import ModalPanel from "../components/ModalPanel.vue";
 import PageHeader from "../components/PageHeader.vue";

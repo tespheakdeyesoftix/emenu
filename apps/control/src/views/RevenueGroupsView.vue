@@ -1,13 +1,13 @@
 <template>
   <PageHeader :title="t('nav.revenueGroups')">
-    <Button
+    <ResponsiveActionButton
+      icon="lucide-plus"
+      :label="t('revenueGroups.add')"
       variant="solid"
       size="lg"
-      icon-left="lucide-plus"
       :disabled="loading || store.isReadOnly"
       @click="edit()"
-      >{{ t("revenueGroups.add") }}</Button
-    >
+    />
   </PageHeader>
   <section class="card overflow-hidden" :aria-busy="loading">
     <LoadingText
@@ -25,7 +25,7 @@
     />
     <template v-else>
       <div class="overflow-x-auto">
-        <ListView
+        <ResponsiveListView
           :columns="columns"
           :rows="groups"
           row-key="id"
@@ -85,7 +85,7 @@
               </Dropdown>
             </div>
           </template>
-        </ListView>
+        </ResponsiveListView>
       </div>
     </template>
   </section>
@@ -148,6 +148,7 @@
   />
 </template>
 <script setup lang="ts">
+import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import {
   Alert,
@@ -159,7 +160,7 @@ import {
   TextInput,
   toast,
 } from "frappe-ui";
-import { ListView } from "frappe-ui/experimental";
+import ResponsiveListView from "../components/ResponsiveListView.vue";
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import type { RevenueGroup } from "../../../../shared/revenueGroups";

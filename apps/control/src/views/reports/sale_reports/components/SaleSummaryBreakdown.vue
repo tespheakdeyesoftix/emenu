@@ -72,7 +72,7 @@
       tabindex="0"
       :aria-label="title"
     >
-      <table class="report-table">
+      <table class="report-table mobile-record-table">
         <caption class="sr-only">
           {{
             reportTitle
@@ -119,6 +119,7 @@
             <td
               v-for="column in columns"
               :key="column.key"
+              :data-label="columnLabel(column.key)"
               :class="{
                 numeric: ['number', 'money', 'percent'].includes(column.format),
                 'net-cell': column.key === 'total_minor',
@@ -158,6 +159,7 @@
             <td
               v-for="column in columns"
               :key="column.key"
+              :data-label="columnLabel(column.key)"
               :class="{
                 numeric: ['number', 'money', 'percent'].includes(column.format),
                 'net-cell': column.key === 'total_minor',

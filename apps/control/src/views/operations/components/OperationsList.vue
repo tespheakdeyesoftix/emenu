@@ -1,9 +1,13 @@
 <template>
   <PageHeader :title="title">
-    <Button variant="subtle" size="lg" :loading="loading" @click="load()">
-      <template #prefix><RefreshCw :size="16" /></template
-      >{{ t("pages.orders.refresh") }}
-    </Button>
+    <ResponsiveActionButton
+      icon="lucide-refresh-cw"
+      :label="t('pages.orders.refresh')"
+      variant="subtle"
+      size="lg"
+      :loading="loading"
+      @click="load()"
+    />
   </PageHeader>
   <section class="card p-4 sm:p-5" :aria-label="t('operations.filters')">
     <div
@@ -143,14 +147,14 @@
       >
     </div>
     <div v-else class="overflow-x-auto" :class="{ 'opacity-60': loading }">
-      <ListView
+      <ResponsiveListView
         :columns="columns"
         :rows="records"
         row-key="id"
         :options="listOptions"
         class="!w-full min-w-[1360px] p-2 [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:-outline-offset-2 [&_button:focus-visible]:outline-outline-gray-4"
       >
-        <template #cell="{ column, row }">
+        <template #cell="{ column, row, item }">
           <Button
             v-if="column.key === 'id'"
             variant="ghost"
@@ -222,11 +226,11 @@
           <span
             v-else
             class="block truncate text-base"
-            :title="row[column.key] || ''"
-            >{{ row[column.key] || "—" }}</span
+            :title="String(item ?? '')"
+            >{{ item ?? "—" }}</span
           >
         </template>
-      </ListView>
+      </ResponsiveListView>
     </div>
     <div
       v-if="total && !error"
@@ -290,6 +294,7 @@
 </template>
 
 <script setup lang="ts">
+import ResponsiveActionButton from "../../../components/ResponsiveActionButton.vue";
 import {
   Alert,
   Badge,
@@ -299,15 +304,8 @@ import {
   Select,
   TextInput,
 } from "frappe-ui";
-import { ListView } from "frappe-ui/experimental";
-import {
-  CalendarClock,
-  CalendarDays,
-  FileText,
-  RefreshCw,
-  RotateCcw,
-  Search,
-} from "lucide-vue-next";
+import ResponsiveListView from "../../../components/ResponsiveListView.vue";
+import { CalendarClock, CalendarDays, FileText, RotateCcw, Search } from "lucide-vue-next";
 import type { OperationKind } from "../../../../../../shared/posOperations";
 import PageHeader from "../../../components/PageHeader.vue";
 import ComWorkingDayDetail from "../../working_days/components/ComWorkingDayDetail.vue";

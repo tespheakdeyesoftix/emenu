@@ -1,13 +1,15 @@
 <template>
   <PageHeader :title="t('nav.posProfiles')">
-    <Button variant="solid" size="lg"
+    <ResponsiveActionButton
+      icon="lucide-plus"
+      :label="t('selling.newProfile')"
+      variant="solid"
+      size="lg"
       v-if="options"
       type="button"
       :disabled="store.isReadOnly || loading || checkingQuota || !options.branches.length || quotaReached"
       @click="openNewProfile"
-    >
-      <template #prefix><Plus :size="16" /></template>{{ t("selling.newProfile") }}
-    </Button>
+    />
   </PageHeader>
   <section v-if="profileQuota" class="card mb-4 flex flex-wrap items-center justify-between gap-3 p-4" role="status">
     <div>
@@ -100,13 +102,13 @@
 </template>
 
 <script setup lang="ts">
+import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import { List, ListRow } from "frappe-ui/list";
 import { LoadingText, Alert, Button, Select, toast } from "frappe-ui";
 import { computed, onMounted, ref, watch } from "vue";
 import { useDefaultBranchFilter } from "../composables/useDefaultBranchFilter";
 import { useI18n } from "vue-i18n";
-import { Plus } from "lucide-vue-next";
 import PageHeader from "../components/PageHeader.vue";
 import PosProfileEditor from "../components/PosProfileEditor.vue";
 import { useAdminStore } from "../stores/admin";

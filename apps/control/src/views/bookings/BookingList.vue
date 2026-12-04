@@ -3,7 +3,7 @@ import { useBookingColors } from "./useBookingColors";
 import { formatBusinessDate } from "../../utils/salesTable";
 import { computed } from "vue";
 import { Alert, Badge, Button, LoadingText } from "frappe-ui";
-import { ListView } from "frappe-ui/experimental";
+import ResponsiveListView from "../../components/ResponsiveListView.vue";
 import { CalendarDays } from "lucide-vue-next";
 import { useI18n } from "vue-i18n";
 import type {
@@ -113,7 +113,8 @@ const filtered = computed(() => Object.values(w.filters).some(Boolean));
         />
       </div>
       <div class="overflow-x-auto" :class="{ 'opacity-60': w.busy.value }">
-        <ListView
+        <ResponsiveListView
+          card-action
           :columns="columns"
           :rows="w.records.value"
           row-key="id"
@@ -123,7 +124,7 @@ const filtered = computed(() => Object.values(w.filters).some(Boolean));
             w.branches.value.length > 1 ? 'min-w-[885px]' : 'min-w-[735px]'
           "
         >
-          <template #cell="{ column, row }">
+          <template #cell="{ column, row, item }">
             <span
               v-if="column.key === 'id'"
               class="block truncate font-mono text-sm font-medium"
@@ -164,10 +165,10 @@ const filtered = computed(() => Object.values(w.filters).some(Boolean));
               v-else
               class="block truncate text-base"
               :class="{ 'text-right tabular-nums': column.key === 'pax' }"
-              :title="String(row[column.key])"
-              >{{ row[column.key] }}</span
+              :title="String(item ?? '')"
+              >{{ item }}</span
             >
-          </template></ListView
+          </template></ResponsiveListView
         >
       </div>
       <div

@@ -1,9 +1,13 @@
 <template>
   <div>
     <PageHeader :title="$t('pages.qrDesigns.title')">
-      <Button variant="solid" size="lg" @click="openNew">
-        <template #prefix><Plus :size="17" /></template>ការរចនាថ្មី
-      </Button>
+      <ResponsiveActionButton
+        icon="lucide-plus"
+        label="ការរចនាថ្មី"
+        variant="solid"
+        size="lg"
+        @click="openNew"
+      />
     </PageHeader>
 
     <div v-if="store.loading" class="card grid min-h-80 place-items-center">
@@ -118,6 +122,7 @@
 </template>
 
 <script setup lang="ts">
+import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import { Badge, Alert, Button, Spinner } from "frappe-ui";
 import { onMounted, ref } from "vue";

@@ -20,6 +20,7 @@
       </DateRangePicker>
     </div>
     <Select
+      v-if="options.branches.length > 1"
       size="lg"
       variant="outline"
       :model-value="filters.branchId"

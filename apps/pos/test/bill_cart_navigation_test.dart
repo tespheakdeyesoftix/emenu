@@ -507,6 +507,114 @@ void main() {
     }
   }
 
+  for (final sellAlreadyOpen in [false, true]) {
+    final source = sellAlreadyOpen ? 'the sell screen' : 'the table plan';
+    testWidgets('New Order from $source continues at the same table', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final register = (await tester.runAsync(() async {
+        final register = await ReceiptTestRegister.create((_, _, _) async {});
+        final snapshot = register.snapshot.value!;
+        snapshot['context']['profile']['config']['table_mode'] = 'required';
+        snapshot['context']['capabilities']['additional_table_bills'] = true;
+        await register.database.saveSnapshot('front', snapshot);
+        register.addSampleSale();
+        expect(await register.sales.submitOrder(), isTrue);
+        await register.requestedBill();
+        return register;
+      }))!;
+      addTearDown(() async {
+        Get.reset();
+        await tester.runAsync(register.sales.flushCart);
+        await tester.runAsync(register.database.close);
+      });
+      final billId = register.heldBills.single.id;
+      await tester.pumpWidget(
+        GetMaterialApp(
+          theme: AppTheme.light,
+          locale: const Locale('en'),
+          translations: PosTranslations(),
+          home: RegisterShell(register),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => register.sales.openTable('table', billId: billId),
+      );
+      await tester.pumpAndSettle();
+      final cart = find.byType(SaleCartScreen);
+      final sell = find.byType(SellView);
+      final stackedSell = find.byKey(
+        const ValueKey('table-sale-stack'),
+        skipOffstage: false,
+      );
+      expect(cart, findsOneWidget);
+      expect(stackedSell, findsNothing);
+      Element? existingSell;
+      if (sellAlreadyOpen) {
+        await tester.tap(find.byTooltip('Add products'));
+        await tester.pumpAndSettle();
+        existingSell = tester.element(sell);
+        await tester.tap(find.byType(CartFooter));
+        await tester.pumpAndSettle();
+        expect(cart, findsOneWidget);
+        expect(stackedSell, findsOneWidget);
+      }
+
+      final newOrder = find.byTooltip('New Order');
+      await tester.tap(newOrder);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Are you sure you want to submit this order?'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(cart, findsOneWidget);
+      expect(register.sales.activeBillId, billId);
+
+      await tester.tap(newOrder);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Confirm'));
+      for (
+        var attempt = 0;
+        attempt < 30 && register.sales.activeBillId != null;
+        attempt++
+      ) {
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(register.errors, isEmpty);
+      expect(cart, findsNothing);
+      expect(sell, findsOneWidget);
+      expect(stackedSell, findsOneWidget);
+      if (existingSell != null) expect(tester.element(sell), same(existingSell));
+      expect(find.text('Sell · Patio A12'), findsOneWidget);
+      expect(register.sales.tableId.value, 'table');
+      expect(register.sales.cart, isEmpty);
+      expect(register.sales.activeBillId, isNull);
+      expect(register.sales.isStartingAdditionalTableBill, isTrue);
+      final draft = await tester.runAsync(
+        () => register.database.cartDraft('owner', 'front'),
+      );
+      expect(jsonObjectFromString(draft!.payload)['table_id'], 'table');
+      final saved = await tester.runAsync(
+        () => register.database.heldBill('front', billId),
+      );
+      expect(saved?.tableId, 'table');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+    });
+  }
+
   testWidgets(
     'empty table opens stacked sell and closing a saved order returns to tables',
     (tester) async {

@@ -640,24 +640,10 @@ class _Layout {
     }
     if (block['each'] case final String source) {
       var bottom = y;
-      final rows = switch (source) {
-        'taxes' => fields.data.taxLines,
-        'discounts' => fields.data.discountLines(
-          productLabel: fields.format('business.summary_discount', scope),
-          billLabel: fields.format('business.summary_billDiscount', scope),
-        ),
-        _ => jsonRows(fields.data.value[source]),
-      };
-      final key = switch (source) {
-        'taxes' => 'tax',
-        'discounts' => 'discount_line',
-        'payments' => 'payment',
-        _ => 'product',
-      };
-      for (final row in rows) {
+      for (final rowScope in fields.repeatedScopes(source, scope)) {
         bottom = blocks(
           jsonRows(block['blocks']),
-          {...scope, key: row},
+          rowScope,
           style,
           x,
           bottom,
@@ -830,38 +816,21 @@ class _Layout {
   List<InlineSpan> describe(
     List<Json> parts,
     Json scope,
-    _Style style, {
+    _Style baseStyle, {
     required double width,
     required bool useSelectedFace,
   }) {
-    if (parts.isEmpty) {
-      parts = [
-        {'field': 'name'},
-      ];
-    }
     final spans = <InlineSpan>[];
-    var previousInline = false;
-    for (final part in parts) {
-      if (part['when'] == 'is_free' &&
-          fields.raw('product.is_free', scope) != true) {
-        continue;
-      }
-      final value = part['text'] is String
-          ? fields.interpolate(part['text'] as String, scope)
-          : fields.format(part['field'] as String, scope);
-      if (value.isEmpty ||
-          value.trim().toLowerCase() ==
-              (part['hide_if'] as String?)?.trim().toLowerCase()) {
-        continue;
-      }
-      final separator = spans.isEmpty
-          ? ''
-          : part['inline'] == true && previousInline
-          ? ' '
-          : '\n';
-      var content = "${part['prefix'] ?? ''}$value";
-      var face = textStyle(style.merge(part), useSelectedFace: useSelectedFace);
-      if (part['field'] == 'product.discount_detail') {
+    for (final (:style, :separator, :text) in fields.descriptionParts(
+      parts,
+      scope,
+    )) {
+      var content = text;
+      var face = textStyle(
+        baseStyle.merge(style),
+        useSelectedFace: useSelectedFace,
+      );
+      if (style['field'] == 'product.discount_detail') {
         content = content.replaceAll(RegExp(r'[\r\n]+'), ' ');
         final measured = TextPainter.computeWidth(
           text: TextSpan(text: content, style: face),
@@ -872,13 +841,7 @@ class _Layout {
           face = face.copyWith(fontSize: face.fontSize! * available / measured);
         }
       }
-      spans.add(
-        TextSpan(
-          text: '$separator$content',
-          style: face,
-        ),
-      );
-      previousInline = part['inline'] == true;
+      spans.add(TextSpan(text: '$separator$content', style: face));
     }
     return spans;
   }

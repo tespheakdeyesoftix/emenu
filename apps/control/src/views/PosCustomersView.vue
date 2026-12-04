@@ -1,15 +1,14 @@
 <template>
   <PageHeader :title="t('nav.posCustomers')">
-    <Button
+    <ResponsiveActionButton
+      icon="lucide-plus"
+      :label="t(isGroups ? 'customers.addGroup' : 'customers.addCustomer')"
       v-if="!store.isReadOnly"
       variant="solid"
       size="lg"
       type="button"
       @click="edit()"
-    >
-      <template #prefix><Plus :size="16" /></template>
-      {{ t(isGroups ? "customers.addGroup" : "customers.addCustomer") }}
-    </Button>
+    />
   </PageHeader>
 
   <SettingsTabs v-model="resource" :tabs="tabs" :label="t('nav.posCustomers')">
@@ -77,7 +76,7 @@
         }}
       </p>
       <div v-else class="overflow-x-auto">
-        <ListView
+        <ResponsiveListView
           :key="resource"
           :columns="columns"
           :rows="rows"
@@ -159,7 +158,7 @@
               :align="column.align"
             />
           </template>
-        </ListView>
+        </ResponsiveListView>
       </div>
       <div
         v-if="!loadError && (page > 1 || hasMore)"
@@ -374,6 +373,7 @@
 </template>
 
 <script setup lang="ts">
+import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import {
   Alert,
@@ -385,8 +385,9 @@ import {
   Textarea,
   TextInput,
 } from "frappe-ui";
-import { ListRowItem, ListView } from "frappe-ui/experimental";
-import { Plus, Search } from "lucide-vue-next";
+import { ListRowItem } from "frappe-ui/experimental";
+import ResponsiveListView from "../components/ResponsiveListView.vue";
+import { Search } from "lucide-vue-next";
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import ConfirmDialog from "../components/ConfirmDialog.vue";

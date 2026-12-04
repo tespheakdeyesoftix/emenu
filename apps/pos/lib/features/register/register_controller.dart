@@ -400,8 +400,7 @@ class RegisterController extends GetxController
   );
 
   Future<void> sendTelegramTest(
-    TelegramCloseEvent event,
-    String template, {
+    TelegramCloseEvent event, {
     TelegramSaleDelivery saleDelivery = const TelegramSaleDelivery(),
     TelegramReportDelivery reportDelivery = const TelegramReportDelivery(),
   }) async {
@@ -422,7 +421,6 @@ class RegisterController extends GetxController
 
     await telegramNotifications.sendTest(
       event: event,
-      template: template,
       currency: context['business']?['currency'] == 'KHR' ? 'KHR' : 'USD',
       saleDelivery: saleDelivery,
       reportDelivery: reportDelivery,

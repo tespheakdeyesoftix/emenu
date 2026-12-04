@@ -1295,8 +1295,11 @@ class RegisterAuthority {
         .where((row) => row['id'] == tableId)
         .firstOrNull;
     final tableMode = activeConfig['table_mode'];
-    if (tableMode == 'required' && tableId == null &&
-        !allowsTablelessSale(saleTypeFields['sale_type'])) {
+    final requiresTable = saleTypes.requiresTableForBill(
+      saleTypeFields['sale_type'],
+      tableMode,
+    );
+    if (requiresTable && tableId == null) {
       throw const FormatException('TABLE_REQUIRED');
     }
     if (tableId != null &&
@@ -1661,6 +1664,7 @@ class RegisterAuthority {
         'tax_rate_bps': legacyTax['tax_rate_bps'] ?? 0,
         'tax_rule': ?taxRule,
         'table_mode': tableMode,
+        'sale_type_requires_table': requiresTable,
         'table_id': tableId,
         ...tableChanges,
         'guest_cover': cover,

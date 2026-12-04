@@ -422,22 +422,20 @@ class PosTranslations extends Translations {
     'telegram_notification_settings': ('ការជូនដំណឹង Telegram', 'Telegram notifications'),
     'telegram_notification_hint': ('កែទម្រង់សារពេលបិទការលក់ វេន ឬថ្ងៃធ្វើការ', 'Edit messages sent when a sale, shift, or working day closes'),
     'telegram_sale': ('ការលក់', 'Sale'),
-    'telegram_cashier': ('វេនគិតលុយ', 'Cashier'),
-    'telegram_working': ('ថ្ងៃធ្វើការ', 'Working'),
+    'telegram_cashier': ('វេនគិតលុយ', 'Cashier Shift'),
+    'telegram_working': ('ថ្ងៃធ្វើការ', 'Working Day'),
     'telegram_delivery_format': ('ទម្រង់ផ្ញើ', 'Send as'),
     'telegram_format_text': ('អត្ថបទ', 'Text'),
     'telegram_format_image': ('រូបភាព', 'Image'),
     'telegram_format_pdf': ('PDF', 'PDF'),
-    'telegram_message_template': ('ទម្រង់សារ', 'Message template'),
-    'telegram_template_help': ('ដាក់សញ្ញា ``` នៅលើបន្ទាត់ដាច់ដោយឡែកមុន និងក្រោយអត្ថបទក្នុងប្លុកកូដ។', 'Put triple backticks on their own lines before and after the text in each code block.'),
-    'telegram_insert_code_block': ('បញ្ចូលប្លុកកូដ', 'Insert code block'),
-    'telegram_template_fields': ('ចុចដើម្បីបញ្ចូលទិន្នន័យ', 'Tap a field to insert it'),
-    'telegram_template_code': ('បញ្ចូលប្លុកកូដយ៉ាងតិចមួយដែលមានអត្ថបទ និងសញ្ញាបើកបិទ។', 'Add at least one code block with text and matching backtick lines.'),
-    'telegram_template_field': ('ប្រើតែទិន្នន័យដែលមានក្នុងផ្នែកនេះ។', 'Use the fields available for this event.'),
-    'telegram_template_length': ('សារត្រូវមានអក្សរមិនលើស 4096 តួ។', 'Keep the message within 4,096 characters.'),
+    'telegram_send_language': ('ភាសាផ្ញើ', 'Send language'),
+    'telegram_report_language_pos': ('តាមភាសា POS', 'POS language'),
+    'telegram_report_language_km': ('ភាសាខ្មែរ', 'Khmer'),
+    'telegram_report_language_en': ('ភាសាអង់គ្លេស', 'English'),
+    'telegram_test_report': ('របាយការណ៍សាកល្បង', 'Test report'),
     'telegram_template_unavailable': ('ការជូនដំណឹង Telegram មិនអាចប្រើបានសម្រាប់ទម្រង់ POS នេះទេ។', 'Telegram notifications are unavailable for this POS profile.'),
-    'telegram_template_load_failed': ('មិនអាចបើកទម្រង់សារ Telegram បានទេ។', 'Could not load the Telegram templates.'),
-    'telegram_template_save_failed': ('មិនអាចរក្សាទុកទម្រង់សារ Telegram បានទេ។', 'Could not save the Telegram templates.'),
+    'telegram_template_load_failed': ('មិនអាចបើកការកំណត់ Telegram បានទេ។', 'Could not load Telegram settings.'),
+    'telegram_template_save_failed': ('មិនអាចរក្សាទុកការកំណត់ Telegram បានទេ។', 'Could not save Telegram settings.'),
     'telegram_send_test': ('ផ្ញើសារសាកល្បង', 'Send test'),
     'telegram_test_sending': ('កំពុងផ្ញើសារសាកល្បង…', 'Sending test…'),
     'telegram_test_sent': ('បានផ្ញើសារសាកល្បងទៅ Telegram។', 'Test message sent to Telegram.'),
@@ -844,8 +842,8 @@ class PosTranslations extends Translations {
     'table_plan_apply_size': ('អនុវត្តទំហំ', 'Apply size'),
     'table_plan_canvas_height': ('កម្ពស់ប្លង់', 'Canvas height'),
     'table_plan_select_table': ('ជ្រើសរើសតុ', 'Select a table'),
-    'no_available_dine_in_tables': ('មិនមានតុទំនេរសម្រាប់ជ្រើសរើសទេ។', 'No tables are available to select.'),
-    'dine_in_requires_tables': ('បើកមុខងារតុក្នុងប្រវត្តិរូប POS នេះ ដើម្បីប្ដូរទៅការលក់នៅនឹងកន្លែង។', 'Enable tables in this POS profile to switch to Dine In.'),
+    'no_available_sale_tables': ('មិនមានតុទំនេរសម្រាប់ជ្រើសរើសទេ។', 'No tables are available to select.'),
+    'sale_type_requires_tables': ('ប្រភេទការលក់នេះត្រូវការតុ។ សូមបើកមុខងារតុក្នុងប្រវត្តិរូប POS នេះ។', 'This sale type requires a table. Enable tables in this POS profile.'),
     'table_plan_shape_rectangle': ('ចតុកោណ', 'Rectangle'),
     'table_plan_shape_rounded_rectangle': ('ចតុកោណមូលជ្រុង', 'Rounded rectangle'),
     'table_plan_shape_circle': ('រង្វង់', 'Circle'),
@@ -938,15 +936,6 @@ class PosTranslations extends Translations {
     'change_sale_type_remove_table': (
       'ការប្ដូរទៅ @type នឹងដកតុចេញពីវិក្កយបត្រនេះ។ មុខទំនិញនឹងនៅក្នុងវិក្កយបត្រដដែល។',
       'Changing to @type will remove the table from this bill. The items will stay on the bill.',
-    ),
-    'dine_in_sale_type': ('ញ៉ាំនៅហាង', 'Dine In'),
-    'dine_in_profile_disabled': (
-      'សូមឱ្យអ្នកគ្រប់គ្រងបើកប្រភេទនេះក្នុងបញ្ជីប្រភេទការលក់ដែលអនុញ្ញាតរបស់ប្រវត្តិរូប POS។',
-      'Ask a manager to enable this under Allowed sale types in the POS profile.',
-    ),
-    'dine_in_business_disabled': (
-      'សូមឱ្យអ្នកគ្រប់គ្រងបើកប្រភេទនេះក្នុងការកំណត់ប្រភេទការលក់របស់អាជីវកម្ម។',
-      'Ask a manager to enable this in the business Sale Types settings.',
     ),
     'change_delivery_company': ('ប្តូរក្រុមហ៊ុនដឹកជញ្ជូន', 'Change delivery company'),
     'choose_delivery_company': ('ជ្រើសរើសក្រុមហ៊ុនដឹកជញ្ជូន', 'Select a delivery company'),
@@ -2239,6 +2228,11 @@ class PosTranslations extends Translations {
     'OFFLINE': ('មិនអាចភ្ជាប់ម៉ាស៊ីនមេ', 'Cannot reach the server'),
     'TIMEOUT': ('ម៉ាស៊ីនមេឆ្លើយតបយឺត', 'The server took too long'),
   };
+
+  static String labelFor(String key, String languageCode) {
+    final label = _labels[key];
+    return label == null ? key : languageCode == 'km' ? label.$1 : label.$2;
+  }
 
   @override
   Map<String, Map<String, String>> get keys => {

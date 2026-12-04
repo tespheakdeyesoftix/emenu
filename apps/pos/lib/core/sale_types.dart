@@ -1,10 +1,5 @@
 import 'pos_api.dart';
 
-// Dine-in uses the table plan. Other configured types can start counter orders.
-// Callers also validate that the type is enabled and allowed by the profile.
-bool allowsTablelessSale(Object? code) =>
-    code is String && code.isNotEmpty && code != 'dine_in';
-
 /// Choices returned by the POS context, also available in its offline snapshot.
 class ProfileSaleTypes {
   ProfileSaleTypes(this.context);
@@ -26,6 +21,23 @@ class ProfileSaleTypes {
   }
 
   bool allows(String code) => types.any((type) => type['code'] == code);
+
+  bool? _tableSetting(Object? code) {
+    if (code is! String) return null;
+    final choice = types.where((row) => row['code'] == code).firstOrNull;
+    final value = choice?['require_table'] ?? businessType(code)?['require_table'];
+    return value is bool ? value : null;
+  }
+
+  // Offline snapshots from before the setting still use their old table rules.
+  bool requiresTable(Object? code) => _tableSetting(code) ?? code == 'dine_in';
+
+  bool allowsCounterSale(Object? code) =>
+      code is String && code.isNotEmpty && !requiresTable(code);
+
+  bool requiresTableForBill(Object? code, Object? tableMode) =>
+      _tableSetting(code) ??
+      (tableMode == 'required' && !allowsCounterSale(code));
 
   Json? businessType(String code) =>
       jsonRows(_business['sale_types'])

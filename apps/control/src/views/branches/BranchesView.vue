@@ -28,7 +28,7 @@
       {{ t("branches.empty") }}
     </p>
     <div v-else class="overflow-x-auto">
-      <ListView
+      <ResponsiveListView
         :rows="rows"
         :columns="columns"
         row-key="id"
@@ -62,7 +62,7 @@
             :label="t(row.isActive ? 'branches.active' : 'branches.inactive')"
           />
         </template>
-      </ListView>
+      </ResponsiveListView>
     </div>
   </section>
   <BranchEditor
@@ -75,7 +75,7 @@
 </template>
 <script setup lang="ts">
 import { Alert, Badge, Button, LoadingText, TextInput } from "frappe-ui";
-import { ListView } from "frappe-ui/experimental";
+import ResponsiveListView from "../../components/ResponsiveListView.vue";
 import PageHeader from "../../components/PageHeader.vue";
 import BranchEditor from "./components/BranchEditor.vue";
 import { useBranches } from "./composables/useBranches";

@@ -13,40 +13,44 @@ extension BillInformationMethods on SaleController {
       context: context,
       builder: (_) => Obx(() {
         final saleTypes = service.saleTypes;
-        final dineIn = saleTypes.businessType('dine_in');
-        final tablesDisabled = service.tableMode == 'disabled';
         return ChangeSaleTypeDialogWidget(
           types: saleTypes.types,
+          requiresTable: saleTypes.requiresTable,
           selected: service.saleType,
-          tablesDisabled: tablesDisabled,
-          unavailableDineIn: !tablesDisabled && !saleTypes.allows('dine_in')
-              ? (
-                  name: dineIn?['name'] as String? ?? 'dine_in_sale_type'.tr,
-                  reason: dineIn == null || dineIn['enabled'] == false
-                      ? 'dine_in_business_disabled'.tr
-                      : 'dine_in_profile_disabled'.tr,
-                )
-              : null,
+          tablesDisabled: service.tableMode == 'disabled',
         );
       }),
     );
-    if (!context.mounted ||
-        !isCurrent() ||
-        code == null ||
-        !service.saleTypes.allows(code)) {
-      return;
+    if (context.mounted && isCurrent() && code != null) {
+      await _changeSaleTypeTo(context, code);
     }
+  }
+
+  Future<void> _changeSaleTypeTo(BuildContext context, String code) async {
+    final saleTypes = service.saleTypes;
+    if (!service.cartEditable || !saleTypes.allows(code)) return;
+    final requiresTable = saleTypes.requiresTable(code);
+    if (requiresTable && service.tableMode == 'disabled') return;
+    final generation = service.billGeneration;
     final tableId = service.tableId.value;
     final previousType = service.saleType;
-    if (tableId != null && code != previousType && allowsTablelessSale(code)) {
+    bool isCurrent() =>
+        context.mounted &&
+        !isClosed &&
+        generation == service.billGeneration &&
+        service.cartEditable &&
+        service.tableId.value == tableId &&
+        service.saleType == previousType &&
+        service.saleTypes.allows(code) &&
+        service.saleTypes.requiresTable(code) == requiresTable;
+
+    if (tableId != null && code != previousType && !requiresTable) {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           title: Text('change_sale_type'.tr),
           content: Text(
-            'change_sale_type_remove_table'.trParams({
-              'type': service.saleTypes.typeName(code),
-            }),
+            'change_sale_type_remove_table'.trParams({'type': saleTypes.typeName(code)}),
           ),
           actions: dialogActions([
             TextButton(
@@ -60,74 +64,74 @@ extension BillInformationMethods on SaleController {
           ]),
         ),
       );
-      if (!context.mounted ||
-          confirmed != true ||
-          !isCurrent() ||
-          service.tableId.value != tableId ||
-          service.saleType != previousType) {
-        return;
-      }
+      if (!context.mounted || confirmed != true || !isCurrent()) return;
     }
+    ({String id, int? cover})? table;
+    if (requiresTable && tableId == null) {
+      table = await _chooseSaleTable(context, isCurrent);
+      if (!context.mounted || table == null || !isCurrent()) return;
+    }
+    String? company;
     if (code == 'delivery') {
-      await _chooseDeliveryCompany(context);
-      return;
-    }
-    if (code == 'dine_in' && service.needsDineInTable) {
-      if (service.tableMode == 'disabled') return;
-      final target = await SelectTableNumberWidget.open(
-        context,
-        mode: TablePickerMode.dineIn,
+      company = await showDialog<String>(
+        context: context,
+        builder: (_) => SelectDeliveryCompanyDialogWidget(
+          companies: service.saleTypes.companies,
+          selected: service.deliveryCompany ?? service.saleTypes.defaultCompany,
+        ),
       );
-      if (target == null || !context.mounted || !isCurrent()) {
-        return;
-      }
-      if (service.tableStatus(target) == 'booked' &&
-          (!await app.onConfirm('seat_booked_table'.tr) ||
-              !context.mounted ||
-              !isCurrent())) {
-        return;
-      }
-      int? cover;
-      if (service.promptGuestCover) {
-        cover = await inputGuestCover(
-          target,
-          service.guestCover.value ?? target['booking_pax'] as int?,
-        );
-        if (cover == null || !context.mounted || !isCurrent()) {
-          return;
-        }
-      }
-      service.setSaleType(
-        code,
-        null,
-        dineInTableId: target['id'] as String,
-        cover: cover,
-      );
-      return;
+      if (company == null || !isCurrent()) return;
     }
-    service.setSaleType(code, null);
+    service.setSaleType(code, company, requiredTableId: table?.id, cover: table?.cover);
   }
 
   Future<void> changeDeliveryCompany(BuildContext context) async {
-    if (service.saleType == 'delivery') await _chooseDeliveryCompany(context);
+    if (service.saleType == 'delivery') await _changeSaleTypeTo(context, 'delivery');
   }
 
-  Future<void> _chooseDeliveryCompany(BuildContext context) async {
-    if (!service.cartEditable) return;
+  Future<bool> assignRequiredSaleTable(BuildContext context) async {
+    if (!service.missingRequiredTable) return true;
+    if (!service.cartEditable) return false;
+    if (service.tableMode == 'disabled') {
+      service.message.value = 'sale_type_requires_tables';
+      return false;
+    }
     final generation = service.billGeneration;
-    final company = await showDialog<String>(
-      context: context,
-      builder: (_) => SelectDeliveryCompanyDialogWidget(
-        companies: service.saleTypes.companies,
-        selected: service.deliveryCompany ?? service.saleTypes.defaultCompany,
-      ),
-    );
-    if (context.mounted &&
+    final type = service.saleType;
+    bool isCurrent() =>
+        context.mounted &&
         !isClosed &&
         generation == service.billGeneration &&
-        company != null) {
-      service.setSaleType('delivery', company);
+        service.saleType == type &&
+        service.missingRequiredTable &&
+        service.cartEditable;
+    final table = await _chooseSaleTable(context, isCurrent);
+    return table != null && isCurrent() &&
+        service.assignRequiredTable(table.id, table.cover);
+  }
+
+  Future<({String id, int? cover})?> _chooseSaleTable(
+    BuildContext context,
+    bool Function() isCurrent,
+  ) async {
+    final target = await SelectTableNumberWidget.open(
+      context,
+      mode: TablePickerMode.assign,
+    );
+    if (target == null || !isCurrent()) return null;
+    if (service.tableStatus(target) == 'booked' &&
+        (!await app.onConfirm('seat_booked_table'.tr) || !isCurrent())) {
+      return null;
     }
+    int? cover;
+    if (service.promptGuestCover) {
+      cover = await inputGuestCover(
+        target,
+        service.guestCover.value ?? target['booking_pax'] as int?,
+      );
+      if (cover == null || !isCurrent()) return null;
+    }
+    return (id: target['id'] as String, cover: cover);
   }
 
   Future<void> editPostingDate(BuildContext context) async {

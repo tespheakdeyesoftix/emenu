@@ -1,5 +1,6 @@
 import { controlLoginRetryAfter } from "./controlLoginLimit";
 import { readWorkspaceBranch, workspaceBranch } from "./workspaceBranch";
+import { readWorkspaceHome } from "./workspaceHome";
 import { branchScopedEnvironment } from "./branchAccess";
 import { adminCatalogPageSize } from "../../../shared/catalogPaging";
 import { storedExchangeRate } from '../exchangeRate';
@@ -4086,8 +4087,9 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   const canManageBusiness = canViewBusinessActivity && (customerSession || auth.sessionType === "support");
   const canAccessSelling = canManageBusiness && Boolean(auth.posEnabled);
   const workspaceAccessPath = ["/api/admin/workspace", "/api/admin/workspace-access", "/api/admin/overview"].includes(path);
+  const workspaceHomePath = request.method === "GET" && path === "/api/admin/workspace-home";
   const bookingPath = path === "/api/admin/bookings" || path.startsWith("/api/admin/bookings/");
-  const bookingAccess = bookingPath || workspaceAccessPath
+  const bookingAccess = bookingPath || workspaceAccessPath || workspaceHomePath
     ? await bookingWorkspaceAccess(env.DB, auth)
     : { visible: false, canManage: false };
   if (bookingPath && hiddenControlPages.has("bookings")) return json({code:"CONTROL_PAGE_DISABLED",error:"This page is disabled for your business"},403);
@@ -4127,6 +4129,18 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   );
   if (request.method === "GET" && path === "/api/admin/workspace-access")
     return json({ accessibleControlPages, capabilities: { canManageBookings: bookingAccess.canManage }, branchSelection: await readWorkspaceBranch(env.DB, auth) });
+  if (workspaceHomePath) {
+    const branchId = url.searchParams.get("branchId") || "";
+    const { branches } = await readWorkspaceBranch(env.DB, auth);
+    if (!branches.some(branch => branch.id === branchId))
+      return json({ error: "Branch not found" }, 404, { "cache-control": "no-store" });
+    const businessDate = localDateKey(new Date(), auth.timezone || "UTC");
+    const home = await readWorkspaceHome(
+      env.DB, auth.businessId, branchId, businessDate, accessibleControlPages,
+      url.searchParams.get("includeActivity") === "1",
+    );
+    return json(home, 200, { "cache-control": "no-store" });
+  }
 
   if (path.startsWith("/api/admin/")) {
     const requiredPages = controlPagesForResource(path, request.method);

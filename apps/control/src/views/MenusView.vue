@@ -2,22 +2,26 @@
   <div class="space-y-4">
     <PageHeader :title="t('nav.menus')">
       <div class="flex flex-wrap justify-end gap-2">
-        <Button variant="solid" size="lg"
+        <ResponsiveActionButton
+          icon="lucide-plus"
+          :label="t('menus.new')"
+          variant="solid"
+          size="lg"
           type="button"
           :disabled="loading || reordering || admin.isReadOnly"
           @click="open()"
-        >
-          <template #prefix><Plus :size="16" aria-hidden="true" /></template>{{ t("menus.new") }}
-        </Button>
-        <Button variant="subtle" size="lg"
+        />
+        <ResponsiveActionButton
+          icon="lucide-plus"
+          :label="t('menus.addProduct')"
+          variant="subtle"
+          size="lg"
           v-if="canEditProducts"
           type="button"
           :disabled="loading || productEditor?.productOpen"
           aria-haspopup="dialog"
           @click="productEditor?.openNewProduct()"
-        >
-          <template #prefix><Plus :size="16" aria-hidden="true" /></template>{{ t("menus.addProduct") }}
-        </Button>
+        />
       </div>
     </PageHeader>
     <Alert v-if="error && !editing" theme="red" :title="error" />
@@ -282,6 +286,7 @@
 </template>
 
 <script setup lang="ts">
+import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import PageHeader from "../components/PageHeader.vue";
 import { Badge, Alert, LoadingText, Button, Checkbox, Select, TextInput } from "frappe-ui";

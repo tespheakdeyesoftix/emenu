@@ -38,7 +38,7 @@
     <div v-if="!loadingProducts && !loadError" class="card overflow-hidden">
       <div class="overflow-x-auto">
         <List
-          class="w-full [--list-gap:0px]"
+          class="mobile-record-grid w-full [--list-gap:0px]"
           :columns="priceColumns"
           :style="{ minWidth: 16 + activeLists.length * 12 + 'rem' }"
         >
@@ -80,6 +80,7 @@
               v-for="list in activeLists"
               :key="list.id"
               class="!block px-2 py-2"
+              :data-label="displayListName(list.name)"
             >
               <div class="relative">
                 <TextInput
@@ -96,6 +97,7 @@
                       : ''
                   "
                   :placeholder="list.isNormal ? '' : String(normalPrice(row))"
+                  :aria-label="displayListName(list.name)"
                   @input="queueSave(row, list)"
                   @blur="saveNow(row, list)"
                 />

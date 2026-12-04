@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ResponsiveActionButton from "../../../components/ResponsiveActionButton.vue";
 import { Alert, Badge, Button, LoadingText } from "frappe-ui";
 import ModalPanel from "../../../components/ModalPanel.vue";
 import DisclosureSection from "../../../components/DisclosureSection.vue";
@@ -116,14 +117,10 @@ defineProps<{ b: SaleBookingState }>();
     </div>
     <template #footer
       ><div class="flex justify-end gap-2">
-        <Button
+        <ResponsiveActionButton
           v-if="b.booking.value"
           variant="subtle"
-          :disabled="b.loading.value"
-          icon-left="lucide-refresh-cw"
-          @click="b.load"
-          >{{ b.t("Refresh", "ផ្ទុកឡើងវិញ") }}</Button
-        ><Button variant="solid" @click="b.close">{{
+          :disabled="b.loading.value" icon="lucide-refresh-cw" :label="b.t('Refresh', 'ផ្ទុកឡើងវិញ')" @click="b.load" /><Button variant="solid" @click="b.close">{{
           b.t("Close", "បិទ")
         }}</Button>
       </div></template

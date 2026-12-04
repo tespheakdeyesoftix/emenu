@@ -16,6 +16,64 @@ class ReceiptFields {
     jsonRows(data.value['products']),
     language: layout['product_language'] as String?,
   );
+  Iterable<Json> repeatedScopes(String source, Json scope) sync* {
+    final rows = switch (source) {
+      'taxes' => data.taxLines,
+      'discounts' => data.discountLines(
+        productLabel: format('business.summary_discount', scope),
+        billLabel: format('business.summary_billDiscount', scope),
+      ),
+      _ => jsonRows(data.value[source]),
+    };
+    final key = switch (source) {
+      'taxes' => 'tax',
+      'discounts' => 'discount_line',
+      'payments' => 'payment',
+      _ => 'product',
+    };
+    for (final row in rows) {
+      yield {...scope, key: row};
+    }
+  }
+
+  Iterable<({Json style, String separator, String text})> descriptionParts(
+    List<Json> parts,
+    Json scope,
+  ) sync* {
+    var first = true;
+    var previousInline = false;
+    for (final part
+        in parts.isEmpty
+            ? const <Json>[
+                {'field': 'name'},
+              ]
+            : parts) {
+      if (part['when'] == 'is_free' && raw('product.is_free', scope) != true) {
+        continue;
+      }
+      final value = part['text'] is String
+          ? interpolate(part['text'] as String, scope)
+          : format(part['field'] as String, scope);
+      if (value.isEmpty ||
+          value.trim().toLowerCase() ==
+              (part['hide_if'] as String?)?.trim().toLowerCase()) {
+        continue;
+      }
+      final inline = part['inline'] == true;
+      yield (
+        style: part,
+        separator: first
+            ? ''
+            : inline && previousInline
+            ? ' '
+            : '\n',
+        text: "${part['prefix'] ?? ''}$value",
+      );
+      first = false;
+      previousInline = inline;
+    }
+  }
+
   static const aliases = {
     'sale.subtotal': 'sale.subtotal_minor',
     'sale.tax': 'sale.tax_minor',

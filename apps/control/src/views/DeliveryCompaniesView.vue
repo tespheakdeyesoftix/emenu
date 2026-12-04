@@ -1,13 +1,13 @@
 <template>
   <PageHeader :title="t('nav.deliveryCompanies')">
-    <Button
+    <ResponsiveActionButton
+      icon="lucide-plus"
+      :label="t('deliveryCompanies.add')"
       variant="solid"
       size="lg"
-      icon-left="lucide-plus"
       :disabled="loading || store.isReadOnly"
       @click="edit()"
-      >{{ t("deliveryCompanies.add") }}</Button
-    >
+    />
   </PageHeader>
   <section class="card overflow-hidden" :aria-busy="loading">
     <LoadingText
@@ -32,12 +32,8 @@
       <p class="mb-0 max-w-lg text-sm text-ink-gray-6">
         {{ t("deliveryCompanies.help") }}
       </p>
-      <Button
-        :disabled="store.isReadOnly"
-        icon-left="lucide-plus"
-        @click="edit()"
-        >{{ t("deliveryCompanies.add") }}</Button
-      >
+      <ResponsiveActionButton
+        :disabled="store.isReadOnly" icon="lucide-plus" :label="t('deliveryCompanies.add')" @click="edit()" />
     </div>
     <template v-else>
       <p
@@ -46,7 +42,7 @@
         {{ t("deliveryCompanies.help") }}
       </p>
       <div class="overflow-x-auto">
-        <ListView
+        <ResponsiveListView
           :columns="columns"
           :rows="companies"
           row-key="id"
@@ -123,7 +119,7 @@
               </Dropdown>
             </div>
           </template>
-        </ListView>
+        </ResponsiveListView>
       </div>
     </template>
   </section>
@@ -230,6 +226,7 @@
 </template>
 
 <script setup lang="ts">
+import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import {
   Alert,
@@ -241,7 +238,7 @@ import {
   TextInput,
   toast,
 } from "frappe-ui";
-import { ListView } from "frappe-ui/experimental";
+import ResponsiveListView from "../components/ResponsiveListView.vue";
 import { Truck } from "lucide-vue-next";
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";

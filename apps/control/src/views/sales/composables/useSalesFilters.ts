@@ -390,6 +390,8 @@ export function useSalesFilters(pendingOnly = false) {
     ],
     () => {
       const query = Object.fromEntries(filterQuery());
+      if (pendingOnly && typeof route.query.sale === "string")
+        query.sale = route.query.sale;
       if (JSON.stringify(query) !== JSON.stringify(route.query))
         void router.replace({ query });
     },

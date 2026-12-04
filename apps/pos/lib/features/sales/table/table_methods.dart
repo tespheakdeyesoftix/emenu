@@ -265,7 +265,10 @@ extension TableMethods on SaleService {
   }
 
   bool get canRemoveTable =>
-      tableMode == 'optional' && tableId.value != null && cartEditable;
+      tableMode == 'optional' &&
+      !requiresBillTable &&
+      tableId.value != null &&
+      cartEditable;
 
   void removeTable() {
     if (!canRemoveTable || !cancelTableMove()) return;
@@ -274,7 +277,7 @@ extension TableMethods on SaleService {
 
   void selectTable(String? id, {int? cover}) {
     if (!cartEditable || tableMode == 'disabled') return;
-    if (id == null && tableMode == 'required') return;
+    if (id == null && (tableMode == 'required' || requiresBillTable)) return;
     if (id != null && !tables.any((row) => row['id'] == id)) return;
     if (id != null && !canAssignTable(id) && id != tableId.value) return;
     if (id != tableId.value) _additionalTableBill.value = false;

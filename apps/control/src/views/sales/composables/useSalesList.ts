@@ -1,6 +1,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useWorkspacePageActions } from "../../../composables/useWorkspacePageActions";
 import { useI18n } from "vue-i18n";
+import { useRoute, useRouter } from "vue-router";
 import { useAdminStore } from "../../../stores/admin";
 import type { SaleRow, SalesPage } from "../../../utils/salesTable";
 import { useSalesFilters } from "./useSalesFilters";
@@ -11,6 +12,8 @@ import { useSaleNavigation } from "./useSaleNavigation";
 export function useSalesList(pendingOnly = false) {
   const { t } = useI18n();
   const store = useAdminStore();
+  const route = useRoute();
+  const router = useRouter();
   const filters = useSalesFilters(pendingOnly);
   const columns = useSalesColumns();
   const sales = ref<SaleRow[]>([]);
@@ -45,6 +48,26 @@ export function useSalesList(pendingOnly = false) {
     applyPage,
     unavailableMessage: () => t("saleDetail.navigationUnavailable"),
   });
+  const requestedSaleId = computed(() =>
+    pendingOnly && route.name === "pendingSales" && typeof route.query.sale === "string" &&
+    /^[a-zA-Z0-9_-]{1,80}$/.test(route.query.sale)
+      ? route.query.sale : "",
+  );
+  watch(requestedSaleId, (id, previousId) => {
+    if (id) navigation.openSaleDetail(id);
+    else if (previousId && navigation.selectedSaleId.value === previousId)
+      navigation.closeSaleDetail();
+  }, { immediate: true });
+
+  function closeSaleDetail() {
+    navigation.closeSaleDetail();
+    if (requestedSaleId.value) {
+      const query = { ...route.query };
+      delete query.sale;
+      void router.replace({ query });
+    }
+  }
+
   const saleListOptions = {
     ...columns.saleListOptions,
     getRowRoute: null,
@@ -120,7 +143,7 @@ export function useSalesList(pendingOnly = false) {
     },
   }, () => !loading.value);
   function editSale(id: string) {
-    navigation.closeSaleDetail();
+    closeSaleDetail();
     editingSaleId.value = id;
     saleFormOpen.value = true;
   }
@@ -147,6 +170,7 @@ export function useSalesList(pendingOnly = false) {
     ...columns,
     ...exporter,
     ...navigation,
+    closeSaleDetail,
     saleListOptions,
     sales,
     pageSize,

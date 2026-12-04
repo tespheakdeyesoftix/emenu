@@ -27,12 +27,20 @@
           </div>
           <template v-if="!store.isReadOnly">
             <Divider class="my-1" />
-            <Button variant="ghost" type="button" @click="close(); openCategoryManager()">
-              <template #prefix><FolderPlus :size="16" aria-hidden="true" /></template>{{ t("pages.catalog.categoryManager.manage") }}
-            </Button>
-            <Button variant="ghost" type="button" @click="close(); openNewCategory()">
-              <template #prefix><FolderPlus :size="16" aria-hidden="true" /></template>{{ t("pages.catalog.categoryManager.add") }}
-            </Button>
+            <ResponsiveActionButton
+              icon="lucide-folder-plus"
+              :label="t('pages.catalog.categoryManager.manage')"
+              variant="ghost"
+              type="button"
+              @click="close(); openCategoryManager()"
+            />
+            <ResponsiveActionButton
+              icon="lucide-folder-plus"
+              :label="t('pages.catalog.categoryManager.add')"
+              variant="ghost"
+              type="button"
+              @click="close(); openNewCategory()"
+            />
             <Button variant="ghost" type="button" @click="close(); openSortCategories()">
               <template #prefix><ArrowUpDown :size="16" aria-hidden="true" /></template>{{ t("pages.catalog.categoryManager.reorder") }}
             </Button>
@@ -47,10 +55,15 @@
             </Button>
           </template>
         </MenuActionPopover>
-        <Button variant="solid" size="lg" v-if="!store.isReadOnly" type="button" :aria-label="t('menus.addProduct')" @click="openNewProduct">
-          <template #prefix><Plus :size="16" aria-hidden="true" /></template>
-          <span class="hidden min-[460px]:inline">{{ t("menus.addProduct") }}</span>
-        </Button>
+        <ResponsiveActionButton
+          icon="lucide-plus"
+          :label="t('menus.addProduct')"
+          variant="solid"
+          size="lg"
+          v-if="!store.isReadOnly"
+          type="button"
+          @click="openNewProduct"
+        />
       </div>
     </PageHeader>
     <div
@@ -662,6 +675,7 @@
 </template>
 
 <script setup lang="ts">
+import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import PageHeader from "../components/PageHeader.vue";
 import { setIdSelected } from "../utils/selection";
@@ -676,24 +690,7 @@ import {
 } from "vue";
 import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
-import {
-  FolderPlus,
-  Plus,
-  Search,
-  Trash2,
-  PackageOpen,
-  Pencil,
-  ArrowUpDown,
-  ListOrdered,
-  Sparkles,
-  ImageOff,
-  Eye,
-  EyeOff,
-  Check,
-  SlidersHorizontal,
-  PencilLine,
-  Clock3,
-} from "lucide-vue-next";
+import { Plus, Search, Trash2, PackageOpen, Pencil, ArrowUpDown, ListOrdered, Sparkles, ImageOff, Eye, EyeOff, Check, SlidersHorizontal, PencilLine, Clock3 } from "lucide-vue-next";
 import { inheritedCategoryDefaults } from "../../../../shared/categoryDefaults";
 import CatalogProductPager from "../components/CatalogProductPager.vue";
 import { adminCatalogPageSize } from "../../../../shared/catalogPaging";

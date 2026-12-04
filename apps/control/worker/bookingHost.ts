@@ -37,6 +37,8 @@ import { scheduleBranchWebhooks } from "./webhookDelivery";
 import { deliverTelegramNotifications } from "./telegramNotifications";
 import { deliverBookingAlert } from "./bookingTelegram";
 
+export const expectedBookingsSql = "b.status NOT IN ('cancelled','declined','no_show')";
+
 export class BookingProblem extends Error {
   constructor(
     readonly status: number,
@@ -343,7 +345,7 @@ export async function listing(
     args.push(val);
   }
   if (q.get("metric") === "expected")
-    filters.push("b.status NOT IN ('cancelled','declined','no_show')");
+    filters.push(expectedBookingsSql);
   const search = q.get("search")?.trim();
   if (search) {
     filters.push(

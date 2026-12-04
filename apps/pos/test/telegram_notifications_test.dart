@@ -12,8 +12,10 @@ import 'package:emenu_pos/features/printing/receipt_data.dart';
 import 'package:emenu_pos/features/sales/sale/cart_line.dart';
 import 'package:emenu_pos/features/settings/widgets/telegram_notification_setting.dart';
 import 'package:emenu_pos/features/shifts/thermal_report_paper.dart';
+import 'package:emenu_pos/ui/translations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
@@ -27,7 +29,6 @@ const _profileSettings = {
   'working_day_closed': true,
 };
 const _fakeToken = '123456789:fake-test-bot-token-000000';
-const _fence = TelegramMessageTemplate.fence;
 
 Json _credentials([Map<String, Object?> changes = const {}]) => {
   'telegram_notifications': {
@@ -55,18 +56,17 @@ class _TestMessageRegister extends ReceiptTestRegister {
     snapshot.value = fixture.snapshot.value;
   }
 
-  (TelegramCloseEvent, String)? sent;
+  TelegramCloseEvent? sent;
   TelegramSaleDelivery? sentDelivery;
   TelegramReportDelivery? sentReport;
 
   @override
   Future<void> sendTelegramTest(
-    TelegramCloseEvent event,
-    String template, {
+    TelegramCloseEvent event, {
     TelegramSaleDelivery saleDelivery = const TelegramSaleDelivery(),
     TelegramReportDelivery reportDelivery = const TelegramReportDelivery(),
   }) async {
-    sent = (event, template);
+    sent = event;
     sentDelivery = saleDelivery;
     sentReport = reportDelivery;
   }
@@ -107,6 +107,10 @@ Json _withCompactReceipt(ReceiptTestRegister register) {
         'template_name': 'Compact',
         'paper_mm': 58,
         'show_logo': false,
+        'paid_title': 'Telegram Receipt',
+        'footer': 'Thank you for visiting',
+        'product_language': 'en',
+        'items': {'item_divider': true},
       },
     ],
   };
@@ -132,42 +136,48 @@ void main() {
     );
   });
 
-  test('templates support multiple code blocks and escape inserted text', () {
-    final html = TelegramMessageTemplate.render(
-      TelegramCloseEvent.sale,
-      'Sale <closed>\n$_fence\n{{register}}\n$_fence\n$_fence\n{{total}}\n$_fence',
-      {'register': '<Cafe> & Store', 'total': 'USD 10'},
-    );
+  test('working day report language can override or follow the POS', () async {
+    final original = Get.locale;
+    addTearDown(() => Get.locale = original);
+    Get.locale = const Locale('km');
+    final report = sampleTelegramReport(day: true, currency: 'USD');
+    for (final (language, title, dateLabel) in [
+      (TelegramReportLanguage.pos, 'របាយការណ៍ថ្ងៃធ្វើការ', 'កាលបរិច្ឆេទ'),
+      (TelegramReportLanguage.km, 'របាយការណ៍ថ្ងៃធ្វើការ', 'កាលបរិច្ឆេទ'),
+      (TelegramReportLanguage.en, 'Working Day Report', 'Date'),
+    ]) {
+      final saved = TelegramReportDelivery(language: language).toJson();
+      final delivery = TelegramReportDelivery.fromJson(saved);
+      expect(delivery.language, language);
+      final lines = await telegramReportLines(
+        report,
+        const {'currency': 'USD'},
+        delivery,
+        day: true,
+        manager: true,
+      );
+      expect(lines.first.label, title);
+      expect(
+        lines.singleWhere((line) => line.label == dateLabel).amount,
+        '04/12/2026',
+      );
+      expect(lines.map((line) => line.amount), contains('Sample Manager'));
+      expect(Get.locale, const Locale('km'));
+    }
     expect(
-      html.single,
-      'Sale &lt;closed&gt;\n<pre>&lt;Cafe&gt; &amp; Store</pre>\n<pre>USD 10</pre>',
-    );
-    expect(
-      () => TelegramMessageTemplate.validate(
-        TelegramCloseEvent.working,
-        '$_fence\n{{total}}\n$_fence',
-      ),
-      throwsFormatException,
-    );
-    expect(
-      () => TelegramMessageTemplate.validate(
-        TelegramCloseEvent.sale,
-        '$_fence\n{{total}}',
-      ),
-      throwsFormatException,
+      TelegramReportDelivery.fromJson({}).language,
+      TelegramReportLanguage.pos,
     );
   });
 
-  test('long product details split into valid Telegram code blocks', () {
-    final longText = 'x' * (TelegramMessageTemplate.maxLength - 1);
-    final messages = TelegramMessageTemplate.render(
-      TelegramCloseEvent.sale,
-      '$_fence\n{{products}}\n$_fence',
-      {'products': '$longText😀\nExtra & milk'},
+  test('long receipts split into safe, preformatted Telegram messages', () {
+    final longText = 'x' * 4095;
+    final messages = TelegramMessageText.preformatted(
+      '$longText😀\nExtra & <milk>',
     );
     expect(messages, [
       '<pre>$longText</pre>',
-      '<pre>😀\nExtra &amp; milk</pre>',
+      '<pre>😀\nExtra &amp; &lt;milk&gt;</pre>',
     ]);
   });
 
@@ -214,7 +224,7 @@ void main() {
         format: TelegramSaleFormat.image,
         templateKey: 'compact',
       );
-      await service.saveTemplates('front', {}, saleDelivery: options);
+      await service.saveSettings('front', saleDelivery: options);
       expect(
         (await service.editorSettings('front')).saleDelivery.toJson(),
         options.toJson(),
@@ -236,9 +246,8 @@ void main() {
         isEmpty,
       );
       // The queued job retains the selected settings even after this template changes.
-      await service.saveTemplates(
+      await service.saveSettings(
         'front',
-        {},
         saleDelivery: const TelegramSaleDelivery(),
       );
 
@@ -284,6 +293,15 @@ void main() {
       expect(requests[0].body, contains('receipt-1.png'));
       expect(requests[1].body, contains('receipt-2.jpg'));
       expect(requests[2].body, contains('receipt-2.jpg'));
+      final receipt = ReceiptData.completed(
+        LocalSale.fromJson(jsonObject(paid!['sale'])),
+        register.context,
+      );
+      final billNumber = receipt.value['bill']['number'];
+      expect(
+        requests.map((request) => request.body),
+        everyElement(contains('name="caption"\r\n\r\n$billNumber\r\n')),
+      );
       expect(
         await register.database
             .customSelect('SELECT command_id FROM telegram_receipt_jobs')
@@ -311,7 +329,6 @@ void main() {
     for (final format in [TelegramSaleFormat.image, TelegramSaleFormat.pdf]) {
       await register.telegramNotifications.sendTest(
         event: TelegramCloseEvent.sale,
-        template: '',
         currency: 'USD',
         chatId: _profileSettings['chat_id'] as String,
         readCredentials: () async => _credentials(),
@@ -332,7 +349,7 @@ void main() {
     final photo = String.fromCharCodes(requests.first.bodyBytes);
     final pdf = String.fromCharCodes(requests.last.bodyBytes);
     expect(photo, contains('name="photo"'));
-    expect(photo, contains('Test receipt'));
+    expect(photo, contains('Test receipt\nSAMPLE-POS-PRINT-TEST'));
     expect(
       pdf,
       contains('name="document"; filename="SAMPLE-POS-PRINT-TEST.pdf"'),
@@ -341,90 +358,96 @@ void main() {
     expect(pdf, contains('/DCTDecode'));
   });
 
-  test(
-    'queued PDFs use the sale document number on upload and retry',
-    () async {
-      final register = await _register();
-      final service = register.telegramNotifications;
-      final context = _withCompactReceipt(register);
-      await service.saveTemplates(
-        'front',
-        {},
-        saleDelivery: const TelegramSaleDelivery(
-          format: TelegramSaleFormat.pdf,
-          templateKey: 'compact',
-        ),
-      );
-      final sale = LocalSale(
-        id: 'local-sale',
-        profileId: 'front',
-        operatorId: 'owner',
-        createdAt: DateTime.utc(2026, 12, 4, 4),
-        total: 250,
-        currency: 'USD',
-        request: jsonEncode({
-          'document_number': 'INV/0001',
-          'exchange_rate': '4000',
-          'quote': [
-            {
-              'product_name': 'Coffee',
-              'quantity': 1,
-              'unit_price_minor': 250,
-              'subtotal_minor': 250,
-              'total_minor': 250,
-            },
-          ],
-        }),
-      );
-      await service.enqueue(
-        profileId: 'front',
-        commandId: 'receipt-a',
-        event: TelegramCloseEvent.sale,
-        context: context,
-        result: {'sale': sale.toJson()},
-      );
+  for (final format in [TelegramSaleFormat.image, TelegramSaleFormat.pdf]) {
+    test(
+      'queued ${format.name} receipts use the bill number on upload and retry',
+      () async {
+        final register = await _register();
+        final service = register.telegramNotifications;
+        final context = _withCompactReceipt(register);
+        await service.saveSettings(
+          'front',
+          saleDelivery: TelegramSaleDelivery(
+            format: format,
+            templateKey: 'compact',
+          ),
+        );
+        final sale = LocalSale(
+          id: 'local-sale',
+          profileId: 'front',
+          operatorId: 'owner',
+          createdAt: DateTime.utc(2026, 12, 4, 4),
+          total: 250,
+          currency: 'USD',
+          request: jsonEncode({
+            'document_number': 'INV/0001',
+            'exchange_rate': '4000',
+            'quote': [
+              {
+                'product_name': 'Coffee',
+                'quantity': 1,
+                'unit_price_minor': 250,
+                'subtotal_minor': 250,
+                'total_minor': 250,
+              },
+            ],
+          }),
+        );
+        await service.enqueue(
+          profileId: 'front',
+          commandId: 'receipt-a',
+          event: TelegramCloseEvent.sale,
+          context: context,
+          result: {'sale': sale.toJson()},
+        );
 
-      final bodies = <String>[];
-      final client = MockClient((request) async {
-        bodies.add(String.fromCharCodes(request.bodyBytes));
-        return bodies.length == 1
-            ? http.Response('{"ok":false,"parameters":{"retry_after":2}}', 429)
-            : http.Response('{"ok":true}', 200);
-      });
-      addTearDown(client.close);
-      Future<Duration?> deliver({required bool canRender}) =>
-          service.deliverNext(
-            profileId: 'front',
-            readCredentials: () async => _credentials(),
-            isCurrent: () => true,
-            canRenderReceipt: () => canRender,
-            client: client,
-          );
-      expect(await deliver(canRender: true), const Duration(seconds: 2));
-      expect(await deliver(canRender: false), isNull);
-      expect(bodies, hasLength(2));
-      expect(
-        bodies,
-        everyElement(contains('name="document"; filename="INV-0001.pdf"')),
-      );
-    },
-  );
+        final bodies = <String>[];
+        final client = MockClient((request) async {
+          bodies.add(String.fromCharCodes(request.bodyBytes));
+          return bodies.length == 1
+              ? http.Response(
+                  '{"ok":false,"parameters":{"retry_after":2}}',
+                  429,
+                )
+              : http.Response('{"ok":true}', 200);
+        });
+        addTearDown(client.close);
+        Future<Duration?> deliver({required bool canRender}) =>
+            service.deliverNext(
+              profileId: 'front',
+              readCredentials: () async => _credentials(),
+              isCurrent: () => true,
+              canRenderReceipt: () => canRender,
+              client: client,
+            );
+        expect(await deliver(canRender: true), const Duration(seconds: 2));
+        expect(await deliver(canRender: false), isNull);
+        expect(bodies, hasLength(2));
+        expect(
+          bodies,
+          everyElement(
+            contains(
+              format == TelegramSaleFormat.pdf
+                  ? 'name="document"; filename="INV-0001.pdf"'
+                  : 'name="caption"\r\n\r\nINV/0001\r\n',
+            ),
+          ),
+        );
+      },
+    );
+  }
 
   test(
     'a committed checkout queues one profile-specific Telegram message',
     () async {
       final register = await _register();
       final telegram = register.telegramNotifications;
-      const custom =
-          'Paid\n$_fence\n{{register}} {{total}}\n'
-          'Opened: {{opened_by}} · {{opened_at}}\n'
-          'Table: {{table_number}} · Guests: {{guest_cover}}\n'
-          'Sale type: {{sale_type}}\nExchange: {{exchange_rate}}\n'
-          '{{products}}\n{{summary}}\n$_fence';
-      await telegram.saveTemplates('front', {TelegramCloseEvent.sale: custom});
+      _withCompactReceipt(register);
+      const options = TelegramSaleDelivery(templateKey: 'compact');
+      await telegram.saveSettings('front', saleDelivery: options);
       expect(
-        (await telegram.templates('other'))[TelegramCloseEvent.sale],
-        isNot(custom),
+        (await telegram.editorSettings('other')).saleDelivery.templateKey,
+        '',
       );
       final snapshot = register.snapshot.value!;
       final catalog = jsonObject(snapshot['catalog']);
@@ -541,33 +564,26 @@ void main() {
       expect(body['chat_id'], _profileSettings['chat_id']);
       expect(body['parse_mode'], 'HTML');
       final message = body['text'] as String;
-      expect(message, startsWith('Paid\n<pre>Front '));
+      expect(message, startsWith('<pre>'));
+      expect(message, contains('Telegram Receipt'));
+      expect(message, contains('Table A12'));
+      expect(message, contains('Coffee'));
+      expect(message, contains('&lt;Special&gt;'));
+      expect(message, contains('Oat &amp;'));
+      expect(message, contains('Less ice'));
+      expect(message, contains('Extra ice'));
+      expect(message, contains(RegExp(r'Subtotal +\$16\.00')));
+      expect(message, contains(RegExp(r'Tip +\$1\.00')));
+      expect(message, contains(RegExp(r'Total +\$18\.06')));
+      expect(message, contains(RegExp(r'Cash USD +\$6\.00')));
+      expect(message, contains(RegExp(r'Card +\$13\.06')));
+      expect(message, contains(RegExp(r'Change · Cash USD +\$1\.00')));
+      expect(message, contains('Thank you for visiting'));
+      final rows = message.split('\n');
       expect(
-        message,
-        matches(RegExp(r'Opened: Dara · \d{2}/\d{2}/\d{4} \d{2}:\d{2}')),
+        rows.where((line) => line == '-' * 34).length,
+        greaterThanOrEqualTo(5),
       );
-      for (final line in [
-        'Table: A12 · Guests: 3',
-        'Sale type: Dine-in',
-        'Exchange: 1 USD = 4,000 KHR',
-        'Coffee &lt;Special&gt;\n  Large · Milk Oat &amp; milk',
-        r'Qty 3 × $3.50 | Discount $0.50 | Amount $11.01',
-        'Note: 2 × Less ice\n1 × Extra ice',
-        r'Qty 1 × $3.00 | Discount $0.00 | Amount $3.30',
-        r'Subtotal: $16.00',
-        r'Discount: -$0.50',
-        r'Tax (10%): $1.56',
-        r'Tip: $1.00',
-        r'Total: $18.06',
-        'Payments:\n  Cash USD: \$6.00\n  Card: \$13.06\nChange: \$1.00',
-      ]) {
-        expect(message, contains(line));
-      }
-      final sections = message.split('\n------------------------\n');
-      expect(sections, hasLength(3));
-      expect(sections[0], contains(r'Qty 3 × $3.50'));
-      expect(sections[1], contains(r'Qty 1 × $2.50'));
-      expect(sections[2], startsWith('Coffee &lt;Special&gt;'));
     },
   );
 
@@ -576,12 +592,7 @@ void main() {
     () async {
       final register = await _register();
       final telegram = register.telegramNotifications;
-      const draft =
-          'Draft {{reference}}\n$_fence\n'
-          '{{opened_by}} / {{opened_at}}\n'
-          '{{table_number}} / {{guest_cover}}\n'
-          '{{sale_type}} / {{delivery_company}}\n'
-          '{{exchange_rate}}\n{{summary}}\n{{payments}}\n$_fence';
+      final context = _withCompactReceipt(register);
       final sent = <Json>[];
       final client = MockClient((request) async {
         sent.add(jsonObjectFromString(request.body));
@@ -590,41 +601,29 @@ void main() {
       addTearDown(client.close);
       Future<void> send(Json credentials) => telegram.sendTest(
         event: TelegramCloseEvent.sale,
-        template: draft,
         currency: 'USD',
         chatId: _profileSettings['chat_id'] as String,
+        context: context,
+        saleDelivery: const TelegramSaleDelivery(templateKey: 'compact'),
         readCredentials: () async => credentials,
         isCurrent: () => true,
         client: client,
       );
       await send(_credentials());
       expect(sent.single['chat_id'], _profileSettings['chat_id']);
-      expect(
-        sent.single['text'],
-        startsWith('Test notification\nDraft SAMPLE-001'),
-      );
-      final message = sent.single['text'];
-      for (final line in [
-        'Sample Server / 03/12/2026 14:55',
-        'A12 / 2',
-        'Delivery · Sample Courier / Sample Courier',
-        '1 USD = 4,000 KHR',
-        r'VAT (10%): $0.93',
-        r'Total: $11.18',
-        'Payments:\n  Cash: \$6.00\n  Card: \$6.18\nChange: \$1.00',
-        r'Cash (Change): -$1.00',
-      ]) {
-        expect(message, contains(line));
-      }
+      final message = sent.single['text'] as String;
+      expect(message, startsWith('<pre>Test receipt\n'));
+      expect(message, contains('Telegram Receipt'));
+      expect(message, contains('SAMPLE-POS-PRINT-TEST'));
+      expect(message, contains('Milk'));
+      expect(message, contains('Oat milk'));
+      expect(message, contains(RegExp(r'Total +\$8\.25')));
+      expect(message, contains(RegExp(r'Cash +\$8\.25')));
       await expectLater(
         send(_credentials({'chat_id': '@another_chat'})),
         throwsFormatException,
       );
       expect(sent, hasLength(1));
-      expect(
-        (await telegram.templates('front'))[TelegramCloseEvent.sale],
-        TelegramCloseEvent.sale.defaultTemplate,
-      );
       expect(
         await register.database
             .customSelect('SELECT command_id FROM telegram_notification_outbox')
@@ -665,10 +664,10 @@ void main() {
       await enqueue('current');
       final client = MockClient((request) async {
         final body = jsonObjectFromString(request.body);
-        expect(body['text'], contains(RegExp(r'report_date +03/12/2026')));
+        expect(body['text'], contains(RegExp(r'Date +03/12/2026')));
         expect(
           body['text'],
-          contains(RegExp(r'report_closed_at +04/12/2026 · 00:30')),
+          contains(RegExp(r'Closed At +04/12/2026 · 00:30')),
         );
         return http.Response('{"ok":true}', 200);
       });
@@ -702,7 +701,6 @@ void main() {
       for (final format in TelegramReportFormat.values) {
         await register.telegramNotifications.sendTest(
           event: TelegramCloseEvent.cashier,
-          template: '',
           currency: 'USD',
           chatId: _profileSettings['chat_id'] as String,
           readCredentials: () async =>
@@ -717,20 +715,23 @@ void main() {
       }
       final text = jsonObjectFromString(requests.first.body)['text'];
       expect(text, contains('Test report'));
-      expect(text, contains('report_payment_breakdown'));
+      expect(text, contains('Payment Breakdown'));
       expect(text, isNot(contains('Sample closing note')));
       final pdf = String.fromCharCodes(requests.last.bodyBytes);
       expect(
         pdf,
         contains('filename="Cashier Shift - SAMPLE-SH-001 - 04-12-2026.pdf"'),
       );
-      expect(pdf, contains('report_closed_by: Sample Manager'));
+      expect(pdf, contains('Closed By: Sample Manager'));
       expect(pdf, contains('%PDF'));
     },
   );
 
   test('a store close queues one report per period with independent sections and formats', () async {
     final register = await _register();
+    final original = Get.locale;
+    addTearDown(() => Get.locale = original);
+    Get.locale = const Locale('km');
     final snapshot = register.snapshot.value!;
     final profile = snapshot['context']['profile'] as Map;
     profile['config'] = <String, dynamic>{
@@ -743,11 +744,11 @@ void main() {
       },
     };
     await register.database.saveSnapshot('front', snapshot);
-    await register.telegramNotifications.saveTemplates(
+    await register.telegramNotifications.saveSettings(
       'front',
-      {},
       reports: const {
         TelegramCloseEvent.cashier: TelegramReportDelivery(
+          language: TelegramReportLanguage.en,
           hidden: {
             'report_payment_breakdown',
             'report_sale_transactions',
@@ -757,6 +758,7 @@ void main() {
         ),
         TelegramCloseEvent.working: TelegramReportDelivery(
           format: TelegramReportFormat.pdf,
+          language: TelegramReportLanguage.km,
         ),
       },
     );
@@ -836,36 +838,43 @@ void main() {
       'sendDocument',
     ]);
     final text = jsonObjectFromString(requests.first.body)['text'];
-    expect(text, contains(RegExp(r'report_closed_by +Dara')));
-    expect(text, contains('report_sale_breakdown'));
-    expect(text, isNot(contains('report_payment_breakdown')));
-    expect(text, isNot(contains('report_void_bills')));
-    final pdf = String.fromCharCodes(requests.last.bodyBytes);
-    expect(pdf, contains('filename="Working Day - OPEN-DAY - 04-12-2026.pdf"'));
-    expect(pdf, contains('report_closed_by: Dara'));
+    expect(text, contains(RegExp(r'Closed By +Dara')));
+    expect(text, contains('Sale Breakdown'));
+    expect(text, isNot(contains('Payment Breakdown')));
+    expect(text, isNot(contains('Void Bill')));
+    final pdf = utf8.decode(requests.last.bodyBytes, allowMalformed: true);
+    expect(pdf, contains('filename="ថ្ងៃធ្វើការ - OPEN-DAY - 04-12-2026.pdf"'));
+    expect(pdf, contains('បិទដោយ: Dara'));
     expect(pdf, contains('%PDF'));
   });
 
   testWidgets(
-    'the editor offers enabled fields and can send an unsaved draft',
+    'settings send the selected receipt and independent report languages on test',
     (tester) async {
       final register = _TestMessageRegister(
         (await tester.runAsync(_register))!,
       );
-      _withCompactReceipt(register);
+      final config = _withCompactReceipt(register)['profile']['config'] as Map;
+      config['telegram_notifications'] = {
+        ..._profileSettings,
+        'cashier_shift_closed': true,
+      };
       await tester.pumpWidget(
-        MaterialApp(
+        GetMaterialApp(
+          locale: const Locale('en'),
+          translations: PosTranslations(),
           home: Scaffold(body: TelegramNotificationSetting(register: register)),
         ),
       );
-      await tester.tap(find.text('telegram_notification_settings'));
+      await tester.tap(find.text('Telegram notifications'));
       await tester.pump();
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 30)),
       );
       await tester.pumpAndSettle();
-      expect(find.text('telegram_sale'), findsOneWidget);
-      expect(find.text('telegram_working'), findsOneWidget);
+      expect(find.text('Sale'), findsOneWidget);
+      expect(find.text('Working Day'), findsOneWidget);
+      expect(find.text('Cashier Shift'), findsOneWidget);
       final dialogCard = find.descendant(
         of: find.byType(AlertDialog),
         matching: find.byWidgetPredicate(
@@ -873,32 +882,28 @@ void main() {
         ),
       );
       expect(tester.getSize(dialogCard).width, 680);
-      expect(find.text('telegram_cashier'), findsNothing);
-      expect(find.textContaining('Reference: {{reference}}'), findsOneWidget);
-      expect(find.widgetWithText(ActionChip, '{{products}}'), findsOneWidget);
-      expect(find.widgetWithText(ActionChip, '{{summary}}'), findsOneWidget);
-      expect(find.widgetWithText(ActionChip, '{{payments}}'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
       expect(
-        find.widgetWithText(ActionChip, '{{exchange_rate}}'),
-        findsOneWidget,
+        find.byType(DropdownButtonFormField<TelegramReportLanguage>),
+        findsNothing,
       );
-      expect(
-        find.widgetWithText(ActionChip, '{{delivery_company}}'),
-        findsOneWidget,
-      );
-      const draft = 'My test\n$_fence\n{{summary}}\n$_fence';
-      await tester.enterText(find.byType(TextField), draft);
-      final sendTest = find.text('telegram_send_test');
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Compact').last);
+      await tester.pumpAndSettle();
+      final sendTest = find.text('Send test');
       await tester.ensureVisible(sendTest);
       await tester.tap(sendTest);
       await tester.pumpAndSettle();
-      expect(register.sent, (TelegramCloseEvent.sale, draft));
-      expect(find.text('telegram_test_sent'), findsOneWidget);
+      expect(register.sent, TelegramCloseEvent.sale);
+      expect(register.sentDelivery?.format, TelegramSaleFormat.text);
+      expect(register.sentDelivery?.templateKey, 'compact');
+      expect(find.text('Test message sent to Telegram.'), findsOneWidget);
       final delivery = find.byType(DropdownButtonFormField<TelegramSaleFormat>);
       await tester.ensureVisible(delivery);
       await tester.tap(delivery);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('telegram_format_pdf').last);
+      await tester.tap(find.text('PDF').last);
       await tester.pumpAndSettle();
       expect(find.byType(TextField), findsNothing);
       await tester.tap(find.byType(DropdownButtonFormField<String>));
@@ -910,26 +915,55 @@ void main() {
       await tester.pumpAndSettle();
       expect(register.sentDelivery?.format, TelegramSaleFormat.pdf);
       expect(register.sentDelivery?.templateKey, 'compact');
-      await tester.ensureVisible(find.text('telegram_working'));
-      await tester.tap(find.text('telegram_working'));
+      await tester.ensureVisible(find.text('Working Day'));
+      await tester.tap(find.text('Working Day'));
       await tester.pumpAndSettle();
       expect(tester.getSize(dialogCard).width, 680);
-      expect(find.widgetWithText(ActionChip, '{{products}}'), findsNothing);
-      expect(find.widgetWithText(ActionChip, '{{summary}}'), findsNothing);
-      expect(find.widgetWithText(ActionChip, '{{payments}}'), findsNothing);
       expect(find.byType(TextField), findsNothing);
       expect(
         find.byType(DropdownButtonFormField<TelegramReportFormat>),
         findsOneWidget,
       );
-      await tester.ensureVisible(find.text('report_payment_breakdown'));
-      await tester.tap(find.text('report_payment_breakdown'));
+      final language = find.byType(
+        DropdownButtonFormField<TelegramReportLanguage>,
+      );
+      expect(find.text('Send language'), findsOneWidget);
+      await tester.ensureVisible(language);
+      await tester.tap(language);
+      await tester.pumpAndSettle();
+      expect(find.text('POS language'), findsWidgets);
+      expect(find.text('English'), findsOneWidget);
+      await tester.tap(find.text('Khmer').last);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Payment Breakdown'));
+      await tester.tap(find.text('Payment Breakdown'));
       await tester.pumpAndSettle();
       await tester.ensureVisible(sendTest);
       await tester.tap(sendTest);
       await tester.pumpAndSettle();
-      expect(register.sent, (TelegramCloseEvent.working, ''));
+      expect(register.sent, TelegramCloseEvent.working);
+      expect(register.sentReport?.language, TelegramReportLanguage.km);
       expect(register.sentReport?.hidden, contains('report_payment_breakdown'));
+
+      await tester.ensureVisible(find.text('Cashier Shift'));
+      await tester.tap(find.text('Cashier Shift'));
+      await tester.pumpAndSettle();
+      expect(find.text('POS language'), findsOneWidget);
+      await tester.ensureVisible(language);
+      await tester.tap(language);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('English').last);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(sendTest);
+      await tester.tap(sendTest);
+      await tester.pumpAndSettle();
+      expect(register.sent, TelegramCloseEvent.cashier);
+      expect(register.sentReport?.language, TelegramReportLanguage.en);
+
+      await tester.ensureVisible(find.text('Working Day'));
+      await tester.tap(find.text('Working Day'));
+      await tester.pumpAndSettle();
+      expect(find.text('Khmer'), findsOneWidget);
     },
   );
 
@@ -943,11 +977,13 @@ void main() {
       addTearDown(tester.view.resetViewInsets);
       final register = (await tester.runAsync(_register))!;
       await tester.pumpWidget(
-        MaterialApp(
+        GetMaterialApp(
+          locale: const Locale('en'),
+          translations: PosTranslations(),
           home: Scaffold(body: TelegramNotificationSetting(register: register)),
         ),
       );
-      await tester.tap(find.text('telegram_notification_settings'));
+      await tester.tap(find.text('Telegram notifications'));
       await tester.pump();
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 30)),
@@ -955,13 +991,11 @@ void main() {
       await tester.pumpAndSettle();
 
       final sheet = find.byType(BottomSheet);
-      final save = find.widgetWithText(FilledButton, 'save');
+      final save = find.widgetWithText(FilledButton, 'Save');
       expect(sheet, findsOneWidget);
       expect(find.byType(AlertDialog), findsNothing);
       expect(tester.getRect(sheet).bottom, 844);
       expect(save.hitTestable(), findsOneWidget);
-      await tester.ensureVisible(find.byType(TextField));
-      await tester.tap(find.byType(TextField));
       tester.view.viewInsets = const FakeViewPadding(bottom: 300);
       await tester.pumpAndSettle();
       expect(tester.getRect(save).bottom, lessThanOrEqualTo(544));

@@ -1,8 +1,14 @@
 <template>
   <PageHeader :title="t('nav.users')">
-    <Button variant="solid" size="lg" icon-left="lucide-user-plus" :disabled="store.isReadOnly || loading || atCapacity" :title="atCapacity ? t('staff.limitReached') : undefined" @click="edit()">
-      {{ t("staff.add") }}
-    </Button>
+    <ResponsiveActionButton
+      icon="lucide-user-plus"
+      :label="t('staff.add')"
+      variant="solid"
+      size="lg"
+      :disabled="store.isReadOnly || loading || atCapacity"
+      :title="atCapacity ? t('staff.limitReached') : undefined"
+      @click="edit()"
+    />
   </PageHeader>
 
   <section class="card overflow-hidden" :aria-busy="loading">
@@ -18,7 +24,7 @@
         <Alert v-if="atCapacity" theme="amber" class="mt-3" :title="t('staff.limitReached')" />
       </div>
       <div class="overflow-x-auto">
-      <ListView :columns="columns" :rows="users" row-key="id"
+      <ResponsiveListView :columns="columns" :rows="users" row-key="id"
         :options="{ selectable: false, rowHeight: 76, getRowRoute: () => null }" class="!w-full !min-w-[880px] p-2">
         <template #cell="{ column, row }">
           <div v-if="column.key === 'name'" class="min-w-0">
@@ -38,7 +44,7 @@
             </template>
           </div>
         </template>
-      </ListView>
+      </ResponsiveListView>
       </div>
     </div>
   </section>
@@ -124,9 +130,10 @@
 </template>
 
 <script setup lang="ts">
+import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import { Alert, Badge, Button, Checkbox, Icon, LoadingText, Select, TextInput } from "frappe-ui";
-import { ListView } from "frappe-ui/experimental";
+import ResponsiveListView from "../components/ResponsiveListView.vue";
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { userPermissionKeys, type UserPermission, type UserPermissions } from "../../../../shared/userPermissions";

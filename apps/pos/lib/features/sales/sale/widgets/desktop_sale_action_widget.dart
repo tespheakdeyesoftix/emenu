@@ -11,10 +11,12 @@ class DesktopSaleActionWidget extends GetView<SaleController> {
     super.key,
     this.iconOnly = false,
     this.onOrderFinished,
+    this.onNewOrderStarted,
   });
 
   final bool iconOnly;
   final VoidCallback? onOrderFinished;
+  final VoidCallback? onNewOrderStarted;
 
   @override
   Widget build(BuildContext context) => Obx(() {
@@ -175,11 +177,19 @@ class DesktopSaleActionWidget extends GetView<SaleController> {
                 icon: Icons.add_task_rounded,
                 background: colors.onInverseSurface,
                 foreground: colors.inverseSurface,
-                onPressed: billAction(
-                  canStartNew
-                      ? () => controller.submitOrder(context, startNew: true)
-                      : null,
-                ),
+                onPressed: canStartNew
+                    ? () async {
+                        final started = await controller.submitOrder(
+                          context,
+                          startNew: true,
+                        );
+                        if (started &&
+                            context.mounted &&
+                            ModalRoute.of(context)?.isCurrent == true) {
+                          onNewOrderStarted?.call();
+                        }
+                      }
+                    : null,
               ),
               if (showPayment) _DockActionButton(
                 inline: iconOnly,

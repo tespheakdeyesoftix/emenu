@@ -11,7 +11,7 @@ import '../sale_service.dart';
 enum TablePickerMode {
   browse('table_plan'),
   changeOrMerge('sale_change_merge_table'),
-  dineIn('table_plan_select_table');
+  assign('table_plan_select_table');
 
   const TablePickerMode(this.titleKey);
   final String titleKey;
@@ -62,11 +62,11 @@ class SelectTableNumberWidget extends GetView<SaleController> {
           Expanded(
             child: Obx(() {
               final service = controller.service;
-              final tables = mode == TablePickerMode.dineIn
-                  ? service.tables.where(service.canSeatDineIn).toList()
+              final tables = mode == TablePickerMode.assign
+                  ? service.tables.where(service.canSeatSaleAtTable).toList()
                   : service.tables;
-              if (mode == TablePickerMode.dineIn && tables.isEmpty) {
-                return Center(child: Text('no_available_dine_in_tables'.tr));
+              if (mode == TablePickerMode.assign && tables.isEmpty) {
+                return Center(child: Text('no_available_sale_tables'.tr));
               }
               final tableId = service.tableId.value;
               final table = tables

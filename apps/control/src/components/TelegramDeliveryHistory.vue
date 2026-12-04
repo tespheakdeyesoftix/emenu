@@ -25,15 +25,13 @@
             ]"
           />
         </label>
-        <Button variant="subtle" size="lg"
+        <ResponsiveActionButton variant="subtle" size="lg"
           type="button"
+          icon="lucide-refresh-cw"
+          :label="t('telegram.history.refresh')"
           :disabled="busy"
           @click="load(offset)"
-        >
-          <template #prefix><RefreshCw :size="15" aria-hidden="true" /></template>{{
-            t("telegram.history.refresh")
-          }}
-        </Button>
+        />
       </div>
     </div>
     <Alert v-if="error" theme="red" :title="error" />
@@ -42,7 +40,7 @@
       {{ t("telegram.history.empty") }}
     </p>
     <div v-if="deliveries.length" class="overflow-x-auto" :aria-busy="busy">
-      <List class="w-full min-w-[650px]" :columns="['minmax(120px,1fr)', '115px', 'minmax(145px,1.3fr)', '135px', '100px']">
+      <List class="mobile-record-grid w-full min-w-[650px]" :columns="['minmax(120px,1fr)', '115px', 'minmax(145px,1.3fr)', '135px', '100px']">
         <ListHeader class="!h-10 bg-surface-gray-1 text-ink-gray-7">
             <ListHeaderCell >
               {{ t("telegram.history.alert") }}
@@ -70,8 +68,8 @@
               }}</span>
               <strong class="block break-all">{{ delivery.reference }}</strong>
             </ListCell>
-            <ListCell class="break-all !block py-2.5">{{ delivery.chatId }}</ListCell>
-            <ListCell class="!block py-2.5">
+            <ListCell class="break-all !block py-2.5" :data-label="t('telegram.chat')">{{ delivery.chatId }}</ListCell>
+            <ListCell class="!block py-2.5" :data-label="t('telegram.history.status')">
               <strong
                 :class="{
                   'text-green-800': delivery.status === 'sent',
@@ -85,7 +83,7 @@
               }}</span>
               <Alert v-if="delivery.error" theme="red" :title="delivery.error" class="mb-0 mt-1" />
             </ListCell>
-            <ListCell class="text-xs text-black/65 !block py-2.5">
+            <ListCell class="text-xs text-black/65 !block py-2.5" :data-label="t('telegram.history.updated')">
               {{ timestamp(delivery.updatedAt) }}
             </ListCell>
             <ListCell class="!block py-2.5">
@@ -147,9 +145,9 @@
 </template>
 
 <script setup lang="ts">
+import ResponsiveActionButton from "./ResponsiveActionButton.vue";
 import { List, ListCell, ListHeader, ListHeaderCell, ListRow } from "frappe-ui/list";
 import { Alert, LoadingText, Button, Select } from "frappe-ui";
-import { RefreshCw } from "lucide-vue-next";
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import {

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../../core/pos_api.dart' show Json;
-import '../../../core/sale_types.dart';
 import '../../../shared/detail_dialog.dart' show usesFullScreenDetail;
 import '../sale/widgets/change_sale_type_dialog_widget.dart';
 import '../sale/widgets/select_delivery_company_dialog_widget.dart';
@@ -100,10 +99,11 @@ class OrderDesk extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Obx(() {
     final sales = controller.service;
-    final types = sales.saleTypes.types
-        .where((t) => allowsTablelessSale(t['code']))
+    final choices = sales.saleTypes;
+    final types = choices.types
+        .where((t) => choices.allowsCounterSale(t['code']))
         .toList();
-    final delivery = types.any((t) => t['code'] == 'delivery');
+    final delivery = choices.allows('delivery');
     final preferred = controller.orderDeskTab.value;
     final tab = preferred == OrderDeskTab.delivery && !delivery
         ? OrderDeskTab.pending
@@ -129,7 +129,9 @@ class OrderDesk extends StatelessWidget {
                 key: ValueKey(sales.installation.value?.profileId),
                 controller: controller,
                 bottomInset: types.isNotEmpty ? 88 : 20,
-                newDelivery: (id) => _start(context, 'delivery', company: id),
+                newDelivery: choices.allowsCounterSale('delivery')
+                    ? (id) => _start(context, 'delivery', company: id)
+                    : null,
                 deliveryOnly: tab == OrderDeskTab.delivery,
               ),
         if (types.isNotEmpty)

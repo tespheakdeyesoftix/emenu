@@ -12,18 +12,15 @@
       :disabled="!report || loading || !!error || groupChangePending"
       @click="showPrint"
     />
-    <Button
+    <ResponsiveActionButton
+      icon="lucide-refresh-cw"
+      :label="t('saleSummary.refresh')"
       variant="outline"
       size="lg"
       :loading="loading"
-      :aria-label="t('saleSummary.refresh')"
       :title="t('saleSummary.refresh')"
       @click="load(report?.pagination.page || 1)"
-      ><template #prefix><RefreshCw :size="15" /></template
-      ><span class="hidden sm:inline">{{
-        t("saleSummary.refresh")
-      }}</span></Button
-    >
+    />
     <Dropdown :options="reportActions" align="end">
       <template #trigger>
         <Button
@@ -360,6 +357,7 @@
 </template>
 
 <script setup lang="ts">
+import ResponsiveActionButton from "../../../../components/ResponsiveActionButton.vue";
 import SaleReportKpis from "./SaleReportKpis.vue";
 import { defineAsyncComponent } from "vue";
 import {

@@ -140,7 +140,7 @@
             {{ t("saleDetail.payments") }}
           </h3>
           <div class="operation-table">
-            <table>
+            <table class="mobile-record-table">
               <thead>
                 <tr>
                   <th scope="col">{{ t("operations.paymentType") }}</th>
@@ -154,13 +154,13 @@
                   v-for="payment in detail.summary.payments"
                   :key="payment.payment_type_id + ':' + payment.currency"
                 >
-                  <td>
+                  <td :data-label="t('operations.paymentType')">
                     {{ payment.payment_type_name }}
                     <span class="text-ink-gray-5"
                       >· {{ payment.currency }}</span
                     >
                   </td>
-                  <td class="amount">
+                  <td :data-label="t('operations.netPayments')" class="amount">
                     {{ money(payment.amount_minor, payment.currency) }}
                   </td>
                 </tr>
@@ -176,7 +176,7 @@
             >
           </h3>
           <div v-if="detail.summary.shifts.length" class="operation-table">
-            <table class="min-w-[640px]">
+            <table class="mobile-record-table min-w-[640px]">
               <thead>
                 <tr>
                   <th scope="col">{{ t("operations.reference") }}</th>
@@ -191,7 +191,7 @@
               </thead>
               <tbody>
                 <tr v-for="shift in detail.summary.shifts" :key="shift.id">
-                  <td>
+                  <td :data-label="t('operations.reference')">
                     <Button
                       v-if="canViewShifts"
                       variant="ghost"
@@ -203,12 +203,12 @@
                       reference(shift)
                     }}</span>
                   </td>
-                  <td>{{ shift.profile_name }}</td>
-                  <td>{{ shift.opened_by_name || "—" }}</td>
-                  <td class="whitespace-nowrap text-ink-gray-5">
+                  <td :data-label="t('selling.profile')">{{ shift.profile_name }}</td>
+                  <td :data-label="t('operations.openedBy')">{{ shift.opened_by_name || "—" }}</td>
+                  <td :data-label="t('operations.openedAt')" class="whitespace-nowrap text-ink-gray-5">
                     {{ time(shift.opened_at) }}
                   </td>
-                  <td>
+                  <td :data-label="t('pages.orders.status')">
                     <Badge
                       :theme="shift.closed_at ? 'gray' : 'green'"
                       :label="
@@ -220,7 +220,7 @@
                       "
                     />
                   </td>
-                  <td v-if="canViewShifts">
+                  <td :data-label="t('operations.report.summaryReport')" v-if="canViewShifts">
                     <Button
                       variant="subtle"
                       :aria-label="
@@ -262,7 +262,7 @@
             class="mb-3"
           />
           <div class="operation-table">
-            <table class="min-w-[640px]">
+            <table class="mobile-record-table min-w-[640px]">
               <thead>
                 <tr>
                   <th scope="col">{{ t("operations.paymentType") }}</th>
@@ -279,7 +279,7 @@
               </thead>
               <tbody>
                 <tr v-for="(count, index) in countRows" :key="index">
-                  <td>
+                  <td :data-label="t('operations.paymentType')">
                     {{ count.payment_type_name }}
                     <span class="text-ink-gray-5">· {{ count.currency }}</span>
                     <p
@@ -295,17 +295,17 @@
                       {{ count.note }}
                     </p>
                   </td>
-                  <td class="amount">
+                  <td :data-label="t('operations.expected')" class="amount">
                     {{ money(count.expected_minor, count.currency) }}
                   </td>
-                  <td class="amount">
+                  <td :data-label="t('operations.declared')" class="amount">
                     {{
                       count.declared_minor == null
                         ? "—"
                         : money(count.declared_minor, count.currency)
                     }}
                   </td>
-                  <td
+                  <td :data-label="t('operations.variance')"
                     class="amount"
                     :class="
                       count.variance_minor ? 'font-medium text-ink-red-4' : ''
@@ -349,7 +349,7 @@
             {{ t("operations.cashMovements") }}
           </h3>
           <div class="operation-table">
-            <table class="min-w-[640px]">
+            <table class="mobile-record-table min-w-[640px]">
               <thead>
                 <tr>
                   <th scope="col">{{ t("operations.movement") }}</th>
@@ -365,7 +365,7 @@
                   v-for="movement in detail.summary.movements"
                   :key="movement.id"
                 >
-                  <td>
+                  <td :data-label="t('operations.movement')">
                     {{ t("operations.movementKinds." + movement.kind) }}
                     <p
                       v-if="movement.reason"
@@ -374,11 +374,11 @@
                       {{ movement.reason }}
                     </p>
                   </td>
-                  <td class="whitespace-nowrap text-ink-gray-5">
+                  <td :data-label="t('sales.columns.createdAt')" class="whitespace-nowrap text-ink-gray-5">
                     {{ time(movement.created_at) }}
                   </td>
-                  <td>{{ movement.created_by_name || "—" }}</td>
-                  <td class="amount">
+                  <td :data-label="t('sales.columns.createdBy')">{{ movement.created_by_name || "—" }}</td>
+                  <td :data-label="t('pages.orders.total')" class="amount">
                     {{ money(movement.amount_minor, movement.currency) }}
                   </td>
                 </tr>
@@ -432,10 +432,7 @@
             )
           }}
         </Button>
-        <Button variant="subtle" size="lg" :loading="loading" @click="load"
-          ><template #prefix><RefreshCw :size="16" /></template
-          >{{ t("pages.orders.refresh") }}</Button
-        >
+        <ResponsiveActionButton variant="subtle" size="lg" icon="lucide-refresh-cw" :label="t('pages.orders.refresh')" :loading="loading" @click="load" />
         <Button variant="solid" size="lg" @click="$emit('close')">{{
           t("common.close")
         }}</Button>
@@ -463,7 +460,8 @@
 
 <script setup lang="ts">
 import { Alert, Badge, Button, LoadingText } from "frappe-ui";
-import { Printer, RefreshCw } from "lucide-vue-next";
+import { Printer } from "lucide-vue-next";
+import ResponsiveActionButton from "../../../components/ResponsiveActionButton.vue";
 import type { OperationKind } from "../../../../../../shared/posOperations";
 import ModalPanel from "../../../components/ModalPanel.vue";
 import { useOperationDetail } from "../composables/useOperationDetail";

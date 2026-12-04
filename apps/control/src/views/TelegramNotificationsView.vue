@@ -7,13 +7,15 @@
             t("telegram.history.title")
           }}
         </Button>
-        <Button variant="solid" size="lg"
+        <ResponsiveActionButton
+          icon="lucide-plus"
+          :label="t('telegram.new')"
+          variant="solid"
+          size="lg"
           type="button"
           :disabled="loading || !!loadError"
           @click="open()"
-        >
-          <template #prefix><Plus :size="16" aria-hidden="true" /></template>{{ t("telegram.new") }}
-        </Button>
+        />
       </div>
     </PageHeader>
     <LoadingText v-if="loading" :text="t('common.loading')" role="status" class="card p-5" />
@@ -359,9 +361,10 @@
 </template>
 
 <script setup lang="ts">
+import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { List, ListRow } from "frappe-ui/list";
 import { Badge, Password, LoadingText, Alert, Button, Checkbox, Select, TextInput, Textarea } from "frappe-ui";
-import { Eye, History, Pencil, Plus, Send, Trash2 } from "lucide-vue-next";
+import { Eye, History, Pencil, Send, Trash2 } from "lucide-vue-next";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {

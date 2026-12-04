@@ -4,7 +4,7 @@
     <Alert v-else-if="error" theme="red" :title="error" />
     <p v-else-if="!events.length" class="p-5">{{ t("shiftAudit.empty") }}</p>
     <div v-else class="overflow-x-auto">
-      <table class="w-full border-collapse text-left text-sm">
+      <table class="mobile-record-table w-full border-collapse text-left text-sm">
         <thead class="text-ink-gray-5">
           <tr>
             <th v-for="column in ['time', 'action', 'register', 'operator', 'details']" :key="column" class="p-3">
@@ -15,13 +15,13 @@
         <tbody>
           <tr v-for="event in events" :key="event.id" class="border-t align-top">
             <td class="p-3 whitespace-nowrap">{{ time(event.occurred_at, event.timezone) }}</td>
-            <td class="p-3">{{ t(`shiftAudit.event.${event.action}`) }}</td>
-            <td class="p-3">
+            <td :data-label="t('shiftAudit.action')" class="p-3">{{ t(`shiftAudit.event.${event.action}`) }}</td>
+            <td :data-label="t('shiftAudit.register')" class="p-3">
               <div>{{ event.profile_name || event.branch_name }}</div>
               <div v-if="event.profile_name" class="text-ink-gray-5">{{ event.branch_name }}</div>
             </td>
-            <td class="p-3">{{ event.actor_name || event.actor_id }}</td>
-            <td class="p-3">
+            <td :data-label="t('shiftAudit.operator')" class="p-3">{{ event.actor_name || event.actor_id }}</td>
+            <td :data-label="t('shiftAudit.details')" class="p-3">
               <div v-if="event.amount_minor !== null && event.currency">
                 {{ formatPosAmount(event.amount_minor, event.currency) }}
               </div>

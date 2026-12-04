@@ -64,6 +64,55 @@ button {
   @apply rounded-6 border border-outline-gray-1 bg-surface-base shadow-sm;
 }
 
+@media (max-width: 1023px) {
+  .mobile-record-table,
+  .mobile-record-grid {
+    @apply !block !w-full !min-w-0 p-3;
+  }
+
+  .mobile-record-table > thead,
+  .mobile-record-grid > [data-slot="list-header"] {
+    @apply !hidden;
+  }
+
+  .mobile-record-table > :is(tbody, tfoot) {
+    @apply block;
+  }
+
+  .mobile-record-table > :is(tbody, tfoot) > tr,
+  .mobile-record-grid > [data-slot="list-row"] {
+    @apply !grid !h-auto grid-cols-2 items-start gap-x-3 gap-y-2 rounded-6 border border-outline-gray-1 bg-surface-base p-3;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  .mobile-record-table > :is(tbody, tfoot) > tr + tr,
+  .mobile-record-table > tfoot > tr,
+  .mobile-record-grid > [data-slot="list-row"] + [data-slot="list-row"] {
+    @apply mt-2;
+  }
+
+  .mobile-record-table > :is(tbody, tfoot) > tr > :is(td, th),
+  .mobile-record-grid > [data-slot="list-row"] > [data-slot="list-cell"] {
+    @apply !static !block min-w-0 !border-0 !p-0 !text-start !whitespace-normal;
+    overflow-wrap: anywhere;
+  }
+
+  .mobile-record-table > :is(tbody, tfoot) > tr > :is(td, th):first-child,
+  .mobile-record-grid > [data-slot="list-row"] > [data-slot="list-cell"]:first-child {
+    @apply col-span-full font-semibold;
+  }
+
+  .mobile-record-table td[data-label]:not(:first-child)::before,
+  .mobile-record-grid [data-slot="list-cell"][data-label]:not(:first-child)::before {
+    @apply mb-0.5 block text-xs font-normal text-ink-gray-6;
+    content: attr(data-label);
+  }
+
+  .mobile-record-grid [data-slot="list-row-border"] {
+    @apply !hidden;
+  }
+}
+
 .admin-action-card {
   @apply !h-auto !whitespace-normal !p-3 text-start;
 }

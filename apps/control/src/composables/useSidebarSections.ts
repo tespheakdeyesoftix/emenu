@@ -20,6 +20,13 @@ const settingsPages = new Set<ControlPage>([
   ...selling.shortcuts.map((shortcut) => shortcut.page),
 ]);
 
+export function sectionKind(module: ControlModule, section: ControlPage[]) {
+  if (module !== "selling") return null;
+  if (section.some((page) => reportPages.has(page))) return "reports";
+  if (section.some((page) => settingsPages.has(page))) return "settings";
+  return null;
+}
+
 function storedOpen(section: "reports" | "settings") {
   const storageKey = `angkor_emenu_control_selling_${section}_open`;
   const open = ref(true);
@@ -45,12 +52,6 @@ function storedOpen(section: "reports" | "settings") {
 export function useSidebarSections() {
   const reportsOpen = storedOpen("reports");
   const settingsOpen = storedOpen("settings");
-  function sectionKind(module: ControlModule, section: ControlPage[]) {
-    if (module !== "selling") return null;
-    if (section.some((page) => reportPages.has(page))) return "reports";
-    if (section.some((page) => settingsPages.has(page))) return "settings";
-    return null;
-  }
   function sectionOpen(module: ControlModule, section: ControlPage[]) {
     const kind = sectionKind(module, section);
     return kind === "reports"

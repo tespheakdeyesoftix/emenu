@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ResponsiveActionButton from "../../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../../composables/useWorkspacePageActions";
 import { Alert, Button, LoadingText, Select } from "frappe-ui";
 import { computed, defineAsyncComponent, ref } from "vue";
@@ -54,13 +55,13 @@ useWorkspacePageActions("bookings", { "new-booking": () => {
 </script>
 <template>
   <PageHeader v-if="w.page.value !== 'reports'" :title="title">
-    <Button
+    <ResponsiveActionButton
+      icon="lucide-refresh-cw"
+      :label="t('Refresh', 'ផ្ទុកឡើងវិញ')"
       v-if="listVisible"
       variant="subtle"
       size="lg"
-      icon-left="lucide-refresh-cw"
       :loading="w.busy.value"
-      :label="t('Refresh', 'ផ្ទុកឡើងវិញ')"
       @click="w.version.value++"
     />
     <BookingNewButton

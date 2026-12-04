@@ -107,7 +107,7 @@
         :class="{ 'px-4': mobile }"
         data-no-sheet-drag
       >
-        <table class="w-full text-sm">
+        <table class="mobile-record-table w-full text-sm">
           <thead class="sticky top-0 bg-slate-50">
             <tr>
               <th class="p-3 text-left">
@@ -128,6 +128,7 @@
               <td
                 v-for="s in chart.series"
                 :key="s.key"
+                :data-label="s.label"
                 class="p-3 text-right tabular-nums"
               >
                 {{

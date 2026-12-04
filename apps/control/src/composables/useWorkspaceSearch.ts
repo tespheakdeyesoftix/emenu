@@ -10,13 +10,14 @@ import {
 } from "../commands/workspaceCommandHistory";
 import { useAdminStore } from "../stores/admin";
 import { useWorkspaceCommandStore } from "../stores/workspaceCommands";
+import { isMobileWorkspace, mobileOverviewPath, mobileWorkspaceRoutes } from "../utils/mobileWorkspace";
 import {
   buildWorkspaceCommands,
   workspaceSearchText,
   type WorkspaceAction,
 } from "../commands/workspaceCommands";
 
-export function useWorkspaceSearch(closeNavigation: () => void) {
+export function useWorkspaceSearch() {
   const store = useAdminStore();
   const dispatcher = useWorkspaceCommandStore();
   const router = useRouter();
@@ -80,8 +81,11 @@ export function useWorkspaceSearch(closeNavigation: () => void) {
     ),
   );
   async function show() {
+    if (isMobileWorkspace()) {
+      await router.push({ name: mobileWorkspaceRoutes.search });
+      return;
+    }
     if (!commands.value.length) return;
-    closeNavigation();
     query.value = "";
     await nextTick();
     open.value = true;
@@ -105,13 +109,14 @@ export function useWorkspaceSearch(closeNavigation: () => void) {
     if (typeof id !== "string") return;
     const selected = commands.value.find((command) => command.id === id);
     if (!selected) return;
+    const destination = selected.page === "overview" && isMobileWorkspace() ? mobileOverviewPath : selected.path;
     dispatcher.pending = null;
     try {
-      const failure = await router.push(selected.path);
-      if (failure && router.currentRoute.value.path !== selected.path) return;
+      const failure = await router.push(destination);
+      if (failure && router.currentRoute.value.path !== destination) return;
       // Router guards refresh workspace access. Recheck before opening a form.
       const current = commands.value.find((command) => command.id === id);
-      if (!current || router.currentRoute.value.path !== current.path) return;
+      if (!current || router.currentRoute.value.path !== destination) return;
       remember(id);
       if (!current.action) return;
       dispatcher.pending = {
@@ -124,11 +129,14 @@ export function useWorkspaceSearch(closeNavigation: () => void) {
       toast.error(text.value.unavailable);
     }
   }
+  watch(() => router.currentRoute.value.name, (name) => {
+    if (name === mobileWorkspaceRoutes.search) query.value = "";
+  });
   watch(
     () => router.currentRoute.value.path,
     () => {
       dispatcher.pending = null;
     },
   );
-  return { open, query, text, groups, show, select };
+  return { open, query, text, groups, commands, show, select };
 }

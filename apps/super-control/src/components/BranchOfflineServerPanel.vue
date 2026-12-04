@@ -1,12 +1,6 @@
 <template>
-  <section
-    class="mt-5 border-t border-black/10 pt-5"
-    aria-labelledby="offline-server-title"
-  >
-    <header class="flex flex-wrap items-center justify-between gap-3">
-      <h3 id="offline-server-title" class="display m-0 text-lg font-bold">
-        Offline server · {{ branchName }}
-      </h3>
+  <section :aria-label="`Offline server for ${branchName}`">
+    <header class="flex justify-end">
       <button
         class="btn-soft"
         type="button"
@@ -42,7 +36,9 @@
           </div>
           <div>
             <dt class="label">Assigned at</dt>
-            <dd class="m-0">{{ preview.authority.enrolledAt }}</dd>
+            <dd class="m-0">
+              {{ formatTimestamp(preview.authority.enrolledAt) }}
+            </dd>
           </div>
           <div>
             <dt class="label">Last synced sequence</dt>
@@ -189,12 +185,13 @@
   </section>
 </template>
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { api } from "../api";
 import type {
   OfflineServerPreview,
   OfflineServerResetResult,
 } from "../../../../shared/posOfflineRecovery";
+const emit = defineEmits<{ "busy-change": [busy: boolean] }>();
 const props = defineProps<{
   businessId: string;
   branchId: string;
@@ -241,6 +238,18 @@ const canReset = computed(
     reason.value.trim() &&
     confirmation.value === preview.value.branchName,
 );
+function formatTimestamp(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? "—"
+    : date.toLocaleString("en-GB", {
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+}
 function clearConfirmation() {
   confirmation.value = "";
   downloaded.value = false;
@@ -316,4 +325,5 @@ async function reset() {
   }
 }
 onMounted(load);
+watch(resetting, (value) => emit("busy-change", value), { flush: "sync" });
 </script>

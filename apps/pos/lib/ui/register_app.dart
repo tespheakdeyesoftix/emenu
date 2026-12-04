@@ -227,8 +227,15 @@ class _RegisterShellState extends State<RegisterShell> {
               if (cartContext.mounted) Navigator.of(cartContext).pop();
             }),
             onAddProducts: () {
+              if (!cartContext.mounted ||
+                  ModalRoute.of(cartContext)?.isCurrent != true) {
+                return;
+              }
               Navigator.of(cartContext).pop();
-              if (_tableSaleRoute == null) _requestTableSale();
+              if (_tableSaleRoute == null &&
+                  controller.tab.value != RegisterController.sellTab) {
+                _requestTableSale();
+              }
             },
             onOrderFinished: () {
               if (!cartContext.mounted ||

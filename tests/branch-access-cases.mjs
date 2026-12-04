@@ -334,5 +334,49 @@ export function branchAccessCases({
       403,
     );
     await write(nativeAllowed.token, "/sales", { lines: [f.line] });
+
+    const homePath = "/api/admin/workspace-home?branchId=";
+    const homeResponse = await request(homePath + f.branch, admin);
+    assert.match(homeResponse.headers.get("cache-control"), /\bno-store\b/);
+    const home = await status(homeResponse, 200);
+    assert.equal(home.branchId, f.branch);
+    assert.match(home.businessDate, /^\d{4}-\d{2}-\d{2}$/);
+    await get(homePath + branchB, 404);
+    await get(homePath + foreign.branch, 404, f.token);
+
+    const date = home.businessDate;
+    await prepare("UPDATE bookings SET arrival_date=?,arrival_at=? WHERE id=?", date, `${date}T05:00:00Z`, bookingA).run();
+    const todaysWork = await get(homePath + f.branch);
+    const submitted = await get(`/api/admin/orders?branchId=${f.branch}&status=submitted`);
+    const pending = await get(`${setup}/sales?scope=pending&branch_id=${f.branch}`);
+    const bookingList = await get(`/api/admin/bookings/workspace?branchId=${f.branch}&from=${date}&to=${date}&metric=expected&includeTotal=1`);
+    assert.deepEqual(todaysWork.counts, {
+      ordersToAccept: submitted.orders.length,
+      todaysBookings: bookingList.total,
+      pendingSales: pending.total,
+    });
+    assert.equal(todaysWork.counts.todaysBookings, 1);
+    assert.equal(todaysWork.activity, undefined);
+    const activityPath = homePath + f.branch + "&includeActivity=1";
+    const withActivity = await get(activityPath);
+    assert.deepEqual(withActivity.counts, todaysWork.counts);
+    assert.deepEqual(
+      withActivity.activity.ordersToAccept.map((row) => row.id),
+      submitted.orders.map((row) => row.id),
+    );
+    assert.deepEqual(
+      withActivity.activity.pendingSales.map((row) => row.id).sort(),
+      pending.sales.map((row) => row.id).sort(),
+    );
+    assert.deepEqual(withActivity.activity.todaysBookings.map((row) => [row.id, row.date]), [[bookingA, date]]);
+    await get(homePath + branchB + "&includeActivity=1", 404);
+    await prepare("UPDATE bookings SET status='cancelled' WHERE id=?", bookingA).run();
+    const afterCancel = await get(activityPath);
+    assert.equal(afterCancel.counts.todaysBookings, 0);
+    assert.deepEqual(afterCancel.activity.todaysBookings, []);
+    await prepare("UPDATE businesses SET disabled_control_pages_json=? WHERE id=?", JSON.stringify(["orders", "bookings", "pendingSales"]), f.business).run();
+    const withoutAccess = await get(activityPath);
+    assert.deepEqual(withoutAccess.counts, {});
+    assert.deepEqual(withoutAccess.activity, {});
   });
 }

@@ -2,16 +2,11 @@
   <div>
     <PageHeader :title="t('pages.tables.title')">
       <div v-if="!admin.isReadOnly" class="flex flex-wrap items-center gap-2">
-        <Button variant="subtle" size="lg" type="button" :disabled="busy || store.loading || !store.tablesLoaded || !!loadError || !store.activeBranches.length" @click="openNewGroup">
-          <template #prefix><FolderPlus :size="16" aria-hidden="true" /></template>{{ t("pages.tables.addGroup") }}
-        </Button>
-        <Button variant="solid" size="lg"
+        <ResponsiveActionButton variant="subtle" size="lg" type="button" icon="lucide-folder-plus" :label="t('pages.tables.addGroup')" :disabled="busy || store.loading || !store.tablesLoaded || !!loadError || !store.activeBranches.length" @click="openNewGroup" />
+        <ResponsiveActionButton variant="solid" size="lg" icon="lucide-plus" :label="t('pages.tables.addTable')"
           type="button"
           :disabled="busy || store.loading || !store.tablesLoaded || !!loadError || !availableGroups.length"
-          @click="openNewTable"
-        >
-          <template #prefix><Plus :size="16" aria-hidden="true" /></template>{{ t("pages.tables.addTable") }}
-        </Button>
+          @click="openNewTable" />
         <MenuActionPopover
           v-if="!selectingDelete && (filteredTables.length || visibleGroups.length)"
           v-slot="{ close }"
@@ -434,6 +429,7 @@
 </template>
 
 <script setup lang="ts">
+import ResponsiveActionButton from "./ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import PageHeader from "./PageHeader.vue";
 import { setIdSelected } from "../utils/selection";
@@ -444,10 +440,8 @@ import {
   Armchair,
   ArrowDown,
   ArrowUp,
-  FolderPlus,
   LayoutGrid,
   Pencil,
-  Plus,
   Search,
   Trash2,
 } from "lucide-vue-next";

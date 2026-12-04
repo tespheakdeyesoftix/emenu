@@ -198,11 +198,19 @@ class SaleService extends GetxService {
   String? get saleType => _saleType.value ?? saleTypes.defaultType;
   // A default type alone must not bypass the table plan at login.
   bool get needsTableSelection => tableMode == 'required' &&
-      tableId.value == null && !allowsTablelessSale(_saleType.value);
+      tableId.value == null && !saleTypes.allowsCounterSale(_saleType.value);
+
+  bool get requiresBillTable => saleTypes.requiresTableForBill(
+    _activeBill.value != null && _saleType.value == null ? null : saleType,
+    tableMode,
+  );
+
+  bool get missingRequiredTable =>
+      requiresBillTable && (tableMode == 'disabled' || tableId.value == null);
 
   Future<bool> startCounterOrder(String code, {String? company}) async {
     if (operator.value == null || busy.value || commandPending.value ||
-        !allowsTablelessSale(code) || !saleTypes.allows(code) ||
+        !saleTypes.allowsCounterSale(code) || !saleTypes.allows(code) ||
         (code == 'delivery' && !saleTypes.companies.any((r) => r['id'] == company))) {
       return false;
     }
@@ -235,10 +243,7 @@ class SaleService extends GetxService {
       if (saleType == 'delivery') 'delivery_company': deliveryCompany,
     };
   }
-  bool get needsDineInTable =>
-      saleType != 'dine_in' || (tableMode != 'disabled' && tableId.value == null);
-
-  bool canSeatDineIn(Json table) {
+  bool canSeatSaleAtTable(Json table) {
     final id = table['id'] as String;
     if (activeHeldBill?.tableId == id) return true;
     return !hasParkedTable(id) &&
@@ -248,27 +253,18 @@ class SaleService extends GetxService {
   bool setSaleType(
     String code,
     String? company, {
-    String? dineInTableId,
+    String? requiredTableId,
     int? cover,
   }) {
     if (!cartEditable || !saleTypes.allows(code)) return false;
     if (code == 'delivery' && !saleTypes.companies.any((r) => r['id'] == company)) return false;
-    if (code == 'dine_in' && needsDineInTable) {
-      if (tableMode == 'disabled' || dineInTableId == null) return false;
-      final table = tables.where((row) => row['id'] == dineInTableId).firstOrNull;
-      if (table == null || !canSeatDineIn(table)) {
-        message.value = table == null ? 'SELECTION_CHANGED' : 'TABLE_OCCUPIED';
+    if (saleTypes.requiresTable(code)) {
+      if (tableMode == 'disabled') return false;
+      if (tableId.value == null &&
+          (requiredTableId == null || !_assignSaleTable(requiredTableId, cover))) {
         return false;
       }
-      if (!cancelTableMove()) return false;
-      if (tableId.value != dineInTableId) {
-        _additionalTableBill.value = false;
-        guestCover.value = cover;
-      } else if (cover != null) {
-        guestCover.value = cover;
-      }
-      tableId.value = dineInTableId;
-    } else if (code != saleType && allowsTablelessSale(code)) {
+    } else if (code != saleType) {
       if (!cancelTableMove()) return false;
       if (tableId.value != null && (!promptGuestCover || !supportsBillInformation)) {
         guestCover.value = null;
@@ -279,6 +275,26 @@ class SaleService extends GetxService {
     _saleType.value = code;
     _deliveryCompany.value = code == 'delivery' ? company : null;
     _saveCart();
+    return true;
+  }
+
+  bool assignRequiredTable(String id, int? cover) {
+    if (!missingRequiredTable || !_assignSaleTable(id, cover)) return false;
+    _saveCart();
+    return true;
+  }
+
+  bool _assignSaleTable(String id, int? cover) {
+    if (!cartEditable || tableMode == 'disabled') return false;
+    final table = tables.where((row) => row['id'] == id).firstOrNull;
+    if (table == null || !canSeatSaleAtTable(table)) {
+      message.value = table == null ? 'SELECTION_CHANGED' : 'TABLE_OCCUPIED';
+      return false;
+    }
+    if (!cancelTableMove()) return false;
+    _additionalTableBill.value = false;
+    guestCover.value = cover;
+    tableId.value = id;
     return true;
   }
   final selectedPostingDate = RxnString();
@@ -710,7 +726,7 @@ class SaleService extends GetxService {
           ? 'WORKING_DAY_REQUIRED'
           : 'CASHIER_SHIFT_REQUIRED';
     }
-    if (needsTableSelection) {
+    if (needsTableSelection || missingRequiredTable) {
       return 'TABLE_REQUIRED';
     }
     if (storeAuthorityPending) return 'STORE_AUTHORITY_PENDING';
@@ -724,6 +740,7 @@ class SaleService extends GetxService {
       canOpenSaleCommand &&
       !needsDiscountReview &&
       !needsTableSelection &&
+      !missingRequiredTable &&
       !storeAuthorityPending &&
       (!paired.value || online.value);
 
@@ -847,7 +864,7 @@ class SaleService extends GetxService {
     return false;
   }
 
-  bool get emptyCounterSelection => allowsTablelessSale(_saleType.value) &&
+  bool get emptyCounterSelection => saleTypes.allowsCounterSale(_saleType.value) &&
       activeBillId == null && tableId.value == null && cart.isEmpty && voidedLines.isEmpty &&
       !hasTableMove && customerId.value == null && saleNote.value == null &&
       guestCover.value == null && selectedPostingDate.value == null &&

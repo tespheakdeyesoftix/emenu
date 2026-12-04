@@ -144,6 +144,47 @@
     "protected": "បានរក្សាទុក {count} មុខដែលមានការកម្មង់។",
     "unavailable": "មុខម្ហូប {count} មុខលែងមានហើយ។"
   },
+  "mobileWorkspace": {
+    "home": "ទំព័រដើម",
+    "welcome": "សូមស្វាគមន៍",
+    "welcomeNamed": "សូមស្វាគមន៍ {name}",
+    "pinnedShortcuts": "ផ្លូវកាត់ដែលបានខ្ទាស់",
+    "pinnedCount": "បានខ្ទាស់ {count} ក្នុងចំណោម {max} ផ្លូវកាត់",
+    "pin": "ខ្ទាស់ {page} ទៅទំព័រដើម",
+    "unpin": "ដក {page} ចេញពីទំព័រដើម",
+    "pinLimit": "អ្នកអាចខ្ទាស់បានដល់ {max} ផ្លូវកាត់។ ដកផ្លូវកាត់មួយចេញដើម្បីបន្ថែមថ្មី។",
+    "manage": "គ្រប់គ្រង",
+    "search": "ស្វែងរក",
+    "notifications": "ដំណឹង",
+    "notificationsWithCount": "ដំណឹង ({count})",
+    "viewActivity": "មើលសកម្មភាព",
+    "activityFilter": "ត្រងដំណឹង",
+    "noActivityAccess": "គណនីរបស់អ្នកមិនមានប្រភេទដំណឹងដែលអាចមើលបានទេ។",
+    "viewAllActivity": "មើលទាំងអស់",
+    "showingActivity": "បង្ហាញ {shown} នៃ {total}",
+    "guests": "ភ្ញៀវ {count} នាក់ | ភ្ញៀវ {count} នាក់",
+    "filter": {
+      "all": "ទាំងអស់",
+      "pendingSales": "ការលក់មិនទាន់បិទ",
+      "todaysBookings": "ការមកដល់",
+      "ordersToAccept": "ការកម្មង់អនឡាញ"
+    },
+    "empty": {
+      "pendingSales": "មិនមានការលក់មិនទាន់បិទទេ។",
+      "todaysBookings": "មិនមានភ្ញៀវកក់មកដល់ថ្ងៃនេះទេ។",
+      "ordersToAccept": "មិនមានការកម្មង់អនឡាញរង់ចាំទទួលទេ។"
+    },
+    "account": "គណនីរបស់ខ្ញុំ",
+    "work": "ត្រូវការយកចិត្តទុកដាក់",
+    "workEmpty": "មិនមានការងារដែលត្រូវការយកចិត្តទុកដាក់ទេ",
+    "ordersToAccept": "ការកម្មង់រង់ចាំទទួល",
+    "todaysBookings": "ភ្ញៀវកក់មកដល់ថ្ងៃនេះ",
+    "pendingSales": "ការលក់មិនទាន់បិទ",
+    "quickActions": "សកម្មភាពរហ័ស",
+    "noBranch": "មិនមានសាខាដែលអាចប្រើបានទេ។",
+    "noPages": "មិនមានទំព័រដែលអាចចូលប្រើបានទេ។",
+    "homeFailed": "មិនអាចផ្ទុកសកម្មភាពសាខាបានទេ។"
+  },
   "nav": {
     "settings": "ការកំណត់",
     "tags": "ស្លាក",

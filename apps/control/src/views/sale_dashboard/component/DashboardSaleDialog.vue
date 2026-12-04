@@ -10,7 +10,7 @@
         </div>
         <dl class="my-5 grid grid-cols-1 gap-4 rounded-xl bg-surface-gray-1 p-4 text-sm sm:grid-cols-2">
           <div><dt class="text-ink-gray-5">{{ t('salesDashboard.customerTable') }}</dt><dd class="m-0 mt-1 font-medium">{{ detail.sale.customer_name }} {{ detail.sale.table_label ? ' · ' + detail.sale.table_label : '' }}</dd></div>
-          <div><dt class="text-ink-gray-5">{{ t('salesDashboard.businessDate') }}</dt><dd class="m-0 mt-1">{{ detail.sale.business_date }} · {{ time(detail.sale.settled_at || detail.sale.created_at) }}</dd></div>
+          <div><dt class="text-ink-gray-5">{{ t('salesDashboard.businessDate') }}</dt><dd class="m-0 mt-1">{{ formatBusinessDate(detail.sale.business_date) }} · {{ time(detail.sale.settled_at || detail.sale.created_at) }}</dd></div>
           <div><dt class="text-ink-gray-5">{{ t('salesDashboard.saleType') }}</dt><dd class="m-0 mt-1">{{ detail.sale.sale_type_name }}</dd></div>
           <div><dt class="text-ink-gray-5">{{ t('salesDashboard.settledBy') }}</dt><dd class="m-0 mt-1">{{ detail.sale.settled_by_name || '—' }}</dd></div>
           <div><dt class="text-ink-gray-5">{{ t('salesDashboard.guests') }}</dt><dd class="m-0 mt-1">{{ detail.sale.guest_cover ?? '—' }}</dd></div>
@@ -20,8 +20,8 @@
           <p v-if="linked">{{ label }}: <button class="break-all text-teal-800 underline" @click="$emit('select', linked)">{{ linked }}</button></p>
         </div>
         <h4 class="mb-3 text-base font-semibold">{{ t('salesDashboard.items') }}</h4>
-        <div class="overflow-x-auto"><table class="w-full text-left text-sm"><thead class="text-ink-gray-5"><tr><th class="py-2">{{ t('salesDashboard.product') }}</th><th class="px-3 py-2 text-right">{{ t('salesDashboard.quantity') }}</th><th class="py-2 text-right">{{ t('salesDashboard.amount') }}</th></tr></thead>
-          <tbody><tr v-for="line in detail.lines" :key="line.id" class="border-t border-black/5" :class="{ 'text-ink-gray-5': line.status === 'void' }"><td class="py-3"><span :class="{ 'line-through': line.status === 'void' }">{{ line.product_name }} {{ line.portion_name ? ' · ' + line.portion_name : '' }}</span><p v-if="line.status === 'void'" class="m-0 mt-1 text-sm text-red-700">{{ t('salesDashboard.void') }} · {{ line.void_reason }}</p><p v-else-if="line.discount_minor" class="m-0 mt-1 text-ink-gray-5">{{ t('salesDashboard.discounts') }}: {{ original(line.discount_minor) }}</p></td><td class="px-3 py-3 text-right tabular-nums">{{ line.quantity }}</td><td class="whitespace-nowrap py-3 text-right tabular-nums">{{ original(line.total_minor) }}</td></tr></tbody>
+        <div class="overflow-x-auto"><table class="mobile-record-table w-full text-left text-sm"><thead class="text-ink-gray-5"><tr><th class="py-2">{{ t('salesDashboard.product') }}</th><th class="px-3 py-2 text-right">{{ t('salesDashboard.quantity') }}</th><th class="py-2 text-right">{{ t('salesDashboard.amount') }}</th></tr></thead>
+          <tbody><tr v-for="line in detail.lines" :key="line.id" class="border-t border-black/5" :class="{ 'text-ink-gray-5': line.status === 'void' }"><td :data-label="t('salesDashboard.product')" class="py-3"><span :class="{ 'line-through': line.status === 'void' }">{{ line.product_name }} {{ line.portion_name ? ' · ' + line.portion_name : '' }}</span><p v-if="line.status === 'void'" class="m-0 mt-1 text-sm text-red-700">{{ t('salesDashboard.void') }} · {{ line.void_reason }}</p><p v-else-if="line.discount_minor" class="m-0 mt-1 text-ink-gray-5">{{ t('salesDashboard.discounts') }}: {{ original(line.discount_minor) }}</p></td><td :data-label="t('salesDashboard.quantity')" class="px-3 py-3 text-right tabular-nums">{{ line.quantity }}</td><td :data-label="t('salesDashboard.amount')" class="whitespace-nowrap py-3 text-right tabular-nums">{{ original(line.total_minor) }}</td></tr></tbody>
         </table></div>
         <dl class="ml-auto mt-4 max-w-sm space-y-2 border-t border-black/10 pt-4 text-sm">
           <div v-for="item in totals" :key="item.label" class="flex justify-between gap-3"><dt>{{ item.label }}</dt><dd class="m-0 tabular-nums">{{ original(item.value) }}</dd></div>
@@ -47,6 +47,7 @@
 import { Alert, Badge, Button, LoadingText } from 'frappe-ui';
 import ModalPanel from '../../../components/ModalPanel.vue';
 import { exchangeRateLabel } from '../../../../exchangeRate';
+import { formatBusinessDate } from '../../../utils/salesTable';
 import { formatPosAmount } from '../../../utils/currency';
 import { useDashboardSale, type DashboardSaleOptions } from '../composables/useDashboardSale';
 

@@ -65,7 +65,7 @@ const { bookingStatusThemes } = useBookingColors();
       tabindex="0"
       :aria-label="r.title.value"
     >
-      <table class="report-table">
+      <table class="report-table mobile-record-table">
         <caption class="sr-only">
           {{
             r.title.value
@@ -117,6 +117,7 @@ const { bookingStatusThemes } = useBookingColors();
             <td
               v-for="column in r.columns.value"
               :key="column.key"
+              :data-label="column.label"
               :class="{ numeric: column.numeric }"
             >
               <RouterLink

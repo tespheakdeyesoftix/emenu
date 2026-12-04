@@ -4,7 +4,7 @@
     @update:open="(value: boolean) => { if (!value) emit('close'); }" @close="emit('close')">
     <div data-no-sheet-drag class="space-y-4 p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
       <div class="max-h-[60dvh] overflow-auto rounded-lg border border-black/10">
-        <table class="w-full min-w-[26rem] text-left text-sm">
+        <table class="mobile-record-table w-full min-w-[26rem] text-left text-sm">
           <caption class="sr-only">{{ title }}</caption>
           <thead class="sticky top-0 bg-surface-gray-1 text-ink-gray-6">
             <tr>
@@ -16,8 +16,8 @@
           <tbody>
             <tr v-for="row in rows" :key="row.label" class="border-t border-black/5">
               <th scope="row" class="whitespace-nowrap px-4 py-3 font-normal">{{ row.label }}</th>
-              <td class="whitespace-nowrap px-4 py-3 text-right tabular-nums">{{ formatValue(row.current) }}</td>
-              <td v-if="comparison" class="whitespace-nowrap px-4 py-3 text-right tabular-nums">{{ formatValue(row.previous) }}</td>
+              <td :data-label="t('salesDashboard.currentPeriod')" class="whitespace-nowrap px-4 py-3 text-right tabular-nums">{{ formatValue(row.current) }}</td>
+              <td v-if="comparison" :data-label="t('salesDashboard.comparisonPeriod')" class="whitespace-nowrap px-4 py-3 text-right tabular-nums">{{ formatValue(row.previous) }}</td>
             </tr>
           </tbody>
         </table>

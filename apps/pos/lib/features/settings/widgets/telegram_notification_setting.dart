@@ -25,7 +25,7 @@ class TelegramNotificationSetting extends StatelessWidget {
       final actor = register.operator.value;
       if (!register.canAccessSettings || setup == null || actor == null) return;
       final bottomSheet = usesFullScreenDetail(context);
-      final dialog = _TelegramTemplatesDialog(
+      final dialog = _TelegramSettingsDialog(
         register: register,
         profileId: setup.profileId,
         businessId: setup.businessId,
@@ -58,8 +58,8 @@ class TelegramNotificationSetting extends StatelessWidget {
   );
 }
 
-class _TelegramTemplatesDialog extends StatefulWidget {
-  const _TelegramTemplatesDialog({
+class _TelegramSettingsDialog extends StatefulWidget {
+  const _TelegramSettingsDialog({
     required this.register,
     required this.profileId,
     required this.businessId,
@@ -72,13 +72,11 @@ class _TelegramTemplatesDialog extends StatefulWidget {
   final bool bottomSheet;
 
   @override
-  State<_TelegramTemplatesDialog> createState() =>
-      _TelegramTemplatesDialogState();
+  State<_TelegramSettingsDialog> createState() =>
+      _TelegramSettingsDialogState();
 }
 
-class _TelegramTemplatesDialogState extends State<_TelegramTemplatesDialog> {
-  final _saleEditor = TextEditingController();
-  final _focus = FocusNode();
+class _TelegramSettingsDialogState extends State<_TelegramSettingsDialog> {
   TelegramCloseEvent? _selected;
   var _saleDelivery = const TelegramSaleDelivery();
   var _reports = <TelegramCloseEvent, TelegramReportDelivery>{};
@@ -105,20 +103,12 @@ class _TelegramTemplatesDialogState extends State<_TelegramTemplatesDialog> {
     _load();
   }
 
-  @override
-  void dispose() {
-    _saleEditor.dispose();
-    _focus.dispose();
-    super.dispose();
-  }
-
   Future<void> _load() async {
     try {
       final saved = await widget.register.telegramNotifications.editorSettings(
         widget.profileId,
       );
       if (!mounted) return;
-      _saleEditor.text = saved.templates[TelegramCloseEvent.sale]!;
       setState(() {
         _saleDelivery = saved.saleDelivery;
         _reports = saved.reports;
@@ -130,7 +120,6 @@ class _TelegramTemplatesDialogState extends State<_TelegramTemplatesDialog> {
   }
 
   Future<void> _save() async {
-    final edited = <TelegramCloseEvent, String>{};
     final events = _events;
     final saleDelivery = events.contains(TelegramCloseEvent.sale)
         ? _saleDelivery
@@ -139,28 +128,14 @@ class _TelegramTemplatesDialogState extends State<_TelegramTemplatesDialog> {
       for (final event in events)
         if (event != TelegramCloseEvent.sale) event: _reports[event]!,
     };
-    if (saleDelivery?.format == TelegramSaleFormat.text) {
-      final text = _saleEditor.text.trim();
-      try {
-        TelegramMessageTemplate.validate(TelegramCloseEvent.sale, text);
-      } on FormatException catch (error) {
-        setState(() {
-          _selected = TelegramCloseEvent.sale;
-          _error = error.message;
-        });
-        return;
-      }
-      edited[TelegramCloseEvent.sale] = text;
-    }
     if (reports.isEmpty && saleDelivery == null) return;
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      await widget.register.telegramNotifications.saveTemplates(
+      await widget.register.telegramNotifications.saveSettings(
         widget.profileId,
-        edited,
         saleDelivery: saleDelivery,
         reports: reports,
       );
@@ -178,10 +153,6 @@ class _TelegramTemplatesDialogState extends State<_TelegramTemplatesDialog> {
 
   Future<void> _sendTest(TelegramCloseEvent event) async {
     if (_sendingTest || !_events.contains(event)) return;
-    final template = event == TelegramCloseEvent.sale
-        ? _saleEditor.text.trim()
-        : '';
-    _focus.unfocus();
     setState(() {
       _sendingTest = true;
       _testSent = false;
@@ -190,7 +161,6 @@ class _TelegramTemplatesDialogState extends State<_TelegramTemplatesDialog> {
     try {
       await widget.register.sendTelegramTest(
         event,
-        template,
         saleDelivery: _saleDelivery,
         reportDelivery: _reports[event] ?? const TelegramReportDelivery(),
       );
@@ -233,12 +203,30 @@ class _TelegramTemplatesDialogState extends State<_TelegramTemplatesDialog> {
         onChanged: canEdit
             ? (format) {
                 if (format != null) {
-                  change(
-                    TelegramReportDelivery(
-                      format: format,
-                      hidden: report.hidden,
-                    ),
-                  );
+                  change(report.copyWith(format: format));
+                }
+              }
+            : null,
+      ),
+      DropdownButtonFormField<TelegramReportLanguage>(
+        key: ValueKey((event, 'language')),
+        initialValue: report.language,
+        isExpanded: true,
+        decoration: InputDecoration(
+          labelText: 'telegram_send_language'.tr,
+          border: const OutlineInputBorder(),
+        ),
+        items: [
+          for (final language in TelegramReportLanguage.values)
+            DropdownMenuItem(
+              value: language,
+              child: Text('telegram_report_language_${language.name}'.tr),
+            ),
+        ],
+        onChanged: canEdit
+            ? (language) {
+                if (language != null) {
+                  change(report.copyWith(language: language));
                 }
               }
             : null,
@@ -253,8 +241,7 @@ class _TelegramTemplatesDialogState extends State<_TelegramTemplatesDialog> {
           onChanged: canEdit
               ? (show) {
                   change(
-                    TelegramReportDelivery(
-                      format: report.format,
+                    report.copyWith(
                       hidden: show == true
                           ? ({...report.hidden}..remove(section))
                           : {...report.hidden, section},
@@ -264,14 +251,6 @@ class _TelegramTemplatesDialogState extends State<_TelegramTemplatesDialog> {
               : null,
         ),
     ];
-  }
-
-  void _clearFeedback() {
-    if (_error == null && !_testSent) return;
-    setState(() {
-      _error = null;
-      _testSent = false;
-    });
   }
 
   void _changeDelivery(TelegramSaleFormat format, String templateKey) {
@@ -316,49 +295,33 @@ class _TelegramTemplatesDialogState extends State<_TelegramTemplatesDialog> {
               }
             : null,
       ),
-      if (_saleDelivery.format != TelegramSaleFormat.text)
-        DropdownButtonFormField<String>(
-          key: ValueKey(templateKey),
-          initialValue: templateKey,
-          isExpanded: true,
-          decoration: InputDecoration(
-            labelText: 'receipt_template_name'.tr,
-            border: const OutlineInputBorder(),
-          ),
-          items: [
-            for (final entry in templates.entries)
-              DropdownMenuItem(
-                value: entry.key,
-                child: Text(
-                  entry.value.templateName.isEmpty
-                      ? 'receipt_default'.tr
-                      : entry.value.templateName,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-          ],
-          onChanged: canEdit
-              ? (key) {
-                  if (key != null) _changeDelivery(_saleDelivery.format, key);
-                }
-              : null,
+      DropdownButtonFormField<String>(
+        key: ValueKey(templateKey),
+        initialValue: templateKey,
+        isExpanded: true,
+        decoration: InputDecoration(
+          labelText: 'receipt_template_name'.tr,
+          border: const OutlineInputBorder(),
         ),
-    ];
-  }
-
-  void _insert(String text, {int? caret}) {
-    final editor = _saleEditor;
-    final selection = editor.selection;
-    final start = selection.isValid ? selection.start : editor.text.length;
-    final end = selection.isValid ? selection.end : start;
-    editor.value = TextEditingValue(
-      text: editor.text.replaceRange(start, end, text),
-      selection: TextSelection.collapsed(
-        offset: start + (caret ?? text.length),
+        items: [
+          for (final entry in templates.entries)
+            DropdownMenuItem(
+              value: entry.key,
+              child: Text(
+                entry.value.templateName.isEmpty
+                    ? 'receipt_default'.tr
+                    : entry.value.templateName,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+        ],
+        onChanged: canEdit
+            ? (key) {
+                if (key != null) _changeDelivery(_saleDelivery.format, key);
+              }
+            : null,
       ),
-    );
-    _focus.requestFocus();
-    _clearFeedback();
+    ];
   }
 
   @override
@@ -366,10 +329,6 @@ class _TelegramTemplatesDialogState extends State<_TelegramTemplatesDialog> {
     final events = _events;
     final event = events.contains(_selected) ? _selected : events.firstOrNull;
     final canEdit = !_loading && !_saving && !_sendingTest && event != null;
-    final showText =
-        event == TelegramCloseEvent.sale &&
-        _saleDelivery.format == TelegramSaleFormat.text;
-    final fence = TelegramMessageTemplate.fence;
     final title = 'telegram_notification_settings'.tr;
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -401,50 +360,6 @@ class _TelegramTemplatesDialogState extends State<_TelegramTemplatesDialog> {
           if (event == TelegramCloseEvent.sale) ..._deliveryFields(canEdit),
           if (event != TelegramCloseEvent.sale)
             ..._reportFields(event, canEdit),
-          if (showText) ...[
-            Text('telegram_template_help'.tr),
-            TextField(
-              controller: _saleEditor,
-              focusNode: _focus,
-              enabled: canEdit,
-              minLines: 8,
-              maxLines: 12,
-              maxLength: TelegramMessageTemplate.maxLength,
-              style: const TextStyle(fontFamily: 'monospace'),
-              keyboardType: TextInputType.multiline,
-              decoration: InputDecoration(
-                labelText: 'telegram_message_template'.tr,
-                border: const OutlineInputBorder(),
-                alignLabelWithHint: true,
-              ),
-              onChanged: (_) => _clearFeedback(),
-            ),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: TextButton.icon(
-                icon: const Icon(Icons.code),
-                label: Text('telegram_insert_code_block'.tr),
-                onPressed: canEdit
-                    ? () => _insert(
-                        '\n$fence\n\n$fence\n',
-                        caret: fence.length + 2,
-                      )
-                    : null,
-              ),
-            ),
-            Text('telegram_template_fields'.tr),
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                for (final field in TelegramCloseEvent.sale.fields)
-                  ActionChip(
-                    label: Text('{{$field}}'),
-                    onPressed: canEdit ? () => _insert('{{$field}}') : null,
-                  ),
-              ],
-            ),
-          ],
           Align(
             alignment: AlignmentDirectional.centerStart,
             child: OutlinedButton.icon(

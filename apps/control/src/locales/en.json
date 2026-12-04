@@ -144,6 +144,47 @@
     "protected": "Kept {count} with orders.",
     "unavailable": "{count} were already unavailable."
   },
+  "mobileWorkspace": {
+    "home": "Home",
+    "welcome": "Welcome back",
+    "welcomeNamed": "Welcome, {name}",
+    "pinnedShortcuts": "Pinned shortcuts",
+    "pinnedCount": "{count} of {max} shortcuts pinned",
+    "pin": "Pin {page} to Home",
+    "unpin": "Unpin {page} from Home",
+    "pinLimit": "You can pin up to {max} shortcuts. Unpin one to add another.",
+    "manage": "Manage",
+    "search": "Search",
+    "notifications": "Notifications",
+    "notificationsWithCount": "Notifications ({count})",
+    "viewActivity": "View activity",
+    "activityFilter": "Filter notifications",
+    "noActivityAccess": "No notification categories are available for your account.",
+    "viewAllActivity": "View all",
+    "showingActivity": "Showing {shown} of {total}",
+    "guests": "{count} guest | {count} guests",
+    "filter": {
+      "all": "All",
+      "pendingSales": "Pending sales",
+      "todaysBookings": "Arrivals",
+      "ordersToAccept": "Online orders"
+    },
+    "empty": {
+      "pendingSales": "No pending sales.",
+      "todaysBookings": "No booking arrivals today.",
+      "ordersToAccept": "No online orders awaiting acceptance."
+    },
+    "account": "My Account",
+    "work": "Needs attention",
+    "workEmpty": "Nothing needs attention",
+    "ordersToAccept": "Orders to accept",
+    "todaysBookings": "Today’s booking arrivals",
+    "pendingSales": "Pending sales",
+    "quickActions": "Quick actions",
+    "noBranch": "No branch is available.",
+    "noPages": "No workspace pages are available.",
+    "homeFailed": "Could not load your branch activity."
+  },
   "nav": {
     "settings": "Settings",
     "tags": "Tags",

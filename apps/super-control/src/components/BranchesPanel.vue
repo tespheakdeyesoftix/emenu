@@ -11,6 +11,7 @@
         class="btn-primary"
         type="button"
         :disabled="loading || saving || locating"
+        aria-haspopup="dialog"
         @click="edit()"
       >
         Add branch
@@ -43,19 +44,35 @@
           class="btn-soft"
           type="button"
           :aria-label="`POS features for ${branch.name}`"
-          :aria-expanded="featureBranch?.id === branch.id"
-          @click="featureBranch = featureBranch?.id === branch.id ? null : branch"
+          aria-haspopup="dialog"
+          @click="openAction('posFeatures', branch)"
         >
           POS features
         </button>
-        <button class="btn-soft" type="button" :aria-label="`Offline server for ${branch.name}`" :aria-expanded="offlineBranch?.id===branch.id" @click="offlineBranch=offlineBranch?.id===branch.id?null:branch">Offline server</button>
-        <button class="btn-soft" type="button" :aria-label="`Mini apps for ${branch.name}`" :aria-expanded="miniBranch?.id===branch.id" @click="miniBranch=miniBranch?.id===branch.id?null:branch">Mini apps</button>
         <button
           class="btn-soft"
           type="button"
-          :aria-expanded="webhookBranch?.id === branch.id"
+          :aria-label="`Offline server for ${branch.name}`"
+          aria-haspopup="dialog"
+          @click="openAction('offlineServer', branch)"
+        >
+          Offline server
+        </button>
+        <button
+          class="btn-soft"
+          type="button"
+          :aria-label="`Mini apps for ${branch.name}`"
+          aria-haspopup="dialog"
+          @click="openAction('miniApps', branch)"
+        >
+          Mini apps
+        </button>
+        <button
+          class="btn-soft"
+          type="button"
+          aria-haspopup="dialog"
           :aria-label="`Webhooks for ${branch.name}`"
-          @click="webhookBranch = webhookBranch?.id === branch.id ? null : branch"
+          @click="openAction('webhooks', branch)"
         >
           Webhooks
         </button>
@@ -63,137 +80,195 @@
           class="btn-soft"
           type="button"
           :disabled="saving || locating"
+          :aria-label="`Edit ${branch.name}`"
+          aria-haspopup="dialog"
           @click="edit(branch)"
         >
           Edit
         </button>
       </li>
     </ul>
-    <form
-      v-if="editing"
-      class="mt-5 grid gap-4 border-t border-black/10 pt-5"
-      @submit.prevent="save"
+    <p
+      v-if="error && !editing"
+      class="m-0 mt-3 text-sm text-red-700"
+      role="alert"
     >
-      <h3 class="display m-0 text-lg font-bold">
-        {{ draft.id ? "Edit branch" : "New branch" }}
-      </h3>
-      <div class="grid gap-3 sm:grid-cols-2">
-        <label
-          ><span class="label">Branch name</span
-          ><input
-            v-model.trim="draft.name"
-            class="input"
-            maxlength="160"
-            required
-        /></label>
-        <label
-          ><span class="label">Link slug</span
-          ><input
-            v-model.trim="draft.slug"
-            class="input"
-            pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
-            maxlength="80"
-            :readonly="Boolean(draft.id)"
-            required
-        /></label>
-      </div>
-      <p v-if="draft.isDefault" class="m-0 text-sm text-black/60">
-        This branch uses the business profile for its public contact details.
-      </p>
-      <template v-else>
-        <div class="grid gap-3 sm:grid-cols-2">
-          <label
-            ><span class="label">Address</span
-            ><input v-model.trim="draft.address" class="input"
-          /></label>
-          <label
-            ><span class="label">Phone</span
-            ><input v-model.trim="draft.phone" class="input" type="tel"
-          /></label>
-        </div>
-        <label
-          ><span class="label">Map URL</span
-          ><input v-model.trim="draft.mapUrl" class="input" type="url"
-        /></label>
-        <label class="flex items-center gap-2 text-sm font-bold">
-          <input v-model="draft.isActive" type="checkbox" />Active on QR links
-        </label>
-      </template>
-      <fieldset class="m-0 grid min-w-0 gap-3 rounded-2xl border border-black/10 p-4" :disabled="saving || locating">
-        <legend class="px-1 text-sm font-bold">QR order submission</legend>
-        <p class="m-0 text-sm text-black/60">
-          Leave both coordinates or the radius blank to use the corresponding business settings.
-        </p>
-        <div class="grid gap-3 sm:grid-cols-2">
-          <label
-            ><span class="label">Latitude</span
-            ><input
-              v-model="draft.latitude"
-              class="input"
-              type="number"
-              min="-90"
-              max="90"
-              step="any"
-              :required="draft.longitude !== ''"
-          /></label>
-          <label
-            ><span class="label">Longitude</span
-            ><input
-              v-model="draft.longitude"
-              class="input"
-              type="number"
-              min="-180"
-              max="180"
-              step="any"
-              :required="draft.latitude !== ''"
-          /></label>
-        </div>
-        <button type="button" class="btn-soft justify-self-start" @click="useCurrentLocation">
-          {{ locating ? "Getting location…" : "Use current location" }}
-        </button>
-        <div class="grid gap-3 sm:grid-cols-2">
-          <label>
-            <span class="label">Submit order</span>
-            <select v-model="draft.submitOrderMode" class="input">
-              <option value="inherit">Use business setting</option>
-              <option value="enabled">Enabled</option>
-              <option value="disabled">Disabled</option>
-            </select>
-          </label>
-          <label>
-            <span class="label">Ordering radius (m)</span>
-            <input v-model="draft.orderRadiusMeters" class="input" type="number" min="1" step="1" placeholder="Use business radius" />
-          </label>
-        </div>
-      </fieldset>
-      <div class="flex flex-wrap gap-2">
-        <button class="btn-primary" type="submit" :disabled="saving || locating">
-          {{ saving ? "Saving…" : "Save branch" }}
-        </button>
-        <button
-          class="btn-soft"
-          type="button"
-          :disabled="saving || locating"
-          @click="editing = false"
-        >
-          Cancel
-        </button>
-      </div>
-    </form>
-    <p v-if="error" class="m-0 mt-3 text-sm text-red-700" role="alert">
       {{ error }}
     </p>
-    <BranchPosFeaturesPanel v-if="featureBranch" :key="featureBranch.id" :business-id="businessId"
-      :branch-id="featureBranch.id" :branch-name="featureBranch.name" />
-    <BranchOfflineServerPanel v-if="offlineBranch" :key="offlineBranch.id" :business-id="businessId" :branch-id="offlineBranch.id" :branch-name="offlineBranch.name" />
-    <BranchMiniAppsPanel v-if="miniBranch" :key="miniBranch.id" :business-id="businessId" :branch-id="miniBranch.id" :branch-name="miniBranch.name" />
-    <BranchWebhooksPanel v-if="webhookBranch" :key="webhookBranch.id" :business-id="businessId"
-      :branch-id="webhookBranch.id" :branch-name="webhookBranch.name" />
+    <ModalPanel
+      :open="dialogAction !== null"
+      :title="dialogTitle"
+      wide
+      :busy="saving || locating || actionBusy"
+      @close="closeDialog"
+    >
+      <form v-if="editing" class="grid gap-4" @submit.prevent="save">
+        <div class="grid gap-3 sm:grid-cols-2">
+          <label
+            ><span class="label">Branch name</span
+            ><input
+              v-model.trim="draft.name"
+              class="input"
+              maxlength="160"
+              required
+          /></label>
+          <label
+            ><span class="label">Link slug</span
+            ><input
+              v-model.trim="draft.slug"
+              class="input"
+              pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
+              maxlength="80"
+              :readonly="Boolean(draft.id)"
+              required
+          /></label>
+        </div>
+        <p v-if="draft.isDefault" class="m-0 text-sm text-black/60">
+          This branch uses the business profile for its public contact details.
+        </p>
+        <template v-else>
+          <div class="grid gap-3 sm:grid-cols-2">
+            <label
+              ><span class="label">Address</span
+              ><input v-model.trim="draft.address" class="input"
+            /></label>
+            <label
+              ><span class="label">Phone</span
+              ><input v-model.trim="draft.phone" class="input" type="tel"
+            /></label>
+          </div>
+          <label
+            ><span class="label">Map URL</span
+            ><input v-model.trim="draft.mapUrl" class="input" type="url"
+          /></label>
+          <label class="flex items-center gap-2 text-sm font-bold">
+            <input v-model="draft.isActive" type="checkbox" />Active on QR links
+          </label>
+        </template>
+        <fieldset
+          class="m-0 grid min-w-0 gap-3 rounded-2xl border border-black/10 p-4"
+          :disabled="saving || locating"
+        >
+          <legend class="px-1 text-sm font-bold">QR order submission</legend>
+          <p class="m-0 text-sm text-black/60">
+            Leave both coordinates or the radius blank to use the corresponding
+            business settings.
+          </p>
+          <div class="grid gap-3 sm:grid-cols-2">
+            <label
+              ><span class="label">Latitude</span
+              ><input
+                v-model="draft.latitude"
+                class="input"
+                type="number"
+                min="-90"
+                max="90"
+                step="any"
+                :required="draft.longitude !== ''"
+            /></label>
+            <label
+              ><span class="label">Longitude</span
+              ><input
+                v-model="draft.longitude"
+                class="input"
+                type="number"
+                min="-180"
+                max="180"
+                step="any"
+                :required="draft.latitude !== ''"
+            /></label>
+          </div>
+          <button
+            type="button"
+            class="btn-soft justify-self-start"
+            @click="useCurrentLocation"
+          >
+            {{ locating ? "Getting location…" : "Use current location" }}
+          </button>
+          <div class="grid gap-3 sm:grid-cols-2">
+            <label>
+              <span class="label">Submit order</span>
+              <select v-model="draft.submitOrderMode" class="input">
+                <option value="inherit">Use business setting</option>
+                <option value="enabled">Enabled</option>
+                <option value="disabled">Disabled</option>
+              </select>
+            </label>
+            <label>
+              <span class="label">Ordering radius (m)</span>
+              <input
+                v-model="draft.orderRadiusMeters"
+                class="input"
+                type="number"
+                min="1"
+                step="1"
+                placeholder="Use business radius"
+              />
+            </label>
+          </div>
+        </fieldset>
+        <div class="flex flex-wrap gap-2">
+          <button
+            class="btn-primary"
+            type="submit"
+            :disabled="saving || locating"
+          >
+            {{ saving ? "Saving…" : "Save branch" }}
+          </button>
+          <button
+            class="btn-soft"
+            type="button"
+            :disabled="saving || locating"
+            @click="closeDialog"
+          >
+            Cancel
+          </button>
+        </div>
+        <p v-if="error" class="m-0 text-sm text-red-700" role="alert">
+          {{ error }}
+        </p>
+      </form>
+      <template v-else-if="selectedBranch">
+        <BranchPosFeaturesPanel
+          v-if="dialogAction === 'posFeatures'"
+          :key="selectedBranch.id"
+          :business-id="businessId"
+          :branch-id="selectedBranch.id"
+          :branch-name="selectedBranch.name"
+          @busy-change="actionBusy = $event"
+        />
+        <BranchOfflineServerPanel
+          v-else-if="dialogAction === 'offlineServer'"
+          :key="selectedBranch.id"
+          :business-id="businessId"
+          :branch-id="selectedBranch.id"
+          :branch-name="selectedBranch.name"
+          @busy-change="actionBusy = $event"
+        />
+        <BranchMiniAppsPanel
+          v-else-if="dialogAction === 'miniApps'"
+          :key="selectedBranch.id"
+          :business-id="businessId"
+          :branch-id="selectedBranch.id"
+          :branch-name="selectedBranch.name"
+          @busy-change="actionBusy = $event"
+        />
+        <BranchWebhooksPanel
+          v-else-if="dialogAction === 'webhooks'"
+          :key="selectedBranch.id"
+          :business-id="businessId"
+          :branch-id="selectedBranch.id"
+          :branch-name="selectedBranch.name"
+          @busy-change="actionBusy = $event"
+        />
+      </template>
+    </ModalPanel>
   </section>
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
+import ModalPanel from "./ModalPanel.vue";
 import { api } from "../api";
 import BranchOfflineServerPanel from "./BranchOfflineServerPanel.vue";
 import BranchPosFeaturesPanel from "./BranchPosFeaturesPanel.vue";
@@ -215,14 +290,29 @@ type Branch = {
   orderRadiusMeters: number | null;
   enableSubmitOrder: number | null;
 };
-const featureBranch = ref<Branch | null>(null);
-const offlineBranch=ref<Branch|null>(null);
-const miniBranch=ref<Branch|null>(null);
+type BranchAction = "posFeatures" | "offlineServer" | "miniApps" | "webhooks";
+const dialogAction = ref<BranchAction | "edit" | null>(null);
+const selectedBranch = ref<Branch | null>(null);
+const actionBusy = ref(false);
+const actionTitles: Record<BranchAction, string> = {
+  posFeatures: "POS features",
+  offlineServer: "Offline server",
+  miniApps: "Mini apps",
+  webhooks: "Webhooks",
+};
+const dialogTitle = computed(() =>
+  dialogAction.value === "edit"
+    ? selectedBranch.value
+      ? `Edit branch · ${selectedBranch.value.name}`
+      : "Add branch"
+    : dialogAction.value
+      ? `${actionTitles[dialogAction.value]} · ${selectedBranch.value?.name ?? ""}`
+      : "Branches",
+);
+const editing = computed(() => dialogAction.value === "edit");
 const props = defineProps<{ businessId: string }>();
 const branches = ref<Branch[]>([]);
-const webhookBranch = ref<Branch | null>(null);
 const loading = ref(true);
-const editing = ref(false);
 const saving = ref(false);
 const locating = ref(false);
 const error = ref("");
@@ -242,6 +332,17 @@ const blank = () => ({
 });
 const draft = reactive(blank());
 
+function openAction(action: BranchAction, branch: Branch) {
+  actionBusy.value = false;
+  selectedBranch.value = branch;
+  dialogAction.value = action;
+}
+function closeDialog() {
+  if (saving.value || locating.value || actionBusy.value) return;
+  if (editing.value) error.value = "";
+  dialogAction.value = null;
+  selectedBranch.value = null;
+}
 function edit(branch?: Branch) {
   Object.assign(
     draft,
@@ -254,13 +355,19 @@ function edit(branch?: Branch) {
           latitude: branch.latitude ?? "",
           longitude: branch.longitude ?? "",
           orderRadiusMeters: branch.orderRadiusMeters ?? "",
-          submitOrderMode: branch.enableSubmitOrder == null
-            ? "inherit" : branch.enableSubmitOrder ? "enabled" : "disabled",
+          submitOrderMode:
+            branch.enableSubmitOrder == null
+              ? "inherit"
+              : branch.enableSubmitOrder
+                ? "enabled"
+                : "disabled",
         }
       : {},
   );
   error.value = "";
-  editing.value = true;
+  selectedBranch.value = branch ?? null;
+  actionBusy.value = false;
+  dialogAction.value = "edit";
 }
 const branchPath = () => `/api/super/businesses/${props.businessId}/branches`;
 onMounted(async () => {
@@ -299,12 +406,15 @@ async function save() {
         ...branch,
         latitude: draft.latitude === "" ? null : Number(draft.latitude),
         longitude: draft.longitude === "" ? null : Number(draft.longitude),
-        orderRadiusMeters: draft.orderRadiusMeters === "" ? null : draft.orderRadiusMeters,
-        enableSubmitOrder: submitOrderMode === "inherit" ? null : submitOrderMode === "enabled",
+        orderRadiusMeters:
+          draft.orderRadiusMeters === "" ? null : draft.orderRadiusMeters,
+        enableSubmitOrder:
+          submitOrderMode === "inherit" ? null : submitOrderMode === "enabled",
       }),
     });
     branches.value = result.branches;
-    editing.value = false;
+    dialogAction.value = null;
+    selectedBranch.value = null;
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause);
   } finally {

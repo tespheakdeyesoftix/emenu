@@ -23,12 +23,14 @@ class SaleCart extends GetView<SaleController> {
     this.scrollController,
     this.sheetHeader,
     this.onOrderFinished,
+    this.onNewOrderStarted,
     this.alwaysPinFooter = false,
   });
 
   final ScrollController? scrollController;
   final Widget? sheetHeader;
   final VoidCallback? onOrderFinished;
+  final VoidCallback? onNewOrderStarted;
   final bool alwaysPinFooter;
 
   @override
@@ -69,6 +71,7 @@ class SaleCart extends GetView<SaleController> {
             ? DesktopSaleActionWidget(
                 iconOnly: true,
                 onOrderFinished: onOrderFinished,
+                onNewOrderStarted: onNewOrderStarted,
               )
             : null,
       );

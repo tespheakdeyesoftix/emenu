@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Button } from "frappe-ui";
+import ResponsiveActionButton from "../../components/ResponsiveActionButton.vue";
 import { useBookingText } from "./bookingLabels";
 
 defineProps<{
@@ -11,11 +11,11 @@ const { t } = useBookingText();
 </script>
 
 <template>
-  <Button
+  <ResponsiveActionButton
     type="button"
     variant="solid"
     :size="size"
-    icon-left="lucide-plus"
+    icon="lucide-plus"
     aria-haspopup="dialog"
     :label="t('New Booking', 'បង្កើតការកក់')"
     :disabled="!!unavailable"

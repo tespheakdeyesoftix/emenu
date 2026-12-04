@@ -96,10 +96,14 @@ class CartBillInformation extends GetView<SaleController> {
           BillTableChip(
             key: const ValueKey('bill-table'),
             label: table == null
-                ? (tableMode == 'optional' ? 'counter'.tr : 'table'.tr)
+                ? (service.missingRequiredTable
+                    ? 'table_plan_select_table'.tr
+                    : tableMode == 'optional' ? 'counter'.tr : 'table'.tr)
                 : tableLabel(table),
             onRemove: service.canRemoveTable ? service.removeTable : null,
-            onTap: service.supportsTableChanges
+            onTap: service.missingRequiredTable && service.cartEditable
+                ? () => controller.assignRequiredSaleTable(context)
+                : service.supportsTableChanges
                 ? () => controller.changeMergeTable(context)
                 : () => SelectTableNumberWidget.open(context),
           ),

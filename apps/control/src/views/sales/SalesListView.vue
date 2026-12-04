@@ -1,12 +1,20 @@
 <template>
   <PageHeader :title="t(pendingOnly ? 'nav.pendingSales' : 'nav.salesList')">
-    <Button variant="subtle" size="lg" :loading="loading" @click="refresh">
-      <template #prefix><RefreshCw :size="16" /></template
-      >{{ t("pages.orders.refresh") }}
-    </Button>
-    <Button variant="solid" size="lg" @click="openNewSale">
-      <template #prefix><Plus :size="16" /></template>{{ t("sales.addNew") }}
-    </Button>
+    <ResponsiveActionButton
+      icon="lucide-refresh-cw"
+      :label="t('pages.orders.refresh')"
+      variant="subtle"
+      size="lg"
+      :loading="loading"
+      @click="refresh"
+    />
+    <ResponsiveActionButton
+      icon="lucide-plus"
+      :label="t('sales.addNew')"
+      variant="solid"
+      size="lg"
+      @click="openNewSale"
+    />
     <Dropdown :options="pageActions" align="end">
       <template #trigger>
         <Button
@@ -159,7 +167,8 @@
       >
     </div>
     <div v-else class="overflow-x-auto" :class="{ 'opacity-60': loading }">
-      <ListView
+      <ResponsiveListView
+        card-action
         :columns="saleColumns"
         :rows="sales"
         row-key="id"
@@ -167,7 +176,7 @@
         :style="{ minWidth: gridMinWidth + 'px' }"
         class="!w-full p-2 [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:-outline-offset-2 [&_button:focus-visible]:outline-outline-gray-4"
       >
-        <template #cell="{ column, row }">
+        <template #cell="{ column, row, item }">
           <span
             v-if="column.key === 'id'"
             class="block truncate font-mono text-sm font-medium"
@@ -206,7 +215,7 @@
           <span
             v-else-if="columnKind(column.key) === 'money'"
             class="block text-right text-base-semibold tabular-nums"
-            >{{ formatPosAmount(row[column.key] ?? 0, row.currency) }}</span
+            >{{ formatPosAmount(Number(item ?? 0), row.currency) }}</span
           >
           <span
             v-else
@@ -218,7 +227,7 @@
             }}</span
           >
         </template>
-      </ListView>
+      </ResponsiveListView>
     </div>
     <div
       v-if="total && !error"
@@ -437,7 +446,8 @@
 </template>
 
 <script setup lang="ts">
-import { ListView } from "frappe-ui/experimental";
+import ResponsiveActionButton from "../../components/ResponsiveActionButton.vue";
+import ResponsiveListView from "../../components/ResponsiveListView.vue";
 import {
   Alert,
   Badge,
@@ -448,15 +458,7 @@ import {
   Select,
   TextInput,
 } from "frappe-ui";
-import {
-  Download,
-  Plus,
-  ReceiptText,
-  RefreshCw,
-  RotateCcw,
-  Search,
-  SlidersHorizontal,
-} from "lucide-vue-next";
+import { Download, ReceiptText, RotateCcw, Search, SlidersHorizontal } from "lucide-vue-next";
 import { useI18n } from "vue-i18n";
 import ModalPanel from "../../components/ModalPanel.vue";
 import PageHeader from "../../components/PageHeader.vue";

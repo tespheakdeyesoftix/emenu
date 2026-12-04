@@ -1,7 +1,7 @@
 <script setup lang="ts">
+import ResponsiveActionButton from "../../components/ResponsiveActionButton.vue";
 import { computed } from "vue";
 import { Alert, Button, Dropdown, LoadingText, Select } from "frappe-ui";
-import { RefreshCw } from "lucide-vue-next";
 import PageHeader from "../../components/PageHeader.vue";
 import ModalPanel from "../../components/ModalPanel.vue";
 import DateFilter from "../../components/DateFilter.vue";
@@ -44,16 +44,14 @@ const actions = computed(() => [
       :disabled="w.busy.value || !!w.error.value"
       @click="r.print"
     />
-    <Button
+    <ResponsiveActionButton
+      icon="lucide-refresh-cw"
+      :label="t('Refresh', 'ផ្ទុកឡើងវិញ')"
       variant="outline"
       size="lg"
-      :aria-label="t('Refresh', 'ផ្ទុកឡើងវិញ')"
       :loading="w.busy.value"
       @click="w.version.value++"
-    >
-      <template #prefix><RefreshCw :size="15" /></template
-      ><span class="hidden sm:inline">{{ t("Refresh", "ផ្ទុកឡើងវិញ") }}</span>
-    </Button>
+    />
     <Dropdown :options="actions" align="end"
       ><template #trigger>
         <Button

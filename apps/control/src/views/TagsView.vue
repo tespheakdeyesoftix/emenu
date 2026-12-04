@@ -1,11 +1,11 @@
 <template>
   <PageHeader :title="t('tags.title')">
-    <Button
+    <ResponsiveActionButton
+      icon="lucide-plus"
+      :label="t('tags.add')"
       variant="solid"
       size="lg"
-      icon-left="lucide-plus"
       :disabled="loading || store.isReadOnly"
-      :label="t('tags.add')"
       @click="edit()"
     />
   </PageHeader>
@@ -22,7 +22,7 @@
       {{ t("tags.empty") }}
     </p>
     <div v-else class="overflow-x-auto p-2">
-      <ListView
+      <ResponsiveListView
         :columns="columns"
         :rows="tags"
         row-key="id"
@@ -54,7 +54,7 @@
             />
           </div>
         </template>
-      </ListView>
+      </ResponsiveListView>
     </div>
   </section>
   <ModalPanel
@@ -119,6 +119,7 @@
   />
 </template>
 <script setup lang="ts">
+import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
@@ -130,7 +131,7 @@ import {
   LoadingText,
   TextInput,
 } from "frappe-ui";
-import { ListView } from "frappe-ui/experimental";
+import ResponsiveListView from "../components/ResponsiveListView.vue";
 import PageHeader from "../components/PageHeader.vue";
 import ModalPanel from "../components/ModalPanel.vue";
 import ConfirmDialog from "../components/ConfirmDialog.vue";

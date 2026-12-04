@@ -1,6 +1,5 @@
 <template>
-  <section class="mt-5 border-t border-black/10 pt-5">
-    <h3 class="display m-0 text-lg font-bold">Mini apps · {{ branchName }}</h3>
+  <section :aria-label="`Mini apps for ${branchName}`">
     <p class="text-sm text-black/55">
       Only Super Control can change these permissions. They are independent of
       Control sidebar settings. The operator’s POS and app permissions still
@@ -38,8 +37,9 @@
   </section>
 </template>
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { onMounted, ref, watch } from "vue";
 import { api } from "../api";
+const emit = defineEmits<{ "busy-change": [busy: boolean] }>();
 const props = defineProps<{
   businessId: string;
   branchId: string;
@@ -87,4 +87,5 @@ async function set(app: App, enabled: boolean) {
   }
 }
 onMounted(load);
+watch(saving, (value) => emit("busy-change", value), { flush: "sync" });
 </script>

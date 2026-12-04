@@ -100,7 +100,7 @@
         :aria-label="t('saleSummary.chartData')"
         data-no-sheet-drag
       >
-        <table class="w-full text-sm">
+        <table class="mobile-record-table w-full text-sm">
           <caption class="sr-only">
             {{
               title
@@ -144,6 +144,7 @@
               <td
                 v-for="key in selectedMetrics"
                 :key="key"
+                :data-label="metricOptions.find(option => option.value === key)?.label || t('saleSummary.columns.' + key)"
                 class="p-3 text-right tabular-nums whitespace-nowrap"
               >
                 {{ formatMetric(key, row[key] || 0) }}

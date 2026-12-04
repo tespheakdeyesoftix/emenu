@@ -1,13 +1,13 @@
 <template>
   <PageHeader :title="t('nav.documentSeries')">
-    <Button
+    <ResponsiveActionButton
+      icon="lucide-plus"
+      :label="t('documentSeries.add')"
       variant="solid"
       size="lg"
-      icon-left="lucide-plus"
       :disabled="store.isReadOnly"
       @click="edit()"
-      >{{ t("documentSeries.add") }}</Button
-    >
+    />
   </PageHeader>
   <section class="card overflow-hidden" :aria-busy="loading">
     <LoadingText v-if="loading" class="p-6" :text="t('common.loading')" />
@@ -25,7 +25,7 @@
       }}</Button>
     </div>
     <div v-else class="overflow-x-auto">
-      <ListView
+      <ResponsiveListView
         :rows="rows"
         :columns="columns"
         row-key="id"
@@ -76,7 +76,7 @@
             /></template>
           </Dropdown>
         </template>
-      </ListView>
+      </ResponsiveListView>
     </div>
     <p
       v-if="!loading && !error"
@@ -286,6 +286,7 @@
   />
 </template>
 <script setup lang="ts">
+import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -298,7 +299,7 @@ import {
   TextInput,
   toast,
 } from "frappe-ui";
-import { ListView } from "frappe-ui/experimental";
+import ResponsiveListView from "../components/ResponsiveListView.vue";
 import {
   managedSeriesPreview,
   seriesTables,

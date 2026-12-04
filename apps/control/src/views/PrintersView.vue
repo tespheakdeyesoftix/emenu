@@ -1,8 +1,13 @@
 <template>
   <PageHeader :title="t('nav.printers')">
-    <Button variant="solid" size="lg" icon-left="lucide-plus" :disabled="store.isReadOnly" @click="edit()">
-      {{ t("printers.add") }}
-    </Button>
+    <ResponsiveActionButton
+      icon="lucide-plus"
+      :label="t('printers.add')"
+      variant="solid"
+      size="lg"
+      :disabled="store.isReadOnly"
+      @click="edit()"
+    />
   </PageHeader>
 
   <section class="card overflow-hidden" :aria-busy="loading">
@@ -12,10 +17,10 @@
     <div v-else-if="!printers.length" class="flex flex-col items-center gap-3 px-6 py-12 text-center">
       <PrinterIcon :size="32" class="text-ink-gray-4" aria-hidden="true" />
       <p class="text-base-semibold text-ink-gray-8">{{ t("printers.empty") }}</p>
-      <Button v-if="!store.isReadOnly" variant="subtle" icon-left="lucide-plus" @click="edit()">{{ t("printers.add") }}</Button>
+      <ResponsiveActionButton v-if="!store.isReadOnly" variant="subtle" icon="lucide-plus" :label="t('printers.add')" @click="edit()" />
     </div>
     <div v-else class="overflow-x-auto">
-      <ListView :columns="columns" :rows="printers" row-key="id"
+      <ResponsiveListView :columns="columns" :rows="printers" row-key="id"
         :options="{ selectable: false, rowHeight: 64, getRowRoute: () => null }" class="!w-full !min-w-[820px] p-2">
         <template #cell="{ column, row }">
           <div v-if="column.key === 'printer_name'" class="flex min-w-0 items-center gap-3">
@@ -37,7 +42,7 @@
             </Dropdown>
           </div>
         </template>
-      </ListView>
+      </ResponsiveListView>
     </div>
     <div v-if="!error && (page > 1 || hasMore)" class="flex items-center justify-between gap-3 border-t border-outline-gray-1 p-4">
       <Button :disabled="loading || page === 1" @click="load(page - 1)">{{ t("pages.orders.previous") }}</Button>
@@ -85,9 +90,10 @@
 </template>
 
 <script setup lang="ts">
+import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import { Alert, Button, Dropdown, LoadingText, Select, TextInput, toast } from "frappe-ui";
-import { ListView } from "frappe-ui/experimental";
+import ResponsiveListView from "../components/ResponsiveListView.vue";
 import { Printer as PrinterIcon } from "lucide-vue-next";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";

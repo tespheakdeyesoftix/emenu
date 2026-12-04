@@ -1,16 +1,16 @@
 <template>
   <PageHeader :title="t('nav.posSaleTypes')">
-    <Button
+    <ResponsiveActionButton
+      icon="lucide-plus"
+      :label="t('saleTypes.add')"
       size="lg"
       :disabled="loading || saving || store.isReadOnly || types.length >= 50"
-      icon-left="lucide-plus"
       @click="
         newName = '';
         newRequireTable = false;
         adding = true;
       "
-      >{{ t("saleTypes.add") }}</Button
-    >
+    />
     <Button
       size="lg"
       variant="solid"
@@ -123,6 +123,7 @@
 </template>
 
 <script setup lang="ts">
+import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import {
   Alert,

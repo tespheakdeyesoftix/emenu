@@ -2,15 +2,15 @@
   <div>
     <PageHeader :title="t('pages.orders.title')">
       <OrderFilterFields class="hidden md:contents" v-model="filters" :options="filterOptions" :status-options="statusOptions" />
-      <Button
-        class="hidden md:inline-flex"
-        variant="subtle" size="lg"
+      <ResponsiveActionButton
+        icon="lucide-refresh-cw"
+        :label="t('pages.orders.refresh')"
+        variant="subtle"
+        size="lg"
         type="button"
         :disabled="loading"
         @click="loadOrders(1)"
-      >
-        <template #prefix><RefreshCw :size="16" /></template>{{ t("pages.orders.refresh") }}
-      </Button>
+      />
       <Button
         id="orders-filter-button"
         class="md:hidden"
@@ -51,8 +51,23 @@
       <p v-else-if="!orders.length" class="m-0 p-6 text-sm text-black/55">
         {{ t(filtersActive ? "pages.orders.noMatchingOrders" : "pages.orders.empty") }}
       </p>
+      <template v-else>
+        <ul class="m-0 list-none divide-y divide-outline-gray-1 p-1 lg:hidden">
+          <li v-for="order in orders" :key="order.id">
+            <Button variant="ghost" class="!h-auto !min-h-14 w-full !justify-between !gap-3 !px-3 !py-2.5 text-start" @click="viewOrder(order)">
+              <span class="grid min-w-0 flex-1 gap-1">
+                <span class="truncate font-semibold">{{ order.orderNumber || order.id }}</span>
+                <span class="truncate text-sm text-ink-gray-6">{{ order.tableLabel }} · {{ formatBusinessDate(order.postingDate) }}</span>
+              </span>
+              <span class="grid shrink-0 justify-items-end gap-1">
+                <Badge :theme="statusThemes[order.status]" :label="t(`pages.orders.statuses.${order.status}`)" />
+                <span class="text-sm tabular-nums">{{ formatCurrency(order.totalAmount, order.currency) }}</span>
+              </span>
+            </Button>
+          </li>
+        </ul>
+      <div class="hidden overflow-x-auto lg:block">
       <ListView
-        v-else
         :columns="orderColumns"
         :rows="orders"
         row-key="id"
@@ -67,6 +82,7 @@
             <p class="m-0 truncate text-base-medium" :title="row.tableLabel">{{ row.tableLabel }}</p>
             <p class="m-0 truncate text-sm text-ink-gray-5" :title="orderTableContext(row)">{{ orderTableContext(row) }}</p>
           </div>
+          <span v-else-if="column.key === 'postingDate'">{{ formatBusinessDate(row.postingDate) }}</span>
           <Badge v-else-if="column.key === 'status'" :theme="statusThemes[row.status as OrderStatus]" :label="t(`pages.orders.statuses.${row.status}`)" />
           <span v-else-if="column.key === 'totalAmount'" class="block text-right text-base-semibold tabular-nums">
             {{ formatCurrency(row.totalAmount, row.currency) }}
@@ -78,6 +94,8 @@
           <ListRowItem v-else :column="column" :row="row" :item="item" :align="column.align" />
         </template>
       </ListView>
+      </div>
+      </template>
       <div
         v-if="!listError && (page > 1 || hasMore)"
         class="flex flex-wrap items-center justify-between gap-2 border-t border-black/10 p-4"
@@ -118,7 +136,7 @@
             {{ selectedOrder.branchName }} · {{ selectedOrder.groupName }} · {{ selectedOrder.tableLabel }}
           </p>
           <p class="mb-0 mt-1 break-all text-xs text-black/60">
-            {{ selectedOrder.postingDate }} ·
+            {{ formatBusinessDate(selectedOrder.postingDate) }} ·
             {{ selectedOrder.orderNumber || selectedOrder.id }}
           </p>
           <p class="mb-0 mt-1 text-xs font-bold">
@@ -267,18 +285,20 @@
 </template>
 
 <script setup lang="ts">
+import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { List, ListRow } from "frappe-ui/list";
 import { ListRowItem, ListView } from "frappe-ui/experimental";
 import { Alert, Badge, BottomSheet, Button, LoadingText } from "frappe-ui";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
-import { ArrowRight, RefreshCw } from "lucide-vue-next";
+import { ArrowRight } from "lucide-vue-next";
 import ModalPanel from "../components/ModalPanel.vue";
 import OrderFilterFields, { type OrderFilterOptions, type OrderFilters } from "../components/OrderFilterFields.vue";
 import PageHeader from "../components/PageHeader.vue";
 import { useAdminStore } from "../stores/admin";
 import { formatCurrency } from "../utils/currency";
+import { formatBusinessDate } from "../utils/salesTable";
 import { telegramOrderQuery, type TelegramOrderAction } from "../utils/telegramOrderLink";
 
 type OrderStatus = "submitted" | "accepted" | "completed" | "cancelled";
@@ -318,6 +338,10 @@ const admin = useAdminStore();
 const route = useRoute();
 const router = useRouter();
 const telegramAlert = computed(() => telegramOrderQuery(route.query));
+const requestedOrderId = computed(() =>
+  typeof route.query.order === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(route.query.order)
+    ? route.query.order : undefined,
+);
 const orders = ref<Order[]>([]);
 const orderColumns = computed(() => [
   { key: "reference", label: t("pages.orders.reference"), width: "minmax(100px, 1fr)" },
@@ -336,8 +360,31 @@ function orderTableContext(order: Order) {
 }
 
 const emptyFilters = (): OrderFilters => ({ dateRange: [], branchId: admin.defaultBranchId, status: "", tableId: "" });
-const filters = ref(emptyFilters());
-watch(() => admin.defaultBranchId, branchId => { filters.value = { ...filters.value, branchId, tableId: "" }; });
+const statusThemes = {
+  submitted: "amber",
+  accepted: "blue",
+  completed: "green",
+  cancelled: "red",
+} as const satisfies Record<OrderStatus, string>;
+
+function routeFilters(): OrderFilters {
+  const { branchId, status } = route.query;
+  return {
+    ...emptyFilters(),
+    branchId: typeof branchId === "string" && admin.workspaceBranches.some(branch => branch.id === branchId)
+      ? branchId : admin.defaultBranchId,
+    status: typeof status === "string" && Object.hasOwn(statusThemes, status) ? status : "",
+  };
+}
+
+const filters = ref(routeFilters());
+watch([() => route.query.branchId, () => route.query.status], () => {
+  if (route.name === "orders") filters.value = routeFilters();
+});
+watch(() => admin.defaultBranchId, () => {
+  const { branchId } = routeFilters();
+  if (branchId !== filters.value.branchId) filters.value = { ...filters.value, branchId, tableId: "" };
+});
 const draftFilters = ref(emptyFilters());
 const filterOptions = ref<OrderFilterOptions>({ branches: [], tables: [] });
 const filterOptionsError = ref(false);
@@ -359,13 +406,6 @@ const itemsError = ref(false);
 const statusUpdating = ref(false);
 const statusError = ref(false);
 const confirmingAction = ref<"accepted" | "cancelled" | null>(null);
-const statusThemes = {
-  submitted: "amber",
-  accepted: "blue",
-  completed: "green",
-  cancelled: "red",
-} as const satisfies Record<OrderStatus, string>;
-
 const statusOptions = computed(() => [
   { label: t("pages.orders.allStatuses"), value: "" },
   ...Object.keys(statusThemes).map(status => ({
@@ -442,12 +482,17 @@ async function loadOrders(nextPage: number) {
   }
 }
 
-function closeOrder() {
+function hideOrder() {
   detailRequest?.abort();
   selectedOrder.value = null;
   detailOpen.value = false;
-  if (telegramAlert.value?.telegramOrder) {
-    const query = { ...route.query };
+}
+
+function closeOrder() {
+  hideOrder();
+  const query = { ...route.query };
+  if (telegramAlert.value?.telegramOrder || requestedOrderId.value) {
+    delete query.order;
     delete query.telegramAction;
     delete query.telegramOrder;
     void router.replace({ query });
@@ -528,8 +573,11 @@ onMounted(() => {
   compactFilters.addEventListener("change", closeFiltersOnWideScreen);
   void loadFilterOptions();
 });
-watch(telegramAlert, (alert) => {
+watch([telegramAlert, requestedOrderId], ([alert, id], [_, previousId]) => {
+  if (route.name !== "orders") return;
   if (alert?.telegramOrder) void viewOrder(alert.telegramOrder, alert.telegramAction);
+  else if (id) void viewOrder(id);
+  else if (previousId) hideOrder();
 }, { immediate: true });
 onBeforeUnmount(() => {
   compactFilters.removeEventListener("change", closeFiltersOnWideScreen);

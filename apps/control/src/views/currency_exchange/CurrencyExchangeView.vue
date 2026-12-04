@@ -9,10 +9,14 @@
       :disabled="loading"
       @click="load(page)"
     />
-    <Button v-if="canChange && !store.isReadOnly" variant="solid" size="lg" @click="add"
-      ><template #prefix><Plus :size="16" /></template
-      >{{ t("currencyExchange.add") }}</Button
-    >
+    <ResponsiveActionButton
+      icon="lucide-plus"
+      :label="t('currencyExchange.add')"
+      v-if="canChange && !store.isReadOnly"
+      variant="solid"
+      size="lg"
+      @click="add"
+    />
   </PageHeader>
 
   <div class="space-y-5" :aria-busy="loading">
@@ -67,7 +71,7 @@
       </p>
       <template v-else-if="!error">
         <div class="hidden overflow-x-auto md:block">
-          <ListView
+          <ResponsiveListView
             :rows="rows"
             :columns="columns"
             row-key="id"
@@ -101,7 +105,7 @@
                 :item="item || '—'"
               />
             </template>
-          </ListView>
+          </ResponsiveListView>
         </div>
         <div class="divide-y divide-outline-gray-1 md:hidden">
           <article v-for="row in rows" :key="row.id" class="space-y-2 p-4">
@@ -204,6 +208,7 @@
 </template>
 
 <script setup lang="ts">
+import ResponsiveActionButton from "../../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../../composables/useWorkspacePageActions";
 import {
   Alert,
@@ -212,8 +217,9 @@ import {
   LoadingText,
   TextInput,
 } from "frappe-ui";
-import { ListRowItem, ListView } from "frappe-ui/experimental";
-import { ArrowLeftRight, Plus } from "lucide-vue-next";
+import { ListRowItem } from "frappe-ui/experimental";
+import ResponsiveListView from "../../components/ResponsiveListView.vue";
+import { ArrowLeftRight } from "lucide-vue-next";
 import PageHeader from "../../components/PageHeader.vue";
 import ModalPanel from "../../components/ModalPanel.vue";
 import { useCurrencyExchange } from "./useCurrencyExchange";

@@ -13,6 +13,7 @@ import WorkspaceUnavailableView from "./views/WorkspaceUnavailableView.vue";
 import { controlPageIds, controlPages, type ControlPage } from "../../../shared/controlPages";
 import { useAdminStore } from "./stores/admin";
 import { telegramOrderQuery } from "./utils/telegramOrderLink";
+import { isMobileWorkspace, isMobileWorkspaceRoute, mobileOverviewPath, mobileWorkspaceRoutes } from "./utils/mobileWorkspace";
 
 const pages = {
   overview: OverviewView,
@@ -68,8 +69,14 @@ const router = createRouter({
       component: AppShell,
       children: [
         { path: "branch-settings", redirect: "/selling/document-series" },
+        { path: "home", name: mobileWorkspaceRoutes.home, component: () => import("./views/mobile/MobileHomeView.vue") },
+        { path: "manage/:module?", name: mobileWorkspaceRoutes.manage, component: () => import("./views/mobile/MobileManageView.vue") },
+        { path: "search", name: mobileWorkspaceRoutes.search, component: () => import("./views/mobile/MobileSearchView.vue") },
+        { path: "notifications", name: mobileWorkspaceRoutes.notifications, component: () => import("./views/mobile/MobileNotificationsView.vue") },
+        { path: "account", name: mobileWorkspaceRoutes.account, component: () => import("./views/mobile/MobileAccountView.vue") },
         ...controlPageIds.map((name) => ({
           path: name === "bookings" ? "bookings/:bookingId?" : controlPages[name].path.slice(1),
+          ...(name === "overview" ? { alias: mobileOverviewPath } : {}),
           name,
           component: pages[name],
         })),
@@ -87,13 +94,16 @@ router.beforeEach(async (to) => {
   if (to.path !== "/login" && !hasToken) return { path: "/login", query: loginQuery };
   if (to.path === "/login" && hasToken && to.query.next === "posProfiles") return { name: "posProfiles" };
   if (to.path === "/login" && hasToken) return orderAlert ? { name: "orders", query: orderAlert } : "/";
+  if (to.path === "/" && isMobileWorkspace())
+    return { name: mobileWorkspaceRoutes.home, replace: true };
+  if (isMobileWorkspaceRoute(to.name) && !isMobileWorkspace()) return { path: "/", replace: true };
 
   const page = controlPageIds.find((id) => id === to.name);
   if (!page) return;
   try {
     const accessible = await useAdminStore().refreshWorkspaceAccess();
     if (accessible.includes(page)) return;
-    if (page === "overview" && accessible.length)
+    if (page === "overview" && to.path === "/" && accessible.length)
       return { name: accessible[0], replace: true };
   } catch {
     if (!controlTokenStorage().getItem("mf_token")) return { path: "/login", query: loginQuery };

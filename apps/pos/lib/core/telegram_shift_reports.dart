@@ -8,14 +8,33 @@ import 'package:timezone/timezone.dart' as tz;
 import '../features/shifts/shift_report_ticket.dart';
 import '../features/shifts/summary_report_settings.dart';
 import '../features/shifts/thermal_report_paper.dart';
+import '../ui/translations.dart';
 import 'pos_api.dart';
 
 enum TelegramReportFormat { text, pdf }
+
+enum TelegramReportLanguage {
+  pos,
+  km,
+  en;
+
+  Locale get locale =>
+      this == pos ? Get.locale ?? const Locale('en') : Locale(name);
+
+  TelegramReportLanguage get resolved => this != pos
+      ? this
+      : locale.languageCode == 'km'
+      ? km
+      : en;
+
+  String translate(String key) => PosTranslations.labelFor(key, resolved.name);
+}
 
 class TelegramReportDelivery {
   const TelegramReportDelivery({
     this.format = TelegramReportFormat.text,
     this.hidden = const {},
+    this.language = TelegramReportLanguage.pos,
   });
 
   factory TelegramReportDelivery.fromJson(Json value) => TelegramReportDelivery(
@@ -26,10 +45,16 @@ class TelegramReportDelivery {
       if (value['hidden'] case final List hidden)
         ...SummaryReportSettings.sections.where(hidden.contains),
     },
+    language: switch (value['language']) {
+      'km' => TelegramReportLanguage.km,
+      'en' => TelegramReportLanguage.en,
+      _ => TelegramReportLanguage.pos,
+    },
   );
 
   final TelegramReportFormat format;
   final Set<String> hidden;
+  final TelegramReportLanguage language;
 
   bool get includeBills => const {
     'report_revenue_group_breakdown',
@@ -37,7 +62,21 @@ class TelegramReportDelivery {
     'report_void_bills',
   }.any((section) => !hidden.contains(section));
 
-  Json toJson() => {'format': format.name, 'hidden': hidden.toList()};
+  Json toJson() => {
+    'format': format.name,
+    'hidden': hidden.toList(),
+    'language': language.name,
+  };
+
+  TelegramReportDelivery copyWith({
+    TelegramReportFormat? format,
+    Set<String>? hidden,
+    TelegramReportLanguage? language,
+  }) => TelegramReportDelivery(
+    format: format ?? this.format,
+    hidden: hidden ?? this.hidden,
+    language: language ?? this.language,
+  );
 }
 
 String telegramReportDate(DateTime date) =>
@@ -45,7 +84,11 @@ String telegramReportDate(DateTime date) =>
     '${date.month.toString().padLeft(2, '0')}/'
     '${date.year.toString().padLeft(4, '0')}';
 
-String telegramReportFilename(Json closing, {required bool day}) {
+String telegramReportFilename(
+  Json closing, {
+  required bool day,
+  required TelegramReportLanguage language,
+}) {
   final reference = shiftReportReference(
     closing['id'] as String,
     closing['document_number'],
@@ -61,14 +104,15 @@ String telegramReportFilename(Json closing, {required bool day}) {
           ? tz.TZDateTime.from(timestamp, tz.getLocation(timezone))
           : timestamp);
   return [
-    day ? 'Working Day' : 'Cashier Shift',
+    language.translate(day ? 'telegram_working' : 'telegram_cashier'),
     if (reference.isNotEmpty) reference,
     if (date != null) telegramReportDate(date).replaceAll('/', '-'),
   ].join(' - ');
 }
 
-String telegramReportCaption(Json closing) =>
-    '${'report_closed_by'.tr}: ${shiftPerson(closing, 'closed_by')}';
+String telegramReportCaption(Json closing, TelegramReportLanguage language) =>
+    '${language.translate('report_closed_by')}: '
+    '${shiftPerson(closing, 'closed_by', translate: language.translate)}';
 
 Future<List<TicketLine>> telegramReportLines(
   Json report,
@@ -78,13 +122,14 @@ Future<List<TicketLine>> telegramReportLines(
   required bool manager,
   bool test = false,
 }) async {
-  final locale = Get.locale ?? const Locale('en');
+  final language = delivery.language.resolved;
+  final locale = language.locale;
   final delegate = GlobalMaterialLocalizations.delegate;
   final material = await delegate.load(
     delegate.isSupported(locale) ? locale : const Locale('en'),
   );
   return [
-    if (test) const TicketLine.title('Test report'),
+    if (test) TicketLine.title(language.translate('telegram_test_report')),
     ...shiftReportLines(
       material,
       report,
@@ -96,6 +141,7 @@ Future<List<TicketLine>> telegramReportLines(
       settings: SummaryReportSettings(hidden: delivery.hidden),
       generatedAt: DateTime.now().toUtc(),
       dateFormat: telegramReportDate,
+      translate: language.translate,
     ),
   ];
 }
