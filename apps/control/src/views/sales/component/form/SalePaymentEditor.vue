@@ -74,6 +74,7 @@
         <div class="grid items-start gap-4 sm:grid-cols-2">
           <DatePicker
             v-model="paymentDraft.paymentDate"
+            :open-on-focus="false"
             :label="t('saleForm.paymentDate')"
             format="DD/MM/YYYY"
             placeholder="DD/MM/YYYY"

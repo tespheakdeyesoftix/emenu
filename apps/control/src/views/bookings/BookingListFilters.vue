@@ -132,6 +132,7 @@ function apply() {
       <div v-if="!mobile" class="booking-date w-48 shrink-0">
         <DateRangePicker
           v-model="dateRange"
+          :open-on-focus="false"
           size="lg"
           variant="outline"
           format="DD/MM/YYYY"

@@ -16,6 +16,7 @@
     />
     <DatePicker
       v-model="draft.postingDate"
+      :open-on-focus="false"
       :label="t('saleForm.invoiceDate')"
       format="DD/MM/YYYY"
       placeholder="DD/MM/YYYY"

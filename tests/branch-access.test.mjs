@@ -6,7 +6,7 @@ import { build } from "esbuild";
 
 const bundle = await build({
   stdin: {
-    contents: `export * from './apps/control/worker/branchAccess.ts'; export * from './apps/control/worker/workspaceBranch.ts'; export * from './shared/workspaceBranch.ts';`,
+    contents: `export * from './apps/control/worker/branchAccess.ts'; export * from './apps/control/worker/workspaceBranch.ts'; export * from './shared/workspaceBranch.ts'; export * from './shared/controlNavigation.ts';`,
     resolveDir: process.cwd(),
   },
   bundle: true,
@@ -24,11 +24,20 @@ const {
   readBranchAccess,
   workspaceBranch,
   preferredBranchId,
+  controlModuleSections,
 } = await import(
   "data:text/javascript;base64," +
     Buffer.from(bundle.outputFiles[0].text).toString("base64")
 );
 const scope = { businessId: "business-a", branchIds: ["a"] };
+
+test("employee navigation puts attendance below the list and keeps configuration in settings", () => {
+  const [directory, attendance, settings] = controlModuleSections("employees");
+  assert.equal(directory.at(-1), "employees");
+  assert.deepEqual(attendance, ["employeeAttendance", "employeeShiftAssignments", "employeeLeaveRequests"]);
+  assert.deepEqual(settings.slice(-2), ["employeeShiftSettings", "employeeLeaveTypes"]);
+  assert.deepEqual(controlModuleSections("employees", page => !settings.includes(page)), [directory, attendance]);
+});
 function fixture() {
   const db = new DatabaseSync(":memory:");
   db.exec(`CREATE TABLE branches(id TEXT PRIMARY KEY,business_id TEXT,name TEXT,is_default INTEGER,is_active INTEGER,address TEXT DEFAULT '');

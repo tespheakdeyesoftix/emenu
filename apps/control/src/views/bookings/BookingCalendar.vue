@@ -216,6 +216,7 @@ function range(v: {
         />
         <DatePicker
           :model-value="serviceDate"
+          :open-on-focus="false"
           format="DD/MM/YYYY"
           :clearable="false"
           @update:model-value="setServiceDate"
@@ -247,6 +248,7 @@ function range(v: {
       <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
         <DatePicker
           :model-value="calendarDate"
+          :open-on-focus="false"
           format="DD/MM/YYYY"
           :clearable="false"
           @update:model-value="jump"

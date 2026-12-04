@@ -1,5 +1,5 @@
 import {
-  Command, PosError, boolean, choice, conflict, integer, jsonRow, missing,
+  Command, PosError, boolean, choice, conflict, integer, jsonRow, missing, pageOf,
   recordId, requireManager, respond, sql, string, type PosContext,
 } from "./posApiCore";
 import { posTableGroupScope, readTableAppearance } from "./posTableLayouts";
@@ -11,6 +11,8 @@ type Layout = { version: number; canvas: { width: number; height: number }; tabl
 
 const groupJson = jsonRow("g", "id name branch_id table_layout_revision", { table_layout_config: "json(g.table_layout_config)" });
 const tableJson = jsonRow("t", "id code label group_id is_active", { group_name: "g.name", layout_appearance: "json(t.layout_appearance)" });
+const tableGroupJoin = `FROM restaurant_tables t JOIN table_groups g ON g.id=t.group_id
+  AND g.business_id=t.business_id AND g.branch_id=t.branch_id`;
 
 function placementChange(table: TableRow, id: string, appearance?: Appearance) {
   if (table.table_layout_config === null) return null;
@@ -56,15 +58,62 @@ async function assertRemovalMode(db: D1Database, check: ReturnType<typeof tableD
     conflict("Table references changed. Review the removal again.", "TABLE_REMOVAL_CHANGED");
 }
 
+export async function readDisabledRegisterTables(context: PosContext, url: URL) {
+  requireManager(context.identity.role);
+  if (context.config.table_mode === "disabled") missing("Table");
+  const scope = posTableGroupScope(context);
+  const result = await pageOf(
+    context.db, url, "tables",
+    `SELECT ${tableJson} AS detail ${tableGroupJoin}
+      WHERE ${scope.query} AND t.is_active=0
+      ORDER BY g.sort_order,g.name,g.id,t.sort_order,t.id`,
+    scope.params,
+  );
+  return respond({
+    ...result,
+    tables: (result.tables as { detail: string }[]).map(row => JSON.parse(row.detail)),
+  });
+}
+
+export async function enableRegisterTable(context: PosContext, request: Request, id: string, readOnly: boolean) {
+  requireManager(context.identity.role);
+  if (context.config.table_mode === "disabled") missing("Table");
+  if (readOnly) throw new PosError(402, "READ_ONLY", "The profile is read only.");
+  const command = await Command.read(request, context);
+  if (command instanceof Response) return command;
+  const { db, identity, profile, now } = context;
+  const scope = posTableGroupScope(context);
+  const scoped = `${tableGroupJoin} WHERE ${scope.query} AND t.id=?`;
+  const params = [...scope.params, id];
+  if (!await sql(db, `SELECT t.id ${scoped}`, ...params).first()) missing("Table");
+  try {
+    return await command.commit(200, {
+      query: `EXISTS (SELECT 1 ${scoped})`,
+      params,
+      manager: true,
+      allowStoreAuthority: true,
+    }, [
+      sql(db, `UPDATE restaurant_tables SET is_active=1,updated_at=?
+        WHERE business_id=? AND branch_id=? AND id=? AND is_active=0`,
+        now, identity.business_id, profile.branch_id, id),
+    ], {
+      query: `SELECT ${tableJson} ${scoped}`,
+      params,
+    });
+  } catch (error) {
+    const replay = await command.replay();
+    if (replay) return replay;
+    throw error;
+  }
+}
+
 export async function manageRegisterTable(context: PosContext, request: Request, id: string, readOnly: boolean) {
   requireManager(context.identity.role);
   if (context.config.table_mode === "disabled") missing("Table");
   const { db, identity, profile } = context;
   const business = identity.business_id, branch = profile.branch_id;
   const filter = posTableGroupScope(context);
-  const scoped = `FROM restaurant_tables t JOIN table_groups g ON g.id=t.group_id
-    AND g.business_id=t.business_id AND g.branch_id=t.branch_id
-    WHERE ${filter.query} AND t.id=? AND t.is_active=1`;
+  const scoped = `${tableGroupJoin} WHERE ${filter.query} AND t.id=? AND t.is_active=1`;
   const scopedParams = [...filter.params, id];
   const preview = request.method === "GET";
   if (readOnly && !preview) throw new PosError(402, "READ_ONLY", "The profile is read only.");

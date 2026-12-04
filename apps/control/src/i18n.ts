@@ -25,6 +25,8 @@ import saleFormEn from "./locales/saleForm.en.json";
 import saleFormKm from "./locales/saleForm.km.json";
 import branchesEn from "./locales/branches.en.json";
 import branchesKm from "./locales/branches.km.json";
+import attendanceEn from "./locales/attendance.en.json";
+import attendanceKm from "./locales/attendance.km.json";
 
 export type ControlLocale = "en" | "km";
 
@@ -46,6 +48,7 @@ export const i18n = createI18n({
       operations: operationsEn,
       saleForm: saleFormEn,
       branches: branchesEn,
+      attendance: attendanceEn,
       nav: {
         ...en.nav,
         cashierShiftOverview: shiftOverviewEn.title,
@@ -76,6 +79,7 @@ export const i18n = createI18n({
       operations: operationsKm,
       saleForm: saleFormKm,
       branches: branchesKm,
+      attendance: attendanceKm,
       nav: {
         ...km.nav,
         cashierShiftOverview: shiftOverviewKm.title,

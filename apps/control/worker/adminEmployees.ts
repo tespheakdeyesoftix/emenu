@@ -3,6 +3,10 @@ import {
   employeeSettingCategories,
   type EmployeeSettingCategory,
 } from "../../../shared/employees";
+import { adminAttendance, attendanceResourcePage } from "./adminAttendance";
+import { employeeTodayAttendance } from "./attendanceDays";
+import type { AttendanceActor } from "./attendanceAccess";
+import { listEmployeeShiftAssignments } from "./employeeShiftAssignments";
 import type { Env } from "./index";
 import {
   canEditEmployee,
@@ -37,6 +41,8 @@ import { readPrivateImage } from "./workspaceBanner";
 const root = "/api/admin/employees";
 const settingsRoute = /^\/settings\/([a-zA-Z]+)(?:\/([a-zA-Z0-9_-]{1,80}))?$/;
 const recordRoute = /^\/([a-zA-Z0-9_-]{1,80})(\/photo)?$/;
+const profileAttendanceRoute =
+  /^\/([a-zA-Z0-9_-]{1,80})\/(shift-assignments|today-attendance)$/;
 const employeePhotoKey = (
   businessId: string,
   employeeId: string,
@@ -54,6 +60,8 @@ function categoryFor(
 export function employeeResourcePage(path: string) {
   if (path !== root && !path.startsWith(`${root}/`)) return undefined;
   const suffix = path.slice(root.length);
+  const attendance = attendanceResourcePage(suffix);
+  if (attendance) return attendance;
   if (suffix === "/overview" || suffix === "/overview/options")
     return "employeeOverview" as const;
   const category = categoryFor(suffix.match(settingsRoute)?.[1]);
@@ -142,12 +150,19 @@ export async function adminEmployees(
   url: URL,
   env: Env,
   rawDb: D1Database,
-  actor: EmployeeActor,
+  actor: AttendanceActor,
   readOnly: boolean,
 ) {
   const db = env.DB;
   const suffix = url.pathname.slice(root.length);
   try {
+    if (attendanceResourcePage(suffix))
+      return await adminAttendance(request, url, suffix, {
+        db,
+        raw: rawDb,
+        actor,
+        readOnly,
+      });
     const setting = suffix.match(settingsRoute);
     const category = categoryFor(setting?.[1]);
     if (category)
@@ -173,6 +188,27 @@ export async function adminEmployees(
     }
     if (request.method === "POST" && suffix === "")
       return await saveEmployee(request, db, rawDb, actor, null);
+    const profileAttendance = suffix.match(profileAttendanceRoute);
+    if (profileAttendance) {
+      if (request.method !== "GET")
+        return respond({ error: "Method not allowed" }, 405);
+      const employee = await readEmployee(
+        db,
+        actor.businessId,
+        profileAttendance[1],
+      );
+      if (profileAttendance[2] === "today-attendance")
+        return await employeeTodayAttendance(
+          url,
+          { db, raw: rawDb, actor, readOnly },
+          employee,
+        );
+      return await listEmployeeShiftAssignments(
+        url,
+        { db, raw: rawDb, actor, readOnly },
+        employee.id,
+      );
+    }
     const match = suffix.match(recordRoute);
     if (!match) missing("Employee resource");
     const employee = await readEmployee(db, actor.businessId, match[1]);

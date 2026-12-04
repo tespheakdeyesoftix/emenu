@@ -1,6 +1,7 @@
 <template>
   <DateTimePicker
     v-model="pickerValue"
+    :open-on-focus="false"
     :label="label"
     :placeholder="t('common.selectDateTime')"
     size="lg"

@@ -321,5 +321,6 @@ extension TableViewMethods on SaleController {
         max: 1000,
         label: 'guest_cover'.tr,
         confirmText: 'seat_table'.tr,
+        keypadOnlyOnMobile: true,
       ))?.toInt();
 }

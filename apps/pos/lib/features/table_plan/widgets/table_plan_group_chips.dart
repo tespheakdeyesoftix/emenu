@@ -15,6 +15,7 @@ class TablePlanGroupChips extends StatelessWidget {
     required this.showManagement,
     required this.onAdd,
     required this.onReorder,
+    this.scrollController,
   });
 
   final List<TablePlanGroup> groups;
@@ -24,12 +25,14 @@ class TablePlanGroupChips extends StatelessWidget {
   final bool showManagement;
   final VoidCallback? onAdd;
   final ReorderCallback? onReorder;
+  final ScrollController? scrollController;
 
   @override
   Widget build(BuildContext context) => SizedBox(
     height: max(48, MediaQuery.textScalerOf(context).scale(16) + 32),
     child: ReorderableListView.builder(
       scrollDirection: Axis.horizontal,
+      scrollController: scrollController,
       primary: false,
       buildDefaultDragHandles: false,
       itemCount: groups.length,

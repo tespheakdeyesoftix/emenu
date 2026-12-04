@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 import '../../../core/api_endpoint.dart';
 import '../../../core/currency_format.dart';
 import '../../../core/pos_api.dart';
+import '../../../core/user_permissions.dart';
 import '../../../shared/dialog_action_bar.dart';
 import '../../sales/sales_register.dart';
 import 'settings_row.dart';
@@ -28,7 +29,7 @@ class ExchangeRateCard extends StatelessWidget {
       icon: Icons.swap_horiz_rounded,
       title: 'change_exchange_rate'.tr,
       description: current ?? 'exchange_rate_scope'.tr,
-      onTap: register.hasActiveOperator
+      onTap: ExchangeRateDialog.canChange(register)
           ? () => ExchangeRateDialog.open(context, register)
           : null,
     );
@@ -36,6 +37,18 @@ class ExchangeRateCard extends StatelessWidget {
 }
 
 class ExchangeRateDialog extends StatefulWidget {
+  static bool canChange(SalesRegister register) {
+    final actor = register.operator.value;
+    return actor != null &&
+        !actor.accessRevoked &&
+        register.snapshot.value != null &&
+        allowsUserAction(
+          register.context,
+          actor.role,
+          changeCurrencyExchangeRatePermission,
+        );
+  }
+
   static String? baseCurrency(SalesRegister register) {
     final base = register.snapshot.value?['context']?['business']?['currency'];
     return base == 'USD' || base == 'KHR' ? base as String : null;
@@ -45,7 +58,7 @@ class ExchangeRateDialog extends StatefulWidget {
     final base = baseCurrency(register);
     final setup = register.installation.value;
     final actor = register.operator.value;
-    if (base == null || setup == null || actor == null || actor.accessRevoked) {
+    if (base == null || setup == null || actor == null || !canChange(register)) {
       return;
     }
     final business = register.snapshot.value!['context']['business'];
@@ -74,6 +87,9 @@ class ExchangeRateDialog extends StatefulWidget {
         onSave: (quote, key) async {
           if (!currentSession()) {
             throw const FormatException('SELECTION_CHANGED');
+          }
+          if (!canChange(register)) {
+            throw const FormatException('PERMISSION_DENIED');
           }
           if (register.context['read_only'] == true) {
             throw const FormatException('READ_ONLY');

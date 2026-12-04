@@ -1699,6 +1699,11 @@ class RegisterDatabase extends _$RegisterDatabase {
       (await (select(registerCartDrafts)..limit(1)).get()).isNotEmpty ||
       (await (select(parkedTableDrafts)..limit(1)).get()).isNotEmpty;
 
+  Future<void> clearLocalCartDrafts() => transaction(() async {
+    await delete(registerCartDrafts).go();
+    await delete(parkedTableDrafts).go();
+  });
+
   Future<void> saveCartDraft({
     required String operatorId,
     required String profileId,

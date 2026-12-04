@@ -229,6 +229,7 @@ const days = computed(() => [
           <div class="flex flex-wrap items-center gap-2">
             <DatePicker
               v-model="dates[b.id]"
+              :open-on-focus="false"
               format="DD/MM/YYYY"
               variant="outline"
               :disabled="!writable"

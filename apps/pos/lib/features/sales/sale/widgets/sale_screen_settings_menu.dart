@@ -95,7 +95,7 @@ class SaleScreenSettingsMenu extends GetView<SaleController> {
             value: 'settings',
             child: Text('sell_screen_settings'.tr),
           ),
-        if (controller.service.register.hasActiveOperator &&
+        if (ExchangeRateDialog.canChange(controller.service.register) &&
             ExchangeRateDialog.baseCurrency(controller.service.register) !=
                 null)
           PopupMenuItem(

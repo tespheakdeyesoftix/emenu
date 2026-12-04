@@ -119,6 +119,16 @@ class TablePlanService {
   Future<List<Json>> tables() async => (await _pages('/tables', 'tables'))
       .where((row) => row['is_active'] != false && row['is_active'] != 0)
       .toList();
+
+  Future<List<Json>> disabledTables() => _pages('/tables/disabled', 'tables');
+
+  Future<Json> enableTable(String id, String commandId) => request(
+    '/tables/${Uri.encodeComponent(id)}/enable',
+    method: 'POST',
+    body: const {},
+    commandId: commandId,
+  );
+
   Future<Json> createTable(
     String groupId,
     String number,

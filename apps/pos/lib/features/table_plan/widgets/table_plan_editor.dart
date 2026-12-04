@@ -6,9 +6,7 @@ import 'package:get/get.dart';
 import '../../../core/pos_api.dart';
 import '../../../shared/dialog_action_bar.dart';
 import '../../../helpers/helper.dart';
-import '../../manages/table_management/create_table_group_widget.dart';
-import '../../manages/table_management/create_table_widget.dart';
-import '../../manages/table_management/edit_table_widget.dart';
+import '../../manages/table_management/table_management_actions.dart';
 import '../../sales/sale/sale_service.dart';
 import '../../sales/table/widgets/table_elapsed_clock.dart';
 import '../table_plan_controller.dart';
@@ -166,31 +164,15 @@ class _TablePlanEditorState extends State<TablePlanEditor> {
     }
   }
 
-  Future<void> createTable(String groupId) async {
-    final created = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => CreateTableWidget(
-        groups: c.groups.toList(),
-        initialGroup: groupId,
-        onCreate: c.createTable,
-      ),
-    );
-    if (created != true || !mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text('table_created'.tr)));
-    unawaited(widget.sales.register.refreshRegister());
-  }
+  TableManagementActions get actions =>
+      TableManagementActions(c, widget.sales.register);
+
+  Future<void> createTable(String groupId) =>
+      actions.createTable(context, groupId);
 
   Future<void> createGroup() async {
-    final id = await showDialog<String>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => CreateTableGroupWidget(onCreate: c.createGroup),
-    );
-    if (id == null || !mounted) return;
-    if (c.selected.value == null) await leave(id);
-    unawaited(widget.sales.register.refreshRegister());
+    final id = await actions.createGroup(context);
+    if (id != null && mounted && c.selected.value == null) await leave(id);
   }
 
   Future<void> reorderGroups(int from, int to) async {
@@ -199,126 +181,22 @@ class _TablePlanEditorState extends State<TablePlanEditor> {
     }
   }
 
-  Future<void> editTable(Json table, TablePlacement placement) async {
-    final id = table['id'] as String;
-    final updated = await showDialog<Json>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => EditTableWidget(
-        groups: c.groups.toList(),
-        table: table,
-        appearance: (shape: placement.shape, color: placement.backgroundColor),
-        onSave: (group, code, appearance, commandId) => c.editTable(
-          id: id,
-          groupId: group,
-          code: code,
-          appearance: appearance,
-          commandId: commandId,
-        ),
-        onDelete: () => removeTable(table, reportErrorInDialog: true),
-      ),
-    );
-    if (updated == null || !mounted) return;
-    updateRegisterTable(id, updated);
-  }
+  Future<void> editTable(Json table, TablePlacement placement) =>
+      actions.editTable(context, table, (
+        shape: placement.shape,
+        color: placement.backgroundColor,
+      ));
 
-  Future<bool> removeTable(
-    Json table, {
-    bool reportErrorInDialog = false,
-  }) async {
-    if (removing) return false;
-    final id = table['id'] as String;
-    final generation = c.scopeVersion;
-    final register = widget.sales.register;
+  Future<void> removeTable(Json table) async {
+    if (removing) return;
     setState(() => removing = true);
     try {
-      while (mounted && generation == c.scopeVersion) {
-        final local = await register.database.hasLocalTableTransactions(id);
-        final removal = await c.checkTableRemoval(id, local);
-        if (!mounted || generation != c.scopeVersion) return false;
-        final disable = removal.mode == TableRemovalMode.disable;
-        final action = disable ? 'table_disable' : 'cart_delete';
-        final confirmed = await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: Text((disable ? 'table_disable' : 'table_delete').tr),
-            content: Text(
-              (disable
-                      ? removal.linked
-                            ? 'table_disable_linked'
-                            : 'table_disable_store'
-                      : 'table_delete_confirm')
-                  .trParams({'name': tableLabel(table)}),
-            ),
-            actions: dialogActions([
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: Text('cancel'.tr),
-              ),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: Theme.of(context).colorScheme.error,
-                ),
-                onPressed: () => Navigator.pop(context, true),
-                child: Text(action.tr),
-              ),
-            ]),
-          ),
-        );
-        if (confirmed != true || !mounted || generation != c.scopeVersion) {
-          return false;
-        }
-        final currentLocal = await register.database.hasLocalTableTransactions(
-          id,
-        );
-        if (local != currentLocal) continue;
-        try {
-          await c.removeTable(id, removal.mode, currentLocal);
-        } on PosApiError catch (error) {
-          if (error.code == 'TABLE_REMOVAL_CHANGED') continue;
-          rethrow;
-        }
-        if (!mounted || generation != c.scopeVersion) return false;
-        updateRegisterTable(id, null);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text((disable ? 'table_disabled' : 'table_deleted').tr),
-          ),
-        );
-        return true;
-      }
-    } catch (error) {
-      if (mounted && generation == c.scopeVersion) {
-        final message = error is PosApiError && error.status == 404
-            ? 'table_not_available'
-            : 'table_remove_failed';
-        if (reportErrorInDialog) throw FormatException(message);
-        c.error.value = message;
-      }
+      await actions.removeTable(context, table);
+    } on FormatException catch (error) {
+      if (mounted) c.error.value = error.message;
     } finally {
       if (mounted) setState(() => removing = false);
     }
-    return false;
-  }
-
-  void updateRegisterTable(String id, Json? table) {
-    final register = widget.sales.register;
-    final snapshot = register.snapshot.value;
-    if (snapshot != null) {
-      register.snapshot.value = {
-        ...snapshot,
-        'tables': [
-          for (final row in jsonRows(snapshot['tables']))
-            if (row['id'] != id) row else if (table != null) {...row, ...table},
-        ],
-      };
-    }
-    if (table == null) {
-      unawaited(
-        register.database.removeCachedTable(id).catchError(register.showError),
-      );
-    }
-    unawaited(register.refreshRegister());
   }
 
   Widget _tableActionDock({

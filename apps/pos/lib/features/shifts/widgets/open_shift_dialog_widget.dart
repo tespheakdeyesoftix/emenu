@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/detail_dialog.dart';
 import '../../../shared/dialog_action_bar.dart';
 import '../../../core/api_endpoint.dart';
 import '../../../core/bill_information.dart';
@@ -11,6 +12,7 @@ import '../../../helpers/helper.dart';
 import '../../../shared/forms/app_text_field.dart';
 import '../../../ui/shared_widgets.dart';
 import '../../register/register_controller.dart';
+import '../shift_report_ticket.dart' show formatShiftReportDate;
 
 typedef _FloatTender = ({String id, String name, String currency});
 
@@ -68,7 +70,9 @@ Future<void> openRegisterOperatingSetup(
         actor != controller.operator.value?.id ||
         profile != controller.installation.value?.profileId ||
         generation != controller.sales.billGeneration ||
-        (openShift ? !controller.needsCashierShift : !controller.needsWorkingDay)) {
+        (openShift
+            ? !controller.needsCashierShift
+            : !controller.needsWorkingDay)) {
       return;
     }
     if (blocker() case final warning?) {
@@ -90,12 +94,14 @@ class OpenShiftDialogWidget extends StatefulWidget {
     required this.paymentTypes,
     required this.currency,
     required this.exchangeRate,
+    required this.bottomSheet,
   });
 
   final RegisterController controller;
   final List<Json> paymentTypes;
   final String currency;
   final String exchangeRate;
+  final bool bottomSheet;
 
   static Future<void> open(
     BuildContext context,
@@ -113,15 +119,32 @@ class OpenShiftDialogWidget extends StatefulWidget {
     final paymentTypes = controller.paymentTypes
         .where(allowsCashFloat)
         .toList();
-    await showDialog<void>(
-      context: context,
-      builder: (_) => OpenShiftDialogWidget._(
-        controller: controller,
-        paymentTypes: paymentTypes,
-        currency: business['currency'] as String,
-        exchangeRate: business['secondary_exchange_rate'].toString(),
-      ),
+    final bottomSheet = usesFullScreenDetail(context);
+    final form = OpenShiftDialogWidget._(
+      controller: controller,
+      paymentTypes: paymentTypes,
+      currency: business['currency'] as String,
+      exchangeRate: business['secondary_exchange_rate'].toString(),
+      bottomSheet: bottomSheet,
     );
+    if (bottomSheet) {
+      await showModalBottomSheet<void>(
+        context: context,
+        useRootNavigator: true,
+        isScrollControlled: true,
+        useSafeArea: true,
+        isDismissible: false,
+        enableDrag: false,
+        builder: (context) => Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: form,
+        ),
+      );
+    } else {
+      await showDialog<void>(context: context, builder: (_) => form);
+    }
   }
 
   @override
@@ -255,99 +278,121 @@ class _OpenShiftDialogWidgetState extends State<OpenShiftDialogWidget> {
         ? _controller.operatingContext['business_date'] as String
         : null;
     final date = parseBillDate(businessDate);
-    return PopScope(
-      canPop: !_saving,
-      child: AlertDialog(
-        scrollable: true,
-        title: Text('open_shift'.tr),
-        content: SizedBox(
-          width: 420,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            spacing: 12,
-            children: [
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.calendar_today_outlined),
-                title: Text('shift_business_date'.tr),
-                subtitle: Text(
-                  date == null
-                      ? 'shift_unavailable'.tr
-                      : MaterialLocalizations.of(context).formatFullDate(date),
-                ),
-              ),
-              if (_sameRegister && _controller.needsWorkingDay)
-                Text('shift_opening_includes_day'.tr),
-              if (_error != null) RegisterNotice(_error),
-              if (_tenders.isNotEmpty) ...[
-                Text('shift_opening_instructions'.tr),
-                for (final (index, tender) in _tenders.indexed)
-                  AppTextField(
-                    controller: _amounts[index],
-                    enabled: !_saving,
-                    keyboardType: TextInputType.numberWithOptions(
-                      decimal: tender.currency == 'USD',
-                    ),
-                    decoration: InputDecoration(
-                      labelText: '${tender.name} · ${tender.currency}',
-                      hintText: tender.currency == 'USD' ? '0.00' : '0',
-                      suffixIcon: IconButton(
-                        tooltip: 'open_number_keypad'.tr,
-                        icon: const Icon(Icons.dialpad_rounded),
-                        onPressed: _saving
-                            ? null
-                            : () => _openKeypad(index, tender),
-                      ),
-                      errorText: invalid.contains(index)
-                          ? 'INVALID_AMOUNT'.tr
-                          : null,
-                    ),
-                    onChanged: (_) => setState(() {}),
-                  ),
-              ],
-              ListTile(
-                dense: true,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                tileColor: theme.colorScheme.surfaceContainerHighest,
-                title: Text('${'shift_opening_total'.tr} · ${widget.currency}'),
-                trailing: Text(
-                  total == null ? '—' : total.toMinorCurrency(widget.currency),
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-              AppTextField(
-                controller: _note,
-                enabled: !_saving,
-                decoration: InputDecoration(
-                  labelText: 'shift_optional_note'.tr,
-                  errorText: noteTooLong ? 'cart_note_too_long'.tr : null,
-                ),
-                maxLength: 500,
-                maxLines: 2,
-                onChanged: (_) => setState(() {}),
-              ),
-            ],
+    final title = 'open_shift'.tr;
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      spacing: 12,
+      children: [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.calendar_today_outlined),
+          title: Text('shift_business_date'.tr),
+          subtitle: Text(
+            date == null ? 'shift_unavailable'.tr : formatShiftReportDate(date),
           ),
         ),
-        actions: dialogActions([
-          TextButton(
-            onPressed: _saving ? null : () => Navigator.pop(context),
-            child: Text('back'.tr),
+        if (_sameRegister && _controller.needsWorkingDay)
+          Text('shift_opening_includes_day'.tr),
+        if (_error != null) RegisterNotice(_error),
+        if (_tenders.isNotEmpty) ...[
+          Text('shift_opening_instructions'.tr),
+          for (final (index, tender) in _tenders.indexed)
+            AppTextField(
+              controller: _amounts[index],
+              enabled: !_saving,
+              keyboardType: TextInputType.numberWithOptions(
+                decimal: tender.currency == 'USD',
+              ),
+              decoration: InputDecoration(
+                labelText: '${tender.name} · ${tender.currency}',
+                hintText: tender.currency == 'USD' ? '0.00' : '0',
+                suffixIcon: IconButton(
+                  tooltip: 'open_number_keypad'.tr,
+                  icon: const Icon(Icons.dialpad_rounded),
+                  onPressed: _saving ? null : () => _openKeypad(index, tender),
+                ),
+                errorText: invalid.contains(index) ? 'INVALID_AMOUNT'.tr : null,
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+        ],
+        ListTile(
+          dense: true,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
           ),
-          RegisterButton(
-            'save',
-            onPressed:
-                _saving || businessDate == null || total == null || noteTooLong
-                ? null
-                : () => _save(businessDate, entries, note),
+          tileColor: theme.colorScheme.surfaceContainerHighest,
+          title: Text('${'shift_opening_total'.tr} · ${widget.currency}'),
+          trailing: Text(
+            total == null ? '—' : total.toMinorCurrency(widget.currency),
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.bold,
+            ),
           ),
-        ]),
+        ),
+        AppTextField(
+          controller: _note,
+          enabled: !_saving,
+          decoration: InputDecoration(
+            labelText: 'shift_optional_note'.tr,
+            errorText: noteTooLong ? 'cart_note_too_long'.tr : null,
+          ),
+          maxLength: 500,
+          maxLines: 2,
+          onChanged: (_) => setState(() {}),
+        ),
+      ],
+    );
+    final actions = [
+      TextButton(
+        onPressed: _saving ? null : () => Navigator.pop(context),
+        child: Text('back'.tr),
       ),
+      RegisterButton(
+        'save',
+        onPressed:
+            _saving || businessDate == null || total == null || noteTooLong
+            ? null
+            : () => _save(businessDate, entries, note),
+      ),
+    ];
+    return PopScope(
+      canPop: !_saving,
+      child: widget.bottomSheet
+          ? SafeArea(
+              top: false,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Flexible(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: 12,
+                        children: [
+                          Text(title, style: theme.textTheme.titleLarge),
+                          content,
+                        ],
+                      ),
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: DialogActionBar(children: actions),
+                  ),
+                ],
+              ),
+            )
+          : AlertDialog(
+              scrollable: true,
+              title: Text(title),
+              content: SizedBox(width: 420, child: content),
+              actions: dialogActions(actions),
+            ),
     );
   }
 }

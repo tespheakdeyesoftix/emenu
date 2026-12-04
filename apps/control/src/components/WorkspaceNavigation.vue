@@ -123,7 +123,7 @@
             <Divider v-if="sectionIndex > 0" flex-item class="!my-3" />
             <SidebarSection
               :id="`desktop-sidebar-section-${openGroup.id}-${sectionIndex}`"
-              :title="t(sectionKind(openGroup.id, section) === 'settings' ? 'nav.settings' : 'nav.reports')"
+              :title="t(`nav.${sectionKind(openGroup.id, section) ?? 'reports'}`)"
               :collapsible="!!sectionKind(openGroup.id, section)"
               :open="sectionOpen(openGroup.id, section)"
               @toggle="toggleSection(openGroup.id, section)"

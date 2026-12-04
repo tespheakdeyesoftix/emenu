@@ -247,6 +247,7 @@ function clearFilters() {
             }}</label>
             <DatePicker
               id="booking-plan-date"
+              :open-on-focus="false"
               v-model="w.planDate.value"
               :min="w.today.value"
               :clearable="false"

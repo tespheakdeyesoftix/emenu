@@ -3,10 +3,15 @@ export const controlPages = {
   users: { path: "/users", label: "Users and Permissions" },
   employeeOverview: { path: "/employees", label: "Employee Overview" },
   employees: { path: "/employees/list", label: "Employee List" },
+  employeeAttendance: { path: "/employees/attendance", label: "Attendance Record" },
+  employeeShiftAssignments: { path: "/employees/attendance/shift-assignments", label: "Employee Shift Assignment" },
+  employeeLeaveRequests: { path: "/employees/attendance/leave", label: "Leave Requests" },
   employeePositions: { path: "/employees/settings/positions", label: "Position" },
   employeeDepartments: { path: "/employees/settings/departments", label: "Department" },
   employeeEmploymentTypes: { path: "/employees/settings/employment-types", label: "Employment Type" },
   employeeSeparationReasons: { path: "/employees/settings/separation-reasons", label: "Separation Reason" },
+  employeeShiftSettings: { path: "/employees/settings/shifts", label: "Shift Settings" },
+  employeeLeaveTypes: { path: "/employees/settings/leave-types", label: "Leave Types" },
   business: { path: "/business", label: "Business Information" },
   tags: { path: "/tags", label: "Tags" },
   branches: { path: "/business/branches", label: "Branches" },
@@ -51,9 +56,10 @@ export type ControlPage = keyof typeof controlPages;
 export const controlPageIds = Object.keys(controlPages) as ControlPage[];
 
 export const employeeSettingsControlPages: readonly ControlPage[] = [
-  "employeePositions", "employeeDepartments", "employeeEmploymentTypes", "employeeSeparationReasons",
+  "employeePositions", "employeeDepartments", "employeeEmploymentTypes", "employeeSeparationReasons", "employeeShiftSettings", "employeeLeaveTypes",
 ];
-export const employeeControlPages: readonly ControlPage[] = ["employeeOverview", "employees", ...employeeSettingsControlPages];
+export const employeeAttendanceControlPages = ["employeeAttendance", "employeeShiftAssignments", "employeeLeaveRequests"] as const;
+export const employeeControlPages: readonly ControlPage[] = ["employeeOverview", "employees", ...employeeAttendanceControlPages, ...employeeSettingsControlPages];
 
 // These pages use the plan's POS setting instead of its menu feature list.
 export const sellingControlPages: readonly ControlPage[] = [

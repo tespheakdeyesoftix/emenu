@@ -249,6 +249,35 @@ class TablePlanController extends GetxController {
     if (generation != _generation) {
       throw const FormatException('WRONG_REGISTER_SESSION');
     }
+    _upsertTable(table);
+  }
+
+  Future<List<Json>> readDisabledTables() async {
+    _requireOnline();
+    final generation = _generation;
+    try {
+      final rows = await service.disabledTables();
+      if (generation != _generation) {
+        throw const FormatException('WRONG_REGISTER_SESSION');
+      }
+      return rows;
+    } on PosApiError catch (error) {
+      throw FormatException(_error(error));
+    }
+  }
+
+  Future<void> enableTable(String id) async {
+    _requireOnline();
+    if (!canEdit) throw const FormatException('table_plan_unavailable');
+    final generation = _generation;
+    final table = await service.enableTable(id, const Uuid().v4());
+    if (generation != _generation) {
+      throw const FormatException('WRONG_REGISTER_SESSION');
+    }
+    _upsertTable(table);
+  }
+
+  void _upsertTable(Json table) {
     final index = tables.indexWhere((row) => row['id'] == table['id']);
     if (index == -1) {
       tables.add(table);

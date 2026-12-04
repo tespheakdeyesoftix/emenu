@@ -390,16 +390,17 @@ class RegisterNetwork {
         value: reply['device_credential'] as String,
       );
       await _saveStaff(operatorId, reply);
-      await _db
-          .into(_db.storeNetworkSettings)
-          .insertOnConflictUpdate(
-            StoreNetworkSettingsCompanion.insert(
-              id: const Value(1),
-              mode: 'till',
-              endpoint: Value(client.endpoint.uri.toString()),
-              fingerprint: Value(client.endpoint.fingerprint),
-            ),
-          );
+      await _db.transaction(() async {
+        await _db.clearLocalCartDrafts();
+        await _db.into(_db.storeNetworkSettings).insertOnConflictUpdate(
+          StoreNetworkSettingsCompanion.insert(
+            id: const Value(1),
+            mode: 'till',
+            endpoint: Value(client.endpoint.uri.toString()),
+            fingerprint: Value(client.endpoint.fingerprint),
+          ),
+        );
+      });
       _till = client;
       _attemptCode = null;
       _attemptId = null;

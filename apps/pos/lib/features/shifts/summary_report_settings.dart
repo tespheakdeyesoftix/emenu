@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' show Variable;
 
 import '../../core/pos_api.dart';
 import '../../core/register_database.dart';
+import 'shift_report_language.dart';
 
 enum ShiftReportType {
   sales('report_sales_summary', 'report_sales_summary'),
@@ -28,6 +29,7 @@ class SummaryReportSettings {
     this.hidden = const {},
     this.autoPrintReports = const {},
     this.printerId,
+    this.printLanguage = ShiftReportLanguage.pos,
   });
 
   static const sections = [
@@ -43,7 +45,21 @@ class SummaryReportSettings {
   final Set<String> hidden;
   final Set<ShiftReportType> autoPrintReports;
   final String? printerId;
+  final ShiftReportLanguage printLanguage;
   bool shows(String section) => !hidden.contains(section);
+
+  SummaryReportSettings copyWith({
+    Set<String>? hidden,
+    Set<ShiftReportType>? autoPrintReports,
+    String? printerId,
+    bool clearPrinter = false,
+    ShiftReportLanguage? printLanguage,
+  }) => SummaryReportSettings(
+    hidden: hidden ?? this.hidden,
+    autoPrintReports: autoPrintReports ?? this.autoPrintReports,
+    printerId: clearPrinter ? null : printerId ?? this.printerId,
+    printLanguage: printLanguage ?? this.printLanguage,
+  );
 
   factory SummaryReportSettings.fromJson(Json row) => SummaryReportSettings(
     hidden: (row['hidden'] as List? ?? []).whereType<String>().toSet(),
@@ -54,6 +70,7 @@ class SummaryReportSettings {
         ShiftReportType.sales,
     },
     printerId: row['printer'] as String?,
+    printLanguage: ShiftReportLanguage.fromJson(row['print_language']),
   );
   Json toJson() => {
     'hidden': hidden.toList(),
@@ -63,6 +80,7 @@ class SummaryReportSettings {
         if (autoPrintReports.contains(type)) type.name,
     ],
     'printer': printerId,
+    'print_language': printLanguage.name,
   };
 }
 

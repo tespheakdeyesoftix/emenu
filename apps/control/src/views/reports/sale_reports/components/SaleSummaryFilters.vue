@@ -20,6 +20,7 @@
     >
       <DatePicker
         v-model="draft.from"
+        :open-on-focus="false"
         :label="t('saleSummary.from')"
         :placeholder="t('common.selectDate')"
         size="lg"
@@ -31,6 +32,7 @@
       />
       <DatePicker
         v-model="draft.to"
+        :open-on-focus="false"
         :label="t('saleSummary.to')"
         :placeholder="t('common.selectDate')"
         size="lg"

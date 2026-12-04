@@ -11375,6 +11375,7 @@ __name(adminUsers, "adminUsers");
 
 // ../../shared/employees.ts
 var employeeStatuses = ["active", "inactive", "separated"];
+var employeeGenders = ["male", "female"];
 var employeeSettingCategories = {
   positions: "employeePositions",
   departments: "employeeDepartments",
@@ -11384,6 +11385,13 @@ var employeeSettingCategories = {
 var employeeSettingKeys = Object.keys(
   employeeSettingCategories
 );
+var employeeListSorts = [
+  "nameAZ",
+  "nameZA",
+  "codeAZ",
+  "joinNewest",
+  "joinOldest"
+];
 var employeePhotoMaxBytes = 800 * 1024;
 
 // worker/employeeSettings.ts
@@ -11478,9 +11486,14 @@ var recordColumns = {
 var recordKeys = Object.keys(recordColumns);
 function directoryRow({
   branchIdsJson,
+  hasPhoto,
   ...row
 }) {
-  return { ...row, branchIds: JSON.parse(branchIdsJson) };
+  return {
+    ...row,
+    hasPhoto: Boolean(hasPhoto),
+    branchIds: JSON.parse(branchIdsJson)
+  };
 }
 __name(directoryRow, "directoryRow");
 async function employeeBranches(db, businessId) {
@@ -11612,6 +11625,18 @@ async function employeeDirectory(db, actor, url) {
   const branch2 = await branchFilter(db, actor.businessId, url);
   const query = searchTerm(url);
   const { limit, offset, page } = pagination(url);
+  const sort = choice(
+    url.searchParams.get("sort") || "nameAZ",
+    "sort order",
+    employeeListSorts
+  );
+  const orderBy = {
+    nameAZ: "e.employee_name COLLATE NOCASE",
+    nameZA: "e.employee_name COLLATE NOCASE DESC",
+    codeAZ: "e.employee_code COLLATE NOCASE",
+    joinNewest: "e.join_date DESC NULLS LAST,e.employee_name COLLATE NOCASE",
+    joinOldest: "e.join_date ASC NULLS LAST,e.employee_name COLLATE NOCASE"
+  }[sort];
   const filters = [
     "e.business_id=?",
     "(instr(lower(e.employee_name),lower(?))>0 OR instr(lower(e.employee_code),lower(?))>0)"
@@ -11636,18 +11661,34 @@ async function employeeDirectory(db, actor, url) {
       filter2 === "status" ? choice(value, "status", employeeStatuses) : recordId(value, filter2)
     );
   }
-  const { results } = await sql(
-    db,
-    `SELECT ${directoryColumns} FROM employee e WHERE ${filters.join(" AND ")}
-    ORDER BY e.employee_name COLLATE NOCASE,e.id LIMIT ? OFFSET ?`,
-    ...params,
-    limit + 1,
-    offset
-  ).all();
+  const from = date(url.searchParams.get("joinFrom"), "join date from");
+  const to = date(url.searchParams.get("joinTo"), "join date to");
+  if (from && to && from > to) invalid("Enter a valid join date range.");
+  if (from) {
+    filters.push("e.join_date>=?");
+    params.push(from);
+  }
+  if (to) {
+    filters.push("e.join_date<=?");
+    params.push(to);
+  }
+  const where = `FROM employee e WHERE ${filters.join(" AND ")}`;
+  const [rows, count] = await db.batch([
+    sql(
+      db,
+      `SELECT ${directoryColumns},(e.photo_id IS NOT NULL) AS hasPhoto ${where} ORDER BY ${orderBy},e.id LIMIT ? OFFSET ?`,
+      ...params,
+      limit,
+      offset
+    ),
+    sql(db, `SELECT COUNT(*) AS total ${where}`, ...params)
+  ]);
+  const total = count.results[0]?.total ?? 0;
   return respond({
-    employees: results.slice(0, limit).map(directoryRow),
+    employees: rows.results.map(directoryRow),
     page,
-    hasMore: results.length > limit
+    total,
+    hasMore: offset + limit < total
   });
 }
 __name(employeeDirectory, "employeeDirectory");
@@ -11741,6 +11782,7 @@ function employeeValues(body, prior, settings) {
     employeeStatuses
   );
   const joinDate = date(value("joinDate"), "join date");
+  const gender = optionalText(value("gender"), "gender", 80);
   const separationDate = status === "separated" ? date(value("separationDate"), "separation date") : null;
   if (status === "separated" && (!separationDate || joinDate && separationDate < joinDate))
     invalid("Enter a separation date on or after the join date.");
@@ -11748,7 +11790,7 @@ function employeeValues(body, prior, settings) {
     employeeCode: string(value("employeeCode"), "employee code", 80),
     employeeName: string(value("employeeName"), "employee name", 160),
     dateOfBirth: date(value("dateOfBirth"), "date of birth"),
-    gender: optionalText(value("gender"), "gender", 80),
+    gender: gender && gender !== prior?.gender ? choice(gender.toLowerCase(), "gender", employeeGenders) : gender,
     phoneNumber1: optionalText(value("phoneNumber1"), "primary phone", 48),
     phoneNumber2: optionalText(value("phoneNumber2"), "alternate phone", 48),
     emailAddress: email(value("emailAddress")),
@@ -11931,11 +11973,38 @@ async function updateEmployeePhoto(db, actor, employee, photoId) {
   return revision5;
 }
 __name(updateEmployeePhoto, "updateEmployeePhoto");
+async function deleteEmployee(db, actor, employee, expectedRevision) {
+  if (!await canEditEmployee(db, actor, employee.id)) employeeEditRequired();
+  if (expectedRevision !== employee.revision)
+    conflict("This employee has changed. Reload and try again.");
+  const reports = "SELECT 1 FROM employee WHERE business_id=? AND reports_to_employee_id=?";
+  const removed = await sql(
+    db,
+    `DELETE FROM employee WHERE business_id=? AND id=? AND revision=?
+      AND ${employeeWriteAccess} AND NOT EXISTS (${reports})`,
+    actor.businessId,
+    employee.id,
+    expectedRevision,
+    ...accessBindings(actor, employee.id),
+    actor.businessId,
+    employee.id
+  ).run();
+  if (removed.meta.changes) return;
+  if (!await canEditEmployee(db, actor, employee.id)) employeeEditRequired();
+  if (await sql(db, reports, actor.businessId, employee.id).first())
+    conflict(
+      "Reassign employees who report to this employee before deleting.",
+      "EMPLOYEE_HAS_REPORTS"
+    );
+  conflict("This employee has changed. Reload and try again.");
+}
+__name(deleteEmployee, "deleteEmployee");
 
 // worker/adminEmployees.ts
 var root = "/api/admin/employees";
 var settingsRoute = /^\/settings\/([a-zA-Z]+)(?:\/([a-zA-Z0-9_-]{1,80}))?$/;
 var recordRoute = /^\/([a-zA-Z0-9_-]{1,80})(\/photo)?$/;
+var employeePhotoKey = /* @__PURE__ */ __name((businessId, employeeId, photoId) => `employee-photos/${businessId}/${employeeId}/${photoId}`, "employeePhotoKey");
 function categoryFor(value) {
   return value && Object.hasOwn(employeeSettingCategories, value) ? value : void 0;
 }
@@ -11951,7 +12020,7 @@ function employeeResourcePage(path) {
 __name(employeeResourcePage, "employeeResourcePage");
 async function photo(request, url, env, rawDb, actor, employee) {
   const bucket2 = env.SALE_ATTACHMENTS;
-  const key = /* @__PURE__ */ __name((id2) => `employee-photos/${actor.businessId}/${employee.id}/${id2}`, "key");
+  const key = /* @__PURE__ */ __name((id2) => employeePhotoKey(actor.businessId, employee.id, id2), "key");
   const privateHeaders = {
     "cache-control": "private, no-store",
     "x-content-type-options": "nosniff"
@@ -11994,12 +12063,13 @@ async function photo(request, url, env, rawDb, actor, employee) {
     revision5 = await updateEmployeePhoto(rawDb, actor, employee, photoId);
   } catch (error3) {
     if (photoId) {
-      const current = await readEmployee(
+      const current = await sql(
         rawDb,
+        "SELECT photo_id AS photoId FROM employee WHERE business_id=? AND id=?",
         actor.businessId,
         employee.id
-      ).catch(() => null);
-      if (current && current.photoId !== photoId)
+      ).first().catch(() => void 0);
+      if (current !== void 0 && current?.photoId !== photoId)
         await bucket2.delete(key(photoId)).catch(() => {
         });
     }
@@ -12046,6 +12116,20 @@ async function adminEmployees(request, url, env, rawDb, actor, readOnly) {
     if (match[2]) return await photo(request, url, env, rawDb, actor, employee);
     if (request.method === "PATCH")
       return await saveEmployee(request, db, rawDb, actor, employee);
+    if (request.method === "DELETE") {
+      await deleteEmployee(
+        rawDb,
+        actor,
+        employee,
+        recordId(url.searchParams.get("revision"), "revision")
+      );
+      if (employee.photoId)
+        await env.SALE_ATTACHMENTS.delete(
+          employeePhotoKey(actor.businessId, employee.id, employee.photoId)
+        ).catch(() => {
+        });
+      return respond({ deleted: true });
+    }
     if (request.method === "GET") {
       const profile = await employeeProfile(db, rawDb, actor, employee);
       return respond({ ...profile, canEdit: profile.canEdit && !readOnly });
@@ -12370,6 +12454,13 @@ async function reorderRegisterTableGroups(context, request, readOnly) {
   }
 }
 __name(reorderRegisterTableGroups, "reorderRegisterTableGroups");
+function readTableAppearance(shapeValue, color) {
+  const shape = choice(shapeValue, "shape", ["rectangle", "rounded_rectangle", "circle", "oval"]);
+  if (color !== null && (typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color)))
+    invalid("Use a color in #RRGGBB format.");
+  return { shape, background_color: color?.toUpperCase() ?? null };
+}
+__name(readTableAppearance, "readTableAppearance");
 async function createRegisterTable(context, request, readOnly) {
   requireManager(context.identity.role);
   if (context.config.table_mode === "disabled") missing("Table group");
@@ -12378,6 +12469,10 @@ async function createRegisterTable(context, request, readOnly) {
   if (command instanceof Response) return command;
   const groupId = recordId(command.body.group_id, "group_id");
   const code = string(command.body.code, "table number", 30);
+  const appearance = command.body.shape === void 0 && command.body.background_color === void 0 ? null : readTableAppearance(
+    command.body.shape === void 0 ? "rounded_rectangle" : command.body.shape,
+    command.body.background_color ?? null
+  );
   const { db, identity, profile } = context;
   const business2 = identity.business_id, branch2 = profile.branch_id;
   const filter2 = posTableGroupScope(context);
@@ -12394,8 +12489,8 @@ async function createRegisterTable(context, request, readOnly) {
     }, [sql(
       db,
       `INSERT INTO restaurant_tables
-      (id,business_id,group_id,branch_id,code,label,public_token,sort_order,is_active)
-      VALUES (?,?,?,?,?,?,?,
+      (id,business_id,group_id,branch_id,code,label,public_token,layout_appearance,sort_order,is_active)
+      VALUES (?,?,?,?,?,?,?,?,
         (SELECT COALESCE(MAX(sort_order),-1)+1 FROM restaurant_tables WHERE business_id=? AND group_id=?),1)`,
       id2,
       business2,
@@ -12404,10 +12499,11 @@ async function createRegisterTable(context, request, readOnly) {
       code,
       code,
       newId("scan"),
+      appearance === null ? null : JSON.stringify(appearance),
       business2,
       groupId
     )], {
-      query: `SELECT ${jsonRow("t", "id code label group_id is_active", { group_name: "g.name" })}
+      query: `SELECT ${jsonRow("t", "id code label group_id is_active", { group_name: "g.name", layout_appearance: "json(t.layout_appearance)" })}
         FROM restaurant_tables t JOIN table_groups g ON g.id=t.group_id
         WHERE t.id=? AND t.business_id=?`,
       params: [id2, business2]
@@ -12643,10 +12739,7 @@ async function manageRegisterTable(context, request, id2, readOnly) {
     const group = recordId(command.body.group_id, "group_id");
     const code = string(command.body.code, "table number", 30);
     const revision5 = integer(command.body.layout_revision, "layout_revision", 0);
-    const shape = choice(command.body.shape, "shape", ["rectangle", "rounded_rectangle", "circle", "oval"]);
-    const color = command.body.background_color;
-    if (color !== null && (typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color))) invalid("Use a color in #RRGGBB format.");
-    const appearance = { shape, background_color: color?.toUpperCase() ?? null };
+    const appearance = readTableAppearance(command.body.shape, command.body.background_color);
     if (revision5 !== table.table_layout_revision) conflict("Refresh the table layout before editing.", "TABLE_LAYOUT_CONFLICT");
     const target = `SELECT 1 FROM table_groups g WHERE ${filter2.query} AND g.id=?`;
     extraGuard = `EXISTS (${target})`;

@@ -1,3 +1,5 @@
+import { bookingDateAt } from "../../../shared/booking";
+import { bookingMoneyFactor, hasPrecision } from "../../../shared/bookingQuote";
 import {
   employeeGenders,
   employeeListSorts,
@@ -15,6 +17,8 @@ import {
   bodyOf,
   choice,
   conflict,
+  currencyOf,
+  integer,
   invalid,
   list,
   missing,
@@ -528,7 +532,7 @@ export async function saveEmployee(
   request: Request,
   db: D1Database,
   rawDb: D1Database,
-  actor: EmployeeActor,
+  actor: EmployeeActor & { timezone: string },
   prior: StoredEmployee | null,
 ) {
   const body = await bodyOf(request);
@@ -537,7 +541,10 @@ export async function saveEmployee(
     Object.keys(body).some(
       (key) =>
         !Object.hasOwn(recordColumns, key) &&
-        !["branchIds", "primaryBranchId", "revision"].includes(key),
+        !["branchIds", "primaryBranchId", "revision"].includes(key) &&
+        !(
+          prior === null && ["basicSalary", "basicSalaryCurrency"].includes(key)
+        ),
     )
   )
     invalid("The employee record contains unsupported fields.");
@@ -545,10 +552,40 @@ export async function saveEmployee(
     employeeEditRequired();
   if (prior && body.revision !== prior.revision)
     conflict("This employee has changed. Reload and try again.");
-  const [{ settings, encoded }, branches] = await Promise.all([
-    readEmployeeSettings(db, actor.businessId),
-    employeeBranches(db, actor.businessId),
-  ]);
+  const hasSalary = !prior && body.basicSalary != null;
+  const [{ settings, encoded }, branches, businessCurrency] = await Promise.all(
+    [
+      readEmployeeSettings(db, actor.businessId),
+      employeeBranches(db, actor.businessId),
+      hasSalary
+        ? sql(
+            rawDb,
+            "SELECT currency FROM businesses WHERE id=?",
+            actor.businessId,
+          ).first<string>("currency")
+        : null,
+    ],
+  );
+  const salaryCurrency = hasSalary ? currencyOf(businessCurrency) : null;
+  let basicSalary: number | null = null;
+  if (salaryCurrency) {
+    if (
+      body.basicSalaryCurrency != null &&
+      body.basicSalaryCurrency !== salaryCurrency
+    )
+      conflict(
+        "The business currency changed. Reload before entering basic salary.",
+      );
+    const factor = bookingMoneyFactor(salaryCurrency);
+    const amount = body.basicSalary;
+    if (
+      typeof amount !== "number" ||
+      amount < 0 ||
+      !hasPrecision(amount, factor)
+    )
+      invalid("Invalid basic salary.");
+    basicSalary = integer(Math.round(amount * factor), "basic salary", 0);
+  }
   const { next, primary, added } = resolveAssignments(body, prior, branches);
   const values = employeeValues(body, prior, settings);
   const reportsTo = values.reportsToEmployeeId;
@@ -578,7 +615,7 @@ export async function saveEmployee(
 
   const revision = newId("rev");
   const guard = `${employeeWriteAccess}
-    AND EXISTS (SELECT 1 FROM businesses WHERE id=? AND employee_settings_json=?)
+    AND EXISTS (SELECT 1 FROM businesses WHERE id=? AND employee_settings_json=? AND (? IS NULL OR currency=?))
     AND NOT EXISTS (SELECT 1 FROM json_each(?) AS requested WHERE NOT EXISTS (
       SELECT 1 FROM branches WHERE business_id=? AND id=requested.value AND is_active=1
     )) AND ${noReportingCycle}`;
@@ -586,6 +623,8 @@ export async function saveEmployee(
     ...accessBindings(actor, id, next),
     actor.businessId,
     encoded,
+    salaryCurrency,
+    salaryCurrency,
     JSON.stringify(added),
     actor.businessId,
     reportsTo,
@@ -593,6 +632,24 @@ export async function saveEmployee(
     id,
   ];
   const bindings = recordKeys.map((key) => values[key]);
+  const insertColumns = [
+    "id",
+    "business_id",
+    "primary_branch_id",
+    "revision",
+    ...Object.values(recordColumns),
+  ];
+  const insertBindings: (string | number | null)[] = [
+    id,
+    actor.businessId,
+    primary,
+    revision,
+    ...bindings,
+  ];
+  if (salaryCurrency) {
+    insertColumns.push("basic_salary", "basic_salary_currency");
+    insertBindings.push(basicSalary, salaryCurrency);
+  }
   const save = prior
     ? sql(
         rawDb,
@@ -608,18 +665,21 @@ export async function saveEmployee(
       )
     : sql(
         rawDb,
-        `INSERT INTO employee (id,business_id,primary_branch_id,revision,${Object.values(recordColumns).join(",")})
-        SELECT ?,?,?,?,${recordKeys.map(() => "?").join(",")} WHERE ${guard}`,
-        id,
-        actor.businessId,
-        primary,
-        revision,
-        ...bindings,
+        `INSERT INTO employee (${insertColumns.join(",")})
+        SELECT ${insertBindings.map(() => "?").join(",")} WHERE ${guard}`,
+        ...insertBindings,
         ...checks,
       );
   const changed = `EXISTS (SELECT 1 FROM employee WHERE business_id=? AND id=? AND revision=?)`;
   const version = [actor.businessId, id, revision];
   const selected = JSON.stringify(next);
+  const retiring =
+    prior &&
+    (JSON.parse(prior.branchIdsJson) as string[]).some(
+      (branch) => !next.includes(branch),
+    );
+  const availabilityChanged =
+    retiring || (prior && prior.status !== values.status);
   try {
     const [saved] = await rawDb.batch([
       save,
@@ -640,6 +700,32 @@ export async function saveEmployee(
         selected,
         ...version,
       ),
+      ...(retiring
+        ? [
+            sql(
+              rawDb,
+              `UPDATE employee_shift_assignment SET retired_on=?,revision=?,updated_by_user_id=?,updated_at=CURRENT_TIMESTAMP
+        WHERE business_id=? AND employee_id=? AND retired_on IS NULL AND branch_id NOT IN (SELECT value FROM json_each(?)) AND ${changed}`,
+              bookingDateAt(Date.now(), actor.timezone),
+              newId("rev"),
+              actor.userId,
+              actor.businessId,
+              id,
+              selected,
+              ...version,
+            ),
+          ]
+        : []),
+      ...(availabilityChanged
+        ? [
+            sql(
+              rawDb,
+              `UPDATE businesses SET attendance_revision=attendance_revision+1 WHERE id=? AND ${changed}`,
+              actor.businessId,
+              ...version,
+            ),
+          ]
+        : []),
     ]);
     if (!saved.meta.changes) {
       if (
@@ -655,8 +741,20 @@ export async function saveEmployee(
       );
     }
   } catch (error) {
+    const message = String(error);
     if (
-      String(error).includes(
+      salaryCurrency &&
+      message.includes(
+        "table employee has no column named basic_salary_currency",
+      )
+    )
+      throw new PosError(
+        503,
+        "EMPLOYEE_SALARY_UNAVAILABLE",
+        "Saving basic salary requires a database update. Clear the Basic Salary field to save the employee now.",
+      );
+    if (
+      message.includes(
         "UNIQUE constraint failed: employee.business_id, employee.employee_code",
       )
     )
@@ -700,6 +798,13 @@ export async function deleteEmployee(
     conflict("This employee has changed. Reload and try again.");
   const reports =
     "SELECT 1 FROM employee WHERE business_id=? AND reports_to_employee_id=?";
+  const history = `SELECT 1 FROM attendance WHERE business_id=?1 AND employee_id=?2
+    UNION ALL SELECT 1 FROM leave_request WHERE business_id=?1 AND employee_id=?2 LIMIT 1`;
+  if (await sql(db, history, actor.businessId, employee.id).first())
+    conflict(
+      "Employees with attendance or leave history can be marked inactive or separated.",
+      "EMPLOYEE_HAS_ATTENDANCE",
+    );
   const removed = await sql(
     db,
     `DELETE FROM employee WHERE business_id=? AND id=? AND revision=?

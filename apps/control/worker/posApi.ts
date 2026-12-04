@@ -1,4 +1,4 @@
-import { manageRegisterTable } from "./posTableManagement";
+import { enableRegisterTable, manageRegisterTable, readDisabledRegisterTables } from "./posTableManagement";
 import {posBookings} from "./posBookings";
 import { branchScopedEnvironment } from "./branchAccess";
 import { bookingEnabled, bookingPolicyJoins } from "./bookingSettings";
@@ -926,6 +926,7 @@ export async function handlePosApi(
           table_creation: true,
           table_group_management: true,
           table_management: true,
+          table_reactivation: true,
           table_bill_changes: true,
           split_bill: true,
           repeat_bill_split: true,
@@ -999,7 +1000,13 @@ export async function handlePosApi(
       if (request.method === "POST") return await createRegisterTable(context, request, readOnly);
       return methodNotAllowed();
     }
-    const tableManagement = path.match(/^\/tables\/([a-zA-Z0-9_-]{1,80})(\/removal)?$/);
+    if (path === "/tables/disabled" && request.method === "GET")
+      return await readDisabledRegisterTables(context, url);
+    const tableManagement = path.match(/^\/tables\/([a-zA-Z0-9_-]{1,80})(?:\/(removal|enable))?$/);
+    if (tableManagement?.[2] === "enable")
+      return request.method === "POST"
+        ? await enableRegisterTable(context, request, tableManagement[1], readOnly)
+        : methodNotAllowed();
     if (tableManagement)
       return (tableManagement[2] ? request.method === "GET" : ["PUT", "DELETE"].includes(request.method))
         ? await manageRegisterTable(context, request, tableManagement[1], readOnly)

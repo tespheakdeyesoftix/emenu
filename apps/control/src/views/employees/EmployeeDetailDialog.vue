@@ -52,9 +52,21 @@
           <div class="flex min-w-0 items-center gap-3">
             <EmployeeAvatar :employee="profile" large eager />
             <div class="min-w-0 flex-1">
-              <h3 class="m-0 break-words text-xl font-semibold text-ink-gray-9">
-                {{ profile.employeeName }}
-              </h3>
+              <div class="flex items-center gap-2">
+                <h3
+                  class="m-0 min-w-0 break-words text-xl font-semibold text-ink-gray-9"
+                >
+                  {{ profile.employeeName }}
+                </h3>
+                <Badge
+                  v-if="todayAttendance"
+                  class="shrink-0"
+                  :theme="statusTheme[todayAttendance.status]"
+                  :label="t(`attendance.${todayAttendance.status}`)"
+                  :title="attendanceStatusTitle"
+                  :aria-label="attendanceStatusTitle"
+                />
+              </div>
               <div class="mt-2 flex flex-wrap items-center gap-2">
                 <Badge
                   :theme="profile.status === 'active' ? 'green' : 'gray'"
@@ -147,6 +159,10 @@
             <EmployeeDetailFields :fields="employmentFields" single-column />
           </aside>
         </div>
+        <EmployeeProfileShiftAssignments
+          :key="profile.id"
+          :employee-id="profile.id"
+        />
       </template>
     </div>
 
@@ -207,6 +223,7 @@
 import { Alert, Badge, Button, LoadingText, toast } from "frappe-ui";
 import { computed, onScopeDispose, ref } from "vue";
 import { useI18n } from "vue-i18n";
+import type { EmployeeTodayAttendance } from "../../../../../shared/employeeAttendance";
 import type {
   EmployeeOptions,
   EmployeeProfile,
@@ -220,11 +237,19 @@ import { ControlRequestError } from "../../stores/admin";
 import { formatBusinessDate } from "../../utils/salesTable";
 import EmployeeAvatar from "./EmployeeAvatar.vue";
 import EmployeeDetailFields from "./EmployeeDetailFields.vue";
+import EmployeeProfileShiftAssignments from "./EmployeeProfileShiftAssignments.vue";
 import { employeeError, useEmployeeClient } from "./employeeClient";
 import { employeeGender } from "./employeeProfileTabs";
+import {
+  attendanceDate,
+  attendancePath,
+  statusTheme,
+  useAttendanceQuery,
+} from "./useAttendance";
 
 const props = defineProps<{
   profile: EmployeeProfile | null;
+  attendanceBranchId?: string;
   options: EmployeeOptions;
   loading: boolean;
   error: string;
@@ -242,6 +267,27 @@ const emit = defineEmits<{
   retry: [];
 }>();
 const { t, locale } = useI18n();
+const { data: todayAttendance } =
+  useAttendanceQuery<EmployeeTodayAttendance | null>(() =>
+    props.profile
+      ? attendancePath(
+          `/${encodeURIComponent(props.profile.id)}/today-attendance`,
+          props.attendanceBranchId
+            ? { branchId: props.attendanceBranchId }
+            : undefined,
+        )
+      : "",
+  );
+const attendanceStatusTitle = computed(() => {
+  const attendance = todayAttendance.value;
+  return attendance
+    ? t("attendance.employeeTodayStatus", {
+        status: t(`attendance.${attendance.status}`),
+        branch: attendance.branch.name,
+        date: attendanceDate(attendance.workDate),
+      })
+    : "";
+});
 const client = useEmployeeClient();
 const canManage = computed(
   () => props.profile?.canEdit && !client.store.isReadOnly,

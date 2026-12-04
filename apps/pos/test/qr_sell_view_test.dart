@@ -232,7 +232,13 @@ void main() {
     await openScanner(tester);
     camera.scan('SOUP');
     await tester.pumpAndSettle();
-    expect(find.byType(ProductOptionsDialog), findsOneWidget);
+    expect(
+      find.ancestor(
+        of: find.byType(ProductOptionsDialog),
+        matching: find.byType(BottomSheet),
+      ),
+      findsOneWidget,
+    );
     expect(camera.stops, greaterThanOrEqualTo(1));
     camera.scan('TEA');
     expect(register.sales.cart, isEmpty);

@@ -5,6 +5,7 @@ import 'package:emenu_pos/core/pos_api.dart';
 import 'package:emenu_pos/core/register_database.dart';
 import 'package:emenu_pos/core/register_shift_reports.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
+import 'package:emenu_pos/features/shifts/shift_report_language.dart';
 import 'package:emenu_pos/features/shifts/thermal_report_paper.dart';
 import 'package:emenu_pos/features/shifts/shift_report_printing.dart';
 import 'package:emenu_pos/features/shifts/summary_report_settings.dart';
@@ -51,6 +52,7 @@ class _ReportRegister extends RegisterController {
 
 class _ReportPrinting extends ShiftReportPrinting {
   final jobs = <String>[];
+  List<TicketLine> lines = [];
   List<ReceiptPrinterSettings> devices = const [
     ReceiptPrinterSettings(name: 'Cashier', alias: 'Front Thermal'),
   ];
@@ -64,6 +66,7 @@ class _ReportPrinting extends ShiftReportPrinting {
   @override
   Future<bool> printSystem(List<ThermalReportPage> pages, String title) async {
     jobs.add('system:$title');
+    lines = pages.expand((page) => page.lines).toList();
     return true;
   }
 
@@ -74,6 +77,7 @@ class _ReportPrinting extends ShiftReportPrinting {
     ReceiptPrinterSettings device,
   ) async {
     jobs.add('thermal:${device.name}:$title');
+    lines = pages.expand((page) => page.lines).toList();
     return true;
   }
 }
@@ -336,10 +340,10 @@ void main() {
           previous = index;
         }
         expect(row('POS Profile').amount, day ? 'Front, Patio' : 'Front');
-        expect(row('Date').amount, contains('December 1, 2026'));
+        expect(row('Date').amount, '01/12/2026');
         expect(row('Open By').amount, 'Vanna');
         expect(row('Closed By').amount, 'Dara');
-        expect(row('Closed At').amount, '7:00 PM');
+        expect(row('Closed At').amount, '02/12/2026 · 7:00 PM');
         expect(row('Total Transaction').amount, '2');
         expect(row('Total Guest').amount, '3');
         expect(row('Average Paid Bill').amount, contains('10.00'));
@@ -487,6 +491,89 @@ void main() {
     }
   }
 
+  for (final day in [false, true]) {
+    testWidgets(
+      '${day ? 'working day' : 'shift'} viewer changes language across report tabs',
+      (tester) async {
+        final db = RegisterDatabase(NativeDatabase.memory());
+        addTearDown(db.close);
+        await tester.binding.setSurfaceSize(
+          day ? const Size(390, 844) : const Size(900, 900),
+        );
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final pos = day ? ShiftReportLanguage.km : ShiftReportLanguage.en;
+        final other = day ? ShiftReportLanguage.en : ShiftReportLanguage.km;
+        await tester.pumpWidget(
+          GetMaterialApp(
+            locale: pos.locale,
+            translations: PosTranslations(),
+            home: Scaffold(
+              body: ShiftReportDialog(
+                _ReportRegister(db, _report(day)),
+                day ? 'day' : 'shift',
+                day: day,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        Future<void> chooseLanguage(ShiftReportLanguage language) async {
+          await tester.tap(find.byType(PopupMenuButton<ShiftReportLanguage>));
+          await tester.pumpAndSettle();
+          await tester.tap(
+            find.widgetWithText(
+              CheckedPopupMenuItem<ShiftReportLanguage>,
+              'report_language_${language.name}'.tr,
+            ),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        const summaryTitle = 'report_sales_summary';
+        final periodTitle = day
+            ? 'report_working_day_title'
+            : 'report_shift_title';
+        final dialogTitle = day ? 'report_day_end' : 'shift_report';
+        expect(
+          _previewPages(tester, 'sales').first.lines[1].label,
+          pos.translate(summaryTitle),
+        );
+        await chooseLanguage(other);
+        expect(find.text(other.translate(dialogTitle)), findsOneWidget);
+        final lines = _previewPages(tester, 'sales').expand(
+          (page) => page.lines,
+        );
+        expect(lines.first.label, other.translate(periodTitle));
+        expect(lines.elementAt(1).label, other.translate(summaryTitle));
+        expect(
+          lines
+              .firstWhere((line) => line.label == other.translate('report_date'))
+              .amount,
+          '01/12/2026',
+        );
+        final drawer = find.widgetWithText(
+          Tab,
+          other.translate('report_tab_drawer'),
+        );
+        await tester.ensureVisible(drawer);
+        await tester.tap(drawer);
+        await tester.pumpAndSettle();
+        expect(
+          _previewPages(tester, 'drawer').first.lines[1].label,
+          other.translate('report_drawer_reconciliation'),
+        );
+        await chooseLanguage(ShiftReportLanguage.pos);
+        expect(
+          _previewPages(tester, 'drawer').first.lines[1].label,
+          pos.translate('report_drawer_reconciliation'),
+        );
+        expect(Get.locale, pos.locale);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets(
     'report printing chooses system or thermal destination and can cancel',
     (tester) async {
@@ -521,12 +608,28 @@ void main() {
       await tester.pumpAndSettle();
       expect(printing.jobs, isEmpty);
       await choosePrint();
+      final language = find.byType(DropdownButtonFormField<ShiftReportLanguage>);
+      await tester.tap(language);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Khmer').last);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Browser / System Printer'));
       await tester.pumpAndSettle();
-      expect(printing.jobs, ['system:Sale Summary · shift']);
+      expect(printing.jobs, ['system:សង្ខេបការលក់ · shift']);
+      expect(printing.lines.first.label, 'របាយការណ៍វេន');
+      expect(
+        printing.lines.firstWhere((line) => line.label == 'កាលបរិច្ឆេទ').amount,
+        '01/12/2026',
+      );
+      expect(Get.locale, const Locale('en'));
       await tester.tap(find.widgetWithText(Tab, 'Cash Drawer'));
       await tester.pumpAndSettle();
       await choosePrint();
+      expect(
+        tester.widget<DropdownButtonFormField<ShiftReportLanguage>>(language)
+            .initialValue,
+        ShiftReportLanguage.pos,
+      );
       await tester.tap(find.text('Thermal Printer'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Front Thermal'));
@@ -535,6 +638,7 @@ void main() {
         printing.jobs.last,
         'thermal:Cashier:Drawer reconciliation · shift',
       );
+      expect(printing.lines.first.label, 'Shift Report');
       printing.devices = [];
       await choosePrint();
       await tester.tap(find.text('Thermal Printer'));
@@ -542,6 +646,56 @@ void main() {
       expect(find.text('printer_not_assigned'.tr), findsOneWidget);
       expect(printing.jobs.length, 2);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'manual working day print starts with its saved language on mobile',
+    (tester) async {
+      final db = RegisterDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      await db.saveReportSettings(
+        '',
+        const SummaryReportSettings(printLanguage: ShiftReportLanguage.en),
+        const SummaryReportSettings(printLanguage: ShiftReportLanguage.km),
+      );
+      final printing = _ReportPrinting();
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        GetMaterialApp(
+          translations: PosTranslations(),
+          locale: const Locale('en'),
+          home: Scaffold(
+            body: ShiftReportDialog(
+              _ReportRegister(db, _report(true)),
+              'day',
+              day: true,
+              printingService: printing,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Print report'));
+      await tester.pumpAndSettle();
+      final language = find.byType(DropdownButtonFormField<ShiftReportLanguage>);
+      expect(
+        tester.widget<DropdownButtonFormField<ShiftReportLanguage>>(language)
+            .initialValue,
+        ShiftReportLanguage.km,
+      );
+      await tester.tap(language);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('POS language').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Browser / System Printer'));
+      await tester.pumpAndSettle();
+      expect(printing.lines.first.label, 'Working Day Report');
+      expect(
+        (await db.reportSettings('')).day.printLanguage,
+        ShiftReportLanguage.km,
+      );
     },
   );
 

@@ -63,6 +63,11 @@ void main() {
 
       final appBar = find.byType(RegisterAppBar);
       final tabs = find.byType(OrderDeskTabs);
+      final shiftForm = find.byType(OpenShiftDialogWidget);
+      final shiftSheet = find.ancestor(
+        of: shiftForm,
+        matching: find.byType(BottomSheet),
+      );
       for (final width in [390.0, 1440.0]) {
         tester.view.physicalSize = Size(width, 900);
         await tester.pumpAndSettle();
@@ -72,6 +77,18 @@ void main() {
         expect(dock.hitTestable(), findsOneWidget);
         expect(dockRect.center.dx, closeTo(barRect.center.dx, 1));
         if (width == 1440) expect(dockRect.overlaps(tabsRect), isTrue);
+
+        await tester.tap(dock);
+        await tester.pumpAndSettle();
+        expect(shiftForm, findsOneWidget);
+        if (width == 390) {
+          expect(shiftSheet, findsOneWidget);
+          expect(tester.getRect(shiftSheet).bottom, closeTo(900, 1));
+        } else {
+          expect(find.byType(AlertDialog), findsOneWidget);
+        }
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
 
         context['cashier_shift'] = {'id': 'shift'};
         register.snapshot.refresh();
@@ -106,7 +123,18 @@ void main() {
       expect(tester.getRect(dock).overlaps(tester.getRect(appBar)), isTrue);
       await tester.tap(dock);
       await tester.pumpAndSettle();
-      expect(find.byType(OpenShiftDialogWidget), findsOneWidget);
+      expect(shiftSheet, findsOneWidget);
+      final note = find.widgetWithText(TextField, 'shift_optional_note'.tr);
+      await tester.ensureVisible(note);
+      await tester.enterText(note, 'Opening drawer');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 500);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+      final save = find.widgetWithText(FilledButton, 'save'.tr);
+      expect(save.hitTestable(), findsOneWidget);
+      expect(tester.getRect(save).bottom, lessThanOrEqualTo(400));
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
 

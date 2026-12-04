@@ -7,6 +7,7 @@ export const employeeSettingCategories = {
   departments: "employeeDepartments",
   employmentTypes: "employeeEmploymentTypes",
   separationReasons: "employeeSeparationReasons",
+  leaveTypes: "employeeLeaveTypes",
 } as const;
 export type EmployeeSettingCategory = keyof typeof employeeSettingCategories;
 export const employeeSettingKeys = Object.keys(

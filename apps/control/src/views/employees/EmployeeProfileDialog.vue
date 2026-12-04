@@ -222,6 +222,19 @@
               :label="t('employee.joinDate')"
               :disabled="disabled"
             />
+            <TextInput
+              v-if="!id && canEdit"
+              :model-value="basicSalary"
+              type="number"
+              min="0"
+              :step="basicSalaryCurrency === 'USD' ? '0.01' : '1'"
+              inputmode="decimal"
+              :label="
+                t('employee.basicSalary', { currency: basicSalaryCurrency })
+              "
+              :disabled="disabled"
+              @update:model-value="basicSalary = String($event ?? '')"
+            />
             <Select
               v-model="draft.status"
               :label="t('employee.status')"
@@ -409,6 +422,9 @@ const tabs = useEmployeeProfileTabs();
 const {
   client,
   draft,
+  id,
+  basicSalary,
+  basicSalaryCurrency,
   branchChoices,
   canEdit,
   saving,

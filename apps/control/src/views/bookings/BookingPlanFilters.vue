@@ -56,6 +56,7 @@ async function apply() {
   >
     <DatePicker
       v-model="draft.date"
+      :open-on-focus="false"
       size="lg"
       format="DD/MM/YYYY"
       :clearable="false"

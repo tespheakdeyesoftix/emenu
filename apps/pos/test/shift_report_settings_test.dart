@@ -8,6 +8,7 @@ import 'package:emenu_pos/core/register_database.dart';
 import 'package:emenu_pos/features/printing/receipt_printer.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
 import 'package:emenu_pos/features/settings/widgets/working_day_and_shift_report_setting.dart';
+import 'package:emenu_pos/features/shifts/shift_report_language.dart';
 import 'package:emenu_pos/features/shifts/shift_report_printing.dart';
 import 'package:emenu_pos/features/shifts/summary_report_settings.dart';
 import 'package:emenu_pos/features/shifts/thermal_report_paper.dart';
@@ -99,8 +100,9 @@ void main() {
         autoPrintReports: {ShiftReportType.sales, ShiftReportType.transactions},
         hidden: {'report_void_bills'},
         printerId: front.identity,
+        printLanguage: ShiftReportLanguage.km,
       ),
-      const SummaryReportSettings(),
+      const SummaryReportSettings(printLanguage: ShiftReportLanguage.en),
     );
     await first.customStatement(
       'INSERT INTO summary_report_settings(profile_id,settings) VALUES(?,?)',
@@ -115,6 +117,8 @@ void main() {
       final prefs = await reopened.reportSettings('front');
       expect(prefs.shift.shows('report_void_bills'), isFalse);
       expect(prefs.shift.printerId, front.identity);
+      expect(prefs.shift.printLanguage, ShiftReportLanguage.km);
+      expect(prefs.day.printLanguage, ShiftReportLanguage.en);
       expect(prefs.shift.autoPrintReports, {
         ShiftReportType.sales,
         ShiftReportType.transactions,
@@ -124,6 +128,8 @@ void main() {
       final legacy = await reopened.reportSettings('legacy');
       expect(legacy.shift.autoPrintReports, {ShiftReportType.sales});
       expect(legacy.day.autoPrintReports, isEmpty);
+      expect(legacy.shift.printLanguage, ShiftReportLanguage.pos);
+      expect(legacy.day.printLanguage, ShiftReportLanguage.pos);
     } finally {
       await reopened.close();
     }
@@ -192,10 +198,7 @@ void main() {
     expect(reads, 1);
     expect(
       register.reportPrinting.jobs.map((job) => job.labels[1]),
-      [
-        ShiftReportType.transactions.label.tr,
-        ShiftReportType.drawer.label.tr,
-      ],
+      ['Sale Transaction', 'Drawer reconciliation'],
     );
   });
 
@@ -222,6 +225,16 @@ void main() {
       );
       await tester.tap(find.text('Settings'));
       await tester.pumpAndSettle();
+      final language = find.byType(DropdownButtonFormField<ShiftReportLanguage>);
+      Future<void> chooseLanguage(String name) async {
+        await tester.ensureVisible(language);
+        await tester.tap(language);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(name).last);
+        await tester.pumpAndSettle();
+      }
+
+      await chooseLanguage('Khmer');
       final sales = find.widgetWithText(SwitchListTile, 'Sale Summary');
       final transactions = find.widgetWithText(SwitchListTile, 'Sale Transaction');
       await tester.tap(sales);
@@ -246,9 +259,15 @@ void main() {
       await tester.tap(workingDay);
       await tester.pumpAndSettle();
       expect(
+        tester.widget<DropdownButtonFormField<ShiftReportLanguage>>(language)
+            .initialValue,
+        ShiftReportLanguage.pos,
+      );
+      expect(
         tester.widget<SwitchListTile>(sales).value,
         isFalse,
       );
+      await chooseLanguage('English');
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       final prefs = await db.reportSettings(fixture.profileId);
@@ -257,6 +276,8 @@ void main() {
         ShiftReportType.transactions,
       });
       expect(prefs.shift.printerId, front.identity);
+      expect(prefs.shift.printLanguage, ShiftReportLanguage.km);
+      expect(prefs.day.printLanguage, ShiftReportLanguage.en);
       expect(prefs.shift.shows('report_sale_breakdown'), isFalse);
       expect(prefs.day.shows('report_sale_breakdown'), isTrue);
       expect(prefs.day.autoPrintReports, isEmpty);
@@ -269,6 +290,9 @@ void main() {
   );
 
   test('confirmed offline shift and day closes print their own selected sections and printer', () async {
+    final previousLocale = Get.locale;
+    Get.locale = const Locale('en');
+    addTearDown(() => Get.locale = previousLocale);
     await db.startStoreAuthority('epoch', 'Asia/Phnom_Penh');
     final raw = fixture.snapshot('old');
     raw['context']['capabilities']['shift_management'] = true;
@@ -298,6 +322,7 @@ void main() {
         hidden: {'report_sale_breakdown'},
         autoPrintReports: {ShiftReportType.sales, ShiftReportType.transactions},
         printerId: front.identity,
+        printLanguage: ShiftReportLanguage.km,
       ),
       SummaryReportSettings(
         hidden: {'report_payment_breakdown'},
@@ -307,6 +332,7 @@ void main() {
           ShiftReportType.drawer,
         },
         printerId: office.identity,
+        printLanguage: ShiftReportLanguage.en,
       ),
     );
     expect(
@@ -342,8 +368,8 @@ void main() {
     expect(
       jobs.where((job) => job.printer == front.name).map((job) => job.labels[1]),
       [
-        ShiftReportType.sales.label.tr,
-        ShiftReportType.transactions.label.tr,
+        ShiftReportLanguage.km.translate(ShiftReportType.sales.label),
+        ShiftReportLanguage.km.translate(ShiftReportType.transactions.label),
       ],
       reason: register.message.value,
     );
@@ -356,11 +382,15 @@ void main() {
       ],
       reason: register.message.value,
     );
-    final shift = jobs.firstWhere((job) => job.printer == front.name).labels;
-    final day = jobs.firstWhere((job) => job.printer == office.name).labels;
-    expect(shift, isNot(contains('report_sale_breakdown'.tr)));
-    expect(shift, contains('report_payment_breakdown'.tr));
-    expect(day, contains('report_sale_breakdown'.tr));
-    expect(day, isNot(contains('report_payment_breakdown'.tr)));
+    final shift = jobs.firstWhere((job) => job.printer == front.name);
+    final day = jobs.firstWhere((job) => job.printer == office.name);
+    const khmer = ShiftReportLanguage.km;
+    expect(shift.title, startsWith(khmer.translate('report_shift_title')));
+    expect(shift.labels, isNot(contains(khmer.translate('report_sale_breakdown'))));
+    expect(shift.labels, contains(khmer.translate('report_payment_breakdown')));
+    expect(day.title, startsWith('Working Day Report'));
+    expect(day.labels, contains('Sale Breakdown'));
+    expect(day.labels, isNot(contains('Payment Breakdown')));
+    expect(Get.locale, const Locale('en'));
   });
 }

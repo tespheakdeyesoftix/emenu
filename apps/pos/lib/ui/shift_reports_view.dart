@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:get/get.dart';
 import 'package:timezone/timezone.dart' as tz;
 import '../shared/mobile_pull_to_refresh.dart';
 export '../features/shifts/shift_report_ticket.dart';
+import '../features/shifts/shift_report_language.dart';
 import '../features/shifts/shift_report_ticket.dart';
 import '../features/shifts/summary_report_settings.dart';
 
@@ -1291,6 +1293,7 @@ class _ShiftReportDialogState extends State<ShiftReportDialog>
   late final savedSettings = widget.controller.database.reportSettings(widget.controller.installation.value?.profileId ?? '');
   final generatedAt = DateTime.now().toUtc();
   ShiftReportType type = ShiftReportType.sales;
+  ShiftReportLanguage previewLanguage = ShiftReportLanguage.pos;
   late final report = _loadReport(products: false);
   late final productReport = _loadReport(products: true);
   bool printing = false;
@@ -1361,19 +1364,26 @@ class _ShiftReportDialogState extends State<ShiftReportDialog>
     }
   }
 
-  Future<void> _print(List<ThermalReportPage> pages) async {
+  Future<void> _print(ShiftReportType item, Json data) async {
     if (printing) return;
     setState(() {
       printing = true;
       status = null;
     });
     try {
-      final title = '${type.label.tr} · ${widget.id}';
+      var printLanguage = settings.printLanguage;
       final method = await showDialog<_ReportPrintMethod>(
         context: context,
         builder: (ctx) => SimpleDialog(
           title: Text('report_print_method'.tr),
           children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 8, 24, 12),
+              child: ShiftReportLanguageField(
+                initialValue: printLanguage,
+                onChanged: (language) => printLanguage = language,
+              ),
+            ),
             ListTile(
               leading: const Icon(Icons.print_outlined),
               title: Text('report_print_system'.tr),
@@ -1390,6 +1400,16 @@ class _ShiftReportDialogState extends State<ShiftReportDialog>
         ),
       );
       if (method == null || !mounted) return;
+      final language = printLanguage.resolved;
+      final material = await language.loadMaterialLocalizations();
+      if (!mounted) return;
+      final pages = _pagesFor(
+        item,
+        data,
+        material: material,
+        translate: language.translate,
+      );
+      final title = '${language.translate(item.label)} · ${widget.id}';
       final bool sent;
       if (method == _ReportPrintMethod.system) {
         sent = await printService.printSystem(pages, title);
@@ -1433,28 +1453,36 @@ class _ShiftReportDialogState extends State<ShiftReportDialog>
   Future<Json> _reportFor(ShiftReportType item) =>
       item == ShiftReportType.products ? productReport : report;
 
-  List<ThermalReportPage> _pagesFor(ShiftReportType item, Json data) =>
-      ThermalReportPage.paginate(
-        shiftReportLines(
-          MaterialLocalizations.of(context),
-          data,
-          jsonObject(widget.controller.context['business']),
-          item,
-          day: widget.day,
-          settings: settings,
-          use24: MediaQuery.alwaysUse24HourFormatOf(context),
-          generatedAt: generatedAt,
-          register: widget.controller.context['profile']?['name']?.toString(),
-          branch: widget.controller.context['profile']?['branch_name']
-              ?.toString(),
-          manager: const {
-            'owner',
-            'manager',
-          }.contains(widget.controller.operator.value?.role),
-        ),
-      );
+  List<ThermalReportPage> _pagesFor(
+    ShiftReportType item,
+    Json data, {
+    required MaterialLocalizations material,
+    required String Function(String) translate,
+  }) => ThermalReportPage.paginate(
+    shiftReportLines(
+      material,
+      data,
+      jsonObject(widget.controller.context['business']),
+      item,
+      day: widget.day,
+      settings: settings,
+      use24: MediaQuery.alwaysUse24HourFormatOf(context),
+      generatedAt: generatedAt,
+      register: widget.controller.context['profile']?['name']?.toString(),
+      branch: widget.controller.context['profile']?['branch_name']?.toString(),
+      manager: const {
+        'owner',
+        'manager',
+      }.contains(widget.controller.operator.value?.role),
+      dateFormat: formatShiftReportDate,
+      translate: translate,
+    ),
+  );
 
-  Widget _preview(ShiftReportType item) => FutureBuilder<Json>(
+  Widget _preview(
+    ShiftReportType item,
+    ShiftReportLanguage language,
+  ) => FutureBuilder<Json>(
     future: _reportFor(item),
     builder: (context, snapshot) {
       if (snapshot.hasError) {
@@ -1463,7 +1491,12 @@ class _ShiftReportDialogState extends State<ShiftReportDialog>
       if (!snapshot.hasData) {
         return const Center(child: CircularProgressIndicator());
       }
-      final pages = _pagesFor(item, snapshot.data!);
+      final pages = _pagesFor(
+        item,
+        snapshot.data!,
+        material: MaterialLocalizations.of(context),
+        translate: language.translate,
+      );
       return SingleChildScrollView(
         key: PageStorageKey('shift-report-scroll-${item.name}'),
         padding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
@@ -1478,6 +1511,22 @@ class _ShiftReportDialogState extends State<ShiftReportDialog>
         ),
       );
     },
+  );
+
+  Widget _languageMenu() => PopupMenuButton<ShiftReportLanguage>(
+    tooltip: 'language'.tr,
+    icon: const Icon(Icons.language),
+    initialValue: previewLanguage,
+    enabled: !printing,
+    onSelected: (language) => setState(() => previewLanguage = language),
+    itemBuilder: (_) => [
+      for (final language in ShiftReportLanguage.values)
+        CheckedPopupMenuItem(
+          value: language,
+          checked: language == previewLanguage,
+          child: Text('report_language_${language.name}'.tr),
+        ),
+    ],
   );
 
   Future<void> _reopen() async {
@@ -1503,12 +1552,19 @@ class _ShiftReportDialogState extends State<ShiftReportDialog>
       final data = snapshot.connectionState == ConnectionState.done
           ? snapshot.data
           : null;
-      final title = (widget.day ? 'report_day_end' : 'shift_report').tr;
-      final pages = data == null
-          ? <ThermalReportPage>[]
-          : _pagesFor(type, data);
+      final language = previewLanguage.resolved;
+      final title = language.translate(
+        widget.day ? 'report_day_end' : 'shift_report',
+      );
       return ResponsiveFormDialog(
-        title: Text(title),
+        title: Row(
+          children: [
+            Expanded(
+              child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+            _languageMenu(),
+          ],
+        ),
         content: SizedBox(
           width: 500,
           height: usesFullScreenDetail(context)
@@ -1533,22 +1589,27 @@ class _ShiftReportDialogState extends State<ShiftReportDialog>
                       labelPadding: const EdgeInsets.symmetric(horizontal: 8),
                       tabs: [
                         for (final item in ShiftReportType.values)
-                          Tab(text: item.tabLabel.tr),
+                          Tab(text: language.translate(item.tabLabel)),
                       ],
                     );
                   },
                 ),
               ),
               Expanded(
-                child: TabBarView(
-                  controller: tabs,
-                  physics: printing
-                      ? const NeverScrollableScrollPhysics()
-                      : null,
-                  children: [
-                    for (final item in ShiftReportType.values)
-                      Builder(builder: (_) => _preview(item)),
-                  ],
+                child: Localizations.override(
+                  context: context,
+                  locale: language.locale,
+                  delegates: const [GlobalMaterialLocalizations.delegate],
+                  child: TabBarView(
+                    controller: tabs,
+                    physics: printing
+                        ? const NeverScrollableScrollPhysics()
+                        : null,
+                    children: [
+                      for (final item in ShiftReportType.values)
+                        _preview(item, language),
+                    ],
+                  ),
                 ),
               ),
               if (status != null) RegisterNotice(status),
@@ -1572,7 +1633,7 @@ class _ShiftReportDialogState extends State<ShiftReportDialog>
             RegisterButton(
               'shift_print',
               icon: Icons.print_outlined,
-              onPressed: printing ? null : () => _print(pages),
+              onPressed: printing ? null : () => _print(type, data),
             ),
         ],
       );

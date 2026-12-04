@@ -5,6 +5,7 @@ import '../../../core/pos_api.dart';
 import '../../../shared/detail_dialog.dart';
 import '../../printing/receipt_printer.dart';
 import '../../register/register_controller.dart';
+import '../../shifts/shift_report_language.dart';
 import '../../shifts/summary_report_settings.dart';
 
 class WorkingDayAndShiftReportSetting extends StatefulWidget {
@@ -127,6 +128,15 @@ class _ReportSettingState extends State<WorkingDayAndShiftReportSetting> {
                       'report_auto_print'.tr,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
+                    ShiftReportLanguageField(
+                      key: ValueKey((editingDay, 'printLanguage')),
+                      initialValue: selected.printLanguage,
+                      onChanged: saving
+                          ? null
+                          : (language) => _change(
+                              selected.copyWith(printLanguage: language),
+                            ),
+                    ),
                     for (final type in ShiftReportType.values)
                       SwitchListTile.adaptive(
                         contentPadding: EdgeInsets.zero,
@@ -142,11 +152,7 @@ class _ReportSettingState extends State<WorkingDayAndShiftReportSetting> {
                                   reports.remove(type);
                                 }
                                 _change(
-                                  SummaryReportSettings(
-                                    hidden: selected.hidden,
-                                    autoPrintReports: reports,
-                                    printerId: selected.printerId,
-                                  ),
+                                  selected.copyWith(autoPrintReports: reports),
                                 );
                               },
                       ),
@@ -177,10 +183,9 @@ class _ReportSettingState extends State<WorkingDayAndShiftReportSetting> {
                       onChanged: saving
                           ? null
                           : (id) => _change(
-                              SummaryReportSettings(
-                                hidden: selected.hidden,
-                                autoPrintReports: selected.autoPrintReports,
-                                printerId: id == '' ? null : id,
+                              selected.copyWith(
+                                printerId: id,
+                                clearPrinter: id == '',
                               ),
                             ),
                     ),
@@ -211,13 +216,7 @@ class _ReportSettingState extends State<WorkingDayAndShiftReportSetting> {
                                 } else {
                                   hidden.add(section);
                                 }
-                                _change(
-                                  SummaryReportSettings(
-                                    hidden: hidden,
-                                    autoPrintReports: selected.autoPrintReports,
-                                    printerId: selected.printerId,
-                                  ),
-                                );
+                                _change(selected.copyWith(hidden: hidden));
                               },
                       ),
                   ],

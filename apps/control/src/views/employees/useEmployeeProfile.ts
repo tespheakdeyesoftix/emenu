@@ -62,6 +62,8 @@ export function useEmployeeProfile(
   const canEdit = computed(
     () => !client.store.isReadOnly && (profile?.canEdit ?? true),
   );
+  const basicSalary = ref("");
+  const basicSalaryCurrency = computed(() => client.store.business.currency);
   const saving = ref(false);
   const formError = ref("");
   const photoError = ref("");
@@ -211,6 +213,11 @@ export function useEmployeeProfile(
         endpoint,
         jsonRequest(id.value ? "PATCH" : "POST", {
           ...draft,
+          ...(!id.value &&
+            basicSalary.value !== "" && {
+              basicSalary: Number(basicSalary.value),
+              basicSalaryCurrency: basicSalaryCurrency.value,
+            }),
           revision: revision.value || undefined,
           ...(managerChanged.value && {
             reportsToEmployeeId: selectedManager.value?.id ?? null,
@@ -253,6 +260,8 @@ export function useEmployeeProfile(
   return {
     client,
     draft,
+    basicSalary,
+    basicSalaryCurrency,
     id,
     branchChoices,
     canEdit,

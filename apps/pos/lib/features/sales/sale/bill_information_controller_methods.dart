@@ -183,6 +183,7 @@ extension BillInformationMethods on SaleController {
       max: 1000,
       label: 'guest_cover'.tr,
       confirmText: 'save'.tr,
+      keypadOnlyOnMobile: true,
     ))?.toInt();
     if (context.mounted &&
         !isClosed &&

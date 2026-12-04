@@ -84,6 +84,10 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'open_shift'.tr));
       await tester.pumpAndSettle();
       expect(shiftDialog, findsOneWidget);
+      expect(
+        find.ancestor(of: shiftDialog, matching: find.byType(BottomSheet)),
+        findsOneWidget,
+      );
       expect(warning, findsNothing);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();

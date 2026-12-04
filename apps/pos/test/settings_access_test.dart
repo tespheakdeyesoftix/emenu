@@ -276,7 +276,7 @@ void main() {
     });
   }
 
-  testWidgets('each signed-in role can open selling settings and the rate editor from the menu', (
+  testWidgets('selling settings are available while the rate editor requires permission', (
     tester,
   ) async {
     SaleBinding(register).dependencies();
@@ -287,8 +287,21 @@ void main() {
         home: const Scaffold(body: SaleScreenSettingsMenu()),
       ),
     );
-    for (final role in ['owner', 'manager', 'cashier', 'staff']) {
+    for (final (role, grant, allowed) in <(String, bool?, bool)>[
+      ('owner', false, true),
+      ('manager', null, false),
+      ('manager', false, false),
+      ('manager', true, true),
+      ('cashier', true, true),
+      ('staff', false, false),
+    ]) {
+      register.snapshot.value!['context']['operator'] = {
+        'id': role,
+        'role': role,
+        'permissions': {'allow_change_currency_exchange_rate': ?grant},
+      };
       register.operator.value = actor(role);
+      register.snapshot.refresh();
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('sale-screen-settings-menu')));
       await tester.pumpAndSettle();
@@ -297,7 +310,10 @@ void main() {
             widget is PopupMenuItem<String> && widget.value == 'settings',
       );
       expect(settings, findsOneWidget);
-      expect(find.text('Change exchange rate'), findsOneWidget);
+      expect(
+        find.text('Change exchange rate'),
+        allowed ? findsOneWidget : findsNothing,
+      );
       expect(
         find.byWidgetPredicate(
           (widget) =>
@@ -310,6 +326,7 @@ void main() {
       expect(find.byType(SaleScreenSettingDialogWidget), findsOneWidget);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
+      if (!allowed) continue;
       await tester.tap(find.byKey(const ValueKey('sale-screen-settings-menu')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Change exchange rate'));

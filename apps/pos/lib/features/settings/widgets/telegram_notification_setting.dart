@@ -220,7 +220,7 @@ class _TelegramSettingsDialogState extends State<_TelegramSettingsDialog> {
           for (final language in TelegramReportLanguage.values)
             DropdownMenuItem(
               value: language,
-              child: Text('telegram_report_language_${language.name}'.tr),
+              child: Text('report_language_${language.name}'.tr),
             ),
         ],
         onChanged: canEdit

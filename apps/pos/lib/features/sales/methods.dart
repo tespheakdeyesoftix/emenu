@@ -35,8 +35,12 @@ extension SaleMethods on SaleController {
       });
       if (jsonRows(product['portions']).isEmpty && jsonRows(product['modifier_groups']).isEmpty) return line;
     }
-    final selected = await showDialog<CartLine>(context: context,
-      builder: (_) => ProductOptionsDialog(product, service.currency, line));
+    final selected = await ProductOptionsDialog.open(
+      context,
+      product,
+      service.currency,
+      line,
+    );
     if (!context.mounted || selected == null || !current()) return null;
     return open ? selected.withLineEdits(line!.lineEdits) : selected;
   }

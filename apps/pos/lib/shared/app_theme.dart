@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'cart_colors.dart';
+
 abstract final class AppColors {
   static const canvas = Color(0xfff5f5f5);
   static const ink = Color(0xff171717);
@@ -19,7 +21,16 @@ abstract final class AppColors {
 }
 
 abstract final class AppTheme {
-  static final light = _build(_defaultColors, canvas: AppColors.canvas);
+  static final light = _build(
+    _defaultColors,
+    canvas: AppColors.canvas,
+    cartColors: CartColors(
+      infoChip: _defaultColors.secondaryContainer,
+      orderHeader: _defaultColors.inverseSurface,
+      onOrderHeader: _defaultColors.onInverseSurface,
+      compactFooter: Colors.black,
+    ),
+  );
 
   static final _defaultColors =
       ColorScheme.fromSeed(
@@ -92,10 +103,23 @@ abstract final class AppTheme {
       onErrorContainer: _defaultColors.onErrorContainer,
       surfaceTint: Colors.transparent,
     );
-    return _build(colors, canvas: tint(background, .075));
+    return _build(
+      colors,
+      canvas: tint(background, .075),
+      cartColors: CartColors(
+        infoChip: colors.primaryContainer,
+        orderHeader: colors.secondary,
+        onOrderHeader: colors.onSecondary,
+        compactFooter: colors.primary,
+      ),
+    );
   }
 
-  static ThemeData _build(ColorScheme colors, {required Color canvas}) {
+  static ThemeData _build(
+    ColorScheme colors, {
+    required Color canvas,
+    required CartColors cartColors,
+  }) {
     final base = ThemeData(
       useMaterial3: true,
       colorScheme: colors,
@@ -151,6 +175,7 @@ abstract final class AppTheme {
       borderSide: BorderSide(color: colors.outline),
     );
     return base.copyWith(
+      extensions: [cartColors],
       scaffoldBackgroundColor: canvas,
       textTheme: text,
       visualDensity: VisualDensity.standard,

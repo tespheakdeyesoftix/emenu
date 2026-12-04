@@ -3,6 +3,7 @@ import 'package:get/get.dart';
 
 import '../../../../core/currency_format.dart';
 import '../../../../core/pricing.dart';
+import '../../../../shared/cart_colors.dart';
 import '../../sale_controller.dart';
 
 class CartFooter extends GetView<SaleController> {
@@ -73,7 +74,7 @@ class CartFooter extends GetView<SaleController> {
             ),
     );
     return Material(
-      color: inSheet ? Colors.black : colors.primary,
+      color: inSheet ? CartColors.of(context).compactFooter : colors.primary,
       borderRadius: BorderRadius.circular(inSheet ? 12 : 16),
       clipBehavior: Clip.antiAlias,
       elevation: onOpenCart == null ? 0 : 4,

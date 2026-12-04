@@ -61,6 +61,11 @@ const aliases: Partial<Record<ControlPage, string>> = {
   workingDays: "working days opening closing cash summary",
   cashierShifts: "cashier shifts cash floats closing counts variance reason",
   orders: "online orders QR orders delivery status",
+  employeeAttendance: "staff attendance check in check out late early shifts present absent day off",
+  employeeShiftAssignments: "employee staff shift assignment weekly schedule roster branch weekdays effective dates",
+  employeeLeaveRequests: "staff leave requests approve reject time off",
+  employeeShiftSettings: "employee shift template afternoon night overnight branch",
+  employeeLeaveTypes: "employee leave type options settings",
   users:
     "users staff members permissions access branch grants void bills currency exchange",
   business: "business information currency tax logo address contacts settings",

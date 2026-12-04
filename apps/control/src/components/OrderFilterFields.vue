@@ -4,6 +4,7 @@
       <label :for="dateInputId" class="sr-only">{{ t("pages.orders.dateRange") }}</label>
       <DateRangePicker
         :id="dateInputId"
+        :open-on-focus="false"
         :model-value="filters.dateRange"
         :placeholder="t('pages.orders.dateRange')"
         size="lg"

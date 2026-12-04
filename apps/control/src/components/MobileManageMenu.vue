@@ -33,26 +33,20 @@
         >
           <MobileWorkspaceRow
             v-if="sectionKind(group.id, section)"
-            :label="
-              t(
-                sectionKind(group.id, section) === 'settings'
-                  ? 'nav.settings'
-                  : 'nav.reports',
-              )
-            "
-            :aria-expanded="Boolean(expanded[index])"
+            :label="t(`nav.${sectionKind(group.id, section)}`)"
+            :aria-expanded="sectionExpanded(index, section)"
             :aria-controls="`mobile-manage-section-${menuId}-${index}`"
-            @click="expanded[index] = !expanded[index]"
+            @click="expanded[index] = !sectionExpanded(index, section)"
           >
             <template #suffix
               ><ChevronDown
                 aria-hidden="true"
                 class="size-4 text-ink-gray-5"
-                :class="{ 'rotate-180': expanded[index] }"
+                :class="{ 'rotate-180': sectionExpanded(index, section) }"
             /></template>
           </MobileWorkspaceRow>
           <div
-            v-show="!sectionKind(group.id, section) || expanded[index]"
+            v-show="!sectionKind(group.id, section) || sectionExpanded(index, section)"
             :id="`mobile-manage-section-${menuId}-${index}`"
             class="divide-y divide-outline-gray-1"
           >
@@ -135,6 +129,7 @@ import {
 } from "../composables/useWorkspaceNavigation";
 import { useWorkspaceShell } from "../composables/workspaceShellContext";
 import type { ControlModule } from "../../../../shared/controlNavigation";
+import type { ControlPage } from "../../../../shared/controlPages";
 
 const { t } = useI18n();
 const props = defineProps<{
@@ -166,6 +161,9 @@ const bookingPages = computed(() =>
   ),
 );
 const expanded = ref<Record<number, boolean>>({});
+function sectionExpanded(index: number, section: ControlPage[]) {
+  return expanded.value[index] ?? (group.value?.id === "employees" && sectionKind("employees", section) === "attendance");
+}
 const bookingsOpen = ref(false);
 
 watch(

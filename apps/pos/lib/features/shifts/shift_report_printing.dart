@@ -2,8 +2,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:get/get.dart';
 
 import '../../core/pos_api.dart';
 import '../../core/register_database.dart'
@@ -84,11 +82,13 @@ class ShiftReportPrinting {
       includeBills: types.any((type) => type.needsBills),
       includeProducts: types.contains(ShiftReportType.products),
     );
-    final locale = Get.locale ?? const Locale('en');
-    final material = await GlobalMaterialLocalizations.delegate.load(locale);
+    final language = settings.printLanguage.resolved;
+    final material = await language.loadMaterialLocalizations();
     final generatedAt = DateTime.now().toUtc();
     final reference = shiftReportReference(id, data['document_number']);
-    final period = (day ? 'report_working_day_title' : 'report_shift_title').tr;
+    final period = language.translate(
+      day ? 'report_working_day_title' : 'report_shift_title',
+    );
     (Object, StackTrace)? firstFailure;
     for (final type in types) {
       try {
@@ -108,10 +108,12 @@ class ShiftReportPrinting {
               WidgetsBinding.instance.platformDispatcher.alwaysUse24HourFormat,
           register: context['profile']?['name']?.toString(),
           branch: context['profile']?['branch_name']?.toString(),
+          dateFormat: formatShiftReportDate,
+          translate: language.translate,
         );
         final sent = await printThermal(
           ThermalReportPage.paginate(lines),
-          '$period · ${type.label.tr} · $reference',
+          '$period · ${language.translate(type.label)} · $reference',
           device,
         );
         if (!sent) throw const FormatException('PRINT_FAILED');

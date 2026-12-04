@@ -9,6 +9,7 @@
     <DateRangePicker
       v-if="field === 'dateRange'"
       :model-value="model.dateRange"
+      :open-on-focus="false"
       size="lg"
       variant="outline"
       format="DD/MM/YYYY"

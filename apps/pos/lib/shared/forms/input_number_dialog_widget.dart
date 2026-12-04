@@ -13,6 +13,7 @@ class InputNumberDialogWidget extends StatefulWidget {
     required this.title,
     this.isFloat = false,
     this.useDeviceKeyboardOnMobile = false,
+    this.keypadOnlyOnMobile = false,
     this.decimalPlaces,
     this.value,
     this.min,
@@ -31,6 +32,7 @@ class InputNumberDialogWidget extends StatefulWidget {
   final String title;
   final bool isFloat;
   final bool useDeviceKeyboardOnMobile;
+  final bool keypadOnlyOnMobile;
   final int? decimalPlaces;
   final num? value, min, max;
   final String? label, confirmText;
@@ -141,6 +143,9 @@ class _InputNumberDialogWidgetState extends State<InputNumberDialogWidget> {
     super.dispose();
   }
 
+  bool _allowsTyping(BuildContext context) =>
+      !widget.keypadOnlyOnMobile || !usesMobileNumberKeyboard(context);
+
   @override
   Widget build(BuildContext context) => AlertDialog(
     scrollable: true,
@@ -155,7 +160,8 @@ class _InputNumberDialogWidgetState extends State<InputNumberDialogWidget> {
             controller: input,
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.headlineSmall,
-            autofocus: true,
+            enabled: _allowsTyping(context),
+            autofocus: _allowsTyping(context),
             keyboardType: TextInputType.numberWithOptions(
               decimal: widget.isFloat,
               signed: _allowNegative,
@@ -216,7 +222,8 @@ class _InputNumberDialogWidgetState extends State<InputNumberDialogWidget> {
                 ),
               ),
             ),
-          if (!widget.useDeviceKeyboardOnMobile ||
+          if (widget.keypadOnlyOnMobile ||
+              !widget.useDeviceKeyboardOnMobile ||
               !usesMobileNumberKeyboard(context)) ...[
             NumberPad(
               clearLabel: 'clear_count',

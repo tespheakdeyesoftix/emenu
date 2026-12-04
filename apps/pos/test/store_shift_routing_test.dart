@@ -1,14 +1,19 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:emenu_pos/core/api_endpoint.dart';
 import 'package:emenu_pos/core/pos_api.dart';
 import 'package:emenu_pos/core/register_access.dart';
+import 'package:emenu_pos/core/register_authority.dart';
 import 'package:emenu_pos/core/register_database.dart';
 import 'package:emenu_pos/core/register_network.dart';
 import 'package:emenu_pos/core/store_host.dart';
 import 'package:emenu_pos/core/store_transport.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
+import 'package:emenu_pos/features/sales/sale/sale_service.dart'
+    show SaleDraftMethods;
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -16,8 +21,14 @@ import 'package:timezone/data/latest_all.dart' as tz;
 
 import 'register_authority_test.dart' as fixture;
 
+class _RealHttp extends HttpOverrides {}
+
 class _Access extends RegisterAccess {
   _Access(super.database);
+  @override
+  Future<String?> passwordSessionForOperator(String operatorId) async =>
+      'test-device-session';
+
   @override
   Future<T> withSession<T>(
     PosApi api,
@@ -89,7 +100,22 @@ class _SetupNetwork extends RegisterNetwork {
   }
 }
 
+Future<void> _seedLocalDrafts(_Register register) async {
+  final database = register.database;
+  await database.saveCartDraft(
+    operatorId: 'owner',
+    profileId: fixture.profileId,
+    billId: null,
+    payload: '{"table_id":"table","note":"Parked draft"}',
+  );
+  await database.parkTableDraft('owner', fixture.profileId, 'table');
+  await register.sales.loadCart(register.operator.value!);
+  expect(register.hasParkedTable('table'), isTrue);
+  expect(register.sales.setSaleNote('Current draft'), isTrue);
+}
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(tz.initializeTimeZones);
   for (final occupied in [false, true]) {
     test(
@@ -133,6 +159,7 @@ void main() {
           ..operator.value = await db.operatorById('owner')
           ..snapshot.value = raw;
         addTearDown(register.stop);
+        await _seedLocalDrafts(register);
         await register.setupOfflineServer();
         expect(register.hosting.value, !occupied);
         expect(
@@ -149,9 +176,85 @@ void main() {
           register.message.value,
           occupied ? 'STORE_ASSIGNED_ELSEWHERE' : null,
         );
+        expect(register.hasCartDraft, occupied);
+        expect(register.hasParkedTable('table'), occupied);
+        expect((await db.localResetPreview()).drafts, occupied ? 2 : 0);
       },
     );
   }
+
+  test(
+    'pairing clears local carts only after the server accepts the till',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final db = RegisterDatabase(NativeDatabase.memory());
+      final hostDb = RegisterDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      addTearDown(hostDb.close);
+      await fixture.prepare(db);
+      await fixture.prepare(hostDb);
+      final api = PosApi('https://pos.example.test');
+      addTearDown(api.close);
+      final register = _Register(db, api)
+        ..installation.value = await db.installation()
+        ..operator.value = await db.operatorById('owner')
+        ..snapshot.value = await db.readSnapshot(fixture.profileId);
+      addTearDown(register.stop);
+      final host = StoreHost(
+        RegisterAuthority(hostDb),
+        StoreCertificate.generate(),
+        verifyPosSession: (_) async => {
+          'business': {'id': 'store'},
+          'profile': {'id': fixture.profileId, 'branch_id': 'branch'},
+          'operator': {'id': 'owner', 'role': 'owner', 'name': 'Owner'},
+        },
+      );
+      await host.start(address: InternetAddress.loopbackIPv4, port: 0);
+      addTearDown(host.close);
+      final stale = host.invitation('127.0.0.1');
+      final current = host.invitation('127.0.0.1');
+      Future<void> pair(StoreInvitation invitation) =>
+          HttpOverrides.runWithHttpOverrides(
+            () => register.pairStore(invitation.encode(), 'Second till'),
+            _RealHttp(),
+          );
+      await _seedLocalDrafts(register);
+
+      await pair(stale);
+      expect(register.message.value, 'PAIRING_EXPIRED');
+      expect(await db.networkSettings(), isNull);
+      expect((await db.localResetPreview()).drafts, 2);
+      expect(register.hasCartDraft, isTrue);
+      expect(register.sales.add(CartLine(fixture.coffee)), isNotNull);
+
+      await db
+          .into(db.heldBills)
+          .insert(
+            HeldBillsCompanion.insert(
+              id: 'held-bill',
+              profileId: fixture.profileId,
+              payload: '{}',
+              updatedAt: DateTime.now().toUtc(),
+            ),
+          );
+      await pair(current);
+      expect(register.message.value, 'STORE_HAS_SALES');
+      final blocked = await db.localResetPreview();
+      expect(blocked.held, 1);
+      expect(blocked.drafts, 2);
+      await db.delete(db.heldBills).go();
+
+      await pair(current);
+      expect(register.message.value, isNull);
+      expect(register.paired.value, isTrue);
+      expect((await db.networkSettings())?.mode, 'till');
+      expect((await db.localResetPreview()).drafts, 0);
+      expect(register.hasCartDraft, isFalse);
+      expect(register.cart, isEmpty);
+      expect(register.hasParkedTable('table'), isFalse);
+    },
+  );
+
   for (final scenario in [
     'owned branch',
     'other register',
@@ -284,6 +387,7 @@ void main() {
   for (final scenario in [
     'saved authority',
     'recover unused authority',
+    'recover pending setup with drafts',
     'recover day and shift',
     'another device',
     'missing operation history',
@@ -311,6 +415,9 @@ void main() {
           .insert(StoreNetworkSettingsCompanion.insert(mode: 'host'));
       if (scenario == 'saved authority') {
         await db.startStoreAuthority('epoch', 'Asia/Phnom_Penh');
+      }
+      if (scenario == 'recover pending setup with drafts') {
+        await db.prepareStoreClaim('Asia/Phnom_Penh');
       }
       if (scenario == 'orphaned local events') {
         await db
@@ -358,12 +465,16 @@ void main() {
             raw // Reproduce a stale cloud snapshot on the main POS.
         ..online.value = true;
       try {
+        if (scenario == 'recover pending setup with drafts') {
+          await _seedLocalDrafts(register);
+        }
         expect(register.storeOperations, isFalse);
         final result = await register.openCashierShift({
           'opening_cash': [],
         }, businessDate: register.operatingContext['business_date'] as String);
         if (scenario == 'saved authority' ||
             scenario == 'recover unused authority' ||
+            scenario == 'recover pending setup with drafts' ||
             scenario == 'recover day and shift') {
           expect(result, isTrue, reason: register.message.value);
           expect(register.storeOperations, isTrue);
@@ -373,6 +484,9 @@ void main() {
             scenario == 'recover day and shift' ? 2 : 1,
           );
           expect(await db.hasPendingCloudShift(), isFalse);
+          expect((await db.localResetPreview()).drafts, 0);
+          expect(register.hasCartDraft, isFalse);
+          expect(register.hasParkedTable('table'), isFalse);
           expect(requests.length, scenario == 'saved authority' ? 0 : 1);
         } else {
           expect(result, isFalse);

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../../shared/cart_colors.dart';
+
 class BillInfoChip extends StatelessWidget {
   const BillInfoChip({
     super.key,
@@ -25,7 +27,7 @@ class BillInfoChip extends StatelessWidget {
     final theme = Theme.of(context);
     const shape = StadiumBorder();
     final chip = Material(
-      color: theme.colorScheme.secondaryContainer,
+      color: CartColors.of(context).infoChip,
       shape: shape,
       child: InkWell(
         customBorder: shape,

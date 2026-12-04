@@ -24,7 +24,7 @@ class _Register extends RegisterController {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   testWidgets(
-    'exchange editor shows both currencies, validates the lower bound and retries one save',
+    'exchange editor checks the permission before opening and saving',
     (tester) async {
       final attempts = <(String, String)>[];
       final db = RegisterDatabase(NativeDatabase.memory());
@@ -48,20 +48,42 @@ void main() {
       await tester.runAsync(() async {
         await prepareDatabase(db);
         register.installation.value = await db.installation();
-        register.operator.value = await db.operatorById('owner');
       });
       addTearDown(() async {
         client.close();
         await db.close();
       });
       final snapshot = menuSnapshot('old');
-      snapshot['context']['business'] = {
+      final context = jsonObject(snapshot['context']);
+      context['business'] = {
         'id': 'store',
         'currency': 'KHR',
         'secondary_currency': 'USD',
         'secondary_exchange_rate': '0.00025',
       };
-      register.snapshot.value = snapshot;
+      register.operator.value = const RegisterOperator(
+        id: 'cashier',
+        email: 'cashier@example.test',
+        displayName: 'Cashier',
+        role: 'editor',
+        failedPins: 0,
+        accessRevoked: false,
+      );
+      void setGrant(bool enabled) {
+        register.snapshot.value = {
+          ...snapshot,
+          'context': {
+            ...context,
+            'operator': {
+              'id': 'cashier',
+              'role': 'editor',
+              'permissions': {'allow_change_currency_exchange_rate': enabled},
+            },
+          },
+        };
+      }
+
+      setGrant(false);
       await tester.pumpWidget(
         GetMaterialApp(
           locale: const Locale('en'),
@@ -69,6 +91,14 @@ void main() {
           home: Scaffold(body: ExchangeRateCard(register: register)),
         ),
       );
+      expect(tester.widget<ListTile>(find.byType(ListTile)).enabled, isFalse);
+      await ExchangeRateDialog.open(
+        tester.element(find.byType(ExchangeRateCard)),
+        register,
+      );
+      expect(find.byType(ExchangeRateDialog), findsNothing);
+      setGrant(true);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Change exchange rate'));
       await tester.pumpAndSettle();
       expect(
@@ -101,6 +131,12 @@ void main() {
         find.byType(TextFormField),
         '4,100.1234567890123456789',
       );
+      setGrant(false);
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.text('PERMISSION_DENIED'.tr), findsOneWidget);
+      expect(attempts, isEmpty);
+      setGrant(true);
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { branchAccessCases } from "./branch-access-cases.mjs";
 import { businessTypesCases } from "./business-types-cases.mjs";
 import { employeeManagementCases } from "./employee-management-cases.mjs";
+import { employeeAttendanceCases } from "./employee-attendance-cases.mjs";
+import { employeeShiftAssignmentCases } from "./employee-shift-assignment-cases.mjs";
 import { execFile } from "node:child_process";
 import { createHash, createHmac, generateKeyPairSync, pbkdf2Sync, randomBytes, randomUUID, sign } from "node:crypto";
 import { mkdir, readdir, readFile } from "node:fs/promises";
@@ -57,10 +59,13 @@ const proofFor = (email) =>
     "sha256",
   ).toString("hex");
 const emailFor = (user) => `${user}@example.test`;
-employeeManagementCases({ test, assert, prepare, request, status, account, runtime: () => runtime, adminLogin: async user => {
+const employeeAdminLogin = async user => {
   const email = emailFor(user);
   return (await status(await request("/api/auth/login", null, "POST", { email, passwordProof: proofFor(email), authVersion: version }), 200)).token;
-} });
+};
+employeeManagementCases({ test, assert, prepare, request, status, account, runtime: () => runtime, adminLogin: employeeAdminLogin });
+employeeAttendanceCases({ test, assert, prepare, request, status, account, adminLogin: employeeAdminLogin });
+employeeShiftAssignmentCases({ test, assert, prepare, request, status, account, adminLogin: employeeAdminLogin });
 currencyExchangeCases({ test, assert, prepare, fixture: (...args) => saleTypeFixture(...args), request, status, setup, randomUUID,
   start: (...args) => start(...args), write: (...args) => write(...args), read: (...args) => read(...args),
   closeShift: (...args) => closeShift(...args), reconciliation: (...args) => reconciliation(...args), account, login, proofFor, emailFor, runtime: () => runtime });
@@ -3404,6 +3409,48 @@ test("POS table edits and removal preserve linked bookings, online orders and sa
   assert.equal(await prepare("SELECT table_id FROM sales WHERE id=?", sale.id).first("table_id"), sold.id);
   assert.deepEqual((await read(token, "/tables")).tables, []);
   assert.deepEqual((await read(token, layoutPath)).table_layout_config.tables, []);
+});
+
+test("POS table reactivation keeps disabled tables scoped and restores the same table", async () => {
+  const f = await saleTypeFixture("pos-table-reactivation");
+  const profile = await f.profile("Tables", { table_mode: "optional" });
+  const token = await start(profile, f.discovery);
+  const dining = await write(token, "/table-groups", { name: "Dining" });
+  const patio = await write(token, "/table-groups", { name: "Patio" });
+  const disabled = await write(token, "/tables", {
+    code: "P01", group_id: patio.id, shape: "oval", background_color: "#D9B99B",
+  });
+  const active = await write(token, "/tables", { code: "D01", group_id: dining.id });
+  const sale = await write(token, "/sales", { table_id: disabled.id, lines: [f.line] });
+  await write(token, `/tables/${disabled.id}`, { mode: "disable" }, 200, randomUUID(), "DELETE");
+  const enablePath = `/tables/${disabled.id}/enable`;
+
+  assert.equal((await read(token, "/context")).capabilities.table_reactivation, true);
+  assert.deepEqual((await read(token, "/tables")).tables.map(row => row.id), [active.id]);
+  assert.deepEqual((await read(token, "/tables/disabled?page_size=1")).tables.map(row => row.id), [disabled.id]);
+  assert.deepEqual((await read(token, "/tables/disabled?page=2&page_size=1")).tables, []);
+
+  const restrictedProfile = await f.profile("Dining only", { table_mode: "optional", table_group_ids: [dining.id] });
+  const restricted = await start(restrictedProfile, f.discovery);
+  assert.deepEqual((await read(restricted, "/tables/disabled")).tables, []);
+  await write(restricted, enablePath, {}, 404);
+
+  const cashier = "pos-table-reactivation-cashier";
+  await account(cashier, f.business, "editor");
+  await adminWrite(`/profiles/${profile.id}/grants`, "PUT", { user_ids: [cashier] }, 200, f.token);
+  const till = await start(profile, await login(cashier, f.business));
+  await read(till, "/tables/disabled", 403);
+  await write(till, enablePath, {}, 403);
+  assert.equal((await read(token, "/tables/disabled")).tables[0].is_active, 0);
+
+  const key = randomUUID();
+  const enabled = await write(token, enablePath, {}, 200, key);
+  assert.deepEqual(enabled, { ...disabled, is_active: 1 });
+  assert.deepEqual(await write(token, enablePath, {}, 200, key), enabled);
+  assert.deepEqual(await write(token, enablePath, {}, 200), enabled);
+  assert.deepEqual((await read(token, "/tables/disabled")).tables, []);
+  assert.equal((await read(token, "/tables")).tables.find(row => row.id === disabled.id).open_sale_id, sale.id);
+  assert.equal(await prepare("SELECT table_id FROM sales WHERE id=?", sale.id).first("table_id"), disabled.id);
 });
 
 test("table layouts round-trip JSON with scoped access, validation, revision checks and safe retries", async () => {

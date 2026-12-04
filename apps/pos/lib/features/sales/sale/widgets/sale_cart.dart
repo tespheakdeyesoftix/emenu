@@ -7,6 +7,7 @@ import '../../table/widgets/table_status_label.dart' show tableStatusColor;
 import '../../../../core/pos_api.dart' show Json;
 import '../../../../core/pricing.dart' show defaultTaxRule;
 import '../../../../shared/app_theme.dart';
+import '../../../../shared/cart_colors.dart';
 import '../cart_line.dart';
 import '../sale_service.dart' show HeldBillMethods;
 import 'cart_footer.dart';
@@ -37,6 +38,7 @@ class SaleCart extends GetView<SaleController> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, layout) => Obx(() {
       final service = controller.service;
+      final colors = Theme.of(context).colorScheme;
       final summary = service.cartPreview;
       final note = service.saleNote.value?.trim() ?? '';
       final groups = <String, List<CartLine>>{};
@@ -174,6 +176,9 @@ class SaleCart extends GetView<SaleController> {
                                 if (inSheet && !service.needsDiscountReview)
                                   ExpansionTile(
                                     key: ValueKey(service.billGeneration),
+                                    collapsedBackgroundColor:
+                                        colors.surfaceContainer,
+                                    backgroundColor: colors.surfaceContainer,
                                     tilePadding: const EdgeInsets.symmetric(
                                       horizontal: 12,
                                     ),
@@ -263,14 +268,15 @@ class _CartGroupState extends State<_CartGroup> {
         name,
     ].join(' · ');
     final theme = Theme.of(context);
-    final ink = theme.colorScheme.onInverseSurface;
+    final cartColors = CartColors.of(context);
+    final ink = cartColors.onOrderHeader;
     final header = Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: Semantics(
         button: true,
         expanded: expanded,
         child: Material(
-          color: theme.colorScheme.inverseSurface,
+          color: cartColors.orderHeader,
           borderRadius: BorderRadius.circular(8),
           clipBehavior: Clip.antiAlias,
           child: InkWell(

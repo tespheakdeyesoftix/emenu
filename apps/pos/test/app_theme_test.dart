@@ -2,13 +2,22 @@ import 'package:drift/native.dart';
 import 'package:emenu_pos/auths/login_screen.dart';
 import 'package:emenu_pos/core/register_database.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
+import 'package:emenu_pos/features/sales/sale/sale_service.dart'
+    show SaleDraftMethods;
+import 'package:emenu_pos/features/sales/sale/widgets/cart_footer.dart';
+import 'package:emenu_pos/features/sales/sale/widgets/sale_cart_screen.dart';
+import 'package:emenu_pos/features/sales/sale_binding.dart';
 import 'package:emenu_pos/features/settings/theme_settings.dart';
 import 'package:emenu_pos/shared/app_theme.dart';
 import 'package:emenu_pos/ui/register_app.dart';
+import 'package:emenu_pos/ui/translations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:timezone/data/latest_all.dart' as timezones;
+
+import 'support/receipt_register_fixture.dart';
 
 class _ThemeRegister extends RegisterController {
   _ThemeRegister(super.database);
@@ -30,6 +39,7 @@ double contrast(Color foreground, Color background) {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(timezones.initializeTimeZones);
 
   testWidgets('POS restores and updates its theme on a dark device', (
     tester,
@@ -59,6 +69,78 @@ void main() {
     Get.changeTheme(AppTheme.light);
     await tester.pumpAndSettle();
     expect(primary(), AppTheme.light.colorScheme.primary);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the open cart updates its backgrounds with the POS theme', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final register = (await tester.runAsync(
+      () => ReceiptTestRegister.create((_, _, _) async {}),
+    ))!;
+    addTearDown(() async {
+      Get.reset();
+      await tester.runAsync(register.database.close);
+    });
+    SaleBinding(register).dependencies();
+    await tester.runAsync(() async {
+      register.add(
+        const CartLine({'id': 'coffee', 'name': 'Coffee', 'price_minor': 700}),
+      );
+      await register.sales.flushCart();
+    });
+    await tester.pumpWidget(
+      GetMaterialApp(
+        theme: AppTheme.light,
+        themeMode: ThemeMode.light,
+        locale: const Locale('en'),
+        translations: PosTranslations(),
+        home: const SaleCartScreen(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final footer = find.byType(CartFooter);
+    final footerSurface = find
+        .descendant(of: footer, matching: find.byType(Material))
+        .first;
+    final postingDate = find.byKey(const ValueKey('bill-posting-date'));
+    final chipSurface = find.descendant(
+      of: postingDate,
+      matching: find.byType(Material),
+    );
+    final groupIcon = find.byIcon(Icons.receipt_long_outlined);
+    final summary = find.byType(ExpansionTile);
+    Material groupSurface() =>
+        tester.element(groupIcon).findAncestorWidgetOfExactType<Material>()!;
+    final footerRect = tester.getRect(footer);
+    expect(tester.widget<Material>(footerSurface).color, Colors.black);
+    expect(
+      tester.widget<Material>(chipSurface).color,
+      AppTheme.light.colorScheme.secondaryContainer,
+    );
+    expect(groupSurface().color, AppTheme.light.colorScheme.inverseSurface);
+
+    final custom = AppTheme.colored(
+      primary: const Color(0xff1565c0),
+      accent: const Color(0xffad1457),
+      background: const Color(0xff00838f),
+    );
+    Get.changeTheme(custom);
+    await tester.pumpAndSettle();
+    final colors = custom.colorScheme;
+    expect(tester.widget<Material>(footerSurface).color, colors.primary);
+    expect(tester.widget<Material>(chipSurface).color, colors.primaryContainer);
+    expect(groupSurface().color, colors.secondary);
+    expect(tester.widget<Icon>(groupIcon).color, colors.onSecondary);
+    expect(
+      tester.widget<ExpansionTile>(summary).collapsedBackgroundColor,
+      colors.surfaceContainer,
+    );
+    expect(tester.getRect(footer), footerRect);
     await tester.pumpWidget(const SizedBox());
   });
 

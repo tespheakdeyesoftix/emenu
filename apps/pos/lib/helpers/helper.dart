@@ -13,6 +13,8 @@ String catalogLabel(Json row, {String? language}) {
     'label',
     'name',
     'label_en',
+    'label_km',
+    'label_zh',
   ]) {
     final value = row[key]?.toString().trim();
     if (value != null && value.isNotEmpty) return value;

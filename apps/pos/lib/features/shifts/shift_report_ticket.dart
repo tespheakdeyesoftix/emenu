@@ -14,6 +14,11 @@ export 'summary_report_settings.dart' show ShiftReportType;
 
 String _translate(String key) => key.tr;
 
+String formatShiftReportDate(DateTime date) =>
+    '${date.day.toString().padLeft(2, '0')}/'
+    '${date.month.toString().padLeft(2, '0')}/'
+    '${date.year.toString().padLeft(4, '0')}';
+
 String shiftTimestamp(
   BuildContext context,
   Object? value,
@@ -486,9 +491,9 @@ List<TicketLine> shiftReportLines(
         if (data['${event}_at'] != null)
           TicketLine(
             "${translate('shift_${event}_by')} · ${shiftPerson(data, '${event}_by', translate: translate)}",
-            event == 'closed'
+            event == 'closed' && dateFormat == null
                 ? closeTime(data['closed_at'])
-                : stamp(data['opened_at']),
+                : stamp(data['${event}_at']),
           ),
       if (data['id'] != null)
         TicketLine(data['document_number'] as String? ?? '#${data['id']}'),

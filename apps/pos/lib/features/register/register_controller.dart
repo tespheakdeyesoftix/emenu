@@ -1267,7 +1267,6 @@ class RegisterController extends GetxController
 
   Future<void> pairStore(String code, String label) => run(() async {
     _requireOwner();
-    if (hasCartDraft) throw const FormatException('HOLD_CURRENT_BILL');
     if (await database.hasPendingCloudShift()) {
       throw const FormatException('SHIFT_COMMAND_PENDING');
     }
@@ -1280,14 +1279,18 @@ class RegisterController extends GetxController
         'Sign in with your password.',
       );
     }
-    await network.pair(
-      code: code,
-      label: label,
-      operatorId: actor.id,
-      posToken: token,
-    );
-    paired.value = true;
-    online.value = false;
+    await authority.serialize(() async {
+      await sales.pendingCartWrites;
+      await network.pair(
+        code: code,
+        label: label,
+        operatorId: actor.id,
+        posToken: token,
+      );
+      sales.clearLocalCartState();
+      paired.value = true;
+      online.value = false;
+    });
     await _sync?.close();
     _sync = null;
     await refreshRegister();
@@ -1329,9 +1332,7 @@ class RegisterController extends GetxController
       if (store?.phase == 'releasing') {
         throw const FormatException('STORE_AUTHORITY_PENDING');
       }
-      if (hasCartDraft ||
-          await database.hasLocalDrafts() ||
-          (await database.watchHeldBills().first).isNotEmpty ||
+      if ((await database.watchHeldBills().first).isNotEmpty ||
           await database.hasUnsentSales()) {
         throw const FormatException('STORE_SYNC_FIRST');
       }
@@ -1370,12 +1371,21 @@ class RegisterController extends GetxController
       if (authorityResult['last_sequence'] != 0) {
         throw const FormatException('RESTORE_STORE_DATA');
       }
-      await database.startStoreAuthority(
+      await _completeStoreClaim(
         authorityResult['epoch'] as String,
         authorityResult['timezone'] as String,
       );
       applyProfileSnapshot(await database.readSnapshot(profileId));
     });
+  }
+
+  Future<void> _completeStoreClaim(String epoch, String timezone) async {
+    await sales.pendingCartWrites;
+    await database.transaction(() async {
+      await database.clearLocalCartDrafts();
+      await database.startStoreAuthority(epoch, timezone);
+    });
+    sales.clearLocalCartState();
   }
 
   Future<void> resetOfflineServer() => run(() async {
@@ -1699,7 +1709,8 @@ class RegisterController extends GetxController
             final events = await (database.select(database.storeOperatingEvents)
               ..where((row) => row.epoch.equals(epoch))..limit(1)).get();
             if (events.isNotEmpty) throw const FormatException('RESTORE_STORE_DATA');
-            if (hasCartDraft || (await database.watchHeldBills().first).isNotEmpty ||
+            if ((store == null && hasCartDraft) ||
+                (await database.watchHeldBills().first).isNotEmpty ||
                 await database.hasUnsentSales()) {
               throw const FormatException('STORE_SYNC_FIRST');
             }
@@ -1707,7 +1718,11 @@ class RegisterController extends GetxController
               throw const FormatException('SHIFT_COMMAND_PENDING');
             }
             _operatingRevision++;
-            await database.startStoreAuthority(epoch, timezone);
+            if (store == null) {
+              await database.startStoreAuthority(epoch, timezone);
+            } else {
+              await _completeStoreClaim(epoch, timezone);
+            }
             store = await database.storeOperatingState();
           }
         }

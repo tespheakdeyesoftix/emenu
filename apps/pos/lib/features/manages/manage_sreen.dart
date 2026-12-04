@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../register/register_controller.dart';
+import '../table_plan/table_plan_controller.dart';
 import 'manage_binding.dart';
 import 'manage_catalog_tree_controller.dart';
 import 'manage_category/manage_category_controller.dart';
@@ -9,6 +10,7 @@ import 'manage_category/manage_category_screen.dart';
 import 'manage_pos_menu/manage_pos_menu_screen.dart';
 import 'manage_service.dart';
 import 'product_mangement/product_list.dart';
+import 'table_management/manage_table_screen.dart';
 
 class ManageScreen extends StatelessWidget {
   const ManageScreen({super.key, required this.register});
@@ -81,6 +83,23 @@ class ManageScreen extends StatelessWidget {
                     subtitle: 'manage_pos_menus_hint',
                     onTap: () => _openCatalogTree(menus: true),
                   ),
+                  if (ManageTableScreen.canOpen(register))
+                    _ManageCard(
+                      icon: Icons.table_restaurant_outlined,
+                      title: 'manage_tables',
+                      subtitle: 'manage_tables_hint',
+                      onTap: () {
+                        if (!ManageTableScreen.canOpen(register)) return;
+                        final controller = Get.find<TablePlanController>();
+                        if (controller.editing.value) return;
+                        Get.to<void>(
+                          () => ManageTableScreen(
+                            register: register,
+                            controller: controller,
+                          ),
+                        );
+                      },
+                    ),
                 ];
                 if (wide) {
                   const gap = 12.0;

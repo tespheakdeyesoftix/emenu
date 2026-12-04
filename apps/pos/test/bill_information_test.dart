@@ -14,6 +14,7 @@ import 'package:emenu_pos/features/sales/sale/widgets/bill_info_chip.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/bill_table_chip.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/cart_bill_information.dart';
 import 'package:emenu_pos/features/sales/sale_binding.dart';
+import 'package:emenu_pos/features/sales/sale_controller.dart';
 import 'package:emenu_pos/shared/app_theme.dart';
 import 'package:emenu_pos/ui/translations.dart';
 import 'package:flutter/material.dart';
@@ -124,10 +125,11 @@ void main() {
     WidgetTester tester, {
     Locale locale = const Locale('en'),
     double scale = 1,
+    TargetPlatform? platform,
   }) async {
     await tester.pumpWidget(
       GetMaterialApp(
-        theme: AppTheme.light,
+        theme: AppTheme.light.copyWith(platform: platform),
         locale: locale,
         translations: PosTranslations(),
         supportedLocales: const [Locale('en'), Locale('km')],
@@ -343,28 +345,55 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('guest cover can be entered for counter sales when enabled', (
-    tester,
-  ) async {
-    register.snapshot.value = fixture(
-      tableMode: 'disabled',
-      day: false,
-      shift: false,
+  for (final platform in [TargetPlatform.android, TargetPlatform.windows]) {
+    testWidgets('counter guest cover entry on ${platform.name}', (
+      tester,
+    ) async {
+      register.snapshot.value = fixture(
+        tableMode: 'disabled',
+        day: false,
+        shift: false,
+      );
+      await mount(tester, platform: platform);
+      await tester.tap(find.byKey(const ValueKey('bill-guests')));
+      await tester.pumpAndSettle();
+      final field = find.byType(TextField);
+      if (platform == TargetPlatform.android) {
+        expect(tester.widget<TextField>(field).enabled, isFalse);
+        await tester.tapAt(tester.getCenter(field));
+        await tester.pumpAndSettle();
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+        await tester.tap(find.widgetWithText(OutlinedButton, '8'));
+      } else {
+        expect(tester.widget<TextField>(field).enabled, isTrue);
+        await tester.enterText(field, '8');
+      }
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save').last);
+      await tester.pumpAndSettle();
+      expect(service.tableId.value, isNull);
+      expect(service.guestCover.value, 8);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('table guest cover uses the keypad on iOS', (tester) async {
+    await mount(tester, platform: TargetPlatform.iOS);
+    final controller = Get.find<SaleController>();
+    final opened = controller.openTable(
+      tester.element(find.byType(CartBillInformation)),
+      service.tables.first,
     );
-    await mount(tester);
-    await tester.tap(find.byKey(const ValueKey('bill-guests')));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), '8');
+    expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+    await tester.tap(find.widgetWithText(OutlinedButton, '5'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Save').last);
+    await tester.tap(find.widgetWithText(FilledButton, 'seat_table'.tr));
     await tester.pumpAndSettle();
-    expect(service.tableId.value, isNull);
-    expect(
-      service.guestCover.value,
-      8,
-      reason:
-          'editable=${service.cartEditable}; supported=${service.supportsBillInformation}; generation=${service.billGeneration}',
-    );
+    await opened;
+    expect(service.tableId.value, 't1');
+    expect(service.guestCover.value, 5);
     await tester.pumpWidget(const SizedBox());
   });
 

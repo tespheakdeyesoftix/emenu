@@ -98,6 +98,8 @@ export function employeeManagementCases({
       joinDate: "2026-12-04",
       gender: "Female",
       phoneNumber1: "012345678",
+      basicSalary: 700.25,
+      basicSalaryCurrency: "USD",
       emergencyContacts: [{ name: "Contact", phone: "098765432" }],
     });
     const assigned = await prepare(
@@ -139,13 +141,47 @@ export function employeeManagementCases({
       400,
     );
     await post(
-      { employeeCode: "INVALID", employeeName: "Salary", basicSalary: 700 },
+      {
+        employeeCode: "INVALID",
+        employeeName: "Negative salary",
+        basicSalary: -700,
+      },
       400,
     );
-    await prepare(
-      "UPDATE employee SET basic_salary=700 WHERE id=?",
-      single.id,
-    ).run();
+    await post(
+      {
+        employeeCode: "INVALID",
+        employeeName: "Invalid salary precision",
+        basicSalary: 700.001,
+      },
+      400,
+    );
+    await post(
+      {
+        employeeCode: "INVALID",
+        employeeName: "Changed salary currency",
+        basicSalary: 700,
+        basicSalaryCurrency: "KHR",
+      },
+      409,
+    );
+    await send(
+      `/${single.id}`,
+      "PATCH",
+      { revision: initialProfile.revision, basicSalary: 800 },
+      400,
+    );
+    assert.deepEqual(
+      await prepare(
+        "SELECT basic_salary, basic_salary_currency FROM employee WHERE id=?",
+        single.id,
+      ).first(),
+      {
+        basic_salary: 70025,
+        basic_salary_currency: "USD",
+      },
+    );
+    assert.doesNotMatch(JSON.stringify(single), /salary/i);
     assert.doesNotMatch(JSON.stringify(await send(`/${single.id}`)), /salary/i);
     assert.doesNotMatch(JSON.stringify(await send()), /salary/i);
 
@@ -167,14 +203,45 @@ export function employeeManagementCases({
       employeeName: "Other branch supervisor",
       branchIds: [branchB],
     });
-    const shared = await post({
+    assert.equal(
+      await prepare(
+        "SELECT basic_salary FROM employee WHERE id=?",
+        hidden.id,
+      ).first("basic_salary"),
+      null,
+    );
+    const sharedDraft = {
       employeeCode: "EMP-AB",
       employeeName: "Shared employee",
       branchIds: [branchA, branchB],
       primaryBranchId: branchB,
       reportsToEmployeeId: hidden.id,
       joinDate: "2026-12-05",
-    });
+    };
+    // Simulate a rollout with the employee schema still on the previous migration.
+    await prepare(
+      "ALTER TABLE employee RENAME COLUMN basic_salary_currency TO saved_salary_currency",
+    ).run();
+    let shared;
+    try {
+      shared = await post(sharedDraft);
+      const unavailable = await post(
+        { ...sharedDraft, employeeCode: "EMP-SALARY", basicSalary: 0 },
+        503,
+      );
+      assert.equal(unavailable.code, "EMPLOYEE_SALARY_UNAVAILABLE");
+      assert.equal(
+        await prepare(
+          "SELECT id FROM employee WHERE business_id=? AND employee_code='EMP-SALARY'",
+          business,
+        ).first(),
+        null,
+      );
+    } finally {
+      await prepare(
+        "ALTER TABLE employee RENAME COLUMN saved_salary_currency TO basic_salary_currency",
+      ).run();
+    }
     const firstPage = await send(
       "?joinFrom=2026-12-04&joinTo=2026-12-05&sort=joinNewest&page_size=1",
     );

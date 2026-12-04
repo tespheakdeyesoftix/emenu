@@ -11,6 +11,7 @@
     <DateRangePicker
       v-if="field === 'joinDate'"
       v-model="model.joinDate"
+      :open-on-focus="false"
       format="DD/MM/YYYY"
       size="lg"
       variant="outline"

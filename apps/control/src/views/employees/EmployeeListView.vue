@@ -237,6 +237,7 @@
   <EmployeeDetailDialog
     v-if="selectedEmployeeId && options"
     :profile="detail"
+    :attendance-branch-id="filterValues.branchId"
     :options="options"
     :loading="opening"
     :error="profileError"

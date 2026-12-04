@@ -769,10 +769,18 @@ class SaleService extends GetxService {
       _activeBill.value == null && _additionalTableBill.value;
 
   void clearSession() {
-    clearCart();
+    clearLocalCartState();
     _selectedCatalogMenu.value = null;
-    _parkedTableIds.clear();
     tableGroupId.value = null;
+  }
+
+  Future<void> get pendingCartWrites => _cartWrites;
+
+  void clearLocalCartState() {
+    clearCart();
+    _parkedTableIds.clear();
+    _cartSaveFailed = false;
+    if (message.value == 'CART_SAVE_FAILED') message.value = null;
   }
 
   void clearCart({bool keepTable = false}) {

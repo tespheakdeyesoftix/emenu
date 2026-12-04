@@ -16,6 +16,7 @@ import 'package:emenu_pos/features/sales/sale/widgets/cart_item_row.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/cart_footer.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/bill_table_chip.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/product_card.dart';
+import 'package:emenu_pos/features/sales/sale/widgets/product_options_dialog.dart';
 import 'package:emenu_pos/ui/register_app.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/sale_cart.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/select_table_number_widget.dart';
@@ -938,6 +939,124 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  for (final size in [const Size(360, 600), const Size(1250, 900)]) {
+    testWidgets('product card options at ${size.width}px', (tester) async {
+      final compact = size.width < 600;
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final database = RegisterDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      addTearDown(Get.reset);
+      final data = _tableSnapshot('disabled');
+      data['context']['business']['currency'] = 'KHR';
+      const bigBookId = '5fba8322-66c6-4a88-b0db-1682ed2ae50e';
+      data['catalog']['products'] = [
+        {
+          'id': 'novel',
+          'name': 'Novel Book',
+          'price_minor': 5500,
+          'portions': [
+            {
+              'id': bigBookId,
+              'label_km': 'Big Book',
+              'label_en': '',
+              'price_minor': 5500,
+            },
+            {
+              'id': 'c57b4403-fdca-4c3b-b164-1d32f990ae67',
+              'label_km': 'សៀវភៅធំ',
+              'label_en': 'Large Book',
+              'price_minor': 7500,
+            },
+          ],
+          'modifier_groups': [
+            for (var n = 1; n <= 8; n++)
+              {
+                'id': 'extras-$n',
+                'name': 'Extras $n',
+                'options': [
+                  {'id': 'extra-$n', 'name': 'Extra $n', 'price_minor': 0},
+                ],
+              },
+            {
+              'id': 'cover',
+              'name': 'Cover',
+              'required': true,
+              'options': [
+                {'id': 'hardcover', 'name': 'Hardcover', 'price_minor': 0},
+              ],
+            },
+          ],
+        },
+      ];
+      final register = RegisterController(database)..snapshot.value = data;
+      Get.put(SaleController(register.sales));
+      await tester.pumpWidget(
+        GetMaterialApp(
+          theme: AppTheme.light.copyWith(
+            platform: compact ? TargetPlatform.android : TargetPlatform.windows,
+          ),
+          locale: const Locale('en'),
+          translations: PosTranslations(),
+          home: const Scaffold(body: SellView()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final card = find.byKey(const ValueKey('catalog-product-novel'));
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      final options = find.byType(ProductOptionsDialog);
+      expect(options, findsOneWidget);
+      expect(
+        find.ancestor(of: options, matching: find.byType(BottomSheet)),
+        compact ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.descendant(of: options, matching: find.byType(AlertDialog)),
+        compact ? findsNothing : findsOneWidget,
+      );
+      final add = find.widgetWithText(FilledButton, 'Add');
+      expect(tester.widget<FilledButton>(add).onPressed, isNull);
+      final addPosition = tester.getRect(add);
+      final bigBook = find.widgetWithText(ChoiceChip, 'Big Book · 5,500 ៛');
+      expect(bigBook, findsOneWidget);
+      expect(
+        find.widgetWithText(ChoiceChip, 'Large Book · 7,500 ៛'),
+        findsOneWidget,
+      );
+      expect(find.textContaining(bigBookId), findsNothing);
+      await tester.tap(bigBook);
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(add).onPressed, isNull);
+      final hardcover = find.widgetWithText(FilterChip, 'Hardcover');
+      await tester.ensureVisible(hardcover);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(add), addPosition);
+      await tester.tap(hardcover);
+      await tester.pumpAndSettle();
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      expect(options, findsNothing);
+      expect(register.cart.single.portion?['id'], bigBookId);
+      expect(register.cart.single.catalogBase, 5500);
+      expect(register.cart.single.modifiers.single['id'], 'hardcover');
+      if (!compact) {
+        expect(
+          find.descendant(
+            of: find.byType(SaleCart),
+            matching: find.text('Big Book'),
+          ),
+          findsOneWidget,
+        );
+      }
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 
   testWidgets('selected cart actions update the quote and keep paid options', (
     tester,

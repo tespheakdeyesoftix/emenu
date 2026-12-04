@@ -1115,6 +1115,20 @@ async function handleApi(request, env, actorEmail) {
     }
     return responseJson({ error: "Method not allowed" }, 405);
   }
+  const posFeaturesMatch = path.match(/^\/api\/super\/businesses\/([a-zA-Z0-9_-]+)\/branches\/([a-zA-Z0-9_-]+)\/pos-features$/);
+  if (posFeaturesMatch) {
+    if (request.method !== "GET" && request.method !== "PATCH")
+      return responseJson({ error: "Method not allowed" }, 405, { allow: "GET, PATCH" });
+    const body = request.method === "GET" ? null : await bodyJson(request).catch(() => null);
+    if (request.method === "PATCH" && (!body || typeof body !== "object" || Array.isArray(body)))
+      return responseJson({ error: "Expected a JSON object" }, 400);
+    return fromRpc(await env.CONTROL_ADMIN.branchPosFeatures(
+      actorEmail,
+      posFeaturesMatch[1],
+      posFeaturesMatch[2],
+      body
+    ));
+  }
   const offlineServerMatch = path.match(/^\/api\/super\/businesses\/([a-zA-Z0-9_-]+)\/branches\/([a-zA-Z0-9_-]+)\/offline-server(\/reset)?$/);
   if (offlineServerMatch) {
     const [, businessId, branchId, reset] = offlineServerMatch;
@@ -1131,6 +1145,12 @@ async function handleApi(request, env, actorEmail) {
     const body = request.method === "GET" ? null : await bodyJson(request).catch(() => null);
     if (request.method !== "GET" && !body) return responseJson({ error: "Expected a JSON body" }, 400);
     return fromRpc(await env.CONTROL_ADMIN.businessBranches(actorEmail, branchMatch[1], branchMatch[2] || null, body));
+  }
+  const businessTypeMatch = path.match(/^\/api\/super\/businesses\/([a-zA-Z0-9_-]+)\/business-type$/);
+  if (request.method === "PATCH" && businessTypeMatch) {
+    const body = await bodyJson(request).catch(() => null);
+    if (!body) return responseJson({ error: "Expected a JSON body" }, 400);
+    return fromRpc(await env.CONTROL_ADMIN.setBusinessType(actorEmail, businessTypeMatch[1], body));
   }
   const slugMatch = path.match(/^\/api\/super\/businesses\/([a-zA-Z0-9_-]+)\/slug$/);
   if (request.method === "PATCH" && slugMatch) {

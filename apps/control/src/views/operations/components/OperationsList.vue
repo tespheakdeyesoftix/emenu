@@ -29,6 +29,7 @@
       </TextInput>
       <DateRangePicker
         v-model="dateRange"
+        :open-on-focus="false"
         size="lg"
         variant="outline"
         format="DD/MM/YYYY"

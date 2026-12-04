@@ -55,6 +55,9 @@ export const branchTables = [
   "bookings",
   "user_branch_grants",
   "employee_branches",
+  "attendance",
+  "employee_shift_assignment",
+  "leave_request_branches",
 ] as const;
 // These records inherit the tenant solely through their branch foreign key.
 export const branchTablesWithoutBusiness = ["pos_document_ranges"] as const;
@@ -74,6 +77,8 @@ export const branchChildTables: Record<string, [string, string]> = {
   booking_history: ["booking_id", "bookings"],
   booking_shares: ["booking_id", "bookings"],
   telegram_booking_deliveries: ["booking_id", "bookings"],
+  attendance_shift: ["attendance_id", "attendance"],
+  attendance_log: ["attendance_id", "attendance"],
 };
 const literal = (value: string) => "'" + value.replaceAll("'", "''") + "'";
 
@@ -163,7 +168,7 @@ function restrictMutation(query: string, predicates: Record<string, string>) {
   if (!predicate) return query;
   const qualifier = match[2] || table;
   const condition = predicate.replace(
-    /\b(branch_id|business_id|id|sale_id|shift_id|booking_id|order_id)\b/,
+    /\b(branch_id|business_id|id|sale_id|shift_id|booking_id|order_id|attendance_id)\b/,
     `${qualifier}.$1`,
   );
   const where = words

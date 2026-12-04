@@ -1,6 +1,7 @@
 <template>
   <DatePicker
     v-model="value"
+    :open-on-focus="false"
     :label="label"
     :disabled="disabled"
     :placeholder="t('common.selectDate')"

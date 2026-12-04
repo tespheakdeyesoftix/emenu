@@ -44,6 +44,7 @@ class MemoryTablePlanApi {
   final groupOrders = <List<String>>[];
   final linkedTables = <String>{};
   final tableRemovals = <({String id, String mode})>[];
+  final tableReactivations = <String>[];
   final writes = <({String key, Json body})>[];
   Object? readError, saveError;
   Completer<void>? saving;
@@ -59,9 +60,20 @@ class MemoryTablePlanApi {
     String? commandId,
     Map<String, String>? query,
   }) async {
+    if (path == '/tables/disabled') {
+      return {
+        'tables': tableRows.where((row) => row['is_active'] == 0).toList(),
+        'has_more': false,
+      };
+    }
     if (path.startsWith('/tables/')) {
       final id = path.split('/')[2];
-      final table = tableRows.singleWhere((row) => row['id'] == id);
+      final tableIndex = tableRows.indexWhere((row) => row['id'] == id);
+      final table = tableRows[tableIndex];
+      if (method == 'POST' && path.endsWith('/enable')) {
+        tableReactivations.add(id);
+        return tableRows[tableIndex] = {...table, 'is_active': 1};
+      }
       final linked = linkedTables.contains(id);
       if (method == 'GET') {
         return {'mode': linked ? 'disable' : 'delete', 'linked': linked};
@@ -89,7 +101,12 @@ class MemoryTablePlanApi {
       };
       tableRows = [
         for (final row in tableRows)
-          if (row['id'] != id) row else if (!deleting) updated,
+          if (row['id'] != id)
+            row
+          else if (!deleting)
+            updated
+          else if (mode == 'disable')
+            {...row, 'is_active': 0},
       ];
       final group = groupRows[groupIndex] = {
         ...original,
@@ -183,7 +200,12 @@ class MemoryTablePlanApi {
       tableRows = [...tableRows, row];
       return row;
     }
-    if (path == '/tables') return {'tables': tableRows, 'has_more': false};
+    if (path == '/tables') {
+      return {
+        'tables': tableRows.where((row) => row['is_active'] != 0).toList(),
+        'has_more': false,
+      };
+    }
     final id = Uri.decodeComponent(path.split('/')[2]);
     return groupRows.singleWhere((g) => g['id'] == id);
   }

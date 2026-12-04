@@ -1,34 +1,17 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:get/get.dart';
+import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:timezone/timezone.dart' as tz;
 
+import '../features/shifts/shift_report_language.dart';
 import '../features/shifts/shift_report_ticket.dart';
 import '../features/shifts/summary_report_settings.dart';
 import '../features/shifts/thermal_report_paper.dart';
-import '../ui/translations.dart';
 import 'pos_api.dart';
 
 enum TelegramReportFormat { text, pdf }
 
-enum TelegramReportLanguage {
-  pos,
-  km,
-  en;
-
-  Locale get locale =>
-      this == pos ? Get.locale ?? const Locale('en') : Locale(name);
-
-  TelegramReportLanguage get resolved => this != pos
-      ? this
-      : locale.languageCode == 'km'
-      ? km
-      : en;
-
-  String translate(String key) => PosTranslations.labelFor(key, resolved.name);
-}
+typedef TelegramReportLanguage = ShiftReportLanguage;
 
 class TelegramReportDelivery {
   const TelegramReportDelivery({
@@ -45,11 +28,7 @@ class TelegramReportDelivery {
       if (value['hidden'] case final List hidden)
         ...SummaryReportSettings.sections.where(hidden.contains),
     },
-    language: switch (value['language']) {
-      'km' => TelegramReportLanguage.km,
-      'en' => TelegramReportLanguage.en,
-      _ => TelegramReportLanguage.pos,
-    },
+    language: ShiftReportLanguage.fromJson(value['language']),
   );
 
   final TelegramReportFormat format;
@@ -79,11 +58,6 @@ class TelegramReportDelivery {
   );
 }
 
-String telegramReportDate(DateTime date) =>
-    '${date.day.toString().padLeft(2, '0')}/'
-    '${date.month.toString().padLeft(2, '0')}/'
-    '${date.year.toString().padLeft(4, '0')}';
-
 String telegramReportFilename(
   Json closing, {
   required bool day,
@@ -106,7 +80,7 @@ String telegramReportFilename(
   return [
     language.translate(day ? 'telegram_working' : 'telegram_cashier'),
     if (reference.isNotEmpty) reference,
-    if (date != null) telegramReportDate(date).replaceAll('/', '-'),
+    if (date != null) formatShiftReportDate(date).replaceAll('/', '-'),
   ].join(' - ');
 }
 
@@ -123,11 +97,7 @@ Future<List<TicketLine>> telegramReportLines(
   bool test = false,
 }) async {
   final language = delivery.language.resolved;
-  final locale = language.locale;
-  final delegate = GlobalMaterialLocalizations.delegate;
-  final material = await delegate.load(
-    delegate.isSupported(locale) ? locale : const Locale('en'),
-  );
+  final material = await language.loadMaterialLocalizations();
   return [
     if (test) TicketLine.title(language.translate('telegram_test_report')),
     ...shiftReportLines(
@@ -140,7 +110,7 @@ Future<List<TicketLine>> telegramReportLines(
       use24: true,
       settings: SummaryReportSettings(hidden: delivery.hidden),
       generatedAt: DateTime.now().toUtc(),
-      dateFormat: telegramReportDate,
+      dateFormat: formatShiftReportDate,
       translate: language.translate,
     ),
   ];
