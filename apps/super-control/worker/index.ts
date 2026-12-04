@@ -347,6 +347,18 @@ async function handleApi(request: Request, env: Env, actorEmail: string) {
     return responseJson({ error: "Method not allowed" }, 405);
   }
 
+  const posFeaturesMatch = path.match(/^\/api\/super\/businesses\/([a-zA-Z0-9_-]+)\/branches\/([a-zA-Z0-9_-]+)\/pos-features$/);
+  if (posFeaturesMatch) {
+    if (request.method !== "GET" && request.method !== "PATCH")
+      return responseJson({ error: "Method not allowed" }, 405, { allow: "GET, PATCH" });
+    const body = request.method === "GET" ? null : await bodyJson(request).catch(() => null);
+    if (request.method === "PATCH" && (!body || typeof body !== "object" || Array.isArray(body)))
+      return responseJson({ error: "Expected a JSON object" }, 400);
+    return fromRpc(await env.CONTROL_ADMIN.branchPosFeatures(
+      actorEmail, posFeaturesMatch[1], posFeaturesMatch[2], body,
+    ));
+  }
+
   const offlineServerMatch=path.match(/^\/api\/super\/businesses\/([a-zA-Z0-9_-]+)\/branches\/([a-zA-Z0-9_-]+)\/offline-server(\/reset)?$/);
   if(offlineServerMatch) {
     const [,businessId,branchId,reset]=offlineServerMatch;

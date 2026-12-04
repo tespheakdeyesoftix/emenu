@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { tableManagementPagingCases } from "./table-management-paging-cases.mjs";
 import { execFile } from "node:child_process";
 import { before, after, beforeEach, test } from "node:test";
 import { createHash, pbkdf2Sync, randomUUID } from "node:crypto";
@@ -44,6 +45,7 @@ const testAuthPepper = "isolated-test-pepper-for-telegram-settings";
 let encryptLegacyTelegramToken;
 let telegramStatus = 200;
 const telegramStatusByChat = new Map();
+tableManagementPagingCases({ test, assert, db: () => db, request, expectStatus });
 
 async function request(path, body, token = key, method = "POST", headers = {}) {
   return mf.dispatchFetch(`http://localhost${path}`, {
@@ -111,7 +113,7 @@ before(async () => {
   await mkdir(directory, { recursive: true });
   const bundle = resolve(directory, "worker.mjs");
   await build({
-    entryPoints: [resolve(root, "apps/control/worker/index.ts")],
+    entryPoints: [resolve(root, "tests/fixtures/catalog-read-probe.mjs")],
     outfile: bundle,
     bundle: true,
     format: "esm",
@@ -241,6 +243,7 @@ beforeEach(async () => {
   await db.batch([
     db.prepare("DROP TRIGGER IF EXISTS pos_test_fail_price"),
     db.prepare("DROP TRIGGER IF EXISTS pos_test_fail_audit"),
+    db.prepare("DELETE FROM auth_login_limits"),
     db.prepare("DELETE FROM super_admin_audit_log"),
     db.prepare("DELETE FROM businesses"),
     db.prepare("DELETE FROM users"),
@@ -470,7 +473,7 @@ test("booking requests validate hours, slots, party size and terms and save one 
   assert.equal(slots.at(-1), "21:30");
   assert.deepEqual((await expectStatus(await bookingPublic(`branch=main&date=${bookingDate(config.today, 31)}`), 200)).slots, []);
   await expectStatus(await bookingPublic("", form), 400);
-  for (const invalid of [{ guestName: "" }, { guestPhone: "no phone" }, { termsAccepted: false }, { pax: 21 }])
+  for (const invalid of [{ guestPhone: "" }, { guestPhone: "no phone" }, { termsAccepted: false }, { pax: 21 }])
     await expectStatus(await bookingPublic("branch=main", { ...form, ...invalid }), 400);
   for (const invalid of [{ arrivalTime: "08:30" }, { arrivalTime: "12:15" }, { arrivalDate: bookingDate(config.today, 31) }])
     await expectStatus(await bookingPublic("branch=main", { ...form, ...invalid }), 409);
@@ -493,7 +496,7 @@ test("booking requests validate hours, slots, party size and terms and save one 
   assert.deepEqual(receipts[0], receipts[1]);
   const receipt = receipts[0];
   assert.equal(receipt.pax, 20);
-  assert.deepEqual(Object.keys(receipt).sort(), ["arrivalDate", "arrivalTime", "branchName", "pax", "reference"]);
+  assert.deepEqual(Object.keys(receipt).sort(), ["adults", "arrivalDate", "arrivalTime", "branchName", "children", "pax", "reference"]);
   assert.equal((await expectStatus(await bookingPublic("branch=main", { ...changed, note: "changed" }), 409)).code, "BOOKING_REPLAY_CONFLICT");
   const record = await db.prepare("SELECT * FROM bookings WHERE id=?").bind(receipt.reference).first();
   assert.equal(record.status, "requested");
@@ -505,6 +508,58 @@ test("booking requests validate hours, slots, party size and terms and save one 
   assert.equal(await db.prepare("SELECT count(*) AS n FROM bookings").first("n"), 2);
   await expectStatus(await bookingSuper("settings", { ...settings, noticeMinutes: 4320, slotMinutes: 15, termsEn: "Updated booking terms" }), 200);
   assert.equal((await expectStatus(await bookingPublic("branch=main", { ...changed, submissionId: randomUUID() }), 409)).code, "BOOKING_SLOT_UNAVAILABLE");
+});
+
+test("booking control settings use business JSON, preserve branch gates, and reject stale saves", async t => {
+  const { main } = await prepareBookings(t);
+  const url = "/api/admin/bookings/workspace/settings";
+  const get = async () => expectStatus(await request(url,undefined,"owner-a","GET"),200);
+  const put = body => request(url,body,"owner-a","PUT");
+  const initial = await get();
+  const fields = Object.fromEntries(["revision","slotMinutes","noticeMinutes","advanceDays","minPax","maxPax","termsKm","termsEn"].map(k=>[k,initial[k]]));
+  const body = {...fields, statusColors:{booking:{confirmed:"violet"},table:{available:"amber"}},
+    slotMinutes:15, branches:[{id:main,blockedDates:["2027-05-01"]}]};
+  await db.prepare("UPDATE businesses SET booking_settings_json=json_set(booking_settings_json,'$.other',1) WHERE id='biz_a'").run();
+  await expectStatus(await put({...body,statusColors:{booking:{confirmed:"unknown"}}}),400);
+  await expectStatus(await put({...body,branches:[{id:main,enabled:false,blockedDates:[]}]}),400);
+  await expectStatus(await put({...body,branches:[{id:"booking_foreign",blockedDates:[]}]}),400);
+  await expectStatus(await bookingSuper("feature",{userId:"user_editor",canManage:true}),200);
+  await expectStatus(await request(url,undefined,"editor-a","GET"),403);
+  await expectStatus(await request(url,body,"editor-a","PUT"),403);
+  const updated=await expectStatus(await put(body),200);
+  assert.equal(updated.revision,initial.revision+1);
+  assert.deepEqual(updated.statusColors,body.statusColors);
+  assert.equal(updated.branches.find(b=>b.id===main).enabled,true);
+  assert.deepEqual(updated.branches.find(b=>b.id===main).blockedDates,["2027-05-01"]);
+  await expectStatus(await put({...body,slotMinutes:10,statusColors:{},branches:[{id:main,blockedDates:[]}]}),409);
+  assert.deepEqual((await get()).statusColors,body.statusColors);
+  const obj=JSON.parse(await db.prepare("SELECT booking_settings_json FROM businesses WHERE id='biz_a'").first("booking_settings_json"));
+  assert.equal(obj.other,1);
+  assert.equal((await get()).slotMinutes,15);
+  assert.deepEqual((await get()).branches.find(b=>b.id===main).blockedDates,["2027-05-01"]);
+  assert.deepEqual((await expectStatus(await request("/api/admin/bookings/workspace",undefined,"owner-a","GET"),200)).statusColors,body.statusColors);
+  assert.equal(await db.prepare("SELECT booking_settings_json FROM businesses WHERE id='biz_b'").first("booking_settings_json"),"{}");
+  assert.deepEqual((await expectStatus(await put({...body,revision:updated.revision,statusColors:{}}),200)).statusColors,{});
+});
+
+test("booking creation requires a phone and accepts a name later", async t => {
+  const {main}=await prepareBookings(t);
+  const config=await expectStatus(await bookingPublic("branch=main"),200);
+  const guest=guestBooking(config,{guestName:"",guestPhone:"០១២ ៣៤៥ ៦៧៨"});
+  const received=await expectStatus(await bookingPublic("branch=main",guest),201);
+  const api=(path,method,body)=>request("/api/admin/bookings/workspace"+path,body,"owner-a",method);
+  const saved=(await expectStatus(await api("/"+received.reference,"GET"),200)).booking;
+  assert.equal(saved.guestName,""); assert.equal(saved.guestPhone,"012 345 678");
+  const draft={branchId:main,submissionId:randomUUID(),arrivalDate:guest.arrivalDate,arrivalTime:"12:00",pax:2};
+  await expectStatus(await api("","POST",draft),400);
+  await expectStatus(await api("","POST",{...draft, guestPhone:"letters"}),400);
+  const staff=(await expectStatus(await api("","POST",{...draft,guestPhone:"012345678"}),201)).booking;
+  assert.equal(staff.guestName,"");
+  const named=(await expectStatus(await api("/"+staff.id,"PATCH",{revision:staff.revision,guestName:"Dara"}),200)).booking;
+  assert.equal(named.guestName,"Dara"); assert.equal(named.guestPhone,"012345678");
+  await expectStatus(await api("/"+named.id,"PATCH",{revision:named.revision,guestPhone:""}),400);
+  await db.prepare("UPDATE bookings SET guest_phone='' WHERE id=?").bind(staff.id).run();
+  await expectStatus(await api("/"+named.id,"PATCH",{revision:named.revision,status:"confirmed"}),200);
 });
 
 test("booking list, calendar, and details enforce membership, tenant isolation, and read-only disablement", async (t) => {
@@ -557,6 +612,397 @@ test("booking list, calendar, and details enforce membership, tenant isolation, 
     expectedStatus: "requested", status: "declined",
   }), 200);
   assert.equal(declined.status, "declined");
+});
+
+test("booking quotes validate modifiers, preserve negotiated prices and scope overview totals by branch", async t => {
+  const { main } = await prepareBookings(t);
+  const workspace = "/api/admin/bookings/workspace";
+  const api = (suffix, method, body) => request(workspace + suffix, body, "owner-a", method);
+  const groups = [{ id: "topping", labelEn: "Topping", required: true, multiple: false,
+    options: [{ id: "berry", labelEn: "Berries", priceCents: 2 }, { id: "cream", labelEn: "Cream", priceCents: 1 }] }];
+  const portions = [{ id: "slice", labelEn: "Slice", labelKm: "ចំណិត", priceCents: 8 }];
+  await db.batch([
+    db.prepare("INSERT INTO categories(id,business_id,name,slug) VALUES('quote-category','biz_a','Dessert','dessert')"),
+    db.prepare("INSERT INTO products(id,business_id,category_id,name,slug,price_cents,portions_json,modifier_groups_json) VALUES('quote-cake','biz_a','quote-category','Cake','cake',8,?,?)")
+      .bind(JSON.stringify(portions), JSON.stringify(groups)),
+    db.prepare("INSERT INTO menus(id,business_id,slug,name_en) VALUES('quote-menu','biz_a','pastry','Pastry')"),
+    db.prepare("INSERT INTO menu_products(business_id,menu_id,product_id) VALUES('biz_a','quote-menu','quote-cake')"),
+  ]);
+  await db.prepare("UPDATE products SET code='CAKE-01',unit='piece' WHERE id='quote-cake'").run();
+  const { catalog } = await expectStatus(await api("/resources?branchId=" + main + "&catalog=1", "GET"), 200);
+  const item = catalog.find(p => p.productId === "quote-cake");
+  assert.equal(item.portionName, "Slice");
+  assert.equal(item.modifierGroups[0].required, true);
+  const today = (await expectStatus(await bookingPublic("branch=main"), 200)).today;
+  const monthStart = bookingDate(today, -45).slice(0, 7) + "-01";
+  const boardDate = bookingDate(monthStart, 2);
+  const create = (fields = {}) => api("", "POST", { submissionId: randomUUID(), branchId: main,
+    guestPhone: "012345678", guestName: "Quote guest", arrivalDate: boardDate, arrivalTime: "12:00", pax: 3, ...fields });
+  const berry = item.modifierGroups[0].options[0];
+  const line = { ...item, quantity: 3, priceOverride: 1500, note: "Birthday", modifiers: [berry] };
+  for (const modifiers of [[], [berry, berry], [{...berry, id: "missing"}], item.modifierGroups[0].options])
+    await expectStatus(await create({ quote: [{ ...line, modifiers }] }), 400);
+  await expectStatus(await create({ quote: [{ ...line, priceOverride: -1 }] }), 400);
+  for (const invalid of [{ quantity: 0 }, { quantity: 1.1234 }, { priceOverride: 105.55 },
+    { discountBps: 10001 }, { discountBps: 25.5 }, { discountMinor: 999999 },
+    { discountMinor: 1, discountBps: 1 }, { discountBps: 500, isFree: true }])
+    await expectStatus(await create({ quote: [{ ...line, ...invalid }] }), 400);
+  const { booking } = await expectStatus(await create({ quote: [{ ...line, unitPrice: 1, modifiers: [{ ...berry, price: 10000 }] }] }), 201);
+  assert.equal(booking.quote[0].unitPrice, 1500 + berry.price);
+  assert.equal(booking.quote[0].productCode, "CAKE-01");
+  assert.equal(booking.quote[0].unit, "piece");
+  assert.equal(booking.quote[0].note, "Birthday");
+  assert.equal(booking.quote[0].quantity, 3);
+  assert.deepEqual(booking.quote[0].modifiers, [berry]);
+  assert.equal(booking.quote[0].modifierGroups, undefined);
+  const change = (id, revision, fields) => api("/" + id, "PATCH", { revision, ...fields });
+  const free = (await expectStatus(await change(booking.id, booking.revision, { quote: [{...booking.quote[0], isFree: true}], status: "confirmed" }), 200)).booking;
+  assert.equal(free.quote[0].unitPrice, 0);
+  assert.equal(free.quote[0].priceOverride, 1500);
+  const restored = (await expectStatus(await change(free.id, free.revision, { quote: [{...free.quote[0], isFree: false}], status: "no_show" }), 200)).booking;
+  assert.equal(restored.quote[0].unitPrice, booking.quote[0].unitPrice);
+  await expectStatus(await create({ branchId: "booking_east" }), 201);
+  await expectStatus(await create({ arrivalDate: bookingDate(monthStart, -1) }), 201);
+  const upcoming = (await expectStatus(await create({ arrivalDate: bookingDate(today, 1), guestName: "Upcoming guest" }), 201)).booking;
+  const readOverview = async (branch = "") => (await expectStatus(await api("?view=overview&board=" + boardDate + (branch ? "&branchId=" + branch : ""), "GET"), 200)).overview;
+  const scoped = await readOverview(main);
+  assert.deepEqual(scoped.month, { bookings: 1, checkedIn: 0, noShows: 1, cancelled: 0 });
+  assert.equal((await readOverview()).month.bookings, 2);
+  assert.deepEqual(scoped.upcoming.map(b => b.id), [upcoming.id]);
+  assert.equal(scoped.recent[0].id, upcoming.id);
+  assert.equal((await expectStatus(await api("/" + booking.id, "GET"), 200)).history.length, 3);
+  const quoted = (await expectStatus(await create({ quote: [{...line, quantity: 1.125, priceOverride: 1250, discountBps: 1250}] }), 201)).booking;
+  assert.deepEqual([quoted.quote[0].quantity, quoted.quote[0].unitPrice, quoted.quote[0].discountBps], [1.125, 1250 + berry.price, 1250]);
+  const revised = {...quoted.quote[0], discountMinor: 125};
+  delete revised.discountBps;
+  await expectStatus(await change(quoted.id, quoted.revision, {quote:[revised]}), 200);
+  assert.deepEqual((await expectStatus(await api("/" + quoted.id, "GET"), 200)).booking.quote, [revised]);
+  await db.prepare("UPDATE businesses SET currency='KHR' WHERE id='biz_a'").run();
+  const riel = {...line, quantity: 0.5, priceOverride: 100.25, discountMinor: 30};
+  const rielQuote = (await expectStatus(await create({quote:[riel]}), 201)).booking.quote[0];
+  assert.equal(rielQuote.currency, "KHR");
+  assert.equal(rielQuote.unitPrice, 102.25);
+  assert.equal(rielQuote.discountMinor, 30);
+  await expectStatus(await create({quote:[{...riel, priceOverride: 100.251}]}), 400);
+  await expectStatus(await create({quote:[{...riel, discountMinor: 52}]}), 400);
+});
+
+test("booking adult and child counts survive guest submission, staff edits, retries and history", async t => {
+  const { main } = await prepareBookings(t);
+  const config = await expectStatus(await bookingPublic("branch=main"), 200);
+  const { pax: ignored, ...guest } = guestBooking(config);
+  const submit = fields => bookingPublic("branch=main", { ...guest, ...fields });
+  for (const counts of [
+    { adults: 0, children: 0 }, { adults: 19, children: 2 },
+    { adults: -1, children: 3 }, { adults: 1, children: 0.5 },
+    { adults: 2, children: 1, pax: 4 },
+  ]) await expectStatus(await submit(counts), 400);
+  const receipt = await expectStatus(await submit({ adults: 2, children: 3 }), 201);
+  const party = ({ adults, children, pax }) => [adults, children, pax];
+  assert.deepEqual(party(receipt), [2, 3, 5]);
+  assert.deepEqual(await expectStatus(await submit({ adults: 2, children: 3, pax: 5 }), 200), receipt);
+  await expectStatus(await submit({ adults: 3, children: 2 }), 409);
+
+  const endpoint = "/api/admin/bookings/workspace";
+  const record = endpoint + "/" + receipt.reference;
+  const edit = fields => request(record, fields, "owner-a", "PATCH");
+  const saved = await expectStatus(await edit({ revision: 1, adults: 1, children: 4 }), 200);
+  assert.deepEqual(party(saved.booking), [1, 4, 5]);
+  await expectStatus(await edit({ revision: 2, children: -1 }), 400);
+  const { history } = await expectStatus(await request(record, undefined, "owner-a", "GET"), 200);
+  assert.equal(history.length, 2);
+  assert.deepEqual(party(JSON.parse(history[0].beforeJson)), [2, 3, 5]);
+  assert.deepEqual(party(JSON.parse(history[0].afterJson)), [1, 4, 5]);
+  assert.deepEqual(party((await expectStatus(await edit({ revision: 2, internalNote: "Window" }), 200)).booking), [1, 4, 5]);
+  assert.deepEqual(party((await expectStatus(await edit({ revision: 3, pax: 6 }), 200)).booking), [2, 4, 6]);
+  const staff = { submissionId: randomUUID(), branchId: main, arrivalDate: guest.arrivalDate, arrivalTime: "13:00", guestPhone: "012345678", guestName: "Family" };
+  const create = fields => request(endpoint, { ...staff, ...fields }, "owner-a", "POST");
+  assert.deepEqual(party((await expectStatus(await create({ pax: 3 }), 201)).booking), [3, 0, 3]);
+  await expectStatus(await create({ adults: 3, children: 0 }), 200);
+  await expectStatus(await create({ adults: 2, children: 1 }), 409);
+  assert.deepEqual(party((await expectStatus(await create({ submissionId: randomUUID(), adults: 0, children: 2 }), 201)).booking), [0, 2, 2]);
+  assert.deepEqual(party((await expectStatus(await create({ submissionId: randomUUID(), adults: 3, children: 2 }), 201)).booking), [3, 2, 5]);
+});
+
+test("booking calendar and floor plan revalidate complete schedules, including other staff's changes", async t => {
+  const { main } = await prepareBookings(t);
+  const base = "/api/admin/bookings/workspace";
+  const day = "2026-12-04";
+  const east = "booking_east";
+  const board = new URLSearchParams({ view: "tables", branchId: main, board: day });
+  const calendar = new URLSearchParams({ view: "calendar", from: "2026-12-01", to: "2026-12-31" });
+  const timeline = new URLSearchParams({ view: "calendar", branchId: main, board: day });
+  async function get(query, known, page = 1) {
+    const params = new URLSearchParams(query);
+    params.set("page", String(page));
+    if (known) params.set("knownSchedule", known);
+    const res = await request(base + "?" + params, undefined, "owner-a", "GET", { "x-test-d1-reads": "1" });
+    return { body: await expectStatus(res, 200), reads: Number(res.headers.get("x-test-rows-read")),
+      scans: Number(res.headers.get("x-test-schedule-queries")) };
+  }
+  const context = await request(base + "/context", undefined, "owner-a", "GET", { "x-test-d1-reads": "1" });
+  assert.equal(context.headers.get("x-test-schedule-queries"), "0");
+  assert.deepEqual((await expectStatus(context, 200)).branches.map(b => b.id), [main, east]);
+  await db.prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<125)
+    INSERT INTO bookings(id,business_id,branch_id,submission_id,request_hash,arrival_date,arrival_time,arrival_at,
+      timezone,pax,guest_name,guest_phone,preference,preference_text,note,terms_version,terms_text)
+    SELECT printf('BK-%016X',i),'biz_a',?,printf('sub-%d',i),'hash',?,'12:00',?,'UTC',2,'Guest','1234','','','','1','terms' FROM n`)
+    .bind(main, day, day + "T12:00:00Z").run();
+  const first = await get(board);
+  const next = await get(board, first.body.scheduleTag, 2);
+  assert.ok(first.body.scheduleTag);
+  assert.equal(first.body.bookings.length, 100);
+  assert.equal(next.body.bookings.length, 25);
+  assert.equal(next.body.scheduleTag, first.body.scheduleTag);
+  const repeat = await get(board, first.body.scheduleTag);
+  assert.equal(repeat.body.unchanged, true);
+  assert.equal(repeat.body.bookings, undefined);
+  assert.equal(repeat.scans, 0);
+  assert.ok(first.reads + next.reads > repeat.reads + 125);
+  t.diagnostic(`Table plan, 125 bookings: ${first.reads + next.reads} D1 rows across both pages, ${repeat.reads} for an unchanged refresh`);
+  const month = await get(calendar, first.body.scheduleTag);
+  assert.equal(month.scans, 1);
+  assert.equal((await get(calendar, month.body.scheduleTag)).scans, 0);
+  const lane = await get(timeline, month.body.scheduleTag);
+  assert.equal(lane.scans, 1);
+  assert.equal((await get(timeline, lane.body.scheduleTag)).body.unchanged, true);
+  const eastPlan = new URLSearchParams({ view: "tables", branchId: east, board: day });
+  const emptyEast = await get(eastPlan, first.body.scheduleTag);
+  assert.deepEqual(emptyEast.body.bookings, []);
+  await db.prepare("UPDATE bookings SET guest_name='Updated by staff',status='confirmed' WHERE id='BK-0000000000000001'").run();
+  const changed = await get(board, first.body.scheduleTag);
+  assert.equal(changed.body.bookings[0].guestName, "Updated by staff");
+  assert.equal(changed.body.bookings[0].status, "confirmed");
+  assert.equal((await get(calendar, month.body.scheduleTag)).scans, 1);
+  assert.equal((await get(eastPlan, emptyEast.body.scheduleTag)).scans, 0);
+  await db.prepare("UPDATE bookings SET branch_id=? WHERE id='BK-0000000000000002'").bind(east).run();
+  assert.equal((await get(eastPlan, emptyEast.body.scheduleTag)).body.bookings[0].id, "BK-0000000000000002");
+  const moved = await get(board, changed.body.scheduleTag);
+  assert.ok(!moved.body.bookings.some(b => b.id === "BK-0000000000000002"));
+  await db.prepare("UPDATE branches SET name='New room' WHERE id=?").bind(main).run();
+  const renamed = await get(board, moved.body.scheduleTag);
+  assert.equal(renamed.body.bookings[0].branchName, "New room");
+  await db.batch([
+    db.prepare("INSERT INTO table_groups(id,business_id,branch_id,name) VALUES ('schedule-area','biz_a',?,'Dining')").bind(main),
+    db.prepare("INSERT INTO restaurant_tables(id,business_id,branch_id,group_id,code,label,public_token) VALUES ('schedule-table','biz_a',?,'schedule-area','A','A','schedule-a')").bind(main),
+    db.prepare("INSERT INTO booking_tables(booking_id,table_id,is_primary) VALUES ('BK-0000000000000001','schedule-table',0),('BK-0000000000000003','schedule-table',0)"),
+  ]);
+  const conflict = await get(board, renamed.body.scheduleTag);
+  assert.equal(conflict.body.bookings[0].tableConflict, true);
+  await db.prepare("DELETE FROM restaurant_tables WHERE id='schedule-table'").run();
+  const released = await get(board, conflict.body.scheduleTag);
+  assert.equal(released.body.bookings[0].tableConflict, false);
+  await db.prepare("DELETE FROM bookings WHERE id='BK-0000000000000001'").run();
+  const deleted = await get(board, released.body.scheduleTag);
+  assert.ok(!deleted.body.bookings.some(b => b.id === "BK-0000000000000001"));
+  await expectStatus(await request(base + "?" + board + "&knownSchedule=" + deleted.body.scheduleTag, undefined, "editor-a", "GET"), 403);
+});
+
+test("booking overview, paged lists and grouped reports reuse results on reopen and invalidate by branch", async t => {
+  const { main } = await prepareBookings(t);
+  const day = "2026-12-04";
+  const insert = (branch, count, prefix) => db.prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?)
+    INSERT INTO bookings(id,business_id,branch_id,submission_id,request_hash,arrival_date,arrival_time,arrival_at,
+      timezone,pax,guest_name,guest_phone,preference,preference_text,note,terms_version,terms_text)
+    SELECT ?||printf('%04d',i),'biz_a',?,?||printf('%04d',i),'hash',?,'12:00',?,'UTC',2,'Guest','1234','','','','1','terms' FROM n`)
+    .bind(count, prefix, branch, prefix, day, day + "T12:00:00.000Z").run();
+  await insert(main, 125, "main-");
+  await insert("booking_east", 3, "east-");
+  const base = "/api/admin/bookings/workspace";
+  async function get(path) {
+    const res = await request(base + path, undefined, "owner-a", "GET", { "x-test-d1-reads": "1" });
+    assert.match(res.headers.get("cache-control"), /no-store/);
+    return { body: await expectStatus(res, 200), reads: Number(res.headers.get("x-test-rows-read")),
+      bookingQueries: Number(res.headers.get("x-test-booking-queries")) };
+  }
+  const overview = "?view=overview&branchId=" + main + "&board=" + day;
+  const list = "?includeTotal=1&branchId=" + main;
+  const reports = "/reports?from=" + day + "&to=" + day;
+  const report = reports + "&branchId=" + main;
+  async function reopen(name, path) {
+    const cold = await get(path);
+    const warm = await get(path);
+    assert.deepEqual(warm.body, cold.body);
+    assert.ok(cold.bookingQueries > 0);
+    assert.equal(warm.bookingQueries, 0);
+    assert.ok(warm.reads < cold.reads);
+    t.diagnostic(`${name}: ${cold.reads} D1 rows cold, ${warm.reads} on reopen`);
+    return warm.body;
+  }
+  const initial = await reopen("Overview, page 1", overview);
+  assert.equal(initial.overview.month.bookings, 125);
+  assert.equal(initial.bookings.length, 100);
+  const rest = await reopen("Overview, page 2", overview + "&page=2");
+  assert.equal(rest.bookings.length, 25);
+  const poll = await get(overview + "&knownSchedule=" + initial.scheduleTag);
+  assert.equal(poll.body.unchanged, true);
+  assert.deepEqual(poll.body.overview, initial.overview);
+  assert.equal(poll.bookingQueries, 0);
+  const first = await reopen("List, page 1", list);
+  const second = await reopen("List, page 2", list + "&page=2");
+  assert.equal(first.total, 125);
+  assert.equal(second.bookings.length, 25);
+  assert.ok(!second.bookings.some(row => first.bookings.some(other => other.id === row.id)));
+  const summary = await reopen("Reports", report);
+  assert.deepEqual(summary.report, [{ arrivalDate: day, status: "requested", bookings: 125, guests: 250, hasConflict: 0 }]);
+  assert.equal(summary.bookings, undefined);
+  assert.equal((await get(reports)).body.report[0].bookings, 128);
+  assert.equal((await get(reports + "&branchId=booking_east")).body.report[0].bookings, 3);
+  assert.equal((await get(list + "&search=missing")).body.total, 0);
+  assert.deepEqual((await get(report.replace("from=" + day, "from=2026-12-05"))).body.report, []);
+  await db.prepare("UPDATE bookings SET status='cancelled',pax=5 WHERE id='main-0001'").run();
+  assert.equal((await get(overview + "&knownSchedule=" + initial.scheduleTag)).body.overview.month.cancelled, 1);
+  assert.equal((await get(list)).body.bookings[0].status, "cancelled");
+  const revised = await get(report);
+  assert.deepEqual(revised.body.report.map(row => [row.status, row.bookings, row.guests]), [["cancelled", 1, 5], ["requested", 124, 248]]);
+  assert.equal((await get(reports + "&branchId=booking_east")).bookingQueries, 0);
+  assert.equal((await get(reports)).body.report.find(row => row.status === "requested").bookings, 127);
+  await expectStatus(await request(base + report, undefined, "editor-a", "GET"), 403);
+  await expectStatus(await request(base + list, undefined, "editor-a", "GET"), 403);
+  await expectStatus(await request(base + overview, undefined, "editor-a", "GET"), 403);
+});
+
+test("cached bookings advance upcoming arrivals and overdue checkout results across a clock boundary", async t => {
+  const { main } = await prepareBookings(t);
+  const boundary = Date.now() + 4000;
+  const arrival = new Date(boundary).toISOString(), day = arrival.slice(0, 10);
+  const later = new Date(boundary + 86400000).toISOString();
+  const seed = (id, status, at, estimate = null) => db.prepare(`INSERT INTO bookings(id,business_id,branch_id,submission_id,
+    request_hash,arrival_date,arrival_time,arrival_at,estimate_at,timezone,pax,guest_name,guest_phone,preference,preference_text,note,status,terms_version,terms_text)
+    VALUES (?,'biz_a',?,?,'hash',?,'12:00',?,?,'UTC',2,'Guest','1234','','','',?,'1','terms')`).bind(id, main, id, at.slice(0, 10), at, estimate, status);
+  await db.batch([seed("soon", "confirmed", arrival), seed("next", "requested", later),
+    seed("checkout", "checked_in", new Date(boundary - 86400000).toISOString(), arrival)]);
+  const get = async query => {
+    const res = await request("/api/admin/bookings/workspace?branchId=" + main + "&" + query,
+      undefined, "owner-a", "GET", { "x-test-d1-reads": "1" });
+    return { data: await expectStatus(res, 200), scans: Number(res.headers.get("x-test-booking-queries")) };
+  };
+  const overview = "view=overview&board=" + day, overdue = "includeTotal=1&status=checked_in&metric=overdue";
+  const first = await get(overview);
+  assert.deepEqual(first.data.overview.upcoming.map(b => b.id), ["soon", "next"]);
+  assert.equal((await get(overdue)).data.total, 0);
+  assert.equal((await get(overdue)).scans, 0);
+  await new Promise(resolve => setTimeout(resolve, Math.max(0, boundary + 50 - Date.now())));
+  const now = await get(overview + "&knownSchedule=" + first.data.scheduleTag);
+  assert.equal(now.data.unchanged, true);
+  assert.deepEqual(now.data.overview.upcoming.map(b => b.id), ["next"]);
+  assert.equal(now.scans, 0);
+  const due = await get(overdue);
+  assert.equal(due.data.total, 1);
+  assert.deepEqual(due.data.bookings.map(b => b.id), ["checkout"]);
+  assert.equal((await get(overdue)).scans, 0);
+});
+
+test("booking form caches branch options and reads current bills on each open", async t => {
+  const { main } = await prepareBookings(t);
+  const east = "booking_east";
+  const priorPos = await db.prepare("SELECT pos_enabled FROM subscription_plans WHERE id='plan_standard'").first("pos_enabled");
+  await db.prepare("UPDATE subscription_plans SET pos_enabled=1 WHERE id='plan_standard'").run();
+  t.after(() => db.prepare("UPDATE subscription_plans SET pos_enabled=? WHERE id='plan_standard'").bind(priorPos).run());
+  await db.batch([
+    db.prepare("INSERT INTO table_groups(id,business_id,branch_id,name) VALUES ('room-a','biz_a',?,'Main room'),('room-e','biz_a',?,'East room')").bind(main, east),
+    db.prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<54)
+      INSERT INTO restaurant_tables(id,business_id,branch_id,group_id,code,label,public_token)
+      SELECT 'table-'||i,'biz_a',?,'room-a','T'||i,'Table '||i,'token-'||i FROM n`).bind(main),
+  ]);
+  async function open(branch) {
+    const response = await request("/api/admin/bookings/workspace/resources?catalog=1&branchId=" + branch,
+      undefined, "owner-a", "GET", { "x-test-d1-reads": "1" });
+    return {
+      queries: Number(response.headers.get("x-test-table-queries")),
+      rows: Number(response.headers.get("x-test-rows-read")),
+      body: await expectStatus(response, 200),
+    };
+  }
+  const cold = await open(main);
+  const warm = await open(main);
+  assert.equal(cold.body.tables.length, 54);
+  assert.deepEqual(warm.body, cold.body);
+  assert.equal(cold.queries, 2);
+  assert.equal(warm.queries, 0);
+  assert.ok(cold.rows - warm.rows >= 54);
+  t.diagnostic(`Booking form with 54 tables: ${cold.rows} D1 rows cold, ${warm.rows} warm`);
+  assert.deepEqual((await open(east)).body.tables, []);
+  await db.prepare(`INSERT INTO sales(id,business_id,branch_id,status,business_date,currency,secondary_exchange_rate,tax_mode,tax_rate_bps,
+      subtotal_minor,tax_minor,total_minor,customer_id,customer_name,receipt_json,created_at,updated_at,created_by,updated_by,origin,table_id)
+      VALUES('table-bill','biz_a',?,'open','2026-12-01','USD','4000','disabled',0,0,0,0,'guest','Guest','{}',
+      CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'user_a','user_a','admin','table-1')`).bind(main).run();
+  const occupied = await open(main);
+  assert.equal(occupied.queries, 0);
+  assert.equal(occupied.body.tables.find(t => t.id === "table-1").occupied, 1);
+  assert.deepEqual(occupied.body.tables.find(t => t.id === "table-1").openBills, [{ id: "table-bill", document_number: null }]);
+  await db.prepare("UPDATE businesses SET disabled_control_pages_json=? WHERE id='biz_a'").bind('["salesList"]').run();
+  const restricted = await open(main);
+  const restrictedTable = restricted.body.tables.find(t => t.id === "table-1");
+  assert.equal(restricted.queries, 0);
+  assert.equal(restrictedTable.occupied, 1);
+  assert.equal(Object.hasOwn(restrictedTable, "openBills"), false);
+  await db.prepare("UPDATE sales SET status='cancelled' WHERE id='table-bill'").run();
+  const freed = await open(main);
+  assert.equal(freed.body.tables.find(t => t.id === "table-1").occupied, 0);
+  assert.equal(freed.queries, 0);
+  await db.prepare("UPDATE table_groups SET name='Patio' WHERE id='room-a'").run();
+  const renamed = await open(main);
+  assert.equal(renamed.queries, 2);
+  assert.equal(renamed.body.groups[0].name, "Patio");
+  assert.equal((await open(east)).queries, 0);
+  await db.prepare("UPDATE table_groups SET table_layout_config='{}' WHERE id='room-a'").run();
+  const layout = await open(main);
+  assert.equal(layout.queries, 2);
+  assert.equal(layout.body.groups[0].layout, "{}");
+  await db.prepare("UPDATE restaurant_tables SET label='By the window',sort_order=-1 WHERE id='table-1'").run();
+  assert.equal((await open(main)).body.tables[0].label, "By the window");
+  await db.prepare("UPDATE restaurant_tables SET is_active=0 WHERE id='table-1'").run();
+  assert.equal((await open(main)).body.tables.length, 53);
+  await db.prepare(`INSERT INTO restaurant_tables(id,business_id,branch_id,group_id,code,label,public_token)
+    VALUES('east-window','biz_a',?,'room-e','W','Window','east-token')`).bind(east).run();
+  const added = await open(east);
+  assert.deepEqual(added.body.tables.map(t => t.label), ["Window"]);
+  assert.equal(added.queries, 2);
+  await db.prepare("UPDATE table_groups SET is_active=0 WHERE id='room-e'").run();
+  assert.deepEqual((await open(east)).body.tables, []);
+  await db.prepare("DELETE FROM restaurant_tables WHERE id='table-2'").run();
+  assert.equal((await open(main)).body.tables.length, 52);
+});
+
+test("host bookings hold combined tables atomically, reject stale changes, and audit staff edits", async t => {
+  const {main}=await prepareBookings(t);
+  await db.prepare("INSERT INTO table_groups(id,business_id,branch_id,name) VALUES ('host-area','biz_a',?,'Dining room')").bind(main).run();
+  for(const id of ["A","B","C"])await db.prepare("INSERT INTO restaurant_tables(id,business_id,branch_id,group_id,code,label,public_token) VALUES (?,'biz_a',?,'host-area',?,?,?)").bind(id,main,id,id,"token-"+id).run();
+  const api=(path,method,body,token="owner-a")=>request("/api/admin/bookings/workspace"+path,body,token,method);
+  const date=bookingDate((await expectStatus(await bookingPublic("branch=main"),200)).today,1);
+  const newBooking={submissionId:randomUUID(),branchId:main,guestPhone:"012345678",guestName:"Party",arrivalDate:date,arrivalTime:"12:00",pax:7,tableId:"A",extraTables:["B"],estimateAt:date+"T07:00:00Z"};
+  const create=(overrides={})=>api("","POST",{...newBooking,submissionId:randomUUID(),...overrides});
+  await expectStatus(await api("","POST",newBooking,"editor-a"),403);
+  await expectStatus(await bookingSuper("feature",{userId:"user_editor",canManage:true}),200);
+  const first=(await expectStatus(await api("","POST",newBooking,"editor-a"),201)).booking;
+  assert.equal(first.termsAcceptedAt,null); assert.equal(first.guestPhone,"012345678");assert.equal(first.source,"staff");
+  assert.deepEqual((await expectStatus(await api("","POST",newBooking,"editor-a"),200)).booking.id,first.id);
+  assert.equal((await expectStatus(await api("/resources?branchId="+main,"GET"),200)).tables.length,3);
+  await expectStatus(await create({tableId:"B",extraTables:[]}),409);
+  const adjacent=(await expectStatus(await create({arrivalTime:"14:00",tableId:"B",extraTables:[],estimateAt:null}),201)).booking;
+  assert.equal(adjacent.releaseAt,bookingDate(date,1)+"T02:00:00.000Z");
+  await expectStatus(await api("/"+first.id,"PATCH",{revision:first.revision,arrivalTime:"13:00",estimateAt:date+"T08:00Z"}),409);
+  const after=await expectStatus(await api("/"+first.id,"GET"),200);
+  assert.deepEqual(after.booking.extraTables,["B"]);assert.equal(after.booking.arrivalTime,"12:00");assert.equal(after.history.length,1);
+  const changed=(await expectStatus(await api("/"+first.id,"PATCH",{revision:first.revision,extraTables:[],internalNote:"Window",status:"confirmed"}),200)).booking;
+  assert.equal(changed.revision,2);
+  const confirmedList = await expectStatus(await api("?includeTotal=1&status=confirmed", "GET"), 200);
+  assert.equal(confirmedList.total, 1);
+  assert.deepEqual(confirmedList.bookings.map(row => row.id), [first.id]);
+  const emptyPage = await expectStatus(await api("?includeTotal=1&status=confirmed&page=2", "GET"), 200);
+  assert.equal(emptyPage.total, 1);
+  assert.deepEqual(emptyPage.bookings, []);
+  await expectStatus(await api("/"+first.id,"PATCH",{revision:1,note:"stale"}),409);
+  await expectStatus(await api("/"+first.id,"PATCH",{revision:2,status:"checked_in"}),400);
+  const results=await Promise.all([create({tableId:"C",extraTables:[]}),create({tableId:"C",extraTables:[]})]);
+  assert.deepEqual(results.map(r=>r.status).sort(),[201,409]);
+  await expectStatus(await api("/"+first.id,"PATCH",{revision:2,status:"cancelled"}),200);
+  await expectStatus(await create({tableId:"A",extraTables:[]}),201);
+  assert.equal((await expectStatus(await api("/"+first.id,"GET"),200)).history.length,3);
+  await expectStatus(await bookingSuper("feature",{enabled:false}),200);
+  assert.equal((await expectStatus(await api("","GET"),200)).canManage,false);
+  await expectStatus(await create(),403);
 });
 
 test("legacy booking alerts still use the saved bot and branch chat after Super Control edits", async (t) => {
@@ -964,12 +1410,17 @@ test("Windows POS subscription quota is isolated by business ID", {
       const cash = await expectStatus(await request(posSetup + "/payment-types", {
         name: "Cash", kind: "cash",
       }, adminToken), 201);
+      const saleSeriesId = await db.prepare(
+        "SELECT id FROM document_series WHERE business_id=? AND table_name='sales' LIMIT 1",
+      ).bind(id).first("id");
+      assert.ok(saleSeriesId, "A new business must have a sales document series");
       const addProfile = (branchId) => request(posSetup + "/profiles", {
         name: "Quota till",
         branch_id: branchId,
         config: {
           table_mode: "disabled",
-          payment_types: [{ id: cash.id, currencies: ["USD"] }],
+          sale_series_id: saleSeriesId,
+          payment_types: [{ id: cash.id, currency: "USD" }],
           default_payment_type_id: cash.id,
         },
       }, adminToken);
@@ -991,7 +1442,8 @@ test("Windows POS subscription quota is isolated by business ID", {
       "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
       "& $env:POS_FLUTTER_EXECUTABLE test -d windows --no-pub --reporter expanded integration_test/windows_register_test.dart; exit $LASTEXITCODE",
     ], {
-      cwd: resolve(root, "apps/pos"),
+      // Use a separate Flutter checkout when a running Windows register holds native build files.
+      cwd: process.env.POS_FLUTTER_PROJECT_DIR || resolve(root, "apps/pos"),
       timeout: 420_000,
       env: {
         ...process.env,
@@ -1664,7 +2116,7 @@ test("Reset data backs up and clears orders and POS sales at the selected scope"
 
   const branchSales = { branchId: main, scope: "branch", selection: ["sales"] };
   const backup = await snapshot(branchSales);
-  assert.deepEqual(files(backup), { pos_store_recoveries: 0, pos_commands: 2, sale_invoice_shares: 0,
+  assert.deepEqual(files(backup), { customer_repayment_allocations: 0, customer_credit_balances: 0, booking_history: 0, booking_tables: 0, bookings: 0, pos_store_recoveries: 0, pos_commands: 2, sale_invoice_shares: 0,
     pos_sale_reopens: 0, pos_bill_splits: 0, sale_products: 2, sale_payments: 2, sales: 2 });
   await db.prepare("UPDATE sale_products SET note='edited' WHERE sale_id='sale-main'").run();
   await expectStatus(await reset("delete", command(branchSales, backup)), 409);
@@ -1681,6 +2133,7 @@ test("Reset data backs up and clears orders and POS sales at the selected scope"
   const combined = await snapshot(wholeBusiness);
   assert.equal(combined.blockers.length, 0);
   assert.deepEqual(files(combined), {
+    customer_repayment_allocations: 0, customer_credit_balances: 0, booking_history: 0, booking_tables: 0, bookings: 0,
     telegram_notification_deliveries: 0, telegram_order_deliveries: 0, order_products: 2, orders: 2,
     pos_store_recoveries: 0, pos_commands: 1, sale_invoice_shares: 0, pos_sale_reopens: 0,
     pos_bill_splits: 0, sale_products: 1, sale_payments: 1, sales: 1,
@@ -1803,6 +2256,7 @@ test("Reset data backs up working days, cashier shifts and their dependents with
   const shiftBackup = await backup(shiftInput);
   assert.deepEqual(shiftBackup.blockers,[]);
   assert.deepEqual(shiftBackup.tables.map(table => table.name),[
+    "customer_repayment_allocations","customer_credit_balances","booking_history","booking_tables","bookings",
     "pos_store_recoveries","pos_commands","sale_invoice_shares","pos_sale_reopens","pos_bill_splits","sale_products","sale_payments","sales","cash_floats","cashier_shift_closing_counts","cashier_shift_reopens","cashier_shifts",
   ]);
   assert.equal(rows(shiftBackup,"sales").length,3);
@@ -2698,6 +3152,7 @@ test("Control sidebar settings restrict pages and actions per business", async (
     "deliveryCompanies",
     "posSaleTypes",
     "posPaymentTypes",
+    "currencyExchange",
     "printers",
     "posCustomers",
     "salesList",
@@ -3431,6 +3886,52 @@ test("admin product order for a POS submenu survives catalog sync", async () => 
     "/api/public/businesses/test-a/menu?menu=pos-cafe", undefined, null, "GET",
   ), 200);
   assert.deepEqual(desired.map((id) => publicMenu.products.find((product) => product.id === id).menuSortOrders[POS_SECTION]), [0, 1]);
+});
+
+test("admin catalog and menu browsing use 20-product API pages and revision-cached counts", async (t) => {
+  const products = Array.from({ length: 45 }, (_, index) => ({
+    id: randomUUID(), category_id: CAT, name: `Paging ${String(index).padStart(2, "0")}`,
+    code: `PAGE-${index}`, price: index + 1, sort_order: index,
+  }));
+  await expectStatus(await sync(payload({ products })), 200);
+  const admin = async (path, body, method = "GET", token = "owner-a") => expectStatus(
+    await request(`/api/admin/${path}`, body, token, method), method === "POST" && path === "menus" ? 201 : 200,
+  );
+  const root = await admin("menus", { nameEn: "Paging root" }, "POST");
+  const menu = await admin("menus", { nameEn: "Paging menu", parentId: root.id }, "POST");
+  await admin(`menus/${menu.id}/products`, { productIds: products.map(product => product.id) }, "POST");
+  const ids = data => data.products.map(product => product.id);
+  for (const path of ["catalog", `menus/${menu.id}/products`, `menus/${root.id}/products`, `menus/${menu.id}/products?catalog=1`]) {
+    const url = (page) => path + (path.includes("?") ? "&" : "?") + "page=" + page;
+    const first = await admin(url(1)), next = await admin(url(2)), last = await admin(url(3));
+    assert.deepEqual(first.pagination, { page: 1, pageSize: 20, total: 45 });
+    assert.equal(first.products.length, 20);assert.equal(next.products.length, 20);assert.equal(last.products.length, 5);
+    assert.equal(new Set([...ids(first), ...ids(next), ...ids(last)]).size, 45);
+    assert.deepEqual(new Set([...ids(first), ...ids(next), ...ids(last)]), new Set(products.map(product => product.id)));
+  }
+  assert.equal((await admin(`catalog?categoryId=${CAT}&query=Paging%200`)).pagination.total, 10);
+  assert.equal((await admin(`menus/${menu.id}/products?query=Paging%200`)).pagination.total, 10);
+  assert.equal((await admin("catalog", undefined, "GET", "owner-b")).pagination.total, 0);
+  assert.equal((await request(`/api/admin/menus/${menu.id}/products`, undefined, "owner-b", "GET")).status, 404);
+  for (const path of ["catalog", `menus/${menu.id}/products?includeCounts=1`]) {
+    const read = async suffix => {
+      const response = await request(`/api/admin/${path}${path.includes("?") ? "&" : "?"}${suffix}`, undefined, "owner-a", "GET", { "x-test-d1-reads": "1" });
+      return { data: await expectStatus(response, 200), rows: Number(response.headers.get("x-test-rows-read")) };
+    };
+    // Clear only the fixture cache to compare the same SQL page on a miss and hit.
+    const cache = await mf.getKVNamespace("CATALOG_CACHE", "control");
+    const keys = await cache.list();await Promise.all(keys.keys.map(({ name }) => cache.delete(name)));
+    const cold = await read("page=1"), warm = await read("page=1");
+    assert.equal(warm.data.products.length, 20);assert.ok(warm.rows < cold.rows, `${path}: ${cold.rows} cold vs ${warm.rows} warm`);
+    t.diagnostic(`${path}: ${cold.rows} D1 rows read on a cold page, ${warm.rows} after caching counts`);
+  }
+  // Assignment edits advance the revision: cached menu counts must immediately follow them.
+  await admin(`menus/${menu.id}/products`, { productIds: [products[0].id] }, "DELETE");
+  assert.equal((await admin(`menus/${menu.id}/products?includeCounts=1`)).pagination.total, 44);
+  assert.equal((await admin(`menus/${menu.id}/products?includeCounts=1`)).counts.unassignedMenu, 1);
+  // Bulk selection and sorting still have access to every matching product.
+  assert.equal((await admin("catalog?ids=matches")).productIds.length, 45);
+  assert.equal((await admin(`menus/${menu.id}/products/order`)).products.length, 44);
 });
 
 test("admin menu products support bulk assignment, scoped ordering and unassignment", async () => {
@@ -5830,4 +6331,32 @@ test("keys are owner-managed, stored hashed, rotated and revoked; disabled/expir
     200,
   );
   await expectStatus(await sync(payload()), 401);
+});
+
+
+test('Control login throttles normalized account attempts, isolates accounts and IPs, and recovers next window',async()=>{
+ const email='control-login-limit@example.test',proof='b'.repeat(64),version='client-pbkdf2-sha256-v1';
+ await expectStatus(await request('/api/auth/register',{email,businessName:'Login test',slug:'login-limit-test',passwordProof:proof,authVersion:version},null),201);
+ const attempt=(identifier=email,passwordProof='0'.repeat(64),address='192.0.2.10')=>request('/api/auth/login',{email:identifier,passwordProof,authVersion:version},null,'POST',{'cf-connecting-ip':address});
+ for(let n=0;n<20;n++)await expectStatus(await attempt(n%2?email.toUpperCase():email),401);
+ const limited=await attempt(email,proof);assert.equal(limited.status,429);assert.ok(Number(limited.headers.get('retry-after'))>0);assert.equal((await limited.json()).code,'LOGIN_RATE_LIMIT');
+ await expectStatus(await attempt('another@example.test'),401);await expectStatus(await attempt(email,proof,'192.0.2.11'),200);
+ const keys=(await db.prepare('SELECT bucket FROM auth_login_limits').all()).results;assert.ok(keys.every(r=>/^[a-f0-9]{64}$/.test(r.bucket)));
+ await db.prepare('UPDATE auth_login_limits SET window_start=window_start-600').run();await expectStatus(await attempt(email,proof),200);
+});
+test('Control login IP limit covers varied unknown accounts and concurrent attempts cannot bypass the account limit',async()=>{
+ const attempt=(email,ip)=>request('/api/auth/login',{email,passwordProof:'0'.repeat(64),authVersion:'client-pbkdf2-sha256-v1'},null,'POST',{'cf-connecting-ip':ip});
+ for(let n=0;n<120;n++)await expectStatus(await attempt('unknown-'+n+'@example.test','192.0.2.20'),401);
+ await expectStatus(await attempt('fresh@example.test','192.0.2.20'),429);await expectStatus(await attempt('fresh@example.test','192.0.2.21'),401);
+ const responses=await Promise.all(Array.from({length:25},()=>attempt('parallel@example.test','192.0.2.22')));
+ assert.equal(responses.filter(r=>r.status===401).length,20);assert.equal(responses.filter(r=>r.status===429).length,5);
+ await Promise.all(responses.map(r=>r.text()));
+});
+
+
+test('Control login limits a distributed account attack without locking other accounts',async()=>{
+ const attempt=(email,ip)=>request('/api/auth/login',{email,passwordProof:'0'.repeat(64),authVersion:'client-pbkdf2-sha256-v1'},null,'POST',{'cf-connecting-ip':ip});
+ for(let n=0;n<200;n++)await expectStatus(await attempt('distributed@example.test','198.51.100.'+n),401);
+ await expectStatus(await attempt('distributed@example.test','203.0.113.1'),429);
+ await expectStatus(await attempt('other-account@example.test','203.0.113.1'),401);
 });

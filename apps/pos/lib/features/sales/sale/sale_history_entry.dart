@@ -258,6 +258,8 @@ SaleHistoryEntry _serverEntry(Json row, bool carryover) {
         ? SaleHistoryStatus.closed
         : row['status'] == 'bill_requested'
         ? SaleHistoryStatus.billRequested
+        : row['status'] == 'open'
+        ? SaleHistoryStatus.hold
         : SaleHistoryStatus.submitted,
     activity: DateTime.parse(
       ((paid ? row['settled_at'] : row['updated_at']) ?? row['created_at'])

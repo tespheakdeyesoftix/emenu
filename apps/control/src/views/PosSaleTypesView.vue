@@ -6,6 +6,7 @@
       icon-left="lucide-plus"
       @click="
         newName = '';
+        newRequireTable = false;
         adding = true;
       "
       >{{ t("saleTypes.add") }}</Button
@@ -49,6 +50,11 @@
               <code>{{ type.code }}</code>
             </p>
           </div>
+          <Checkbox
+            v-model="type.require_table"
+            :label="t('saleTypes.requireTable')"
+            :aria-label="t('saleTypes.requireTableFor', { name: type.name })"
+          />
           <Checkbox
             v-model="type.enabled"
             :label="t('saleTypes.enabled')"
@@ -95,6 +101,11 @@
         maxlength="80"
         :label="t('selling.name')"
       />
+      <Checkbox
+        v-model="newRequireTable"
+        class="mt-4"
+        :label="t('saleTypes.requireTable')"
+      />
     </form>
     <template #footer
       ><div class="flex justify-end gap-2">
@@ -136,7 +147,8 @@ const loading = ref(true),
   loadError = ref(""),
   saveError = ref("");
 const adding = ref(false),
-  newName = ref("");
+  newName = ref(""),
+  newRequireTable = ref(false);
 const dirty = computed(() => JSON.stringify(types.value) !== original.value);
 const valid = computed(
   () =>
@@ -199,6 +211,7 @@ function addType() {
     code,
     name: newName.value.trim(),
     enabled: true,
+    require_table: newRequireTable.value,
     sort_order: types.value.length,
   });
   adding.value = false;

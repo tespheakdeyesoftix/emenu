@@ -11,8 +11,8 @@ export function shiftNameColumns(alias: string) {
     (SELECT display_name FROM users WHERE id=${alias}.closed_by) AS closed_by_name`;
 }
 
-function saleTotals(context: PeriodReportContext, column: "shift_id" | "working_day_id", id: string) {
-  return sql(context.db,
+export function saleTotals(db: D1Database, column: "shift_id" | "working_day_id", id: string) {
+  return sql(db,
     `SELECT currency,secondary_exchange_rate AS exchange_rate,sum(total_minor) AS amount_minor,sum(tip_minor) AS tip_minor,sum(currency_rounding_minor) AS currency_rounding_minor,
       sum(CASE WHEN reverses_sale_id IS NULL THEN 1 ELSE 0 END) AS paid_bills,
       sum(CASE WHEN reverses_sale_id IS NULL THEN coalesce(guest_cover,0) ELSE 0 END) AS guests,
@@ -117,8 +117,8 @@ function productRows(result?: D1Result<Record<string, unknown>>) {
   }));
 }
 
-function periodPayments(context: PeriodReportContext, column: "shift_id" | "working_day_id", id: string) {
-  return sql(context.db,
+export function periodPayments(db: D1Database, column: "shift_id" | "working_day_id", id: string) {
+  return sql(db,
     `SELECT p.payment_type_id,max(p.payment_type_name) AS payment_type_name,p.payment_kind,p.currency,
       sum(p.amount_minor) AS amount_minor,
       sum(CASE WHEN s.reverses_sale_id IS NULL THEN p.amount_minor ELSE 0 END) AS payments_minor,
@@ -130,9 +130,9 @@ function periodPayments(context: PeriodReportContext, column: "shift_id" | "work
 
 export async function shiftSummary(context: PeriodReportContext, id: string, includeBills: boolean, includeProducts: boolean, drawerCounts?: D1PreparedStatement) {
   const results = await context.db.batch<Record<string, unknown>>([
-    saleTotals(context, "shift_id", id),
+    saleTotals(context.db, "shift_id", id),
     periodTaxes(context, "shift_id", id),
-    periodPayments(context, "shift_id", id),
+    periodPayments(context.db, "shift_id", id),
     sql(context.db,
       `SELECT currency,kind,sum(amount_minor) AS amount_minor FROM cash_floats
       WHERE shift_id=? GROUP BY currency,kind`, id),
@@ -164,9 +164,9 @@ export async function daySummary(context: PeriodReportContext, id: string, inclu
   requireManager(context.identity.role);
   const db = context.db;
   const results = await db.batch<Record<string, unknown>>([
-    saleTotals(context, "working_day_id", id),
+    saleTotals(db, "working_day_id", id),
     periodTaxes(context, "working_day_id", id),
-    periodPayments(context, "working_day_id", id),
+    periodPayments(db, "working_day_id", id),
     sql(db, `SELECT f.currency,f.kind,sum(f.amount_minor) AS amount_minor FROM cash_floats f
       JOIN cashier_shifts s ON s.id=f.shift_id WHERE s.working_day_id=? GROUP BY f.currency,f.kind`, id),
     sql(db,

@@ -60,6 +60,50 @@ class ManageService extends GetxService {
     (api, token) => api.request(ApiEndpoint.manageCategories, token: token),
   );
 
+  Future<Json> categoryManagement() => _request(
+    (api, token) => api.request(
+      ApiEndpoint.manageCategories,
+      token: token,
+      query: const {'management': '1'},
+    ),
+  );
+
+  Future<Json> saveCategory(String? id, Json body, String command) => _request(
+    (api, token) => api.request(
+      id == null
+          ? ApiEndpoint.manageCategories
+          : '${ApiEndpoint.manageCategories}/${Uri.encodeComponent(id)}',
+      method: id == null ? 'POST' : 'PATCH',
+      token: token,
+      commandId: command,
+      body: body,
+    ),
+  );
+
+  Future<Json> deleteCategory(String id, String revision, String command) =>
+      _request(
+        (api, token) => api.request(
+          '${ApiEndpoint.manageCategories}/${Uri.encodeComponent(id)}',
+          method: 'DELETE',
+          token: token,
+          commandId: command,
+          body: {'revision': revision},
+        ),
+      );
+
+  Future<List<Json>> productPriceLists() async {
+    final catalog = await _request(
+      (api, token) => api.request(
+        ApiEndpoint.catalog,
+        token: token,
+        query: const {'page': '1', 'page_size': '1'},
+      ),
+    );
+    final rows = catalog['price_lists'];
+    if (rows is! List) throw const FormatException('pd_load_price_lists');
+    return jsonRows(rows);
+  }
+
   Future<String> upload(Uint8List bytes) async =>
       (await _request(
             (api, token) => api.uploadProductPhoto(token, bytes),

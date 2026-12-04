@@ -1,3 +1,4 @@
+import { cachedBranchTableOptions } from "./bookingOptions";
 import { posProfileTelegramView } from "../../../shared/posProfileTelegram";
 import type { Env } from "./index";
 import {
@@ -114,14 +115,14 @@ export async function handleAdminSaleForm(
     const [types, tables, companies, paymentTypes, days, shifts] =
       await Promise.all([
         businessSaleTypes(db, auth.businessId),
-        sql(
+        cachedBranchTableOptions(env, auth.businessId, branch.id, branch.table_options_token, "sale-form", async () => (await sql(
           db,
           `SELECT t.id,t.code,t.label,g.name AS group_name FROM restaurant_tables t
         LEFT JOIN table_groups g ON g.id=t.group_id AND g.business_id=t.business_id AND g.branch_id=t.branch_id
         WHERE t.business_id=? AND t.branch_id=? AND t.is_active=1 ORDER BY g.sort_order,t.sort_order,t.code`,
           auth.businessId,
           branch.id,
-        ).all(),
+        ).all()).results),
         businessDeliveryCompanies(db, auth.businessId),
         sql(
           db,
@@ -148,11 +149,11 @@ export async function handleAdminSaleForm(
       config: { ...context.config, telegram_notifications: posProfileTelegramView(context.config.telegram_notifications) },
       taxes,
       currency: context.identity.currency,
-      secondary_exchange_rate: context.identity.secondary_exchange_rate,
+      secondary_exchange_rate: Number(context.identity.secondary_exchange_rate),
       business_date: context.localDate,
       unavailable: "",
       sale_types: types.types.filter((type) => type.enabled),
-      tables: tables.results,
+      tables,
       delivery_companies: companies.companies.filter(
         (company) => company.enabled,
       ),

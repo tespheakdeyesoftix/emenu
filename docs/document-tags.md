@@ -20,3 +20,10 @@ Assignment endpoints inherit the corresponding Product Catalog, Customers or Sal
 Admin product create/update accepts tagIds (or tag_ids). Omitted tags preserve assignments for older clients. Saving product changes and tag assignments is one database transaction. Existing disabled tags may be retained or removed but cannot be newly assigned. The admin catalog includes business tags, plus tagIds and hydrated tags per product. Product add/edit supports multiple selected colored chips with individual removal; catalog cards show the same chips.
 
 The public menu and native POS app are unchanged. The generic assignment API is ready for later Customer/Sales tag UI. No production migration or deployment is performed by local implementation.
+
+
+## Product Catalog tag filter
+
+The desktop toolbar and mobile filter dialog support selecting several tags, including inactive tags that remain assigned. Matching uses **any selected tag** (OR), combined with the other catalog filters (AND). Clear the tag selection or choose All products to reset it.
+
+The Admin Catalog API accepts comma-separated or repeated tagIds query parameters, for example GET /api/admin/catalog?tagIds=tag_one,tag_two. Up to 50 IDs are allowed. IDs are validated, duplicates are ignored, and no selection leaves the catalog unfiltered by tags. Unknown or foreign-business tags produce no matches. Only product assignments participate. Filtering happens before total counts and pagination, and also applies to ids=matches used by bulk actions.

@@ -120,6 +120,7 @@
           </dl>
         </section>
 
+        <ComSaleBookingCard :b="bookingView" />
         <div
           v-if="detail.related_sales.length"
           class="flex flex-wrap items-center gap-2 rounded-xl bg-surface-gray-2 p-3"
@@ -565,6 +566,7 @@
     :snapshot="previewSnapshot"
     @close="closePreview"
   />
+  <ComSaleBookingDetail v-if="bookingView.open.value" :b="bookingView" />
 </template>
 <script setup lang="ts">
 import {
@@ -591,6 +593,9 @@ import ComInvoicePreview from "./ComInvoicePreview.vue";
 import ComSaleTimeline from "./ComSaleTimeline.vue";
 import SaleDetailActivity from "./SaleDetailActivity.vue";
 import ComSaleDuplicateWarning from "./ComSaleDuplicateWarning.vue";
+import ComSaleBookingCard from "./ComSaleBookingCard.vue";
+import ComSaleBookingDetail from "./ComSaleBookingDetail.vue";
+import { useSaleBooking } from "../composables/useSaleBooking";
 import { useSalePrint } from "../composables/useSalePrint";
 const props = withDefaults(
   defineProps<
@@ -650,5 +655,6 @@ const {
   load,
   saleReferenceLabel,
 } = useSaleDetail(props);
+const bookingView = useSaleBooking(detail, props);
 const { previewSnapshot, printOptions, closePreview } = useSalePrint(detail);
 </script>

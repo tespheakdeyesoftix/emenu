@@ -13,10 +13,11 @@ import 'package:emenu_pos/core/store_host.dart';
 import 'package:emenu_pos/core/store_transport.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
 import 'package:emenu_pos/features/sales/sale/sale_service.dart';
+import 'package:emenu_pos/features/sales/sale_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:uuid/uuid.dart';
 
-Json menuSnapshot(String menu) => {
+Json menuSnapshot(String menu, {bool categories = false}) => {
   'context': {
     'business': {
       'id': 'store',
@@ -27,8 +28,9 @@ Json menuSnapshot(String menu) => {
       'id': 'profile',
       'branch_id': 'branch',
       'config': {
-        'catalog_mode': 'menu',
-        'default_menu_id': menu,
+        'catalog_mode': categories ? 'category' : 'menu',
+        'selected_ids': [menu],
+        'default_menu_id': categories ? null : menu,
         'prompt_guest_cover': menu == 'old',
         'table_mode': 'disabled',
         'tax_mode': 'disabled',
@@ -36,10 +38,17 @@ Json menuSnapshot(String menu) => {
     },
     'operator': {'id': 'owner', 'name': 'Owner', 'role': 'owner'},
     'payment_types': [],
-    'printers': [{'id': '$menu-kitchen', 'printer_type': 'KOT Printer', 'group_item_by': 'Quantity', 'printer_name': 'Kitchen'}],
+    'printers': [
+      {
+        'id': '$menu-kitchen',
+        'printer_type': 'KOT Printer',
+        'group_item_by': 'Quantity',
+        'printer_name': 'Kitchen',
+      },
+    ],
   },
   'catalog': {
-    'mode': 'menu',
+    'mode': categories ? 'category' : 'menu',
     'nodes': [
       {'id': menu, 'name': menu, 'parent_id': null},
     ],
@@ -48,9 +57,11 @@ Json menuSnapshot(String menu) => {
         'id': '$menu-product',
         'name': '$menu product',
         'price_minor': 100,
-        'menu_ids': [menu],
+        if (categories) 'category_id': menu else 'menu_ids': [menu],
         'allow_send_to_kitchen': true,
-        'printers': [{'id': '$menu-kitchen'}],
+        'printers': [
+          {'id': '$menu-kitchen'},
+        ],
       },
     ],
   },
@@ -58,7 +69,10 @@ Json menuSnapshot(String menu) => {
   'customers': [],
 };
 
-Future<void> prepareDatabase(RegisterDatabase database) async {
+Future<void> prepareDatabase(
+  RegisterDatabase database, {
+  bool categories = false,
+}) async {
   await database
       .into(database.registerInstallations)
       .insert(
@@ -80,7 +94,10 @@ Future<void> prepareDatabase(RegisterDatabase database) async {
           role: 'owner',
         ),
       );
-  await database.saveSnapshot('profile', menuSnapshot('old'));
+  await database.saveSnapshot(
+    'profile',
+    menuSnapshot('old', categories: categories),
+  );
 }
 
 class ReloadAccess extends RegisterAccess {
@@ -125,12 +142,30 @@ class ReloadAccess extends RegisterAccess {
 }
 
 void main() {
-  for (final scenario in ['success', 'failure', 'during poll']) {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() {
+    final previous = HttpOverrides.current;
+    HttpOverrides.global = null; // Exercise the loopback register server.
+    addTearDown(() => HttpOverrides.global = previous);
+  });
+  for (final scenario in [
+    'success',
+    'failure',
+    'during poll',
+    'role changed',
+    'category selection',
+    'catalog source',
+  ]) {
     test(
       'reload menu $scenario fetches fresh config and preserves the order',
       () async {
         final database = RegisterDatabase(NativeDatabase.memory());
-        await prepareDatabase(database);
+        final categories =
+            scenario == 'category selection' || scenario == 'catalog source';
+        await prepareDatabase(
+          database,
+          categories: scenario == 'category selection',
+        );
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         final requests = <Uri>[];
         final pollStarted = Completer<void>();
@@ -149,17 +184,29 @@ void main() {
               pollStarted.complete();
               await finishPoll.future;
             }
-            data = menuSnapshot(
-              scenario == 'during poll' && contextCalls == 1 ? 'poll' : 'new',
-            )['context']!;
+            final context = jsonObject(
+              menuSnapshot(
+                scenario == 'during poll' && contextCalls == 1 ? 'poll' : 'new',
+                categories: categories,
+              )['context'],
+            );
+            if (scenario == 'role changed') {
+              context['operator']['role'] = 'editor';
+            }
+            data = context;
           } else if (path == ApiEndpoint.catalog) {
             if (scenario == 'failure') {
               request.response.statusCode = 503;
               data = {'code': 'OFFLINE', 'error': 'Try again'};
             } else {
-              final selected = request.uri.queryParameters['menu_id']!;
+              final selected = request.uri.queryParameters['menu_id'];
               data = {
-                ...jsonObject(menuSnapshot(selected)['catalog']),
+                ...jsonObject(
+                  menuSnapshot(
+                    selected ?? 'new',
+                    categories: categories,
+                  )['catalog'],
+                ),
                 'has_more': false,
               };
             }
@@ -178,11 +225,13 @@ void main() {
           database,
           access: ReloadAccess(database, 'http://127.0.0.1:${server.port}'),
         );
+        final sell = SaleController(register.sales);
         try {
           register.installation.value = await database.installation();
           register.operator.value = await database.operatorById('owner');
           register.snapshot.value = await database.readSnapshot('profile');
           await register.connectToApi('https://pos.example.test');
+          sell.onInit();
           final line = CartLine(
             jsonRows(
               jsonObject(register.snapshot.value!['catalog'])['products'],
@@ -192,13 +241,18 @@ void main() {
           final cartLine = register.cart.single;
           await register.sales.flushCart();
           final draft = (await database.cartDraft('owner', 'profile'))!.payload;
+          if (scenario == 'role changed') {
+            register.stage.value = RegisterStage.ready;
+            register.selectTab(RegisterController.manageTab);
+            expect(register.tab.value, RegisterController.manageTab);
+          }
 
           Future<void>? poll;
           if (scenario == 'during poll') {
             poll = register.refreshRegister();
             await pollStarted.future;
           }
-          final reload = register.reloadMenu();
+          final reload = sell.reloadMenu();
           if (poll != null) {
             await Future<void>.delayed(Duration.zero);
             expect(contextCalls, 1);
@@ -207,8 +261,31 @@ void main() {
             await poll;
           }
           final success = scenario != 'failure';
-          expect(await reload, success);
-          expect(register.config['default_menu_id'], success ? 'new' : 'old');
+          await reload;
+          if (scenario == 'role changed') {
+            expect(register.canManageProducts, isFalse);
+            expect(register.tab.value, register.landingTab);
+            expect((await database.operatorById('owner'))!.role, 'editor');
+          }
+          expect(
+            register.config['default_menu_id'],
+            categories
+                ? null
+                : success
+                ? 'new'
+                : 'old',
+          );
+          expect(
+            register.config['catalog_mode'],
+            categories ? 'category' : 'menu',
+          );
+          expect(register.config['selected_ids'], [success ? 'new' : 'old']);
+          expect(sell.visibleProducts.map((product) => product['id']), [
+            success ? 'new-product' : 'old-product',
+          ]);
+          if (categories) {
+            expect(sell.visibleFolders.map((folder) => folder['id']), ['new']);
+          }
           expect(register.sales.promptGuestCover, !success);
           expect(register.message.value, success ? 'MENU_RELOADED' : 'OFFLINE');
           expect(register.busy.value, isFalse);
@@ -219,7 +296,10 @@ void main() {
           );
           final saved = (await database.readSnapshot('profile'))!;
           final cachedMenu = success ? 'new' : 'old';
-          expect(saved['context']['printers'].single['id'], '$cachedMenu-kitchen');
+          expect(
+            saved['context']['printers'].single['id'],
+            '$cachedMenu-kitchen',
+          );
           final cachedProduct = saved['catalog']['products'].single;
           expect(cachedProduct['allow_send_to_kitchen'], true);
           expect(cachedProduct['printers'].single['id'], '$cachedMenu-kitchen');
@@ -227,19 +307,24 @@ void main() {
             jsonObject(
               jsonObject(saved['context'])['profile'],
             )['config']['default_menu_id'],
-            success ? 'new' : 'old',
+            categories
+                ? null
+                : success
+                ? 'new'
+                : 'old',
           );
           expect(
             requests
                 .where((uri) => uri.path.endsWith(ApiEndpoint.catalog))
                 .map((uri) => uri.queryParameters['menu_id']),
-            scenario == 'during poll' ? ['poll', 'new'] : ['new'],
+            scenario == 'during poll'
+                ? ['poll', 'new']
+                : [categories ? null : 'new'],
           );
         } finally {
-          register.onClose();
+          sell.onClose();
+          await register.stop();
           await server.close(force: true);
-          // onClose releases background synchronization before closing SQLite.
-          await Future<void>.delayed(const Duration(milliseconds: 20));
           await database.close();
         }
       },
@@ -298,6 +383,9 @@ void main() {
     final database = RegisterDatabase(NativeDatabase.memory());
     addTearDown(database.close);
     await prepareDatabase(database);
+    final table = {'id': 'table', 'status': 'available'};
+    final snapshot = {...menuSnapshot('old'), 'tables': [table]};
+    await database.saveSnapshot('profile', snapshot);
     var reloads = 0;
     var offline = false;
     final host = StoreHost(
@@ -332,6 +420,22 @@ void main() {
         snapshotVersion: first['snapshot_version'] as String,
       ))['snapshot'],
       isNull,
+    );
+    final cached = (await database.profileSnapshot('profile'))!.payload;
+    final booked = {
+      ...table,
+      'status': 'booked',
+      'booking': {'id': 'BK-1234567890ABCDEF', 'status': 'confirmed'},
+    };
+    await database.saveSnapshot('profile', {...snapshot, 'tables': [booked]});
+    expect((await database.profileSnapshot('profile'))!.payload, cached);
+    final bookingUpdate = await client.state(
+      credential,
+      snapshotVersion: first['snapshot_version'] as String,
+    );
+    expect(
+      jsonRows(bookingUpdate['snapshot']['tables']).single['booking'],
+      booked['booking'],
     );
     final fresh = await client.state(
       credential,

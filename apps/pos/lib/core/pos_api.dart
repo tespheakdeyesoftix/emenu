@@ -51,6 +51,7 @@ class PosApi {
   static const authVersion = 'client-pbkdf2-sha256-v1';
   final Uri origin;
   final http.Client _client;
+  final _snapshots = <String, ({String token, String filters, String etag, String json})>{};
 
   static Uri parseOrigin(String input) {
     final uri = Uri.tryParse(input.trim());
@@ -140,6 +141,10 @@ class PosApi {
   );
 
   Future<List<Json>> pages(String path, String collection, String token) async {
+    if (path == ApiEndpoint.customers || path == ApiEndpoint.customerGroups) {
+      final result = await _readCollection(path, collection, token, 'x-directory-revision');
+      return jsonRows(result[collection]);
+    }
     final rows = <Json>[];
     for (var page = 1; ; page++) {
       final result = await request(
@@ -152,19 +157,65 @@ class PosApi {
     }
   }
 
-  Future<Json> catalog(String token, {String? menuId}) async {
-    final products = <Json>[];
-    for (var page = 1; ; page++) {
-      final result = await request(
-        ApiEndpoint.catalog,
-        token: token,
-        query: {'page': '$page', 'page_size': '100', 'menu_id': ?menuId},
-      );
-      products.addAll(jsonRows(result['products']));
-      if (result['has_more'] != true) {
-        return {...result, 'products': products};
+  Future<Json> catalog(String token, {String? menuId}) =>
+      _readCollection(ApiEndpoint.catalog, 'products', token, 'x-catalog-revision', filters: {'menu_id': ?menuId});
+
+  Future<Json> onlineOrderPages(String token, String branchId, String date, {required bool earlierPending}) =>
+      _readCollection(ApiEndpoint.onlineOrders, 'orders', token, 'x-orders-revision',
+        slot: earlierPending ? 'earlier-orders' : 'current-orders',
+        filters: {'branch_id': branchId, 'include_total': '0',
+          if (earlierPending) ...{'status': 'submitted', 'posting_date_before': date}
+          else 'posting_date_from': date});
+
+  Future<Json> _readCollection(String path, String collection, String token, String revisionHeader,
+      {Map<String, String> filters = const {}, String? slot}) async {
+    final key = slot ?? path;
+    final scope = jsonEncode(filters);
+    final saved = _snapshots[key];
+    final previous = saved != null && saved.token == token && saved.filters == scope ? saved : null;
+    // An edit can land while later pages are in flight.
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final rows = <Json>[];
+      String? revision;
+      String? etag;
+      for (var page = 1; ; page++) {
+        final uri = origin.replace(
+          path: '${ApiEndpoint.prefix}$path',
+          queryParameters: {'page': '$page', 'page_size': '100', ...filters},
+        );
+        final request = http.Request('GET', uri)
+          ..followRedirects = false
+          ..headers.addAll({'Accept': 'application/json', 'Authorization': 'Bearer $token'});
+        if (page == 1 && previous != null) request.headers['If-None-Match'] = previous.etag;
+        final response = await _sendResponse(request);
+        if (page == 1 && previous != null && response.statusCode == 304 &&
+            response.headers['etag'] == previous.etag) {
+          return jsonObjectFromString(previous.json);
+        }
+        final result = _decodeResponse(response);
+        final current = response.headers[revisionHeader];
+        if (page == 1) {
+          revision = current;
+          etag = response.headers['etag'];
+        } else if (current != revision) {
+          break;
+        }
+        rows.addAll(jsonRows(result[collection]));
+        if (result['has_more'] != true) {
+          final snapshot = {...result, collection: rows};
+          if (revision != null && etag != null) {
+            _snapshots[key] = (token: token, filters: scope, etag: etag, json: jsonEncode(snapshot));
+          } else {
+            _snapshots.remove(key);
+          }
+          return snapshot;
+        }
+        if (path == ApiEndpoint.onlineOrders && page >= 1000) {
+          throw const FormatException('Too many online orders. Narrow the business scope.');
+        }
       }
     }
+    throw const PosApiError(503, 'COLLECTION_CHANGED', 'The records changed during download. Refresh and try again.');
   }
 
   Future<Json> activeSalesPage(
@@ -249,10 +300,12 @@ class PosApi {
     return _send(request, expectedStatus: 201, timeout: const Duration(minutes: 2));
   }
 
-  Future<Json> _send(http.BaseRequest request, {int? expectedStatus, Duration timeout = const Duration(seconds: 15)}) async {
-    final http.Response response;
+  Future<Json> _send(http.BaseRequest request, {int? expectedStatus, Duration timeout = const Duration(seconds: 15)}) async =>
+      _decodeResponse(await _sendResponse(request, timeout: timeout), expectedStatus: expectedStatus);
+
+  Future<http.Response> _sendResponse(http.BaseRequest request, {Duration timeout = const Duration(seconds: 15)}) async {
     try {
-      response = await (() async {
+      return await (() async {
         return http.Response.fromStream(await _client.send(request));
       })().timeout(timeout);
     } on TimeoutException {
@@ -264,6 +317,9 @@ class PosApi {
     } on http.ClientException {
       throw const PosApiError(0, 'OFFLINE', 'The server is unreachable.');
     }
+  }
+
+  Json _decodeResponse(http.Response response, {int? expectedStatus}) {
     Json? data;
     try {
       data = jsonObject(jsonDecode(utf8.decode(response.bodyBytes)));
@@ -288,5 +344,8 @@ class PosApi {
     );
   }
 
-  void close() => _client.close();
+  void close() {
+    _snapshots.clear();
+    _client.close();
+  }
 }

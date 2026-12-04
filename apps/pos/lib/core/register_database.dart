@@ -21,6 +21,7 @@ class RegisterUiPreferences extends Table {
   IntColumn get id => integer().withDefault(const Constant(1))();
   TextColumn get sellScreenLayout =>
       text().withDefault(const Constant('menu_top'))();
+  TextColumn get cartPosition => text().withDefault(const Constant('right'))();
   IntColumn get orderProductListWidth =>
       integer().withDefault(const Constant(350))();
   IntColumn get catalogWidth => integer().withDefault(const Constant(200))();
@@ -308,12 +309,13 @@ class StoreOperatingEvents extends Table {
 class RegisterDatabase extends _$RegisterDatabase {
   RegisterDatabase(super.executor, {ReceiptAssets? receiptAssets}) : _receiptAssets = receiptAssets ?? ReceiptAssets.instance;
   final ReceiptAssets _receiptAssets;
+  final _liveBookingTableHints = <String, Map<String, Json>>{};
 
   factory RegisterDatabase.open(File file) =>
       RegisterDatabase(NativeDatabase.createInBackground(file));
 
   @override
-  int get schemaVersion => 37;
+  int get schemaVersion => 38;
 
   Future<void> _createOnlineOrderReviews() async {
     await customStatement('''
@@ -592,6 +594,12 @@ class RegisterDatabase extends _$RegisterDatabase {
       await _createOpenProductPresets();
     },
     onUpgrade: (migrator, from, to) async {
+      if (from >= 13 && from < 38) {
+        await migrator.addColumn(
+          registerUiPreferences,
+          registerUiPreferences.cartPosition,
+        );
+      }
       if (from >= 13 && from < 37) {
         await migrator.addColumn(registerUiPreferences, registerUiPreferences.productSort);
       }
@@ -703,6 +711,30 @@ class RegisterDatabase extends _$RegisterDatabase {
       await customStatement('PRAGMA journal_mode = WAL');
       await customStatement('PRAGMA synchronous = FULL');
       await customStatement('PRAGMA busy_timeout = 5000');
+      await customStatement('''
+        CREATE TABLE IF NOT EXISTS telegram_message_templates (
+          profile_id TEXT PRIMARY KEY, templates TEXT NOT NULL
+        )
+      ''');
+      await customStatement('''
+        CREATE TABLE IF NOT EXISTS telegram_notification_outbox (
+          command_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL,
+          event TEXT NOT NULL, chat_id TEXT NOT NULL, message TEXT NOT NULL
+        )
+      ''');
+      await customStatement('''
+        CREATE TABLE IF NOT EXISTS telegram_receipt_jobs (
+          command_id TEXT PRIMARY KEY REFERENCES telegram_notification_outbox(command_id) ON DELETE CASCADE,
+          format TEXT NOT NULL, snapshot TEXT NOT NULL
+        )
+      ''');
+      await customStatement('''
+        CREATE TABLE IF NOT EXISTS telegram_receipt_parts (
+          command_id TEXT NOT NULL REFERENCES telegram_receipt_jobs(command_id) ON DELETE CASCADE,
+          part INTEGER NOT NULL, extension TEXT NOT NULL, bytes BLOB NOT NULL,
+          PRIMARY KEY (command_id, part)
+        )
+      ''');
     },
   );
 
@@ -715,6 +747,7 @@ class RegisterDatabase extends _$RegisterDatabase {
         : {
             'pinned_dock_actions': jsonDecode(row.pinnedDockActions),
             'sell_screen_layout': row.sellScreenLayout,
+            'cart_position': row.cartPosition,
             'order_product_list_width': row.orderProductListWidth,
             'catalog_width': row.catalogWidth,
             'product_language': row.productLanguage,
@@ -737,6 +770,7 @@ class RegisterDatabase extends _$RegisterDatabase {
   Future<void> saveUiPreferences(
     String layout,
     int width, {
+    String? cartPosition,
     int catalogWidth = 200,
     String productLanguage = 'auto',
     String productSort = 'sort_order',
@@ -748,6 +782,7 @@ class RegisterDatabase extends _$RegisterDatabase {
     RegisterUiPreferencesCompanion.insert(
       id: const Value(1),
       sellScreenLayout: Value(layout),
+      cartPosition: cartPosition == null ? const Value.absent() : Value(cartPosition),
       orderProductListWidth: Value(width),
       catalogWidth: Value(catalogWidth),
       productLanguage: Value(productLanguage),
@@ -785,7 +820,9 @@ class RegisterDatabase extends _$RegisterDatabase {
 
   Future<Json> effectiveSnapshot(ProfileSnapshot row) async {
     final snapshot = jsonObject(jsonDecode(row.payload));
-    final normalized = await normalizeReceiptSnapshot(snapshot);
+    final normalized = await normalizeReceiptSnapshot(
+      _withoutBookingTableHints(snapshot),
+    );
     if (!identical(snapshot,normalized)) {
       await customUpdate('UPDATE profile_snapshots SET payload=? WHERE profile_id=? AND payload=?',
         variables:[Variable.withString(jsonEncode(normalized)),Variable.withString(row.profileId),Variable.withString(row.payload)]);
@@ -816,6 +853,17 @@ class RegisterDatabase extends _$RegisterDatabase {
     'CREATE TABLE IF NOT EXISTS operator_permissions (profile_id TEXT NOT NULL, user_id TEXT NOT NULL, '
     'permissions_json TEXT NOT NULL, PRIMARY KEY(profile_id,user_id))',
   );
+
+  Future<void> cacheBusinessExchangeRate(String businessId, String base, String rate) async {
+    await customUpdate(
+      r"""UPDATE profile_snapshots SET payload=json_set(payload, '$.context.business.secondary_exchange_rate', ?)
+          WHERE json_extract(payload, '$.context.business.id')=?
+            AND json_extract(payload, '$.context.business.currency')=?
+            AND json_extract(payload, '$.context.business.secondary_exchange_rate') IS NOT ?""",
+      variables: [Variable.withString(rate), Variable.withString(businessId), Variable.withString(base), Variable.withString(rate)],
+      updates: {profileSnapshots},
+    );
+  }
 
   Future<void> cacheReceiptSettings(String profileId, Json settings) async {
     await customUpdate(
@@ -861,18 +909,71 @@ class RegisterDatabase extends _$RegisterDatabase {
 
   Future<Json> saveSnapshot(String profileId, Json snapshot) async {
     snapshot = await normalizeReceiptSnapshot(snapshot);
+    final bookingHints = <String, Json>{};
+    final cached = _withoutBookingTableHints(snapshot, liveHints: bookingHints);
+    // Table Plan can display cloud booking hints during this session.
+    // Keep them out of the persisted offline snapshot.
+    if (bookingHints.isEmpty) {
+      _liveBookingTableHints.remove(profileId);
+    } else {
+      _liveBookingTableHints[profileId] = bookingHints;
+    }
     await saveOperatorPermissions(profileId, jsonObject(jsonObject(snapshot["context"])["operator"] ?? const {}));
     await into(profileSnapshots).insertOnConflictUpdate(
       ProfileSnapshotsCompanion.insert(
         profileId: profileId,
-        payload: jsonEncode(snapshot),
+        payload: jsonEncode(cached),
         refreshedAt: DateTime.now().toUtc(),
       ),
     );
-    return _effectiveProfile(profileId, snapshot);
+    return _effectiveProfile(profileId, cached);
+  }
+
+  Json _withoutBookingTableHints(
+    Json snapshot, {
+    Map<String, Json>? liveHints,
+  }) {
+    final tables = jsonRows(snapshot['tables']);
+    var changed = false;
+    for (final table in tables) {
+      final hadHints =
+          table.containsKey('booking') ||
+          table.containsKey('booking_arrival_at') ||
+          table.containsKey('booking_pax');
+      final booking = table.remove('booking');
+      final arrival = table.remove('booking_arrival_at');
+      final pax = table.remove('booking_pax');
+      final hasBooking = booking != null || arrival != null || pax != null;
+      final status = table['status'];
+      final bookingStatus =
+          status == 'booked' ||
+          (hasBooking && status == 'occupied' && table['open_sale_id'] == null);
+      if (!hadHints && !bookingStatus) continue;
+      changed = true;
+      if (bookingStatus) table['status'] = 'available';
+      if (table['id'] case final String id when hasBooking || bookingStatus) {
+        liveHints?[id] = {
+          'booking': ?booking,
+          'booking_arrival_at': arrival,
+          'booking_pax': pax,
+          if (bookingStatus) 'status': status,
+        };
+      }
+    }
+    return changed ? {...snapshot, 'tables': tables} : snapshot;
   }
 
   Future<Json> _effectiveProfile(String profileId, Json snapshot) async {
+    final hints = _liveBookingTableHints[profileId];
+    if (hints != null) {
+      snapshot = {
+        ...snapshot,
+        'tables': [
+          for (final table in jsonRows(snapshot['tables']))
+            {...table, ...?hints[table['id']]},
+        ],
+      };
+    }
     final store = await storeOperatingState();
     if (store != null) {
       snapshot = await _withStoreActivity(profileId, snapshot, store);
@@ -1361,6 +1462,11 @@ class RegisterDatabase extends _$RegisterDatabase {
         .write(RegisterOperatorsCompanion(displayName: Value(name)));
   }
 
+  Future<void> updateOperatorRole(String id, String role) async {
+    await (update(registerOperators)..where((row) => row.id.equals(id)))
+        .write(RegisterOperatorsCompanion(role: Value(role)));
+  }
+
   Future<void> queueSale({
     required String id,
     required String profileId,
@@ -1374,7 +1480,7 @@ class RegisterDatabase extends _$RegisterDatabase {
   }) => transaction(() async {
     final tableId = jsonObject(request['draft'])['table_id'] as String?;
     if (!allowOccupiedTable) {
-      await _assertTableAvailable(profileId, tableId, exceptBill: id);
+      await assertTableAvailable(profileId, tableId, exceptBill: id);
     }
     if (heldRevision != null) {
       await _removeHeldBill(id, profileId, heldRevision);
@@ -1846,7 +1952,7 @@ class RegisterDatabase extends _$RegisterDatabase {
     bool allowOccupiedTable = false,
   }) => transaction(() async {
     if (!allowOccupiedTable) {
-      await _assertTableAvailable(profileId, tableId, exceptBill: id);
+      await assertTableAvailable(profileId, tableId, exceptBill: id);
     }
     final now = DateTime.now().toUtc();
     if (revision == null) {
@@ -1883,22 +1989,17 @@ class RegisterDatabase extends _$RegisterDatabase {
     }
   });
 
-  Future<void> _assertTableAvailable(
+  Future<void> assertTableAvailable(
     String profileId,
     String? tableId, {
-    required String exceptBill,
+    String? exceptBill,
   }) async {
     if (tableId == null) return;
-    final other =
-        await (select(heldBills)
-              ..where(
-              (row) =>
-                  row.profileId.equals(profileId) &
-                  row.tableId.equals(tableId) &
-                  row.id.equals(exceptBill).not(),
-              )
-              ..limit(1))
-            .getSingleOrNull();
+    final query = select(heldBills)
+      ..where((row) => row.profileId.equals(profileId) & row.tableId.equals(tableId))
+      ..limit(1);
+    if (exceptBill != null) query.where((row) => row.id.equals(exceptBill).not());
+    final other = await query.getSingleOrNull();
     if (other != null) {
       throw const PosApiError(
         409,

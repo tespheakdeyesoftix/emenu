@@ -52,6 +52,7 @@ export function useSalesDashboard() {
   const chartDataOpen = ref(false);
   async function closeChartData() { chartDataOpen.value = false; await nextTick(); document.getElementById('dashboard-chart-data-button')?.focus(); }
   const selectedSale = ref(''); const selectedReview = ref<DashboardReviewKind | null>(null);
+  const observedAt = ref(Date.now());
   let controller: AbortController | undefined; let refreshTimer: ReturnType<typeof setInterval> | undefined;
   const currency = computed(() => report.value?.meta.currency || normalizeCurrency(store.business.currency));
   const branchOptions = computed(() => [{ label: t('salesDashboard.allBranches'), value: '' }, ...(report.value?.options.branches || []).map(row => ({ label: row.name, value: row.id }))]);
@@ -88,7 +89,7 @@ export function useSalesDashboard() {
   const activePreset = computed(() => presets.find(preset => { const dates = presetDates(preset); return from.value === dates[0] && to.value === dates[1]; }));
   function readFilters() {
     const text = (key: string) => typeof route.query[key] === 'string' ? route.query[key] as string : '';
-    from.value = text('from') || today().slice(0, 8) + '01'; to.value = text('to') || (text('from') ? from.value : today()); branch.value = text('branch_id'); profile.value = text('profile_id'); comparison.value = (text('comparison') || 'previous') as DashboardComparison;
+    from.value = text('from') || today().slice(0, 8) + '01'; to.value = text('to') || (text('from') ? from.value : today()); branch.value = route.query.branch_id === undefined ? store.defaultBranchId : text('branch_id'); profile.value = text('profile_id'); comparison.value = (text('comparison') || 'previous') as DashboardComparison;
   }
   const appliedQuery = computed(() => { if (!report.value) return ''; const m = report.value.meta; return new URLSearchParams({ from: m.from, to: m.to, branch_id: m.branch_id, profile_id: m.profile_id, comparison: m.comparison }).toString(); });
   function validRange(start: string, end: string) {
@@ -99,7 +100,7 @@ export function useSalesDashboard() {
   async function applyFilters() {
     validationError.value = '';
     if (!validRange(from.value, to.value)) { validationError.value = t('salesDashboard.rangeError'); return; }
-    const query: Record<string, string> = { from: from.value, to: to.value, comparison: comparison.value }; if (branch.value) query.branch_id = branch.value; if (profile.value) query.profile_id = profile.value;
+    const query: Record<string, string> = { from: from.value, to: to.value, comparison: comparison.value, branch_id: branch.value }; if (profile.value) query.profile_id = profile.value;
     if (JSON.stringify(route.query) === JSON.stringify(query)) await load(); else await router.push({ name: 'sellingOverview', query });
   }
   function choosePreset(preset: string) { [from.value, to.value] = presetDates(preset); void applyFilters(); }
@@ -107,6 +108,7 @@ export function useSalesDashboard() {
     controller?.abort(); const request = new AbortController(); controller = request; loading.value = true; error.value = '';
     // Refresh the applied URL filters, not partially edited form values.
     const query = new URLSearchParams(); for (const key of ['from', 'to', 'branch_id', 'profile_id', 'comparison']) if (typeof route.query[key] === 'string') query.set(key, route.query[key] as string);
+    if (!query.has('branch_id') && store.defaultBranchId) query.set('branch_id', store.defaultBranchId);
     try {
       let result: DashboardReport | undefined;
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -118,6 +120,7 @@ export function useSalesDashboard() {
           from.value = result.meta.from; to.value = result.meta.to;
         }
         report.value = result;
+        observedAt.value = Date.now();
       }
     }
     catch (cause) { if (!request.signal.aborted) error.value = cause instanceof Error ? cause.message : t('selling.loadFailed'); }
@@ -153,9 +156,9 @@ export function useSalesDashboard() {
   const chartRows = computed(() => (report.value?.daily_trend || report.value?.trend || []).map(row => ({ label: formatBusinessDate(row.label), current: trendMetric.value === 'net' ? row.net_minor : row.count, previous: trendMetric.value === 'net' ? row.previous_minor : row.previous_count })));
   const chartSeries = computed(() => ({ current: { label: t('salesDashboard.currentPeriod'), color: '#0f766e' }, previous: { label: t('salesDashboard.comparisonPeriod'), color: '#94a3b8', dashed: true } }));
   const chartValue = (value: number) => trendMetric.value === 'net' ? amount(value) : number(value);
-  const ageMinutes = (value: string) => Math.max(0, Math.floor((Date.parse(report.value?.meta.generated_at || new Date().toISOString()) - Date.parse(value)) / 60000));
+  const ageMinutes = (value: string) => Math.max(0, Math.floor((observedAt.value - Date.parse(value)) / 60000));
   const age = (value: string) => ageMinutes(value) < 60 ? t('salesDashboard.minutes', { count: ageMinutes(value) }) : t('salesDashboard.hours', { count: (ageMinutes(value) / 60).toFixed(1) });
-  function salesRoute(extra: Record<string, string> = {}) { const m = report.value?.meta; return { name: 'salesList', query: { ...(m ? { business_date_from: m.from, business_date_to: m.to, branch_id: m.branch_id || undefined, profile_id: m.profile_id || undefined, sort_by: 'activity_at' } : {}), ...extra } }; }
+  function salesRoute(extra: Record<string, string> = {}) { const m = report.value?.meta; return { name: 'salesList', query: { ...(m ? { business_date_from: m.from, business_date_to: m.to, branch_id: m.branch_id, profile_id: m.profile_id || undefined, sort_by: 'activity_at' } : {}), ...extra } }; }
   function openList(extra: Record<string, string>) { if (store.canAccessPage('salesList')) void router.push(salesRoute(extra)); }
   function exportCsv() { if (report.value) exportSalesDashboard(report.value, key => t('salesDashboard.' + key)); }
   const print = useOverviewPrint({
@@ -174,6 +177,7 @@ export function useSalesDashboard() {
     },
   });
   function refreshIfVisible() { if (!document.hidden && !loading.value) void load(); }
+  watch(() => store.defaultBranchId, value => { branch.value = value; profile.value = ''; void applyFilters(); });
   watch(() => route.fullPath, () => { readFilters(); chartDataOpen.value = false; selectedSale.value = ''; selectedReview.value = null; void load(); });
   onMounted(() => { readFilters(); void load(); refreshTimer = setInterval(refreshIfVisible, 60000); document.addEventListener('visibilitychange', refreshIfVisible); });
   onBeforeUnmount(() => { controller?.abort(); clearInterval(refreshTimer); document.removeEventListener('visibilitychange', refreshIfVisible); });

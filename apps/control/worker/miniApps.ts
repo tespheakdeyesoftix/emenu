@@ -12,6 +12,7 @@ import {
   type PosContext,
 } from "./posApiCore";
 import { readSellingOverview } from "./posApiSales";
+import { cachedReportResponse } from "./saleReportCache";
 
 // Every child access joins the live parent. Neither a cookie nor a launch code
 // can carry a caller-selected tenant, branch, profile, role, or entitlement.
@@ -452,6 +453,7 @@ export async function handleMiniAppApi(
       m.role,a.adapter,b.timezone,b.currency,c.expires_at AS expiresAt ${childFrom("mini_app_sessions")}
       WHERE c.token_hash=? AND a.id=? AND ${childWhere}`;
     const session = await sql(env.DB, query, hash, key).first<{
+      userId:string;
       businessId: string;
       branchId: string;
       role: string;
@@ -499,7 +501,7 @@ export async function handleMiniAppApi(
           canManage: ["owner", "manager"].includes(session.role),
         },
         execution,
-        { branchId: session.branchId, guard },
+        { branchId: session.branchId, guard }, session.userId,
       );
     }
     if (
@@ -520,12 +522,8 @@ export async function handleMiniAppApi(
         !Number.isFinite(Date.parse(date))
       )
         throw new PosError(400, "INVALID_DATE", "Choose a valid date");
-      return readSellingOverview(
-        env.DB,
-        session.businessId,
-        date,
-        session.branchId,
-      );
+      return await cachedReportResponse(env.DB, url, session.businessId, ["mini-overview", session.branchId, date],
+        () => readSellingOverview(env.DB, session.businessId, date, session.branchId));
     }
     throw new PosError(404, "NOT_FOUND", "This mini-app API is unavailable");
   } catch (e) {

@@ -52,6 +52,7 @@ dependencies:
   crypto: 3.0.8
   printing: 5.15.1
   pdf: ^3.13.1
+  image: ^4.12.0
   barcode: ^2.2.9
   cached_network_image: ^3.4.1
   mobile_scanner: ^7.5.0

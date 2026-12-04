@@ -1,27 +1,55 @@
 <template>
   <div class="space-y-2">
-    <span class="label">{{ t("tags.title") }}</span>
+    <span v-if="showLabel" class="label">{{ t("tags.title") }}</span>
     <div class="flex flex-wrap items-center gap-2">
-      <DocumentTagChip
-        v-for="tag in selected"
-        :key="tag.id"
-        :tag="tag"
-        removable
-        :disabled="disabled"
-        @remove="toggle(tag, false)"
-      />
+      <template v-if="!filterMode"
+        ><DocumentTagChip
+          v-for="tag in selected"
+          :key="tag.id"
+          :tag="tag"
+          removable
+          :disabled="disabled"
+          @remove="toggle(tag, false)"
+      /></template>
       <Popover align="start">
         <template #trigger>
           <Button
-            variant="outline"
-            icon-left="lucide-plus"
+            :variant="filterMode && model.length ? 'solid' : 'outline'"
+            :icon-left="filterMode ? 'lucide-tags' : 'lucide-plus'"
             type="button"
             :disabled="disabled || loading || Boolean(error)"
-            :label="t('tags.choose')"
+            :label="
+              filterMode
+                ? t('tags.title') + (model.length ? ' · ' + model.length : '')
+                : t('tags.choose')
+            "
+            :aria-label="filterMode ? t('tags.filterLabel') : t('tags.choose')"
           />
         </template>
         <template #default>
           <div class="w-80 max-w-[calc(100vw-3rem)] space-y-3 p-3">
+            <p v-if="filterMode" class="m-0 text-sm text-ink-gray-5">
+              {{ t("tags.matchAny") }}
+            </p>
+            <div
+              v-if="filterMode && selected.length"
+              class="flex flex-wrap items-center gap-2"
+            >
+              <DocumentTagChip
+                v-for="tag in selected"
+                :key="tag.id"
+                :tag="tag"
+                removable
+                :disabled="disabled"
+                @remove="toggle(tag, false)"
+              />
+              <Button
+                variant="ghost"
+                type="button"
+                :label="t('tags.clearFilter')"
+                @click="model = []"
+              />
+            </div>
             <TextInput
               v-model="search"
               type="search"
@@ -41,7 +69,8 @@
                   :disabled="
                     disabled ||
                     (!model.includes(tag.id) &&
-                      (!tag.enabled || model.length >= maxDocumentTags))
+                      ((!filterMode && !tag.enabled) ||
+                        model.length >= maxDocumentTags))
                   "
                   @update:model-value="toggle(tag, $event === true)"
                 />
@@ -80,9 +109,17 @@ import {
   TextInput,
 } from "frappe-ui";
 import { useI18n } from "vue-i18n";
+import { toRef } from "vue";
 import { useProductTags } from "../composables/useProductTags";
 import DocumentTagChip from "./DocumentTagChip.vue";
-defineProps<{ disabled?: boolean }>();
+const props = withDefaults(
+  defineProps<{
+    disabled?: boolean;
+    filterMode?: boolean;
+    showLabel?: boolean;
+  }>(),
+  { filterMode: false, showLabel: true },
+);
 const model = defineModel<string[]>({ required: true });
 const { t } = useI18n();
 const {
@@ -95,5 +132,5 @@ const {
   matches,
   toggle,
   maxDocumentTags,
-} = useProductTags(model);
+} = useProductTags(model, toRef(props, "filterMode"));
 </script>

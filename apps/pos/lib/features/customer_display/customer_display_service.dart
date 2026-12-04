@@ -39,6 +39,9 @@ class CustomerDisplayService extends GetxService {
   );
 
   Future<Json> request({Json? body}) async {
+    if (!register.posFeatureEnabled('customer_display')) {
+      throw const FormatException('POS_FEATURE_DISABLED');
+    }
     final expected = scope;
     final actor = register.operator.value?.id;
     final setup = register.installation.value;
@@ -65,6 +68,7 @@ class CustomerDisplayService extends GetxService {
     );
     if (expected != scope ||
         actor != register.operator.value?.id ||
+        !register.posFeatureEnabled('customer_display') ||
         !register.canAccessSettings) {
       throw const FormatException('SELECTION_CHANGED');
     }
@@ -111,6 +115,9 @@ class CustomerDisplayService extends GetxService {
   }
 
   Future<String> upload(String filename, String mime, List<int> bytes) async {
+    if (!register.posFeatureEnabled('customer_display')) {
+      throw const FormatException('POS_FEATURE_DISABLED');
+    }
     final expected = scope;
     final setup = register.installation.value;
     final actor = register.operator.value?.id;
@@ -135,7 +142,11 @@ class CustomerDisplayService extends GetxService {
 
   Future<void> prepareMedia() async {
     final setup = register.installation.value;
-    if (setup == null || _disposed) return;
+    if (setup == null ||
+        _disposed ||
+        !register.posFeatureEnabled('customer_display')) {
+      return;
+    }
     final config = settings;
     final logo = register.config['receipt_logo_url'] as String?;
     final entries = [

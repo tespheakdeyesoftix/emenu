@@ -292,7 +292,7 @@ extension TableMethods on SaleService {
     String? billId,
     bool preferDraft = false,
     bool startNew = false,
-    Future<bool> Function()? confirmStaleCart,
+    BuildContext? dialogContext,
   }) async {
     if (!canOpenTable) return;
     if (startNew && !canStartTableBill(id)) return;
@@ -339,14 +339,17 @@ extension TableMethods on SaleService {
         return;
       }
       if (activeHeldBill == null) {
+        if (dialogContext != null && !dialogContext.mounted) return;
         if (!checkDestination(findHeld())) return;
-        final confirmed = await (confirmStaleCart ?? _confirmStaleTableCart)();
-        if (!confirmed || !isCurrent() || !checkDestination(findHeld())) {
-          return;
-        }
-        // Release only this device's draft. The latest saved bill is untouched.
-        if (!await discardCart(showLoading: false) ||
-            !canOpenTable ||
+        final choice = await _reviewStaleDraft(
+          dialogContext: dialogContext,
+          table: id,
+          findTarget: findHeld,
+          destinationAvailable: () => checkDestination(findHeld()),
+          cover: cover,
+          startNew: startNew,
+        );
+        if (choice != UnsavedItemsChoice.discard || !canOpenTable ||
             !identical(operator.value, actor) ||
             installation.value?.profileId != profile) {
           return;
@@ -470,15 +473,6 @@ extension TableMethods on SaleService {
     showTableSale();
   }
 
-  Future<bool> _confirmStaleTableCart() async {
-    final context = Get.overlayContext;
-    if (context == null || !context.mounted) {
-      message.value = 'BILL_CHANGED';
-      return false;
-    }
-    return confirmDiscard(context, 'table_discard_stale_cart');
-  }
-
   Future<bool> _parkTableDraft(String id, {bool showLoading = true}) async {
     if (hasParkedTable(id)) {
       message.value = 'FINISH_CURRENT_ORDER';
@@ -516,11 +510,13 @@ extension TableMethods on SaleService {
       !isHeldTable(id) &&
       !hasParkedTable(id);
 
-  String tableStatus(Json table) {
+  String tableStatus(Json table, {bool showBooking = false}) {
     final statuses = (pendingTableBills([table])[table['id']] ??
             const <TablePendingBill>[])
         .map((bill) => bill.status)
         .toSet();
+    final booking = Booking.forTable(table);
+    if (showBooking && booking != null) return 'booked';
     // A table can contain several bills; color follows workflow priority,
     // independently of which bill was saved most recently.
     if (statuses.contains('hold')) return 'hold';
@@ -529,6 +525,9 @@ extension TableMethods on SaleService {
       return 'occupied';
     }
     if (table['open_sale_id'] != null) return 'occupied';
+    if (table['booking'] is Map) {
+      return booking == null ? 'vacant' : 'booked';
+    }
     final arrival = DateTime.tryParse(
       table['booking_arrival_at'] as String? ?? '',
     );

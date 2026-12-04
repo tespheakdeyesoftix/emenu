@@ -11,6 +11,7 @@ import 'package:emenu_pos/auths/login_binding.dart';
 import 'package:emenu_pos/auths/login_screen.dart';
 import 'package:emenu_pos/auths/login_service.dart';
 import 'package:emenu_pos/features/customers/customer_screen.dart';
+import 'package:emenu_pos/features/sales/sale/widgets/cart_item_actions.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/cart_item_row.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/cart_footer.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/bill_table_chip.dart';
@@ -84,6 +85,9 @@ class _PinLoginService extends LoginService {
 class _CustomerRegister extends RegisterController {
   _CustomerRegister(super.database);
   final photos = <String, Json>{};
+
+  @override
+  Json get operatingContext => {'business_date': '2026-12-03'};
 
   @override
   Future<Json> requestCustomers(Json input) async {
@@ -206,7 +210,7 @@ void main() {
   });
 
   testWidgets(
-    'Customers rail opens a searchable directory with customer CRUD',
+    'Customer management opens the searchable directory with customer CRUD',
     (tester) async {
       final database = RegisterDatabase(NativeDatabase.memory());
       addTearDown(database.close);
@@ -216,6 +220,15 @@ void main() {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1200, 820);
       final register = _CustomerRegister(database);
+      register.stage.value = RegisterStage.ready;
+      register.operator.value = const RegisterOperator(
+        id: 'manager',
+        email: 'manager@example.test',
+        displayName: 'Manager',
+        role: 'manager',
+        failedPins: 0,
+        accessRevoked: false,
+      );
       final base = _tableSnapshot('disabled');
       register.snapshot.value = {
         ...base,
@@ -233,6 +246,8 @@ void main() {
             'id': 'regular',
             'name': 'Regular customer',
             'phone_number': '012345678',
+            'customer_group_name': 'Regulars',
+            'is_membership': 1,
           },
         ],
       };
@@ -249,16 +264,32 @@ void main() {
       await tester.tap(find.byTooltip('Customers'));
       await tester.pumpAndSettle();
       expect(find.byType(CustomerScreen), findsOneWidget);
+      await tester.tap(find.byTooltip('Manage'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, 'Customer management'));
+      await tester.pumpAndSettle();
+      expect(register.tab.value, RegisterController.customersTab);
+      expect(find.byType(CustomerScreen), findsOneWidget);
+      expect(find.text('2 customers'), findsOneWidget);
+      expect(find.text('Regulars'), findsOneWidget);
+      expect(find.text('Member'), findsOneWidget);
       final search = find.byType(TextField);
       await tester.enterText(search, '01234');
       await tester.pumpAndSettle();
       expect(find.text('Regular customer'), findsOneWidget);
+      expect(find.text('1 customer'), findsOneWidget);
       expect(find.byKey(const ValueKey('walk')), findsNothing);
-      await tester.enterText(search, '');
+      await tester.tap(find.byTooltip('Clear search'));
       await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+      expect(find.text('2 customers'), findsOneWidget);
+      expect(find.byKey(const ValueKey('walk')), findsOneWidget);
 
       await tester.tap(find.byTooltip('Add customer'));
       await tester.pumpAndSettle();
+      expect(find.text('Personal details'), findsOneWidget);
+      expect(find.text('Contact details'), findsOneWidget);
+      expect(find.text('Customer account'), findsOneWidget);
       final name = find.widgetWithText(TextFormField, 'Customer name *');
       await tester.enterText(name, 'New diner');
       const imagePicker = MethodChannel('plugins.flutter.io/image_picker');
@@ -281,15 +312,24 @@ void main() {
       await tester.runAsync(upload.onPressed! as Future<void> Function());
       await tester.pumpAndSettle();
       expect(find.byTooltip('Remove photo'), findsOneWidget);
-      await tester.tap(find.widgetWithText(CheckboxListTile, 'Membership'));
+      final membership = find.widgetWithText(CheckboxListTile, 'Membership');
+      await tester.ensureVisible(membership);
+      await tester.pumpAndSettle();
+      await tester.tap(membership);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
-      expect(find.text('Membership requires a customer code'), findsOneWidget);
+      expect(
+        find.text('Membership requires a customer code').hitTestable(),
+        findsOneWidget,
+      );
       final code = find.widgetWithText(TextFormField, 'Customer code *');
+      await tester.ensureVisible(code);
+      await tester.pumpAndSettle();
       await tester.enterText(code, 'MEM-123');
       final credit = find.widgetWithText(CheckboxListTile, 'Allow credit');
       await tester.ensureVisible(credit);
+      await tester.pumpAndSettle();
       expect(tester.widget<CheckboxListTile>(credit).value, isFalse);
       await tester.tap(credit);
       await tester.pumpAndSettle();
@@ -298,6 +338,7 @@ void main() {
         'Gender',
       );
       await tester.ensureVisible(gender);
+      await tester.pumpAndSettle();
       await tester.tap(gender);
       await tester.pumpAndSettle();
       expect(find.text('Male').last.hitTestable(), findsOneWidget);
@@ -305,6 +346,7 @@ void main() {
       await tester.pumpAndSettle();
       final birthDate = find.widgetWithText(InkWell, 'Date of birth');
       await tester.ensureVisible(birthDate);
+      await tester.pumpAndSettle();
       await tester.tap(birthDate);
       await tester.pumpAndSettle();
       expect(find.byType(DatePickerDialog), findsOneWidget);
@@ -327,15 +369,24 @@ void main() {
       await tester.tap(find.text('New diner'));
       await tester.pumpAndSettle();
       expect(tester.widget<CheckboxListTile>(credit).value, isTrue);
-      await tester.tap(find.byTooltip('Remove photo'));
+      final removePhoto = find.byTooltip('Remove photo');
+      await tester.ensureVisible(removePhoto);
       await tester.pumpAndSettle();
+      await tester.tap(removePhoto);
+      await tester.pumpAndSettle();
+      expect(removePhoto, findsNothing);
       await tester.ensureVisible(credit);
+      await tester.pumpAndSettle();
       await tester.tap(credit);
+      await tester.pumpAndSettle();
+      expect(tester.widget<CheckboxListTile>(credit).value, isFalse);
+      await tester.ensureVisible(name);
       await tester.pumpAndSettle();
       await tester.enterText(name, 'Updated diner');
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
-      expect(register.photos, isEmpty);
+      expect(find.text('Edit customer'), findsNothing);
+      expect(register.photos.containsKey('added-customer'), isFalse);
       expect(
         register.sales.customerDirectory.byId(
           'added-customer',
@@ -853,6 +904,41 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('cart actions give long Khmer labels room in a narrow cart', (
+    tester,
+  ) async {
+    final database = RegisterDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    addTearDown(Get.reset);
+    final register = RegisterController(database)
+      ..snapshot.value = _tableSnapshot('disabled');
+    Get.put(SaleController(register.sales));
+    await tester.pumpWidget(
+      GetMaterialApp(
+        theme: AppTheme.light,
+        locale: const Locale('km'),
+        translations: PosTranslations(),
+        supportedLocales: const [Locale('km')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: Scaffold(
+          body: SizedBox(
+            width: 330,
+            child: CartItemActions(
+              line: const CartLine({'id': 'coffee', 'name': 'Coffee', 'price_minor': 250}),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final reorder = find.widgetWithText(OutlinedButton, 'cart_reorder'.tr);
+    final price = find.widgetWithText(OutlinedButton, 'cart_price'.tr);
+    expect(tester.getSize(reorder).width, greaterThan(tester.getSize(price).width));
+    expect(tester.getSize(reorder).height, tester.getSize(price).height);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('selected cart actions update the quote and keep paid options', (
     tester,
   ) async {
@@ -992,7 +1078,9 @@ void main() {
 
     tester.view.physicalSize = const Size(390, 680);
     await tester.pumpAndSettle();
-    await tap(find.byType(Tab).last);
+    await tap(find.byType(CartFooter));
+    final mobileCart = find.byKey(const ValueKey('sale-cart-modal'));
+    expect(mobileCart, findsOneWidget);
     expect(find.byType(CartItemRow), findsOneWidget);
     for (var index = 0; index < 12; index++) {
       controller.add(
@@ -1010,21 +1098,24 @@ void main() {
       );
     }
     await tester.pumpAndSettle();
-    final pay = find.widgetWithText(FilledButton, 'Pay');
+    final pay = find.descendant(
+      of: mobileCart,
+      matching: find.widgetWithText(FilledButton, 'Pay'),
+    );
     final payPosition = tester.getCenter(pay);
     final list = find.descendant(
-      of: find.byType(SaleCart),
-      matching: find.byWidgetPredicate(
-        (widget) =>
-            widget is SingleChildScrollView &&
-            widget.scrollDirection == Axis.vertical,
-      ),
+      of: mobileCart,
+      matching: find.byType(CustomScrollView),
     );
     await tester.drag(list, const Offset(0, -350));
     await tester.pumpAndSettle();
     expect(tester.getCenter(pay), payPosition);
     expect(pay.hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 3));
   });
 
   testWidgets('tables still open after the register loading dialog closes', (tester) async {

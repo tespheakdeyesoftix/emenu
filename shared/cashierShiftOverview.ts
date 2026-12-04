@@ -1,4 +1,9 @@
-import type { OperationCount, OperationDetail, OperationRecord } from './posOperations';
+import type { OperationCount, OperationDetail, OperationOptions, OperationRecord, OperationsPage } from './posOperations';
+
+export type CashierShiftPicker = Omit<OperationsPage, 'records'> & {
+  options: OperationOptions;
+  records: Pick<OperationRecord, 'id' | 'document_number' | 'profile_name' | 'business_date'>[];
+};
 
 export type CashierShiftOverview = {
   generated_at: string;

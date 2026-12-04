@@ -1,8 +1,6 @@
-import '../../../core/user_permissions.dart';
-import '../../../core/device_mode.dart';
-import '../../../helpers/helper.dart' show confirmDiscard;
 import 'dart:convert';
 
+import 'package:flutter/widgets.dart' show BuildContext;
 import 'package:get/get.dart';
 import 'package:uuid/uuid.dart';
 
@@ -10,13 +8,17 @@ import '../../../core/api_endpoint.dart';
 import '../../../core/bill_information.dart';
 import '../../../core/catalog_prices.dart';
 import '../../../core/closed_bill_correction.dart';
+import '../../../core/device_mode.dart';
 import '../../../core/register_operating.dart' show registerLocalDate;
 import '../../../core/pos_api.dart';
 import '../../../core/pricing.dart';
 import '../../../core/sale_types.dart';
 import '../../../core/register_authority.dart';
 import '../../../core/register_database.dart';
+import '../../../core/user_permissions.dart';
+import '../../../helpers/helper.dart' show tableLabel;
 import '../sales_register.dart';
+import '../../bookings/booking_model.dart';
 import '../../customer_display/customer_display_models.dart';
 import 'cart_action.dart';
 import 'cart_line.dart';
@@ -25,6 +27,7 @@ import 'catalog_navigation.dart';
 import 'customer/customer_directory.dart';
 import '../../printing/printer_mapping_store.dart';
 import 'sale_screen_settings.dart';
+import 'widgets/unsaved_items_dialog.dart';
 import '../../printing/receipt_data.dart';
 import '../../printing/receipt_printing.dart';
 import '../../printing/receipt_template.dart';
@@ -32,6 +35,7 @@ import '../../printing/receipt_template_picker.dart';
 import '../../printing/templates/pos_receipt.dart';
 
 part 'draft_methods.dart';
+part 'stale_draft_methods.dart';
 part 'held_bill_methods.dart';
 part 'server_bill_checkout.dart';
 part 'reversal_methods.dart';
@@ -171,8 +175,6 @@ class SaleService extends GetxService {
   }
 
   final SalesRegister register;
-  bool get canAccessSettings =>
-      operator.value?.role == 'owner' && operator.value?.accessRevoked == false;
   bool get mobileOrderMode =>
       register.snapshot.value != null && isMobileOrderContext(context);
   final cart = <CartLine>[].obs;
@@ -233,10 +235,47 @@ class SaleService extends GetxService {
       if (saleType == 'delivery') 'delivery_company': deliveryCompany,
     };
   }
-  bool setSaleType(String code, String? company) {
-    if (!cartEditable) return false;
-    if (!saleTypes.allows(code)) return false;
+  bool get needsDineInTable =>
+      saleType != 'dine_in' || (tableMode != 'disabled' && tableId.value == null);
+
+  bool canSeatDineIn(Json table) {
+    final id = table['id'] as String;
+    if (activeHeldBill?.tableId == id) return true;
+    return !hasParkedTable(id) &&
+        const {'vacant', 'booked'}.contains(tableStatus(table));
+  }
+
+  bool setSaleType(
+    String code,
+    String? company, {
+    String? dineInTableId,
+    int? cover,
+  }) {
+    if (!cartEditable || !saleTypes.allows(code)) return false;
     if (code == 'delivery' && !saleTypes.companies.any((r) => r['id'] == company)) return false;
+    if (code == 'dine_in' && needsDineInTable) {
+      if (tableMode == 'disabled' || dineInTableId == null) return false;
+      final table = tables.where((row) => row['id'] == dineInTableId).firstOrNull;
+      if (table == null || !canSeatDineIn(table)) {
+        message.value = table == null ? 'SELECTION_CHANGED' : 'TABLE_OCCUPIED';
+        return false;
+      }
+      if (!cancelTableMove()) return false;
+      if (tableId.value != dineInTableId) {
+        _additionalTableBill.value = false;
+        guestCover.value = cover;
+      } else if (cover != null) {
+        guestCover.value = cover;
+      }
+      tableId.value = dineInTableId;
+    } else if (code != saleType && allowsTablelessSale(code)) {
+      if (!cancelTableMove()) return false;
+      if (tableId.value != null && (!promptGuestCover || !supportsBillInformation)) {
+        guestCover.value = null;
+      }
+      tableId.value = null;
+      _additionalTableBill.value = false;
+    }
     _saleType.value = code;
     _deliveryCompany.value = code == 'delivery' ? company : null;
     _saveCart();
@@ -244,6 +283,7 @@ class SaleService extends GetxService {
   }
   final selectedPostingDate = RxnString();
   int billGeneration = 0;
+  Map<String, num>? _savedLineQuantities;
   final customerId = RxnString();
   final saleNote = RxnString();
   final _billDiscount = Rxn<BillDiscount>();
@@ -534,7 +574,7 @@ class SaleService extends GetxService {
   }
 
   Future<bool> saveScreenSettings(SaleScreenSettings settings) async {
-    if (!canAccessSettings) {
+    if (!register.hasActiveOperator) {
       message.value = 'PERMISSION_DENIED';
       return false;
     }
@@ -549,6 +589,7 @@ class SaleService extends GetxService {
       await database.saveUiPreferences(
         settings.layout.key,
         settings.orderProductListWidth,
+        cartPosition: settings.cartPosition.name,
         catalogWidth: settings.catalogWidth,
         productLanguage: settings.productLanguage.name,
         productSort: settings.productSort.key,
@@ -726,6 +767,7 @@ class SaleService extends GetxService {
     saleNote.value = null;
     _billDiscount.value = null;
     _activeBill.value = null;
+    _savedLineQuantities = null;
     _quoteContext.value = null;
     _selectedPriceListRule.value = null;
     _selectedTaxRule.value = null;

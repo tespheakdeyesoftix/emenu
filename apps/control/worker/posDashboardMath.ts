@@ -4,9 +4,11 @@ import type { PosTaxRule } from "../../../shared/posProfile";
 // Keep conversions in integer minor units, including reciprocal rates and signed reversals.
 function decimalRatio(value: string): [bigint, bigint] | null {
   const match = /^(\d+)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(value.trim());
-  if (!match || value.length > 40) return null;
+  if (!match || value.length > 80) return null;
   const power = Number(match[3] || 0) - (match[2]?.length || 0);
-  if (Math.abs(power) > 18) return null;
+  // POS snapshots accept 80 characters: a 0.x quote can have 78 decimal places.
+  // Preserve the existing positive-exponent bound while accepting long reciprocals.
+  if (power > 18 || power < -78) return null;
   const digits = BigInt(match[1] + (match[2] || ""));
   if (digits <= 0n) return null;
   return power >= 0 ? [digits * 10n ** BigInt(power), 1n] : [digits, 10n ** BigInt(-power)];

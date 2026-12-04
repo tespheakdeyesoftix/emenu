@@ -20,9 +20,12 @@ The app-bar **…** menu exports the currently displayed shift overview to Excel
 All routes below `/api/admin/pos/cashier-shift-overview` accept GET only:
 
 - `/options`: available branches and profiles.
+- `/shift-picker` returns a filtered page of shift labels and the branch and register choices in one request. A private cache serves these choices across sales and cash movements. Branch, register, working-date and shift lifecycle edits invalidate the choices.
 - `/shifts`: paginated shifts with branch/profile/status filters.
 - `/shifts/:id`: overview data.
 - `/cashier-shifts/:id/summary-report` and `/working-days/:id/summary-report`: report previews.
+
+The Worker reuses ledger totals for each shift. Checkout, reversal, payment edits, cash movements and changes to the shift's payment configuration invalidate the affected ledger. A checkout at another register can reuse it. Closing declarations and the latest ten movements refresh with the overview.
 
 The page has its own permission; access does not require enabling the separate Working days or Cashier shifts management pages. Business ownership, role and POS-plan checks remain enforced by the existing API layers.
 

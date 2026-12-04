@@ -27,6 +27,11 @@ class ProfileSaleTypes {
 
   bool allows(String code) => types.any((type) => type['code'] == code);
 
+  Json? businessType(String code) =>
+      jsonRows(_business['sale_types'])
+          .where((row) => row['code'] == code)
+          .firstOrNull;
+
   List<Json> get companies =>
       jsonRows(context['delivery_companies'] ?? _business['delivery_companies'])
           .where((row) => row['enabled'] != false)
@@ -47,9 +52,7 @@ class ProfileSaleTypes {
           as String?;
   String typeName(String code) =>
       (types.where((r) => r['code'] == code).firstOrNull ??
-              jsonRows(_business['sale_types'])
-                  .where((r) => r['code'] == code)
-                  .firstOrNull)?['name']
+              businessType(code))?['name']
           as String? ??
       code;
   String? findCompanyName(String id) =>

@@ -52,11 +52,21 @@ abstract final class ApiEndpoint {
   /// GET /{id} reads lines; PATCH /{id} reviews the order and item decisions.
   static const onlineOrders = '/online-orders';
 
-  /// WebSocket: order.submitted events for the authenticated profile's branch.
+  static const bookings = '/bookings';
+  static const bookingArrivals = '$bookings/arrivals';
+  static const storeBookingDrafts = '/store-booking-drafts';
+
+  /// Order submissions for this branch and rate changes for this business.
   static const onlineOrderEvents = '$onlineOrders/ws';
 
   /// PUT the built-in receipt preferences for the current profile.
   static const posReceiptSettings = '/settings/pos-receipt';
+
+  /// GET the active profile's credentials for client-side Telegram delivery.
+  static const telegramNotifications = '/settings/telegram-notifications';
+
+  /// GET the current business quote. Signed-in operators POST base_currency and khr_per_usd.
+  static const exchangeRateSettings = '/settings/exchange-rate';
 
   /// GET/PUT: Versioned public-display configuration for the active POS profile.
   /// PUT: {"settings": {"schema_version": 1, ...}, "version": <profile version>}.

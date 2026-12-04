@@ -6,7 +6,10 @@ import {
 } from "../../../../shared/documentTags";
 import { useDocumentTags } from "./useDocumentTags";
 
-export function useProductTags(model: Ref<string[]>) {
+export function useProductTags(
+  model: Ref<string[]>,
+  filterMode: Ref<boolean> = ref(false),
+) {
   const definitions = useDocumentTags(),
     search = ref(""),
     { t } = useI18n();
@@ -24,7 +27,7 @@ export function useProductTags(model: Ref<string[]>) {
   const matches = computed(() =>
     definitions.tags.value.filter(
       (tag) =>
-        (tag.enabled || model.value.includes(tag.id)) &&
+        (filterMode.value || tag.enabled || model.value.includes(tag.id)) &&
         tag.name.toLowerCase().includes(search.value.trim().toLowerCase()),
     ),
   );
@@ -34,7 +37,7 @@ export function useProductTags(model: Ref<string[]>) {
       return;
     }
     if (
-      !tag.enabled ||
+      (!filterMode.value && !tag.enabled) ||
       model.value.includes(tag.id) ||
       model.value.length >= maxDocumentTags
     )

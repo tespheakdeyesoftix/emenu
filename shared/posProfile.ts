@@ -75,6 +75,7 @@ export type ReceiptSettings = {
     heading: string;
     business_name_km?: string;
     business_name_en?: string;
+    show_business_name?: boolean;
     khmer_size_pt?: number | null;
     draft_title?: string;
     paid_title?: string;

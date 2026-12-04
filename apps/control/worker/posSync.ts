@@ -4,6 +4,7 @@ import { ownsPortionBranches } from "./catalogScope";
 type Row = Record<string, unknown>;
 export type SyncIdentity = {
   businessId: string;
+  onlineOrdersVersion: number;
   currency: string;
   timezone: string;
   catalogVersion: number;
@@ -1055,7 +1056,7 @@ async function commitTableSync(
         "TABLE_VALUE_CONFLICT",
       );
     if (
-      /POS_SYNC_CONFLICT|CATALOG_TENANT_CONFLICT|FOREIGN KEY constraint/.test(
+      /POS_SYNC_CONFLICT|CATALOG_TENANT_CONFLICT|TENANT_REFERENCE_INVALID|FOREIGN KEY constraint/.test(
         message,
       )
     )
@@ -1363,7 +1364,7 @@ export async function withPosIdentity(
       );
     const tokenHash = await hash(apiKey);
     const identity = await env.DB.prepare(
-      `SELECT i.business_id AS businessId,i.catalog_version AS catalogVersion,
+      `SELECT i.business_id AS businessId,i.catalog_version AS catalogVersion,b.online_orders_version AS onlineOrdersVersion,
        i.last_source_updated_at AS lastSourceUpdatedAt,i.last_menu_snapshot_at AS lastMenuSnapshotAt,
        i.last_menu_write_at AS lastMenuWriteAt,b.currency,b.timezone,
        sp.code AS subscriptionPlanCode,sp.name AS subscriptionPlanName,
@@ -1889,7 +1890,7 @@ export async function handlePosSync(
           "STALE_SYNC",
         );
       if (
-        /POS_SYNC_CONFLICT|UNIQUE constraint|CATALOG_TENANT_CONFLICT|FOREIGN KEY constraint/.test(
+        /POS_SYNC_CONFLICT|UNIQUE constraint|CATALOG_TENANT_CONFLICT|TENANT_REFERENCE_INVALID|FOREIGN KEY constraint/.test(
           message,
         )
       )

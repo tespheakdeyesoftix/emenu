@@ -1,6 +1,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useAdminStore } from "../../../stores/admin";
+import { useDefaultBranchFilter } from "../../../composables/useDefaultBranchFilter";
 import { formatPosAmount } from "../../../utils/currency";
 import {
   formatBusinessDate,
@@ -22,7 +23,7 @@ export function useTablePlan() {
   const report = ref<AdminTablePlan | null>(null),
     loading = ref(false),
     error = ref("");
-  const branchId = ref(""),
+  const branchId = useDefaultBranchFilter(),
     groupId = ref(""),
     search = ref(""),
     status = ref(""),

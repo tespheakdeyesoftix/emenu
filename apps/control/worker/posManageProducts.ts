@@ -1,6 +1,7 @@
 import type { Env } from "./index";
 import { inheritedCategoryDefaults } from "../../../shared/categoryDefaults";
 import { categoryDefaults } from "./categoryDefaults";
+import { cachedJson, catalogKey } from "./catalogCache";
 import { priceMinor } from "./posApiCatalog";
 import { businessRevenueGroups } from "./posRevenueGroups";
 import { productDetail, type ProductEditing } from "./posProductDetail";
@@ -15,7 +16,7 @@ type Category = Fields & {
 };
 
 export type CatalogManagement = {
-  enabled(db: D1Database, businessId: string, page?: "catalog" | "menus"): Promise<boolean>;
+  enabled(db: D1Database, businessId: string, page?: "catalog" | "menus" | "currencyExchange"): Promise<boolean>;
   edit: ProductEditing;
   create(env: Env, businessId: string, body: Fields, menusDisabled: boolean,
     commit: (writes: D1PreparedStatement[], result: Fields) => Promise<Response>): Promise<Response>;
@@ -103,9 +104,16 @@ export async function manageProducts(request: Request, env: Env, context: PosCon
     const facet = url.searchParams.get("chip") ?? "all";
     if (!Object.hasOwn(facets, facet)) invalid("Invalid product filter");
     // Counts reflect the search and detailed filters, independent of the selected chip.
-    const counts = Number(url.searchParams.get("page") ?? "1") === 1 ? await sql(db,
+    const readCounts = () => sql(db,
       `SELECT ${Object.entries(facets).map(([key, expr]) => `count(CASE WHEN ${expr} THEN 1 END) AS "${key}"`).join(",")}
-       FROM products p WHERE ${filters.join(" AND ")}`, ...params).first() : undefined;
+       FROM products p WHERE ${filters.join(" AND ")}`, ...params).first();
+    const version = [business, identity.catalog_version];
+    let counts;
+    if (Number(url.searchParams.get("page") ?? "1") === 1) {
+      counts = filters.length === 1
+        ? await cachedJson(env.CATALOG_CACHE, await catalogKey("manage-product-counts", version), readCounts)
+        : await readCounts();
+    }
     filters.push(`(${facets[facet]})`);
     const page = await pageOf(db, url, "products", `SELECT p.id,p.code,p.name,p.name_km,
       p.name_en,p.price_cents,p.image_url,p.category_id,p.revenue_group,p.is_available,

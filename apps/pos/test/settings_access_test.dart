@@ -7,6 +7,8 @@ import 'package:emenu_pos/features/sales/sale_controller.dart';
 import 'package:emenu_pos/features/sales/sale/sale_screen_settings.dart';
 import 'package:emenu_pos/features/sales/sale/sale_service.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/sale_screen_settings_menu.dart';
+import 'package:emenu_pos/features/sales/sale/widgets/sale_screen_setting_dialog_widget.dart';
+import 'package:emenu_pos/features/settings/widgets/exchange_rate_card.dart';
 import 'package:emenu_pos/features/settings/setting_binding.dart';
 import 'package:emenu_pos/features/settings/setting_screen.dart';
 import 'package:emenu_pos/shared/app_theme.dart';
@@ -62,7 +64,7 @@ void main() {
     });
   }
 
-  test('only an active owner may navigate to or change settings', () async {
+  test('active staff can save selling preferences while register settings require an owner', () async {
     SaleBinding(register).dependencies();
     for (final user in [
       actor('manager'),
@@ -82,12 +84,18 @@ void main() {
         throwsFormatException,
       );
       expect(register.deviceMode.value, DeviceMode.pos);
-      expect(
-        await register.sales.saveScreenSettings(const SaleScreenSettings()),
-        false,
-      );
-      await Get.find<SaleController>().openScreenSettings();
-      expect(register.message.value, 'PERMISSION_DENIED');
+      final active = user?.accessRevoked == false;
+      final settings = SaleScreenSettings(orderProductListWidth: 400 + (user?.role.length ?? 0));
+      final before = await register.database.readUiPreferences();
+      expect(await register.sales.saveScreenSettings(settings), active);
+      final saved = await register.database.readUiPreferences();
+      if (active) {
+        expect(saved?['order_product_list_width'], settings.orderProductListWidth);
+      } else {
+        expect(saved, before);
+        await Get.find<SaleController>().openScreenSettings();
+        expect(register.message.value, 'PERMISSION_DENIED');
+      }
     }
     register.operator.value = actor('owner');
     expect(register.canAccessSettings, true);
@@ -179,7 +187,7 @@ void main() {
     await cleanup(tester);
   });
 
-  testWidgets('sell menu exposes settings only to owner but keeps reload', (
+  testWidgets('each signed-in role can open selling settings and the rate editor from the menu', (
     tester,
   ) async {
     SaleBinding(register).dependencies();
@@ -199,7 +207,8 @@ void main() {
         (widget) =>
             widget is PopupMenuItem<String> && widget.value == 'settings',
       );
-      expect(settings, role == 'owner' ? findsOneWidget : findsNothing);
+      expect(settings, findsOneWidget);
+      expect(find.text('Change exchange rate'), findsOneWidget);
       expect(
         find.byWidgetPredicate(
           (widget) =>
@@ -207,8 +216,18 @@ void main() {
         ),
         findsOneWidget,
       );
-      Navigator.of(tester.element(find.byType(PopupMenuItem<String>).first))
-          .pop();
+      await tester.tap(settings);
+      await tester.pumpAndSettle();
+      expect(find.byType(SaleScreenSettingDialogWidget), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('sale-screen-settings-menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Change exchange rate'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ExchangeRateDialog), findsOneWidget);
+      expect(find.text('1 USD = 4,000 KHR'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
     }
     await cleanup(tester);

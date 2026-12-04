@@ -1,0 +1,14 @@
+-- Existing totals are preserved, with zero children until staff record a split.
+ALTER TABLE bookings ADD COLUMN children INTEGER NOT NULL DEFAULT 0
+  CHECK (typeof(children) = 'integer' AND children BETWEEN 0 AND pax);
+ALTER TABLE bookings ADD COLUMN adults INTEGER GENERATED ALWAYS AS (pax - children) VIRTUAL;
+
+DROP TRIGGER booking_audit_insert;
+CREATE TRIGGER booking_audit_insert AFTER INSERT ON bookings BEGIN
+ INSERT INTO booking_history(booking_id,actor,source,before_json,after_json) VALUES(NEW.id,NEW.editor,CASE WHEN NEW.editor='guest' THEN 'guest' WHEN NEW.editor LIKE 'pos:%' THEN 'pos' ELSE 'control' END,NULL,json_object('id',NEW.id,'branch_id',NEW.branch_id,'arrival_date',NEW.arrival_date,'arrival_time',NEW.arrival_time,'pax',NEW.pax,'adults',NEW.adults,'children',NEW.children,'guest_name',NEW.guest_name,'guest_phone',NEW.guest_phone,'note',NEW.note,'internal_note',NEW.internal_note,'preference',NEW.preference,'preference_text',NEW.preference_text,'status',NEW.status,'table_id',NEW.table_id,'extra_tables_json',NEW.extra_tables_json,'quote_json',NEW.quote_json,'estimate_at',NEW.estimate_at,'release_at',NEW.release_at,'checked_in_at',NEW.checked_in_at,'checked_out_at',NEW.checked_out_at,'sale_id',NEW.sale_id,'checkin_key',NEW.checkin_key,'revision',NEW.revision));
+END;
+
+DROP TRIGGER booking_audit_update;
+CREATE TRIGGER booking_audit_update AFTER UPDATE ON bookings BEGIN
+ INSERT INTO booking_history(booking_id,actor,source,before_json,after_json) VALUES(NEW.id,NEW.editor,CASE WHEN NEW.editor='guest' THEN 'guest' WHEN NEW.editor LIKE 'pos:%' THEN 'pos' ELSE 'control' END,json_object('id',OLD.id,'branch_id',OLD.branch_id,'arrival_date',OLD.arrival_date,'arrival_time',OLD.arrival_time,'pax',OLD.pax,'adults',OLD.adults,'children',OLD.children,'guest_name',OLD.guest_name,'guest_phone',OLD.guest_phone,'note',OLD.note,'internal_note',OLD.internal_note,'preference',OLD.preference,'preference_text',OLD.preference_text,'status',OLD.status,'table_id',OLD.table_id,'extra_tables_json',OLD.extra_tables_json,'quote_json',OLD.quote_json,'estimate_at',OLD.estimate_at,'release_at',OLD.release_at,'checked_in_at',OLD.checked_in_at,'checked_out_at',OLD.checked_out_at,'sale_id',OLD.sale_id,'checkin_key',OLD.checkin_key,'revision',OLD.revision),json_object('id',NEW.id,'branch_id',NEW.branch_id,'arrival_date',NEW.arrival_date,'arrival_time',NEW.arrival_time,'pax',NEW.pax,'adults',NEW.adults,'children',NEW.children,'guest_name',NEW.guest_name,'guest_phone',NEW.guest_phone,'note',NEW.note,'internal_note',NEW.internal_note,'preference',NEW.preference,'preference_text',NEW.preference_text,'status',NEW.status,'table_id',NEW.table_id,'extra_tables_json',NEW.extra_tables_json,'quote_json',NEW.quote_json,'estimate_at',NEW.estimate_at,'release_at',NEW.release_at,'checked_in_at',NEW.checked_in_at,'checked_out_at',NEW.checked_out_at,'sale_id',NEW.sale_id,'checkin_key',NEW.checkin_key,'revision',NEW.revision));
+END;

@@ -35,5 +35,5 @@ export type ResetBackup = {
   expiresAt: number;
   token: string | null;
   blockers: string[];
-  tables: { name: string; columns: string[]; rows: (string | number | null)[][] }[];
+  tables: { name: string; backupOnly?: boolean; columns: string[]; rows: (string | number | null)[][] }[];
 };

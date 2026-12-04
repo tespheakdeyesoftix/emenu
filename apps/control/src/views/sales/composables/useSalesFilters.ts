@@ -3,6 +3,7 @@ import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import type { DateRangeValue } from "frappe-ui";
 import { useAdminStore } from "../../../stores/admin";
+import { useDefaultBranchFilter } from "../../../composables/useDefaultBranchFilter";
 import {
   salesFilterOrder,
   salesFilterPriority,
@@ -36,7 +37,7 @@ export function useSalesFilters(pendingOnly = false) {
   const createdSource = ref("");
   const customerId = ref("");
   const tableId = ref("");
-  const branchId = ref("");
+  const branchId = useDefaultBranchFilter();
   const profileId = ref("");
   const saleType = ref("");
   const paymentTypeId = ref("");
@@ -174,6 +175,7 @@ export function useSalesFilters(pendingOnly = false) {
   const filterRowWidth = ref(0);
   const filterActionsWidth = ref(0);
   let filterResizeObserver: ResizeObserver | undefined;
+  const availableFilterKeys = computed(() => salesFilterOrder.filter(key => key !== 'branchId' || options.value.branches.length > 1));
   function measureFilterRow() {
     filterRowWidth.value = filterRow.value?.clientWidth ?? 0;
     filterActionsWidth.value =
@@ -185,15 +187,16 @@ export function useSalesFilters(pendingOnly = false) {
     let remaining = filterRowWidth.value - filterActionsWidth.value - 176 - 10;
     const visible = new Set<SalesFilterKey>();
     for (const key of salesFilterPriority) {
+      if (!availableFilterKeys.value.includes(key)) continue;
       const required = salesFilterWidths[key] + 10;
       if (required > remaining) break;
       visible.add(key);
       remaining -= required;
     }
-    return salesFilterOrder.filter((key) => visible.has(key));
+    return availableFilterKeys.value.filter((key) => visible.has(key));
   });
   const overflowFilterKeys = computed(() =>
-    salesFilterOrder.filter((key) => !inlineFilterKeys.value.includes(key)),
+    availableFilterKeys.value.filter((key) => !inlineFilterKeys.value.includes(key)),
   );
   const activeOverflowCount = computed(
     () =>
@@ -223,7 +226,7 @@ export function useSalesFilters(pendingOnly = false) {
   const advancedFilterKeys = computed(() =>
     overflowFilterKeys.value.length
       ? overflowFilterKeys.value
-      : salesFilterOrder,
+      : availableFilterKeys.value,
   );
   const advancedFilterChoices = computed<SalesFilterChoices>(() => ({
     ...filterChoices.value,
@@ -289,6 +292,7 @@ export function useSalesFilters(pendingOnly = false) {
       sortDefinitions.find((item) => item.value === sort.value) ||
       sortDefinitions[0];
     const query = new URLSearchParams({
+      branch_id: branchId.value,
       sort_by: order.column,
       sort_direction: order.direction,
     });
@@ -326,7 +330,7 @@ export function useSalesFilters(pendingOnly = false) {
       ? text("created_source")
       : "";
     tableId.value = text("table_id");
-    branchId.value = text("branch_id");
+    branchId.value = route.query.branch_id === undefined ? store.defaultBranchId : text("branch_id");
     profileId.value = text("profile_id");
     saleType.value = text("sale_type");
     paymentTypeId.value = text("payment_type_id");

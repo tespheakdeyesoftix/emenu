@@ -26,9 +26,628 @@
     },
     {
       "name": "Owner and manager setup"
+    },
+    {
+      "name": "POS bookings"
     }
   ],
   "paths": {
+    "/api/integrations/pos/v1/bookings": {
+      "get": {
+        "tags": [
+          "POS bookings"
+        ],
+        "summary": "List arrivals for the profile branch and all parties still checked in",
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "date",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000,
+              "default": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "date": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "page": {
+                      "type": "integer"
+                    },
+                    "hasMore": {
+                      "type": "boolean"
+                    },
+                    "bookings": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "requested",
+                              "confirmed",
+                              "declined",
+                              "cancelled",
+                              "checked_in",
+                              "checked_out",
+                              "no_show"
+                            ]
+                          },
+                          "arrival_date": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "arrival_time": {
+                            "type": "string"
+                          },
+                          "guest_name": {
+                            "type": "string"
+                          },
+                          "pax": {
+                            "type": "integer"
+                          },
+                          "table_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "extra_table_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "revision": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "status",
+                          "arrival_date",
+                          "arrival_time",
+                          "guest_name",
+                          "pax",
+                          "table_id",
+                          "extra_table_ids",
+                          "revision"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "date",
+                    "page",
+                    "hasMore",
+                    "bookings"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/integrations/pos/v1/bookings/{id}": {
+      "get": {
+        "tags": [
+          "POS bookings"
+        ],
+        "summary": "Read booking and any resumable operation on this register",
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "booking": {
+                      "$ref": "#/components/schemas/HostBooking"
+                    },
+                    "operation": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "saleCommandKey": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "saleCommandKey"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "booking",
+                    "operation"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/integrations/pos/v1/bookings/{id}/start-check-in": {
+      "post": {
+        "tags": [
+          "POS bookings"
+        ],
+        "summary": "Lock the booking and reprice quoted products",
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "integer"
+                    },
+                    "booking": {
+                      "$ref": "#/components/schemas/HostBooking"
+                    },
+                    "operationId": {
+                      "type": "string"
+                    },
+                    "saleCommandKey": {
+                      "type": "string"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "menuId": {
+                            "type": "string"
+                          },
+                          "menuName": {
+                            "type": "string"
+                          },
+                          "productId": {
+                            "type": "string"
+                          },
+                          "productName": {
+                            "type": "string"
+                          },
+                          "portionId": {
+                            "type": "string"
+                          },
+                          "portionName": {
+                            "type": "string"
+                          },
+                          "currency": {
+                            "type": "string"
+                          },
+                          "note": {
+                            "type": "string"
+                          },
+                          "unitPrice": {
+                            "type": "number",
+                            "multipleOf": 0.01,
+                            "description": "Quoted minor units. USD uses integer cents. KHR unit quotes allow two decimal places."
+                          },
+                          "quantity": {
+                            "type": "number",
+                            "multipleOf": 0.001,
+                            "minimum": 0.001,
+                            "maximum": 999
+                          },
+                          "currentUnitPrice": {
+                            "type": "integer"
+                          },
+                          "currentCurrency": {
+                            "type": "string"
+                          },
+                          "priceChanged": {
+                            "type": "boolean"
+                          },
+                          "basePrice": {
+                            "type": "integer",
+                            "description": "Catalog base price at the time of the quote, in minor units."
+                          },
+                          "priceOverride": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "description": "Quoted minor units. USD uses integer cents. KHR unit quotes allow two decimal places.",
+                            "multipleOf": 0.01
+                          },
+                          "isFree": {
+                            "type": "boolean"
+                          },
+                          "modifiers": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "groupId": {
+                                  "type": "string"
+                                },
+                                "id": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "price": {
+                                  "type": "integer",
+                                  "description": "Modifier price in minor units."
+                                }
+                              },
+                              "required": [
+                                "groupId",
+                                "id",
+                                "name",
+                                "price"
+                              ]
+                            }
+                          },
+                          "discountMinor": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "Fixed line discount in settlement minor units."
+                          },
+                          "discountBps": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 10000,
+                            "description": "Percentage line discount in basis points, exclusive of a fixed discount."
+                          },
+                          "productCode": {
+                            "type": "string"
+                          },
+                          "unit": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "menuId",
+                          "menuName",
+                          "productId",
+                          "productName",
+                          "portionId",
+                          "portionName",
+                          "currency",
+                          "note",
+                          "unitPrice",
+                          "quantity",
+                          "currentUnitPrice",
+                          "currentCurrency",
+                          "priceChanged"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "revision",
+                    "booking",
+                    "operationId",
+                    "saleCommandKey",
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "revision"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/integrations/pos/v1/bookings/{id}/complete-check-in": {
+      "post": {
+        "tags": [
+          "POS bookings"
+        ],
+        "summary": "Link the register sale and mark the party checked in",
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "integer"
+                    },
+                    "status": {
+                      "const": "checked_in"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "revision",
+                    "status"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer"
+                  },
+                  "operationId": {
+                    "type": "string"
+                  },
+                  "saleId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "revision",
+                  "operationId",
+                  "saleId"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/integrations/pos/v1/bookings/{id}/abandon-check-in": {
+      "post": {
+        "tags": [
+          "POS bookings"
+        ],
+        "summary": "Release an unfinished operation before sale creation",
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "revision"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer"
+                  },
+                  "operationId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "revision",
+                  "operationId"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/integrations/pos/v1/bookings/{id}/checkout": {
+      "post": {
+        "tags": [
+          "POS bookings"
+        ],
+        "summary": "Check the seated party out",
+        "security": [
+          {
+            "PosBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "integer"
+                    },
+                    "status": {
+                      "const": "checked_out"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "revision",
+                    "status"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "revision"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/pos/document-series": {
       "get": {
         "summary": "List document series for the current business",
@@ -1092,6 +1711,13 @@
         ],
         "parameters": [
           {
+            "name": "If-None-Match",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "menu_id",
             "in": "query",
             "description": "For menu-based profiles, return the selected menu or submenu and its descendants. The chosen menu must be inside the active profile catalog.",
@@ -1109,6 +1735,18 @@
         "responses": {
           "200": {
             "description": "Success",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Catalog-Revision": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1116,6 +1754,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "description": "The authenticated request matches the supplied page ETag."
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -1172,6 +1813,13 @@
         ],
         "parameters": [
           {
+            "name": "If-None-Match",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "$ref": "#/components/parameters/Page"
           },
           {
@@ -1181,6 +1829,18 @@
         "responses": {
           "200": {
             "description": "Success",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Directory-Revision": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1188,6 +1848,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "description": "The authenticated request matches the supplied page ETag."
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -2587,6 +3250,49 @@
         }
       }
     },
+    "/api/admin/pos/currency-exchanges": {
+      "get": {
+        "tags": ["Owner and manager setup"],
+        "summary": "Read append-only POS exchange-rate history and the current rate",
+        "description": "Tenant-scoped owner/manager or authorized support access with the enabled Selling/currencyExchange page. Ordered by created_at descending, then insertion order descending. The public eMenu business rate is unchanged.",
+        "security": [{"AdminBearer": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/Page"},
+          {"$ref": "#/components/parameters/PageSize"}
+        ],
+        "responses": {
+          "200": {
+            "description": "Exchange history and the effective primary-to-secondary POS rate",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CurrencyExchangePage"}}}
+          },
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      },
+      "post": {
+        "tags": ["Owner and manager setup"],
+        "summary": "Append a POS exchange rate",
+        "description": "Business, creation date and actor are assigned by the server. Correct mistakes with another record; history cannot be edited or deleted. Requires an active subscription and the same page/access rules as GET. New bills/shifts use the latest rate; existing financial snapshots keep their saved rates.",
+        "security": [{"AdminBearer": []}],
+        "parameters": [
+          {"name": "Idempotency-Key", "in": "header", "required": true, "schema": {"type": "string", "minLength": 1, "maxLength": 128}, "description": "Stable key for the exact pair/rate across retries. Different data with the same key returns 409."}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CurrencyExchangeInput"}}}
+        },
+        "responses": {
+          "201": {
+            "description": "New history record",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CurrencyExchange"}}}
+          },
+          "200": {
+            "description": "Original record returned for an identical retry",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CurrencyExchange"}}}
+          },
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
     "/api/admin/pos/payment-types": {
       "get": {
         "tags": [
@@ -3660,6 +4366,35 @@
         "description": "Uses the current POS profile session, with no third-party integration key. Send the POS working business date as posting_date_from to include that date and all later dates. The server filters before pagination and always restricts business and branch; a conflicting branch_id returns 403. posting_date remains an optional exact-date filter.",
         "parameters": [
           {
+            "name": "posting_date_before",
+            "in": "query",
+            "description": "Exclusive upper posting-date bound for the earlier pending backlog.",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "include_total",
+            "in": "query",
+            "description": "Use 0 to omit the count and enable conditional pagination.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "posting_date_from",
             "in": "query",
             "description": "Inclusive lower bound; POS uses its current working business date.",
@@ -3719,7 +4454,19 @@
         ],
         "responses": {
           "200": {
-            "description": "Success",
+            "description": "Matching orders. total_record is present by default.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Orders-Revision": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3728,8 +4475,7 @@
                     "orders",
                     "page",
                     "page_size",
-                    "has_more",
-                    "total_record"
+                    "has_more"
                   ],
                   "properties": {
                     "orders": {
@@ -3754,6 +4500,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "description": "The authenticated order page is unchanged."
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -4292,6 +5041,275 @@
           }
         }
       }
+    },
+    "/api/admin/pos/customers/{id}/detail": {
+      "get": {
+        "tags": [
+          "Owner and manager setup"
+        ],
+        "summary": "Read customer information, net completed spend, last visit, credit and recent sales",
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerAccountDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/admin/pos/customers/{id}/credit-invoices": {
+      "get": {
+        "tags": [
+          "Owner and manager setup"
+        ],
+        "summary": "List outstanding On Account invoice amounts, oldest first; filter before pagination",
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "name": "currency",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "USD",
+                "KHR"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "invoices": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CustomerCreditInvoice"
+                      }
+                    },
+                    "page": {
+                      "type": "integer"
+                    },
+                    "page_size": {
+                      "type": "integer"
+                    },
+                    "has_more": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/admin/pos/customers/{id}/repayments": {
+      "get": {
+        "tags": [
+          "Owner and manager setup"
+        ],
+        "summary": "List auditable customer repayments and invoice allocations",
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "repayments": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CustomerRepayment"
+                      }
+                    },
+                    "page": {
+                      "type": "integer"
+                    },
+                    "has_more": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Owner and manager setup"
+        ],
+        "summary": "Record an invoice-allocated repayment atomically with idempotent retries",
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerRepayment"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Repayment recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerRepayment"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "description": "Requires an enabled Customers page and an owner, manager or Super Admin support session. Each allocation must belong to this customer and business, match the repayment currency and not exceed the remaining invoice balance. On Account and FOC cannot be collection methods. This records a collection; it does not charge a bank account or update POS shift totals.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomerRepaymentInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/pos/customers/{id}/repayments/{repaymentId}/void": {
+      "post": {
+        "tags": [
+          "Owner and manager setup"
+        ],
+        "summary": "Void a repayment with a required reason and restore its invoice balances",
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "repaymentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerRepayment"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "reason"
+                ],
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4393,6 +5411,289 @@
       }
     },
     "schemas": {
+      "BookingQuoteItem": {
+        "type": "object",
+        "properties": {
+          "menuId": {
+            "type": "string"
+          },
+          "menuName": {
+            "type": "string"
+          },
+          "productId": {
+            "type": "string"
+          },
+          "productName": {
+            "type": "string"
+          },
+          "portionId": {
+            "type": "string"
+          },
+          "portionName": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "unitPrice": {
+            "type": "number",
+            "multipleOf": 0.01,
+            "description": "Quoted minor units. USD uses integer cents. KHR unit quotes allow two decimal places."
+          },
+          "quantity": {
+            "type": "number",
+            "multipleOf": 0.001,
+            "minimum": 0.001,
+            "maximum": 999
+          },
+          "basePrice": {
+            "type": "integer",
+            "description": "Catalog base price at the time of the quote, in minor units."
+          },
+          "priceOverride": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Quoted minor units. USD uses integer cents. KHR unit quotes allow two decimal places.",
+            "multipleOf": 0.01
+          },
+          "isFree": {
+            "type": "boolean"
+          },
+          "modifiers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "groupId": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "price": {
+                  "type": "integer",
+                  "description": "Modifier price in minor units."
+                }
+              },
+              "required": [
+                "groupId",
+                "id",
+                "name",
+                "price"
+              ]
+            }
+          },
+          "discountMinor": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Fixed line discount in settlement minor units."
+          },
+          "discountBps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "Percentage line discount in basis points, exclusive of a fixed discount."
+          },
+          "productCode": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "menuId",
+          "menuName",
+          "productId",
+          "productName",
+          "portionId",
+          "portionName",
+          "currency",
+          "note",
+          "unitPrice",
+          "quantity"
+        ]
+      },
+      "HostBooking": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "branchId": {
+            "type": "string"
+          },
+          "branchName": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "arrivalTime": {
+            "type": "string"
+          },
+          "guestName": {
+            "type": "string"
+          },
+          "guestPhone": {
+            "type": "string"
+          },
+          "preference": {
+            "type": "string"
+          },
+          "preferenceText": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "internalNote": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "termsText": {
+            "type": "string"
+          },
+          "tableId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "estimateAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "releaseAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checkedInAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checkedOutAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "saleId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "termsAcceptedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "arrivalDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "arrivalAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "pax": {
+            "type": "integer"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "requested",
+              "confirmed",
+              "declined",
+              "cancelled",
+              "checked_in",
+              "checked_out",
+              "no_show"
+            ]
+          },
+          "extraTables": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "quote": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BookingQuoteItem"
+            }
+          },
+          "checkinPending": {
+            "type": "boolean"
+          },
+          "tableConflict": {
+            "type": "boolean"
+          },
+          "adults": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "children": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id",
+          "branchId",
+          "branchName",
+          "source",
+          "arrivalTime",
+          "guestName",
+          "guestPhone",
+          "preference",
+          "preferenceText",
+          "note",
+          "internalNote",
+          "createdAt",
+          "termsText",
+          "tableId",
+          "estimateAt",
+          "releaseAt",
+          "checkedInAt",
+          "checkedOutAt",
+          "saleId",
+          "termsAcceptedAt",
+          "arrivalDate",
+          "arrivalAt",
+          "pax",
+          "revision",
+          "status",
+          "extraTables",
+          "quote",
+          "checkinPending",
+          "tableConflict",
+          "adults",
+          "children"
+        ]
+      },
       "ManagedDocumentSeries": {
         "type": "object",
         "required": [
@@ -5341,6 +6642,85 @@
       "Id": {
         "type": "string",
         "pattern": "^[A-Za-z0-9_-]{1,80}$"
+      },
+      "CurrencyExchangeInput": {
+        "description": "The admin form uses base_currency plus khr_per_usd. The original explicit-direction shape remains supported for compatible callers. Do not mix the shapes.",
+        "oneOf": [
+          {"$ref": "#/components/schemas/CurrencyExchangeQuoteInput"},
+          {"$ref": "#/components/schemas/CurrencyExchangeRawInput"}
+        ]
+      },
+      "CurrencyExchangeQuoteInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["base_currency", "khr_per_usd"],
+        "properties": {
+          "base_currency": {"$ref": "#/components/schemas/Currency", "description": "Must match the current business main currency; a changed currency returns 409 SETTINGS_CHANGED."},
+          "khr_per_usd": {
+            "description": "KHR amount for 1 USD. USD main currency saves this quote directly. KHR main currency saves its 60-decimal reciprocal and retains the exact quote as inverse_rate_decimal. Send decimal text to preserve precision.",
+            "oneOf": [
+              {"type": "number", "minimum": 1, "maximum": 1000000000},
+              {"type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$"}
+            ]
+          }
+        },
+        "example": {"base_currency": "KHR", "khr_per_usd": "4100"}
+      },
+      "CurrencyExchangeRawInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["from_currency", "to_currency", "exchange_rate"],
+        "properties": {
+          "from_currency": {"$ref": "#/components/schemas/Currency"},
+          "to_currency": {"$ref": "#/components/schemas/Currency", "description": "Must differ from from_currency."},
+          "exchange_rate": {
+            "description": "1 from-currency equals this many to-currency units. Send a string to preserve the entered decimal, with at most 80 characters (up to 78 decimal places for 0.x). Reciprocals are calculated to 60 decimal places. For 1 KHR = 1/4027 USD, enter USD to KHR with rate string 4027 to retain the exact source quote. The value must be between 0.000000001 and 1000000000; literal fractions are not accepted.",
+            "oneOf": [
+              {"type": "number", "minimum": 0.000000001, "maximum": 1000000000},
+              {"type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$"}
+            ]
+          }
+        }
+      },
+      "CurrencyExchange": {
+        "type": "object",
+        "required": ["id", "from_currency", "to_currency", "exchange_rate", "created_at", "created_by", "created_by_name"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/Id"},
+          "from_currency": {"$ref": "#/components/schemas/Currency"},
+          "to_currency": {"$ref": "#/components/schemas/Currency"},
+          "exchange_rate": {"type": "number", "description": "Numeric convenience value."},
+          "exchange_rate_decimal": {"type": ["string", "null"], "description": "Exact entered decimal quote; null on legacy records."},
+          "inverse_rate_decimal": {"type": ["string", "null"], "description": "Reciprocal calculated to 60 decimal places; null on legacy records."},
+          "created_at": {"type": "string", "format": "date-time"},
+          "created_by": {"type": "string"},
+          "created_by_name": {"type": "string", "description": "Actor name recorded when the rate was added."}
+        }
+      },
+      "CurrencyExchangePage": {
+        "type": "object",
+        "required": ["currency_exchanges", "page", "page_size", "has_more", "current_rate", "can_change_exchange_rate"],
+        "properties": {
+          "currency_exchanges": {"type": "array", "items": {"$ref": "#/components/schemas/CurrencyExchange"}},
+          "can_change_exchange_rate": {"type": "boolean", "description": "Whether this admin/support session may append a rate. Owners and authorized support sessions retain access; other operators require the explicit allow_change_currency_exchange_rate grant. Existing module and role restrictions still apply."},
+          "page": {"type": "integer"},
+          "page_size": {"type": "integer"},
+          "has_more": {"type": "boolean"},
+          "current_rate": {
+            "type": "object",
+            "required": ["from_currency", "to_currency", "exchange_rate", "exchange_rate_decimal", "source", "record_id", "created_at"],
+            "properties": {
+              "from_currency": {"$ref": "#/components/schemas/Currency"},
+              "to_currency": {"$ref": "#/components/schemas/Currency"},
+              "exchange_rate": {"type": "number"},
+              "exchange_rate_decimal": {"type": "string", "description": "Effective primary-to-secondary rate; preferred over the numeric convenience value."},
+              "inverse_rate_decimal": {"type": "string", "description": "Full-precision opposite quote for the rate editor, when available."},
+              "source": {"type": "string", "enum": ["history", "business"]},
+              "record_id": {"type": ["string", "null"]},
+              "created_at": {"type": ["string", "null"], "format": "date-time"}
+            }
+          }
+        }
       },
       "Currency": {
         "type": "string",
@@ -6453,6 +7833,29 @@
               1
             ],
             "default": 0
+          },
+          "credit_balances": {
+            "type": "array",
+            "readOnly": true,
+            "description": "Admin customer GET/list only. Returned from the indexed balance summary.",
+            "items": {
+              "$ref": "#/components/schemas/CustomerCreditBalance"
+            }
+          },
+          "total_credit_minor": {
+            "type": "object",
+            "readOnly": true,
+            "description": "Admin customer GET/list only. Currencies are separate; positive means the customer owes the business.",
+            "properties": {
+              "USD": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "KHR": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
           }
         }
       },
@@ -7947,6 +9350,10 @@
             "type": "boolean",
             "description": "Allow Change Tax Rule, managed under Users in Admin Control. Defaults to false for staff and managers unless explicitly enabled; always true for owners."
           },
+            "allow_change_currency_exchange_rate": {
+              "type": "boolean",
+              "description": "Allow change currency exchange rate. Required for admin and native POS exchange-rate writes; defaults to false for staff and managers and is always true for owners. Changes affect existing sessions. Older admin clients may omit this field without resetting its saved value."
+            },
           "allow_free_item": {
             "type": "boolean"
           },
@@ -7993,6 +9400,17 @@
           "allowed_sale_types"
         ],
         "properties": {
+          "pos_feature_setting": {
+            "type": "object",
+            "description": "Branch-level feature switches managed in Super Control. Existing plan, profile, and staff permissions still apply.",
+            "required": ["booking", "online_order", "customer_display", "manage"],
+            "properties": {
+              "booking": { "type": "boolean" },
+              "online_order": { "type": "boolean" },
+              "customer_display": { "type": "boolean" },
+              "manage": { "type": "boolean" }
+            }
+          },
           "document_numbering": {
             "$ref": "#/components/schemas/ProfileNumbering"
           },
@@ -8049,7 +9467,8 @@
                 "$ref": "#/components/schemas/Currency"
               },
               "secondary_exchange_rate": {
-                "type": "string"
+                "type": "string",
+                "description": "Latest business POS currency-exchange history rate, converted from the business primary currency to its secondary currency. Falls back to the existing business rate when there is no history. Plain decimal text preserves precision; public eMenu uses its separate existing business setting. Existing financial snapshots keep their saved rate."
               },
               "sale_types": {
                 "type": "array",
@@ -8302,6 +9721,20 @@
             ],
             "minimum": 1,
             "maximum": 1000
+          },
+          "booking": {
+            "type": ["object", "null"],
+            "description": "Confirmed arrival awaiting check-in for the table, independent of pending sales.",
+            "required": ["id", "status", "arrivalDate", "arrivalTime", "guestName", "pax", "releaseAt"],
+            "properties": {
+              "id": { "type": "string" },
+              "status": { "type": "string", "enum": ["confirmed"] },
+              "arrivalDate": { "type": "string", "format": "date" },
+              "arrivalTime": { "type": "string", "pattern": "^[0-9]{2}:[0-9]{2}$" },
+              "guestName": { "type": "string" },
+              "pax": { "type": "integer", "minimum": 1 },
+              "releaseAt": { "type": ["string", "null"], "format": "date-time" }
+            }
           },
           "booking_arrival_at": {
             "type": [
@@ -9747,6 +11180,19 @@
                 "type": "null"
               }
             ]
+          },
+          "payment_type_group": {
+            "type": "string",
+            "description": "Frozen server-resolved group at payment insertion. Reversals inherit the original payment group.",
+            "enum": [
+              "Cash",
+              "Credit Card",
+              "Bank",
+              "QR Payment",
+              "Other",
+              "On Account",
+              "FOC"
+            ]
           }
         }
       },
@@ -10917,6 +12363,11 @@
           "enabled": {
             "type": "boolean"
           },
+          "require_table": {
+            "type": "boolean",
+            "default": false,
+            "description": "Require table selection for this sale type. Saved and exposed for POS clients to consume; existing API table_mode validation is unchanged. Older records default to false. Omitting it in PUT preserves an existing code's saved value."
+          },
           "sort_order": {
             "type": "integer",
             "minimum": 0,
@@ -11557,6 +13008,328 @@
           },
           "version": {
             "type": "integer"
+          }
+        }
+      },
+      "CustomerCreditBalance": {
+        "type": "object",
+        "required": [
+          "currency",
+          "charged_minor",
+          "repaid_minor",
+          "balance_minor"
+        ],
+        "properties": {
+          "currency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "KHR"
+            ]
+          },
+          "charged_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "repaid_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "balance_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "On Account charges minus posted allocated repayments, in this currency. USD uses cents; KHR uses whole riel."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CustomerRepayment": {
+        "type": "object",
+        "required": [
+          "id",
+          "currency",
+          "amount_minor",
+          "status",
+          "allocations"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "KHR"
+            ]
+          },
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "payment_type_id": {
+            "type": "string"
+          },
+          "payment_type_name": {
+            "type": "string"
+          },
+          "payment_type_group": {
+            "type": "string",
+            "enum": [
+              "Cash",
+              "Credit Card",
+              "Bank",
+              "QR Payment",
+              "Other"
+            ]
+          },
+          "payment_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "reference": {
+            "type": "string",
+            "nullable": true
+          },
+          "note": {
+            "type": "string",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "posted",
+              "void"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "created_by_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "voided_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "voided_by": {
+            "type": "string",
+            "nullable": true
+          },
+          "void_reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "allocations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "sale_id",
+                "amount_minor"
+              ],
+              "properties": {
+                "sale_id": {
+                  "type": "string"
+                },
+                "document_number": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "amount_minor": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        }
+      },
+      "CustomerRepaymentInput": {
+        "type": "object",
+        "required": [
+          "currency",
+          "payment_type_id",
+          "payment_date",
+          "allocations"
+        ],
+        "properties": {
+          "currency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "KHR"
+            ]
+          },
+          "payment_type_id": {
+            "type": "string"
+          },
+          "payment_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Cannot be later than the business date."
+          },
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "Optional; must exactly equal the allocation sum when supplied."
+          },
+          "reference": {
+            "type": "string",
+            "maxLength": 160,
+            "nullable": true
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 1000,
+            "nullable": true
+          },
+          "allocations": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "required": [
+                "sale_id",
+                "amount_minor"
+              ],
+              "properties": {
+                "sale_id": {
+                  "type": "string"
+                },
+                "amount_minor": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        }
+      },
+      "CustomerCreditInvoice": {
+        "type": "object",
+        "properties": {
+          "sale_id": {
+            "type": "string"
+          },
+          "document_number": {
+            "type": "string",
+            "nullable": true
+          },
+          "business_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "KHR"
+            ]
+          },
+          "charged_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "repaid_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "balance_minor": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "CustomerAccountDetail": {
+        "type": "object",
+        "properties": {
+          "customer": {
+            "$ref": "#/components/schemas/Customer"
+          },
+          "business_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "credit_balances": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomerCreditBalance"
+            }
+          },
+          "statistics": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "currency": {
+                  "type": "string",
+                  "enum": [
+                    "USD",
+                    "KHR"
+                  ]
+                },
+                "total_spend_minor": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "visit_count": {
+                  "type": "integer"
+                },
+                "last_visit": {
+                  "type": "string",
+                  "nullable": true
+                }
+              }
+            }
+          },
+          "recent_sales": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "object"
+            }
+          },
+          "repayment_payment_types": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "currency": {
+                  "type": "string",
+                  "enum": [
+                    "USD",
+                    "KHR"
+                  ],
+                  "nullable": true
+                },
+                "payment_type_group": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }

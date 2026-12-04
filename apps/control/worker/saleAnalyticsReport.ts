@@ -1,3 +1,4 @@
+import { cachedReportResponse } from "./saleReportCache";
 import {
   bodyOf,
   choice,
@@ -42,7 +43,7 @@ async function calculateSaleAnalytics(
     raw.filters as Record<string, unknown>,
   ))
     if (typeof value === "string" && value) params.set(key, value);
-  const { business, timezone, from, to } = await readSaleReportPeriod(
+  const { business, timezone, from, to, today } = await readSaleReportPeriod(
     db,
     params,
     businessId,
@@ -107,40 +108,42 @@ async function calculateSaleAnalytics(
     output,
     currentColumnsOnly: raw.currentColumnsOnly === true,
   };
-  const fingerprint = () =>
-    sql(
-      db,
-      `SELECT COUNT(*) AS count,COALESCE(SUM(s.revision),0) AS revision,COALESCE(SUM(s.rowid),0) AS identities,MAX(s.updated_at) AS updated ${scope.joins} WHERE ${scope.clause}`,
-      ...scope.values,
-    ).first<{ count: number }>();
-  const before = await fingerprint();
-  if ((before?.count || 0) > 50000)
-    invalid("This report exceeds 50,000 sales. Narrow the filters.");
-  const revenue = await businessRevenueGroups(db, businessId),
-    accumulator = createPivotAccumulator(
-      query,
-      business.currency,
-      revenue.groups,
-    );
-  for await (const batch of scanSaleReport(db, scope))
-    accumulator.accept(batch.sale, batch.lines);
-  accumulator.prepare();
-  for await (const batch of scanSaleReport(db, scope))
-    accumulator.acceptCells(batch.sale, batch.lines);
-  if (JSON.stringify(before) !== JSON.stringify(await fingerprint()))
-    conflict(
-      "REPORT_CHANGED",
-      "Sales changed while the report was loading. Run it again.",
-    );
-  return respond({
-    ...accumulator.finish(),
-    meta: {
-      filters: scope.filters,
-      currency: business.currency,
-      timezone,
-      generated_at: new Date().toISOString(),
-    },
-  });
+  return cachedReportResponse(db, new URL(request.url), businessId, ["analytics", query, business.currency, timezone], async () => {
+    const fingerprint = () =>
+      sql(
+        db,
+        `SELECT COUNT(*) AS count,COALESCE(SUM(s.revision),0) AS revision,COALESCE(SUM(s.rowid),0) AS identities,MAX(s.updated_at) AS updated ${scope.joins} WHERE ${scope.clause}`,
+        ...scope.values,
+      ).first<{ count: number }>();
+    const before = await fingerprint();
+    if ((before?.count || 0) > 50000)
+      invalid("This report exceeds 50,000 sales. Narrow the filters.");
+    const revenue = await businessRevenueGroups(db, businessId),
+      accumulator = createPivotAccumulator(
+        query,
+        business.currency,
+        revenue.groups,
+      );
+    for await (const batch of scanSaleReport(db, scope))
+      accumulator.accept(batch.sale, batch.lines);
+    accumulator.prepare();
+    for await (const batch of scanSaleReport(db, scope))
+      accumulator.acceptCells(batch.sale, batch.lines);
+    if (JSON.stringify(before) !== JSON.stringify(await fingerprint()))
+      conflict(
+        "REPORT_CHANGED",
+        "Sales changed while the report was loading. Run it again.",
+      );
+    return respond({
+      ...accumulator.finish(),
+      meta: {
+        filters: scope.filters,
+        currency: business.currency,
+        timezone,
+        generated_at: new Date().toISOString(),
+      },
+    });
+  }, to < today ? to : undefined);
 }
 
 export async function readSaleAnalytics(

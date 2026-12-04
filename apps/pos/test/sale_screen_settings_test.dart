@@ -731,8 +731,15 @@ void main() {
       await database.saveUiPreferences('unknown-layout', 12);
       await restored.loadScreenSettings();
       expect(restored.screenSettings.value.layout, SaleScreenLayout.menuTop);
+      expect(restored.screenSettings.value.cartPosition, SaleCartPosition.right);
       expect(restored.screenSettings.value.orderProductListWidth, 350);
       expect(restored.screenSettings.value.catalogWidth, 200);
+      final incompatible = SaleScreenSettings.fromJson({
+        'cart_position': 'left',
+        'sell_screen_layout': 'menu_left',
+      });
+      expect(incompatible.cartPosition, SaleCartPosition.left);
+      expect(incompatible.layout, SaleScreenLayout.menuTop);
     },
   );
 
@@ -751,6 +758,7 @@ void main() {
       }
       await old.customStatement('ALTER TABLE register_ui_preferences DROP COLUMN product_language');
       await old.customStatement('ALTER TABLE register_ui_preferences DROP COLUMN product_sort');
+      await old.customStatement('ALTER TABLE register_ui_preferences DROP COLUMN cart_position');
       await old.customStatement(
         'ALTER TABLE register_ui_preferences DROP COLUMN catalog_width',
       );
@@ -760,6 +768,7 @@ void main() {
       addTearDown(upgraded.close);
       expect(await upgraded.readUiPreferences(), {
         'sell_screen_layout': 'menu_left',
+        'cart_position': 'right',
         'order_product_list_width': 480,
         'catalog_width': 200,
         'product_language': 'auto',
@@ -1014,6 +1023,67 @@ void main() {
       expect(recreated.screenSettings.catalogWidth, 260);
     },
   );
+
+  testWidgets('cart position moves the order panel and controls Menu left', (
+    tester,
+  ) async {
+    await service.saveScreenSettings(
+      const SaleScreenSettings(layout: SaleScreenLayout.menuLeft),
+    );
+    await mount(tester);
+    service.add(CartLine(jsonRows(service.catalog['products']).first));
+    await tester.pumpAndSettle();
+    final cart = service.cart.single;
+    final order = find.byKey(const ValueKey('sale-order-panel'));
+    final catalog = find.byKey(const ValueKey('sale-catalog-panel'));
+    expect(tester.getRect(order).left, greaterThan(tester.getRect(catalog).right));
+
+    final layout = find.byType(DropdownButtonFormField<SaleScreenLayout>);
+    bool menuLeftEnabled() => tester
+        .widget<DropdownButton<SaleScreenLayout>>(
+          find.byType(DropdownButton<SaleScreenLayout>),
+        )
+        .items!
+        .singleWhere((item) => item.value == SaleScreenLayout.menuLeft)
+        .enabled;
+    Future<void> select<T>(String label) async {
+      final field = find.byType(DropdownButtonFormField<T>);
+      await tester.ensureVisible(field);
+      await tester.pumpAndSettle();
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label).last);
+      await tester.pumpAndSettle();
+    }
+
+    controller.openScreenSettings();
+    await tester.pumpAndSettle();
+    await select<SaleCartPosition>('Left');
+    expect(
+      tester.widget<DropdownButtonFormField<SaleScreenLayout>>(layout).initialValue,
+      SaleScreenLayout.menuTop,
+    );
+    expect(menuLeftEnabled(), isFalse);
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(order).right, lessThan(tester.getRect(catalog).left));
+    expect(find.byType(CatalogTopMenu), findsOneWidget);
+    expect(find.byType(CatalogTree), findsNothing);
+    expect(service.cart.single, same(cart));
+    await service.loadScreenSettings();
+    expect(service.screenSettings.value.cartPosition, SaleCartPosition.left);
+
+    controller.openScreenSettings();
+    await tester.pumpAndSettle();
+    await select<SaleCartPosition>('Right');
+    expect(menuLeftEnabled(), isTrue);
+    await select<SaleScreenLayout>('Menu left');
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(order).left, greaterThan(tester.getRect(catalog).right));
+    expect(find.byType(CatalogTree), findsOneWidget);
+    expect(service.cart.single, same(cart));
+  });
 
   testWidgets('left menus and order width adapt to compact Khmer screens', (
     tester,

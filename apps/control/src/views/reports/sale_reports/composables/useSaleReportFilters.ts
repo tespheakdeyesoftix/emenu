@@ -42,7 +42,7 @@ export function useSaleReportFilters(
   const defaults = (): SaleSummaryFilters => ({
     from: today().slice(0, 8) + "01",
     to: today(),
-    branch_id: "",
+    branch_id: store.defaultBranchId,
     profile_id: "",
     customer_id: "",
     table_id: "",
@@ -80,6 +80,11 @@ export function useSaleReportFilters(
       ?.focus();
   }
   const applied = ref(defaults());
+  watch(() => store.defaultBranchId, value => {
+    draft.branch_id = value;
+    draft.profile_id = draft.table_id = draft.table_group_id = draft.working_day_id = draft.shift_id = "";
+    apply();
+  });
   const options = ref<SaleSummaryOptions>({
     branches: [],
     profiles: [],

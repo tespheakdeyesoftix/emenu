@@ -11,6 +11,13 @@ const a={id:'a',group_id:'g',code:'T01',label:'Window',status:'bill_requested',s
 const placement={table_id:'a',x:20,y:30,width:100,height:100,shape:'circle'};
 const layout={version:1,canvas:{width:800,height:600},tables:[placement]};
 test('Table amounts preserve currencies and include each open bill and tip',()=>{assert.deepEqual(plan.tableAmounts(a),[{currency:'USD',amount_minor:1300},{currency:'KHR',amount_minor:4000}]);assert.deepEqual(plan.tableAmounts(b),[]);});
+test('Partial payments reduce the table balance and checked-in tables appear in the occupied filter',()=>{
+  const partial={...a,sales:[{...a.sales[0],balance_minor:300}]};
+  assert.deepEqual(plan.tableAmounts(partial),[{currency:'USD',amount_minor:300}]);
+  const checkedIn={...b,status:'occupied'};
+  const report={groups:[{id:'g',name:'Main floor',branch_name:'Bakery',layout}],tables:[partial,checkedIn]};
+  assert.deepEqual(plan.tablePlanSections(report,'','occupied','')[0].tables.map(t=>t.id),['a','b']);
+});
 test('Table plan keeps unplaced tables visible and searches bills while occupied includes bill requested',()=>{
   const report={groups:[{id:'g',name:'Main floor',branch_name:'Bakery',layout}],tables:[a,b]};
   let groups=plan.tablePlanSections(report,'','occupied','');assert.deepEqual(groups[0].tables.map(t=>t.id),['a']);assert.equal(groups[0].placements.length,1);

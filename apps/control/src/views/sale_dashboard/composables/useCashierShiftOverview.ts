@@ -7,13 +7,13 @@ import {
   watch,
 } from "vue";
 import { useI18n } from "vue-i18n";
-import type { CashierShiftOverview } from "../../../../../../shared/cashierShiftOverview";
+import type { CashierShiftOverview, CashierShiftPicker } from "../../../../../../shared/cashierShiftOverview";
 import type {
   OperationCurrency,
   OperationOptions,
-  OperationsPage,
 } from "../../../../../../shared/posOperations";
 import { useAdminStore } from "../../../stores/admin";
+import { useDefaultBranchFilter } from "../../../composables/useDefaultBranchFilter";
 import { formatPosAmount } from "../../../utils/currency";
 import {
   formatBusinessDate,
@@ -29,17 +29,16 @@ const endpoint = "/api/admin/pos/cashier-shift-overview";
 export function useCashierShiftOverview() {
   const { t, locale } = useI18n();
   const store = useAdminStore();
-  const branch = ref(""),
+  const branch = useDefaultBranchFilter(),
     profile = ref(""),
     status = ref("open"),
     selected = ref("");
   const options = ref<OperationOptions>({ branches: [], profiles: [] });
-  const list = ref<OperationsPage>();
+  const list = ref<CashierShiftPicker>();
   const report = ref<CashierShiftOverview>();
   const loading = ref(false),
     listLoading = ref(false),
-    error = ref(""),
-    optionsError = ref("");
+    error = ref("");
   const {
     reportOpen,
     reportLoading,
@@ -101,8 +100,7 @@ export function useCashierShiftOverview() {
     if (detailTrigger?.isConnected) detailTrigger.focus();
     detailTrigger = undefined;
   }
-  let optionsRequest: AbortController | undefined,
-    listRequest: AbortController | undefined,
+  let listRequest: AbortController | undefined,
     detailRequest: AbortController | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
   const branchOptions = computed(() => [
@@ -288,23 +286,6 @@ export function useCashierShiftOverview() {
             : [],
         ),
     });
-  async function loadOptions() {
-    optionsRequest?.abort();
-    optionsError.value = "";
-    const controller = new AbortController();
-    optionsRequest = controller;
-    try {
-      const result: OperationOptions = await store.request(
-        endpoint + "/options",
-        { signal: controller.signal },
-      );
-      if (!controller.signal.aborted) options.value = result;
-    } catch (cause) {
-      if (!controller.signal.aborted)
-        optionsError.value =
-          cause instanceof Error ? cause.message : t("selling.loadFailed");
-    }
-  }
   async function loadDetail(keepPrevious = false) {
     detailRequest?.abort();
     closeReport();
@@ -349,11 +330,12 @@ export function useCashierShiftOverview() {
     if (profile.value) query.set("profile_id", profile.value);
     if (status.value) query.set("status", status.value);
     try {
-      const result: OperationsPage = await store.request(
-        endpoint + "/shifts?" + query,
+      const result: CashierShiftPicker = await store.request(
+        endpoint + "/shift-picker?" + query,
         { signal: controller.signal },
       );
       if (controller.signal.aborted) return;
+      options.value = result.options;
       list.value = result;
       const next = result.records.some((row) => row.id === selected.value)
         ? selected.value
@@ -432,7 +414,6 @@ export function useCashierShiftOverview() {
     },
   });
   function refresh() {
-    if (optionsError.value) void loadOptions();
     void loadList(list.value?.page || 1, true);
   }
   function refreshVisible() {
@@ -460,13 +441,11 @@ export function useCashierShiftOverview() {
     () => void closeRelatedDetail(),
   );
   onMounted(() => {
-    void loadOptions();
     void loadList();
     timer = setInterval(refreshVisible, 60000);
     document.addEventListener("visibilitychange", refreshVisible);
   });
   onBeforeUnmount(() => {
-    optionsRequest?.abort();
     listRequest?.abort();
     detailRequest?.abort();
     clearInterval(timer);
@@ -494,7 +473,6 @@ export function useCashierShiftOverview() {
     busy,
     loading,
     error,
-    optionsError,
     metrics,
     breakdown,
     drawers,

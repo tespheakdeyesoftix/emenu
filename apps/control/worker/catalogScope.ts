@@ -34,13 +34,27 @@ export const branchOrderColumns = `
   ${branchOrderPolicy.radius} AS orderRadiusMeters,
   ${branchOrderPolicy.enabled} AS enableSubmitOrder`;
 
-const branchSelect = `SELECT branch.id,branch.slug,branch.name,branch.is_default AS isDefault,branch.is_active AS isActive,
+const branchFields = `branch.id,branch.slug,branch.name,branch.is_default AS isDefault,branch.is_active AS isActive,
   CASE WHEN branch.is_default=1 THEN business.address ELSE branch.address END AS address,
   CASE WHEN branch.is_default=1 THEN business.phone ELSE branch.phone END AS phone,
   CASE WHEN branch.is_default=1 THEN business.map_url ELSE branch.map_url END AS mapUrl,
   ${branchOrderOverrides.latitude} AS latitude,${branchOrderOverrides.longitude} AS longitude,
-  branch.enable_submit_order AS enableSubmitOrder,${branchOrderOverrides.radius} AS orderRadiusMeters
+  branch.enable_submit_order AS enableSubmitOrder,${branchOrderOverrides.radius} AS orderRadiusMeters`;
+const branchSelect = `SELECT ${branchFields}
   FROM branches branch JOIN businesses business ON business.id=branch.business_id`;
+
+export function publicMenuBranch(db: D1Database, businessSlug: string, branchSlug: string | null) {
+  return db.prepare(`SELECT ${branchFields},business.id AS businessId,business.slug AS businessSlug,
+      business.menu_cache_version AS version,business.timezone,
+      business.allow_category_browsing AS allowCategoryBrowsing
+    FROM businesses business JOIN branches branch ON branch.business_id=business.id
+    WHERE business.id=COALESCE((SELECT id FROM businesses WHERE slug=?1),
+      (SELECT business_id FROM business_slug_aliases WHERE slug=?1))
+      AND business.is_active=1 AND branch.is_active=1
+      AND ${branchSlug === null ? "branch.is_default=1" : "branch.slug=?"}`)
+    .bind(businessSlug, ...(branchSlug === null ? [] : [branchSlug]))
+    .first<Branch & { businessId: string; businessSlug: string; version: number; timezone: string; allowCategoryBrowsing: number }>();
+}
 
 export function listBranches(db: D1Database, businessId: string) {
   return db
@@ -72,9 +86,9 @@ export function findBranch(
   return db
     .prepare(
       `${branchSelect} WHERE branch.business_id=?
-    AND ((? IS NULL AND branch.is_default=1) OR branch.slug=?)`,
+    AND ${slug === null ? "branch.is_default=1" : "branch.slug=?"}`,
     )
-    .bind(businessId, slug, slug)
+    .bind(businessId, ...(slug === null ? [] : [slug]))
     .first<Branch>();
 }
 

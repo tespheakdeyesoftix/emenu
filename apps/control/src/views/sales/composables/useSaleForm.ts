@@ -424,11 +424,7 @@ export function useSaleForm(
       if (saved) hydrate(saved);
       else
         Object.assign(draft.value, {
-          branchId:
-            (
-              choices.branches.find((branch) => branch.is_default) ||
-              choices.branches[0]
-            )?.id || "",
+          branchId: store.preferredBranchId(choices.branches),
           customerId:
             choices.customers.find((customer) => customer.is_walk_in)?.id || "",
         });

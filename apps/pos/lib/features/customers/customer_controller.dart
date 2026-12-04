@@ -39,13 +39,21 @@ class CustomerController extends GetxController {
     }
   }
 
-  Future<Json?> edit(BuildContext context, {Json? customer}) async {
-    if (customer == null && !service.canWrite) {
+  Future<Json?> edit(
+    BuildContext context, {
+    Json? customer,
+    Json? initial,
+    bool directCloud = false,
+  }) async {
+    final editorService = directCloud
+        ? CustomerService(service.register, directCloud: true)
+        : service;
+    if (customer == null && !editorService.canWrite) {
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
           title: Text('add_customer'.tr),
-          content: Text((service.writeBlocker ?? 'READ_ONLY').tr),
+          content: Text((editorService.writeBlocker ?? 'READ_ONLY').tr),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
@@ -59,8 +67,11 @@ class CustomerController extends GetxController {
     return showResponsiveDialog<Json>(
       context: context,
       barrierDismissible: false,
-      builder: (_) =>
-          AddCustomerDialogWidget(service: service, customer: customer),
+      builder: (_) => AddCustomerDialogWidget(
+        service: editorService,
+        customer: customer,
+        initial: initial,
+      ),
     );
   }
 

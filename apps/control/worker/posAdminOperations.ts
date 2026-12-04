@@ -10,8 +10,10 @@ import {
 import { daySummary, shiftSummary } from "./posApiShiftReports";
 import { expectedCounts } from "./posApiShifts";
 import { operationSummaryReport } from "./posOperationSummary";
+import { cachedReportData, cachedReportResponse } from "./saleReportCache";
 import type {
   OperationKind,
+  OperationOptions,
   OperationRecord,
 } from "../../../shared/posOperations";
 
@@ -50,7 +52,13 @@ function operationQuery(kind: OperationKind) {
   return { alias, date, from, fields };
 }
 
-export async function readOperationOptions(db: D1Database, businessId: string) {
+export async function cashierPickerRevision(db: D1Database, businessId: string) {
+  return await sql(db, "SELECT cashier_picker_token FROM businesses WHERE id=?", businessId).first<string>("cashier_picker_token")
+    ?? await sql(db, `UPDATE businesses SET cashier_picker_token=coalesce(cashier_picker_token,?) WHERE id=?
+      RETURNING cashier_picker_token`, crypto.randomUUID(), businessId).first<string>("cashier_picker_token");
+}
+
+async function operationDirectory(db: D1Database, businessId: string): Promise<OperationOptions> {
   const [branches, profiles] = await db.batch([
     sql(
       db,
@@ -63,7 +71,19 @@ export async function readOperationOptions(db: D1Database, businessId: string) {
       businessId,
     ),
   ]);
-  return respond({ branches: branches.results, profiles: profiles.results });
+  return { branches: branches.results as OperationOptions["branches"], profiles: profiles.results as OperationOptions["profiles"] };
+}
+
+export function cachedOperationDirectory(db: D1Database, url: URL, businessId: string) {
+  return cachedReportData(db, url, businessId, ["operation-directory-v1"], () => operationDirectory(db, businessId),
+    undefined, () => cashierPickerRevision(db, businessId));
+}
+
+export async function readOperationOptions(db: D1Database, url: URL, businessId: string) {
+  const { data, status } = await cachedOperationDirectory(db, url, businessId);
+  const response = respond(data);
+  response.headers.set("X-Report-Cache", status);
+  return response;
 }
 
 function validDate(value: string) {
@@ -141,14 +161,7 @@ export async function readBusinessOperations(
   return respond({ ...page, total: total ?? 0 });
 }
 
-export async function readBusinessOperationDetail(
-  db: D1Database,
-  businessId: string,
-  role: string,
-  kind: OperationKind,
-  id: string,
-  report = false,
-) {
+export async function readOperationRecord(db: D1Database, businessId: string, kind: OperationKind, id: string) {
   const { alias, from, fields } = operationQuery(kind);
   const record = await sql(
     db,
@@ -158,7 +171,25 @@ export async function readBusinessOperationDetail(
   ).first<OperationRecord>();
   if (!record)
     missing(kind === "working-days" ? "Working day" : "Cashier shift");
-  if (report) return respond(await operationSummaryReport(db, businessId, role, kind, record));
+  return record;
+}
+
+export async function readBusinessOperationDetail(
+  db: D1Database,
+  businessId: string,
+  role: string,
+  kind: OperationKind,
+  id: string,
+  report = false,
+  url?: URL,
+) {
+  const record = await readOperationRecord(db, businessId, kind, id);
+  if (report) {
+    const load = async () => respond(await operationSummaryReport(db, businessId, role, kind, record));
+    if (url && record.closed_at && Date.parse(record.closed_at) <= Date.now())
+      return cachedReportResponse(db, url, businessId, ["closed-operation", kind, role, record], load);
+    return load();
+  }
   const context = { db, now: new Date().toISOString(), identity: { role } };
   if (kind === "working-days") {
     const shiftQuery = operationQuery("cashier-shifts");

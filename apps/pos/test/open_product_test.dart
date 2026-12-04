@@ -65,6 +65,8 @@ void main() {
       await db.customStatement('ALTER TABLE register_ui_preferences DROP COLUMN $column');
     }
     await db.customStatement('ALTER TABLE register_ui_preferences DROP COLUMN product_language');
+    await db.customStatement('ALTER TABLE register_ui_preferences DROP COLUMN product_sort');
+    await db.customStatement('ALTER TABLE register_ui_preferences DROP COLUMN cart_position');
     await db.customStatement('PRAGMA user_version=25');
     await db.close();
     db = RegisterDatabase(NativeDatabase(file));

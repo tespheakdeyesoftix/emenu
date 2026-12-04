@@ -1,4 +1,5 @@
 import { bodyOf } from './posApiCore';
+import { catalogKey } from './catalogCache';
 import { validBookingDate as isCalendarDate } from "../../../shared/booking";
 import type { Env } from "./index";
 import { scheduleBranchWebhooks } from "./webhookDelivery";
@@ -107,19 +108,19 @@ export async function handlePosOrders(
     });
 
   return withPosIdentity(request, env, async (identity) => handleScopedPosOrders(
-    request, env, execution, identity.businessId, subscriptionFor(identity).readOnly, orderId,
+    request, env, execution, identity.businessId, subscriptionFor(identity).readOnly, identity.onlineOrdersVersion, orderId,
   ));
 }
 
 // Used by native POS sessions as well as the independent third-party integration.
 export async function handleScopedPosOrders(
   request: Request, env: Env, execution: ExecutionContext | undefined,
-  businessId: string, readOnly: boolean, orderId?: string, branchScope?: string,
+  businessId: string, readOnly: boolean, ordersVersion: number, orderId?: string, branchScope?: string,
 ): Promise<Response> {
   if (request.method !== 'GET' && !(orderId && request.method === 'PATCH'))
     return posResponse({ error: 'Method not allowed' }, 405);
 
-  if (orderId && branchScope) {
+  if (orderId && branchScope && request.method === 'PATCH') {
     const scoped = await env.DB.prepare('SELECT 1 FROM orders WHERE business_id=? AND branch_id=? AND id=?')
       .bind(businessId, branchScope, orderId).first();
     if (!scoped) return posResponse({ error: 'Order not found' }, 404);
@@ -190,6 +191,8 @@ export async function handleScopedPosOrders(
   const branchId = branchScope ?? requestedBranch;
   const postingDate = params.get("posting_date");
   const postingDateFrom = params.get("posting_date_from");
+  const postingDateBefore = params.get("posting_date_before");
+  const includeTotal = params.get("include_total") ?? "1";
   const page = Number(params.get("page") ?? 1);
   const pageSize = Number(params.get("page_size") ?? 25);
   if (status !== null && !isOrderStatus(status))
@@ -204,6 +207,10 @@ export async function handleScopedPosOrders(
       { error: "posting_date_from must be a valid date in YYYY-MM-DD format" },
       400,
     );
+  if (postingDateBefore !== null && !isCalendarDate(postingDateBefore))
+    return posResponse({ error: "posting_date_before must be a valid date in YYYY-MM-DD format" }, 400);
+  if (includeTotal !== "0" && includeTotal !== "1")
+    return posResponse({ error: "include_total must be 0 or 1" }, 400);
   if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000)
     return posResponse({ error: "Invalid page number" }, 400);
   if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100)
@@ -230,25 +237,29 @@ export async function handleScopedPosOrders(
     filters.push("o.posting_date>=?");
     bindings.push(postingDateFrom);
   }
+  if (postingDateBefore) {
+    filters.push("o.posting_date<?");
+    bindings.push(postingDateBefore);
+  }
   const filteredOrders = `${ordersFrom} WHERE ${filters.join(" AND ")}`;
   const offset = (page - 1) * pageSize;
+  const list = env.DB.prepare(`SELECT ${orderColumns} ${filteredOrders}
+    ORDER BY o.posting_date DESC, o.rowid DESC LIMIT ? OFFSET ?`);
+  if (includeTotal === "0") {
+    const revision = await catalogKey("online-orders-v1", [businessId, ordersVersion, branchId, status,
+      postingDate, postingDateFrom, postingDateBefore]);
+    const etag = `W/"${revision}:${page}:${pageSize}"`;
+    const headers = { etag, "x-orders-revision": revision, "cache-control": "private, no-store" };
+    if (request.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
+    const { results } = await list.bind(...bindings, pageSize + 1, offset).all();
+    return posResponse({ orders: results.slice(0, pageSize), page, page_size: pageSize,
+      has_more: results.length > pageSize }, 200, headers);
+  }
   const [orders, count] = await env.DB.batch<Record<string, unknown>>([
-    env.DB
-      .prepare(
-        `SELECT ${orderColumns} ${filteredOrders}
-       ORDER BY o.posting_date DESC, o.rowid DESC LIMIT ? OFFSET ?`,
-      )
-      .bind(...bindings, pageSize, offset),
-    env.DB
-      .prepare(`SELECT COUNT(*) AS total_record ${filteredOrders}`)
-      .bind(...bindings),
+    list.bind(...bindings, pageSize, offset),
+    env.DB.prepare(`SELECT COUNT(*) AS total_record ${filteredOrders}`).bind(...bindings),
   ]);
   const totalRecord = Number(count.results[0].total_record);
-  return posResponse({
-    orders: orders.results,
-    page,
-    page_size: pageSize,
-    has_more: offset + pageSize < totalRecord,
-    total_record: totalRecord,
-  });
+  return posResponse({ orders: orders.results, page, page_size: pageSize,
+    has_more: offset + pageSize < totalRecord, total_record: totalRecord });
 }

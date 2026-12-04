@@ -1,3 +1,4 @@
+import { cachedReportData } from "./saleReportCache";
 import {
   readSaleReportPeriod,
   saleReportScope,
@@ -110,7 +111,7 @@ export async function readSaleSummary(
   kind: SaleReportKind = "sale-summary",
 ) {
   const p = url.searchParams;
-  const { business, timezone, from, to, days } = await readSaleReportPeriod(
+  const { business, timezone, from, to, days, today } = await readSaleReportPeriod(
     db,
     p,
     businessId,
@@ -172,62 +173,82 @@ export async function readSaleSummary(
   )
     invalid("Invalid report pagination");
   const scope = saleReportScope(p, businessId, from, to, kind, group);
-  const {
-    filters,
-    values,
-    joins,
-    clause,
-    positiveSaleClause,
-    positiveSaleValues,
-  } = scope;
-  const fingerprint = () =>
-    sql(
-      db,
-      `SELECT COUNT(*) AS count,COALESCE(SUM(s.revision),0) AS revision,
-    COALESCE(SUM(s.rowid),0) AS identities,MAX(s.updated_at) AS updated ${joins} WHERE ${view === "no_sales" ? positiveSaleClause : clause}`,
-      ...(view === "no_sales" ? positiveSaleValues : values),
-    ).first<{ count: number }>();
-  const before = await fingerprint();
-  if ((before?.count || 0) > 50_000)
-    invalid(
-      "This report exceeds 50,000 sale records. Narrow the dates, branch or POS profile.",
-    );
-  const revenue = await businessRevenueGroups(db, businessId);
-  const accumulator = createSaleReportAccumulator(
-    kind,
-    group,
-    business.currency,
-    timezone,
-    revenue.groups,
-    filters.revenue_group,
-    filters.payment_type_id,
-    view,
-  );
-  try {
-    for await (const batch of scanSaleReport(db, scope, kind))
-      accumulator.accept(batch.sale, batch.lines, batch.payments);
-  } catch (error) {
-    invalid(error instanceof Error ? error.message : "Cannot calculate report");
-  }
-  const catalogRows =
-    view === "no_sales"
-      ? await noSaleProductRows(
+  const filters = scope.filters;
+  const { data: result, status } = await cachedReportData(
+    db, url, businessId, ["summary", kind, group, view, filters, business.currency, timezone],
+    async () => {
+      const {
+        values,
+        joins,
+        clause,
+        positiveSaleClause,
+        positiveSaleValues,
+      } = scope;
+      const fingerprint = () =>
+        sql(
           db,
-          businessId,
-          filters,
-          joins,
-          positiveSaleClause,
-          positiveSaleValues,
-        )
-      : undefined;
-  if (JSON.stringify(before) !== JSON.stringify(await fingerprint()))
-    conflict(
-      "REPORT_CHANGED",
-      "Sales changed while the report was loading. Run the report again.",
-    );
-  const result = accumulator.finish();
+          `SELECT COUNT(*) AS count,COALESCE(SUM(s.revision),0) AS revision,
+        COALESCE(SUM(s.rowid),0) AS identities,MAX(s.updated_at) AS updated ${joins} WHERE ${view === "no_sales" ? positiveSaleClause : clause}`,
+          ...(view === "no_sales" ? positiveSaleValues : values),
+        ).first<{ count: number }>();
+      const before = await fingerprint();
+      if ((before?.count || 0) > 50_000)
+        invalid(
+          "This report exceeds 50,000 sale records. Narrow the dates, branch or POS profile.",
+        );
+      const revenue = await businessRevenueGroups(db, businessId);
+      const accumulator = createSaleReportAccumulator(
+        kind,
+        group,
+        business.currency,
+        timezone,
+        revenue.groups,
+        filters.revenue_group,
+        filters.payment_type_id,
+        view,
+      );
+      try {
+        for await (const batch of scanSaleReport(db, scope, kind))
+          accumulator.accept(batch.sale, batch.lines, batch.payments);
+      } catch (error) {
+        invalid(error instanceof Error ? error.message : "Cannot calculate report");
+      }
+      const catalogRows =
+        view === "no_sales"
+          ? await noSaleProductRows(
+              db,
+              businessId,
+              filters,
+              joins,
+              positiveSaleClause,
+              positiveSaleValues,
+            )
+          : undefined;
+      if (JSON.stringify(before) !== JSON.stringify(await fingerprint()))
+        conflict(
+          "REPORT_CHANGED",
+          "Sales changed while the report was loading. Run the report again.",
+        );
+      const result = accumulator.finish();
+      return {
+        group: accumulator.group,
+        generatedAt: new Date().toISOString(),
+        summary: result.summary,
+        rows: catalogRows ?? result.rows,
+        chart: Array.from({ length: days }, (_, index) => {
+          const date = new Date(Date.parse(from) + index * 86400000)
+            .toISOString()
+            .slice(0, 10);
+          return result.days.get(date) || emptySaleSummaryChartDay(date);
+        }),
+      };
+    },
+    result => result.rows.length <= 10_000,
+    // A void can reference a merge destination outside the selected dates.
+    to < today && kind !== "void-sale" ? to : undefined,
+  );
   const sortedRows = sortSaleReportRows(
-    (catalogRows || result.rows).map((row) => ({ ...row })),
+    result.rows.map((row) => ({ ...row })),
     sortBy === "contribution" ? "total_minor" : sortBy,
     sortDir,
   );
@@ -259,9 +280,9 @@ export async function readSaleSummary(
     meta: {
       currency: business.currency,
       timezone,
-      generated_at: new Date().toISOString(),
+      generated_at: result.generatedAt,
       filters,
-      group_by: accumulator.group,
+      group_by: result.group,
       report_kind: kind,
       ...(topLimit !== undefined ? { top_limit: topLimit } : {}),
       ...(view ? { view } : {}),
@@ -281,12 +302,7 @@ export async function readSaleSummary(
             ? (group as "payment_type" | "currency")
             : undefined,
     summary: result.summary,
-    chart: Array.from({ length: days }, (_, index) => {
-      const date = new Date(Date.parse(from) + index * 86400000)
-        .toISOString()
-        .slice(0, 10);
-      return result.days.get(date) || emptySaleSummaryChartDay(date);
-    }),
+    chart: result.chart,
     rows: rows.slice(
       (currentPage - 1) * outputPageSize,
       currentPage * outputPageSize,
@@ -299,5 +315,7 @@ export async function readSaleSummary(
     },
     sort: { by: sortBy, direction: sortDir },
   };
-  return respond(report);
+  const response = respond(report);
+  response.headers.set("X-Report-Cache", status);
+  return response;
 }

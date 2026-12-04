@@ -116,6 +116,7 @@
       <Select size="lg" variant="outline" v-model="revenueGroup"
         class="!w-auto max-w-64" :aria-label="t('revenueGroups.label')"
         :options="revenueGroupOptions" />
+      <ProductTagPicker v-model="tagIds" filter-mode :show-label="false" />
       <span class="px-3 text-sm font-bold text-black/35"
         >{{ store.catalogPagination.total }} មុខ</span
       >
@@ -176,6 +177,7 @@
         class="relative min-w-0 space-y-3 transition-opacity"
         :class="catalogBusy ? 'pointer-events-none opacity-55' : ''"
       >
+        <CatalogProductPager :pagination="store.catalogPagination" :disabled="catalogBusy" @page="loadPage" />
         <BulkProductDeleteActions
           v-if="!store.isReadOnly"
           hide-trigger
@@ -345,34 +347,7 @@
             សូមសាកល្បងពាក្យស្វែងរក ឬប្រភេទផ្សេង។
           </p>
         </div>
-        <div
-          v-if="
-            store.catalogPagination.total > store.catalogPagination.pageSize
-          "
-          class="card flex flex-col items-center justify-between gap-3 p-4 sm:flex-row"
-        >
-          <p class="m-0 text-xs font-bold text-black/45">
-            បង្ហាញ {{ pageStart }}–{{ pageEnd }} ក្នុងចំណោម
-            {{ store.catalogPagination.total }} មុខ
-          </p>
-          <div class="flex items-center gap-2">
-            <Button variant="subtle" size="lg"
-              :disabled="currentPage <= 1 || catalogBusy"
-              @click="loadPage(currentPage - 1)"
-            >
-              <template #prefix><ChevronLeft :size="16" /></template>មុន
-            </Button>
-            <span class="px-2 text-xs font-bold text-black/45">
-              ទំព័រ {{ currentPage }} / {{ totalPages }}
-            </span>
-            <Button variant="subtle" size="lg"
-              :disabled="currentPage >= totalPages || catalogBusy"
-              @click="loadPage(currentPage + 1)"
-            >
-              បន្ទាប់<ChevronRight :size="16" />
-            </Button>
-          </div>
-        </div>
+        <CatalogProductPager :pagination="store.catalogPagination" :disabled="catalogBusy" @page="loadPage" />
       </section>
     </div>
 
@@ -406,6 +381,7 @@
         <Select size="lg" variant="outline" v-model="revenueGroup"
           :label="t('revenueGroups.label')" :options="revenueGroupOptions" />
       </div>
+      <ProductTagPicker v-model="tagIds" filter-mode class="mt-7" />
       <div class="mt-7 space-y-2">
         <p class="label !mb-2">ស្ថានភាពមុខម្ហូប</p>
         <Button
@@ -712,14 +688,15 @@ import {
   ImageOff,
   Eye,
   EyeOff,
-  ChevronLeft,
-  ChevronRight,
   Check,
   SlidersHorizontal,
   PencilLine,
   Clock3,
 } from "lucide-vue-next";
 import { inheritedCategoryDefaults } from "../../../../shared/categoryDefaults";
+import CatalogProductPager from "../components/CatalogProductPager.vue";
+import { adminCatalogPageSize } from "../../../../shared/catalogPaging";
+import ProductTagPicker from "../components/ProductTagPicker.vue";
 import ModalPanel from "../components/ModalPanel.vue";
 import MenuActionPopover from "../components/MenuActionPopover.vue";
 import CreateProductCodeSeriesDialog from "../components/catalog/CreateProductCodeSeriesDialog.vue";
@@ -768,6 +745,8 @@ let relativeTimeTimer = 0;
 const query = ref("");
 const category = ref("");
 const revenueGroup = ref("");
+const tagIds = ref<string[]>([]);
+watch(() => store.business.id, () => { tagIds.value = []; });
 const revenueGroupOptions = computed(() => [
   { label: t("revenueGroups.all"), value: "" },
   ...store.catalogRevenueGroups.map(group => ({
@@ -842,7 +821,7 @@ const catalogQuickFilters = [
 ] as const;
 
 function isQuickFilterActive(filter: CatalogQuickFilter) {
-  return quickFilter.value === filter && (filter !== "all" || (!category.value && !revenueGroup.value));
+  return quickFilter.value === filter && (filter !== "all" || (!category.value && !revenueGroup.value && !tagIds.value.length));
 }
 const mobileFiltersOpen = ref(false);
 const categoryManagerOpen = ref(false);
@@ -937,19 +916,8 @@ const totalPages = computed(() =>
     Math.ceil(store.catalogPagination.total / store.catalogPagination.pageSize),
   ),
 );
-const pageStart = computed(() =>
-  store.catalogPagination.total
-    ? (currentPage.value - 1) * store.catalogPagination.pageSize + 1
-    : 0,
-);
-const pageEnd = computed(() =>
-  Math.min(
-    currentPage.value * store.catalogPagination.pageSize,
-    store.catalogPagination.total,
-  ),
-);
 const hasActiveFilter = computed(
-  () => Boolean(category.value) || Boolean(revenueGroup.value) || quickFilter.value !== "all",
+  () => Boolean(category.value) || Boolean(revenueGroup.value) || Boolean(tagIds.value.length) || quickFilter.value !== "all",
 );
 const activeFilterLabel = computed(() => {
   const labels: Record<CatalogQuickFilter, string> = {
@@ -966,6 +934,7 @@ const activeFilterLabel = computed(() => {
   }
   if (quickFilter.value !== "all") parts.push(labels[quickFilter.value]);
   if (revenueGroup.value) parts.push(store.catalogRevenueGroups.find(group => group.id === revenueGroup.value)?.name || t("revenueGroups.label"));
+  if (tagIds.value.length) parts.push(t("tags.selectedCount", { count: tagIds.value.length }));
   return parts.join(" · ") || labels.all;
 });
 const editingCategory = computed(() => store.categories.find(({ id }) => id === editingCategoryId.value));
@@ -1116,7 +1085,7 @@ function absoluteProductTime(product: Product) {
 function setQuickFilter(filter: CatalogQuickFilter) {
   category.value = "";
   quickFilter.value = filter;
-  if (filter === "all") revenueGroup.value = "";
+  if (filter === "all") { revenueGroup.value = ""; tagIds.value = []; }
 }
 
 function showCategory(categoryId: string) {
@@ -1247,6 +1216,7 @@ const catalogFilters = computed(() => ({
   query: query.value,
   categoryId: category.value,
   revenueGroup: revenueGroup.value,
+  tagIds: tagIds.value,
   filter: quickFilter.value,
 }));
 
@@ -1257,7 +1227,7 @@ async function loadPage(page = 1) {
   try {
     await store.loadCatalogProducts({
       page,
-      pageSize: 50,
+      pageSize: adminCatalogPageSize,
       ...catalogFilters.value,
       sortBy: sortBy.value,
       sortDirection: sortDirection.value,
@@ -1276,7 +1246,7 @@ watch(query, () => {
   window.clearTimeout(searchTimer);
   searchTimer = window.setTimeout(() => void loadPage(1), 300);
 });
-watch([category, revenueGroup, quickFilter, sortBy, sortDirection], () => {
+watch([category, revenueGroup, tagIds, quickFilter, sortBy, sortDirection], () => {
   if (catalogMounted) void loadPage(1);
 });
 watch([sortBy, sortDirection], persistCatalogSort, { flush: "sync" });

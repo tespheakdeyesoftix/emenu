@@ -1,6 +1,8 @@
 import {
   addBookingDays,
   bookingDateAt,
+  bookingParty,
+  bookingPhone,
   bookingPreferences,
   bookingStatusActions,
   bookingStatuses,
@@ -20,6 +22,9 @@ import {
   parseBookingDates,
   type BookingRules,
 } from "./bookingSettings";
+import {servicePeriod} from "./bookingServiceTime";
+import {problem} from "./bookingHost";
+import { bookingBranches, cachedBranchTableOptions } from "./bookingOptions";
 import { deliverBookingAlert } from "./bookingTelegram";
 import { deliverTelegramNotifications } from "./telegramNotifications";
 import { scheduleBranchWebhooks } from "./webhookDelivery";
@@ -41,6 +46,7 @@ const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const bookingId = /^BK-[A-F0-9]{16}$/;
 
 type BookingBusiness = BookingRules & {
+  booking_branches_token: string | null;
   id: string;
   name: string;
   timezone: string;
@@ -166,7 +172,7 @@ function arrivalSlots(
 function readBusiness(db: D1Database, slug: string) {
   return db
     .prepare(
-      `SELECT b.id,b.name,b.timezone,b.business_hours_json AS hoursJson,
+      `SELECT b.id,b.name,b.timezone,b.business_hours_json AS hoursJson,b.booking_branches_token,
     (${bookingEnabled}) AS enabled,settings.revision,${bookingSettingsColumns}
     FROM businesses b ${bookingPolicyJoins} WHERE b.slug=? AND b.is_active=1`,
     )
@@ -189,8 +195,8 @@ function readBranch(db: D1Database, businessId: string, slug: string) {
 }
 
 const receiptColumns = `bk.id AS reference, br.name AS branchName,bk.arrival_date AS arrivalDate,
-  bk.arrival_time AS arrivalTime,bk.pax`;
-const summaryColumns = `${receiptColumns},bk.id,bk.branch_id AS branchId,bk.guest_name AS guestName,bk.status`;
+  bk.arrival_time AS arrivalTime,bk.pax,bk.adults,bk.children`;
+const summaryColumns = `${receiptColumns},bk.id,bk.branch_id AS branchId,bk.guest_name AS guestName,bk.guest_phone AS guestPhone,bk.status`;
 const bookingsJoin =
   "FROM bookings bk JOIN branches br ON br.business_id=bk.business_id AND br.id=bk.branch_id";
 
@@ -209,11 +215,11 @@ function parseSubmission(body: Record<string, unknown> | null) {
     submissionId,
     arrivalDate,
     arrivalTime,
-    pax,
     termsAccepted,
     termsLanguage,
     termsVersion,
   } = body;
+  const party = bookingParty(body);
   const readText = (key: string, limit: number, required = false) => {
     const value = body[key] ?? "";
     return typeof value === "string" &&
@@ -222,11 +228,8 @@ function parseSubmission(body: Record<string, unknown> | null) {
       ? value.trim()
       : null;
   };
-  const guestName = readText("guestName", 100, true);
-  const guestPhone = readText("guestPhone", 32, true)?.replace(
-    /[០-៩]/g,
-    (digit) => String(digit.charCodeAt(0) - 0x17e0),
-  );
+  const guestName = readText("guestName", 100);
+  const guestPhone = bookingPhone(body.guestPhone);
   const preference = readText("preference", 24);
   const preferenceText = readText("preferenceText", 200);
   const note = readText("note", 500);
@@ -237,14 +240,9 @@ function parseSubmission(body: Record<string, unknown> | null) {
     !validBookingDate(arrivalDate) ||
     typeof arrivalTime !== "string" ||
     !clockTime.test(arrivalTime) ||
-    typeof pax !== "number" ||
-    !Number.isInteger(pax) ||
-    pax < 1 ||
-    pax > 1000 ||
-    !guestName ||
+    !party ||
+    guestName === null ||
     !guestPhone ||
-    !/^\+?[\d ()-]+$/.test(guestPhone) ||
-    !/^\d{6,20}$/.test(guestPhone.replace(/\D/g, "")) ||
     preference === null ||
     (preference !== "" &&
       !bookingPreferences.some((option) => option === preference)) ||
@@ -260,7 +258,7 @@ function parseSubmission(body: Record<string, unknown> | null) {
     submissionId: submissionId.toLowerCase(),
     arrivalDate,
     arrivalTime,
-    pax,
+    pax: party.pax,
     guestName,
     guestPhone,
     preference,
@@ -268,6 +266,7 @@ function parseSubmission(body: Record<string, unknown> | null) {
     note,
     termsLanguage,
     termsVersion,
+    children: party.children,
   };
 }
 
@@ -293,13 +292,8 @@ export async function publicBookings(
     if (request.method === "POST")
       return error(400, "Select a branch", "BOOKING_BRANCH_REQUIRED");
     if (!ready) return unavailable();
-    const { results } = await env.DB.prepare(
-      `SELECT br.id,br.slug,br.name
-      FROM branches br JOIN branch_booking_settings branch ON branch.business_id=br.business_id AND branch.branch_id=br.id
-      WHERE br.business_id=? AND br.is_active=1 AND branch.enabled=1 ORDER BY br.is_default DESC,br.name,br.id`,
-    )
-      .bind(business.id)
-      .all<BookingBranch>();
+    const choices = await bookingBranches(env, business.id, business.booking_branches_token);
+    const results = choices.filter(branch => branch.enabled).map(({ id, slug, name }) => ({ id, slug, name }));
     return results.length
       ? json({ businessName: business.name, branches: results })
       : unavailable();
@@ -351,7 +345,9 @@ export async function publicBookings(
       "Enter valid booking details and accept the terms",
       "BOOKING_INVALID_DETAILS",
     );
-  const requestHash = await bookingHash([branch.id, submission]);
+  // Preserve the original hash for retries of bookings made by pax-only clients.
+  const { children, ...legacySubmission } = submission;
+  const requestHash = await bookingHash([branch.id, children ? submission : legacySubmission]);
   const existing = async () =>
     env.DB.prepare(
       `SELECT ${receiptColumns},bk.request_hash AS requestHash
@@ -401,9 +397,9 @@ export async function publicBookings(
   const reference = `BK-${crypto.randomUUID().replace(/-/g, "").slice(0, 16).toUpperCase()}`;
   const insert = env.DB.prepare(
     `INSERT INTO bookings
-    (id,business_id,branch_id,submission_id,request_hash,arrival_date,arrival_time,arrival_at,timezone,pax,
-      guest_name,guest_phone,preference,preference_text,note,terms_language,terms_version,terms_text)
-    SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+    (id,business_id,branch_id,submission_id,request_hash,arrival_date,arrival_time,arrival_at,timezone,pax,children,
+      guest_name,guest_phone,preference,preference_text,note,terms_language,terms_version,terms_text,release_at)
+    SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
     WHERE EXISTS (SELECT 1 FROM businesses b ${bookingPolicyJoins}
       JOIN branches br ON br.business_id=b.id AND br.id=? AND br.is_active=1
       JOIN branch_booking_settings branch ON branch.business_id=b.id AND branch.branch_id=br.id AND branch.enabled=1
@@ -421,6 +417,7 @@ export async function publicBookings(
       slot.arrivalAt,
       business.timezone,
       submission.pax,
+      children,
       submission.guestName,
       submission.guestPhone,
       submission.preference,
@@ -429,6 +426,7 @@ export async function publicBookings(
       submission.termsLanguage,
       submission.termsVersion,
       submission.termsLanguage === "km" ? business.termsKm : business.termsEn,
+      servicePeriod(parseHours(business.hoursJson),submission.arrivalDate,submission.arrivalTime,business.timezone).next,
       branch.id,
       business.id,
       business.revision,
@@ -458,6 +456,8 @@ export async function publicBookings(
       arrivalDate: submission.arrivalDate,
       arrivalTime: submission.arrivalTime,
       pax: submission.pax,
+      adults: submission.pax - children,
+      children,
     } satisfies BookingReceipt,
     201,
   );
@@ -471,6 +471,7 @@ async function assignBookingTable(
   id: string,
   body: Record<string, unknown> | null,
   scope?: BookingScope,
+  actor="service",
 ) {
   const tableId = body?.tableId;
   const expected = body?.expectedTableId;
@@ -478,8 +479,8 @@ async function assignBookingTable(
     value === null || (typeof value === "string" && value.length > 0 && value.length <= 250);
   if (!valid(tableId) || !valid(expected)) return error(400, "Invalid booking table");
   const assigned = await db.prepare(
-    `UPDATE bookings AS bk SET table_id=?1,updated_at=CURRENT_TIMESTAMP
-    WHERE bk.business_id=?2 AND bk.id=?3 AND (?5 IS NULL OR bk.branch_id=?5) AND (${scope?.guard ?? '1'}) AND bk.status='confirmed' AND bk.table_id IS ?4
+    `UPDATE bookings AS bk SET table_id=?1,editor=?6,revision=revision+1,updated_at=CURRENT_TIMESTAMP
+    WHERE bk.business_id=?2 AND bk.id=?3 AND (?5 IS NULL OR bk.branch_id=?5) AND (${scope?.guard ?? '1'}) AND bk.status='confirmed' AND bk.checkin_key IS NULL AND bk.extra_tables_json='[]' AND bk.table_id IS ?4
       AND EXISTS (
         SELECT 1 FROM businesses b ${bookingPolicyJoins} WHERE b.id=bk.business_id AND (${bookingEnabled})
       )
@@ -490,16 +491,10 @@ async function assignBookingTable(
           WHERE t.id=?1 AND t.business_id=bk.business_id AND t.branch_id=bk.branch_id
             AND t.is_active=1 AND g.is_active=1
         )
-        AND NOT EXISTS (
-          SELECT 1 FROM bookings other
-          WHERE other.business_id=bk.business_id AND other.branch_id=bk.branch_id
-            AND other.table_id=?1 AND other.id<>bk.id AND other.status='confirmed'
-            AND other.arrival_at > strftime('%Y-%m-%dT%H:%M:%fZ',bk.arrival_at,'-2 hours')
-            AND other.arrival_at < strftime('%Y-%m-%dT%H:%M:%fZ',bk.arrival_at,'+2 hours')
-        )
+
       ))
     RETURNING table_id AS tableId`,
-  ).bind(tableId, businessId, id, expected,scope?.branchId ?? null).first();
+  ).bind(tableId, businessId, id, expected,scope?.branchId ?? null,actor).first();
   return assigned ? json(assigned) : error(409, "The table is unavailable or the booking changed");
 }
 
@@ -512,6 +507,7 @@ export async function adminBookings(
   access: { visible: boolean; canManage: boolean },
   execution: ExecutionContext,
   scope?: BookingScope,
+  actor="service",
 ) {
   if (!access.visible) return error(403, "Booking access is required");
   if (path === "/api/admin/bookings" && request.method === "GET") {
@@ -543,25 +539,24 @@ export async function adminBookings(
       bindings.push(branchId);
     }
     const limit = 100;
-    const [bookings, branches, business] = await Promise.all([
+    const [bookings, scopedBranch, business] = await Promise.all([
       env.DB.prepare(
         `SELECT ${summaryColumns} ${bookingsJoin} WHERE ${filters.join(" AND ")}
         ORDER BY bk.arrival_date,bk.arrival_time,bk.id LIMIT ? OFFSET ?`,
       )
         .bind(...bindings, limit + 1, (page - 1) * limit)
         .all<BookingSummary>(),
-      env.DB.prepare(
-        "SELECT id,name,slug FROM branches WHERE business_id=? AND (? IS NULL OR id=?) ORDER BY name,id",
-      )
-        .bind(businessId,scope?.branchId ?? null,scope?.branchId ?? null)
-        .all<BookingBranch>(),
-      env.DB.prepare("SELECT timezone FROM businesses WHERE id=?")
+      scope ? env.DB.prepare("SELECT id,name,slug FROM branches WHERE business_id=? AND id=?")
+        .bind(businessId, scope.branchId).all<BookingBranch>() : null,
+      env.DB.prepare("SELECT timezone,booking_branches_token FROM businesses WHERE id=?")
         .bind(businessId)
-        .first<{ timezone: string }>(),
+        .first<{ timezone: string; booking_branches_token: string | null }>(),
     ]);
+    const branches = scopedBranch?.results ?? (await bookingBranches(env, businessId, business?.booking_branches_token ?? null, "name"))
+      .map(({ id, name, slug }) => ({ id, name, slug }));
     return json({
       bookings: bookings.results.slice(0, limit),
-      branches: branches.results,
+      branches,
       hasMore: bookings.results.length > limit,
       canManage: access.canManage,
       timezone: business?.timezone || "UTC",
@@ -572,8 +567,8 @@ export async function adminBookings(
     return error(404, "Booking not found");
   const [, id, action] = match;
   if (request.method === "GET" && !action) {
-    const booking = await env.DB.prepare(
-      `SELECT ${summaryColumns},bk.guest_phone AS guestPhone,bk.preference,
+    const row = await env.DB.prepare(
+      `SELECT ${summaryColumns},br.table_options_token,bk.preference,
       bk.preference_text AS preferenceText,bk.note,bk.timezone,bk.terms_language AS termsLanguage,bk.terms_version AS termsVersion,
       bk.terms_text AS termsText,bk.terms_accepted_at AS termsAcceptedAt,bk.created_at AS createdAt,
       bk.table_id AS tableId,rt.label AS tableLabel
@@ -582,16 +577,17 @@ export async function adminBookings(
       WHERE bk.business_id=? AND bk.id=? AND (? IS NULL OR bk.branch_id=?)`,
     )
       .bind(businessId, id,scope?.branchId ?? null,scope?.branchId ?? null)
-      .first<BookingDetail>();
-    if (!booking) return error(404, "Booking not found");
+      .first<BookingDetail & { table_options_token: string | null }>();
+    if (!row) return error(404, "Booking not found");
+    const { table_options_token, ...booking } = row;
     const tableOptions = access.canManage && booking.status === "confirmed"
-      ? (await env.DB.prepare(
+      ? await cachedBranchTableOptions(env, businessId, booking.branchId, table_options_token, "assignment", async () => (await env.DB.prepare(
           `SELECT t.id,t.label,g.name AS groupName
           FROM restaurant_tables t JOIN table_groups g
             ON g.id=t.group_id AND g.business_id=t.business_id AND g.branch_id=t.branch_id
           WHERE t.business_id=? AND t.branch_id=? AND t.is_active=1 AND g.is_active=1
           ORDER BY g.sort_order,g.name,t.sort_order,t.id`,
-        ).bind(businessId, booking.branchId).all()).results
+        ).bind(businessId, booking.branchId).all()).results)
       : [];
     return json({ booking, tableOptions, canManage: access.canManage });
   }
@@ -600,21 +596,21 @@ export async function adminBookings(
   if (!access.canManage)
     return error(403, "Booking changes are unavailable");
   const body = await readBody(request);
-  if (action === "/table") return assignBookingTable(env.DB, businessId, id, body,scope);
+  if (action === "/table") return assignBookingTable(env.DB, businessId, id, body,scope,actor).catch(problem);
   const current = bookingStatuses.find(
     (status) => status === body?.expectedStatus,
   );
   const next = bookingStatuses.find((status) => status === body?.status);
   if (!current || !next || !bookingStatusActions(current).includes(next))
     return error(400, "Invalid booking status change");
-  const transition = `r.business_id=?2 AND r.id=?3 AND r.status=?4 AND (?5 IS NULL OR r.branch_id=?5) AND (${scope?.guard ?? "1"}) AND EXISTS (
+  const transition = `r.business_id=?2 AND r.id=?3 AND r.checkin_key IS NULL AND r.status=?4 AND (?5 IS NULL OR r.branch_id=?5) AND (${scope?.guard ?? "1"}) AND EXISTS (
     SELECT 1 FROM businesses b ${bookingPolicyJoins} WHERE b.id=r.business_id AND (${bookingEnabled})
   )`;
   const bindings = [next, businessId, id, current,scope?.branchId ?? null];
   const [, updated] = await env.DB.batch<{ status: BookingStatus }>([
     captureWebhook(env.DB, "bookings", "updated", transition, bindings, "?1"),
-    env.DB.prepare(`UPDATE bookings AS r SET status=?1,updated_at=CURRENT_TIMESTAMP
-      WHERE ${transition} RETURNING status`).bind(...bindings),
+    env.DB.prepare(`UPDATE bookings AS r SET status=?1,revision=revision+1,editor=?6,updated_at=CURRENT_TIMESTAMP
+      WHERE ${transition} RETURNING status`).bind(...bindings,actor),
   ]);
   const changed = updated.results[0];
   if (changed) {

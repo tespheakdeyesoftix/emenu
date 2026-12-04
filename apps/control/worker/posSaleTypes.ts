@@ -26,8 +26,12 @@ export async function businessSaleTypes(db: D1Database, businessId: string) {
   ).first<string>("selling_settings_json");
   if (json == null) missing("Business");
   const settings = JSON.parse(json);
-  const types: SaleType[] =
-    settings.sale_types ?? defaultSaleTypes.map((type) => ({ ...type }));
+  const types: SaleType[] = (settings.sale_types ?? defaultSaleTypes).map(
+    (type: SaleType) => ({
+      ...type,
+      require_table: type.require_table ?? false,
+    }),
+  );
   return { json, types };
 }
 function codeOf(value: unknown) {
@@ -151,6 +155,11 @@ export async function manageSaleTypes(
       code: codeOf(row.code),
       name: string(row.name, "sale type name", 80),
       enabled: boolean(row.enabled, "enabled"),
+      require_table:
+        row.require_table === undefined
+          ? (saved.types.find((type) => type.code === row.code)
+              ?.require_table ?? false)
+          : boolean(row.require_table, "require_table"),
       sort_order: index,
     };
   });

@@ -56,6 +56,7 @@ class CustomerDisplayController extends GetxController {
     _workers.add(
       ever(register.sales.customerDisplayPayment, (preview) {
         if (preview?.kind == 'qr' &&
+            register.posFeatureEnabled('customer_display') &&
             service.settings.enabled &&
             !service.settings.bankQr.containsKey(preview!.id)) {
           register.showError(const FormatException('cd_no_qr'));
@@ -98,7 +99,9 @@ class CustomerDisplayController extends GetxController {
     final ready =
         register.stage.value == RegisterStage.ready &&
         register.operator.value != null;
-    if (!ready || !service.settings.enabled) {
+    if (!ready ||
+        !register.posFeatureEnabled('customer_display') ||
+        !service.settings.enabled) {
       _success = null;
       _successTimer?.cancel();
       service.publish({'mode': 'idle'});
@@ -248,7 +251,7 @@ class CustomerDisplayController extends GetxController {
   }
 
   Future<void> open(String id) async {
-    if (opening.value) return;
+    if (opening.value || !register.posFeatureEnabled('customer_display')) return;
     final generation = ++_surfaceGeneration;
     final expectedScope = service.scope;
     opening.value = true;
@@ -302,8 +305,11 @@ class CustomerDisplayController extends GetxController {
   }
 
   Future<void> launch(BuildContext context) async {
+    if (!register.posFeatureEnabled('customer_display')) return;
     await refreshScreens();
-    if (!context.mounted) return;
+    if (!context.mounted || !register.posFeatureEnabled('customer_display')) {
+      return;
+    }
     if (!service.settings.enabled) {
       Get.snackbar('cd_title'.tr, 'cd_enable_hint'.tr);
       return;
@@ -335,20 +341,23 @@ class CustomerDisplayController extends GetxController {
     }
   }
 
-  Future<void> preview(BuildContext context) => showDialog<void>(
-    context: context,
-    builder: (ctx) => Dialog.fullscreen(
-      child: Scaffold(
-        appBar: AppBar(title: Text('cd_preview'.tr)),
-        body: Obx(
-          () => CustomerDisplayView(
-            data: Map<String, dynamic>.from(snapshot),
-            preview: true,
+  Future<void> preview(BuildContext context) async {
+    if (!register.posFeatureEnabled('customer_display')) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog.fullscreen(
+        child: Scaffold(
+          appBar: AppBar(title: Text('cd_preview'.tr)),
+          body: Obx(
+            () => CustomerDisplayView(
+              data: Map<String, dynamic>.from(snapshot),
+              preview: true,
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
   Future<void> shutdown() async {
     _stopped = true;
     _successTimer?.cancel();

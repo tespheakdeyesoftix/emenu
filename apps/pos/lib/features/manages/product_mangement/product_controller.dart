@@ -11,6 +11,7 @@ import 'product_list_options.dart';
 class ProductController extends GetxController {
   ProductController(this.service);
   static const defaultSort = ProductSort.newest;
+  static const _searchDelay = Duration(milliseconds: 700);
   final ManageService service;
   final products = <Json>[].obs;
   final loading = false.obs, hasMore = false.obs;
@@ -93,12 +94,13 @@ class ProductController extends GetxController {
     _term = term;
     _revision++;
     _debounce?.cancel();
-    if (scroll.hasClients) scroll.jumpTo(0);
-    products.clear();
     hasMore.value = false;
     error.value = null;
     loading.value = true;
-    _debounce = Timer(const Duration(milliseconds: 700), load);
+    _debounce = Timer(_searchDelay, () {
+      products.clear();
+      unawaited(load());
+    });
   }
 
   Future<void> setSort(ProductSort value) async {

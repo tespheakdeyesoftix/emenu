@@ -189,7 +189,7 @@ void main() {
           ...jsonObject(context['business']),
           'currency': 'KHR',
           'secondary_currency': 'USD',
-          'secondary_exchange_rate': '0.00025',
+          'secondary_exchange_rate': '0.000250000000000000000000000000000000001',
         };
         (context['profile'] as Map)['config'] = {
           ...jsonObject(context['profile']['config']),
@@ -213,7 +213,8 @@ void main() {
         expect(saved.total, total);
         expect(request['currency_rounding_minor'], delta);
         expect(request['currency_rounding_rule'], currencyRoundingRule);
-        expect(request['exchange_rate'], '0.00025');
+        expect(request['exchange_rate'], '0.000250000000000000000000000000000000001');
+        expect(printed!.exchangeRate, request['exchange_rate']);
         expect(request['payments'], [tender(10449)]);
         expect(printed!.sale['total_minor'], total);
         expect(printed!.sale['currency_rounding_minor'], delta);
@@ -288,6 +289,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.widgetWithText(OutlinedButton, 'Cash USD').first);
         await tester.pumpAndSettle();
+        expect(find.text('1 USD = 4,000 KHR'), findsOneWidget);
         expect(
           find.byKey(const ValueKey('payment-currency-rounding')),
           findsOneWidget,

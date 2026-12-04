@@ -290,6 +290,7 @@ import DateFilter from "../components/DateFilter.vue";
 import PageHeader from "../components/PageHeader.vue";
 import ReportTable from "../components/ReportDataTable.vue";
 import { useAdminStore } from "../stores/admin";
+import { useDefaultBranchFilter } from "../composables/useDefaultBranchFilter";
 import type { BranchOption } from "../types/menu";
 
 const BarChart = defineAsyncComponent(() =>
@@ -358,7 +359,7 @@ const error = ref("");
 const tab = ref("overview");
 const language = ref("");
 const branches = ref<BranchOption[]>([]);
-const branchId = ref("");
+const branchId = useDefaultBranchFilter();
 const groupId = ref("");
 const tableId = ref("");
 const today = businessToday();

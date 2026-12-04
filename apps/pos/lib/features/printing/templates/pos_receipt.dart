@@ -173,6 +173,7 @@ class PosReceiptSettings {
     this.titleSizePt,
     this.nameKm = '',
     this.nameEn = '',
+    this.showBusinessName = true,
     this.showLogo = true,
     this.original = const {},
     this.logoUrl,
@@ -228,7 +229,7 @@ class PosReceiptSettings {
       paidTitle.trim().isEmpty ? defaultPaidTitle : paidTitle.trim();
   final ReceiptTableFont titleFont;
   final int? titleSizePt;
-  final bool showLogo;
+  final bool showBusinessName, showLogo;
   final Json original;
   final String? logoUrl;
   final int? logoWidthMm, logoHeightMm;
@@ -294,6 +295,7 @@ class PosReceiptSettings {
       nameEn:
           saved['business_name_en'] as String? ??
           (!hasNames && !legacyIsKhmer ? legacy : ''),
+      showBusinessName: saved['show_business_name'] != false,
       khmerSizePt: size is int && size >= minSizePt && size <= maxSizePt
           ? size
           : null,
@@ -349,6 +351,7 @@ class PosReceiptSettings {
     'heading': nameKm.trim().isNotEmpty ? nameKm.trim() : nameEn.trim(),
     'business_name_km': nameKm.trim(),
     'business_name_en': nameEn.trim(),
+    'show_business_name': showBusinessName,
     'khmer_size_pt': khmerSizePt,
     'draft_title': draftHeading,
     'paid_title': paidHeading,
@@ -395,21 +398,21 @@ class PosReceiptSettings {
     final wide = paperMm == 80;
     final fallback = nameKm.trim().isEmpty && nameEn.trim().isEmpty;
     final names = [
-      if (nameKm.trim().isNotEmpty || fallback)
+      if (showBusinessName && (nameKm.trim().isNotEmpty || fallback))
         {
           'text': fallback ? '{{business.name}}' : '{{business.receipt_km}}',
           'font': headerFont == 'kh_muol' ? 'Kh Muol' : 'Noto Sans Khmer',
           'size_pt': khmerSizePt ?? (wide ? 15 : 13),
           'bold': headerFont != 'kh_muol',
         },
-      if (nameEn.trim().isNotEmpty)
+      if (showBusinessName && nameEn.trim().isNotEmpty)
         {
           'text': '{{business.receipt_en}}',
           'size_pt': wide ? 12 : 10,
           'bold': true,
         },
     ];
-    final leftLogo = showLogo && logoPosition == 'left';
+    final leftLogo = showLogo && logoPosition == 'left' && names.isNotEmpty;
     Json amountRow(
       String label,
       String field, {

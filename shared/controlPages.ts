@@ -17,6 +17,7 @@ export const controlPages = {
   deliveryCompanies: { path: "/selling/delivery-companies", label: "Delivery Company" },
   posSaleTypes: { path: "/selling/sale-types", label: "Sale Types" },
   posPaymentTypes: { path: "/selling/payment-types", label: "Payment Types" },
+  currencyExchange: { path: "/selling/currency-exchange", label: "Exchange Rates" },
   printers: { path: "/selling/printers", label: "Printers" },
   posCustomers: { path: "/selling/customers", label: "Customers" },
   salesList: { path: "/selling/sales", label: "Sales" },
@@ -47,7 +48,7 @@ export const controlPageIds = Object.keys(controlPages) as ControlPage[];
 export const sellingControlPages: readonly ControlPage[] = [
   "workingDays", "cashierShifts", "cashierShiftOverview",
   "saleSummaryReport", "saleTransactionReport", "hourlySaleSummary", "topSaleReport", "paymentTypeBreakdown", "voidSaleReport", "saleAnalyticsReport",
-  "sellingOverview", "posProfiles", "posSaleTypes", "deliveryCompanies", "revenueGroups", "posPaymentTypes", "printers", "posCustomers", "salesList", "pendingSales", "tablePlan", "documentSeries",
+  "sellingOverview", "posProfiles", "posSaleTypes", "deliveryCompanies", "revenueGroups", "posPaymentTypes", "currencyExchange", "printers", "posCustomers", "salesList", "pendingSales", "tablePlan", "documentSeries",
 ];
 
 export const catalogReaderPages: ControlPage[] = [

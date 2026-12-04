@@ -113,6 +113,12 @@
         :disabled="loading || saving || !!loadError"
         @saved="refreshProducts"
       />
+      <MenuProductPager
+        :pagination="pagination"
+        :disabled="loading || saving"
+        class="!justify-end border-t border-outline-gray-1 pt-3"
+        @page="load"
+      />
     </div>
 
     <Alert v-if="editError" theme="red" :title="editError" />
@@ -509,6 +515,7 @@
 
 <script setup lang="ts">
 import { setIdSelected } from "../utils/selection";
+import { adminCatalogPageSize } from "../../../../shared/catalogPaging";
 import { Alert, LoadingText, Button, Checkbox, TabButtons, Select, TextInput } from "frappe-ui";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -644,7 +651,7 @@ function useProductsPage({
     ),
   );
   const products = ref<MenuProduct[]>([]);
-  const pagination = ref({ page: 1, pageSize: 48, total: 0 });
+  const pagination = ref({ page: 1, pageSize: adminCatalogPageSize, total: 0 });
   const loading = ref(true);
   const error = ref("");
   let requestId = 0;
@@ -668,6 +675,7 @@ function useProductsPage({
     const id = ++requestId;
     const params = filterParams();
     params.set("page", String(page));
+    params.set("pageSize", String(adminCatalogPageSize));
     if (includeCounts) params.set("includeCounts", "1");
     loading.value = true;
     error.value = "";

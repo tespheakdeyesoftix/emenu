@@ -199,7 +199,12 @@ class ProductList extends GetView<ProductController> {
                       keyboardDismissBehavior:
                           ScrollViewKeyboardDismissBehavior.onDrag,
                       slivers: [
-                        SliverToBoxAdapter(child: ProductCountChips(c)),
+                        PinnedHeaderSliver(
+                          child: ColoredBox(
+                            color: theme.scaffoldBackgroundColor,
+                            child: ProductCountChips(c),
+                          ),
+                        ),
                         if (c.products.isEmpty)
                           SliverFillRemaining(
                             hasScrollBody: false,

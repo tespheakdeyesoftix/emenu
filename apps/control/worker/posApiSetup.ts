@@ -1,7 +1,12 @@
+import { isCustomerControlSession } from "./posSetupAdmin";
+import { manageCurrencyExchanges } from './currencyExchanges';
 import { readProfileTelegramSettings } from "./posProfileTelegram";
 import { readAdminTablePlan, readAdminTablePlanImage } from "./posAdminTablePlan";
+import { cachedSellingList, sellingListRevision } from "./sellingListCache";
 import { handleCashierShiftOverview } from "./cashierShiftOverview";
 import { saleReportKinds } from "../../../shared/saleReports";
+import { cachedReportResponse } from "./saleReportCache";
+import { cachedJson, catalogKey } from "./catalogCache";
 import { manageInvoiceShares } from "./saleInvoiceShares";
 import { defaultPaymentRequiresCustomer, defaultPaymentGroup, paymentKindByGroup, paymentTypeGroups, posTableStatusColors, posTableStatuses, posTaxModes, type PaymentTypeGroup, type PosProfileQuota, type PosTableStatusColors } from "../../../shared/posProfile";
 import {
@@ -51,7 +56,9 @@ import { readPosDashboard, readDashboardReview, readDashboardSale } from "./posD
 import { readSaleSummary, readSaleSummaryOptions } from "./saleSummaryReport";
 import { readSaleAnalytics } from "./saleAnalyticsReport";
 import { manageCustomerDirectory, readCustomerPhoto } from "./posApiCustomers";
+import { handleCustomerCredit } from "./customerCredit";
 import { handleAdminSaleForm } from "./posAdminSales";
+import type { SaleBookingSummary } from "../../../shared/bookingHost";
 import type { PosDependencies } from "./posApiCore";
 
 export async function findProfile(
@@ -415,8 +422,8 @@ async function profileSetup(
     const [page, quota] = await Promise.all([
       pageOf(db, url, "profiles",
         `SELECT ${profileColumns} FROM pos_profiles p
-        JOIN branches b ON b.id=p.branch_id WHERE p.business_id=? ORDER BY p.id`,
-        [businessId]),
+        JOIN branches b ON b.id=p.branch_id WHERE p.business_id=? AND (?='' OR p.branch_id=?) ORDER BY p.id`,
+        [businessId, url.searchParams.get('branch_id') || '', url.searchParams.get('branch_id') || '']),
       readProfileQuota(db, businessId),
     ]);
     return respond({
@@ -690,17 +697,24 @@ async function paymentDirectory(
   );
 }
 
-async function profileOptions(db: D1Database, businessId: string, origin: string) {
-  const [branches, tableGroups, categories, menus, payments, customers, priceLists, saleTypes, documentSeries, deliveryCompanies] = await Promise.all([
+async function profileOptions(env: Env, businessId: string, catalogVersion: number, origin: string) {
+  const db = env.DB;
+  const treeKey = await catalogKey("pos-profile-trees-v1", [businessId, catalogVersion]);
+  const [branches, tableGroups, trees, payments, customers, priceLists, saleTypes, documentSeries, deliveryCompanies] = await Promise.all([
     sql(db, `SELECT id,name FROM branches WHERE business_id=? AND is_active=1 ORDER BY is_default DESC,name,id`, businessId).all(),
     sql(db, `SELECT id,name,branch_id FROM table_groups WHERE business_id=? AND is_active=1 ORDER BY sort_order,name,id`, businessId).all(),
-    sql(db, `${activeCatalogNodes("category")}
-      SELECT node.id,node.parent_id,c.name FROM active_nodes node JOIN categories c ON c.id=node.id
-      ORDER BY c.sort_order,c.name,c.id`, businessId).all(),
-    sql(db, `${activeCatalogNodes("menu")}
-      SELECT node.id,node.parent_id,
-        COALESCE(NULLIF(m.name_en,''),NULLIF(m.name_km,''),NULLIF(m.name_zh,''),m.slug) AS name
-      FROM active_nodes node JOIN menus m ON m.id=node.id AND m.business_id=?1 ORDER BY m.sort_order,name,m.id`, businessId).all(),
+    cachedJson(env.CATALOG_CACHE, treeKey, async () => {
+      const [categories, menus] = await db.batch([
+        sql(db, `${activeCatalogNodes("category")}
+          SELECT node.id,node.parent_id,c.name FROM active_nodes node JOIN categories c ON c.id=node.id
+          ORDER BY c.sort_order,c.name,c.id`, businessId),
+        sql(db, `${activeCatalogNodes("menu")}
+          SELECT node.id,node.parent_id,
+            COALESCE(NULLIF(m.name_en,''),NULLIF(m.name_km,''),NULLIF(m.name_zh,''),m.slug) AS name
+          FROM active_nodes node JOIN menus m ON m.id=node.id AND m.business_id=?1 ORDER BY m.sort_order,name,m.id`, businessId),
+      ]);
+      return { categories: categories.results, menus: menus.results };
+    }),
     sql(db, `SELECT id,name,kind,currency,payment_type_group FROM pos_payment_types WHERE business_id=? ORDER BY name,id`, businessId).all(),
     sql(db, `SELECT id,name FROM pos_customers WHERE business_id=? AND is_walk_in=0 ORDER BY name,id`, businessId).all(),
     sql(db, "SELECT id,name FROM price_lists WHERE business_id=? AND is_archived=0 ORDER BY is_normal DESC,name,id", businessId).all(),
@@ -711,8 +725,8 @@ async function profileOptions(db: D1Database, businessId: string, origin: string
   return respond({
     branches: branches.results,
     table_groups: tableGroups.results,
-    categories: categories.results,
-    menus: menus.results,
+    categories: trees.categories,
+    menus: trees.menus,
     payment_types: payments.results,
     customers: customers.results,
     price_lists: priceLists.results,
@@ -726,15 +740,16 @@ export async function handlePosSetup(
   request: Request,
   url: URL,
   db: D1Database,
-  auth: { userId: string; businessId: string; role: string; sessionType: string },
+  auth: { userId: string; businessId: string; role: string; sessionType: string; catalogVersion: number },
   path: string,
   businessDate: () => string,
   env: Env,
   saleDependencies?: PosDependencies,
+  execution?: ExecutionContext,
 ) {
   try {
     requireManager(auth.role);
-    if (auth.sessionType !== "customer" && auth.sessionType !== "support") {
+    if (!isCustomerControlSession(auth) && auth.sessionType !== "support") {
       return respond(
         { error: "Use a business staff session", code: "FORBIDDEN" },
         403,
@@ -743,10 +758,21 @@ export async function handlePosSetup(
     const enabled = await sql(db, `SELECT ${posPlanEnabled("?")} AS enabled`, auth.businessId)
       .first<number>("enabled");
     requirePosPlan(enabled ?? 0);
-    if (path === "/reports/sale-analytics/options" && request.method === "GET") return await readSaleSummaryOptions(db,auth.businessId);
+    const reportOptions = () => cachedReportResponse(db, url, auth.businessId, ["report-options"],
+      () => readSaleSummaryOptions(db, auth.businessId));
+    const cachedOverview = (load: () => Promise<Response>) => {
+      const params = new URLSearchParams(url.searchParams);
+      params.sort();
+      return cachedReportResponse(db, url, auth.businessId, [path, auth.role, businessDate(), params.toString()], load);
+    };
+    if (path === "/reports/sale-analytics/options" && request.method === "GET") return await reportOptions();
     if (path === "/reports/sale-analytics/query" && request.method === "POST") return await readSaleAnalytics(db,request,auth.businessId);
-    if (path === '/cashier-shift-overview' || path.startsWith('/cashier-shift-overview/'))
-      return await handleCashierShiftOverview(request, url, db, auth.businessId, auth.role, path);
+    if (path === '/cashier-shift-overview' || path.startsWith('/cashier-shift-overview/')) {
+      const load = () => handleCashierShiftOverview(request, url, db, auth.businessId, auth.role, path);
+      if (path === "/cashier-shift-overview/options" || path === "/cashier-shift-overview/shift-picker") return await load();
+      if (request.method === "GET" && !path.endsWith("/summary-report")) return await cachedOverview(load);
+      return await load();
+    }
     if (saleDependencies && (
       ["/sales/form-options", "/sales/form-context", "/sales/products", "/sales/quote", "/sales/document-number-matches"].includes(path) ||
       /^\/sales\/[a-zA-Z0-9_-]{1,80}\/form$/.test(path) ||
@@ -761,36 +787,54 @@ export async function handlePosSetup(
     if(revenuePath)return await manageRevenueGroups(request,db,auth.businessId,revenuePath[1]);
     const deliveryPath=path.match(/^\/delivery-companies(?:\/([a-zA-Z0-9_-]{1,80}))?$/);
     if(deliveryPath)return await manageDeliveryCompanies(request,db,auth.businessId,deliveryPath[1]);
+    if (path === '/currency-exchanges') return await manageCurrencyExchanges(request,url,env,auth,execution);
+    if (/^\/currency-exchanges\//.test(path)) return respond({ code: 'METHOD_NOT_ALLOWED', error: 'Exchange rate history is append-only. Add a new record to change the rate.' }, 405);
     if (path === "/sale-types") return await manageSaleTypes(request,db,auth.businessId);
+    const customerCredit = path.match(/^\/customers\/([a-zA-Z0-9_-]{1,80})\/(detail|credit-invoices|repayments)(?:\/([a-zA-Z0-9_-]{1,80})\/(void))?$/);
+    if (customerCredit) {
+      if (customerCredit[3] && customerCredit[2] !== 'repayments') missing('Endpoint');
+      return await handleCustomerCredit(request, url, db, auth, customerCredit[1], customerCredit[4] ?? customerCredit[2], businessDate(), customerCredit[3]);
+    }
     const invoiceShares = path.match(/^\/sales\/([a-zA-Z0-9_-]{1,80})\/invoice-shares(?:\/([a-zA-Z0-9_-]{1,80}))?$/);
     if (invoiceShares) return await manageInvoiceShares(request,env,auth.businessId,auth.userId,invoiceShares[1],invoiceShares[2]);
     if (request.method === "GET") {
       for (const kind of saleReportKinds) {
         if (path === `/reports/${kind}`) return await readSaleSummary(db, url, auth.businessId, kind);
-        if (path === `/reports/${kind}/options`) return await readSaleSummaryOptions(db, auth.businessId);
+        if (path === `/reports/${kind}/options`) return await reportOptions();
       }
-      if (path === "/dashboard") return await readPosDashboard(db, url, auth.businessId);
-      if (path === "/dashboard/review") return await readDashboardReview(db, url, auth.businessId);
+      if (path === "/dashboard") return await cachedOverview(() => readPosDashboard(db, url, auth.businessId));
+      if (path === "/dashboard/review") return await cachedOverview(() => readDashboardReview(db, url, auth.businessId));
       const dashboardSale = path.match(/^\/dashboard\/sales\/([a-zA-Z0-9_-]{1,80})$/);
-      if (dashboardSale) return await readDashboardSale(db, url, auth.businessId, dashboardSale[1]);
+      if (dashboardSale) return await cachedOverview(() => readDashboardSale(db, url, auth.businessId, dashboardSale[1]));
       if (path === "/table-plan") return await readAdminTablePlan(db,url,auth.businessId);
       const tablePlanImage = path.match(/^\/table-plan\/groups\/([a-zA-Z0-9_-]{1,80})\/images\/([0-9a-f]{64})$/);
       if (tablePlanImage) return await readAdminTablePlanImage(env,auth.businessId,tablePlanImage[1],tablePlanImage[2]);
-      if (path === "/overview") return await readSellingOverview(db, auth.businessId, businessDate());
-      if (path === "/sales") return await readBusinessSales(db, url, auth.businessId);
-      if (path === "/sales/filter-options") return await readBusinessSaleFilterOptions(db, auth.businessId);
+      if (path === "/overview") return await cachedOverview(() => readSellingOverview(db, auth.businessId, businessDate()));
+      if (path === "/sales") return await cachedSellingList(db, url, auth.businessId, () => readBusinessSales(db, url, auth.businessId));
+      if (path === "/sales/filter-options") return await cachedReportResponse(db, url, auth.businessId, ["sale-filter-options-v2"],
+        () => readBusinessSaleFilterOptions(db, auth.businessId), () => sellingListRevision(db, auth.businessId, "", "filters"));
       const saleDetail = path.match(/^\/sales\/([a-zA-Z0-9_-]{1,80})$/);
-      if (saleDetail) return await readBusinessSaleDetail(db, auth.businessId, saleDetail[1]);
-      if (path === "/shift-audit") return await readShiftAudit(db, url, auth.businessId);
+      if (saleDetail) {
+        const response = await cachedOverview(() => readBusinessSaleDetail(db, auth.businessId, saleDetail[1]));
+        if (!response.ok) return response;
+        // Booking status can change independently of the cached bill. The unique sale_id
+        // lookup stays live and exposes no private booking notes or contact information.
+        const booking = await sql(db, `SELECT bk.id,bk.status,bk.arrival_date AS arrivalDate,
+          bk.arrival_time AS arrivalTime,bk.pax FROM bookings bk
+          JOIN sales s ON s.id=bk.sale_id AND s.business_id=bk.business_id AND s.branch_id=bk.branch_id
+          WHERE bk.business_id=? AND bk.sale_id=?`, auth.businessId, saleDetail[1]).first<SaleBookingSummary>();
+        return new Response(JSON.stringify({ ...await response.json<Record<string, unknown>>(), booking }), { headers: response.headers });
+      }
+      if (path === "/shift-audit") return await cachedOverview(() => readShiftAudit(db, url, auth.businessId));
       const operations = path.match(/^\/(working-days|cashier-shifts)(?:\/([a-zA-Z0-9_-]{1,80})(?:\/(summary-report))?)?$/);
       if (operations) {
         const kind = operations[1] as "working-days" | "cashier-shifts";
-        if (operations[2] === "filter-options" && !operations[3]) return await readOperationOptions(db, auth.businessId);
+        if (operations[2] === "filter-options" && !operations[3]) return await readOperationOptions(db, url, auth.businessId);
         return operations[2]
-          ? await readBusinessOperationDetail(db, auth.businessId, auth.role, kind, operations[2], operations[3] === "summary-report")
-          : await readBusinessOperations(db, url, auth.businessId, kind);
+          ? await readBusinessOperationDetail(db, auth.businessId, auth.role, kind, operations[2], operations[3] === "summary-report", url)
+          : await cachedOverview(() => readBusinessOperations(db, url, auth.businessId, kind));
       }
-      if (path === "/profile-options") return await profileOptions(db, auth.businessId, url.origin);
+      if (path === "/profile-options") return await profileOptions(env, auth.businessId, auth.catalogVersion, url.origin);
       if (path === "/profile-users") {
         const { results } = await sql(db, `SELECT u.id,u.display_name AS name,u.email,m.role
           FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.business_id=?

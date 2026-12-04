@@ -1,5 +1,7 @@
 import { controlTokenStorage } from "../utils/controlToken";
+import { preferredBranchId, type WorkspaceBranch, type WorkspaceBranchSelection } from "../../../../shared/workspaceBranch";
 import { defineStore } from "pinia";
+import { adminCatalogPageSize } from "../../../../shared/catalogPaging";
 import type { DocumentTag } from "../../../../shared/documentTags";
 import type { RevenueGroup } from "../../../../shared/revenueGroups";
 import { AUTH_VERSION, createPasswordProof } from "../utils/passwordProof";
@@ -60,6 +62,7 @@ export type Business = {
   currency: "USD" | "KHR";
   secondaryCurrency: "USD" | "KHR";
   secondaryExchangeRate: number;
+  secondaryExchangeRateDecimal?: string | null;
   showSecondaryCurrency: boolean;
   enableAddToOrder: boolean;
   locale: string;
@@ -149,6 +152,7 @@ export type CatalogQuery = {
   query?: string;
   categoryId?: string;
   revenueGroup?: string;
+  tagIds?: string[];
   filter?: CatalogFilter;
   sortBy?: CatalogSort;
   sortDirection?: CatalogSortDirection;
@@ -159,6 +163,7 @@ function catalogFilterParams(options: CatalogQuery) {
   if (options.query?.trim()) params.set("query", options.query.trim());
   if (options.categoryId) params.set("categoryId", options.categoryId);
   if (options.revenueGroup) params.set("revenueGroup", options.revenueGroup);
+  if (options.tagIds?.length) params.set("tagIds", [...new Set(options.tagIds)].join(","));
   if (options.filter && options.filter !== "all") params.set("filter", options.filter);
   return params;
 }
@@ -363,6 +368,10 @@ export const useAdminStore = defineStore("admin", {
     priceEntries: [] as ProductPriceEntry[],
     activePriceListId: "",
     user: { id: "", displayName: "", email: "" } as AdminUser,
+    workspaceBranches: [] as WorkspaceBranch[],
+    defaultBranchId: "",
+    branchPreferenceSaving: false,
+    branchPreferenceError: "",
     supportSession: null as SupportSession | null,
     subscription: emptySubscription(),
     readiness: {
@@ -374,7 +383,7 @@ export const useAdminStore = defineStore("admin", {
     catalogCounts: emptyCatalogCounts(),
     catalogRevenueGroups: [] as RevenueGroup[],
     catalogProductCodeSeries: [] as { id: string; name: string; template: string; digits: number }[],
-    catalogPagination: { page: 1, pageSize: 50, total: 0 },
+    catalogPagination: { page: 1, pageSize: adminCatalogPageSize, total: 0 },
     catalogLoading: false,
     catalogRequestId: 0,
     role: "owner",
@@ -386,6 +395,7 @@ export const useAdminStore = defineStore("admin", {
     toast: "",
   }),
   getters: {
+    preferredBranchId: (state) => (branches: Parameters<typeof preferredBranchId>[0]) => preferredBranchId(branches, state.defaultBranchId),
     canAccessPage: (state) => (page: ControlPage) => state.accessibleControlPages.includes(page),
     isReadOnly: (state) =>
       state.subscription.readOnly && !Boolean(state.supportSession),
@@ -401,6 +411,22 @@ export const useAdminStore = defineStore("admin", {
     stats: (state) => state.dashboardCounts,
   },
   actions: {
+    async saveDefaultBranch(branchId: string) {
+      if (this.branchPreferenceSaving || branchId === this.defaultBranchId) return;
+      this.branchPreferenceSaving = true;
+      this.branchPreferenceError = "";
+      try {
+        const selection: WorkspaceBranchSelection = await this.request("/api/admin/workspace-branch", {
+          method: "PATCH", body: JSON.stringify({ branchId }),
+        });
+        this.workspaceBranches = selection.branches;
+        this.defaultBranchId = selection.defaultBranchId;
+      } catch (error) {
+        this.branchPreferenceError = error instanceof Error ? error.message : "Could not save the default branch.";
+      } finally {
+        this.branchPreferenceSaving = false;
+      }
+    },
     notify(message: string) {
       this.toast = message;
       window.setTimeout(() => {
@@ -505,7 +531,12 @@ export const useAdminStore = defineStore("admin", {
       }
     },
     async refreshWorkspaceAccess() {
-      const accessibleControlPages = workspacePages(await this.requestWorkspace("workspace-access"));
+      const workspace = await this.requestWorkspace("workspace-access");
+      const accessibleControlPages = workspacePages(workspace);
+      if (workspace.branchSelection) {
+        this.workspaceBranches = workspace.branchSelection.branches;
+        this.defaultBranchId = workspace.branchSelection.defaultBranchId;
+      }
       const changed = this.accessibleControlPages.join() !== accessibleControlPages.join();
       this.accessibleControlPages = accessibleControlPages;
       if (this.loaded && changed) await this.load();
@@ -518,6 +549,9 @@ export const useAdminStore = defineStore("admin", {
       this.connected = false;
       this.business = emptyBusiness();
       this.user = { id: "", displayName: "", email: "" };
+      this.workspaceBranches = [];
+      this.defaultBranchId = "";
+      this.branchPreferenceError = "";
       this.supportSession = null;
       this.subscription = emptySubscription();
       this.readiness = {
@@ -528,7 +562,7 @@ export const useAdminStore = defineStore("admin", {
       this.dashboardCounts = { products: 0, categories: 0, banners: 0 };
       this.catalogCounts = emptyCatalogCounts();
       this.catalogRevenueGroups = [];
-      this.catalogPagination = { page: 1, pageSize: 50, total: 0 };
+      this.catalogPagination = { page: 1, pageSize: adminCatalogPageSize, total: 0 };
       this.categories = [];
       this.products = [];
       this.recentProducts = [];
@@ -585,6 +619,8 @@ export const useAdminStore = defineStore("admin", {
               : [],
         };
         this.user = overview.user;
+        this.workspaceBranches = overview.branchSelection?.branches || [];
+        this.defaultBranchId = overview.branchSelection?.defaultBranchId || "";
         this.supportSession = overview.supportSession || null;
         this.subscription = overview.subscription || emptySubscription();
         this.readiness = {
@@ -658,7 +694,7 @@ export const useAdminStore = defineStore("admin", {
       const requestId = ++this.catalogRequestId;
       const params = catalogFilterParams(options);
       params.set("page", String(options.page || 1));
-      params.set("pageSize", String(options.pageSize || 50));
+      params.set("pageSize", String(options.pageSize || adminCatalogPageSize));
       if (options.sortBy) params.set("sortBy", options.sortBy);
       if (options.sortDirection)
         params.set("sortDirection", options.sortDirection);
@@ -674,7 +710,7 @@ export const useAdminStore = defineStore("admin", {
         this.priceEntries = catalog.priceEntries || [];
         this.catalogPagination = catalog.pagination || {
           page: 1,
-          pageSize: options.pageSize || 50,
+          pageSize: options.pageSize || adminCatalogPageSize,
           total: this.products.length,
         };
         this.catalogCounts = catalog.counts || emptyCatalogCounts();

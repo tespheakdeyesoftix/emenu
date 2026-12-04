@@ -1,5 +1,13 @@
 <template>
-  <section class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="KPI">
+  <section
+    class="grid gap-3"
+    :class="
+      compact
+        ? 'kpi-grid-compact grid-cols-2 md:grid-cols-4 xl:grid-cols-6'
+        : 'sm:grid-cols-2 xl:grid-cols-4'
+    "
+    aria-label="KPI"
+  >
     <article
       v-for="metric in metrics"
       :key="metric.key"
@@ -22,7 +30,10 @@
       >
         {{ metric.value }}
       </p>
-      <p class="m-0 text-[11px] leading-5 text-slate-500">
+      <p
+        v-if="metric.description"
+        class="m-0 text-[11px] leading-5 text-slate-500"
+      >
         {{ metric.description }}
       </p>
     </article>
@@ -31,6 +42,7 @@
 <script setup lang="ts">
 import { Icon } from "frappe-ui";
 defineProps<{
+  compact?: boolean;
   metrics: {
     key: string;
     label: string;
@@ -67,6 +79,14 @@ defineProps<{
   --wash: #fffbeb;
   --accent: #b45309;
   --icon-bg: #fef3c7;
+}
+.kpi-red {
+  --wash: #fef2f2;
+  --accent: #b91c1c;
+  --icon-bg: #fee2e2;
+}
+.kpi-grid-compact .kpi-card {
+  padding: 12px;
 }
 .kpi-icon {
   display: grid;

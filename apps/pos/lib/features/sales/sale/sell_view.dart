@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../sale_controller.dart';
+import 'sale_screen_settings.dart';
 import 'widgets/cart_footer.dart';
 import 'widgets/product_catalog.dart';
 import 'widgets/sale_cart.dart';
@@ -47,23 +48,33 @@ class _DesktopSale extends GetView<SaleController> {
   final double availableWidth;
 
   @override
-  Widget build(BuildContext context) => Obx(
-    () => Row(
+  Widget build(BuildContext context) => Obx(() {
+    final settings = controller.screenSettings;
+    final left = settings.cartPosition == SaleCartPosition.left;
+    final products = Expanded(
+      key: const ValueKey('sale-catalog-panel'),
+      child: catalog,
+    );
+    final order = SizedBox(
+      key: const ValueKey('sale-order-panel'),
+      width: settings.effectiveOrderWidth(availableWidth),
+      child: Padding(
+        padding: left
+            ? const EdgeInsets.only(right: 4)
+            : const EdgeInsets.only(left: 4),
+        child: cart,
+      ),
+    );
+    return Row(
+      textDirection: TextDirection.ltr,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(child: catalog),
+        left ? order : products,
         const VerticalDivider(width: 16, thickness: 1),
-        SizedBox(
-          key: const ValueKey('sale-order-panel'),
-          width: controller.screenSettings.effectiveOrderWidth(availableWidth),
-          child: Padding(
-            padding: const EdgeInsetsDirectional.only(start: 4),
-            child: cart,
-          ),
-        ),
+        left ? products : order,
       ],
-    ),
-  );
+    );
+  });
 }
 
 class _CompactSale extends StatefulWidget {

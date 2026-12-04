@@ -16,6 +16,17 @@ import 'package:emenu_pos/features/online_orders/online_order_service.dart';
 import 'online_order_test.dart' as online;
 import 'register_authority_test.dart' as fixture;
 
+class _EventRegister extends RegisterController {
+  _EventRegister(super.database);
+  int rateRefreshes = 0;
+
+  @override
+  Future<bool> refreshExchangeRate() async {
+    rateRefreshes++;
+    return true;
+  }
+}
+
 Future<void> until(bool Function() ready) async {
   final deadline = DateTime.now().add(const Duration(seconds: 5));
   while (!ready()) {
@@ -86,7 +97,7 @@ void main() {
     final db = RegisterDatabase(NativeDatabase.memory());
     await fixture.prepare(db);
     final setup = (await db.installation())!;
-    final register = RegisterController(db)
+    final register = _EventRegister(db)
       ..snapshot.value = fixture.snapshot('morning')
       ..operator.value = await db.operatorById('owner')
       ..installation.value = setup.copyWith(
@@ -122,6 +133,10 @@ void main() {
     expect(service.unaccepted, 1);
     expect(service.live.value, isTrue);
     expect(service.notification.value, isNull); // Startup is not a new order.
+    expect(soundCount, 0);
+    sockets.last.add(jsonEncode({'type': 'exchange_rate.changed'}));
+    await until(() => register.rateRefreshes == 1);
+    expect(service.notification.value, isNull);
     expect(soundCount, 0);
     sockets.last.add(
       jsonEncode({

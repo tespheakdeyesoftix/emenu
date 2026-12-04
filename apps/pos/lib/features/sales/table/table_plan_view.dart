@@ -58,7 +58,8 @@ class TablePlanView extends GetView<SaleController> {
               configuredColors: service.config['table_status_colors'],
               initialGroupId: groupId,
               onGroupChanged: (id) => service.tableGroupId.value = id,
-              tableStatus: service.tableStatus,
+              tableStatus: (table) =>
+                  service.tableStatus(table, showBooking: true),
               onTableTap: service.canOpenTable ? controller.openTable : null,
             ),
           );

@@ -117,6 +117,7 @@ extension LocalTransactionReset on RegisterDatabase {
       await delete(receiptPrints).go();
       await delete(kitchenPrintJobs).go();
       await delete(storeOperatingEvents).go();
+      await customStatement('DELETE FROM telegram_notification_outbox');
       await customStatement('DELETE FROM paid_correction_archive');
       await customStatement('DELETE FROM order_sync_reconciliations');
       await customStatement('DELETE FROM cart_item_deletions');

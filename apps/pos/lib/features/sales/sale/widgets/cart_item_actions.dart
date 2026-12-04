@@ -27,37 +27,47 @@ class CartItemActions extends GetView<SaleController> {
       child: Row(
         spacing: 12,
         children: [
-          Icon(icon, size: 18, color: enabled ? null : Theme.of(context).disabledColor),
+          Icon(
+            icon,
+            size: 18,
+            color: enabled ? null : Theme.of(context).disabledColor,
+          ),
           Flexible(child: Text(label.tr)),
         ],
       ),
     );
-    Widget button(String label, VoidCallback? action, {bool danger = false}) => Expanded(
-      child: OutlinedButton(
-        style: OutlinedButton.styleFrom(
-          backgroundColor: danger && editable ? colors.error : null,
-          foregroundColor: danger && editable ? colors.onError : null,
-          side: danger && editable ? BorderSide.none : null,
-          padding: const EdgeInsets.symmetric(horizontal: 3),
-          minimumSize: const Size(0, 34),
-          shape: const StadiumBorder(),
-        ),
-        onPressed: editable ? action : null,
-        child: Text(label.tr, textAlign: TextAlign.center),
-      ),
-    );
-    return Row(
+    Widget button(String label, VoidCallback? action, {bool danger = false}) =>
+        OutlinedButton(
+          style: OutlinedButton.styleFrom(
+            backgroundColor: danger && editable ? colors.error : null,
+            foregroundColor: danger && editable ? colors.onError : null,
+            side: danger && editable ? BorderSide.none : null,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            minimumSize: const Size(48, 34),
+            shape: const StadiumBorder(),
+          ),
+          onPressed: editable ? action : null,
+          child: Text(label.tr, textAlign: TextAlign.center),
+        );
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
       spacing: 4,
+      runSpacing: 4,
       children: [
         button(
           'cart_price',
-          enhanced && !line.isFree && service.allowsAction("allow_change_product_price")
+          enhanced &&
+                  !line.isFree &&
+                  service.allowsAction("allow_change_product_price")
               ? () => controller.editPrice(context, line)
               : null,
         ),
         button(
           'cart_qty',
-          line.canEditQuantity ? () => controller.editQuantity(context, line) : null,
+          line.canEditQuantity
+              ? () => controller.editQuantity(context, line)
+              : null,
         ),
         button(
           'cart_reorder',
@@ -65,7 +75,11 @@ class CartItemActions extends GetView<SaleController> {
               ? null
               : () => controller.reorderLine(line),
         ),
-        button('cart_delete', () => controller.deleteLine(context, line), danger: true),
+        button(
+          'cart_delete',
+          () => controller.deleteLine(context, line),
+          danger: true,
+        ),
         PopupMenuButton<CartAction>(
           tooltip: 'cart_more'.tr,
           enabled: editable,
@@ -77,7 +91,9 @@ class CartItemActions extends GetView<SaleController> {
               CartAction.free,
               line.isFree ? Icons.undo_rounded : Icons.card_giftcard_outlined,
               line.isFree ? 'cart_restore_price' : 'cart_mark_free',
-              enabled: service.allowsAction('allow_free_item') && (line.isFree ? enhanced : service.supportsFreeItemReasons),
+              enabled:
+                  service.allowsAction('allow_free_item') &&
+                  (line.isFree ? enhanced : service.supportsFreeItemReasons),
             ),
             menuItem(
               CartAction.note,
@@ -89,8 +105,10 @@ class CartItemActions extends GetView<SaleController> {
               CartAction.discount,
               line.hasDiscount ? Icons.undo_rounded : Icons.percent_rounded,
               line.hasDiscount ? 'cart_cancel_discount' : 'cart_discount',
-              enabled: service.allowsAction('allow_discount_on_item') && (line.hasDiscount ||
-                  (!line.isFree && service.supportsItemDiscountDetails)),
+              enabled:
+                  service.allowsAction('allow_discount_on_item') &&
+                  (line.hasDiscount ||
+                      (!line.isFree && service.supportsItemDiscountDetails)),
             ),
           ],
           icon: const Icon(Icons.more_horiz),

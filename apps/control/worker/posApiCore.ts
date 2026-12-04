@@ -38,8 +38,10 @@ export type PosIdentity = {
   profile_id: string | null;
   timezone: string;
   currency: PosCurrency;
-  secondary_exchange_rate: number;
+  secondary_exchange_rate: string | number;
   catalog_version: number;
+  customer_directory_version: number;
+  online_orders_version: number;
   pricing_mode: string;
   default_price_list_id: string | null;
   credential_version: string;
@@ -137,6 +139,24 @@ export function errorResponse(error: unknown): Response {
   const limit = planLimitError(error);
   if (limit) return respond(limit, 409);
   const message = String(error);
+  if (message.includes("TENANT_REFERENCE_INVALID"))
+    return respond({ code: "TENANT_REFERENCE_INVALID", error: "A related record does not belong to this business. Refresh and retry." }, 409);
+  if (message.includes('CURRENCY_EXCHANGE_APPEND_ONLY'))
+    return respond({ code: 'CURRENCY_EXCHANGE_APPEND_ONLY', error: 'Exchange rate history cannot be edited or deleted. Add a new record to change the rate.' }, 409);
+  if (message.includes('CUSTOMER_CREDIT_')) {
+    const code = message.includes('CUSTOMER_CREDIT_OVERPAYMENT') ? 'CUSTOMER_CREDIT_OVERPAYMENT'
+      : message.includes('CUSTOMER_CREDIT_ALLOCATED') ? 'CUSTOMER_CREDIT_ALLOCATED'
+      : message.includes('CUSTOMER_CREDIT_CUSTOMER_IN_USE') ? 'CUSTOMER_CREDIT_CUSTOMER_IN_USE'
+      : message.includes('CUSTOMER_CREDIT_IMMUTABLE') ? 'CUSTOMER_CREDIT_IMMUTABLE' : 'CUSTOMER_CREDIT_INVOICE_INVALID';
+    const messages = {
+      CUSTOMER_CREDIT_OVERPAYMENT: 'An invoice balance changed or an allocation exceeds the amount owed. Refresh and retry.',
+      CUSTOMER_CREDIT_ALLOCATED: 'Void the allocated customer repayments before reopening, cancelling or reversing this invoice.',
+      CUSTOMER_CREDIT_CUSTOMER_IN_USE: 'This customer has an outstanding credit balance or repayment history and cannot be deleted.',
+      CUSTOMER_CREDIT_IMMUTABLE: 'Posted repayments and invoice allocations cannot be edited. Void the repayment with a reason and record a replacement.',
+      CUSTOMER_CREDIT_INVOICE_INVALID: 'Choose an outstanding invoice belonging to this customer, business and currency.',
+    };
+    return respond({ code, error: messages[code] }, 409);
+  }
   if (message.includes("DOCUMENT_SERIES_IN_USE"))
     return respond({code:"DOCUMENT_SERIES_IN_USE",error:"This series is used by a profile or reserved numbers. Keep its document table and change profile selections before deleting it."},409);
   if (message.includes("INVALID_DOCUMENT_SERIES"))

@@ -199,11 +199,16 @@ Widget editText(
   int? maxLength,
   String? currency,
   bool optional = false,
+  Widget? suffixIcon,
 }) {
   return TextFormField(
     key: ValueKey('${row['id'] ?? ''}-$key'),
     initialValue: row[key]?.toString() ?? '',
-    decoration: InputDecoration(labelText: label.tr, suffixText: currency),
+    decoration: InputDecoration(
+      labelText: label.tr,
+      suffixText: currency,
+      suffixIcon: suffixIcon,
+    ),
     maxLines: lines,
     maxLength: maxLength,
     keyboardType: numeric

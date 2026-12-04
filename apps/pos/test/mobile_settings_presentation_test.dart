@@ -116,6 +116,24 @@ void main() {
             .first;
         expect(tester.getSize(page), size, reason: name);
         expect(tester.takeException(), isNull, reason: name);
+        if (name == 'kitchen') {
+          final toggle = find.widgetWithText(
+            SwitchListTile,
+            'Show ticket title',
+          );
+          final title = find.widgetWithText(TextFormField, 'Ticket title');
+          expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+          await Scrollable.ensureVisible(
+            tester.element(toggle),
+            alignment: .5,
+          );
+          await tester.pump();
+          await tester.tap(toggle);
+          await tester.pump();
+          expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+          expect(tester.widget<TextFormField>(title).enabled, isFalse);
+          expect(find.text('Kitchen Order'), findsOneWidget);
+        }
         await tester.tap(find.byType(BackButton));
         await tester.pumpAndSettle();
         expect(find.byType(AppBar), findsNothing, reason: name);

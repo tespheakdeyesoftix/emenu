@@ -98,7 +98,7 @@
         >
       </div>
     </section>
-    <Alert v-if="optionsError" theme="amber" :title="optionsError" /><Alert
+    <Alert
       v-if="error"
       theme="red"
       :title="error"
@@ -482,7 +482,6 @@ const {
   list,
   busy,
   error,
-  optionsError,
   metrics,
   breakdown,
   drawers,

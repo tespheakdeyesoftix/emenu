@@ -8,6 +8,7 @@ import type {
   OperationsPage,
 } from "../../../../../../shared/posOperations";
 import { useAdminStore } from "../../../stores/admin";
+import { useDefaultBranchFilter } from "../../../composables/useDefaultBranchFilter";
 import {
   formatBusinessDate,
   formatSaleTimestamp,
@@ -27,7 +28,7 @@ export function useOperationsList(kind: OperationKind) {
   const search = ref("");
   const dateRange = ref<DateRangeValue>([]);
   const status = ref("");
-  const branchId = ref("");
+  const branchId = useDefaultBranchFilter();
   const profileId = ref("");
   const records = ref<OperationRecord[]>([]);
   const options = ref<OperationOptions>({ branches: [], profiles: [] });

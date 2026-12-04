@@ -26,6 +26,7 @@ class TableBillsDialog extends StatelessWidget {
     this.onViewServerBill,
     this.canMerge,
     this.onRequestBills,
+    this.bookingCard,
   });
 
   final String tableName;
@@ -38,6 +39,7 @@ class TableBillsDialog extends StatelessWidget {
   final void Function(BuildContext, TablePendingBill)? onViewServerBill;
   final bool Function(TablePendingBill)? canMerge;
   final VoidCallback? onRequestBills;
+  final Widget? bookingCard;
 
   @override
   Widget build(BuildContext context) {
@@ -89,6 +91,7 @@ class TableBillsDialog extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             spacing: 8,
             children: [
+              ?bookingCard,
               if (hasDraft)
                 ListTile(
                   leading: const Icon(Icons.edit_note),

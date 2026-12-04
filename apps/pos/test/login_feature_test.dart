@@ -43,7 +43,7 @@ const _installation = RegisterInstallation(
 );
 
 class _LoginRegister extends RegisterController {
-  _LoginRegister(super.database);
+  _LoginRegister(super.database, {super.now});
 
   String? connectedOrigin;
 
@@ -91,12 +91,16 @@ void main() {
   late String role;
   late String selectedProfile;
   late Map<String, String> tableModes;
+  late DateTime signInClock;
+  late Duration passwordLifetime;
   String? failCatalog;
 
   setUp(() {
     FlutterSecureStorage.setMockInitialValues({});
     database = RegisterDatabase(NativeDatabase.memory());
-    register = _LoginRegister(database);
+    signInClock = DateTime.now().toUtc();
+    passwordLifetime = const Duration(hours: 12);
+    register = _LoginRegister(database, now: () => signInClock);
     register.stage.value = RegisterStage.activation;
     requests = [];
     profiles = [
@@ -134,9 +138,7 @@ void main() {
         ApiEndpoint.profiles => {'profiles': profiles, 'has_more': false},
         ApiEndpoint.sessions => {
           'token': '$selectedProfile-token',
-          'expires_at': DateTime.now()
-              .add(const Duration(hours: 1))
-              .toIso8601String(),
+          'expires_at': signInClock.add(passwordLifetime).toIso8601String(),
         },
         ApiEndpoint.context => {
           'business': {
@@ -199,7 +201,7 @@ void main() {
     Get.reset();
     service.onClose();
     client.close();
-    await register.network.close();
+    await register.stop();
     await database.close();
   });
 
@@ -211,6 +213,84 @@ void main() {
   Future<void> pair(StoreInvitation invite) => service.pairFromLogin(
     code: invite.encode(), label: 'Order phone',
     identifier: 'owner@example.test', password: 'secret');
+
+  Future<void> signIn() => service.signIn(
+    _installation.apiOrigin,
+    'shop',
+    'owner@example.test',
+    'secret',
+  );
+
+  test('password sign-in survives restart and logout clears it', () async {
+    await signIn();
+    final setup = register.installation.value!;
+    final saved = (await register.access.rememberedSignIn(setup))!;
+    expect(saved.operatorId, 'owner');
+    expect(saved.expiresAt, signInClock.add(const Duration(hours: 12)));
+    await register.stop();
+
+    signInClock = signInClock.add(const Duration(hours: 11));
+    final restarted = _LoginRegister(database, now: () => signInClock);
+    addTearDown(restarted.stop);
+    await restarted.initializeRegister();
+    expect(restarted.stage.value, RegisterStage.ready);
+    expect(restarted.operator.value?.id, 'owner');
+    expect(await restarted.access.rememberedSignIn(setup), saved);
+
+    await restarted.lock();
+    final loggedOut = _LoginRegister(database, now: () => signInClock);
+    addTearDown(loggedOut.stop);
+    await loggedOut.initializeRegister();
+    expect(loggedOut.stage.value, RegisterStage.locked);
+    expect(loggedOut.operator.value, isNull);
+    expect(await loggedOut.access.rememberedSignIn(setup), isNull);
+    expect(
+      await service.lastPasswordAccount(setup.businessId),
+      'owner@example.test',
+    );
+  });
+
+  test('expired password sign-in is cleared at startup', () async {
+    passwordLifetime = const Duration(hours: 2);
+    await signIn();
+    await register.stop();
+    signInClock = signInClock.add(passwordLifetime);
+
+    final restarted = _LoginRegister(database, now: () => signInClock);
+    addTearDown(restarted.stop);
+    await restarted.initializeRegister();
+    expect(restarted.stage.value, RegisterStage.locked);
+    expect(restarted.operator.value, isNull);
+    expect(restarted.message.value, 'register_session_expired');
+    expect(
+      await restarted.access.rememberedSignIn(restarted.installation.value!),
+      isNull,
+    );
+  });
+
+  test('PIN starts a new 12-hour session and expiry keeps the draft', () async {
+    await signIn();
+    await register.configurePin('123456');
+    await register.lock();
+    signInClock = signInClock.add(const Duration(hours: 13));
+    await service.unlock('owner', '123456');
+
+    final setup = register.installation.value!;
+    final deadline = signInClock.add(const Duration(hours: 12));
+    expect((await register.access.rememberedSignIn(setup))?.expiresAt, deadline);
+    register.add(CartLine(register.products.single));
+    expect(register.cart, hasLength(1));
+    signInClock = deadline.subtract(const Duration(seconds: 1));
+    await register.checkSignInExpiry();
+    expect(register.stage.value, RegisterStage.ready);
+
+    signInClock = deadline;
+    await register.checkSignInExpiry();
+    expect(register.stage.value, RegisterStage.locked);
+    expect(register.message.value, 'register_session_expired');
+    expect(await register.access.rememberedSignIn(setup), isNull);
+    expect(await database.cartDraft('owner', setup.profileId), isNotNull);
+  });
 
   test('first-open pairing rejects legacy QR before authentication', () async {
     await expectLater(pair(setupInvite(setup: null)), throwsFormatException);
@@ -534,6 +614,7 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
       await tester.pumpAndSettle();
+      await tester.runAsync(register.stop);
     },
   );
 

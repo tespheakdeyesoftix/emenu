@@ -1,3 +1,4 @@
+import { exchangeRateLabel } from "../exchangeRate";
 import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
 import timezone from "dayjs/plugin/timezone";
@@ -34,6 +35,9 @@ export function receiptFieldFormatter(
   return (key, row) => {
     const original = row[key] ?? "";
     if (!original) return "";
+    if (key === "sale.secondary_exchange_rate") return exchangeRateLabel(original, base);
+    if (key === "business.secondary_exchange_rate") return exchangeRateLabel(original, sale["business.currency"]);
+    if (key === "cashier_shift.exchange_rate") return exchangeRateLabel(original, sale["cashier_shift.base_currency"]);
     if (formats.date_format && (key === "bill.date" || dateField.test(key))) {
       const raw =
         key === "bill.date"

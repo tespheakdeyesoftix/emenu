@@ -58,12 +58,17 @@
             <div>
               <dt>{{ copy.arrival }}</dt>
               <dd class="m-0 font-bold">
-                {{ receipt.arrivalDate }} · {{ receipt.arrivalTime }}
+                {{ receipt.arrivalDate.split("-").reverse().join("/") }} ·
+                {{ receipt.arrivalTime }}
               </dd>
             </div>
             <div>
               <dt>{{ copy.pax }}</dt>
               <dd class="m-0 font-bold">{{ receipt.pax }}</dd>
+              <dd class="m-0 text-sm">
+                {{ copy.adults }} · {{ receipt.adults }} / {{ copy.children }} ·
+                {{ receipt.children }}
+              </dd>
             </div>
           </dl>
         </div>
@@ -79,6 +84,28 @@
         </div>
         <form v-else class="mt-4" @submit.prevent="submit">
           <fieldset :disabled="sending" class="m-0 grid gap-4 border-0 p-0">
+            <div class="grid gap-4 sm:grid-cols-2">
+              <label
+                >{{ copy.phone }}
+                <input
+                  v-model="guestPhone"
+                  class="booking-field"
+                  type="tel"
+                  autocomplete="tel"
+                  maxlength="32"
+                  required
+                />
+              </label>
+              <label
+                >{{ copy.name }} <span class="text-black/55">({{ copy.optional }})</span>
+                <input
+                  v-model="guestName"
+                  class="booking-field"
+                  autocomplete="name"
+                  maxlength="100"
+                />
+              </label>
+            </div>
             <div class="grid gap-4 sm:grid-cols-2">
               <label
                 >{{ copy.date }}
@@ -125,37 +152,53 @@
             </p>
             <div class="grid gap-4 sm:grid-cols-2">
               <label
-                >{{ copy.name }}
-                <input
-                  v-model="guestName"
+                >{{ copy.adults }}
+                <select
+                  id="booking-adults"
+                  v-model.number="adults"
                   class="booking-field"
-                  autocomplete="name"
-                  maxlength="100"
                   required
-                />
-              </label>
-              <label
-                >{{ copy.phone }}
-                <input
-                  v-model="guestPhone"
-                  class="booking-field"
-                  type="tel"
-                  autocomplete="tel"
-                  maxlength="32"
-                  required
-                />
-              </label>
-            </div>
-            <div class="grid gap-4 sm:grid-cols-2">
-              <label
-                >{{ copy.pax }} ({{ config.minPax }}–{{ config.maxPax }})
-                <select v-model="pax" class="booking-field" required>
-                  <option :value="null" disabled>{{ copy.selectPax }}</option>
+                >
                   <option v-for="size in partySizes" :key="size" :value="size">
                     {{ size }}
                   </option>
                 </select>
               </label>
+              <label
+                >{{ copy.children }}
+                <select
+                  id="booking-children"
+                  v-model.number="children"
+                  class="booking-field"
+                  required
+                >
+                  <option v-for="size in partySizes" :key="size" :value="size">
+                    {{ size }}
+                  </option>
+                </select>
+              </label>
+            </div>
+            <div
+              class="flex items-center justify-between rounded-xl bg-cream px-3 py-2"
+            >
+              <span
+                >{{ copy.pax }} ({{ config.minPax }}–{{ config.maxPax }})</span
+              >
+              <output
+                id="booking-party-size"
+                for="booking-adults booking-children"
+                class="font-bold tabular-nums"
+                >{{ pax }}</output
+              >
+            </div>
+            <p
+              v-if="!partyAllowed"
+              class="m-0 text-sm text-amber-800"
+              role="status"
+            >
+              {{ copy.invalidParty }}
+            </p>
+            <div>
               <label
                 >{{ copy.preference }}
                 <select v-model="preference" class="booking-field">
@@ -231,9 +274,8 @@
               :disabled="
                 !accepted ||
                 !arrivalTime ||
-                pax === null ||
-                !guestName.trim() ||
-                !guestPhone.trim() ||
+                !partyAllowed ||
+                !bookingPhone(guestPhone) ||
                 slotsLoading
               "
             >
@@ -248,8 +290,9 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import {
+  bookingPhone,
   bookingPreferences,
   type BookingBranch,
   type BookingLanguage,
@@ -280,6 +323,7 @@ type ErrorKey =
 
 const apiBase = import.meta.env.VITE_API_BASE_URL || "http://localhost:8787";
 const route = useRoute();
+const router = useRouter();
 const languages = ["km", "en"] as const;
 const language = ref<BookingLanguage>(
   localStorage.getItem("angkor_emenu_language") === "en" ? "en" : "km",
@@ -300,21 +344,30 @@ const slotsLoading = ref(false);
 const slotsRevision = ref(0);
 const arrivalDate = ref("");
 const arrivalTime = ref("");
-const pax = ref<number | null>(null);
+const adults = ref(1);
+const children = ref(0);
+const pax = computed(() => adults.value + children.value);
+const partyAllowed = computed(
+  () =>
+    !!config.value &&
+    pax.value >= config.value.minPax &&
+    pax.value <= config.value.maxPax,
+);
 const guestName = ref("");
 const guestPhone = ref("");
 const preference = ref("");
 const preferenceText = ref("");
 const note = ref("");
 const accepted = ref(false);
-const partySizes = computed(() => {
-  if (!config.value) return [];
-  const { minPax, maxPax } = config.value;
-  return Array.from(
-    { length: maxPax - minPax + 1 },
-    (_, index) => minPax + index,
-  );
-});
+const partySizes = computed(() =>
+  Array.from(
+    {
+      length:
+        Math.max(config.value?.maxPax ?? 0, adults.value, children.value) + 1,
+    },
+    (_, count) => count,
+  ),
+);
 const showNoSlots = computed(
   () =>
     arrivalDate.value &&
@@ -361,11 +414,6 @@ function setConfig(value: Config) {
   if (config.value && config.value.terms.version !== value.terms.version)
     accepted.value = false;
   config.value = value;
-  if (
-    pax.value !== null &&
-    (pax.value < value.minPax || pax.value > value.maxPax)
-  )
-    pax.value = null;
 }
 
 function retrySlots() {
@@ -407,10 +455,17 @@ watch(
       if (signal.aborted) return;
       slug.value = business;
       businessName.value = result.businessName;
-      if ("branches" in result) branches.value = result.branches;
-      else {
+      if ("branches" in result) {
+        if (result.branches.length === 1 && branch === null) {
+          await router.replace({
+            path: route.path,
+            query: { ...route.query, branch: result.branches[0].slug },
+          });
+        } else branches.value = result.branches;
+      } else {
         setConfig(result);
-        pax.value = result.minPax;
+        adults.value = result.minPax;
+        children.value = 0;
         arrivalDate.value = result.today;
       }
     } catch (error) {
@@ -464,7 +519,7 @@ async function submit() {
   if (
     !accepted.value ||
     !config.value ||
-    pax.value === null ||
+    !partyAllowed.value ||
     !slots.value.includes(arrivalTime.value) ||
     sending.value
   )
@@ -473,6 +528,8 @@ async function submit() {
   const data = {
     arrivalDate: arrivalDate.value,
     arrivalTime: arrivalTime.value,
+    adults: adults.value,
+    children: children.value,
     pax: pax.value,
     guestName: guestName.value.trim(),
     guestPhone: guestPhone.value.trim(),

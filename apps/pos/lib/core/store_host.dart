@@ -24,6 +24,7 @@ class StoreHost {
     this.reloadProfile,
     this.readServerSaleHistory,
     this.requestCustomerDirectory,
+    this.syncBookingDrafts,
     this.discoveryName,
     this.onError,
     PrinterQueue? printerQueue,
@@ -46,6 +47,7 @@ class StoreHost {
   readServerSaleHistory;
   final Future<Json> Function(String operatorId, String profileId, Json input)?
   requestCustomerDirectory;
+  final void Function(String operatorId, String profileId)? syncBookingDrafts;
   final void Function(Object error)? onError;
   final Future<String?> Function()? discoveryName;
 
@@ -464,10 +466,12 @@ class StoreHost {
   }
 
   Future<Json> _state(String hash, Json body) async {
+    final staff = await _db.storeStaff(hash);
+    final setup = await _db.installation();
+    if (staff == null || setup == null) throw _unauthorized;
+    final profileId = staff.profileId ?? setup.profileId;
+    syncBookingDrafts?.call(staff.grant.operatorId, profileId);
     if (body['reload_menu'] == true) {
-      final staff = await _db.storeStaff(hash);
-      final setup = await _db.installation();
-      if (staff == null || setup == null) throw _unauthorized;
       final reload = reloadProfile;
       if (reload == null) {
         throw const PosApiError(
@@ -477,7 +481,7 @@ class StoreHost {
         );
       }
       // Network I/O must finish outside the state transaction.
-      await reload(staff.grant.operatorId, staff.profileId ?? setup.profileId);
+      await reload(staff.grant.operatorId, profileId);
     }
     final state = await _cachedState(
       hash,
@@ -539,7 +543,8 @@ class StoreHost {
       },
     };
     final version =
-        '${cached.payload.hashCode}-${jsonEncode(snapshot['context']).hashCode}';
+        '${cached.payload.hashCode}-${jsonEncode(snapshot['context']).hashCode}'
+        '-${jsonEncode(snapshot['tables']).hashCode}';
     final bills =
         await (_db.select(_db.heldBills)
               ..where((row) => row.profileId.equals(profileId))

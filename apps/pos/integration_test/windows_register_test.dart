@@ -299,30 +299,26 @@ void _testSubscriptionQuota(String fixture) {
       final scenario = _RegisterUi(tester, controller);
       Get.put(LoginService(controller, activationOrigin: origin.origin));
       try {
-        await tester.pumpWidget(const PosApp());
+        await tester.pumpWidget(const PosApp(initialLocale: Locale('en')));
         await scenario.waitFor(
           () => controller.stage.value == RegisterStage.activation,
           'register activation',
         );
-        if (Get.locale?.languageCode != 'en') {
-          await scenario.tap(find.widgetWithText(TextButton, 'EN'));
-        }
         expect(find.text('API address'), findsNothing);
         expect(find.text('Business slug'), findsNothing);
         await scenario.enter('Registered email or phone', business['email'] as String);
         await scenario.enter('Password', input['password'] as String);
         await scenario.press('Sign in');
         await scenario.waitFor(
-          () => controller.stage.value == RegisterStage.selectProfile,
-          'profile selection',
+          () =>
+              controller.stage.value == RegisterStage.ready &&
+              !controller.busy.value,
+          'automatic activation of the only eligible profile',
         );
-        expect(
-          Get.find<LoginService>().profiles.map((profile) => profile['id']),
-          [business['profileId']],
-        );
-        await scenario.enrollPin(_ownerPin);
+        expect(controller.installation.value?.profileId, business['profileId']);
         expect(controller.installation.value?.businessId, business['id']);
         expect(controller.online.value, isTrue);
+        await scenario.setUpOfferedPin(_ownerPin);
 
         Future<void> sellOne() async {
           await scenario.tap(find.widgetWithText(ProductCard, 'Quota coffee'));
@@ -334,6 +330,10 @@ void _testSubscriptionQuota(String fixture) {
               matching: _filled('Pay'),
             ),
           );
+          await scenario.tap(
+            find.widgetWithText(OutlinedButton, 'Cash').hitTestable(),
+          );
+          await scenario.press('Confirm');
         }
 
         await sellOne();
@@ -351,15 +351,22 @@ void _testSubscriptionQuota(String fixture) {
           'second sale quota rejection',
         );
         await scenario.tap(find.byTooltip('Sales'));
-        expect(
-          find.text('The business has reached its daily POS sales limit'),
-          findsOneWidget,
+        await scenario.waitFor(
+          () => find.byTooltip('Synced').evaluate().length == 1 &&
+              find.byTooltip('Review').evaluate().length == 1,
+          'separate synced and quota-rejected sales in history',
         );
-        expect(find.text('Synced'), findsOneWidget);
-        expect(find.text('Review'), findsOneWidget);
+        await scenario.tap(find.text('Review'));
+        await scenario.waitFor(
+          () => find.text('The business has reached its daily POS sales limit')
+              .evaluate().isNotEmpty,
+          'quota rejection in the sale details',
+        );
       } finally {
         await tester.pumpWidget(const SizedBox.shrink());
-        Get.delete<RegisterController>(force: true);
+        await controller.stop();
+        await Get.deleteAll(force: true);
+        Get.reset();
         await database.close();
         await vault.clean([business['ownerId'] as String]);
         await folder.delete(recursive: true);
@@ -457,6 +464,10 @@ class _RegisterUi {
       () => register.stage.value == RegisterStage.ready && !register.busy.value,
       'password sign-in',
     );
+    await setUpOfferedPin(pin);
+  }
+
+  Future<void> setUpOfferedPin(String pin) async {
     await press('Set PIN');
     await enter('6-digit PIN', pin);
     await enter('Confirm PIN', pin);

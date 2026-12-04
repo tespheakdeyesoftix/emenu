@@ -1,7 +1,8 @@
 import { pendingSaleStatuses } from "../../../shared/pendingSales";
+import { posExchangeRateString } from './currencyExchanges';
 import { readSaleActivity } from "../../../shared/saleActivity";
 import { duplicateSaleDocuments } from "./adminSaleNumbering";
-import { salePaymentFieldsSql } from "./adminSalePayments";
+import { salePaidMinorSql, salePaymentFieldsSql } from "./adminSalePayments";
 import { chooseDeliveryCompany, deliveryCompanyNameSql } from "./posDeliveryCompanies";
 import { issueDocuments } from "./posDocumentNumbers";
 import { chooseSaleType, guardSaleTypes, saleTypeNameSql } from "./posSaleTypes";
@@ -60,10 +61,10 @@ const salesColumns = `id sale_type delivery_company document_number branch_id pr
   table_label guest_cover customer_id customer_name note reason created_at created_by updated_at updated_by settled_at settled_by
   split_root_id split_rounding_minor`;
 const lineColumns = `id line_number product_id revenue_group product_code product_name portion_id portion_name
-  price_list_id quantity unit_price_minor ${amountFields} note price_change_reason free_reason discount_bps discount_note`;
+  price_list_id quantity unit unit_price_minor ${amountFields} note price_change_reason free_reason discount_bps discount_note`;
 const savedLineColumns = `${lineColumns} base_price_override_minor is_free allow_discount`;
 const paymentColumns = `id line_number payment_type_id payment_type_name payment_kind currency
-  entry_type amount_minor reference reverses_payment_id`;
+  entry_type amount_minor reference reverses_payment_id payment_type_group`;
 const reversalId = "(SELECT r.id FROM sales r WHERE r.reverses_sale_id=s.id)";
 const orderColumns = "line_key order_session ordered_at ordered_by ordered_by_name";
 const lineJson = jsonRow("l", `${lineColumns} ${calculatedAmounts} status ${orderColumns} void_reason`, {
@@ -110,6 +111,9 @@ const saleJson = jsonRow("s", salesColumns, {
       WHERE l.sale_id=s.id AND l.status<>'void'), 0) END`,
   reversed_by_sale_id: reversalId,
   receipt: "json(s.receipt_json)",
+  booking: `json((SELECT json_object('id',b.id,'status',b.status,'arrival_date',b.arrival_date,
+    'arrival_time',b.arrival_time,'guest_name',b.guest_name)
+    FROM bookings b WHERE b.sale_id=s.id AND b.business_id=s.business_id AND b.branch_id=s.branch_id))`,
   lines: `json((SELECT json_group_array(${lineJson} ORDER BY l.line_number) FROM sale_products l WHERE l.sale_id=s.id AND l.status<>'void'))`,
   voided_lines: `json((SELECT json_group_array(${lineJson} ORDER BY l.ordered_at,l.rowid) FROM sale_products l WHERE l.sale_id=s.id AND l.status='void'))`,
   payments: `json((SELECT json_group_array(${paymentJson} ORDER BY p.line_number) FROM active_sale_payments p WHERE p.sale_id=s.id))`,
@@ -264,20 +268,20 @@ export async function readBusinessSaleFilterOptions(db: D1Database, businessId: 
   const [customers,tables,branches,profiles,saleTypes,paymentTypes] = await db.batch([
     sql(db, `WITH history AS (
       SELECT customer_id,customer_name,row_number() OVER (PARTITION BY customer_id ORDER BY created_at DESC,id DESC) AS position
-      FROM sales WHERE business_id=?1
+      FROM sales s WHERE s.business_id=?1
+        AND NOT EXISTS (SELECT 1 FROM pos_customers c WHERE c.business_id=?1 AND c.id=s.customer_id)
     ) SELECT id,name FROM pos_customers WHERE business_id=?1
-    UNION ALL SELECT customer_id AS id,customer_name AS name FROM history h WHERE position=1
-      AND NOT EXISTS (SELECT 1 FROM pos_customers c WHERE c.business_id=?1 AND c.id=h.customer_id)
+    UNION ALL SELECT customer_id AS id,customer_name AS name FROM history WHERE position=1
     ORDER BY name COLLATE NOCASE,id`,businessId),
     sql(db, `WITH history AS (
       SELECT s.table_id,s.table_code,s.table_label,b.name AS branch_name,
         row_number() OVER (PARTITION BY s.table_id ORDER BY s.created_at DESC,s.id DESC) AS position
       FROM sales s JOIN branches b ON b.business_id=s.business_id AND b.id=s.branch_id
       WHERE s.business_id=?1 AND s.table_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM restaurant_tables t WHERE t.business_id=?1 AND t.id=s.table_id)
     ) SELECT t.id,t.code,t.label,b.name AS branch_name FROM restaurant_tables t
       JOIN branches b ON b.business_id=t.business_id AND b.id=t.branch_id WHERE t.business_id=?1
-    UNION ALL SELECT table_id AS id,table_code AS code,table_label AS label,branch_name FROM history h WHERE position=1
-      AND NOT EXISTS (SELECT 1 FROM restaurant_tables t WHERE t.business_id=?1 AND t.id=h.table_id)
+    UNION ALL SELECT table_id AS id,table_code AS code,table_label AS label,branch_name FROM history WHERE position=1
     ORDER BY branch_name COLLATE NOCASE,code COLLATE NOCASE,id`,businessId),
     sql(db, "SELECT id,name FROM branches WHERE business_id=? ORDER BY name,id", businessId),
     sql(db, "SELECT id,name,branch_id FROM pos_profiles WHERE business_id=? ORDER BY name,id", businessId),
@@ -288,9 +292,9 @@ export async function readBusinessSaleFilterOptions(db: D1Database, businessId: 
         row_number() OVER (PARTITION BY p.payment_type_id ORDER BY COALESCE(s.settled_at,s.created_at) DESC,p.id DESC) AS position
       FROM active_sale_payments p JOIN sales s ON s.id=p.sale_id
       WHERE s.business_id=?1 AND p.entry_type<>'change'
+        AND NOT EXISTS (SELECT 1 FROM pos_payment_types t WHERE t.business_id=?1 AND t.id=p.payment_type_id)
     ) SELECT id,name,currency FROM pos_payment_types WHERE business_id=?1
-    UNION ALL SELECT payment_type_id AS id,payment_type_name AS name,currency FROM history h WHERE position=1
-      AND NOT EXISTS (SELECT 1 FROM pos_payment_types p WHERE p.business_id=?1 AND p.id=h.payment_type_id)
+    UNION ALL SELECT payment_type_id AS id,payment_type_name AS name,currency FROM history WHERE position=1
     ORDER BY name COLLATE NOCASE,id`, businessId),
   ]);
   return respond({customers:customers.results,tables:tables.results,branches:branches.results,profiles:profiles.results,sale_types:saleTypes.results,payment_types:paymentTypes.results});
@@ -302,8 +306,8 @@ export async function readBusinessSales(db: D1Database, url: URL, businessId: st
   const params = url.searchParams;
   const saleScope = choice(params.get("scope") ?? "all", "scope", ["all", "pending"] as const);
   if (saleScope === "pending") {
-    filters.push("s.status IN (" + pendingSaleStatuses.map(() => "?").join(",") + ")");
-    values.push(...pendingSaleStatuses);
+    // SQLite can use the pending-bills partial index when the predicate matches its definition.
+    filters.push("s.status IN (" + pendingSaleStatuses.map(status => `'${status}'`).join(",") + ")");
   }
   const status = params.get("status");
   const saleType = params.get("sale_type");
@@ -346,11 +350,29 @@ export async function readBusinessSales(db: D1Database, url: URL, businessId: st
   const sort=choice(params.get("sort_by")??"created_at","sort_by",Object.keys(businessSaleSorts) as (keyof typeof businessSaleSorts)[]);
   const direction=choice(params.get("sort_direction")??"desc","sort_direction",["asc","desc"] as const).toUpperCase();
   const {page,limit,offset}=pagination(url);
-  const scope=`FROM sales s LEFT JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id
-    JOIN branches b ON b.id=s.branch_id AND b.business_id=s.business_id WHERE ${filters.join(" AND ")}`;
-  const [rows,count]=await db.batch([
-    sql(db,`SELECT s.id,s.sale_type,s.delivery_company,${deliveryCompanyNameSql()} AS delivery_company_name,${saleTypeNameSql()} AS sale_type_name,
-      s.document_number,s.business_date,s.created_at,s.updated_at,s.settled_at,s.customer_id,s.customer_name,s.table_id,s.table_code,s.table_label,s.status,s.origin,s.created_source,${salePaymentFieldsSql()},
+  const names=`LEFT JOIN pos_profiles p ON p.id=s.profile_id AND p.business_id=s.business_id
+    JOIN branches b ON b.id=s.branch_id AND b.business_id=s.business_id`;
+  const pending = saleScope === "pending";
+  const scope=`FROM sales s ${pending ? "INDEXED BY idx_pos_open_bill_branch" : ""} ${query ? names : ""} WHERE ${filters.join(" AND ")}`;
+  const order=`${businessSaleSorts[sort]} ${direction},s.id ${direction}`;
+  const branch = params.get("branch_id") ?? "";
+  const onlyBranchAndScope = filters.length === 1 + Number(pending) + Number(Boolean(branch));
+  const countKey = [businessId, branch, pending ? "pending" : "sales"];
+  const readCount = "SELECT total FROM selling_list_counts WHERE business_id=? AND branch_scope=? AND kind=?";
+  // Initialize a frequently used total inside the same transaction as the page.
+  // Later sale writes maintain that total, including moves and checkouts.
+  const countQueries = onlyBranchAndScope ? [
+    sql(db, `INSERT OR IGNORE INTO selling_list_counts(business_id,branch_scope,kind,total)
+      SELECT ?,?,?,(SELECT COUNT(*) ${scope}) WHERE NOT EXISTS (${readCount})
+      AND (?='' OR EXISTS(SELECT 1 FROM branches WHERE business_id=? AND id=?))`,
+      ...countKey, ...values, ...countKey, branch, businessId, branch),
+    sql(db, readCount, ...countKey),
+  ] : [sql(db,`SELECT COUNT(*) AS total ${scope}`, ...values)];
+  const [rows,...counts]=await db.batch<Record<string, unknown>>([
+    sql(db,`WITH page_ids AS MATERIALIZED (SELECT s.id ${scope} ORDER BY ${order} LIMIT ? OFFSET ?),
+      page AS MATERIALIZED (SELECT s.id,${salePaidMinorSql()} AS paid_minor FROM page_ids CROSS JOIN sales s ON s.id=page_ids.id)
+      SELECT s.id,s.sale_type,s.delivery_company,${deliveryCompanyNameSql()} AS delivery_company_name,${saleTypeNameSql()} AS sale_type_name,
+      s.document_number,s.business_date,s.created_at,s.updated_at,s.settled_at,s.customer_id,s.customer_name,s.table_id,s.table_code,s.table_label,s.status,s.origin,s.created_source,${salePaymentFieldsSql("s","page.paid_minor")},
       s.currency,s.subtotal_minor,s.discount_minor,s.tax_1_amount,s.tax_2_amount,s.tax_3_amount,s.tax_mode,s.tax_rate_bps,
       s.guest_cover,s.note,s.reason,
       (SELECT w.document_number FROM working_days w WHERE w.id=s.working_day_id AND w.business_id=s.business_id) AS working_day_number,
@@ -358,11 +380,11 @@ export async function readBusinessSales(db: D1Database, url: URL, businessId: st
       COALESCE((SELECT u.display_name FROM users u JOIN memberships m ON m.user_id=u.id AND m.business_id=s.business_id WHERE u.id=s.created_by),s.created_by) AS created_by_name,
       COALESCE((SELECT u.display_name FROM users u JOIN memberships m ON m.user_id=u.id AND m.business_id=s.business_id WHERE u.id=s.settled_by),s.settled_by) AS settled_by_name,
       s.total_minor,s.total_amount,s.total_tax_amount,s.tip_minor,s.currency_rounding_minor,s.currency_rounding_rule,s.reverses_sale_id,${reversalId} AS reversed_by_sale_id,
-      b.name AS branch_name,p.name AS profile_name ${scope}
-      ORDER BY ${businessSaleSorts[sort]} ${direction},s.id ${direction} LIMIT ? OFFSET ?`,...values,limit,offset),
-    sql(db,`SELECT COUNT(*) AS total ${scope}`,...values),
+      b.name AS branch_name,p.name AS profile_name FROM page CROSS JOIN sales s ON s.id=page.id ${names}
+      ORDER BY ${order}`,...values,limit,offset),
+    ...countQueries,
   ]);
-  const total=Number((count.results[0] as {total:number}).total);
+  const total=Number(counts[counts.length - 1].results[0]?.total ?? 0);
   return respond({sales:rows.results,page,page_size:limit,total,has_more:offset+rows.results.length<total});
 }
 
@@ -487,6 +509,25 @@ export async function readSellingOverview(db: D1Database, businessId: string, da
   return respond({ business_date: date, currencies: results });
 }
 
+export async function readStoreBookingDrafts(context: PosContext, url: URL) {
+  const { db, identity, profile } = context;
+  const cursor = url.searchParams.get("after");
+  const after = cursor == null ? "" : recordId(cursor, "after");
+  const limit = 25;
+  const { results } = await sql(db, `SELECT s.id,${saleJson} AS value FROM sales s
+    JOIN pos_store_authorities a ON a.business_id=s.business_id AND a.branch_id=s.branch_id
+    WHERE s.business_id=? AND s.branch_id=? AND s.profile_id=? AND s.origin='pos' AND s.status='open'
+      AND json_extract(s.receipt_json,'$.store_booking_epoch')=a.epoch
+      AND s.id>? ORDER BY s.id LIMIT ?`,
+    identity.business_id, profile.branch_id, profile.id, after, limit + 1,
+  ).all<{ id: string; value: string }>();
+  const page = results.slice(0, limit);
+  return respond({
+    sales: page.map(row => JSON.parse(row.value)),
+    next_id: results.length > limit ? page.at(-1)!.id : null,
+  });
+}
+
 export async function readSales(context: PosContext, url: URL, id?: string) {
   const { db, identity, profile } = context;
   if (id) {
@@ -558,8 +599,10 @@ async function readActiveSales(context: PosContext, url: URL) {
     (!config.working_day_enabled || day)
     ? { profile_id: profile.id, kind, id: scopeId, opened_at: start }
     : null;
-  const paidScope = kind === "shift" ? "s.shift_id"
-    : kind === "working_day" ? "s.working_day_id" : "s.business_date";
+  const paidScope = kind === "shift" ? "shift_id"
+    : kind === "working_day" ? "working_day_id" : "business_date";
+  const paidIndex = kind === "shift" ? "idx_pos_sale_shift"
+    : kind === "working_day" ? "idx_register_paid_working_day" : "idx_pos_sale_history";
   const columns = salesColumns.split(/\s+/).map((column) => "s." + column).join(",");
   const from = url.searchParams.get("history_from");
   const to = url.searchParams.get("history_to");
@@ -592,16 +635,25 @@ async function readActiveSales(context: PosContext, url: URL) {
   const scope = archived
     ? { profile_id: profile.id, kind: "archive", id: profile.id }
     : activeScope;
+  // Match each live status with its own index. A single OR over all statuses
+  // otherwise walks the register's archived sales on every history refresh.
+  const profileScope = "business_id=?1 AND profile_id=?2 AND origin='pos'";
   const periodFilter = clauses.length
     ? [...clauses, ...(archived ? ["s.status IN ('paid','cancelled')"] : [])].join(" AND ")
-    : `(s.status IN ('open','submitted','bill_requested') OR (s.status='paid' AND ${paidScope}=?)
-        OR (s.status='cancelled' AND julianday(s.updated_at)>=julianday(?) AND julianday(s.updated_at)<=julianday(?)))`;
+    : `s.rowid IN (
+        SELECT rowid FROM sales INDEXED BY idx_register_pending_sales WHERE ${profileScope} AND status IN ('open','submitted','bill_requested')
+        UNION ALL SELECT rowid FROM sales INDEXED BY ${paidIndex} WHERE ${profileScope} AND status='paid' AND ${paidScope}=?4
+        UNION ALL SELECT rowid FROM sales INDEXED BY idx_register_cancelled_sales WHERE ${profileScope} AND status='cancelled'
+          AND julianday(updated_at) BETWEEN julianday(?5) AND julianday(?6))`;
   const periodValues = clauses.length ? bindings : [activeScope?.id ?? null, activeScope?.opened_at ?? null, context.now];
   const requestedIds = url.searchParams.get("history_ids")?.split(",") ?? [];
   if (requestedIds.length > 20) invalid("Request up to 20 sales");
   for (const id of requestedIds) recordId(id, "history_id");
   const idFilter = requestedIds.length ? ` AND s.id IN (${requestedIds.map(() => "?").join(",")})` : "";
-  const where = `FROM sales s WHERE s.business_id=? AND s.profile_id=? AND s.origin='pos' AND ? IS NOT NULL AND ${periodFilter}${idFilter}`;
+  // The live candidate rowids are already tenant/profile scoped. Repeating
+  // those filters outside the subquery makes SQLite range-scan the archive.
+  const outerScope = clauses.length ? "s.business_id=?1 AND s.profile_id=?2 AND s.origin='pos' AND " : "";
+  const where = `FROM sales s WHERE ${outerScope}?3 IS NOT NULL AND ${periodFilter}${idFilter}`;
   const args = [identity.business_id, profile.id, scope?.id ?? null, ...periodValues, ...requestedIds];
   const historyFields = `${deliveryCompanyNameSql()} AS delivery_company_name,${saleTypeNameSql()} AS sale_type_name,
       (SELECT h.document_number FROM cashier_shifts h WHERE h.id=s.shift_id AND h.business_id=s.business_id) AS shift_number,
@@ -892,6 +944,16 @@ function matchesSubmittedLines(value: unknown, saved: Record<string, unknown>[])
   });
 }
 
+export type BookingDraft = {
+  body: Record<string, unknown>;
+  guard: Guard;
+  storeEpoch: string | null;
+  customer?: { id: string; name: string; write: D1PreparedStatement };
+  prices: { unit?: string; modifierPrices?: Map<string, number> }[];
+  routing: Record<string, { allow_send_to_kitchen?: boolean; printers?: unknown[]; label_printers?: unknown[] }>;
+  finish: (saleId: string) => D1PreparedStatement[];
+};
+
 export async function saveSale(
   env: Env,
   deps: PosDependencies,
@@ -899,10 +961,11 @@ export async function saveSale(
   command: Command,
   id?: string,
   submit = false,
+  bookingDraft?: BookingDraft,
 ) {
   const { db, identity, profile, config, now } = context;
   const actor = identity.user_id;
-  const body = command.body;
+  const body = bookingDraft?.body ?? command.body;
   if (body.tip_minor != null && body.tip_minor !== 0) invalid("Enter the tip at checkout");
   if (body.currency_rounding_minor != null && body.currency_rounding_minor !== 0) invalid("Enter currency rounding at checkout");
   const additionalTableBill = boolean(body.additional_table_bill ?? false, "additional_table_bill");
@@ -930,7 +993,10 @@ export async function saveSale(
   const revision = existing
     ? assertRevision(existing, submit ? { revision: existing.revision } : body, merging)
     : 1;
-  const operating = await operatingContext(context);
+  // The store journal assigns its working day and cashier shift at submission.
+  const operating = bookingDraft?.storeEpoch
+    ? { day: null, shift: null, businessDate: context.localDate }
+    : await operatingContext(context);
   if (submit || body.document_claim != null) useSubmittedBusinessDate(body, operating);
   assertExpectedContext(body, operating);
   const { day, shift, businessDate } = operating;
@@ -953,7 +1019,8 @@ export async function saveSale(
     : recordId(body.tax_rule_id, "tax_rule_id");
   const previousTaxRule: PosTaxRule | null = existing
     ? JSON.parse(existing.tax_rule_json ?? "null") : taxSettings.default_tax_rule;
-  const replayedLines = submit && existing?.status === "submitted" &&
+  const replayedLines = submit && (existing?.status === "submitted" ||
+      (existing?.status === "open" && receiptData.booking_id != null)) &&
     body.hosted_revision === existing.revision && body.expected_total_minor === existing.total_minor &&
     !moving && !merging && !discountChanged && (body.voided_lines === undefined ||
       (Array.isArray(body.voided_lines) && body.voided_lines.length === 0)) &&
@@ -992,12 +1059,13 @@ export async function saveSale(
     ? await tableMerge(context, body, sale, table.id, day?.id ?? null)
     : null;
   const [customer, lines] = await Promise.all([
-    chooseCustomer(context, body.customer_id, existing),
+    bookingDraft?.customer ?? chooseCustomer(context, body.customer_id, existing),
     !keepSavedQuote
-      ? existing?.status === "submitted" && Array.isArray(body.lines) && !body.lines.length
+      ? (bookingDraft || existing?.status === "submitted") &&
+          Array.isArray(body.lines) && !body.lines.length
         ? []
         : saleLines(env, deps, context, body.lines, currency, taxMode, taxRate, taxRule,
-            [...savedLines, ...(merged?.lines ?? [])])
+            [...savedLines, ...(merged?.lines ?? [])], bookingDraft?.prices, receiptData.booking_id != null)
       : null,
   ]);
   const keepsCounterCover = existing?.table_id == null && existing?.guest_cover != null &&
@@ -1056,8 +1124,23 @@ export async function saveSale(
       table.group_id,
     );
   }
+  // A cancelled handoff cannot create a late sale. Retries use the POS command ledger.
+  if (command.key.startsWith("booking_sale_")) {
+    guard.query += ` AND EXISTS(SELECT 1 FROM bookings bk JOIN pos_sessions sess ON sess.token_hash=?
+      WHERE bk.business_id=? AND bk.branch_id=? AND bk.table_id=? AND bk.status='confirmed'
+      AND bk.checkin_key=? AND bk.checkin_profile=? AND bk.checkin_operator=?
+      AND bk.checkin_device=coalesce(sess.device_credential_id,sess.token_hash))`;
+    guard.params.push(identity.token_hash,identity.business_id,profile.branch_id,table.id,
+      command.key.slice("booking_sale_".length),profile.id,identity.user_id);
+  }
   guardSaleTypes(guard,identity.business_id,saleType.json);
+  if (bookingDraft) {
+    guard.allowStoreAuthority = bookingDraft.guard.allowStoreAuthority;
+    guard.query += " AND (" + bookingDraft.guard.query + ")";
+    guard.params.push(...bookingDraft.guard.params);
+  }
   const writes: D1PreparedStatement[] = [];
+  if (bookingDraft?.customer) writes.push(bookingDraft.customer.write);
   if (existing) {
     writes.push(
       sql(
@@ -1093,6 +1176,8 @@ export async function saveSale(
   } else {
     const receipt = JSON.stringify({
       opening_shift_id: shift?.id ?? null,
+      ...(bookingDraft ? { booking_id: body.booking_id, booking_routing: bookingDraft.routing } : {}),
+      ...(bookingDraft?.storeEpoch ? { store_booking_epoch: bookingDraft.storeEpoch } : {}),
       ...(selectedTaxRuleId == null ? {} : { tax_rule_id: selectedTaxRuleId }),
       ...(requestedPostingDate == null ? {} : { posting_date: postingDate }),
       created_by_name: identity.display_name,
@@ -1117,7 +1202,7 @@ export async function saveSale(
         submit ? (body.request_bill === true ? "bill_requested" : "submitted") : "open",
         postingDate,
         currency,
-        String(identity.secondary_exchange_rate),
+        posExchangeRateString(identity.secondary_exchange_rate),
         taxMode,
         taxRate,
         taxRule ? JSON.stringify(taxRule) : null,
@@ -1145,6 +1230,7 @@ export async function saveSale(
   if (submit && body.request_bill === true && !existing?.document_number)
     writes.push(issueDocuments(context, "sale", businessDate, [{ id: sale, claim: body.document_claim }], "print_bill"));
   if (merged) writes.push(voidMergedSource(context, guard, merged.source, sale));
+  if (bookingDraft) writes.push(...bookingDraft.finish(sale));
   return command.commit(existing ? 200 : 201, guard, writes, resultOf(sale));
 }
 
@@ -1269,6 +1355,7 @@ function salePayments(
       payment_type_id: type.id,
       payment_type_name: type.name,
       payment_kind: type.kind,
+      payment_type_group: type.payment_type_group ?? ({ cash: 'Cash', card: 'Credit Card', qr: 'QR Payment', other: 'Other' } as const)[type.kind],
       currency,
       entry_type: entryType,
       amount_minor: entryType === "change" ? -amount : amount,
@@ -1466,6 +1553,10 @@ export async function importStoreSale(
     invalid("Enter the tip at checkout");
   }
   const previous = await findSale(context,id);
+  const storeEpoch = context.storeImport!.epoch;
+  const priorReceipt = previous ? object(JSON.parse(previous.receipt_json)) : null;
+  const takingStagedBill = previous?.status === "open" && previous.working_day_id == null &&
+    priorReceipt?.store_booking_epoch === storeEpoch;
   const saleType=await chooseSaleType(db,identity.business_id,body.sale_type,context.config.default_sale_type,previous?.sale_type,true,context.config.allowed_sale_types);
   const deliveryCompany=await chooseDeliveryCompany(db,identity.business_id,saleType.code,body.delivery_company,context.config.default_delivery_company,previous?.delivery_company,true);
   if (previous?.status === "bill_requested" && (saleType.code !== previous.sale_type || deliveryCompany !== previous.delivery_company))
@@ -1502,7 +1593,7 @@ export async function importStoreSale(
     invalid("The saved sale needs its operating context");
   assertExpectedContext(body, operating);
   const { day, shift, businessDate } = operating;
-  if (previous && (day?.id ?? null) !== previous.working_day_id)
+  if (previous && !takingStagedBill && (day?.id ?? null) !== previous.working_day_id)
     conflict("The bill belongs to a different working day", "BILL_WORKING_DAY_CHANGED");
   const postingDate = billPostingDate(context, body.posting_date, businessDate);
   const table = body.table_id == null ? null : recordId(body.table_id, "table_id");
@@ -1586,6 +1677,7 @@ export async function importStoreSale(
           ? null
           : recordId(line.portion_id, "portion_id"),
       portion_name: optionalText(line.portion_name, "portion name", 250),
+      unit: optionalText(line.unit, "unit", 250) ?? previousLine?.unit ?? null,
       price_list_id:
         line.price_list_id === ""
           ? ""
@@ -1631,9 +1723,19 @@ export async function importStoreSale(
     "optional",
     "required",
   ] as const);
+  // A held online booking can appear before an earlier store order syncs.
+  // The signed store order keeps its table without editing the booking bill.
+  const stagedCollision = table != null && (!previous || moving) && !additionalTableBill
+    ? await sql(db, `SELECT COUNT(*) AS bookings FROM sales
+        WHERE business_id=? AND profile_id=? AND table_id=? AND id<>?
+          AND status IN ('open','submitted','bill_requested')
+        HAVING COUNT(*)=SUM(CASE WHEN status='open'
+          AND json_extract(receipt_json,'$.store_booking_epoch')=? THEN 1 ELSE 0 END)`,
+        identity.business_id, profile.id, table, id, storeEpoch).first<number>("bookings")
+    : null;
   const allowAdditional = table != null && (table === previous?.table_id
-    ? previous.additional_table_bill === 1
-    : (!previous || moving) && additionalTableBill);
+    ? previous.additional_table_bill === 1 || (takingStagedBill && additionalTableBill)
+    : (!previous || moving) && (additionalTableBill || Boolean(stagedCollision)));
   if (
     (tableMode === "required" && !table && !allowsTablelessSale(saleType.code)) ||
     (tableMode === "disabled" && table)
@@ -1647,14 +1749,15 @@ export async function importStoreSale(
   const note = optionalText(body.note, "sale note", 500);
   const receipt = object(body.receipt);
   const template = receipt.template === undefined ? undefined : object(receipt.template);
-  const priorReceipt = previous ? object(JSON.parse(previous.receipt_json)) : null;
   const cancelPrintReason = priorReceipt?.cancel_print_reason;
   const actorName = await receiptActorName(context);
   const savedReceipt = {
-    ...(!priorReceipt || Object.hasOwn(priorReceipt, "opening_shift_id")
-      ? { opening_shift_id: priorReceipt ? priorReceipt.opening_shift_id : shift?.id ?? null }
+    ...(!priorReceipt || takingStagedBill || Object.hasOwn(priorReceipt, "opening_shift_id")
+      ? { opening_shift_id: !priorReceipt || takingStagedBill ? shift?.id ?? null : priorReceipt.opening_shift_id }
       : {}),
     created_by_name: priorReceipt ? priorReceipt.created_by_name : actorName,
+    ...(priorReceipt?.booking_id ? { booking_id: priorReceipt.booking_id } : {}),
+    ...(priorReceipt?.booking_routing ? { booking_routing: priorReceipt.booking_routing } : {}),
     ...(status === "paid" ? { closed_by_name: actorName } : {}),
     ...(typeof cancelPrintReason === "string" ? { cancel_print_reason: cancelPrintReason } : {}),
     business_name: string(receipt.business_name, "business name", 250),
@@ -1722,7 +1825,10 @@ export async function importStoreSale(
     SELECT 1 FROM products WHERE id IN (SELECT value FROM json_each(?)) AND business_id<>?
   ) AND NOT EXISTS (
     SELECT 1 FROM sales WHERE id=?
-      AND (business_id<>? OR profile_id<>? OR status NOT IN ('submitted','bill_requested') OR working_day_id IS NOT ?)
+      AND (business_id<>? OR profile_id<>?
+        OR ((working_day_id IS NOT ? OR status NOT IN ('submitted','bill_requested'))
+          AND NOT (status='open' AND working_day_id IS NULL
+            AND json_extract(receipt_json,'$.store_booking_epoch') IS ?)))
   )`;
   guard.params.push(
     table,
@@ -1736,6 +1842,7 @@ export async function importStoreSale(
     identity.business_id,
     profile.id,
     day?.id ?? null,
+    context.storeImport!.epoch,
   );
   const sourceVoid = merged ? voidMergedSource(context, guard, merged.source, id) : null;
   return command.commit(
@@ -1750,7 +1857,7 @@ export async function importStoreSale(
         created_at,created_by,updated_at,updated_by,settled_at,settled_by,additional_table_bill,bill_discount_json,tip_minor,split_rounding_minor)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,${amountInserts},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET sale_type=excluded.sale_type,delivery_company=excluded.delivery_company,status=excluded.status,revision=sales.revision+1,
-          shift_id=excluded.shift_id,business_date=excluded.business_date,
+          working_day_id=excluded.working_day_id,shift_id=excluded.shift_id,business_date=excluded.business_date,
           tax_mode=excluded.tax_mode,tax_rate_bps=excluded.tax_rate_bps,tax_rule_json=excluded.tax_rule_json,
           ${amountColumns.map((column) => `${column}=excluded.${column}`).join(",")},
           table_id=excluded.table_id,table_code=excluded.table_code,table_label=excluded.table_label,
@@ -2002,6 +2109,9 @@ export async function saleAction(
     : command.body, action === "checkout" || action === "cancel");
   if (action === "checkout") return checkout(context, command, sale, revision);
   const reason = string(command.body.reason, "reason", 500);
+  if (context.storeImport && sale.status === "open" &&
+      object(JSON.parse(sale.receipt_json)).store_booking_epoch !== context.storeImport.epoch)
+    conflict("This bill is owned by another register", "BILL_CHANGED");
   const guard = openSaleGuard(
     { query: "1", params: [], allowReadOnly: true },
     sale,

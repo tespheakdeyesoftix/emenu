@@ -8,6 +8,7 @@ import '../../../sales/sale/catalog_navigation.dart';
 import '../add_product_controller.dart';
 import 'product_code_scanner.dart';
 import 'product_menu_picker.dart';
+import 'product_name_languages_button.dart';
 
 class AddProductDetails extends StatelessWidget {
   const AddProductDetails(this.controller, {required this.enabled, super.key});
@@ -19,6 +20,7 @@ class AddProductDetails extends StatelessWidget {
   Widget build(BuildContext context) => Obx(() {
     final c = controller;
     final automaticCode = c.automaticCode;
+    final showOtherNames = c.showOtherNames.value;
     final code = TextFormField(
       key: const ValueKey('product-code'),
       controller: c.code,
@@ -79,7 +81,17 @@ class AddProductDetails extends StatelessWidget {
           controller: c.name,
           focus: c.nameFocus,
           required: true,
+          suffixIcon: ProductNameLanguagesButton(
+            expanded: showOtherNames,
+            onPressed: enabled
+                ? () => c.showOtherNames.value = !showOtherNames
+                : null,
+          ),
         ),
+        if (showOtherNames) ...[
+          _nameField(label: 'pd_name_en', controller: c.nameEn),
+          _nameField(label: 'pd_name_zh', controller: c.nameZh),
+        ],
         LayoutBuilder(
           builder: (_, box) => box.maxWidth >= 460
               ? Row(
@@ -92,16 +104,6 @@ class AddProductDetails extends StatelessWidget {
                 )
               : Column(spacing: 12, children: [code, price]),
         ),
-        SwitchListTile.adaptive(
-          contentPadding: EdgeInsets.zero,
-          title: Text('manage_other_names'.tr),
-          value: c.showOtherNames.value,
-          onChanged: enabled ? (value) => c.showOtherNames.value = value : null,
-        ),
-        if (c.showOtherNames.value) ...[
-          _nameField(label: 'pd_name_en', controller: c.nameEn),
-          _nameField(label: 'pd_name_zh', controller: c.nameZh),
-        ],
       ],
     );
   });
@@ -112,6 +114,7 @@ class AddProductDetails extends StatelessWidget {
     required TextEditingController controller,
     FocusNode? focus,
     bool required = false,
+    Widget? suffixIcon,
   }) => TextFormField(
     key: key,
     controller: controller,
@@ -120,7 +123,11 @@ class AddProductDetails extends StatelessWidget {
     maxLength: 250,
     textInputAction: TextInputAction.next,
     textCapitalization: TextCapitalization.sentences,
-    decoration: InputDecoration(labelText: label.tr, counterText: ''),
+    decoration: InputDecoration(
+      labelText: label.tr,
+      counterText: '',
+      suffixIcon: suffixIcon,
+    ),
     validator: required
         ? (v) =>
               (v ?? '').trim().isEmpty ? 'open_product_name_required'.tr : null
@@ -197,26 +204,23 @@ class AddProductMenus extends StatelessWidget {
         if (!tree.nodes.any((menu) => menu['parent_id'] != null))
           Text('pd_no_menus'.tr)
         else
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: OutlinedButton.icon(
-              icon: const Icon(Icons.menu_book_outlined),
-              label: Text('pd_assign_menu'.tr),
-              onPressed: enabled
-                  ? () async {
-                      final result = await chooseProductMenus(
-                        context,
-                        tree: tree,
-                        selected: selected,
-                      );
-                      if (result != null &&
-                          context.mounted &&
-                          c.service.allowed) {
-                        c.selectedMenus.assignAll(result);
-                      }
+          OutlinedButton.icon(
+            icon: const Icon(Icons.menu_book_outlined),
+            label: Text('pd_assign_menu'.tr),
+            onPressed: enabled
+                ? () async {
+                    final result = await chooseProductMenus(
+                      context,
+                      tree: tree,
+                      selected: selected,
+                    );
+                    if (result != null &&
+                        context.mounted &&
+                        c.service.allowed) {
+                      c.selectedMenus.assignAll(result);
                     }
-                  : null,
-            ),
+                  }
+                : null,
           ),
       ],
     );
@@ -233,6 +237,7 @@ class AddProductPhoto extends StatelessWidget {
   Widget build(BuildContext context) => Obx(() {
     final photo = controller.photo.value;
     final theme = Theme.of(context);
+    Future<void> pickPhoto() => controller.pickPhoto(context);
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
@@ -267,7 +272,7 @@ class AddProductPhoto extends StatelessWidget {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       OutlinedButton(
-                        onPressed: enabled ? controller.pickPhoto : null,
+                        onPressed: enabled ? pickPhoto : null,
                         child: Text(
                           (photo == null
                                   ? 'customer_upload_photo'

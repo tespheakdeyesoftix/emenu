@@ -89,6 +89,168 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(tz.initializeTimeZones);
   tearDown(Get.reset);
+  testWidgets('Manage opens category and POS menu hierarchies', (tester) async {
+    final db = RegisterDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1100, 820);
+    var menusEnabled = true;
+    var readOnly = false;
+    final categories = <Json>[
+      {'id': 'drinks', 'name': 'Drinks', 'revision': 'drinks-revision'},
+      {'id': 'hot', 'parent_id': 'drinks', 'name': 'Hot drinks'},
+    ];
+    final api = PosApi(
+      'https://shop.example',
+      client: MockClient((request) async {
+        expectSync(request.headers['Authorization'], 'Bearer test-token');
+        if (request.method != 'GET') {
+          expectSync(request.headers['Idempotency-Key'], isNotEmpty);
+          final fields = jsonObject(jsonDecode(request.body));
+          if (request.method == 'POST') {
+            expectSync(request.url.path, endsWith('/manage/categories'));
+            expectSync(fields['name_km'], 'Bakery');
+            categories.add({
+              ...fields,
+              'name': fields['name_km'],
+              'id': 'bakery',
+              'revision': 'new',
+            });
+            return http.Response('{"id":"bakery"}', 201);
+          }
+          expectSync(request.url.path, endsWith('/manage/categories/bakery'));
+          if (request.method == 'PATCH') {
+            expectSync(fields['revision'], 'new');
+            expectSync(fields['is_active'], isFalse);
+            categories[categories.indexWhere((row) => row['id'] == 'bakery')] = {
+              ...fields,
+              'name': fields['name_km'],
+              'id': 'bakery',
+              'revision': 'updated',
+            };
+            return http.Response('{"id":"bakery"}', 200);
+          }
+          expectSync(request.method, 'DELETE');
+          expectSync(fields['revision'], 'updated');
+          categories.removeWhere((row) => row['id'] == 'bakery');
+          return http.Response('{"id":"bakery"}', 200);
+        }
+        expectSync(request.url.path, endsWith('/manage/categories'));
+        final management = request.url.queryParameters['management'] == '1';
+        return http.Response(
+          jsonEncode({
+            'categories': categories,
+            if (management) ...{
+              'category_management': true,
+              'read_only': readOnly,
+            },
+            'menus_enabled': menusEnabled,
+            'menus': [
+              if (menusEnabled) ...[
+                {'id': 'main', 'name': 'Main menu'},
+                {'id': 'food', 'parent_id': 'main', 'name': 'Food'},
+                {'id': 'breakfast', 'parent_id': 'food', 'name': 'Breakfast'},
+              ],
+            ],
+          }),
+          200,
+        );
+      }),
+    );
+    addTearDown(api.close);
+    final register = _productRegister(db, api);
+    await tester.pumpWidget(
+      GetMaterialApp(
+        locale: const Locale('en'),
+        translations: PosTranslations(),
+        home: Scaffold(body: ManageScreen(register: register)),
+      ),
+    );
+
+    await tester.tap(find.text('Product categories'));
+    await tester.pumpAndSettle();
+    final addCategory = find.byTooltip('Add category');
+    expect(addCategory, findsOneWidget);
+    expect(find.text('Hot drinks'), findsNothing);
+    await tester.tap(find.text('Drinks'));
+    await tester.pumpAndSettle();
+    expect(find.text('Hot drinks'), findsOneWidget);
+    await tester.tap(find.text('Go up one level'));
+    await tester.pumpAndSettle();
+    expect(find.text('Hot drinks'), findsNothing);
+
+    await tester.tap(addCategory);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Khmer name'),
+      'Bakery',
+    );
+    final save = find.widgetWithText(FilledButton, 'Save');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    final bakery = find.widgetWithText(ListTile, 'Bakery');
+    final editBakery = find.descendant(
+      of: bakery,
+      matching: find.byTooltip('Edit category'),
+    );
+    expect(bakery, findsOneWidget);
+    await tester.tap(editBakery);
+    await tester.pumpAndSettle();
+    final active = find.widgetWithText(SwitchListTile, 'Active');
+    await tester.ensureVisible(active);
+    await tester.pumpAndSettle();
+    await tester.tap(active);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.text('Inactive'), findsOneWidget);
+    await tester.tap(editBakery);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Delete category'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+    expect(bakery, findsNothing);
+    expect(register.menuReloads, 3);
+
+    readOnly = true;
+    await tester.tap(find.byTooltip('Refresh'));
+    await tester.pumpAndSettle();
+    expect(addCategory, findsNothing);
+    expect(find.byTooltip('Edit category'), findsNothing);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+
+    tester.view.physicalSize = const Size(390, 780);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('POS menus'));
+    await tester.pumpAndSettle();
+    expect(find.text('Main menu'), findsOneWidget);
+    final breakfast = find.widgetWithText(ListTile, 'Breakfast');
+    await tester.enterText(find.byType(TextField), 'Breakfast');
+    await tester.pump(const Duration(milliseconds: 699));
+    expect(breakfast, findsNothing);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(breakfast, findsOneWidget);
+    expect(find.text('Main menu › Food'), findsOneWidget);
+    menusEnabled = false;
+    await tester.tap(find.byTooltip('Refresh'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('POS menus are disabled for this business.'),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Edit in Admin Control'),
+      ).onPressed,
+      isNull,
+    );
+
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'Manage is a destination in the rail, drawer, and bottom navigation',
     (tester) async {
@@ -148,9 +310,27 @@ void main() {
         find.descendant(of: find.byType(Drawer), matching: find.text('Manage')),
         findsOneWidget,
       );
-      register.operator.value = register.operator.value!.copyWith(
-        role: 'editor',
-      );
+      final account = register.operator.value!;
+      void showProfileActor(String id, String role) {
+        final state = register.snapshot.value!;
+        register.snapshot.value = {
+          ...state,
+          'context': {
+            ...jsonObject(state['context']),
+            'operator': {'id': id, 'role': role},
+          },
+        };
+      }
+
+      showProfileActor(account.id, 'editor');
+      await tester.pumpAndSettle();
+      expect(find.text('Manage'), findsNothing);
+      showProfileActor('previous-cashier', 'editor');
+      register.operator.value = account.copyWith(role: 'manager');
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(ListTile, 'Manage'), findsOneWidget);
+      register.operator.value = account.copyWith(role: 'editor');
+      showProfileActor('previous-owner', 'owner');
       await tester.pumpAndSettle();
       expect(find.text('Manage'), findsNothing);
       await tester.pumpWidget(const SizedBox());
@@ -270,28 +450,51 @@ void main() {
         '3.75',
       );
       expect(find.text('English name'), findsNothing);
-      final otherNames = find.widgetWithText(
-        SwitchListTile,
-        'Add names in other languages',
+      final mainName = find.byKey(const ValueKey('product-name'));
+      final showOtherNames = find.descendant(
+        of: mainName,
+        matching: find.byTooltip('Show other languages'),
       );
-      await tester.ensureVisible(otherNames);
-      await tester.tap(otherNames);
+      await tester.ensureVisible(showOtherNames);
+      await tester.tap(showOtherNames);
       await tester.pumpAndSettle();
+      final englishName = find.widgetWithText(TextFormField, 'English name');
+      final chineseName = find.widgetWithText(TextFormField, 'Chinese name');
+      expect(
+        tester.getTopLeft(englishName).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(mainName).dy),
+      );
+      expect(
+        tester.getBottomLeft(chineseName).dy,
+        lessThanOrEqualTo(
+          tester.getTopLeft(find.byKey(const ValueKey('product-code'))).dy,
+        ),
+      );
       await tester.enterText(
-        find.widgetWithText(TextFormField, 'English name'),
+        englishName,
         'Green tea with mint',
       );
-      await tester.enterText(
-        find.widgetWithText(TextFormField, 'Chinese name'),
-        '綠茶',
-      );
+      await tester.enterText(chineseName, '綠茶');
+      final hideOtherNames = find.byTooltip('Hide other languages');
+      await tester.ensureVisible(hideOtherNames);
+      await tester.tap(hideOtherNames);
+      await tester.pumpAndSettle();
+      expect(englishName, findsNothing);
+      expect(chineseName, findsNothing);
       await tester.ensureVisible(find.text('Select a category').first);
       await tester.tap(find.text('Select a category').first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Drinks').last);
       await tester.pumpAndSettle();
-      final assignMenu = find.text('Assign menu');
+      final assignMenu = find.widgetWithText(OutlinedButton, 'Assign menu');
       await tester.ensureVisible(assignMenu);
+      expect(
+        tester.getSize(assignMenu).width,
+        closeTo(
+          tester.getSize(find.byKey(const ValueKey('product-name'))).width,
+          1,
+        ),
+      );
       await tester.tap(assignMenu);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Main menu'));
@@ -334,6 +537,9 @@ void main() {
         'media_id': 'photo-1',
         'currency': 'USD',
       });
+      await tester.ensureVisible(showOtherNames);
+      await tester.tap(showOtherNames);
+      await tester.pumpAndSettle();
       final name = find.byKey(const ValueKey('product-name'));
       final code = find.byKey(const ValueKey('product-code'));
       for (final field in [
@@ -374,6 +580,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       Get.reset();
     },
+    variant: TargetPlatformVariant({TargetPlatform.windows}),
   );
 
   testWidgets(
@@ -405,6 +612,7 @@ void main() {
             jsonEncode({
               'currency': 'USD',
               'has_more': page < 3,
+              'counts': {'all': 45},
               'products': [
                 for (var i = (page - 1) * 20; i < (page * 20).clamp(0, 45); i++)
                   {'id': 'p$i', 'name': 'Product $i', 'price_minor': 100},
@@ -443,8 +651,13 @@ void main() {
         expect(backToTop, findsNothing);
       }
 
+      final countChip = find.text('All products  45');
+      final chipTop = tester.getTopLeft(countChip).dy;
       await tester.drag(find.byType(CustomScrollView), const Offset(0, -320));
       await tester.pumpAndSettle();
+      expect(c.scroll.offset, greaterThan(0));
+      expect(countChip.hitTestable(), findsOneWidget);
+      expect(tester.getTopLeft(countChip).dy, chipTop);
       await returnToTop();
       expect(pages, [1]);
       c.scroll.jumpTo(c.scroll.position.maxScrollExtent);
@@ -500,6 +713,7 @@ void main() {
           'id': 'tea',
           'name': 'Tea',
           'name_km': 'Tea',
+          'name_en': 'Tea',
           'price_cents': 2,
           'price_minor': 200,
           'is_available': 1,
@@ -511,11 +725,22 @@ void main() {
         final api = PosApi(
           'https://shop.example',
           client: MockClient((r) async {
+            if (r.url.path.endsWith('/catalog')) {
+              expectSync(r.url.queryParameters['page_size'], '1');
+              return http.Response(
+                '{"price_lists":[{"id":"normal","name":"Normal Rate"},{"id":"wholesale","name":"Wholesale"}]}',
+                200,
+              );
+            }
             if (r.url.path.endsWith('/products/tea')) {
               if (r.method == 'PATCH') {
                 final body = jsonObject(jsonDecode(r.body));
                 writes.add(body);
-                product['portions'] = body['changes']['portions'];
+                if (body['section'] == 'portions') {
+                  product['portions'] = body['changes']['portions'];
+                } else {
+                  product.addAll(jsonObject(body['changes']));
+                }
                 return http.Response('{"id":"tea"}', 200);
               }
               return http.Response(
@@ -533,6 +758,7 @@ void main() {
                   'menus_enabled': true,
                 }),
                 200,
+                headers: {'content-type': 'application/json; charset=utf-8'},
               );
             }
             queries.add(r.url.queryParameters);
@@ -542,6 +768,7 @@ void main() {
                 'counts': {'all': 31, 'published': 27, 'favorite': 5},
               }),
               200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
             );
           }),
         );
@@ -567,8 +794,36 @@ void main() {
         await tester.tap(find.byTooltip('Edit product'));
         await tester.pumpAndSettle();
         expect(find.byType(width < 600 ? BottomSheet : Dialog), findsOneWidget);
-        await tester.tap(find.byType(CloseButton));
+        final showOtherNames = find.descendant(
+          of: find.byKey(const ValueKey('-name_km')),
+          matching: find.byTooltip('Show other languages'),
+        );
+        expect(find.text('English name'), findsNothing);
+        expect(find.text('Chinese name'), findsNothing);
+        await tester.tap(showOtherNames);
         await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('-name_en')),
+          'Jasmine tea',
+        );
+        await tester.enterText(find.byKey(const ValueKey('-name_zh')), '茶');
+        final hideOtherNames = find.byTooltip('Hide other languages');
+        await tester.ensureVisible(hideOtherNames);
+        await tester.tap(hideOtherNames);
+        await tester.pumpAndSettle();
+        expect(find.text('English name'), findsNothing);
+        expect(find.text('Chinese name'), findsNothing);
+        await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+        await tester.pumpAndSettle();
+        final detail = Get.find<ProductDetailController>();
+        expect(
+          detail.editable,
+          isTrue,
+          reason: detail.loadError.value ?? detail.editError.value,
+        );
+        expect(find.byType(width < 600 ? BottomSheet : Dialog), findsNothing);
+        expect(writes.single['changes']['name_en'], 'Jasmine tea');
+        expect(writes.single['changes']['name_zh'], '茶');
         await tester.ensureVisible(find.text('Portions'));
         await tester.tap(find.text('Portions'));
         await tester.pumpAndSettle();
@@ -577,12 +832,23 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(width < 600 ? BottomSheet : Dialog), findsOneWidget);
         await tester.enterText(find.byType(TextFormField).first, 'Large cup');
+        final priceList = find.widgetWithText(
+          DropdownButtonFormField<String>,
+          'Price list',
+        );
+        await tester.ensureVisible(priceList);
+        await tester.tap(priceList);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Wholesale').last);
+        await tester.pumpAndSettle();
         await tester.tap(find.widgetWithText(FilledButton, 'Save'));
         await tester.pumpAndSettle();
-        expect(writes.single['section'], 'portions');
-        expect(writes.single['revision'], 'revision-0');
-        expect(writes.single['changes']['portions'][0]['labelKm'], 'Large cup');
+        expect(writes.last['section'], 'portions');
+        expect(writes.last['revision'], 'revision-1');
+        expect(writes.last['changes']['portions'][0]['labelKm'], 'Large cup');
+        expect(writes.last['changes']['portions'][0]['priceRule'], 'wholesale');
         expect(find.text('Large cup'), findsOneWidget);
+        expect(find.text('Wholesale'), findsOneWidget);
         await tester.pageBack();
         await tester.pumpAndSettle();
         expect(queries.length, 3);
@@ -931,7 +1197,7 @@ void main() {
 
       await tester.tap(find.text('POS menus'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(TextButton, 'Assign menu'));
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Assign menu'));
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsOneWidget);
       await tester.tap(find.text('Main menu'));
@@ -1083,7 +1349,15 @@ void main() {
       'https://shop.example',
       client: MockClient((request) async {
         queries.add(request.url.queryParameters);
-        return http.Response(jsonEncode(_catalogPage()), 200);
+        final name = request.url.queryParameters['q'] == 'tea' ? 'Tea' : 'Coffee';
+        return http.Response(
+          jsonEncode(
+            _catalogPage(products: [
+              {'id': name, 'name': name, 'price_minor': 100},
+            ]),
+          ),
+          200,
+        );
       }),
     );
     addTearDown(api.close);
@@ -1103,15 +1377,18 @@ void main() {
     await tester.enterText(find.byType(TextField), 't');
     await tester.pump(const Duration(milliseconds: 600));
     expect(queries, hasLength(1));
+    expect(find.text('Coffee'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'tea');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pump(const Duration(milliseconds: 699));
     expect(queries, hasLength(1));
+    expect(find.text('Coffee'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 1));
     await tester.pumpAndSettle();
     expect(queries, hasLength(2));
     expect(queries.last['q'], 'tea');
     expect(queries.last['page'], '1');
+    expect(find.text('Tea'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

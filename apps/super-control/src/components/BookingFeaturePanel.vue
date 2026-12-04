@@ -54,7 +54,8 @@
           >
         </label>
       </div>
-      <p v-else class="text-sm text-black/60">
+      <label v-for="member in feature.staff" :key="member.userId" class="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" :disabled="saving" :checked="member.canManage" @change="save({userId:member.userId,canManage:($event.target as HTMLInputElement).checked})">Manage Bookings · {{member.name}}</label>
+      <p v-if="!feature.staff.length" class="text-sm text-black/60">
         No staff accounts need an access grant.
       </p>
     </template>
@@ -82,7 +83,7 @@ type Feature = {
   enabled: boolean;
   planIncluded: boolean;
   effective: boolean;
-  staff: { userId: string; name: string; email: string; canView: boolean }[];
+  staff: { userId: string; name: string; email: string; canView: boolean; canManage:boolean }[];
 };
 const feature = ref<Feature | null>(null);
 const loading = ref(false);
@@ -106,7 +107,7 @@ async function load() {
 }
 
 async function save(
-  input: { enabled: boolean } | { userId: string; canView: boolean },
+  input: { userId:string; canManage:boolean } | { enabled: boolean } | { userId: string; canView: boolean },
 ) {
   if (saving.value) return;
   saving.value = true;

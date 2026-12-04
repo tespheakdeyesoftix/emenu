@@ -14,7 +14,7 @@ export const controlModules = [
   {
     id: "service",
     label: "Services",
-    sections: [["orders", "bookings"]],
+    sections: [["orders"], ["bookings"]],
     additionalPages: [],
   },
   {
@@ -29,6 +29,7 @@ export const controlModules = [
         "documentSeries",
         "posSaleTypes",
         "posPaymentTypes",
+        "currencyExchange",
         "deliveryCompanies",
         "printers",
       ],

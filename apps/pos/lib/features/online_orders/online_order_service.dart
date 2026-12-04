@@ -127,8 +127,9 @@ class OnlineOrderService extends GetxService with WidgetsBindingObserver {
       return;
     }
     final next = '${setup.apiOrigin}|${setup.businessId}';
+    final onlineOrdersEnabled = register.posFeatureEnabled('online_order');
     final scope =
-        '$next|${setup.branchId}|${setup.profileId}|${register.operator.value!.id}|$nextDate';
+        '$next|${setup.branchId}|${setup.profileId}|${register.operator.value!.id}|$nextDate|$onlineOrdersEnabled';
     if (_scope == scope && _api != null) return;
     _scope = scope;
     final generation = ++_generation;
@@ -196,7 +197,14 @@ class OnlineOrderService extends GetxService with WidgetsBindingObserver {
           if (generation != _generation || isClosed) return;
           try {
             final event = jsonObject(jsonDecode(raw as String));
-            if (event['type'] != 'order.submitted') return;
+            if (event['type'] == 'exchange_rate.changed') {
+              unawaited(register.refreshExchangeRate());
+              return;
+            }
+            if (event['type'] != 'order.submitted' ||
+                !register.posFeatureEnabled('online_order')) {
+              return;
+            }
             final row = jsonObject(event['order']);
             if ((row['posting_date'] as String? ?? '').compareTo(date.value) <
                     0 ||
@@ -228,7 +236,7 @@ class OnlineOrderService extends GetxService with WidgetsBindingObserver {
   void _announce(OnlineOrder order) {
     if (!_seen.add(order.id)) return;
     notification.value = order;
-    if (register.config['accept_online_order'] == true) {
+    if (register.canShowOnlineOrders) {
       unawaited(OnlineOrderSound.play());
     }
     _dismiss?.cancel();
@@ -236,6 +244,7 @@ class OnlineOrderService extends GetxService with WidgetsBindingObserver {
   }
 
   Future<void> refresh() {
+    if (!register.posFeatureEnabled('online_order')) return Future.value();
     final running = _refreshing;
     if (running != null) {
       _refreshAgain = true;
@@ -262,9 +271,10 @@ class OnlineOrderService extends GetxService with WidgetsBindingObserver {
     final generation = _generation;
     try {
       await syncReviews();
+      if (generation != _generation || isClosed) return;
       final lists = await Future.wait([
         api.list(date: date.value, branchId: setup.branchId),
-        if (register.config['accept_online_order'] == true)
+        if (register.canShowOnlineOrders)
           api.list(
             date: date.value,
             branchId: setup.branchId,
@@ -316,7 +326,13 @@ class OnlineOrderService extends GetxService with WidgetsBindingObserver {
   Future<void> syncReviews() async {
     final api = _api;
     final setup = register.installation.value;
-    if (api == null || setup == null || _syncing || isClosed) return;
+    if (api == null ||
+        setup == null ||
+        _syncing ||
+        isClosed ||
+        !register.posFeatureEnabled('online_order')) {
+      return;
+    }
     _syncing = true;
     final generation = _generation;
     try {
@@ -350,6 +366,9 @@ class OnlineOrderService extends GetxService with WidgetsBindingObserver {
   }
 
   Future<OnlineOrder> detail(String id) async {
+    if (!register.posFeatureEnabled('online_order')) {
+      throw const FormatException('POS_FEATURE_DISABLED');
+    }
     final api = _api;
     if (api == null) {
       throw const FormatException('Sign in to load online orders.');
@@ -371,7 +390,7 @@ class OnlineOrderService extends GetxService with WidgetsBindingObserver {
         result.date.isEmpty ||
         (result.date.compareTo(date.value) < 0 &&
             !(result.submitted &&
-                register.config['accept_online_order'] == true)) ||
+                register.canShowOnlineOrders)) ||
         result.data['branch_id'] != register.installation.value?.branchId) {
       throw const FormatException(
         'This order is before the current POS working date or belongs to another branch.',

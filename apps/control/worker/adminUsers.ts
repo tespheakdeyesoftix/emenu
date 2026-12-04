@@ -1,5 +1,6 @@
 import { explicitUserPermissionKeys, userPermissionKeys, userPermissions } from "../../../shared/userPermissions";
 import { bodyOf, choice, errorResponse, invalid, missing, newId, respond, sql, string, conflict } from "./posApiCore";
+import { isCustomerControlSession } from "./posSetupAdmin";
 import { staffUsername } from "./posApiStaff";
 import { planLimitError } from "./subscriptionPlans";
 
@@ -16,19 +17,25 @@ type Auth = { userId: string; businessId: string; role: string; sessionType: str
 type Credential = (proof: string) => Promise<{ hash: string; salt: string }>;
 const members = `FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.business_id=?`;
 const fields = `u.id,u.display_name AS name,u.email,m.role,m.pos_username AS username,u.permissions,
+  m.branch_access_restricted,
+  (SELECT json_group_array(b.id) FROM branches b WHERE b.business_id=m.business_id AND
+    (m.role='owner' OR m.branch_access_restricted=0 OR EXISTS (
+      SELECT 1 FROM user_branch_grants g WHERE g.business_id=m.business_id AND g.user_id=m.user_id AND g.branch_id=b.id
+    ))) AS branch_ids,
   (SELECT COUNT(*) FROM memberships other WHERE other.user_id=u.id) AS memberships,
   (SELECT json_group_array(g.profile_id) FROM pos_profile_grants g
     WHERE g.user_id=u.id AND g.business_id=m.business_id) AS profile_ids`;
 
 export async function adminUsers(request: Request, url: URL, db: D1Database, auth: Auth, credential: Credential) {
-  if (auth.role !== "owner" || auth.sessionType !== "customer")
+  if (auth.role !== "owner" || !isCustomerControlSession(auth))
     return respond({ error: "Only the business owner can manage users." }, 403);
   try {
     const suffix = url.pathname.slice("/api/admin/users".length);
     if (request.method === "GET" && suffix === "/options") {
-      const profiles = await sql(db, `SELECT p.id,p.name,b.name AS branch FROM pos_profiles p
+      const profiles = await sql(db, `SELECT p.id,p.name,p.branch_id,b.name AS branch FROM pos_profiles p
         JOIN branches b ON b.id=p.branch_id WHERE p.business_id=? ORDER BY b.name,p.name,p.id`, auth.businessId).all();
-      return respond({ profiles: profiles.results });
+      const branches = await sql(db, "SELECT id,name,is_active FROM branches WHERE business_id=? ORDER BY is_default DESC,name,id", auth.businessId).all();
+      return respond({ profiles: profiles.results, branches: branches.results });
     }
     if (request.method === "GET" && !suffix) {
       const { results } = await sql(db, `SELECT ${fields} ${members}
@@ -38,6 +45,7 @@ export async function adminUsers(request: Request, url: URL, db: D1Database, aut
       return respond({ capacity: await userCapacity(db, auth.businessId), users: results.map(row => ({
         ...row, permissions: userPermissions(row.permissions, row.role),
         profile_ids: JSON.parse(row.profile_ids),
+        branch_ids: JSON.parse(String(row.branch_ids)),
       })) });
     }
     const match = suffix.match(/^\/([a-zA-Z0-9_-]{1,80})$/);
@@ -70,6 +78,18 @@ export async function adminUsers(request: Request, url: URL, db: D1Database, aut
         return respond(planLimitError("PLAN_USER_LIMIT"), 409);
     }
     const body = await bodyOf(request);
+    const providedBranches = body.branch_ids;
+    if (providedBranches !== undefined && (!Array.isArray(providedBranches) || !providedBranches.length || providedBranches.length > 500 ||
+      providedBranches.some(id => typeof id !== "string") || new Set(providedBranches).size !== providedBranches.length))
+      invalid("Select at least one branch.");
+    const branchIds = providedBranches === undefined ? null : JSON.stringify(providedBranches);
+    if (branchIds !== null) {
+      const count = await sql(db, `SELECT COUNT(*) AS count FROM branches WHERE business_id=?
+        AND id IN (SELECT value FROM json_each(?))`, auth.businessId, branchIds).first<number>("count");
+      const active = await sql(db, `SELECT COUNT(*) AS count FROM branches WHERE business_id=? AND is_active=1
+        AND id IN (SELECT value FROM json_each(?))`, auth.businessId, branchIds).first<number>("count");
+      if (count !== (providedBranches as unknown[]).length || !active) invalid("Select at least one active branch from this business.");
+    }
     const name = string(body.name, "name", 120);
     const email = existing?.email ?? string(body.email, "email", 254).toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) invalid("Enter a valid email address.");
@@ -95,6 +115,19 @@ export async function adminUsers(request: Request, url: URL, db: D1Database, aut
       password = await credential(body.passwordProof);
     }
     const userId = id ?? newId("usr");
+    const canAssignBranches = `EXISTS (SELECT 1 FROM memberships target JOIN memberships actor
+      ON actor.business_id=target.business_id WHERE target.business_id=? AND target.user_id=?
+        AND target.role<>'owner' AND actor.user_id=? AND actor.role='owner')`;
+    const assignmentActor = [auth.businessId, userId, auth.userId];
+    const branchWrites = branchIds === null ? [] : [
+      sql(db, `UPDATE memberships SET branch_access_restricted=1,
+        default_branch_id=CASE WHEN default_branch_id IN (SELECT value FROM json_each(?)) THEN default_branch_id ELSE NULL END
+        WHERE business_id=? AND user_id=? AND ${canAssignBranches}`, branchIds, auth.businessId, userId, ...assignmentActor),
+      sql(db, `DELETE FROM user_branch_grants WHERE business_id=? AND user_id=? AND ${canAssignBranches}`, auth.businessId, userId, ...assignmentActor),
+      sql(db, `INSERT INTO user_branch_grants(business_id,user_id,branch_id)
+        SELECT ?,?,value FROM json_each(?) WHERE ${canAssignBranches}
+        ON CONFLICT DO NOTHING`, auth.businessId, userId, branchIds, ...assignmentActor),
+    ];
     // Older Control clients may omit newly introduced flags; preserve existing choices.
     const encoded = JSON.stringify({ ...userPermissions(existing?.permissions, role), ...permissions });
     // The owner membership and single-business ownership are checked again in
@@ -110,6 +143,7 @@ export async function adminUsers(request: Request, url: URL, db: D1Database, aut
         sql(db, `INSERT INTO pos_profile_grants(business_id,profile_id,user_id)
           SELECT ?,value,? FROM json_each(?) WHERE EXISTS(SELECT 1 FROM memberships WHERE user_id=? AND business_id=?)`,
           auth.businessId, userId, profiles, userId, auth.businessId),
+        ...branchWrites,
       ]);
       if (!created.meta.changes) conflict("Your access changed. Refresh and retry.");
     } else {
@@ -130,6 +164,7 @@ export async function adminUsers(request: Request, url: URL, db: D1Database, aut
           sql(db, "DELETE FROM pos_sessions WHERE user_id=?", userId),
           sql(db, "DELETE FROM pos_device_credentials WHERE user_id=?", userId),
         ] : []),
+        ...branchWrites,
       ]);
       if (!updated.meta.changes) conflict("The user changed. Refresh and retry.");
     }

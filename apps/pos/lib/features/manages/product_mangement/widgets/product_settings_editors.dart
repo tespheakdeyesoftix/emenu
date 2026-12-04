@@ -6,9 +6,11 @@ import '../../../../shared/forms/category_picker_field.dart';
 import '../../../../helpers/helper.dart';
 import '../product_detail_controller.dart';
 import 'product_editor.dart';
+import 'product_name_languages_button.dart';
 
 Future<void> editBasics(BuildContext context, ProductDetailController c) {
   final p = c.product;
+  var showOtherNames = false;
   final initial = <String, dynamic>{
     for (final key in [
       'name_km',
@@ -38,9 +40,25 @@ Future<void> editBasics(BuildContext context, ProductDetailController c) {
           .round(),
     }..remove('price'),
     fields: (ctx, d, rebuild) => [
-      editText(d, 'name_km', 'pd_name_km', required: true),
-      editText(d, 'name_en', 'pd_name_en'),
-      editText(d, 'name_zh', 'pd_name_zh'),
+      editText(
+        d,
+        'name_km',
+        'pd_name_km',
+        required: true,
+        suffixIcon: ProductNameLanguagesButton(
+          expanded: showOtherNames,
+          onPressed: c.editable
+              ? () {
+                  showOtherNames = !showOtherNames;
+                  rebuild();
+                }
+              : null,
+        ),
+      ),
+      if (showOtherNames) ...[
+        editText(d, 'name_en', 'pd_name_en'),
+        editText(d, 'name_zh', 'pd_name_zh'),
+      ],
       editText(d, 'code', 'manage_sort_code', maxLength: 64),
       CategoryPickerField(
         categories: c

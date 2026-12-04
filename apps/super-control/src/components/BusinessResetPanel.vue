@@ -104,7 +104,7 @@
           </p>
           <ul class="m-0 grid list-none gap-1 p-0 text-sm text-black/65 sm:grid-cols-2">
             <li v-for="table in backup.tables" :key="table.name">
-              {{ table.name }} · {{ table.rows.length }}
+              {{ table.name }} · {{ table.rows.length }}{{ table.backupOnly ? " · backup only; records preserved" : "" }}
             </li>
           </ul>
           <p v-for="blocker in backup.blockers" :key="blocker" class="m-0 text-sm text-red-700" role="alert">{{ blocker }}</p>
@@ -255,7 +255,7 @@ async function download() {
       selection: selection.value,
       resetNamingRules: hasPosSelection.value && resetNamingRules.value,
       sendDeletedWebhooks: canNotify.value && sendDeletedWebhooks.value,
-      tables: backup.value.tables.map(({ name, rows }) => ({ name, rows: rows.length })),
+      tables: backup.value.tables.map(({ name, rows, backupOnly }) => ({ name, rows: rows.length, ...(backupOnly ? { backupOnly: true } : {}) })),
       csv: "Unquoted empty fields represent NULL. Quoted empty fields represent empty text. A leading apostrophe was added to text that starts with a spreadsheet formula character, apostrophe, tab, CR or LF. Remove the added apostrophe when importing as raw data.",
     }, null, 2));
     const url = URL.createObjectURL(await zip.generateAsync({ type: "blob", compression: "DEFLATE" }));

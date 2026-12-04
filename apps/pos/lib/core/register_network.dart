@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'package:drift/drift.dart';
@@ -13,8 +14,10 @@ import 'register_history_scope.dart';
 import 'register_access.dart';
 import 'register_authority.dart';
 import 'register_database.dart';
+import 'store_booking_drafts.dart';
 import 'store_host.dart';
 import 'store_transport.dart';
+import 'telegram_notifications.dart';
 
 class RegisterNetwork {
   RegisterNetwork(this.authority, this.access, {this.onError});
@@ -34,6 +37,8 @@ class RegisterNetwork {
   String? _snapshotVersion;
   String? _attemptId;
   String? _attemptCode;
+  final _bookingDraftPollAt = <String, DateTime>{};
+  final _bookingDraftPolls = <String>{};
 
   bool get isTill => _till != null;
 
@@ -147,6 +152,8 @@ class RegisterNetwork {
               ),
       requestCustomerDirectory: (operatorId, profileId, input) =>
           _cloudCustomerDirectory(api, operatorId, profileId, input),
+      syncBookingDrafts: (operatorId, profileId) =>
+          syncBookingDrafts(api, operatorId, profileId),
       discoveryName: () async {
         if ((await _db.storeOperatingState())?.phase != 'active') return null;
         return (await _db.installation())?.businessSlug;
@@ -182,6 +189,81 @@ class RegisterNetwork {
       (_) => unawaited(_validateStaff(api)),
     );
     unawaited(_validateStaff(api));
+  }
+
+  void syncBookingDrafts(PosApi api, String operatorId, String profileId) {
+    if (host == null || _bookingDraftPolls.contains(profileId)) return;
+    final now = DateTime.now();
+    final previous = _bookingDraftPollAt[profileId];
+    if (previous != null &&
+        now.difference(previous) < const Duration(seconds: 10)) {
+      return;
+    }
+    _bookingDraftPollAt[profileId] = now;
+    _bookingDraftPolls.add(profileId);
+    unawaited(_receiveBookingDrafts(api, operatorId, profileId));
+  }
+
+  Future<void> _receiveBookingDrafts(
+    PosApi api,
+    String operatorId,
+    String profileId,
+  ) async {
+    final server = host;
+    try {
+      final store = await _db.storeOperatingState();
+      if (store == null || store.phase != 'active') return;
+      String? after;
+      do {
+        final page = await access.withSession(
+          api,
+          operatorId,
+          (token) => api.request(
+            ApiEndpoint.storeBookingDrafts,
+            token: token,
+            query: {if (after != null) 'after': after!},
+          ),
+          profileId: profileId,
+        );
+        final drafts = jsonRows(page['sales']);
+        if (drafts.isNotEmpty) {
+          await authority.serialize(() async {
+            final active = await _db.storeOperatingState();
+            if (host != server ||
+                active?.epoch != store.epoch ||
+                active?.phase != 'active') {
+              return;
+            }
+            final snapshot = await _db.readSnapshot(profileId);
+            if (snapshot == null) return;
+            for (final bill in drafts) {
+              try {
+                await adoptStoreBookingDraft(_db, snapshot, store.epoch, bill);
+              } on FormatException catch (error) {
+                developer.log(
+                  'Could not restore the held booking bill',
+                  error: error,
+                );
+              }
+            }
+          });
+        }
+        after = page['next_id'] as String?;
+      } while (after != null && host == server);
+    } on PosApiError catch (error) {
+      // LAN sales continue while the cloud endpoint is unreachable.
+      if (!error.transient && error.status != 404) {
+        developer.log('Could not fetch held booking bills', error: error.code);
+      }
+    } catch (error, stack) {
+      developer.log(
+        'Could not fetch held booking bills',
+        error: error,
+        stackTrace: stack,
+      );
+    } finally {
+      _bookingDraftPolls.remove(profileId);
+    }
   }
 
   Future<void> _validateStaff(PosApi api) async {
@@ -419,10 +501,11 @@ class RegisterNetwork {
     PosApi api,
     String operatorId,
     String profileId,
-    Json input,
-  ) async {
+    Json input, {
+    bool directCloud = false,
+  }) async {
     final till = _till;
-    if (till == null) {
+    if (till == null || directCloud) {
       return _cloudCustomerDirectory(api, operatorId, profileId, input);
     }
     final result = await till.customerDirectory(
@@ -555,6 +638,7 @@ class RegisterNetwork {
     bool verify = false,
   }) async {
     final action = RegisterAction.values.byName(command.action);
+    final notification = TelegramCloseEvent.forAction(action);
     final body = jsonObject(jsonDecode(command.payload));
     final mergeTarget = action == RegisterAction.hold
         ? body['merge_target_id'] as String?
@@ -565,6 +649,7 @@ class RegisterNetwork {
     try {
       var found = false;
       if (verify &&
+          notification == null &&
           !action.consumesCart &&
           action != RegisterAction.requestTableBills &&
           action != RegisterAction.reverseSale && action != RegisterAction.reopenSale) {
@@ -640,7 +725,7 @@ class RegisterNetwork {
         },
       );
     }
-    await _db.acknowledgeTillCommand(
+    Future<void> acknowledge() => _db.acknowledgeTillCommand(
       command,
       consumeCart: action.consumesCart,
       billId: action == RegisterAction.discard
@@ -653,6 +738,27 @@ class RegisterNetwork {
           ? jsonRows(result['requested_bills']).map(HeldBill.fromJson).toList()
           : const [],
     );
+    if (notification == null) {
+      await acknowledge();
+    } else {
+      // Replaying an acknowledged close with the same command ID returns its
+      // committed result. Save its message before removing the till command.
+      await _db.transaction(() async {
+        if ((await _db.tillCommand(command.operatorId))?.commandId != command.commandId) return;
+        final setup = await _db.installation();
+        final snapshot = setup == null ? null : await _db.readSnapshot(setup.profileId);
+        if (setup != null && snapshot != null) {
+          await TelegramNotifications(_db).enqueue(
+            profileId: setup.profileId,
+            commandId: command.commandId,
+            event: notification,
+            context: jsonObject(snapshot['context']),
+            result: result,
+          );
+        }
+        await acknowledge();
+      });
+    }
     return result;
   }
 

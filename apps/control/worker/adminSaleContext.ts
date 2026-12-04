@@ -1,4 +1,5 @@
 import type { Env } from "./index";
+import { posExchangeRateSql } from './currencyExchanges';
 import {
   digest,
   missing,
@@ -128,10 +129,10 @@ export async function adminSaleContext(
   const branch = branchId
     ? await sql(
         env.DB,
-        "SELECT id,name FROM branches WHERE business_id=? AND id=? AND is_active=1",
+        "SELECT id,name,table_options_token FROM branches WHERE business_id=? AND id=? AND is_active=1",
         auth.businessId,
         recordId(branchId, "branch ID"),
-      ).first<{ id: string; name: string }>()
+      ).first<{ id: string; name: string; table_options_token: string | null }>()
     : null;
   if (!branch) missing("Active branch");
   let profile: PosProfile | null = null;
@@ -149,8 +150,8 @@ export async function adminSaleContext(
   const identity = await sql(
     env.DB,
     `SELECT b.id AS business_id,b.name AS business_name,b.logo_url AS business_logo_url,
-    u.id AS user_id,u.display_name,u.permissions,m.role,b.timezone,b.currency,b.secondary_exchange_rate,
-    b.menu_cache_version AS catalog_version,b.pricing_mode,b.default_price_list_id,u.password_salt AS credential_version,
+    u.id AS user_id,u.display_name,u.permissions,m.role,b.timezone,b.currency,${posExchangeRateSql()} AS secondary_exchange_rate,
+    b.menu_cache_version AS catalog_version,b.customer_directory_version,b.online_orders_version,b.pricing_mode,b.default_price_list_id,u.password_salt AS credential_version,
     sub.status AS subscriptionStatus,sub.current_period_end_at AS currentPeriodEndAt
     FROM businesses b JOIN memberships m ON m.business_id=b.id JOIN users u ON u.id=m.user_id
     LEFT JOIN business_subscriptions sub ON sub.business_id=b.id WHERE b.id=? AND u.id=?`,

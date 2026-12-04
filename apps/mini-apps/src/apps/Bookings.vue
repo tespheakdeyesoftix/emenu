@@ -26,7 +26,7 @@
             class="booking card"
             @click="open(booking.id)"
           >
-            <strong>{{ booking.guestName }}</strong
+            <strong>{{ booking.guestName || booking.guestPhone || booking.id }}</strong
             ><span
               >{{ booking.arrivalDate }} · {{ booking.arrivalTime }} ·
               {{ booking.pax }} guests</span
@@ -48,7 +48,7 @@
         aria-labelledby="booking-title"
       >
         <div class="toolbar">
-          <h2 id="booking-title">{{ detail.guestName }}</h2>
+          <h2 id="booking-title">{{ detail.guestName || detail.guestPhone || detail.id }}</h2>
           <button @click="detail = null">Close</button>
         </div>
         <p>{{ detail.id }}</p>

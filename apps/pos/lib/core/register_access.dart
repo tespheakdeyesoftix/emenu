@@ -38,6 +38,50 @@ class RegisterAccess {
   final RegisterVault vault;
   Future<PosDeviceKey>? _deviceKey;
   final _sessionWrites = <String, Future<void>>{};
+  static const _rememberedSignInKey = 'emenu.pos.login.session';
+
+  Future<void> saveRememberedSignIn(
+    RegisterInstallation setup,
+    String operatorId,
+    DateTime expiresAt,
+  ) => vault.write(
+    key: _rememberedSignInKey,
+    value: jsonEncode({
+      'operator_id': operatorId,
+      'business_id': setup.businessId,
+      'profile_id': setup.profileId,
+      'api_origin': setup.apiOrigin,
+      'expires_at': expiresAt.toUtc().toIso8601String(),
+    }),
+  );
+
+  Future<({String operatorId, DateTime expiresAt})?> rememberedSignIn(
+    RegisterInstallation setup,
+  ) async {
+    final raw = await vault.read(key: _rememberedSignInKey);
+    if (raw == null) return null;
+    final Object? data;
+    try {
+      data = jsonDecode(raw);
+    } on FormatException {
+      return null;
+    }
+    if (data is! Map ||
+        data['business_id'] != setup.businessId ||
+        data['profile_id'] != setup.profileId ||
+        data['api_origin'] != setup.apiOrigin ||
+        data['operator_id'] is! String ||
+        data['expires_at'] is! String) {
+      return null;
+    }
+    final expiresAt = DateTime.tryParse(data['expires_at'] as String);
+    return expiresAt == null
+        ? null
+        : (operatorId: data['operator_id'] as String, expiresAt: expiresAt);
+  }
+
+  Future<void> forgetRememberedSignIn() =>
+      vault.delete(key: _rememberedSignInKey);
 
   String _key(String operatorId) => 'emenu.pos.operator.$operatorId';
   static const _sessionHomeKey = 'emenu.pos.session.home-profile';

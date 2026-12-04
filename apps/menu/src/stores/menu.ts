@@ -1127,9 +1127,11 @@ export const useMenuStore = defineStore("menu", {
           )
           .map(async (order) => {
             // Review decisions are made while the order is submitted.
-            const details = needsOrderDetails(order) || order.status === "submitted";
+            const missingDetails = needsOrderDetails(order);
+            const query = missingDetails ? "?details=1" :
+              order.status === "submitted" ? "?details=1&if_submitted=summary" : "";
             const response = await fetch(
-              `${API}/api/public/businesses/${encodeURIComponent(slug)}/orders/${encodeURIComponent(order.orderId)}${details ? "?details=1" : ""}`,
+              `${API}/api/public/businesses/${encodeURIComponent(slug)}/orders/${encodeURIComponent(order.orderId)}${query}`,
               {
                 headers: { authorization: `Bearer ${order.receiptKey}` },
                 signal,
@@ -1139,6 +1141,7 @@ export const useMenuStore = defineStore("menu", {
             const { status, postingDate, submittedAt, items, tableId, totalAmount, currency, note } =
               await response.json();
             if (!isSubmittedOrderStatus(status)) throw new Error("Invalid order status");
+            const details = missingDetails || (order.status === "submitted" && status !== "submitted");
             if (details && (typeof postingDate !== "string" || !Array.isArray(items)))
               throw new Error("Order details are missing");
             return { order, status, details, postingDate, submittedAt, items, tableId, totalAmount, currency, note };
@@ -1176,12 +1179,13 @@ export const useMenuStore = defineStore("menu", {
             item.modifiers = receiptItem.modifiers;
             changed = true;
           }
+          const reviewedStatus = receiptItem.status === "accepted" ? "confirmed" : receiptItem.status;
           if (
-            isOrderHistoryItemStatus(receiptItem.status) &&
-            receiptItem.status !== item.status &&
+            isOrderHistoryItemStatus(reviewedStatus) &&
+            reviewedStatus !== item.status &&
             item.status !== "confirmed" && item.status !== "rejected"
           ) {
-            item.status = receiptItem.status;
+            item.status = reviewedStatus;
             changed = true;
           }
         });

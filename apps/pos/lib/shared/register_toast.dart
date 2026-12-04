@@ -22,6 +22,7 @@ bool isSuccessfulRegisterMessage(String? message) => const {
   'REVERSAL_SAVED',
   'REVERSAL_QUEUED',
   'MENU_RELOADED',
+  'exchange_rate_updated',
 }.contains(message);
 
 /// Displays register feedback without changing the workspace's layout or state.
@@ -130,6 +131,7 @@ class _ToastMessage extends StatelessWidget {
         Colors.green.shade800,
         Icons.check_circle_outline_rounded,
       ),
+      'exchange_rate_refresh_pending' ||
       'STORE_COMMAND_PENDING' ||
       'STORE_AUTHORITY_PENDING' ||
       'SHIFT_COMMAND_PENDING' ||

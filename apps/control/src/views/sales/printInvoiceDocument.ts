@@ -17,6 +17,7 @@ export function invoiceDocumentHtml(
   title: string,
   paper: InvoicePaper,
   locale = "en",
+  documentStyles = "",
 ) {
   // Bring font faces into the standalone document, never application theme CSS.
   // Application theme rules must not change invoice colors or dimensions.
@@ -60,6 +61,7 @@ export function invoiceDocumentHtml(
     margin +
     "mm}" +
     printStyles +
+    documentStyles +
     "@media screen{body{padding:" +
     margin +
     "mm}}</style></head><body>" +
@@ -105,6 +107,7 @@ export async function prepareInvoiceDocument(
   paper: InvoicePaper,
   signal: AbortSignal,
   locale = "en",
+  documentStyles = "",
 ) {
   signal.throwIfAborted();
   const frame = document.createElement("iframe");
@@ -131,7 +134,7 @@ export async function prepareInvoiceDocument(
       frame.addEventListener("load", () => resolve(), { once: true }),
     );
     doc.open();
-    doc.write(invoiceDocumentHtml(html, title, paper, locale));
+    doc.write(invoiceDocumentHtml(html, title, paper, locale, documentStyles));
     doc.close();
     // Stylesheets and images must settle before measuring or rendering Khmer text.
     await Promise.race([
@@ -160,6 +163,7 @@ export async function printInvoiceDocument(
   paper: InvoicePaper,
   signal: AbortSignal,
   locale = "en",
+  documentStyles = "",
 ) {
   const { target, dispose } = await prepareInvoiceDocument(
     html,
@@ -167,6 +171,7 @@ export async function printInvoiceDocument(
     paper,
     signal,
     locale,
+    documentStyles,
   );
   const timer = setTimeout(dispose, 60000);
   target.addEventListener(

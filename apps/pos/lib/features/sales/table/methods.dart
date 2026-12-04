@@ -15,7 +15,7 @@ extension TableViewMethods on SaleController {
         generation == service.billGeneration &&
         service.canOpenTable;
     try {
-      final choice = await SelectTableNumberWidget.open(context, selectDestination: true);
+      final choice = await SelectTableNumberWidget.open(context, mode: TablePickerMode.changeOrMerge);
       if (choice == null || !context.mounted || !isCurrent()) return;
       final id = choice['id'] as String;
       final sameTable = id == service.tableId.value;
@@ -85,17 +85,26 @@ extension TableViewMethods on SaleController {
       final hasDraft =
           (current && service.isStartingAdditionalTableBill) ||
           service.hasParkedTable(id);
+      final bookings = Get.isRegistered<BookingController>()
+          ? Get.find<BookingController>()
+          : null;
+      final booking = bookings == null ? null : Booking.forTable(table);
+      if (booking != null && bills.isEmpty && !hasDraft) {
+        await BookingDetailWidget.openById(context, bookings!, booking.id);
+        return;
+      }
       TableBillChoice? choice;
-      if (bills.length == 1 && !hasDraft) {
+      if (bills.length == 1 && !hasDraft && booking == null) {
         final bill = bills.single;
         if (!bill.canResume) {
           await _viewServerBill(context, bill);
           return;
         }
         choice = (billId: bill.id, startNew: false);
-      } else if (bills.isNotEmpty) {
+      } else if (bills.isNotEmpty || booking != null) {
         final configured = service.config['table_status_colors'];
         var requestBills = false;
+        var viewBooking = false;
         choice = await showDialog<TableBillChoice>(
           context: context,
           builder: (dialogContext) => TableBillsDialog(
@@ -105,6 +114,17 @@ extension TableViewMethods on SaleController {
             configuredColors: configured is Map ? jsonObject(configured) : {},
             hasDraft: hasDraft,
             canCreateBill: service.canStartTableBill(id),
+            bookingCard: booking == null
+                ? null
+                : BookingTile(
+                    booking: booking,
+                    card: false,
+                    showSeating: false,
+                    onTap: () {
+                      viewBooking = true;
+                      Navigator.pop(dialogContext);
+                    },
+                  ),
             activeBillId: current ? service.activeBillId : null,
             onViewServerBill: (_, bill) => Navigator.pop<TableBillChoice>(
               dialogContext,
@@ -118,12 +138,18 @@ extension TableViewMethods on SaleController {
                 : null,
           ),
         );
-        if (requestBills && context.mounted && !isClosed &&
-            generation == service.billGeneration) {
+        if (!context.mounted || isClosed || generation != service.billGeneration) {
+          return;
+        }
+        if (viewBooking && booking != null) {
+          await BookingDetailWidget.openById(context, bookings!, booking.id);
+          return;
+        }
+        if (requestBills) {
           await service.requestSubmittedTableBills(table);
           return;
         }
-        if (choice == null || !context.mounted || isClosed) return;
+        if (choice == null) return;
         final selectedId = choice.billId;
         final remote = bills.where((bill) => bill.id == selectedId && !bill.canResume).firstOrNull;
         if (remote != null) {
@@ -174,7 +200,8 @@ extension TableViewMethods on SaleController {
           (billId != null && billId != service.activeBillId);
       SaleExitChoice? saveChoice;
       var closeSavedBill = false;
-      if (fromSale && switchingBill && !service.billRequested) {
+      final staleDraft = service.activeBillId != null && service.activeHeldBill == null;
+      if (fromSale && switchingBill && !service.billRequested && !staleDraft) {
         if (service.hasUnsavedBillChanges) {
           saveChoice = await showDialog<SaleExitChoice>(
             context: context,
@@ -216,14 +243,7 @@ extension TableViewMethods on SaleController {
         billId: billId,
         preferDraft: preferDraft,
         startNew: startNew,
-        confirmStaleCart: () async {
-          if (!context.mounted || isClosed) return false;
-          final confirmed = await confirmDiscard(
-            context,
-            'table_discard_stale_cart',
-          );
-          return confirmed && context.mounted && !isClosed;
-        },
+        dialogContext: context,
       );
     } finally {
       openingTable.value = false;

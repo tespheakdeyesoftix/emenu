@@ -24,20 +24,13 @@ class OnlineOrderApi {
     String method,
     String path, {
     Json? body,
-    Map<String, String>? query,
-  }) async {
+  }) => _online((token) => api.request(path, method: method, body: body, token: token));
+
+  Future<T> _online<T>(Future<T> Function(String token) action) async {
     // Verify access to the actual online-order server. A till can still be
     // connected to its local store while its internet connection is down.
     try {
-      return await withSession(
-        (token) => api.request(
-          path,
-          method: method,
-          body: body,
-          query: query,
-          token: token,
-        ),
-      );
+      return await withSession(action);
     } on PosApiError catch (error) {
       if (error.status == 0) throw _internetRequired;
       rethrow;
@@ -54,33 +47,14 @@ class OnlineOrderApi {
     bool earlierPending = false,
   }) async {
     final result = <String, OnlineOrder>{};
-    for (var page = 1; ; page++) {
-      final response = await _request(
-        'GET',
-        path,
-        query: {
-          if (earlierPending)
-            'status': 'submitted'
-          else
-            'posting_date_from': date,
-          'branch_id': branchId,
-          'page': '$page',
-          'page_size': '100',
-        },
-      );
-      for (final row in jsonRows(response['orders'])) {
-        final order = OnlineOrder(row);
-        if (row['branch_id'] != branchId || order.date.isEmpty) continue;
-        final earlier = order.date.compareTo(date) < 0;
-        if (earlierPending ? earlier && order.submitted : !earlier) {
-          result[order.id] = order;
-        }
-      }
-      if (response['has_more'] != true) break;
-      if (page >= 1000) {
-        throw const FormatException(
-          'Too many online orders. Narrow the business scope.',
-        );
+    final response = await _online((token) =>
+        api.onlineOrderPages(token, branchId, date, earlierPending: earlierPending));
+    for (final row in jsonRows(response['orders'])) {
+      final order = OnlineOrder(row);
+      if (row['branch_id'] != branchId || order.date.isEmpty) continue;
+      final earlier = order.date.compareTo(date) < 0;
+      if (earlierPending ? earlier && order.submitted : !earlier) {
+        result[order.id] = order;
       }
     }
     return result.values.toList();

@@ -501,19 +501,20 @@
               </label>
               <label>
                 <span class="label">
-                  អត្រាប្តូរ · 1 {{ store.business.currency }} = ?
-                  {{ store.business.secondaryCurrency }}
+                  អត្រាប្តូរ · 1 {{ rateReversed ? store.business.secondaryCurrency : store.business.currency }} = ?
+                  {{ rateReversed ? store.business.currency : store.business.secondaryCurrency }}
                 </span>
                 <TextInput size="lg" variant="outline"
-                  v-model.number="store.business.secondaryExchangeRate"
+                  v-model="rateInput"
+                  @focus="editingReverse = rateReversed"
+                  @blur="finishRateEdit"
+                  @input="validateRateInput"
                   type="number"
                   min="0.000000001"
                   max="1000000000"
                   step="any"
                   required
-                  :placeholder="
-                    store.business.currency === 'KHR' ? '0.00025' : '4000'
-                  "
+                  placeholder="4000"
                 />
                 <small class="mt-2 block text-xs leading-5 text-black/45">
                   អត្រានេះប្រើសម្រាប់គណនាតម្លៃទីពីរប៉ុណ្ណោះ ហើយមិនបង្ហាញលើម៉ឺនុយ
@@ -740,6 +741,7 @@ import BusinessLogo from "../components/BusinessLogo.vue";
 import PageHeader from "../components/PageHeader.vue";
 import SettingsTabs from "../components/SettingsTabs.vue";
 import { useAdminStore } from "../stores/admin";
+import { rateInputText, storedExchangeRate } from "../../exchangeRate";
 import { formatCurrency } from "../utils/currency";
 const store = useAdminStore();
 const { t } = useI18n();
@@ -750,6 +752,31 @@ const businessTabs = computed(() => [
   { id: "public", label: t("pages.business.tabs.public") },
   { id: "menu", label: t("pages.business.tabs.menu") },
 ]);
+const businessQuote = computed(() => storedExchangeRate(store.business.secondaryExchangeRateDecimal ?? store.business.secondaryExchangeRate));
+const editingReverse = ref<boolean | null>(null);
+const rateDraft = ref<string | null>(null);
+const rateReversed = computed(() => editingReverse.value ?? Boolean(businessQuote.value?.direct.startsWith("0.")));
+const rateInput = computed({
+  get: () => rateDraft.value ?? rateInputText(rateReversed.value ? businessQuote.value?.inverse : businessQuote.value?.direct),
+  set(value: string) {
+    rateDraft.value = value;
+    const quote = storedExchangeRate(value);
+    if (quote) {
+      const direct = rateReversed.value ? quote.inverse : quote.direct;
+      store.business.secondaryExchangeRateDecimal = direct;
+      store.business.secondaryExchangeRate = Number(direct);
+    }
+  },
+});
+function validateRateInput(event: Event) {
+  const input = event.target as HTMLInputElement;
+  input.setCustomValidity(input.value && !storedExchangeRate(input.value) ? t("currencyExchange.invalid") : "");
+}
+function finishRateEdit() {
+  if (rateDraft.value !== null && !storedExchangeRate(rateDraft.value)) return;
+  rateDraft.value = null;
+  editingReverse.value = null;
+}
 const logoUploading = ref(false);
 const logoError = ref("");
 
@@ -950,14 +977,16 @@ function changePrimaryCurrency(value: string | number | null | undefined) {
   if (value !== "USD" && value !== "KHR") return;
   const nextCurrency = value;
   const previousCurrency = store.business.currency;
-  const previousRate = Number(store.business.secondaryExchangeRate);
+  if (previousCurrency === nextCurrency) return;
+  const previousRate = businessQuote.value;
+  editingReverse.value = null;
+  rateDraft.value = null;
   store.business.currency = nextCurrency;
   if (store.business.secondaryCurrency === nextCurrency) {
     store.business.secondaryCurrency = previousCurrency;
-    if (Number.isFinite(previousRate) && previousRate > 0) {
-      store.business.secondaryExchangeRate = Number(
-        (1 / previousRate).toPrecision(10),
-      );
+    if (previousRate) {
+      store.business.secondaryExchangeRateDecimal = previousRate.inverse;
+      store.business.secondaryExchangeRate = Number(previousRate.inverse);
     }
   }
 }

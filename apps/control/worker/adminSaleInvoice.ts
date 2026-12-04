@@ -1,4 +1,5 @@
 import type { Env } from "./index";
+import { posExchangeRateString } from './currencyExchanges';
 import { billDiscountBase, discountedSaleAmounts } from "./posApiSales";
 import { adminSaleDiscount } from "./adminSaleDiscount";
 import { saleLines } from "./posApiCatalog";
@@ -137,7 +138,7 @@ export async function quoteAdminSale(
     [...(saved?.payments ?? []), ...payments] as AdminPayment[],
     context.identity.currency,
     existing?.secondary_exchange_rate ??
-      String(context.identity.secondary_exchange_rate),
+      posExchangeRateString(context.identity.secondary_exchange_rate),
   );
   return {
     lines: items,
@@ -430,7 +431,7 @@ export async function saveAdminSale(
         created_source: "admin",
         business_id: businessId,
         currency: identity.currency,
-        secondary_exchange_rate: String(identity.secondary_exchange_rate),
+        secondary_exchange_rate: posExchangeRateString(identity.secondary_exchange_rate),
         created_at: now,
         created_by: identity.user_id,
         ...values,

@@ -1,6 +1,8 @@
 import { validBookingDate } from "../../../shared/booking";
+import { catalogKey } from "./catalogCache";
+import { attachCustomerCredit } from "./customerCredit";
 import {
-  bodyOf, boolean, choice, Command, conflict, invalid, jsonRow, missing, newId, object, optionalText, pageOf,
+  bodyOf, boolean, choice, Command, conflict, invalid, jsonRow, missing, newId, object, optionalText, pageOf, pagination,
   PosError, recordId, respond, sql, string, type PosContext,
 } from "./posApiCore";
 
@@ -22,11 +24,16 @@ const customerFields = {
   customer_group_id: 80,
   gender: 50,
   dob: 10,
-  email: 254,
   photo: 2048,
 } as const;
 
 type CustomerFields = Record<string, string | number | null | undefined> & { customer_group_id?: string | null };
+
+export function customerEmail(value: unknown) {
+  const email = optionalText(value, "email", 254);
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) invalid("Enter a valid email address");
+  return email;
+}
 
 function parseCustomer(body: Record<string, unknown>, creating: boolean): CustomerFields {
   const fields: Record<string, string | null> = {};
@@ -36,7 +43,7 @@ function parseCustomer(body: Record<string, unknown>, creating: boolean): Custom
   }
   if (fields.customer_group_id) recordId(fields.customer_group_id, "customer_group_id");
   if (fields.dob && !validBookingDate(fields.dob)) invalid("Enter a valid date of birth (YYYY-MM-DD)");
-  if (fields.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fields.email)) invalid("Enter a valid email address");
+  if (body.email !== undefined) fields.email = customerEmail(body.email);
   if (fields.photo) {
     const url = URL.parse(fields.photo);
     if (!url || !["https:", "http:"].includes(url.protocol) || url.username || url.password)
@@ -223,10 +230,18 @@ export async function registerCustomerDirectory(
 ) {
   const { db, identity: { business_id: businessId } } = context;
   if (request.method === "GET") {
-    if (resource === "customer-groups")
-      return respond(await pageOf(db, url, "customer_groups", `${groupSelect} ORDER BY name,id`, [businessId]));
-    if (!id)
-      return respond(await pageOf(db, url, "customers", `${customerSelect} ORDER BY c.is_walk_in DESC,${customerOrder}`, [businessId]));
+    if (!id) {
+      const { page, limit } = pagination(url);
+      const revision = await catalogKey("directory-v1", [resource, businessId, context.profile.id,
+        context.identity.customer_directory_version]);
+      const etag = `W/"${revision}:${page}:${limit}"`;
+      const headers = { etag, "x-directory-revision": revision, "cache-control": "private, no-store" };
+      if (request.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
+      const data = resource === "customer-groups"
+        ? await pageOf(db, url, "customer_groups", `${groupSelect} ORDER BY name,id`, [businessId])
+        : await pageOf(db, url, "customers", `${customerSelect} ORDER BY c.is_walk_in DESC,${customerOrder}`, [businessId]);
+      return Response.json(data, { headers });
+    }
     const row = await sql(db, `${customerSelect} AND c.id=?`, businessId, id).first();
     if (!row) missing("Customer");
     return respond(row);
@@ -309,7 +324,8 @@ async function adminCustomerPage(db: D1Database, url: URL, businessId: string) {
   const order = sortBy === "name"
     ? `c.name COLLATE NOCASE ${direction},c.id`
     : `nullif(c.${sortBy},'') COLLATE NOCASE ${direction} NULLS LAST,${customerOrder}`;
-  return pageOf(db, url, "customers", `${customerSelect}${filter} ORDER BY ${order}`, params);
+  const data = await pageOf(db, url, "customers", `${customerSelect}${filter} ORDER BY ${order}`, params);
+  return { ...data, customers: await attachCustomerCredit(db, businessId, data.customers as Record<string, unknown>[]) };
 }
 
 export async function manageCustomerDirectory(
@@ -334,7 +350,7 @@ export async function manageCustomerDirectory(
     }
     const existing = await read(id);
     if (!existing) missing(entity);
-    return respond(existing);
+    return respond(groups ? existing : (await attachCustomerCredit(db, businessId, [existing]))[0]);
   }
   if (request.method === "DELETE" && id) {
     if (groups) {

@@ -229,6 +229,11 @@ class CartLine {
       const ['submitted', 'bill_requested'].contains(bill['status']) &&
       billLines(bill).every((line) => line.submitted);
 
+  static Map<String, num> savedQuantities(Json bill) => {
+    for (final line in billLines(bill))
+      if (line.order['line_key'] case final String key) key: line.quantity,
+  };
+
   BillTotals totals(Json config, {int? effectiveDiscount}) => lineTotals(
     unitPrice: unit,
     quantity: quantity,

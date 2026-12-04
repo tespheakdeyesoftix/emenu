@@ -33,6 +33,7 @@ const pages = {
   deliveryCompanies: () => import("./views/DeliveryCompaniesView.vue"),
   posSaleTypes: () => import("./views/PosSaleTypesView.vue"),
   posPaymentTypes: () => import("./views/PosPaymentTypesView.vue"),
+  currencyExchange: () => import('./views/currency_exchange/CurrencyExchangeView.vue'),
   printers: () => import("./views/PrintersView.vue"),
   posCustomers: () => import("./views/PosCustomersView.vue"),
   salesList: () => import("./views/sales/SalesListView.vue"),
@@ -48,7 +49,7 @@ const pages = {
   voidSaleReport: () => import("./views/reports/sale_reports/void_sale_report.vue"),
   saleAnalyticsReport: () => import("./views/reports/sale_reports/sale_analytics_report.vue"),
   orders: () => import("./views/OrdersView.vue"),
-  bookings: () => import("./views/BookingsView.vue"),
+  bookings: () => import("./views/bookings/BookingWorkspace.vue"),
   telegramNotifications: () => import("./views/TelegramNotificationsView.vue"),
   reports: () => import("./views/ReportsView.vue"),
   tables: () => import("./views/TablesView.vue"),
@@ -60,6 +61,7 @@ const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: "/login", component: LoginView },
+    { path: "/booking-summary/:token", component: () => import("./views/bookings/PublicBookingSummaryView.vue"), meta: { publicBooking: true } },
     { path: "/invoice/:token", component: () => import("./views/sales/PublicInvoiceView.vue"), meta: { publicInvoice: true } },
     {
       path: "/",
@@ -78,7 +80,7 @@ const router = createRouter({
 });
 
 router.beforeEach(async (to) => {
-  if (to.meta.publicInvoice) return;
+  if (to.meta.publicInvoice || to.meta.publicBooking) return;
   const hasToken = Boolean(controlTokenStorage().getItem("mf_token"));
   const orderAlert = to.name === "orders" || to.path === "/login" ? telegramOrderQuery(to.query) : undefined;
   const loginQuery = to.name === "posProfiles" ? { next: "posProfiles" } : orderAlert;

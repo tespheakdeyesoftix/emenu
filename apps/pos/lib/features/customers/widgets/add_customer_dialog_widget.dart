@@ -2,9 +2,10 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+
 import '../../../shared/detail_dialog.dart';
+
 import 'package:get/get.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../shared/dialog_action_bar.dart';
@@ -13,6 +14,8 @@ import '../../../core/image_resize.dart';
 import '../../../shared/customer_avatar.dart';
 import '../../../shared/forms/app_selection_field.dart';
 import '../../../shared/forms/app_text_form_field.dart';
+import '../../../shared/forms/form_photo_picker.dart';
+import '../../../shared/surface_card.dart';
 import '../customer_service.dart';
 
 class AddCustomerDialogWidget extends StatefulWidget {
@@ -20,33 +23,33 @@ class AddCustomerDialogWidget extends StatefulWidget {
     super.key,
     required this.service,
     this.customer,
+    this.initial,
   });
 
   final CustomerService service;
   final Json? customer;
+  final Json? initial;
 
   @override
   State<AddCustomerDialogWidget> createState() => _AddCustomerDialogState();
 }
 
 class _AddCustomerDialogState extends State<AddCustomerDialogWidget> {
-  static const _contactFields = [
-    ('phone_number', 'customer_phone', 50, TextInputType.phone),
-    ('email', 'customer_email', 254, TextInputType.emailAddress),
-    ('external_reference', 'customer_reference', 120, TextInputType.text),
-  ];
   static const _genderLabels = {
     'Male': 'customer_male',
     'Female': 'customer_female',
   };
 
   final _form = GlobalKey<FormState>();
+  final _submitError = GlobalKey();
   late final _inputs = {
     for (final key in [
       'name',
       'customer_code',
       'address',
-      ..._contactFields.map((field) => field.$1),
+      'phone_number',
+      'email',
+      'external_reference',
     ])
       key: TextEditingController(text: _initialValue(key)),
   };
@@ -70,7 +73,8 @@ class _AddCustomerDialogState extends State<AddCustomerDialogWidget> {
   late final bool _editable;
 
   String? get _id => widget.customer?['id'] as String?;
-  String _initialValue(String key) => widget.customer?[key] as String? ?? '';
+  String _initialValue(String key) =>
+      (widget.customer ?? widget.initial)?[key] as String? ?? '';
   bool get _initialMembership =>
       widget.customer?['is_membership'] == 1 ||
       widget.customer?['is_membership'] == true;
@@ -121,7 +125,14 @@ class _AddCustomerDialogState extends State<AddCustomerDialogWidget> {
   }
 
   Future<void> _save() async {
-    if (_saving || _pickingPhoto || !_form.currentState!.validate()) return;
+    if (_saving || _pickingPhoto) return;
+    final invalidFields = _form.currentState!.validateGranularly();
+    if (invalidFields.isNotEmpty) {
+      final first = invalidFields.first;
+      ExpansibleController.maybeOf(first.context)?.expand();
+      _reveal(() => first.mounted ? first.context : null);
+      return;
+    }
     final values = {
       for (final entry in _inputs.entries) entry.key: entry.value.text.trim(),
       'customer_group_id': _group,
@@ -161,10 +172,7 @@ class _AddCustomerDialogState extends State<AddCustomerDialogWidget> {
       _photoError = null;
     });
     try {
-      final file = await ImagePicker().pickImage(
-        source: ImageSource.gallery,
-        requestFullMetadata: false,
-      );
+      final file = await pickFormPhoto(context);
       if (file == null || !mounted) return;
       final photo = await resizeToPng(file.path, maxEdge: 240);
       if (mounted) {
@@ -188,6 +196,7 @@ class _AddCustomerDialogState extends State<AddCustomerDialogWidget> {
       context: context,
       helpText: 'customer_birth_date'.tr,
       initialEntryMode: DatePickerEntryMode.calendarOnly,
+      calendarDelegate: const _CustomerDateDelegate(),
       firstDate: first,
       lastDate: today,
       initialDate:
@@ -238,10 +247,26 @@ class _AddCustomerDialogState extends State<AddCustomerDialogWidget> {
       final result = await action();
       if (mounted) Navigator.pop(context, result);
     } catch (error) {
-      if (mounted) setState(() => _error = _errorMessage(error));
+      if (mounted) {
+        setState(() => _error = _errorMessage(error));
+        _reveal(() => _submitError.currentContext);
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  void _reveal(BuildContext? Function() target) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final context = target();
+      if (context == null || !context.mounted) return;
+      Scrollable.ensureVisible(
+        context,
+        alignment: 0.1,
+        duration: const Duration(milliseconds: 180),
+      );
+    });
   }
 
   Widget _textField(
@@ -327,7 +352,7 @@ class _AddCustomerDialogState extends State<AddCustomerDialogWidget> {
         : null,
   );
 
-  Widget _dateField(BuildContext context, bool enabled) {
+  Widget _dateField(bool enabled) {
     final date = DateTime.tryParse(_birthDate);
     return Row(
       children: [
@@ -342,9 +367,7 @@ class _AddCustomerDialogState extends State<AddCustomerDialogWidget> {
               ),
               isEmpty: _birthDate.isEmpty,
               child: Text(
-                date == null
-                    ? _birthDate
-                    : MaterialLocalizations.of(context).formatMediumDate(date),
+                date == null ? _birthDate : _CustomerDateDelegate.label(date),
               ),
             ),
           ),
@@ -358,6 +381,26 @@ class _AddCustomerDialogState extends State<AddCustomerDialogWidget> {
       ],
     );
   }
+
+  Widget _fieldPair(Widget first, Widget second) => LayoutBuilder(
+    builder: (_, constraints) {
+      if (constraints.maxWidth < 460) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 10,
+          children: [first, second],
+        );
+      }
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 12,
+        children: [
+          Expanded(child: first),
+          Expanded(child: second),
+        ],
+      );
+    },
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -382,114 +425,173 @@ class _AddCustomerDialogState extends State<AddCustomerDialogWidget> {
               .tr,
         ),
         content: SizedBox(
-          width: 460,
+          width: 580,
           child: SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             child: Form(
               key: _form,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 spacing: 12,
                 children: [
-                  _photoField(enabled),
                   if (_saving || _pickingPhoto) const LinearProgressIndicator(),
-                  if (_photoError case final error?)
-                    Text(
-                      error.tr,
-                      style: TextStyle(color: theme.colorScheme.error),
-                    ),
                   if (_error case final String error)
-                    Text(
-                      error,
-                      style: TextStyle(color: theme.colorScheme.error),
-                    ),
-                  _textField(
-                    'name',
-                    'customer_name',
-                    120,
-                    TextInputType.name,
-                    enabled,
-                    requiredError: 'customer_name_required',
-                  ),
-                  Column(
-                    children: [
-                      CheckboxListTile(
-                        dense: true,
-                        controlAffinity: ListTileControlAffinity.leading,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text('customer_membership'.tr),
-                        value: _membership,
-                        onChanged: enabled
-                            ? (value) =>
-                                  setState(() => _membership = value ?? false)
-                            : null,
-                      ),
-                      _textField(
-                        'customer_code',
-                        'customer_code',
-                        120,
-                        TextInputType.text,
-                        enabled,
-                        requiredError: _membership
-                            ? 'customer_member_code_required'
-                            : null,
-                      ),
-                    ],
-                  ),
-                  CheckboxListTile(
-                    dense: true,
-                    controlAffinity: ListTileControlAffinity.leading,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text('customer_allow_credit'.tr),
-                    value: _allowCredit,
-                    onChanged: enabled
-                        ? (value) =>
-                              setState(() => _allowCredit = value ?? false)
-                        : null,
-                  ),
-                  for (final (key, label, limit, type) in _contactFields)
-                    _textField(key, label, limit, type, enabled),
-                  _genderField(enabled),
-                  _dateField(context, enabled),
-                  _textField(
-                    'address',
-                    'customer_address',
-                    1000,
-                    TextInputType.streetAddress,
-                    enabled,
-                    lines: 2,
-                  ),
-                  AppSelectionField<String>(
-                    label: 'customer_group',
-                    initialValue: _group,
-                    isExpanded: true,
-                    items: [
-                      for (final entry in groupOptions.entries)
-                        DropdownMenuItem(
-                          value: entry.key,
-                          child: Text(
-                            entry.value,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                    ],
-                    onChanged: enabled && !_loadingGroups && _groupError == null
-                        ? (value) => setState(() => _group = value ?? '')
-                        : null,
-                  ),
-                  if (_loadingGroups) const LinearProgressIndicator(),
-                  if (_groupError case final String error)
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(
+                    Semantics(
+                      key: _submitError,
+                      liveRegion: true,
+                      child: Text(
                         error,
                         style: TextStyle(color: theme.colorScheme.error),
                       ),
-                      trailing: IconButton(
-                        onPressed: enabled ? _loadGroups : null,
-                        tooltip: 'refresh'.tr,
-                        icon: const Icon(Icons.refresh),
-                      ),
                     ),
+                  _CustomerFormSection(
+                    title: 'customer_personal_details',
+                    icon: Icons.person_outline,
+                    children: [
+                      _photoField(enabled),
+                      if (_photoError case final error?)
+                        Text(
+                          error.tr,
+                          style: TextStyle(color: theme.colorScheme.error),
+                        ),
+                      _textField(
+                        'name',
+                        'customer_name',
+                        120,
+                        TextInputType.name,
+                        enabled,
+                        requiredError: 'customer_name_required',
+                      ),
+                      _fieldPair(_genderField(enabled), _dateField(enabled)),
+                    ],
+                  ),
+                  _CustomerFormSection(
+                    title: 'customer_contact_details',
+                    icon: Icons.contact_phone_outlined,
+                    initiallyExpanded:
+                        _id != null ||
+                        const [
+                          'phone_number',
+                          'email',
+                          'address',
+                        ].any((key) => _initialValue(key).isNotEmpty),
+                    children: [
+                      _fieldPair(
+                        _textField(
+                          'phone_number',
+                          'customer_phone',
+                          50,
+                          TextInputType.phone,
+                          enabled,
+                        ),
+                        _textField(
+                          'email',
+                          'customer_email',
+                          254,
+                          TextInputType.emailAddress,
+                          enabled,
+                        ),
+                      ),
+                      _textField(
+                        'address',
+                        'customer_address',
+                        1000,
+                        TextInputType.streetAddress,
+                        enabled,
+                        lines: 2,
+                      ),
+                    ],
+                  ),
+                  _CustomerFormSection(
+                    title: 'customer_account_details',
+                    icon: Icons.badge_outlined,
+                    initiallyExpanded: _id != null,
+                    children: [
+                      AppSelectionField<String>(
+                        label: 'customer_group',
+                        initialValue: _group,
+                        isExpanded: true,
+                        items: [
+                          for (final entry in groupOptions.entries)
+                            DropdownMenuItem(
+                              value: entry.key,
+                              child: Text(
+                                entry.value,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged:
+                            enabled && !_loadingGroups && _groupError == null
+                            ? (value) => setState(() => _group = value ?? '')
+                            : null,
+                      ),
+                      if (_loadingGroups) const LinearProgressIndicator(),
+                      if (_groupError case final String error)
+                        Row(
+                          spacing: 8,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                error,
+                                style: TextStyle(
+                                  color: theme.colorScheme.error,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              onPressed: enabled ? _loadGroups : null,
+                              tooltip: 'refresh'.tr,
+                              icon: const Icon(Icons.refresh),
+                            ),
+                          ],
+                        ),
+                      _fieldPair(
+                        CheckboxListTile(
+                          dense: true,
+                          controlAffinity: ListTileControlAffinity.leading,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text('customer_membership'.tr),
+                          value: _membership,
+                          onChanged: enabled
+                              ? (value) =>
+                                    setState(() => _membership = value ?? false)
+                              : null,
+                        ),
+                        CheckboxListTile(
+                          dense: true,
+                          controlAffinity: ListTileControlAffinity.leading,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text('customer_allow_credit'.tr),
+                          value: _allowCredit,
+                          onChanged: enabled
+                              ? (value) => setState(
+                                  () => _allowCredit = value ?? false,
+                                )
+                              : null,
+                        ),
+                      ),
+                      _fieldPair(
+                        _textField(
+                          'customer_code',
+                          'customer_code',
+                          120,
+                          TextInputType.text,
+                          enabled,
+                          requiredError: _membership
+                              ? 'customer_member_code_required'
+                              : null,
+                        ),
+                        _textField(
+                          'external_reference',
+                          'customer_reference',
+                          120,
+                          TextInputType.text,
+                          enabled,
+                        ),
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -518,4 +620,107 @@ class _AddCustomerDialogState extends State<AddCustomerDialogWidget> {
       ),
     );
   }
+}
+
+class _CustomerFormSection extends StatelessWidget {
+  const _CustomerFormSection({
+    required this.title,
+    required this.icon,
+    required this.children,
+    this.initiallyExpanded,
+  });
+
+  final String title;
+  final IconData icon;
+  final List<Widget> children;
+  final bool? initiallyExpanded;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final label = Text(title.tr, style: theme.textTheme.titleSmall);
+    final leading = Icon(
+      icon,
+      size: 19,
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    final fields = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: children,
+    );
+    if (initiallyExpanded case final expanded?) {
+      return SurfaceCard(
+        padding: EdgeInsets.zero,
+        child: ExpansionTile(
+          initiallyExpanded: expanded,
+          maintainState: true,
+          expansionAnimationStyle: AnimationStyle.noAnimation,
+          tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+          childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          collapsedShape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          leading: leading,
+          title: label,
+          children: [
+            Builder(
+              builder: (context) {
+                final section = ExpansibleController.of(context);
+                return ListenableBuilder(
+                  listenable: section,
+                  builder: (_, child) => ExcludeFocus(
+                    excluding: !section.isExpanded,
+                    child: child!,
+                  ),
+                  child: fields,
+                );
+              },
+            ),
+          ],
+        ),
+      );
+    }
+    return SurfaceCard(
+      padding: const EdgeInsets.all(14),
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 12,
+          children: [
+            Row(
+              spacing: 8,
+              children: [
+                leading,
+                Expanded(child: label),
+              ],
+            ),
+            fields,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CustomerDateDelegate extends GregorianCalendarDelegate {
+  const _CustomerDateDelegate();
+
+  static String label(DateTime date) => [
+    date.day.toString().padLeft(2, '0'),
+    date.month.toString().padLeft(2, '0'),
+    date.year.toString().padLeft(4, '0'),
+  ].join('/');
+
+  @override
+  String formatMediumDate(DateTime date, MaterialLocalizations localizations) =>
+      label(date);
+
+  @override
+  String formatFullDate(DateTime date, MaterialLocalizations localizations) =>
+      label(date);
 }

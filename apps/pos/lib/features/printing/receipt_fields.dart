@@ -78,8 +78,8 @@ class ReceiptFields {
   Map<String, String> _currencySummary() {
     final main = data.currency;
     final secondary = main == 'USD' ? 'KHR' : 'USD';
-    final rate = double.tryParse(data.exchangeRate);
-    if (rate == null || !rate.isFinite || rate <= 0) return {};
+    final label = exchangeRateLabel(data.exchangeRate, main);
+    if (label == null) return {};
     final payable = data.sale['payable_minor'];
     try {
       final converted = payable is int
@@ -92,11 +92,9 @@ class ReceiptFields {
             converted,
             secondary,
           ),
-        'summary.rate_in_secondary':
-            '1 $main = ${formatExchangeRate(rate)} $secondary',
-        if ((1 / rate).isFinite)
-          'summary.rate_in_main':
-              '1 $secondary = ${formatExchangeRate(1 / rate)} $main',
+        // Existing saved receipt layouts use either of these field names.
+        'summary.rate_in_secondary': label,
+        'summary.rate_in_main': label,
       };
     } on FormatException {
       return {};
@@ -147,6 +145,17 @@ class ReceiptFields {
   );
 
   String format(String field, [Json scope = const {}]) {
+    final rateCurrencyField = switch (field) {
+      'sale.secondary_exchange_rate' => 'sale.currency',
+      'business.secondary_exchange_rate' => 'business.currency',
+      'cashier_shift.exchange_rate' => 'cashier_shift.base_currency',
+      _ => null,
+    };
+    if (rateCurrencyField != null) {
+      final base = raw(rateCurrencyField, scope);
+      if (base != 'USD' && base != 'KHR') return '';
+      return exchangeRateLabel(raw(field, scope).toString(), base as String) ?? '';
+    }
     if (field == 'product.modifier_details') {
       return ticketModifierText(raw('modifiers', scope),
           layout['product_language'] == 'en' ? 'en' : 'km');
@@ -272,18 +281,14 @@ class ReceiptFields {
     var numerator = BigInt.from(minor.abs());
     var denominator = BigInt.from(from == 'USD' ? 100 : 1);
     if (target != from) {
-      final rate = RegExp(r'^(\d+)(?:\.(\d+))?$').firstMatch(data.exchangeRate);
-      if (rate == null) {
+      try {
+        final (rateNumerator, rateDenominator) =
+            exchangeRateRatio(data.exchangeRate);
+        numerator *= from == data.currency ? rateNumerator : rateDenominator;
+        denominator *= from == data.currency ? rateDenominator : rateNumerator;
+      } on FormatException {
         throw const FormatException('receipt_invalid_exchange_rate');
       }
-      final digits = rate[2] ?? '';
-      final rateNumerator = BigInt.parse('${rate[1]}$digits');
-      final rateDenominator = BigInt.from(10).pow(digits.length);
-      if (rateNumerator <= BigInt.zero) {
-        throw const FormatException('receipt_invalid_exchange_rate');
-      }
-      numerator *= from == data.currency ? rateNumerator : rateDenominator;
-      denominator *= from == data.currency ? rateDenominator : rateNumerator;
     }
     // Round once at the template's display precision, after currency conversion.
     final rounded =

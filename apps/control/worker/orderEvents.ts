@@ -1,5 +1,6 @@
 import { authenticatePosSessionHash, activeProfile } from './posApi';
 import { requirePosPlan, type PosContext } from './posApiCore';
+import { readPosFeatureSetting } from "../../../shared/posFeatureSetting";
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./index";
 import { posResponse, withPosIdentity } from "./posSync";
@@ -70,7 +71,7 @@ export class OrderEvents extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
-  async broadcast(businessId: string, event: SubmittedOrderEvent) {
+  async broadcast(businessId: string, event: SubmittedOrderEvent | { type: "exchange_rate.changed" }) {
     const sockets = this.ctx.getWebSockets();
     if (!sockets.length) return;
 
@@ -91,9 +92,13 @@ export class OrderEvents extends DurableObject<Env> {
           const profile = await activeProfile(this.env.DB, identity);
           if (identity.business_id !== businessId || profile.branch_id !== native.branchId) {
             socket.close(4401, 'POS session scope changed');
-          } else if (native.branchId === event.order.branch_id) socket.send(message);
+          } else if (event.type === "exchange_rate.changed" ||
+            (native.branchId === event.order.branch_id && readPosFeatureSetting(profile.pos_feature_setting).online_order)) {
+            socket.send(message);
+          }
           continue;
         }
+        if (event.type === "exchange_rate.changed") continue;
         if (tokenHash && this.ctx.getTags(socket).includes(tokenHash))
           socket.send(message);
         else socket.close(4401, "POS key is no longer valid");

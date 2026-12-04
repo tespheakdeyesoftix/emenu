@@ -8,6 +8,7 @@ import {
   type PosContext,
 } from "./posApiCore";
 import { posPlanEnabled } from "./subscriptionPlans";
+import { liveControlParent } from "./posSetupAdmin";
 import { permissionSql } from "./posPermissions";
 
 function canonical(value: unknown): string {
@@ -85,15 +86,16 @@ export class AdminSaleCommand {
       [...(this.context.requiredPermissions ?? [])]
         .map((key) => permissionSql(key))
         .join(" AND ") || "1";
-    const eligible = `EXISTS(SELECT 1 FROM sessions session JOIN memberships m ON m.user_id=session.user_id AND m.business_id=?
+    const eligible = `EXISTS(SELECT 1 FROM sessions s JOIN memberships m ON m.user_id=s.user_id AND m.business_id=?
       JOIN users u ON u.id=m.user_id JOIN businesses b ON b.id=m.business_id
       JOIN branches branch ON branch.business_id=b.id AND branch.id=? AND branch.is_active=1
-      WHERE session.token_hash=? AND session.user_id=? AND session.expires_at>datetime('now')
-        AND (session.business_id IS NULL OR session.business_id=b.id) AND session.session_type IN ('customer','support')
-        AND m.role IN ('owner','manager') AND (b.is_active=1 OR session.session_type='support')
+      WHERE s.token_hash=? AND s.user_id=? AND s.expires_at>datetime('now')
+        AND (s.business_id IS NULL OR s.business_id=b.id)
+        AND (s.session_type IN ('customer','support') OR (s.session_type='pos_control' AND m.role='owner' AND ${liveControlParent}))
+        AND m.role IN ('owner','manager') AND (b.is_active=1 OR s.session_type='support')
         AND ${posPlanEnabled("b.id")} AND ${permissions}
         AND NOT EXISTS(SELECT 1 FROM json_each(b.disabled_control_pages_json) WHERE value='salesList')
-        AND (session.session_type='support' OR NOT EXISTS(SELECT 1 FROM business_subscriptions sub WHERE sub.business_id=b.id
+        AND (s.session_type='support' OR NOT EXISTS(SELECT 1 FROM business_subscriptions sub WHERE sub.business_id=b.id
           AND (sub.status IN ('past_due','canceled') OR (sub.current_period_end_at IS NOT NULL AND COALESCE(unixepoch(sub.current_period_end_at),0)<=unixepoch()))))
         AND b.menu_cache_version=?)`;
     try {

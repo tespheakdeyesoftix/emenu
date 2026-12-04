@@ -335,8 +335,9 @@ function orderTableContext(order: Order) {
   return context.join(" · ");
 }
 
-const emptyFilters = (): OrderFilters => ({ dateRange: [], branchId: "", status: "", tableId: "" });
+const emptyFilters = (): OrderFilters => ({ dateRange: [], branchId: admin.defaultBranchId, status: "", tableId: "" });
 const filters = ref(emptyFilters());
+watch(() => admin.defaultBranchId, branchId => { filters.value = { ...filters.value, branchId, tableId: "" }; });
 const draftFilters = ref(emptyFilters());
 const filterOptions = ref<OrderFilterOptions>({ branches: [], tables: [] });
 const filterOptionsError = ref(false);

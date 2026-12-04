@@ -2,6 +2,14 @@
 
 Guests can request a table at a specific branch. Restaurant staff receive a Telegram alert and can review the request in Admin Control. Super Control controls which subscription plans, businesses, and branches offer Booking. This implementation plan reflects all 20 decisions from the booking interview.
 
+## Internal booking workspace
+
+The Services menu opens Booking Overview, Booking List, Booking Calendar, Booking Table Plan and Booking Reports. The original guest interview below records the first release. Internal phone and walk-in bookings can have an optional phone number and internal notes. Staff can record the guest’s menu, product, portion, quantity and quoted price. Owners, managers and users with the Manage Bookings grant can make changes. A separate view grant allows read access.
+
+The month calendar opens by default. Hosts can use the table timeline to drag across a time range for a new booking, or move an existing reservation to another time and table, then review and save. A primary table and its extra tables share a single hold. A hold ends at the estimated checkout or the next business opening. A seated party that overruns its estimate remains occupied until checkout. Staff can see availability in the grid or the configured floor layout.
+
+Each booking records an initial snapshot and subsequent changes with the time and actor. Daily arrivals and guest counts and booking outcomes are available as CSV reports. The POS register starts check-in, uses the existing sale API, and completes check-in with the sale ID. The register or an authorized host can check a party out. [POS booking workflow](booking-pos-api.md)
+
 ## Confirmed booking requirements
 
 Add a public booking page at `/booking?branch=<branch-slug>` on the business's eMenu domain. The form includes arrival date, arrival time, number of guests (pax), booking preference, and a note. Guests check the terms and conditions box before confirming. Save each valid submission in a new `bookings` table and send a Telegram alert to the chat configured under **Super Control → Business Detail → Booking Settings**.

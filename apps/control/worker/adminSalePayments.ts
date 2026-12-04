@@ -32,6 +32,7 @@ export type AdminPayment = {
   payment_type_id: string;
   payment_type_name: string;
   payment_kind: string;
+  payment_type_group: string;
   currency: PosCurrency;
   amount_minor: number;
   entry_type: string;
@@ -111,6 +112,7 @@ export async function adminSalePayments(
       payment_type_id: type.id,
       payment_type_name: type.name,
       payment_kind: type.kind,
+      payment_type_group: type.payment_type_group,
       currency,
       amount_minor: integer(entry.amount_minor, "payment amount", 1),
       entry_type: "tender",
@@ -126,9 +128,8 @@ export function salePaidMinorSql(alias = "s") {
   const other = `COALESCE((SELECT SUM(p.amount_minor) FROM active_sale_payments p WHERE p.sale_id=${alias}.id AND p.currency<>${alias}.currency),0)`;
   return `(${same}+CAST(round(${other}*CASE ${alias}.currency WHEN 'USD' THEN 100.0 ELSE 0.01 END/CAST(${alias}.secondary_exchange_rate AS REAL)) AS INTEGER))`;
 }
-export function salePaymentFieldsSql(alias = "s") {
-  const paid = salePaidMinorSql(alias),
-    total = `(${alias}.total_minor+${alias}.tip_minor+${alias}.currency_rounding_minor)`;
+export function salePaymentFieldsSql(alias = "s", paid = salePaidMinorSql(alias)) {
+  const total = `(${alias}.total_minor+${alias}.tip_minor+${alias}.currency_rounding_minor)`;
   return `${paid} AS paid_minor,MAX(0,${total}-${paid}) AS balance_minor,
     CASE WHEN ${alias}.status='paid' OR ${paid}>=${total} THEN 'paid' WHEN ${paid}>0 THEN 'partially_paid' ELSE 'unpaid' END AS payment_status`;
 }

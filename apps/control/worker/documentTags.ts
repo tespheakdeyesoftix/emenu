@@ -276,3 +276,20 @@ export async function manageDocumentTags(
   await db.batch(assignments.statements);
   return respond({ tags: assignments.tags, tag_ids: assignments.tagIds });
 }
+
+// A comma-separated list or repeated tagIds parameters use OR matching. The
+// enclosing catalog query supplies the tenant and other filters before pagination.
+export function catalogTagIds(url: URL): string[] {
+  const values = url.searchParams
+    .getAll("tagIds")
+    .flatMap((value) => value.split(","))
+    .map((value) => value.trim())
+    .filter(Boolean);
+  return [
+    ...new Set(
+      list(values, "tagIds", maxDocumentTags).map((value) =>
+        recordId(value, "tag ID"),
+      ),
+    ),
+  ];
+}

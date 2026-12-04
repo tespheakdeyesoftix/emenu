@@ -13,6 +13,7 @@ export type TablePlanBill = {
   currency: TablePlanCurrency;
   total_minor: number;
   tip_minor: number;
+  balance_minor?: number | null;
   guest_cover: number | null;
   created_at: string;
   item_quantity: number;

@@ -9,6 +9,8 @@ type BookingAlert = {
   arrivalDate: string;
   arrivalTime: string;
   pax: number;
+  adults: number;
+  children: number;
   guestName: string;
   guestPhone: string;
   preference: string;
@@ -40,7 +42,7 @@ export async function deliverBookingAlert(env: Env, id: string) {
       ? await env.DB.prepare(
           `SELECT bk.business_id AS businessId,
     b.name AS businessName,br.name AS branchName,bk.timezone,bk.arrival_date AS arrivalDate,bk.arrival_time AS arrivalTime,
-    bk.pax,bk.guest_name AS guestName,bk.guest_phone AS guestPhone,bk.preference,
+    bk.pax,bk.adults,bk.children,bk.guest_name AS guestName,bk.guest_phone AS guestPhone,bk.preference,
     bk.preference_text AS preferenceText,bk.note,settings.encrypted_token AS encryptedToken
     FROM bookings bk JOIN businesses b ON b.id=bk.business_id
     JOIN branches br ON br.business_id=bk.business_id AND br.id=bk.branch_id
@@ -65,8 +67,8 @@ export async function deliverBookingAlert(env: Env, id: string) {
       `New eMenu booking request · ${id}`,
       `${booking.businessName} · ${booking.branchName}`,
       `Arrival: ${booking.arrivalDate} ${booking.arrivalTime} (${booking.timezone})`,
-      `Guests: ${booking.pax}`,
-      `Name: ${booking.guestName.replace(/\s+/g, " ")}`,
+      `Guests: ${booking.pax} (adults: ${booking.adults}, children: ${booking.children})`,
+      ...(booking.guestName ? [`Name: ${booking.guestName.replace(/\s+/g, " ")}`] : []),
       `Phone: ${booking.guestPhone}`,
       booking.preference && `Preference: ${preferences[booking.preference]}`,
       booking.preferenceText && `Preference details: ${booking.preferenceText}`,

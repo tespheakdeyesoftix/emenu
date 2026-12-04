@@ -89,6 +89,7 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
   late var billInfo = initial.billInfo;
   late final nameKm = TextEditingController(text: initial.nameKm);
   late final nameEn = TextEditingController(text: initial.nameEn);
+  late bool showBusinessName = initial.showBusinessName;
   late final address = TextEditingController(text: initial.address);
   late final phone = TextEditingController(text: initial.phone);
   late final vatin = TextEditingController(text: initial.vatin);
@@ -110,7 +111,6 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
   late bool totalDividerTop = initial.totalDividerTop;
   late bool totalDividerBottom = initial.totalDividerBottom;
   late bool showExchangeRate = initial.showExchangeRate;
-  late bool rateInSecondaryCurrency = initial.rateInSecondaryCurrency;
   late bool showBillNote = initial.showBillNote;
   late ReceiptNumberCode receiptNumberCode = initial.receiptNumberCode;
   late String? bankQrUrl = initial.bankQrUrl;
@@ -168,6 +168,7 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
     headerFont: font,
     nameKm: nameKm.text,
     nameEn: nameEn.text,
+    showBusinessName: showBusinessName,
     address: address.text,
     phone: phone.text,
     vatin: vatin.text,
@@ -188,7 +189,7 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
     totalDividerTop: totalDividerTop,
     totalDividerBottom: totalDividerBottom,
     showExchangeRate: showExchangeRate,
-    rateInSecondaryCurrency: rateInSecondaryCurrency,
+    rateInSecondaryCurrency: initial.rateInSecondaryCurrency,
     showBillNote: showBillNote,
     receiptNumberCode: receiptNumberCode,
     bankQrUrl: bankQrUrl,
@@ -816,6 +817,17 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
         },
       ),
       const SizedBox(height: 16),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text('receipt_show_business_name'.tr),
+        value: showBusinessName,
+        onChanged: working
+            ? null
+            : (value) {
+                showBusinessName = value;
+                updatePreview();
+              },
+      ),
       headerField('receipt_business_km', nameKm, 100),
       headerField('receipt_business_en', nameEn, 100),
       DropdownButtonFormField<String>(
@@ -1036,16 +1048,6 @@ class _ReceiptEditorState extends State<_ReceiptEditor> {
               updatePreview();
             },
           ),
-          if (showExchangeRate)
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text('receipt_rate_in_secondary'.tr),
-              value: rateInSecondaryCurrency,
-              onChanged: (value) {
-                rateInSecondaryCurrency = value;
-                updatePreview();
-              },
-            ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: Text('receipt_show_bill_note'.tr),

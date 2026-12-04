@@ -4,14 +4,16 @@ import 'package:get/get.dart';
 
 import '../../core/pos_api.dart';
 import '../../core/register_database.dart';
+import '../bookings/booking_controller.dart';
 import '../online_orders/online_order_model.dart';
 import '../online_orders/online_order_service.dart';
 import '../register/register_controller.dart';
 
 class NotificationController extends GetxController {
-  NotificationController(this.register, this.onlineOrders);
+  NotificationController(this.register, this.onlineOrders, this.bookings);
   final RegisterController register;
   final OnlineOrderService onlineOrders;
+  final BookingController bookings;
   final jobs = <Json>[].obs;
   final loading = false.obs, unavailable = false.obs;
   final actionError = RxnString();
@@ -22,9 +24,8 @@ class NotificationController extends GetxController {
   int _generation = 0;
   bool _reading = false;
 
-  List<OnlineOrder> get orders => register.config['accept_online_order'] == true
-      ? onlineOrders.awaitingReview
-      : const [];
+  List<OnlineOrder> get orders =>
+      register.canShowOnlineOrders ? onlineOrders.awaitingReview : const [];
 
   int get unsyncedCount => jobs.map((job) => job['bill_id']).toSet().length;
   int get failedCount => jobs
@@ -32,13 +33,14 @@ class NotificationController extends GetxController {
       .map((job) => job['bill_id'])
       .toSet()
       .length;
-  int get count => orders.length + unsyncedCount;
+  int get arrivalCount =>
+      register.posFeatureEnabled('booking') ? bookings.arrivalCount.value : 0;
+  int get count => orders.length + unsyncedCount + arrivalCount;
 
   Future<void> refreshNotifications() => Future.wait<void>([
     refreshQueue(),
-    if (register.snapshot.value != null &&
-        register.config['accept_online_order'] == true)
-      onlineOrders.refresh(),
+    if (register.canShowOnlineOrders) onlineOrders.refresh(),
+    if (register.posFeatureEnabled('booking')) bookings.refreshArrivalCount(),
   ]);
 
   @override

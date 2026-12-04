@@ -10,6 +10,7 @@ import '../../../core/sale_item_grouping.dart';
 import '../../../shared/note_dialog_widget.dart';
 import '../../../shared/detail_dialog.dart';
 import '../../../helpers/helper.dart' show catalogLabel;
+import '../../bookings/widgets/booking_sale_reference.dart';
 import '../../sales/sale/cart_line.dart';
 import '../../sales/sale/sale_history_entry.dart';
 import '../../sales/sale/sale_service.dart';
@@ -37,6 +38,7 @@ class SaleDetailDialogWidget extends StatefulWidget {
     required this.isCurrent,
     required this.afterChange,
     this.loadServer,
+    this.loadBooking,
     this.readOnly = false,
   });
 
@@ -47,6 +49,7 @@ class SaleDetailDialogWidget extends StatefulWidget {
   final bool Function() isCurrent;
   final VoidCallback afterChange;
   final Future<Json> Function()? loadServer;
+  final Future<Json> Function()? loadBooking;
   final bool readOnly;
 
   Future<void> openFromDesk(BuildContext context) async {
@@ -106,6 +109,7 @@ class SaleDetailDialogWidget extends StatefulWidget {
 
 class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
   late Future<Json>? _server = widget.loadServer?.call();
+  late final Future<Json>? _booking = widget.loadBooking?.call();
   bool _opening = false;
   bool _printing = false;
 
@@ -783,6 +787,11 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _header(data),
+        BookingSaleReference(
+          bookingId: data['booking_id'] as String?,
+          booking: data['booking'],
+          loadSale: _booking,
+        ),
         if (saleNote != null && saleNote.isNotEmpty)
           Text('${'sale_note'.tr} · $saleNote'),
         if (cancelPrintReason != null && cancelPrintReason.isNotEmpty)

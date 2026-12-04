@@ -13,7 +13,7 @@
         data-workspace-header
         class="sticky top-0 z-20 border-b border-outline-gray-1 bg-surface-base"
       >
-        <div class="relative mx-auto max-w-[1560px] px-5 lg:px-9">
+        <div class="relative mx-auto px-5 lg:px-9" :class="{ 'max-w-[1560px]': !fullWidthBookingView }">
           <Button
             id="workspace-navigation-trigger"
             variant="ghost"
@@ -75,7 +75,7 @@
               })
         "
       />
-      <main class="mx-auto max-w-[1560px] p-5 lg:p-9">
+      <main class="mx-auto p-5 lg:p-9" :class="{ 'max-w-[1560px]': !fullWidthBookingView }">
         <div
           v-if="store.loading"
           class="card grid min-h-[420px] place-items-center p-8 text-center"
@@ -163,6 +163,7 @@ watch(
   },
 );
 const route = useRoute();
+const fullWidthBookingView = computed(() => route.name === "bookings" && ["tables", "calendar"].includes(String(route.params.bookingId)));
 const mobile = ref(false);
 const workspaceHeader = useTemplateRef<HTMLElement>("workspaceHeader");
 const headerHeight = ref(72);

@@ -106,17 +106,27 @@
           :key="openGroup.id"
           class="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain p-2"
         >
+          <DefaultBranchSelector class="mb-3 border-b border-outline-gray-1 px-1 pb-3" />
           <template v-for="(section, sectionIndex) in openGroup.sections" :key="sectionIndex">
             <Divider v-if="sectionIndex > 0" flex-item class="!my-3" />
-            <p v-if="section.some(page => ['saleSummaryReport', 'saleTransactionReport', 'hourlySaleSummary', 'topSaleReport', 'paymentTypeBreakdown', 'voidSaleReport', 'saleAnalyticsReport'].includes(page))" class="px-3 pb-1 text-xs-medium text-ink-gray-5">{{ t('nav.reports') }}</p>
-            <SidebarItem
-              v-for="page in section"
-              :key="page"
-              :route="pageRoute(page, openGroup.id)"
-              :icon="pageNavigation[page].icon"
-              :label="t(`nav.${page}`)"
-              class="!h-9"
-            />
+            <SidebarSection
+              :id="`desktop-sidebar-section-${openGroup.id}-${sectionIndex}`"
+              :title="t(sectionKind(openGroup.id, section) === 'settings' ? 'nav.settings' : 'nav.reports')"
+              :collapsible="!!sectionKind(openGroup.id, section)"
+              :open="sectionOpen(openGroup.id, section)"
+              @toggle="toggleSection(openGroup.id, section)"
+            >
+            <template v-for="page in section" :key="page">
+              <BookingSidebarLinks v-if="page === 'bookings'" />
+              <SidebarItem
+                v-else
+                :route="pageRoute(page, openGroup.id)"
+                :icon="pageNavigation[page].icon"
+                :label="t(`nav.${page}`)"
+                class="!h-9"
+              />
+            </template>
+            </SidebarSection>
           </template>
         </div>
       </Sidebar>
@@ -164,6 +174,7 @@
         :aria-label="t('shell.workspace')"
         class="!h-auto min-h-0 flex-1 space-y-1 overflow-y-auto p-3"
       >
+        <DefaultBranchSelector class="mb-3 border-b border-outline-gray-1 pb-3" />
         <div v-for="group in visibleGroups" :key="group.id">
           <SidebarItem
             :label="t(`nav.groups.${group.id}`)"
@@ -192,16 +203,25 @@
           >
             <template v-for="(section, sectionIndex) in group.sections" :key="sectionIndex">
               <Divider v-if="sectionIndex > 0" flex-item class="!my-3" />
-              <p v-if="section.some(page => ['saleSummaryReport', 'saleTransactionReport', 'hourlySaleSummary', 'topSaleReport', 'paymentTypeBreakdown', 'voidSaleReport', 'saleAnalyticsReport'].includes(page))" class="px-3 pb-1 text-xs-medium text-ink-gray-5">{{ t('nav.reports') }}</p>
-              <SidebarItem
-                v-for="page in section"
-                :key="page"
-                :route="pageRoute(page, group.id)"
-                :label="t(`nav.${page}`)"
-                :icon="pageNavigation[page].icon"
-                class="!h-10"
-                @click="closeOnPageSelect"
-              />
+              <SidebarSection
+                :id="`mobile-sidebar-section-${group.id}-${sectionIndex}`"
+                :title="t(sectionKind(group.id, section) === 'settings' ? 'nav.settings' : 'nav.reports')"
+                :collapsible="!!sectionKind(group.id, section)"
+                :open="sectionOpen(group.id, section)"
+                @toggle="toggleSection(group.id, section)"
+              >
+              <template v-for="page in section" :key="page">
+                <BookingSidebarLinks v-if="page === 'bookings'" mobile @navigate="closeOnPageSelect" />
+                <SidebarItem
+                  v-else
+                  :route="pageRoute(page, group.id)"
+                  :label="t(`nav.${page}`)"
+                  :icon="pageNavigation[page].icon"
+                  class="!h-10"
+                  @click="closeOnPageSelect"
+                />
+              </template>
+              </SidebarSection>
             </template>
           </div>
         </div>
@@ -250,6 +270,9 @@ import {
   SidebarRailItem,
 } from "frappe-ui";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import BookingSidebarLinks from "../views/bookings/BookingSidebarLinks.vue";
+import SidebarSection from "./SidebarSection.vue";
+import { useSidebarSections } from "../composables/useSidebarSections";
 import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
 import {
@@ -286,6 +309,7 @@ import {
 import { controlModules, controlModuleSections, type ControlModule } from "../../../../shared/controlNavigation";
 import { useAdminStore } from "../stores/admin";
 import BrandMark from "./BrandMark.vue";
+import DefaultBranchSelector from "./DefaultBranchSelector.vue";
 import LanguageSwitcher from "./LanguageSwitcher.vue";
 
 defineProps<{ userName: string; userInitials: string; roleLabel: string }>();
@@ -295,6 +319,7 @@ const mobileOpen = defineModel<boolean>("mobileOpen", { required: true });
 const { t } = useI18n();
 const route = useRoute();
 const store = useAdminStore();
+const { sectionKind, sectionOpen, toggleSection } = useSidebarSections();
 const businessName = computed(() => store.business.name || "Angkor eMenu");
 
 const moduleIcons = { menu: Utensils, service: ClipboardList, selling: ShoppingCart, business: Store } satisfies Record<ControlModule, LucideIcon>;
@@ -320,6 +345,7 @@ const pageNavigation = {
   deliveryCompanies: { group: "selling", icon: Truck },
   posSaleTypes: { group: "selling", icon: Tags },
   posPaymentTypes: { group: "selling", icon: CreditCard },
+  currencyExchange: { group: 'selling', icon: BadgeDollarSign },
   printers: { group: "selling", icon: Printer },
   posCustomers: { group: "selling", icon: Users },
   salesList: { group: "selling", icon: Receipt },

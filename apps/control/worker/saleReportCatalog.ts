@@ -44,17 +44,20 @@ export async function noSaleProductRows(
     );
   }
   const rows = new Map<string, SaleReportRow>();
+  const seenScopes = new Set<string>();
   for (const profile of profiles) {
-    const scope = catalogProductQuery(
-      businessId,
-      JSON.parse(profile.config_json),
-    );
+    const config = JSON.parse(profile.config_json);
+    const key = JSON.stringify([profile.branch_id, config.catalog_mode, config.selected_ids]);
+    if (seenScopes.has(key)) continue;
+    seenScopes.add(key);
+    const scope = catalogProductQuery(businessId, config);
     const products = await sql(
       db,
       `SELECT catalog.id,catalog.name FROM (${scope.products}) catalog
-      WHERE NOT EXISTS (SELECT 1 ${saleJoins}
-        JOIN sale_products sold ON sold.sale_id=s.id AND sold.product_id=catalog.id
-        WHERE ${positiveSaleClause} AND s.reverses_sale_id IS NULL AND sold.status<>'void' AND sold.quantity>0
+      WHERE catalog.id NOT IN (SELECT sold.product_id ${saleJoins}
+        JOIN sale_products sold ON sold.sale_id=s.id
+        WHERE ${positiveSaleClause} AND s.reverses_sale_id IS NULL AND sold.product_id IS NOT NULL
+          AND sold.status<>'void' AND sold.quantity>0
           ${filters.revenue_group ? "AND sold.revenue_group=?" : ""})
         ${filters.revenue_group ? "AND catalog.revenueGroup=?" : ""} LIMIT 50001`,
       ...scope.params,

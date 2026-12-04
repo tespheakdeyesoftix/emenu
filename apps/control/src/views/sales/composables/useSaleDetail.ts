@@ -1,5 +1,6 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { exchangeRateLabel } from "../../../../exchangeRate";
 import { toast } from "frappe-ui";
 import { useAdminStore } from "../../../stores/admin";
 import {
@@ -159,7 +160,7 @@ export function useSaleDetail(props: Readonly<SaleDetailProps>) {
         value: detail.value?.payments.some(
           (payment) => payment.currency !== row.currency,
         )
-          ? "1 USD = " + row.secondary_exchange_rate + " KHR"
+          ? exchangeRateLabel(row.secondary_exchange_rate, row.currency)
           : "",
       },
     ].filter((item) => item.value !== "" && item.value != null);

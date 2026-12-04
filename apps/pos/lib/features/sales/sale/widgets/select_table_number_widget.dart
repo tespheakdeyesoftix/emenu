@@ -8,23 +8,34 @@ import '../../sale_controller.dart';
 import '../../table/table_plan_view.dart';
 import '../sale_service.dart';
 
-class SelectTableNumberWidget extends GetView<SaleController> {
-  const SelectTableNumberWidget({super.key, this.selectDestination = false});
+enum TablePickerMode {
+  browse('table_plan'),
+  changeOrMerge('sale_change_merge_table'),
+  dineIn('table_plan_select_table');
 
-  final bool selectDestination;
+  const TablePickerMode(this.titleKey);
+  final String titleKey;
+}
+
+class SelectTableNumberWidget extends GetView<SaleController> {
+  const SelectTableNumberWidget({
+    super.key,
+    this.mode = TablePickerMode.browse,
+  });
+
+  final TablePickerMode mode;
 
   static Future<Json?> open(
     BuildContext context, {
-    bool selectDestination = false,
+    TablePickerMode mode = TablePickerMode.browse,
   }) => showResponsiveDialog<Json>(
     context: context,
-    builder: (_) =>
-        SelectTableNumberWidget(selectDestination: selectDestination),
+    builder: (_) => SelectTableNumberWidget(mode: mode),
   );
 
   @override
   Widget build(BuildContext context) => DetailDialog(
-    title: (selectDestination ? 'sale_change_merge_table' : 'table_plan').tr,
+    title: mode.titleKey.tr,
     child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 760, maxHeight: 620),
       child: Column(
@@ -36,10 +47,7 @@ class SelectTableNumberWidget extends GetView<SaleController> {
                 children: [
                   Expanded(
                     child: Text(
-                      (selectDestination
-                              ? 'sale_change_merge_table'
-                              : 'table_plan')
-                          .tr,
+                      mode.titleKey.tr,
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
                   ),
@@ -54,7 +62,12 @@ class SelectTableNumberWidget extends GetView<SaleController> {
           Expanded(
             child: Obx(() {
               final service = controller.service;
-              final tables = service.tables;
+              final tables = mode == TablePickerMode.dineIn
+                  ? service.tables.where(service.canSeatDineIn).toList()
+                  : service.tables;
+              if (mode == TablePickerMode.dineIn && tables.isEmpty) {
+                return Center(child: Text('no_available_dine_in_tables'.tr));
+              }
               final tableId = service.tableId.value;
               final table = tables
                   .where((row) => row['id'] == tableId)
@@ -69,9 +82,9 @@ class SelectTableNumberWidget extends GetView<SaleController> {
                     table?['group_id'] as String? ?? service.tableGroupId.value,
                 tableStatus: service.tableStatus,
                 selectedTableId: tableId,
-                onTableTap: selectDestination
-                    ? (_, table) => Navigator.pop(context, table)
-                    : null,
+                onTableTap: mode == TablePickerMode.browse
+                    ? null
+                    : (_, table) => Navigator.pop(context, table),
               );
             }),
           ),

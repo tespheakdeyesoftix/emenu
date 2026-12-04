@@ -61,6 +61,18 @@
             :description="t('staff.usernameHelp')" :disabled="saving" />
           <Select v-model="draft.role" :label="t('staff.role')" :options="roleOptions" size="lg" variant="outline" :disabled="saving" />
         </section>
+        <section v-if="branches.length > 1" class="rounded-xl border border-outline-gray-1 bg-surface-gray-1 p-4" aria-labelledby="staff-branches-heading">
+          <h3 id="staff-branches-heading" class="m-0 mb-2 flex items-center gap-2 text-base-semibold">
+            <Icon name="lucide-store" class="size-4 text-ink-gray-5" />{{ t('branchAccess.title') }}
+          </h3>
+          <p class="mb-3 mt-0 text-sm text-ink-gray-5">{{ t('branchAccess.help') }}</p>
+          <fieldset :disabled="saving" class="max-h-48 space-y-3 overflow-y-auto" :aria-label="t('branchAccess.title')">
+            <Checkbox v-for="branch in branches" :key="branch.id" class="!flex w-full" :label="branch.name"
+              :description="branch.is_active ? undefined : t('branchAccess.inactive')"
+              :model-value="draft.branch_ids.includes(branch.id)" @update:model-value="toggleBranch(branch.id, $event === true)" />
+          </fieldset>
+          <Alert v-if="!hasActiveBranch" theme="amber" :title="t('branchAccess.required')" class="mt-3" />
+        </section>
         <section class="rounded-xl border border-outline-gray-1 bg-surface-gray-1 p-4" aria-labelledby="staff-profiles-heading">
           <h3 id="staff-profiles-heading" class="mb-3 mt-0 flex items-center gap-2 text-base-semibold">
             <Icon name="lucide-monitor" class="size-4 text-ink-gray-5" />
@@ -68,7 +80,7 @@
           </h3>
           <fieldset v-if="draft.role === 'editor'" class="max-h-48 space-y-3 overflow-y-auto" :disabled="saving" :aria-label="t('staff.profiles')">
             <p v-if="!profiles.length" class="m-0 text-sm text-ink-gray-5">{{ t("staff.noProfiles") }}</p>
-            <Checkbox class="!flex w-full" v-for="profile in profiles" :key="profile.id" :label="profile.name" :description="profile.branch"
+            <Checkbox class="!flex w-full" v-for="profile in eligibleProfiles" :key="profile.id" :label="profile.name" :description="profile.branch"
               :model-value="draft.profile_ids.includes(profile.id)" @update:model-value="toggleProfile(profile.id, $event === true)" />
           </fieldset>
           <p v-else class="m-0 text-sm text-ink-gray-5">{{ t("staff.managerProfiles") }}</p>
@@ -119,24 +131,26 @@ import { useI18n } from "vue-i18n";
 import { userPermissionKeys, type UserPermission, type UserPermissions } from "../../../../shared/userPermissions";
 import { AUTH_VERSION, createPasswordProof } from "../utils/passwordProof";
 import { ControlRequestError, useAdminStore } from "../stores/admin";
+import { useUserBranchAccess } from "../composables/useUserBranchAccess";
 import PageHeader from "../components/PageHeader.vue";
 import ModalPanel from "../components/ModalPanel.vue";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
 
 type Staff = {
   id: string; name: string; email: string; username: string | null;
-  role: "owner" | "manager" | "editor"; permissions: UserPermissions; profile_ids: string[]; memberships: number;
+  role: "owner" | "manager" | "editor"; permissions: UserPermissions; profile_ids: string[]; memberships: number; branch_ids?: string[];
 };
-type Draft = Omit<Staff, "memberships" | "role" | "username"> & { role: "manager" | "editor"; username: string };
+type Draft = Omit<Staff, "memberships" | "role" | "username"> & { role: "manager" | "editor"; username: string; branch_ids: string[] };
 const { t, locale } = useI18n();
 const store = useAdminStore();
 const users = ref<Staff[]>([]);
-const profiles = ref<{ id: string; name: string; branch: string }[]>([]);
+const profiles = ref<{ id: string; name: string; branch: string; branch_id?: string }[]>([]);
 const loading = ref(true);
 const capacity = ref<{ current: number; limit: number | null }>({ current: 0, limit: null });
 const atCapacity = computed(() => capacity.value.limit !== null && capacity.value.current >= capacity.value.limit);
 const error = ref("");
 const draft = ref<Draft | null>(null);
+const { branches, eligibleProfiles, hasActiveBranch, initialBranchIds, toggleBranch } = useUserBranchAccess(draft, profiles);
 const password = ref("");
 const saving = ref(false);
 const saveError = ref("");
@@ -149,7 +163,7 @@ const permissionGroups: { id: string; icon: string; keys: UserPermission[] }[] =
     "allow_start_working_day", "allow_close_working_day", "allow_start_cashier_shift", "allow_close_cashier_shift",
   ] },
   { id: "items", icon: "lucide-package", keys: [
-    "allow_change_product_price", "allow_change_tax_rule", "allow_free_item", "allow_discount_on_item",
+    "allow_change_product_price", "allow_change_tax_rule", "allow_change_currency_exchange_rate", "allow_free_item", "allow_discount_on_item",
   ] },
   { id: "payments", icon: "lucide-receipt", keys: [
     "allow_discount_on_bill", "allow_process_payment", "allow_accept_payment", "allow_cancel_print_bill",
@@ -175,6 +189,7 @@ async function load() {
     users.value = members.users;
     capacity.value = members.capacity ?? { current: members.users.length, limit: null };
     profiles.value = choices.profiles;
+    branches.value = choices.branches || [];
   } catch (cause) { error.value = message(cause); }
   finally { loading.value = false; }
 }
@@ -184,8 +199,10 @@ function edit(user?: Staff) {
   draft.value = user ? {
     id: user.id, name: user.name, email: user.email, role: user.role === "manager" ? "manager" : "editor",
     username: user.username ?? "", permissions: { ...user.permissions }, profile_ids: [...user.profile_ids],
+    branch_ids: initialBranchIds(user.branch_ids),
   } : {
     id: "", name: "", email: "", username: "", role: "editor", profile_ids: [],
+    branch_ids: initialBranchIds(),
     permissions: Object.fromEntries(userPermissionKeys.map(key => [key, false])) as UserPermissions,
   };
   password.value = "";
@@ -199,6 +216,9 @@ function close() { if (!saving.value) draft.value = null; }
 async function save() {
   if (!draft.value || saving.value || store.isReadOnly) return;
   if (!draft.value.id && atCapacity.value) { saveError.value = t("staff.limitReached"); return; }
+  if (!hasActiveBranch.value) {
+    saveError.value = t('branchAccess.required'); return;
+  }
   saving.value = true;
   saveError.value = "";
   try {

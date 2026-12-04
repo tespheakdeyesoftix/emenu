@@ -17,6 +17,7 @@ import 'pricing.dart';
 import 'sale_types.dart';
 import 'register_database.dart';
 import 'register_operating.dart';
+import 'telegram_notifications.dart';
 import '../features/sales/sale/sale_reversal.dart';
 import '../features/sales/sale/reopen_paid_sale.dart';
 
@@ -48,6 +49,7 @@ class RegisterAuthority {
     action: action,
     body: body,
     consumeLocalCart: consumeLocalCart,
+    notifyLocally: true,
     authenticate: () async {
       final operator = await database.operatorById(operatorId);
       return operator == null || operator.accessRevoked
@@ -99,6 +101,7 @@ class RegisterAuthority {
     required Future<({String? profileId, RegisterActor actor, String stationName})?> Function()
     authenticate,
     bool consumeLocalCart = false,
+    bool notifyLocally = false,
   }) async {
     if (!_validId(commandId)) throw invalidCommand;
     final canonical = _canonicalJson(body);
@@ -272,6 +275,15 @@ class RegisterAuthority {
                 createdAt: time.toUtc(),
               ),
             );
+        if (TelegramCloseEvent.forAction(action) case final event? when notifyLocally) {
+          await TelegramNotifications(database).enqueue(
+            profileId: profileId,
+            commandId: commandId,
+            event: event,
+            context: actorContext,
+            result: result,
+          );
+        }
         return result;
       }),
     );
@@ -419,7 +431,9 @@ class RegisterAuthority {
           'voided_from_status': ?previousStatus,
         },
       );
-      if (const ['submitted', 'bill_requested'].contains(previousStatus) || saved['hosted_revision'] != null) {
+      if (const ['submitted', 'bill_requested'].contains(previousStatus) ||
+          saved['hosted_revision'] != null ||
+          saved['store_booking_draft'] == true) {
         final cancellation = {
           'reason': text,
           'hosted_revision': ?saved['hosted_revision'],
@@ -1559,6 +1573,7 @@ class RegisterAuthority {
     final creatorId = held == null ? actor.id : saved?['created_by'];
     final creatorName = saved == null ? actor.displayName : billCreatorName(saved);
     final historyFields = {
+      'booking_id': ?saved?['booking_id'],
       'shift_number': ?(context['cashier_shift'] as Map?)?['document_number'],
       'working_day_number': ?(context['working_day'] as Map?)?['document_number'],
       'table_group_name': ?table?['group_name'],
@@ -1603,6 +1618,7 @@ class RegisterAuthority {
         for (final key in ['label', 'label_km', 'label_en', 'label_zh'])
           line.portion?[key],
       ].whereType<String>().where((label) => label.trim().isNotEmpty).firstOrNull,
+      'unit': ?(line.portion?['unit'] ?? line.product['unit']),
       'modifiers': line.ticketModifiers,
     };
     if (submit || action == RegisterAction.checkout) {
@@ -1691,6 +1707,8 @@ class RegisterAuthority {
         payload: {
           ...document,
           ...historyFields,
+          if (!submit && saved?['store_booking_draft'] == true)
+            'store_booking_draft': true,
           'requested_template_name': ?(requested ? input['requested_template_name'] : saved?['requested_template_name']),
           'reopened_paid_revision': ?saved?['reopened_paid_revision'],
           if (saved?['hosted_revision'] case final int revision)
@@ -1802,6 +1820,7 @@ class RegisterAuthority {
       request: {
         ...document,
         'draft': draft,
+        'booking_id': ?saved?['booking_id'],
         'reopened_paid_revision': ?saved?['reopened_paid_revision'],
         ...saleTypeFields,
         'note': ?note,

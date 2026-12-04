@@ -31,6 +31,7 @@ String formatReportTimestamp(
   String timezone, {
   String? businessDate,
   bool timeOnly = false,
+  String Function(DateTime)? dateFormat,
 }) {
   final parsed = DateTime.tryParse(value?.toString() ?? '');
   if (parsed == null) return 'shift_unavailable'.tr;
@@ -42,7 +43,7 @@ String formatReportTimestamp(
   final localDate = date.toIso8601String().substring(0, 10);
   return timeOnly || localDate == businessDate
       ? time
-      : '${material.formatMediumDate(date)} · $time';
+      : '${dateFormat?.call(date) ?? material.formatMediumDate(date)} · $time';
 }
 
 String shiftPerson(Json data, String key) =>
@@ -355,6 +356,7 @@ List<TicketLine> shiftReportLines(
   required DateTime generatedAt,
   String? register,
   String? branch,
+  String Function(DateTime)? dateFormat,
 }) {
   final totals = ShiftTotals(data, business);
   final date = data['business_date'] as String?;
@@ -365,11 +367,20 @@ List<TicketLine> shiftReportLines(
   final payments = jsonRows(data['payments']);
   final cash = jsonRows(data['cash']);
   final counts = jsonRows(data['closing_counts']);
-  String stamp(Object? value) =>
-      formatReportTimestamp(material, use24, value, zone, businessDate: date);
+  String stamp(Object? value) => formatReportTimestamp(
+    material,
+    use24,
+    value,
+    zone,
+    businessDate: date,
+    dateFormat: dateFormat,
+  );
   String closeTime(Object? value) =>
       formatReportTimestamp(material, use24, value, zone, timeOnly: true);
-  final formattedDate = formatReportDate(material, date, full: true);
+  final businessDate = DateTime.tryParse(date ?? '');
+  final formattedDate = dateFormat != null && businessDate != null
+      ? dateFormat(businessDate)
+      : formatReportDate(material, date, full: true);
   String tender(Json row) =>
       (row['payment_type_name'] ??
               row['payment_type_id'] ??
@@ -413,7 +424,12 @@ List<TicketLine> shiftReportLines(
       TicketLine('report_open_by'.tr, shiftPerson(data, 'opened_by')),
       TicketLine('report_open_at'.tr, stamp(data['opened_at'])),
       TicketLine('report_closed_by'.tr, shiftPerson(data, 'closed_by')),
-      TicketLine('report_closed_at'.tr, closeTime(data['closed_at'])),
+      TicketLine(
+        'report_closed_at'.tr,
+        dateFormat == null
+            ? closeTime(data['closed_at'])
+            : stamp(data['closed_at']),
+      ),
     ] else ...[
       TicketLine('shift_business_date'.tr, formattedDate),
       if (branch != null) TicketLine('shift_branch'.tr, branch),

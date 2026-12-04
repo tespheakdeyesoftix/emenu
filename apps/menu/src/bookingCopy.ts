@@ -8,7 +8,7 @@ export const bookingCopy = {
     unavailable: "Booking is unavailable for this business or branch.",
     networkError: "We couldn't load or save the booking. Please try again.",
     invalidDetails:
-      "Check your booking details, including your name and phone number, and accept the terms.",
+      "Check your booking details, including your phone number, and accept the terms.",
     invalidParty: "Enter a party size within the current limits.",
     slotUnavailable: "That arrival time is unavailable. Choose another time.",
     termsChanged:
@@ -20,7 +20,8 @@ export const bookingCopy = {
     branch: "Branch",
     arrival: "Arrival",
     pax: "Number of guests",
-    selectPax: "Choose guest count",
+    adults: "Adults",
+    children: "Children",
     selectBranch: "Choose a branch",
     date: "Arrival date",
     time: "Arrival time",
@@ -53,7 +54,7 @@ export const bookingCopy = {
     unavailable: "អាជីវកម្ម ឬសាខានេះមិនអាចទទួលការកក់បានទេ។",
     networkError: "មិនអាចផ្ទុក ឬរក្សាទុកការកក់បានទេ។ សូមព្យាយាមម្តងទៀត។",
     invalidDetails:
-      "សូមពិនិត្យព័ត៌មានកក់ រួមទាំងឈ្មោះ និងលេខទូរសព្ទ ហើយយល់ព្រមតាមលក្ខខណ្ឌ។",
+      "សូមពិនិត្យព័ត៌មានកក់ រួមទាំងលេខទូរសព្ទ ហើយយល់ព្រមតាមលក្ខខណ្ឌ។",
     invalidParty: "សូមបញ្ចូលចំនួនភ្ញៀវតាមចំនួនកំណត់។",
     slotUnavailable: "ម៉ោងនេះមិនទំនេរទេ។ សូមជ្រើសរើសម៉ោងផ្សេង។",
     termsChanged:
@@ -65,7 +66,8 @@ export const bookingCopy = {
     branch: "សាខា",
     arrival: "ពេលមកដល់",
     pax: "ចំនួនភ្ញៀវ",
-    selectPax: "ជ្រើសរើសចំនួនភ្ញៀវ",
+    adults: "មនុស្សពេញវ័យ",
+    children: "កុមារ",
     selectBranch: "ជ្រើសរើសសាខា",
     date: "ថ្ងៃមកដល់",
     time: "ម៉ោងមកដល់",

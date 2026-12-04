@@ -75,7 +75,9 @@ CSV exports include the exact displayed snapshot, date/filter/currency metadata,
 
 ## Deployment and checks
 
-Apply `0123_pos_dashboard_indexes.sql` using the normal local/production migration workflow. It adds reporting indexes only; there is no data rewrite. Deploy the Control Worker before or together with the Control frontend.
+The Worker caches the completed days in the selected and comparison periods. A later checkout can reuse their totals, rankings and sale exception counts while refreshing today's sales, occupancy and cash activity. Backdated edits invalidate the historical results. Each page request checks access and the cache revision in D1.
+
+Apply migrations through `0155_cashier_overview_ledger_cache.sql`, then deploy the Control Worker before or together with the Control frontend.
 
 Checks:
 

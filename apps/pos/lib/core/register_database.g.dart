@@ -31,6 +31,18 @@ class $RegisterUiPreferencesTable extends RegisterUiPreferences
     requiredDuringInsert: false,
     defaultValue: const Constant('menu_top'),
   );
+  static const VerificationMeta _cartPositionMeta = const VerificationMeta(
+    'cartPosition',
+  );
+  @override
+  late final GeneratedColumn<String> cartPosition = GeneratedColumn<String>(
+    'cart_position',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('right'),
+  );
   static const VerificationMeta _orderProductListWidthMeta =
       const VerificationMeta('orderProductListWidth');
   @override
@@ -146,6 +158,7 @@ class $RegisterUiPreferencesTable extends RegisterUiPreferences
   List<GeneratedColumn> get $columns => [
     id,
     sellScreenLayout,
+    cartPosition,
     orderProductListWidth,
     catalogWidth,
     productLanguage,
@@ -177,6 +190,15 @@ class $RegisterUiPreferencesTable extends RegisterUiPreferences
         sellScreenLayout.isAcceptableOrUnknown(
           data['sell_screen_layout']!,
           _sellScreenLayoutMeta,
+        ),
+      );
+    }
+    if (data.containsKey('cart_position')) {
+      context.handle(
+        _cartPositionMeta,
+        cartPosition.isAcceptableOrUnknown(
+          data['cart_position']!,
+          _cartPositionMeta,
         ),
       );
     }
@@ -278,6 +300,10 @@ class $RegisterUiPreferencesTable extends RegisterUiPreferences
         DriftSqlType.string,
         data['${effectivePrefix}sell_screen_layout'],
       )!,
+      cartPosition: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}cart_position'],
+      )!,
       orderProductListWidth: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}order_product_list_width'],
@@ -327,6 +353,7 @@ class RegisterUiPreference extends DataClass
     implements Insertable<RegisterUiPreference> {
   final int id;
   final String sellScreenLayout;
+  final String cartPosition;
   final int orderProductListWidth;
   final int catalogWidth;
   final String productLanguage;
@@ -339,6 +366,7 @@ class RegisterUiPreference extends DataClass
   const RegisterUiPreference({
     required this.id,
     required this.sellScreenLayout,
+    required this.cartPosition,
     required this.orderProductListWidth,
     required this.catalogWidth,
     required this.productLanguage,
@@ -354,6 +382,7 @@ class RegisterUiPreference extends DataClass
     final map = <String, Expression>{};
     map['id'] = Variable<int>(id);
     map['sell_screen_layout'] = Variable<String>(sellScreenLayout);
+    map['cart_position'] = Variable<String>(cartPosition);
     map['order_product_list_width'] = Variable<int>(orderProductListWidth);
     map['catalog_width'] = Variable<int>(catalogWidth);
     map['product_language'] = Variable<String>(productLanguage);
@@ -372,6 +401,7 @@ class RegisterUiPreference extends DataClass
     return RegisterUiPreferencesCompanion(
       id: Value(id),
       sellScreenLayout: Value(sellScreenLayout),
+      cartPosition: Value(cartPosition),
       orderProductListWidth: Value(orderProductListWidth),
       catalogWidth: Value(catalogWidth),
       productLanguage: Value(productLanguage),
@@ -394,6 +424,7 @@ class RegisterUiPreference extends DataClass
     return RegisterUiPreference(
       id: serializer.fromJson<int>(json['id']),
       sellScreenLayout: serializer.fromJson<String>(json['sellScreenLayout']),
+      cartPosition: serializer.fromJson<String>(json['cartPosition']),
       orderProductListWidth: serializer.fromJson<int>(
         json['orderProductListWidth'],
       ),
@@ -417,6 +448,7 @@ class RegisterUiPreference extends DataClass
     return <String, dynamic>{
       'id': serializer.toJson<int>(id),
       'sellScreenLayout': serializer.toJson<String>(sellScreenLayout),
+      'cartPosition': serializer.toJson<String>(cartPosition),
       'orderProductListWidth': serializer.toJson<int>(orderProductListWidth),
       'catalogWidth': serializer.toJson<int>(catalogWidth),
       'productLanguage': serializer.toJson<String>(productLanguage),
@@ -432,6 +464,7 @@ class RegisterUiPreference extends DataClass
   RegisterUiPreference copyWith({
     int? id,
     String? sellScreenLayout,
+    String? cartPosition,
     int? orderProductListWidth,
     int? catalogWidth,
     String? productLanguage,
@@ -444,6 +477,7 @@ class RegisterUiPreference extends DataClass
   }) => RegisterUiPreference(
     id: id ?? this.id,
     sellScreenLayout: sellScreenLayout ?? this.sellScreenLayout,
+    cartPosition: cartPosition ?? this.cartPosition,
     orderProductListWidth: orderProductListWidth ?? this.orderProductListWidth,
     catalogWidth: catalogWidth ?? this.catalogWidth,
     productLanguage: productLanguage ?? this.productLanguage,
@@ -463,6 +497,9 @@ class RegisterUiPreference extends DataClass
       sellScreenLayout: data.sellScreenLayout.present
           ? data.sellScreenLayout.value
           : this.sellScreenLayout,
+      cartPosition: data.cartPosition.present
+          ? data.cartPosition.value
+          : this.cartPosition,
       orderProductListWidth: data.orderProductListWidth.present
           ? data.orderProductListWidth.value
           : this.orderProductListWidth,
@@ -498,6 +535,7 @@ class RegisterUiPreference extends DataClass
     return (StringBuffer('RegisterUiPreference(')
           ..write('id: $id, ')
           ..write('sellScreenLayout: $sellScreenLayout, ')
+          ..write('cartPosition: $cartPosition, ')
           ..write('orderProductListWidth: $orderProductListWidth, ')
           ..write('catalogWidth: $catalogWidth, ')
           ..write('productLanguage: $productLanguage, ')
@@ -515,6 +553,7 @@ class RegisterUiPreference extends DataClass
   int get hashCode => Object.hash(
     id,
     sellScreenLayout,
+    cartPosition,
     orderProductListWidth,
     catalogWidth,
     productLanguage,
@@ -531,6 +570,7 @@ class RegisterUiPreference extends DataClass
       (other is RegisterUiPreference &&
           other.id == this.id &&
           other.sellScreenLayout == this.sellScreenLayout &&
+          other.cartPosition == this.cartPosition &&
           other.orderProductListWidth == this.orderProductListWidth &&
           other.catalogWidth == this.catalogWidth &&
           other.productLanguage == this.productLanguage &&
@@ -546,6 +586,7 @@ class RegisterUiPreferencesCompanion
     extends UpdateCompanion<RegisterUiPreference> {
   final Value<int> id;
   final Value<String> sellScreenLayout;
+  final Value<String> cartPosition;
   final Value<int> orderProductListWidth;
   final Value<int> catalogWidth;
   final Value<String> productLanguage;
@@ -558,6 +599,7 @@ class RegisterUiPreferencesCompanion
   const RegisterUiPreferencesCompanion({
     this.id = const Value.absent(),
     this.sellScreenLayout = const Value.absent(),
+    this.cartPosition = const Value.absent(),
     this.orderProductListWidth = const Value.absent(),
     this.catalogWidth = const Value.absent(),
     this.productLanguage = const Value.absent(),
@@ -571,6 +613,7 @@ class RegisterUiPreferencesCompanion
   RegisterUiPreferencesCompanion.insert({
     this.id = const Value.absent(),
     this.sellScreenLayout = const Value.absent(),
+    this.cartPosition = const Value.absent(),
     this.orderProductListWidth = const Value.absent(),
     this.catalogWidth = const Value.absent(),
     this.productLanguage = const Value.absent(),
@@ -584,6 +627,7 @@ class RegisterUiPreferencesCompanion
   static Insertable<RegisterUiPreference> custom({
     Expression<int>? id,
     Expression<String>? sellScreenLayout,
+    Expression<String>? cartPosition,
     Expression<int>? orderProductListWidth,
     Expression<int>? catalogWidth,
     Expression<String>? productLanguage,
@@ -597,6 +641,7 @@ class RegisterUiPreferencesCompanion
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (sellScreenLayout != null) 'sell_screen_layout': sellScreenLayout,
+      if (cartPosition != null) 'cart_position': cartPosition,
       if (orderProductListWidth != null)
         'order_product_list_width': orderProductListWidth,
       if (catalogWidth != null) 'catalog_width': catalogWidth,
@@ -614,6 +659,7 @@ class RegisterUiPreferencesCompanion
   RegisterUiPreferencesCompanion copyWith({
     Value<int>? id,
     Value<String>? sellScreenLayout,
+    Value<String>? cartPosition,
     Value<int>? orderProductListWidth,
     Value<int>? catalogWidth,
     Value<String>? productLanguage,
@@ -627,6 +673,7 @@ class RegisterUiPreferencesCompanion
     return RegisterUiPreferencesCompanion(
       id: id ?? this.id,
       sellScreenLayout: sellScreenLayout ?? this.sellScreenLayout,
+      cartPosition: cartPosition ?? this.cartPosition,
       orderProductListWidth:
           orderProductListWidth ?? this.orderProductListWidth,
       catalogWidth: catalogWidth ?? this.catalogWidth,
@@ -649,6 +696,9 @@ class RegisterUiPreferencesCompanion
     }
     if (sellScreenLayout.present) {
       map['sell_screen_layout'] = Variable<String>(sellScreenLayout.value);
+    }
+    if (cartPosition.present) {
+      map['cart_position'] = Variable<String>(cartPosition.value);
     }
     if (orderProductListWidth.present) {
       map['order_product_list_width'] = Variable<int>(
@@ -689,6 +739,7 @@ class RegisterUiPreferencesCompanion
     return (StringBuffer('RegisterUiPreferencesCompanion(')
           ..write('id: $id, ')
           ..write('sellScreenLayout: $sellScreenLayout, ')
+          ..write('cartPosition: $cartPosition, ')
           ..write('orderProductListWidth: $orderProductListWidth, ')
           ..write('catalogWidth: $catalogWidth, ')
           ..write('productLanguage: $productLanguage, ')
@@ -9546,6 +9597,7 @@ typedef $$RegisterUiPreferencesTableCreateCompanionBuilder =
     RegisterUiPreferencesCompanion Function({
       Value<int> id,
       Value<String> sellScreenLayout,
+      Value<String> cartPosition,
       Value<int> orderProductListWidth,
       Value<int> catalogWidth,
       Value<String> productLanguage,
@@ -9560,6 +9612,7 @@ typedef $$RegisterUiPreferencesTableUpdateCompanionBuilder =
     RegisterUiPreferencesCompanion Function({
       Value<int> id,
       Value<String> sellScreenLayout,
+      Value<String> cartPosition,
       Value<int> orderProductListWidth,
       Value<int> catalogWidth,
       Value<String> productLanguage,
@@ -9587,6 +9640,11 @@ class $$RegisterUiPreferencesTableFilterComposer
 
   ColumnFilters<String> get sellScreenLayout => $composableBuilder(
     column: $table.sellScreenLayout,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get cartPosition => $composableBuilder(
+    column: $table.cartPosition,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -9655,6 +9713,11 @@ class $$RegisterUiPreferencesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get cartPosition => $composableBuilder(
+    column: $table.cartPosition,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get orderProductListWidth => $composableBuilder(
     column: $table.orderProductListWidth,
     builder: (column) => ColumnOrderings(column),
@@ -9715,6 +9778,11 @@ class $$RegisterUiPreferencesTableAnnotationComposer
 
   GeneratedColumn<String> get sellScreenLayout => $composableBuilder(
     column: $table.sellScreenLayout,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get cartPosition => $composableBuilder(
+    column: $table.cartPosition,
     builder: (column) => column,
   );
 
@@ -9812,6 +9880,7 @@ class $$RegisterUiPreferencesTableTableManager
               ({
                 Value<int> id = const Value.absent(),
                 Value<String> sellScreenLayout = const Value.absent(),
+                Value<String> cartPosition = const Value.absent(),
                 Value<int> orderProductListWidth = const Value.absent(),
                 Value<int> catalogWidth = const Value.absent(),
                 Value<String> productLanguage = const Value.absent(),
@@ -9824,6 +9893,7 @@ class $$RegisterUiPreferencesTableTableManager
               }) => RegisterUiPreferencesCompanion(
                 id: id,
                 sellScreenLayout: sellScreenLayout,
+                cartPosition: cartPosition,
                 orderProductListWidth: orderProductListWidth,
                 catalogWidth: catalogWidth,
                 productLanguage: productLanguage,
@@ -9838,6 +9908,7 @@ class $$RegisterUiPreferencesTableTableManager
               ({
                 Value<int> id = const Value.absent(),
                 Value<String> sellScreenLayout = const Value.absent(),
+                Value<String> cartPosition = const Value.absent(),
                 Value<int> orderProductListWidth = const Value.absent(),
                 Value<int> catalogWidth = const Value.absent(),
                 Value<String> productLanguage = const Value.absent(),
@@ -9850,6 +9921,7 @@ class $$RegisterUiPreferencesTableTableManager
               }) => RegisterUiPreferencesCompanion.insert(
                 id: id,
                 sellScreenLayout: sellScreenLayout,
+                cartPosition: cartPosition,
                 orderProductListWidth: orderProductListWidth,
                 catalogWidth: catalogWidth,
                 productLanguage: productLanguage,

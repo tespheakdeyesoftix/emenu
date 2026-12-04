@@ -115,23 +115,34 @@ class RenderedReceipt {
     if (rows < 1 || rows > 4096) throw ArgumentError.value(rows);
     for (var y = 0; y < height; y += rows) {
       final count = math.min(rows, height - y);
-      final recorder = ui.PictureRecorder();
-      final canvas = ui.Canvas(recorder);
-      canvas.drawColor(const ui.Color(0xffffffff), ui.BlendMode.src);
-      canvas.translate(0, -y.toDouble());
-      canvas.drawPicture(picture);
-      final slice = recorder.endRecording();
-      final image = await slice.toImage(width, count);
+      yield await rasterBand(y, count);
+    }
+  }
+
+  Future<ReceiptRasterBand> rasterBand(int top, int rows) async {
+    if (top < 0 || rows < 1 || top + rows > height) {
+      throw RangeError('Receipt band exceeds the rendered height');
+    }
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    canvas.drawColor(const ui.Color(0xffffffff), ui.BlendMode.src);
+    canvas.translate(0, -top.toDouble());
+    canvas.drawPicture(picture);
+    final slice = recorder.endRecording();
+    try {
+      final image = await slice.toImage(width, rows);
+      try {
+        final bytes = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+        if (bytes == null) throw StateError('Receipt raster unavailable');
+        return ReceiptRasterBand(
+          top, width, rows,
+          bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
+        );
+      } finally {
+        image.dispose();
+      }
+    } finally {
       slice.dispose();
-      final bytes = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-      image.dispose();
-      if (bytes == null) throw StateError('Receipt raster unavailable');
-      yield ReceiptRasterBand(
-        y,
-        width,
-        count,
-        bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
-      );
     }
   }
 

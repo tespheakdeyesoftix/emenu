@@ -65,7 +65,7 @@ before(async () => {
   await mkdir(directory, { recursive: true });
   const bundle = resolve(directory, "worker.mjs");
   await build({
-    entryPoints: [resolve(root, "apps/control/worker/index.ts")],
+    entryPoints: [resolve(root, "tests/fixtures/catalog-read-probe.mjs")],
     outfile: bundle,
     bundle: true,
     format: "esm",
@@ -292,6 +292,138 @@ test("public menu includes the configured location only when order submission is
   assert.equal(business.orderLocation, null);
   assert.equal(business.latitude, undefined);
   assert.equal(business.longitude, undefined);
+});
+
+test("QR menu validators respect business edits, deactivation and scheduled display boundaries", async () => {
+  const url = "http://localhost/api/public/businesses/other/menu";
+  const first = await runtime.dispatchFetch(url);
+  const etag = first.headers.get("etag");
+  assert.ok(etag);
+  assert.equal(first.headers.get("cache-control"), "public, no-cache");
+  const check = () => runtime.dispatchFetch(url, { headers: { "if-none-match": etag } });
+  assert.equal((await check()).status, 304);
+  await db.prepare("UPDATE businesses SET menu_cache_version=menu_cache_version+1 WHERE id='other'").run();
+  const changed = await check();
+  assert.equal(changed.status, 200);
+  assert.notEqual(changed.headers.get("etag"), etag);
+  await db.prepare("UPDATE businesses SET is_active=0 WHERE id='other'").run();
+  try {
+    assert.equal((await check()).status, 404);
+  } finally {
+    await db.prepare("UPDATE businesses SET is_active=1 WHERE id='other'").run();
+  }
+
+  const { outputFiles } = await build({ entryPoints: [resolve(root, "apps/control/worker/catalogCache.ts")],
+    bundle: true, format: "esm", write: false });
+  const { catalogScheduleWindow } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString("base64")}`);
+  const kv = await runtime.getKVNamespace("CATALOG_CACHE", "control");
+  await db.batch([
+    db.prepare(`INSERT INTO banners(id,business_id,title,image_url,starts_at,ends_at)
+      VALUES ('timed','other','Lunch','/lunch','2030-01-01T12:00','2030-01-01T13:00')`),
+    db.prepare(`INSERT INTO price_lists(id,business_id,name,schedule_enabled,schedule_start_local,schedule_end_local)
+      VALUES ('timed','other','Lunch price',1,'2030-01-01T11:00','2030-01-01T14:00')`),
+  ]);
+  const checkWindow = (clock, dbBinding) => catalogScheduleWindow({ DB: dbBinding, CATALOG_CACHE: kv }, "other", 9876, "2030-01-01T" + clock);
+  assert.equal(await checkWindow("10:59", db), "");
+  for (const time of ["11:00", "12:00", "13:00", "14:00"])
+    assert.equal(await checkWindow(time, { prepare() { assert.fail("Warm schedule read D1"); } }), "2030-01-01T" + time);
+});
+
+test("a warm QR visit and analytics event avoid scanning the restaurant catalog", async (t) => {
+  const biz = "read_counts";
+  await db.batch([
+    db.prepare("INSERT INTO businesses(id,name,slug) VALUES (?,'Read counts','read-counts')").bind(biz),
+    db.prepare("INSERT INTO categories(id,business_id,name,slug) VALUES ('fixture_category',?,'Drinks','drinks')").bind(biz),
+    db.prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1000)
+      INSERT INTO products(id,business_id,category_id,name,slug,price_cents)
+      SELECT 'item_'||i,?,'fixture_category','Item '||i,'item-'||i,1 FROM n`).bind(biz),
+  ]);
+  const base = "http://localhost/api/public/businesses/read-counts";
+  const headers = { "x-test-d1-reads": "1", "content-type": "application/json" };
+  const get = async () => {
+    const response = await runtime.dispatchFetch(base + "/menu", { headers });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).products.length, 1000);
+    return { statements: Number(response.headers.get("x-test-statements")), rows: Number(response.headers.get("x-test-rows-read")) };
+  };
+  const cold = await get(), warm = await get();
+  assert.equal(warm.statements, 1);
+  assert.ok(warm.rows > 0 && warm.rows < 20);
+  assert.ok(cold.rows >= 1000);
+  const send = async (event) => {
+    const response = await runtime.dispatchFetch(base + "/analytics/events", { method: "POST", headers,
+      body: JSON.stringify({ sessionId: randomUUID(), events: [{ id: randomUUID(), ...event }] }) });
+    assert.equal(response.status, 202, await response.text());
+    return Number(response.headers.get("x-test-rows-read"));
+  };
+  const open = await send({ type: "menu_open" });
+  const view = await send({ type: "product_view", productId: "item_500" });
+  assert.ok(open < 20 && view < 30);
+  t.diagnostic(`1,000 products: cold QR ${cold.rows} rows / ${cold.statements} statements, warm QR ${warm.rows} / ${warm.statements}, menu-open event ${open} rows, product view ${view} rows`);
+
+  await db.batch([
+    db.prepare(`INSERT INTO printers(id,business_id,printer_name,printer_type,group_item_by) VALUES
+      ('fixture_kot',?1,'Kitchen','KOT Printer','Order'),('fixture_label',?1,'Sticker','Label Printer','Quantity')`).bind(biz),
+    db.prepare(`INSERT INTO product_printers(business_id,product_id,printer_id)
+      SELECT business_id,id,'fixture_kot' FROM products WHERE business_id=?`).bind(biz),
+    db.prepare("INSERT INTO product_printers VALUES (?,'item_500','fixture_label')").bind(biz),
+  ]);
+  const pageIds = Array.from({ length: 25 }, (_, index) => 'item_' + (500 + index));
+  const oldReads = await db.batch(['KOT Printer','Label Printer'].map(type => db.prepare(`
+    SELECT link.product_id,p.id,p.printer_name,p.group_item_by FROM product_printers link JOIN printers p
+      ON p.business_id=link.business_id AND p.id=link.printer_id WHERE link.business_id=? AND p.printer_type=?
+      AND link.product_id IN (SELECT value FROM json_each(?)) ORDER BY p.printer_name COLLATE NOCASE,p.id`)
+    .bind(biz, type, JSON.stringify(pageIds))));
+  const bundle = await build({ entryPoints: [resolve(root, "apps/control/worker/productPrinters.ts")],
+    bundle: true, format: "esm", write: false });
+  const { readProductPrinters } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`);
+  let rowsRead = 0;
+  const measuredDb = { prepare: query => ({ bind: (...args) => ({ all: async () => {
+    const result = await db.prepare(query).bind(...args).all();
+    rowsRead += result.meta.rows_read;
+    return result;
+  } }) }) };
+  const { kitchen, labels } = await readProductPrinters(measuredDb, biz, pageIds);
+  assert.equal(kitchen.size, pageIds.length);
+  assert.deepEqual(labels.get('item_500').map(p => p.id), ['fixture_label']);
+  const previous = oldReads.reduce((sum, r) => sum + r.meta.rows_read, 0);
+  assert.ok(rowsRead > 0 && rowsRead < previous, `${rowsRead} vs ${previous}`);
+  t.diagnostic(`25 products with 1,001 printer assignments: old pair ${previous} rows, combined query ${rowsRead} rows`);
+});
+
+test("custom QR domains and retention jobs use indexed lookups", async (t) => {
+  await db.prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<200)
+    INSERT INTO businesses(id,name,slug) SELECT 'domain_'||i,'Domain','domain-'||i FROM n`).run();
+  await db.prepare("UPDATE businesses SET custom_menu_hostname='menu.domain-example.test' WHERE id='domain_200'").run();
+  const original = await db.prepare(`SELECT slug FROM businesses
+    WHERE custom_menu_hostname=? COLLATE NOCASE AND is_active=1`).bind('menu.domain-example.test').all();
+  const response = await runtime.dispatchFetch("http://localhost/api/public/domains/menu.domain-example.test",
+    { headers: { "x-test-d1-reads": "1" } });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {slug: "domain-200"});
+  const rows = Number(response.headers.get("x-test-rows-read"));
+  assert.ok(rows > 0 && rows < 5 && original.meta.rows_read >= 200);
+  t.diagnostic(`custom domain: old query ${original.meta.rows_read} rows, indexed endpoint ${rows} rows`);
+  for (const [table, column, index] of [
+    ["analytics_events","created_at","idx_analytics_retention"],
+    ["telegram_order_deliveries","updated_at","idx_telegram_order_retention"],
+    ["pos_login_limits","window_start","idx_pos_login_limit_expiry"],
+  ]) {
+    const { results } = await db.prepare(`EXPLAIN QUERY PLAN DELETE FROM ${table} WHERE ${column}<?`).bind(0).all();
+    assert.ok(results.some(row => row.detail.includes(index)), JSON.stringify(results));
+  }
+});
+
+test("analytics validates and labels only the entities in the submitted batch", async () => {
+  const send = (events) => runtime.dispatchFetch("http://localhost/api/public/businesses/test/analytics/events", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ sessionId: randomUUID(), events }),
+  });
+  const id = randomUUID();
+  const event = { id, type: "product_view", productId: "water", categoryId: "visible" };
+  assert.equal((await send([event])).status, 202);
+  assert.equal(await db.prepare("SELECT entity_label FROM analytics_events WHERE id=?").bind(id).first("entity_label"), "Water");
+  assert.equal((await send([{ ...event, id: randomUUID(), productId: "foreign_product" }])).status, 400);
 });
 
 test("saves table, date, current prices, modifiers and notes and handles simultaneous retries", async () => {
@@ -774,6 +906,38 @@ test("POS orders list, detail and status changes use the existing business key",
   assert.equal((await api("", null)).status, 401);
   assert.equal((await api("", "manager")).status, 401);
   assert.equal((await api("?status=pending")).status, 400);
+  const metricHeaders = { authorization: `Bearer ${key}`, "x-test-d1-reads": "1" };
+  const pollUrl = "http://localhost/api/integrations/pos/orders?posting_date=1998-01-01&page_size=25";
+  await db.prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<500)
+    INSERT INTO orders(id,business_id,table_id,posting_date,total_quantity,total_amount,currency,submission_id,submission_hash,order_number)
+    SELECT 'poll_'||i,'biz','table','1998-01-01',1,1,'USD','poll_'||i,'hash',printf('980101-%03d',i) FROM n`).run();
+  const counted = await runtime.dispatchFetch(pollUrl, { headers: metricHeaders });
+  assert.equal((await counted.json()).total_record, 500);
+  const poll = (etag, extra = "") => runtime.dispatchFetch(pollUrl + "&include_total=0" + extra,
+    { headers: { ...metricHeaders, ...(etag && { "if-none-match": etag }) } });
+  const initial = await poll();
+  const initialPage = await initial.json();
+  assert.equal(initialPage.has_more, true);
+  assert.equal(initialPage.orders.length, 25);
+  assert.equal(Object.hasOwn(initialPage, "total_record"), false);
+  const etag = initial.headers.get("etag");
+  assert.ok(etag);
+  const unchanged = await poll(etag);
+  assert.equal(unchanged.status, 304);
+  const countReads = Number(counted.headers.get("x-test-rows-read"));
+  const pollReads = Number(unchanged.headers.get("x-test-rows-read"));
+  assert.ok(countReads >= 500 && pollReads > 0 && pollReads < 25);
+  console.info(`500 online orders: counted poll ${countReads} rows, unchanged poll ${pollReads} rows`);
+  assert.equal((await poll(etag, "&page=2")).status, 200);
+  const oldTable = await db.prepare("SELECT label FROM restaurant_tables WHERE id='table'").first("label");
+  await db.prepare("UPDATE restaurant_tables SET label='New label' WHERE id='table'").run();
+  const renamed = await poll(etag);
+  assert.equal((await renamed.json()).orders[0].table_label, "New label");
+  const nextEtag = renamed.headers.get("etag");
+  await db.prepare("UPDATE orders SET status='cancelled' WHERE id='poll_500'").run();
+  assert.equal((await (await poll(nextEtag)).json()).orders[0].status, "cancelled");
+  await db.prepare("UPDATE restaurant_tables SET label=? WHERE id='table'").bind(oldTable).run();
+  await db.prepare("DELETE FROM orders WHERE business_id='biz' AND posting_date='1998-01-01'").run();
   assert.equal((await api("?page_size=101")).status, 400);
   assert.equal((await api("?posting_date=2001-02-29")).status, 400);
   const firstPageResponse = await api("?status=submitted&page_size=1");
@@ -913,6 +1077,11 @@ test("POS orders list, detail and status changes use the existing business key",
   assert.equal(reviewReceipt.status, 201);
   const reviewPath = `/${(await reviewReceipt.json()).orderId}`;
   const { products: reviewLines } = await (await api(reviewPath)).json();
+  const guestPoll = () => runtime.dispatchFetch(
+    `http://localhost/api/public/businesses/test/orders${reviewPath}?details=1&if_submitted=summary`,
+    { headers: { authorization: `Bearer ${review.submissionId}`, "x-test-d1-reads": "1" } });
+  const pending = await guestPoll();
+  assert.deepEqual(await pending.json(), { status: "submitted" });
   assert.deepEqual(reviewLines.map(({ status }) => status), ["submitted", "submitted"]);
   const decisions = reviewLines.map(({ id }, i) => ({
     id,
@@ -956,6 +1125,9 @@ test("POS orders list, detail and status changes use the existing business key",
   );
   assert.equal(reviewedReceipt.status, 200);
   const reviewedHistory = await reviewedReceipt.json();
+  const changedReceipt = await guestPoll();
+  assert.deepEqual(await changedReceipt.json(), reviewedHistory);
+  assert.ok(Number(changedReceipt.headers.get("x-test-rows-read")) > Number(pending.headers.get("x-test-rows-read")));
   assert.equal(reviewedHistory.status, "accepted");
   assert.deepEqual(
     reviewedHistory.items.map(({ productId, status }) => ({ productId, status })),
@@ -1142,7 +1314,17 @@ test("QR scope selects a shared menu and enforces table branch, product visibili
   assert.equal(await db.prepare("SELECT branch_id FROM analytics_events WHERE id=?").bind(eventId).first("branch_id"),"river");
   const report = await requestAdmin("reports/menu-analytics?branchId=river");
   assert.equal(report.status,200);
-  assert.equal((await report.json()).summary.menuOpens,1);
+  const fullReport = await report.json();
+  assert.equal(fullReport.summary.menuOpens,1);
+  const exportCsv = (dataset) => runtime.dispatchFetch(
+    `http://localhost/api/admin/reports/menu-analytics.csv?branchId=river&dataset=${dataset}`,
+    { headers: { authorization: `Bearer ${token}`, "x-test-d1-reads": "1" } });
+  const daily = await exportCsv("daily");
+  assert.equal(daily.status, 200);
+  assert.match(await daily.text(), new RegExp(fullReport.daily[0].date));
+  const invalidExport = await exportCsv("unknown");
+  assert.equal(invalidExport.status, 400);
+  assert.equal(Number(daily.headers.get("x-test-statements")), Number(invalidExport.headers.get("x-test-statements")) + 1);
 
   await db.batch([
     db.prepare("UPDATE products SET portions_json=?,price_cents=2 WHERE id='water'")

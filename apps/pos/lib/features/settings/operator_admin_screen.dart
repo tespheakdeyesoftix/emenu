@@ -10,8 +10,9 @@ import '../register/register_controller.dart';
 import 'admin_control_view.dart';
 
 class OperatorAdminScreen extends StatefulWidget {
-  const OperatorAdminScreen._(this.register);
+  const OperatorAdminScreen._(this.register, this.catalogPage);
   final RegisterController register;
+  final AdminCatalogPage? catalogPage;
 
   static bool canOpen(RegisterController register) {
     final actor = register.operator.value;
@@ -23,9 +24,13 @@ class OperatorAdminScreen extends StatefulWidget {
 
   static Future<void> open(
     BuildContext context,
-    RegisterController register,
-  ) async {
-    if (!canOpen(register)) return;
+    RegisterController register, {
+    AdminCatalogPage? catalogPage,
+  }) async {
+    bool allowed() =>
+        canOpen(register) &&
+        (catalogPage == null || register.canManageProducts);
+    if (!allowed()) return;
     final actor = register.operator.value!.id;
     final setup = register.installation.value;
     if (setup == null) return;
@@ -35,11 +40,11 @@ class OperatorAdminScreen extends StatefulWidget {
           body: SafeArea(
             child: Obx(() {
               final current = register.installation.value;
-              if (canOpen(register) &&
+              if (allowed() &&
                   register.operator.value?.id == actor &&
                   current?.profileId == setup.profileId &&
                   current?.businessId == setup.businessId) {
-                return OperatorAdminScreen._(register);
+                return OperatorAdminScreen._(register, catalogPage);
               }
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (page.mounted && ModalRoute.of(page)?.isCurrent == true) {
@@ -144,6 +149,7 @@ class _OperatorAdminScreenState extends State<OperatorAdminScreen> {
       }
       if (!snapshot.hasError) {
         return AdminControlView(
+          catalogPage: widget.catalogPage,
           setupCode: snapshot.data?.code,
           onRetry: snapshot.hasData ? _retry : null,
           onClose: () => Navigator.of(context).pop(),
@@ -160,7 +166,7 @@ class _OperatorAdminScreenState extends State<OperatorAdminScreen> {
         children: [
           ListTile(
             leading: BackButton(onPressed: () => Navigator.of(context).pop()),
-            title: Text('admin_control'.tr),
+            title: Text((widget.catalogPage?.title ?? 'admin_control').tr),
           ),
           Expanded(
             child: Center(

@@ -16,6 +16,16 @@ const sale = {
   "sale.business_date": "2026-11-24",
 };
 
+test("saved exchange rates display a plain reciprocal in receipt previews", () => {
+  const row = { "sale.currency": "KHR", "sale.secondary_exchange_rate": "2.483238142537869e-4",
+    "business.currency": "USD", "business.secondary_exchange_rate": "4000.50",
+    "cashier_shift.base_currency": "KHR", "cashier_shift.exchange_rate": "0.00025" };
+  const format = receiptFieldFormatter(row, {});
+  assert.equal(format("sale.secondary_exchange_rate", row), "1 USD = 4,027 KHR");
+  assert.equal(format("business.secondary_exchange_rate", row), "1 USD = 4,000.5 KHR");
+  assert.equal(format("cashier_shift.exchange_rate", row), "1 USD = 4,000 KHR");
+});
+
 test("business-local timestamps roll over while posting dates keep their calendar day", () => {
   const format = receiptFieldFormatter(sale, {date_format: "DD/MM/YYYY hh:mm A Z"});
   assert.equal(format("bill.date", sale), "25/11/2026 03:05 AM +07:00");

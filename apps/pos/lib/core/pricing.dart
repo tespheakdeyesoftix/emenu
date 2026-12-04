@@ -406,23 +406,8 @@ int _units(String currency) => switch (currency) {
   _ => throw const FormatException('Unsupported currency.'),
 };
 
-(BigInt, BigInt) _exchangeRatio(String exchangeRate) {
-  final rate = RegExp(r'^(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$')
-      .firstMatch(exchangeRate);
-  if (rate == null) throw const FormatException('Invalid exchange rate.');
-  final fraction = rate.group(2) ?? '';
-  var numerator = BigInt.parse(rate.group(1)! + fraction);
-  final scale = fraction.length - int.parse(rate.group(3) ?? '0');
-  if (numerator <= BigInt.zero || scale.abs() > 308) {
-    throw const FormatException('Invalid exchange rate.');
-  }
-  final denominator = scale > 0 ? BigInt.from(10).pow(scale) : BigInt.one;
-  if (scale < 0) numerator *= BigInt.from(10).pow(-scale);
-  return (numerator, denominator);
-}
-
 int secondaryToPrimary(int amount, String primary, String exchangeRate) {
-  final (numerator, denominator) = _exchangeRatio(exchangeRate);
+  final (numerator, denominator) = exchangeRateRatio(exchangeRate);
   final secondary = primary == 'USD' ? 'KHR' : 'USD';
   return _round(
     BigInt.from(amount) * BigInt.from(_units(primary)) * denominator,
@@ -431,7 +416,7 @@ int secondaryToPrimary(int amount, String primary, String exchangeRate) {
 }
 
 int primaryToSecondary(int amount, String primary, String exchangeRate) {
-  final (numerator, denominator) = _exchangeRatio(exchangeRate);
+  final (numerator, denominator) = exchangeRateRatio(exchangeRate);
   final secondary = primary == 'USD' ? 'KHR' : 'USD';
   return _round(
     BigInt.from(amount) * BigInt.from(_units(secondary)) * numerator,

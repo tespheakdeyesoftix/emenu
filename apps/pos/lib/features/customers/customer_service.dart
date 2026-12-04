@@ -8,9 +8,10 @@ import '../register/register_controller.dart';
 import '../sales/sale/customer/customer_directory.dart';
 
 class CustomerService extends GetxService {
-  CustomerService(this.register);
+  CustomerService(this.register, {this.directCloud = false});
 
   final RegisterController register;
+  final bool directCloud;
   final _photos = <String, Future<Uint8List?>>{};
 
   CustomerDirectory get directory =>
@@ -20,10 +21,12 @@ class CustomerService extends GetxService {
 
   String? get writeBlocker {
     final context = register.snapshot.value?['context'] as Map?;
-    if (!register.online.value) return 'customer_create_offline';
+    if (!directCloud && !register.online.value)
+      return 'customer_create_offline';
     if (context?['read_only'] == true) return 'READ_ONLY';
     if ((context?['capabilities'] as Map?)?['customer_directory'] != true ||
-        (register.paired.value &&
+        (!directCloud &&
+            register.paired.value &&
             context?['store_customer_directory'] != true)) {
       return 'customer_create_unsupported';
     }
@@ -49,10 +52,7 @@ class CustomerService extends GetxService {
 
   Future<Uint8List?> _loadPhoto(String id) async {
     try {
-      final result = await register.requestCustomers({
-        'operation': 'photo',
-        'customer_id': id,
-      });
+      final result = await _request({'operation': 'photo', 'customer_id': id});
       final image = result['image'];
       return image is String ? base64Decode(image) : null;
     } on PosApiError {
@@ -62,11 +62,8 @@ class CustomerService extends GetxService {
     }
   }
 
-  Future<List<Json>> groups() async => jsonRows(
-    (await register.requestCustomers({
-      'operation': 'groups',
-    }))['customer_groups'],
-  );
+  Future<List<Json>> groups() async =>
+      jsonRows((await _request({'operation': 'groups'}))['customer_groups']);
 
   Future<Json> save(String? id, Json fields, String commandId) {
     if (fields.containsKey('allow_credit') &&
@@ -82,7 +79,7 @@ class CustomerService extends GetxService {
     if (fields.containsKey('photo_upload') || fields.containsKey('photo')) {
       _photos.remove(id);
     }
-    return register.requestCustomers({
+    return _request({
       'operation': id == null ? 'create' : 'update',
       'customer_id': ?id,
       'command_id': commandId,
@@ -91,11 +88,15 @@ class CustomerService extends GetxService {
   }
 
   Future<void> delete(String id, String commandId) async {
-    await register.requestCustomers({
+    await _request({
       'operation': 'delete',
       'customer_id': id,
       'command_id': commandId,
     });
     _photos.remove(id);
   }
+
+  Future<Json> _request(Json input) => directCloud
+      ? register.requestCloudCustomers(input)
+      : register.requestCustomers(input);
 }

@@ -5,6 +5,7 @@ import type {
   OperationDetail,
   OperationKind,
 } from "../../../../../../shared/posOperations";
+import { exchangeRateLabel } from "../../../../exchangeRate";
 import { useAdminStore } from "../../../stores/admin";
 import { formatPosAmount } from "../../../utils/currency";
 import {
@@ -65,7 +66,7 @@ export function useOperationDetail(
       {
         label: t("saleDetail.exchangeRate"),
         value: row.exchange_rate
-          ? "1 USD = " + row.exchange_rate + " KHR"
+          ? exchangeRateLabel(row.exchange_rate, row.base_currency)
           : undefined,
       },
     ].filter(

@@ -234,7 +234,7 @@ export async function manageBranchSettings(
             businessId,
           ),
     ]);
-    if (results[0].meta.changes !== 1)
+    if (!results[0].meta.changes)
       conflict("Branch settings changed. Reopen the branch and try again.");
   } else {
     const result = await sql(

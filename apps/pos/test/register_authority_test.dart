@@ -128,6 +128,55 @@ Matcher errorCode(String code) =>
 void main() {
   timezones.initializeTimeZones();
 
+  test('table plan booking hints stay in memory and old snapshots are scrubbed', () async {
+    final database = RegisterDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    final cloud = {
+      ...snapshot('morning'),
+      'tables': [
+        {
+          'id': 'reserved',
+          'status': 'booked',
+          'booking_arrival_at': '2026-11-11T18:30:00Z',
+          'booking_pax': 4,
+        },
+        {
+          'id': 'with-bill',
+          'status': 'occupied',
+          'open_sale_id': 'open-bill',
+          'booking': {'id': 'BK-1234567890ABCDEF', 'guestName': 'Booking guest'},
+          'booking_arrival_at': null,
+          'booking_pax': null,
+        },
+      ],
+    };
+
+    await database.saveSnapshot(profileId, cloud);
+    final live = jsonRows((await database.readSnapshot(profileId))!['tables']);
+    expect(live.first['booking_pax'], 4);
+    expect(live.first['status'], 'booked');
+    expect(live.last['booking']['id'], 'BK-1234567890ABCDEF');
+    final cached = (await database.profileSnapshot(profileId))!.payload;
+    expect(cached, isNot(contains('booking_')));
+    expect(cached, isNot(contains('Booking guest')));
+    final stored = jsonRows(jsonObjectFromString(cached)['tables']);
+    expect(stored.map((table) => table['status']), ['available', 'occupied']);
+
+    const legacyProfile = 'legacy_profile';
+    await database.into(database.profileSnapshots).insert(
+      ProfileSnapshotsCompanion.insert(
+        profileId: legacyProfile,
+        payload: jsonEncode(cloud),
+        refreshedAt: overnight,
+      ),
+    );
+    final legacy = await database.readSnapshot(legacyProfile);
+    expect(jsonRows(legacy!['tables']), stored);
+    expect((await database.profileSnapshot(legacyProfile))!.payload, cached);
+    await database.saveSnapshot(profileId, {...cloud, 'tables': stored});
+    expect(jsonRows((await database.readSnapshot(profileId))!['tables']), stored);
+  });
+
   test('splits a submitted table bill into 45, splits it again and restores it atomically', () async {
     final database = RegisterDatabase(NativeDatabase.memory());
     addTearDown(database.close);

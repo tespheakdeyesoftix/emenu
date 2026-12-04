@@ -1,21 +1,22 @@
 export type ProductPrinter = { id: string; printer_name: string; group_item_by: string };
 
-export async function readProductPrinters(db: D1Database, businessId: string, productIds: string[], type: "KOT Printer" | "Label Printer" = "KOT Printer") {
-  const byProduct = new Map<string, ProductPrinter[]>();
-  if (!productIds.length) return byProduct;
-  const { results } = await db.prepare(`SELECT link.product_id,printer.id,printer.printer_name,printer.group_item_by
-    FROM product_printers link JOIN printers printer
+export async function readProductPrinters(db: D1Database, businessId: string, productIds: string[]) {
+  const kitchen = new Map<string, ProductPrinter[]>(), labels = new Map<string, ProductPrinter[]>();
+  if (!productIds.length) return { kitchen, labels };
+  const { results } = await db.prepare(`SELECT link.product_id,printer.id,printer.printer_name,printer.group_item_by,printer.printer_type
+    FROM json_each(?1) product CROSS JOIN product_printers link ON link.business_id=?2 AND link.product_id=product.value
+    CROSS JOIN printers printer
       ON printer.business_id=link.business_id AND printer.id=link.printer_id
-    WHERE link.business_id=? AND printer.printer_type=?
-      AND link.product_id IN (SELECT value FROM json_each(?))
-    ORDER BY printer.printer_name COLLATE NOCASE,printer.id`).bind(businessId,type,JSON.stringify(productIds))
-    .all<ProductPrinter & { product_id: string }>();
-  for (const { product_id, ...printer } of results) {
+    WHERE printer.printer_type IN ('KOT Printer','Label Printer')
+    ORDER BY printer.printer_name COLLATE NOCASE,printer.id`).bind(JSON.stringify([...new Set(productIds)]),businessId)
+    .all<ProductPrinter & { product_id: string; printer_type: string }>();
+  for (const { product_id, printer_type, ...printer } of results) {
+    const byProduct = printer_type === "KOT Printer" ? kitchen : labels;
     const printers = byProduct.get(product_id) ?? [];
     printers.push(printer);
     byProduct.set(product_id,printers);
   }
-  return byProduct;
+  return { kitchen, labels };
 }
 
 // Omitted fields leave existing routing intact. Explicitly disabling clears its links.
@@ -31,7 +32,7 @@ export async function productPrinterAssignments(
     "SELECT allow_send_to_kitchen FROM products WHERE business_id=? AND id=?",
   ).bind(businessId,productId).first<number>("allow_send_to_kitchen") ?? 0;
   const printerIds = printerIdsValue === undefined
-    ? enabled ? [...(await readProductPrinters(db,businessId,[productId])).values()].flat().map(printer => printer.id) : []
+    ? enabled ? (await readProductPrinters(db,businessId,[productId])).kitchen.get(productId)?.map(printer => printer.id) ?? [] : []
     : [...new Set(printerIdsValue as string[])];
   if (!enabled && printerIds.length) return { error: "Enable kitchen orders before selecting printers" };
   if (enabled && !printerIds.length) return { error: "Select at least one KOT Printer for kitchen orders" };

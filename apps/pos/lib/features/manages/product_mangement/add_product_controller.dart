@@ -3,12 +3,12 @@ import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/image_resize.dart';
 import '../../../core/pos_api.dart';
 import '../../../core/pricing.dart';
+import '../../../shared/forms/form_photo_picker.dart';
 import '../manage_service.dart';
 
 class AddProductController extends GetxController {
@@ -70,15 +70,12 @@ class AddProductController extends GetxController {
     }
   }
 
-  Future<void> pickPhoto() async {
+  Future<void> pickPhoto(BuildContext context) async {
     if (saving.value || picking.value) return;
     picking.value = true;
     error.value = null;
     try {
-      final file = await ImagePicker().pickImage(
-        source: ImageSource.gallery,
-        requestFullMetadata: false,
-      );
+      final file = await pickFormPhoto(context);
       if (file == null || isClosed) return;
       final bytes = await resizeToPng(file.path, maxEdge: 900);
       if (isClosed) return;
@@ -112,10 +109,8 @@ class AddProductController extends GetxController {
       final body = <String, dynamic>{
         if (code.text.trim().isNotEmpty) 'code': code.text.trim(),
         'name': name.text.trim(),
-        if (showOtherNames.value && nameEn.text.trim().isNotEmpty)
-          'name_en': nameEn.text.trim(),
-        if (showOtherNames.value && nameZh.text.trim().isNotEmpty)
-          'name_zh': nameZh.text.trim(),
+        if (nameEn.text.trim().isNotEmpty) 'name_en': nameEn.text.trim(),
+        if (nameZh.text.trim().isNotEmpty) 'name_zh': nameZh.text.trim(),
         'category_id': category.value,
         if (menusEnabled.value && selectedMenus.isNotEmpty)
           'menu_ids': selectedMenus.toList(),

@@ -245,6 +245,35 @@ void main() {
     expect(mapped.unit, 450);
     expect(mapped.priceListId, 'evening');
   });
+  test('unchanged current orders and backlog revalidate independently', () async {
+    var requests = 0, validations = 0;
+    final transport = PosApi('https://example.test', client: MockClient((request) async {
+      requests++;
+      final params = request.url.queryParameters;
+      final previous = params.containsKey('posting_date_before');
+      final etag = previous ? '"before"' : '"current"';
+      final headers = {'etag': etag, 'x-orders-revision': etag};
+      if (request.headers['if-none-match'] == etag) {
+        validations++;
+        return http.Response('', 304, headers: headers);
+      }
+      final page = params['page']!;
+      return http.Response(jsonEncode({
+        'orders': [{...order().data, 'id': 'order_$page',
+          'posting_date': previous ? '2026-11-10' : '2026-11-11'}],
+        'has_more': page == '1',
+      }), 200, headers: headers);
+    }));
+    addTearDown(transport.close);
+    final api = OnlineOrderApi(transport, withSession: <T>(Future<T> Function(String) action) => action('secret'));
+    for (final earlier in [false, true, false, true]) {
+      final rows = await api.list(date: '2026-11-11', branchId: 'branch', earlierPending: earlier);
+      expect(rows.map((row) => row.id), ['order_1', 'order_2']);
+    }
+    expect(requests, 6);
+    expect(validations, 2);
+  });
+
   test('API paginates branch orders on or after the working date and sends exact review shape', () async {
     final requests = <http.Request>[];
     final transport = PosApi(
@@ -264,6 +293,9 @@ void main() {
           );
         }
         final page = request.url.queryParameters['page'];
+        expect(request.url.queryParameters['include_total'], '0');
+        expect(request.url.queryParameters['posting_date_before'],
+            request.url.queryParameters['status'] == 'submitted' ? '2026-11-11' : isNull);
         expect(request.url.queryParameters['posting_date_from'],
             request.url.queryParameters['status'] == 'submitted' ? isNull : '2026-11-11');
         expect(
@@ -583,6 +615,7 @@ void main() {
       await fixture.prepare(old);
       await old.customStatement('DROP TABLE online_order_reviews');
       await old.customStatement('ALTER TABLE register_ui_preferences DROP COLUMN product_sort');
+      await old.customStatement('ALTER TABLE register_ui_preferences DROP COLUMN cart_position');
       await old.customStatement('PRAGMA user_version = 35');
       await old.close();
       final migrated = RegisterDatabase(NativeDatabase(file));

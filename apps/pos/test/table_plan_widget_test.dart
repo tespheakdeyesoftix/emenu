@@ -3,11 +3,16 @@ import 'dart:ui' as ui;
 
 import 'package:drift/native.dart';
 import 'package:emenu_pos/core/register_database.dart';
+import 'package:emenu_pos/features/bookings/booking_controller.dart';
+import 'package:emenu_pos/features/bookings/booking_service.dart';
+import 'package:emenu_pos/features/bookings/widgets/booking_detail_widget.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
 import 'package:emenu_pos/features/sales/sale_controller.dart';
 import 'package:emenu_pos/features/sales/sale/sale_service.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/sale_screen_settings_menu.dart';
 import 'package:emenu_pos/features/sales/table/table_plan_view.dart';
+import 'package:emenu_pos/features/sales/table/widgets/table_bills_dialog.dart';
+import 'package:emenu_pos/features/sales/table/widgets/table_status_label.dart';
 import 'package:emenu_pos/features/table_plan/table_plan_controller.dart';
 import 'package:emenu_pos/features/table_plan/table_plan_models.dart';
 import 'package:emenu_pos/features/table_plan/widgets/spatial_table_plan.dart';
@@ -26,10 +31,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:timezone/data/latest_all.dart' as tz;
 
 import 'support/table_plan_fixture.dart';
 
 void main() {
+  setUpAll(tz.initializeTimeZones);
   late RegisterDatabase db;
   late RegisterController register;
   late MemoryTablePlanApi api;
@@ -37,6 +44,10 @@ void main() {
   setUp(() {
     db = RegisterDatabase(NativeDatabase.memory());
     register = RegisterController(db);
+    register.operator.value = const RegisterOperator(
+      id: 'owner', email: 'owner@example.test', displayName: 'Owner',
+      role: 'owner', failedPins: 0, accessRevoked: false,
+    );
     register.snapshot.value = {
       'context': {
         'business': {'currency': 'USD', 'timezone': 'Asia/Phnom_Penh'},
@@ -204,6 +215,110 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  for (final width in [390.0, 1200.0]) {
+    testWidgets('booked table opens details and retains pending bills at $width', (
+      tester,
+    ) async {
+      const id = 'BK-1234567890ABCDEF';
+      const booking = {
+        'id': id,
+        'status': 'confirmed',
+        'arrivalDate': '2026-12-04',
+        'arrivalTime': '15:30',
+        'guestName': 'Sam Sok',
+        'pax': 3,
+      };
+      Get.put(
+        BookingController(BookingService((path, _) async {
+          expect(path, '/bookings/$id');
+          return {'booking': {...booking, 'tableLabels': ['T1']}};
+        })),
+      );
+      void showTable({required int bills, String status = 'confirmed'}) {
+        register.snapshot.value = {
+          ...register.snapshot.value!,
+          'tables': [
+            {
+              ...planTable('t1'),
+              'booking': {...booking, 'status': status},
+              'status': bills == 0 ? 'booked' : 'occupied',
+              'pending_sales': [
+                for (var index = 0; index < bills; index++)
+                  {
+                    'id': 'bill-$index',
+                    'status': 'submitted',
+                    'customer_name': index == 0 ? 'Walk-in' : 'Second bill',
+                  },
+              ],
+            },
+            planTable('t2'),
+          ],
+        };
+      }
+
+      Future<void> tap(Finder target) async {
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await plan.refreshDisplay();
+      showTable(bills: 0);
+      await pump(tester, const TablePlanView(), size: Size(width, 850));
+      final table = find.text('T1');
+      final bookedColor = tableStatusColor('booked', const {});
+      final booked = find.ancestor(
+        of: table,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Material && widget.color == bookedColor,
+        ),
+      );
+      expect(booked, findsOneWidget);
+      await tap(table);
+      final detail = find.byType(BookingDetailWidget);
+      expect(detail, findsOneWidget);
+      expect(find.textContaining('04/12/2026'), findsWidgets);
+      await tap(find.descendant(of: detail, matching: find.byType(CloseButton)));
+
+      showTable(bills: 1);
+      await tester.pumpAndSettle();
+      expect(booked, findsOneWidget);
+      await tap(table);
+      expect(find.byType(TableBillsDialog), findsOneWidget);
+      final bookingCard = find.text('Sam Sok');
+      final bill = find.text('Walk-in');
+      expect(
+        tester.getBottomLeft(bookingCard).dy,
+        lessThan(tester.getTopLeft(bill).dy),
+      );
+      await tap(bookingCard);
+      expect(detail, findsOneWidget);
+      expect(find.byType(TableBillsDialog), findsNothing);
+      await tap(find.descendant(of: detail, matching: find.byType(CloseButton)));
+
+      showTable(bills: 0, status: 'requested');
+      await tester.pumpAndSettle();
+      expect(booked, findsNothing);
+
+      showTable(bills: 2, status: 'checked_in');
+      await tester.pumpAndSettle();
+      expect(booked, findsNothing);
+      final occupiedColor = tableStatusColor('occupied', const {});
+      expect(
+        find.ancestor(
+          of: table,
+          matching: find.byWidgetPredicate(
+            (widget) => widget is Material && widget.color == occupiedColor,
+          ),
+        ),
+        findsOneWidget,
+      );
+      await tap(table);
+      expect(find.byType(TableBillsDialog), findsOneWidget);
+      expect(bookingCard, findsNothing);
+      expect(bill, findsOneWidget);
+      expect(find.text('Second bill'), findsOneWidget);
+    });
+  }
   testWidgets(
     'dirty group switch can cancel, discard or save; offline disables editing',
     (tester) async {

@@ -98,6 +98,7 @@ class _KitchenEditor extends StatefulWidget {
 
 class _KitchenEditorState extends State<_KitchenEditor> {
   late String title = widget.initial.title, language = widget.initial.language;
+  late bool showTitle = widget.initial.showTitle;
   late int size = widget.initial.rowSize;
   late bool actual = widget.initial.actualPrinter;
   late String voidLabel = widget.initial.voidLabel;
@@ -112,8 +113,11 @@ class _KitchenEditorState extends State<_KitchenEditor> {
   late final stationName = widget.store.db.stationName();
   Timer? debounce;
   late Future<Uint8List> preview = renderPreview();
+  bool get canSave => !saving && (!showTitle || title.trim().isNotEmpty);
+
   KitchenOrderTemplate get draft => KitchenOrderTemplate(
     title: title.trim(),
+    showTitle: showTitle,
     language: language,
     rowSize: size,
     actualPrinter: actual,
@@ -170,7 +174,7 @@ class _KitchenEditorState extends State<_KitchenEditor> {
   }
 
   Future<void> save() async {
-    if (saving || title.trim().isEmpty) return;
+    if (!canSave) return;
     setState(() => saving = true);
     try {
       await widget.save(draft, targets);
@@ -192,8 +196,15 @@ class _KitchenEditorState extends State<_KitchenEditor> {
       TextFormField(
         initialValue: title,
         maxLength: 80,
+        enabled: showTitle && !saving,
         decoration: InputDecoration(labelText: 'kot_title'.tr),
         onChanged: (v) => edit(() => title = v),
+      ),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text('kot_show_title'.tr),
+        value: showTitle,
+        onChanged: saving ? null : (value) => edit(() => showTitle = value),
       ),
       DropdownButtonFormField<String>(
         isExpanded: true,
@@ -394,7 +405,7 @@ class _KitchenEditorState extends State<_KitchenEditor> {
                   child: Text('cancel'.tr),
                 ),
                 TicketSampleButton(
-                  onPrint: saving || title.trim().isEmpty
+                  onPrint: !canSave
                       ? null
                       : () async {
                           final settings = draft;
@@ -412,7 +423,7 @@ class _KitchenEditorState extends State<_KitchenEditor> {
                         },
                 ),
                 FilledButton(
-                  onPressed: saving || title.trim().isEmpty ? null : save,
+                  onPressed: canSave ? save : null,
                   child: Text('save'.tr),
                 ),
               ],

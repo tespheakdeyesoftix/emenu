@@ -153,6 +153,12 @@ export function scheduleBranchWebhooks(env: Env, execution: ExecutionContext, bu
   }));
 }
 
+export function pruneWebhookRevisions(db: D1Database) {
+  return db.prepare(`DELETE FROM branch_webhook_revisions AS config
+    WHERE config.revision<>(SELECT revision FROM branch_webhooks rule WHERE rule.id=config.webhook_id)
+      AND NOT EXISTS (SELECT 1 FROM branch_webhook_deliveries d WHERE d.webhook_id=config.webhook_id AND d.revision=config.revision)`);
+}
+
 export async function runBranchWebhookScheduler(env: Env) {
   await env.DB.prepare(`
     UPDATE branch_webhook_deliveries SET status=CASE
@@ -164,23 +170,23 @@ export async function runBranchWebhookScheduler(env: Env) {
   `).run();
   await env.DB.batch([
     env.DB.prepare(`
-      UPDATE branch_webhook_deliveries AS target SET status='expired', lease_token=NULL,
+      WITH expired_streams AS MATERIALIZED (
+        SELECT e.business_id,e.branch_id,e.table_key,e.record_id,prior.host,MIN(e.sequence) AS first_sequence
+        FROM branch_webhook_events e CROSS JOIN branch_webhook_deliveries prior ON prior.event_sequence=e.sequence
+        WHERE e.created_at<=unixepoch()-${webhookRetentionSeconds} AND prior.status IN ('pending','sending','failed','stopped')
+        GROUP BY e.business_id,e.branch_id,e.table_key,e.record_id,prior.host
+      )
+      UPDATE branch_webhook_deliveries SET status='expired', lease_token=NULL,
         error='An earlier delivery expired before it succeeded.'
-      WHERE target.status IN ('pending','failed','stopped') AND EXISTS (
-        SELECT 1 FROM branch_webhook_events e
-        JOIN branch_webhook_events earlier ON earlier.business_id=e.business_id AND earlier.branch_id=e.branch_id
-          AND earlier.table_key=e.table_key AND earlier.record_id=e.record_id AND earlier.sequence<e.sequence
-        JOIN branch_webhook_deliveries prior ON prior.event_sequence=earlier.sequence AND prior.host=target.host
-        WHERE e.sequence=target.event_sequence AND earlier.created_at<=unixepoch()-${webhookRetentionSeconds}
-          AND prior.status IN ('pending','sending','failed','stopped')
+      WHERE id IN (
+        SELECT d.id FROM expired_streams s CROSS JOIN branch_webhook_events e
+          ON e.business_id=s.business_id AND e.branch_id=s.branch_id AND e.table_key=s.table_key
+          AND e.record_id=s.record_id AND e.sequence>s.first_sequence
+        CROSS JOIN branch_webhook_deliveries d ON d.event_sequence=e.sequence AND d.host=s.host
+        WHERE d.status IN ('pending','failed','stopped')
       )
     `),
     env.DB.prepare(`DELETE FROM branch_webhook_events WHERE created_at<=unixepoch()-${webhookRetentionSeconds}`),
-    env.DB.prepare(`
-      DELETE FROM branch_webhook_revisions AS config
-      WHERE config.revision<>(SELECT revision FROM branch_webhooks rule WHERE rule.id=config.webhook_id)
-        AND NOT EXISTS (SELECT 1 FROM branch_webhook_deliveries d WHERE d.webhook_id=config.webhook_id AND d.revision=config.revision)
-    `),
   ]);
   await drainBranchWebhooks(env);
 }

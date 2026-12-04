@@ -132,15 +132,6 @@ class ProductConfigurationSections extends StatelessWidget {
           'pd_menus',
           Icons.menu_book_outlined,
           count: selectedMenus.length,
-          action: canChangeMenus
-              ? TextButton.icon(
-                  onPressed: c.editable
-                      ? () => assignProductMenus(context, c)
-                      : null,
-                  icon: const Icon(Icons.add_rounded),
-                  label: Text('pd_assign_menu'.tr),
-                )
-              : null,
           children: [
             for (final menu in selectedMenus)
               ListTile(
@@ -166,6 +157,17 @@ class ProductConfigurationSections extends StatelessWidget {
                     : null,
               ),
             if (selectedMenus.isEmpty) Text('pd_none_assigned'.tr),
+            if (canChangeMenus)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: OutlinedButton.icon(
+                  onPressed: c.editable
+                      ? () => assignProductMenus(context, c)
+                      : null,
+                  icon: const Icon(Icons.menu_book_outlined),
+                  label: Text('pd_assign_menu'.tr),
+                ),
+              ),
           ],
         ),
         ProductDetailSection(

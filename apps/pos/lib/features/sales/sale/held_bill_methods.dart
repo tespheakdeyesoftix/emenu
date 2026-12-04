@@ -450,16 +450,12 @@ extension HeldBillMethods on SaleService {
     }
     if (hasCartDraft) {
       if (active != null && find(active.id)?.revision != active.revision) {
-        final dialogContext = Get.overlayContext;
-        if (dialogContext == null || !dialogContext.mounted) return false;
-        final discard = await confirmDiscard(dialogContext, 'resume_discard_stale_cart');
-        if (!discard || !isCurrent() || _activeBill.value != active || !await refreshBills()) return false;
-        if (_activeBill.value != active) return false;
-        if (find(id) == null) {
-          message.value = 'pending_bill_no_longer_open';
-          return false;
-        }
-        if (!await discardCart()) return false;
+        final choice = await _reviewStaleDraft(
+          table: target.tableId,
+          findTarget: () => find(id),
+          destinationAvailable: () => find(id) != null,
+        );
+        if (choice != UnsavedItemsChoice.discard) return choice != null;
       } else if (emptyCounterSelection || (activeBillId != null && !hasUnsavedBillChanges)) {
         if (!await discardCart()) return false;
       } else if (activeBillId == null && tableId.value != null) {
@@ -510,6 +506,7 @@ extension HeldBillMethods on SaleService {
     saleNote.value = saved['note'] as String?;
     _billDiscount.value = readBillDiscount(saved['bill_discount']);
     _activeBill.value = (id: bill.id, revision: bill.revision);
+    _savedLineQuantities = CartLine.savedQuantities(saved);
     cart.assignAll(CartLine.billLines(saved));
     _lastAdded.value = null;
     voidedLines.assignAll(

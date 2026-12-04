@@ -287,8 +287,7 @@ void main() {
             if (event == ReceiptPrintEvent.closeSale) expect(afterMain, contains('Paid by · Cash'));
             if (rate) {
               expect(afterMain.sublist(afterMain.indexOf('Birthday table') - 2,
-                afterMain.indexOf('Birthday table')), ['Rate', usd == quoteSecondary
-                  ? '1 USD = 4,000 KHR' : '1 KHR = 0.00025 USD']);
+                afterMain.indexOf('Birthday table')), ['Rate', '1 USD = 4,000 KHR']);
             } else {
               expect(afterMain, isNot(contains('Rate')));
             }
@@ -299,6 +298,13 @@ void main() {
       }
     }
     final sample = PosReceiptSettings.sample({}, ReceiptPrintEvent.requestBill);
+    sample.value['sale']['currency'] = 'KHR';
+    sample.value['sale']['secondary_exchange_rate'] = '2.483238142537869e-4';
+    final scientific = ReceiptFields(sample, {});
+    expect(scientific.format('summary.rate_in_main'), '1 USD = 4,027 KHR');
+    expect(scientific.format('sale.secondary_exchange_rate'), '1 USD = 4,027 KHR');
+    expect(scientific.money(4027, 'KHR', 'USD'), r'$1.00');
+    sample.value['sale']['currency'] = 'USD';
     sample.value['sale']['payable_minor'] = 0;
     expect(ReceiptFields(sample, {}).format('summary.secondary_total'), '0 ៛');
     for (final invalid in [null, '0', 'invalid']) {
@@ -457,6 +463,58 @@ void main() {
       expect(sample.taxLines, [{'label': 'Tax - 10%', 'amount_minor': 75}]);
     }
   });
+  test('the business name switch hides custom and fallback receipt names', () async {
+    for (final (names, expected) in [
+      (const <String, String>{}, ['Registered bakery']),
+      (
+        const {'business_name_km': 'ហាងនំប៉័ង', 'business_name_en': 'Bread House'},
+        ['ហាងនំប៉័ង', 'Bread House'],
+      ),
+    ]) {
+      final saved = {
+        'template_id': 'pos_receipt',
+        'logo_position': 'left',
+        'address': '12 Main Street',
+        ...names,
+      };
+      final shown = PosReceiptSettings.fromConfig({'pos_receipt': saved});
+      final hidden = PosReceiptSettings.fromConfig({
+        'pos_receipt': {...saved, 'show_business_name': false},
+      });
+      expect(shown.showBusinessName, isTrue);
+      expect(hidden.toJson()['show_business_name'], isFalse);
+      expect(hidden.nameKm, shown.nameKm);
+      expect(hidden.nameEn, shown.nameEn);
+      final logo = jsonRows(hidden.template.layout['blocks']).first;
+      expect(logo['logo_mm'], isNotNull);
+      expect(logo['beside'], isNull);
+      for (final event in ReceiptPrintEvent.values) {
+        final sample = PosReceiptSettings.sample({
+          'business': {'name': 'Registered bakery'},
+        }, event);
+        for (final settings in [shown, hidden]) {
+          final raster = await ReceiptRenderer().render(
+            data: sample,
+            layout: settings.template.layout,
+            printer: const PrinterGeometry(dpi: 203, widthDots: 576),
+          );
+          try {
+            final text = raster.records.map((record) => record.text);
+            expect(text, contains('12 Main Street'));
+            for (final name in expected) {
+              expect(
+                text,
+                settings.showBusinessName ? contains(name) : isNot(contains(name)),
+              );
+            }
+          } finally {
+            raster.dispose();
+          }
+        }
+      }
+    }
+  });
+
   test('only the requested invoice prints the centered bank QR below the note', () async {
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAAFUlEQVR4nGNkYGD4z4AHMOGTpI4CAIIUAQeqcFo1AAAAAElFTkSuQmCC';
     for (final paper in [58, 80]) {

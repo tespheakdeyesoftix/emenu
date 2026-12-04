@@ -23,9 +23,12 @@ enum SaleScreenLayout {
   final String key;
 }
 
+enum SaleCartPosition { right, left }
+
 class SaleScreenSettings {
   const SaleScreenSettings({
-    this.layout = SaleScreenLayout.menuTop,
+    SaleScreenLayout layout = SaleScreenLayout.menuTop,
+    this.cartPosition = SaleCartPosition.right,
     this.orderProductListWidth = defaultWidth,
     this.catalogWidth = defaultCatalogWidth,
     this.productLanguage = SaleProductLanguage.auto,
@@ -34,7 +37,11 @@ class SaleScreenSettings {
     this.productNameSize = 14,
     this.productPriceSize = 16,
     this.showSubmittedDeletions = true,
-  });
+  }) : layout =
+           cartPosition == SaleCartPosition.left &&
+               layout == SaleScreenLayout.menuLeft
+           ? SaleScreenLayout.menuTop
+           : layout;
 
   static const minWidth = 280;
   static const maxWidth = 600;
@@ -44,6 +51,7 @@ class SaleScreenSettings {
   static const defaultCatalogWidth = 200;
 
   final SaleScreenLayout layout;
+  final SaleCartPosition cartPosition;
   final int orderProductListWidth;
   final int catalogWidth;
   final SaleProductLanguage productLanguage;
@@ -77,6 +85,9 @@ class SaleScreenSettings {
               .where((layout) => layout.key == data?['sell_screen_layout'])
               .firstOrNull ??
           SaleScreenLayout.menuTop,
+      cartPosition: data?['cart_position'] == 'left'
+          ? SaleCartPosition.left
+          : SaleCartPosition.right,
       orderProductListWidth:
           width is int && width >= minWidth && width <= maxWidth
           ? width

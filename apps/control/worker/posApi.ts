@@ -1,5 +1,11 @@
+import {posBookings} from "./posBookings";
+import { branchScopedEnvironment } from "./branchAccess";
+import { bookingEnabled, bookingPolicyJoins } from "./bookingSettings";
+import { readPosFeatureSetting } from "../../../shared/posFeatureSetting";
+import { changeRegisterExchangeRate, posExchangeRateSql, posExchangeRateString } from './currencyExchanges';
 import { readPosTelegramSettings } from "./posProfileTelegram";
 import { manageProducts, type CatalogManagement } from "./posManageProducts";
+import { manageCategories } from "./posManageCategories";
 import { handleScopedPosOrders } from './posOrders';
 import { customerDisplaySettings, uploadCustomerDisplayMedia } from './posCustomerDisplay';
 import { connectNativePosOrderEvents } from './orderEvents';
@@ -60,7 +66,7 @@ import {
   renewDeviceSession,
   revokeDevice,
 } from "./posApiDevices";
-import { readSales, saleAction, appendOrderItems, saveSale } from "./posApiSales";
+import { readSales, readStoreBookingDrafts, saleAction, appendOrderItems, saveSale } from "./posApiSales";
 import { splitSale } from "./posApiSplit";
 import {
   listStaffUsernames,
@@ -166,6 +172,7 @@ function receiptSettings(body: Record<string, unknown>) {
     header.template_name = body.template_name.trim();
   }
   if ("show_bill_note" in body) header.show_bill_note = boolean(body.show_bill_note, "show_bill_note");
+  if ("show_business_name" in body) header.show_business_name = boolean(body.show_business_name, "show_business_name");
   if ("show_logo" in body) header.show_logo = boolean(body.show_logo, "show_logo");
   for (const field of ["logo_width_mm", "logo_height_mm", "bank_qr_width_mm", "bank_qr_height_mm"] as const) {
     if (field in body) header[field] = body[field] === null ? null : integer(body[field], field, 1, 60);
@@ -355,7 +362,7 @@ export async function authenticatePosSessionHash(db: D1Database, tokenHash: stri
   const identity = await sql(
     db,
     `SELECT s.business_id,b.name AS business_name,b.logo_url AS business_logo_url,s.user_id,u.display_name,u.permissions,m.role,s.profile_id,
-    b.timezone,b.currency,b.secondary_exchange_rate,b.menu_cache_version AS catalog_version,b.pricing_mode,
+    b.timezone,b.currency,${posExchangeRateSql()} AS secondary_exchange_rate,b.menu_cache_version AS catalog_version,b.customer_directory_version,b.online_orders_version,b.pricing_mode,
     b.default_price_list_id,s.credential_version,s.token_hash,sub.status AS subscriptionStatus,
     sub.current_period_end_at AS currentPeriodEndAt,
     COALESCE(plan.pos_enabled,1) AS pos_enabled
@@ -442,13 +449,17 @@ export async function activeProfile(db: D1Database, identity: PosIdentity) {
     );
   const profile = await sql(
     db,
-    `SELECT ${profileColumns} FROM pos_profiles p JOIN branches b ON b.id=p.branch_id
-    WHERE p.business_id=? AND p.id=? AND p.is_active=1 AND b.is_active=1 AND ${managerOrGrant}`,
+    `SELECT ${profileColumns},b.pos_feature_setting FROM pos_profiles p JOIN branches b ON b.id=p.branch_id
+    WHERE p.business_id=? AND p.id=? AND p.is_active=1 AND b.is_active=1 AND ${managerOrGrant}
+      AND EXISTS (SELECT 1 FROM memberships access WHERE access.business_id=p.business_id AND access.user_id=?4
+        AND (access.role='owner' OR access.branch_access_restricted=0 OR EXISTS (
+          SELECT 1 FROM user_branch_grants grant_branch WHERE grant_branch.business_id=p.business_id
+            AND grant_branch.user_id=access.user_id AND grant_branch.branch_id=p.branch_id)))`,
     identity.business_id,
     identity.profile_id,
     identity.role,
     identity.user_id,
-  ).first<PosProfile>();
+  ).first<PosProfile & { pos_feature_setting: string }>();
   if (!profile)
     throw new PosError(
       403,
@@ -458,7 +469,7 @@ export async function activeProfile(db: D1Database, identity: PosIdentity) {
   return profile;
 }
 
-async function tables(context: PosContext, url: URL) {
+async function tables(context: PosContext, url: URL, showBookings: boolean) {
   if (context.config.table_mode === "disabled") {
     const { page, limit } = pagination(url);
     return respond({ tables: [], page, page_size: limit, has_more: false });
@@ -476,21 +487,31 @@ async function tables(context: PosContext, url: URL) {
         ) ORDER BY updated_at DESC,id) AS pending_sales
       FROM sales WHERE business_id=?2 AND profile_id=?1 AND origin='pos' AND table_id IS NOT NULL AND status IN ('open','submitted','bill_requested')
       GROUP BY table_id
+    ), booking_branch AS (
+      SELECT bs.branch_id FROM businesses b ${bookingPolicyJoins}
+      JOIN branch_booking_settings bs ON bs.business_id=b.id
+      WHERE ?7 AND b.id=?2 AND bs.branch_id=?3 AND bs.enabled=1 AND (${bookingEnabled})
     )
     SELECT t.id,t.code,t.label,t.group_id,g.name AS group_name,
     s.id AS open_sale_id,s.guest_cover,bk.arrival_at AS booking_arrival_at,bk.pax AS booking_pax,
+    CASE WHEN bk.id IS NOT NULL THEN json_object(
+      'id',bk.id,'status',bk.status,'arrivalDate',bk.arrival_date,'arrivalTime',bk.arrival_time,
+      'guestName',bk.guest_name,'pax',bk.pax,
+      'releaseAt',COALESCE(bk.release_at,strftime('%Y-%m-%dT%H:%M:%fZ',bk.arrival_at,'+2 hours'))
+    ) END AS booking,
     COALESCE(ts.pending_sales,'[]') AS pending_sales,
     CASE WHEN s.id IS NOT NULL THEN 'occupied' WHEN bk.id IS NOT NULL THEN 'booked' ELSE 'available' END AS status
     FROM restaurant_tables t JOIN table_groups g ON g.id=t.group_id AND g.business_id=t.business_id AND g.branch_id=t.branch_id
     LEFT JOIN table_sales ts ON ts.table_id=t.id
     LEFT JOIN sales s ON s.id=ts.open_sale_id
     LEFT JOIN bookings bk ON bk.id=(
-      SELECT reservation.id FROM bookings reservation
+      SELECT reservation.id FROM booking_holds reservation
       WHERE reservation.business_id=t.business_id AND reservation.branch_id=t.branch_id
-        AND reservation.table_id=t.id AND reservation.status='confirmed'
-        AND reservation.arrival_at > strftime('%Y-%m-%dT%H:%M:%fZ',?5,'-2 hours')
-        AND reservation.arrival_at <= strftime('%Y-%m-%dT%H:%M:%fZ',?5,'+30 minutes')
-      ORDER BY reservation.arrival_at,reservation.id LIMIT 1
+        AND reservation.assigned_table=t.id AND reservation.status='confirmed'
+        AND EXISTS (SELECT 1 FROM booking_branch)
+        AND (reservation.arrival_date=?6 OR julianday(reservation.arrival_at)<=julianday(?5,'+30 minutes'))
+        AND COALESCE(julianday(reservation.release_at),julianday(reservation.arrival_at,'+2 hours'))>julianday(?5)
+      ORDER BY julianday(reservation.arrival_at),reservation.id LIMIT 1
     )
     LEFT JOIN json_each(?4) selected ON selected.value=g.id
     WHERE t.business_id=?2 AND t.branch_id=?3 AND t.is_active=1 AND g.is_active=1
@@ -502,16 +523,19 @@ async function tables(context: PosContext, url: URL) {
       context.profile.branch_id,
       context.config.table_group_ids ? JSON.stringify(context.config.table_group_ids) : null,
       context.now,
+      context.localDate,
+      Number(showBookings),
     ],
   );
   return respond({
     ...result,
-    tables: (result.tables as { pending_sales: string }[]).map(row => {
+    tables: (result.tables as { booking: string | null; pending_sales: string }[]).map(row => {
       const pending = JSON.parse(row.pending_sales) as {
         id: string; status: string; guest_cover: number | null; total_minor: number;
       }[];
       return {
         ...row,
+        booking: row.booking === null ? null : JSON.parse(row.booking),
         pending_sales: pending,
         submitted_sales: pending
           .filter(sale => sale.status === "submitted" || sale.status === "bill_requested")
@@ -558,39 +582,14 @@ export function registerConfig(profile: PosProfile): ProfileConfig {
   active.accept_online_order = pending.accept_online_order ?? active.accept_online_order ?? false;
   active.sale_document_number_on = saleNumberTiming(active, pending);
   active.prompt_guest_cover = pending.prompt_guest_cover ?? active.prompt_guest_cover;
-  if (active.catalog_mode !== "menu" || pending.catalog_mode !== "menu") return active;
-
-  // Add newly selected menus now. Keep existing menus available until any
-  // open bills and shifts finish and the pending profile is promoted.
-  const selectedIds = active.selected_ids && pending.selected_ids
-    ? [...new Set([...active.selected_ids, ...pending.selected_ids])]
-    : null;
-  return { ...active, selected_ids: selectedIds };
-}
-
-async function registerDefaultMenu(
-  { db, identity, profile, config }: PosContext,
-) {
-  const saved = config.default_menu_id ?? null;
-  if (config.catalog_mode !== "menu" || !profile.pending_config_json)
-    return saved;
-  const pending: ProfileConfig = JSON.parse(profile.pending_config_json);
-  if (pending.catalog_mode !== "menu") return saved;
-  const menu = pending.default_menu_id;
-  if (menu === null) return null;
-  if (
-    !menu || menu === saved ||
-    (config.selected_ids && !config.selected_ids.includes(menu))
-  )
-    return saved;
-
-  const available = await sql(
-    db,
-    "SELECT 1 FROM menus WHERE business_id=? AND id=? AND parent_id IS NULL AND is_active=1 AND deleted_in_admin=0",
-    identity.business_id,
-    menu,
-  ).first();
-  return available ? menu : saved;
+  // Catalog browsing uses the saved selection while accounting settings may
+  // still be waiting for outstanding orders and shifts to close.
+  return {
+    ...active,
+    catalog_mode: pending.catalog_mode,
+    selected_ids: pending.selected_ids ?? null,
+    default_menu_id: pending.default_menu_id ?? null,
+  };
 }
 
 export async function handlePosApi(
@@ -607,7 +606,7 @@ export async function handlePosApi(
       return request.method === "POST"
         ? await login(request, env, deps, path === "/auth/activate")
         : methodNotAllowed();
-    const db = env.DB;
+    let db = env.DB;
     if (path === "/auth/business") {
       if (request.method !== "GET") return methodNotAllowed();
       const slug = (url.searchParams.get("slug") ?? "").trim().toLowerCase();
@@ -627,6 +626,8 @@ export async function handlePosApi(
         ? await renewDeviceSession(db, request)
         : methodNotAllowed();
     const identity = await authenticate(request, db);
+    env = await branchScopedEnvironment(env, identity.business_id, identity.user_id);
+    db = env.DB;
     if (path === "/sessions/current") {
       if (request.method !== "DELETE") return methodNotAllowed();
       await sql(
@@ -669,6 +670,10 @@ export async function handlePosApi(
     }
 
     const profile = await activeProfile(db, identity);
+    const features = readPosFeatureSetting(profile.pos_feature_setting);
+    const requireFeature = (feature: keyof typeof features) => {
+      if (!features[feature]) throw new PosError(403, "POS_FEATURE_DISABLED", "This POS feature is disabled for this branch");
+    };
     const now = new Date();
     const context: PosContext = {
       db,
@@ -679,13 +684,26 @@ export async function handlePosApi(
       localDate: deps.localDate(now, identity.timezone),
     };
     const { readOnly } = deps.subscription(identity);
+    if (path === "/store-booking-drafts" && request.method === "GET") return await readStoreBookingDrafts(context, url);
+    if (path === "/bookings" || path.startsWith("/bookings/")) {
+      requireFeature("booking");
+      return await posBookings(request, env, deps, context, path, readOnly, execution);
+    }
+    if (path.startsWith("/manage/")) requireFeature("manage");
+    const category = path.match(/^\/manage\/categories(?:\/([a-zA-Z0-9_-]{1,80}))?$/);
+    if (category && (category[1] || request.method !== "GET" || url.searchParams.get("management") === "1")) {
+      return await manageCategories(request, env, context, category[1], readOnly, catalogManagement);
+    }
     if (["/manage/products", "/manage/categories"].includes(path) || /^\/manage\/products\/[a-zA-Z0-9_-]{1,80}$/.test(path))
       return await manageProducts(request, env, context, path, readOnly, catalogManagement);
     if (path === '/online-orders/ws') return connectNativePosOrderEvents(request, env, context);
     const onlineOrder = path.match(/^\/online-orders(?:\/([a-zA-Z0-9_-]{1,80}))?$/);
-    if (onlineOrder) return await handleScopedPosOrders(
-      request, env, execution, identity.business_id, readOnly, onlineOrder[1], profile.branch_id,
-    );
+    if (onlineOrder) {
+      requireFeature("online_order");
+      return await handleScopedPosOrders(
+        request, env, execution, identity.business_id, readOnly, identity.online_orders_version, onlineOrder[1], profile.branch_id,
+      );
+    }
     if(path === "/mini-apps" || path.startsWith("/mini-apps/")) return await handlePosMiniApps(context,request,path,env);
     const pendingCommand = path.match(/^\/commands\/([a-zA-Z0-9_-]{8,128})$/);
     if (pendingCommand && request.method === "GET") {
@@ -745,8 +763,24 @@ export async function handlePosApi(
       return path.endsWith('/images')?await uploadReceiptImage(request,env,identity.business_id):respond(await migrateProfileReceiptImages(env,identity.business_id,profile.id));
     }
     if (path === '/settings/telegram-notifications') return await readPosTelegramSettings(request, env, context);
-    if (path === '/settings/customer-display') return await customerDisplaySettings(request, env, context, readOnly);
-    if (path === '/settings/customer-display/media') return await uploadCustomerDisplayMedia(request, env, context, readOnly);
+    if (path === "/settings/customer-display" || path === "/settings/customer-display/media") {
+      requireFeature("customer_display");
+      return path === "/settings/customer-display"
+        ? await customerDisplaySettings(request, env, context, readOnly)
+        : await uploadCustomerDisplayMedia(request, env, context, readOnly);
+    }
+    if (path === "/settings/exchange-rate") {
+      if (request.method === "GET") return respond({
+        business_id: identity.business_id,
+        base_currency: identity.currency,
+        secondary_exchange_rate: posExchangeRateString(identity.secondary_exchange_rate),
+      });
+      if (request.method !== "POST") return methodNotAllowed();
+      if (readOnly) throw new PosError(402, "READ_ONLY", "The profile is read only.");
+      if (!await catalogManagement.enabled(db, identity.business_id, "currencyExchange"))
+        throw new PosError(403, "CONTROL_PAGE_DISABLED", "Exchange rate management is disabled for this business.");
+      return await changeRegisterExchangeRate(request, env, identity, execution);
+    }
     if (path === "/settings/currency-rounding") {
       if (identity.role !== "owner") throw new PosError(403, "OWNER_REQUIRED", "Only the owner may change currency rounding.");
       if (request.method === "GET") return respond({enabled: context.config.currency_rounding_enabled === true, version: profile.version});
@@ -799,18 +833,17 @@ export async function handlePosApi(
     }
     if (path === "/printers") {
       if (request.method !== "GET") return methodNotAllowed();
-      return respond({ printers: await registerPrinters(db, identity.business_id), has_more: false });
+      return respond({ printers: await registerPrinters(env, identity.business_id, identity.catalog_version), has_more: false });
     }
     if (path === "/context") {
       if (request.method !== "GET") return methodNotAllowed();
       const settings = posProfileView(profile,url.origin);
-      const [current, accepted, authority, defaultMenu, numbering, printers, saleTypes, deliveryCompanies] = await Promise.all([
+      const [current, accepted, authority, numbering, printers, saleTypes, deliveryCompanies] = await Promise.all([
         currentOperations(context),
         paymentTypes(context),
         storeAuthority(context),
-        registerDefaultMenu(context),
         profileNumbering(context),
-        registerPrinters(db, identity.business_id),
+        registerPrinters(env, identity.business_id, identity.catalog_version),
         businessSaleTypes(db,identity.business_id),
         businessDeliveryCompanies(db,identity.business_id,url.origin),
       ]);
@@ -820,8 +853,11 @@ export async function handlePosApi(
           config: {
             ...settings.config,
             receipt_logo_url: identity.business_logo_url,
+            catalog_mode: context.config.catalog_mode,
             selected_ids: context.config.selected_ids ?? null,
-            default_menu_id: defaultMenu,
+            default_menu_id: context.config.catalog_mode === "menu"
+              ? context.config.default_menu_id ?? null
+              : null,
             payment_types: accepted.map((type) => ({
               id: type.id,
               payment_type: type.name,
@@ -847,8 +883,9 @@ export async function handlePosApi(
           secondary_currency: identity.currency === "USD" ? "KHR" : "USD",
           // Display precision only; POS storage remains USD cents and whole KHR.
           currency_precision: { USD: 2, KHR: 0 },
-          secondary_exchange_rate: String(identity.secondary_exchange_rate),
+          secondary_exchange_rate: posExchangeRateString(identity.secondary_exchange_rate),
         },
+        pos_feature_setting: features,
         delivery_companies: deliveryCompanies.companies.filter(company=>company.enabled),
         allowed_sale_types: enabledProfileSaleTypes(saleTypes.types,context.config.allowed_sale_types),
         payment_types: accepted,
@@ -858,6 +895,7 @@ export async function handlePosApi(
         read_only: readOnly,
         store_authority_required: authority !== null,
         capabilities: {
+          exchange_rate_settings: true,
           customer_display: true,
           customer_display_appearance: true,
           mini_apps: true,
@@ -913,7 +951,7 @@ export async function handlePosApi(
         : methodNotAllowed();
     if (path === "/catalog")
       return request.method === "GET"
-        ? await getCatalog(env, deps, context, url)
+        ? await getCatalog(env, deps, context, url, request.headers.get("if-none-match"))
         : methodNotAllowed();
     const layoutImage = path.match(/^\/table-groups\/([a-zA-Z0-9_-]{1,80})\/layout\/images(?:\/([0-9a-f]{64}))?$/);
     if (layoutImage) return await tableGroupImage(context, request, layoutImage[1], layoutImage[2], readOnly, env);
@@ -928,7 +966,7 @@ export async function handlePosApi(
         : methodNotAllowed();
     if (path === "/tables")
       return request.method === "GET"
-        ? await tables(context, url)
+        ? await tables(context, url, features.booking)
         : methodNotAllowed();
     const customerPhoto = path.match(/^\/customers\/([a-zA-Z0-9_-]{1,80})\/photo$/);
     if (customerPhoto)

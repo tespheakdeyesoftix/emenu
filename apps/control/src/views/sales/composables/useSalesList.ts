@@ -119,8 +119,8 @@ export function useSalesList(pendingOnly = false) {
     saleFormOpen.value = false;
     editingSaleId.value = "";
   }
-  async function saleSaved(id: string) {
-    await load(page.value);
+  async function refresh() {
+    await Promise.all([load(page.value), filters.loadOptions()]);
   }
 
   watch(filters.queryString, () => {
@@ -147,12 +147,13 @@ export function useSalesList(pendingOnly = false) {
     loading,
     error,
     load,
+    refresh,
     pageActions,
     saleFormOpen,
     editingSaleId,
     openNewSale,
     editSale,
     closeSaleForm,
-    saleSaved,
+    saleSaved: refresh,
   };
 }

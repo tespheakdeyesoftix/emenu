@@ -125,3 +125,76 @@ test("opening QR Designs after table management still loads designs and menus", 
   assert.equal(store.loaded, true);
   assert.equal(calls.some(({ path }) => path.endsWith("/qr-designs")), true);
 });
+
+function pagingFixture(t) {
+  const calls = [], branches = [{ id:"main",name:"Main",isDefault:1,isActive:1 }];
+  let tables = Array.from({length:54},(_,i)=>({id:"table-"+i,branchId:"main",groupId:"group",code:"T"+String(i+1).padStart(2,"0"),label:"Table "+(i+1),publicToken:"token-"+i,sortOrder:i,isActive:1,groupIsActive:1,groupName:"Main room"}));
+  t.mock.method(globalThis,"fetch",async(input,options)=>{
+    const url=new URL(input), method=options?.method??"GET";
+    calls.push({url,method,body:options?.body?JSON.parse(options.body):undefined});
+    if(url.pathname.endsWith("/branches"))return Response.json({branches});
+    if(url.pathname.endsWith("/table-groups"))return Response.json({groups:[{id:"group",branchId:"main",name:"Main room",sortOrder:0,isActive:1,tableCount:tables.length,activeTableCount:tables.length}]});
+    if(url.pathname.endsWith("/tables/bulk-delete")){
+      const selected=JSON.parse(options.body).tableIds;
+      tables=tables.filter(row=>!selected.includes(row.id));
+      return Response.json({deletedTableIds:selected,deletedGroupIds:[],keptTableCount:0,keptGroupCount:0});
+    }
+    if(url.pathname.endsWith("/tables")&&method==="POST"){
+      tables.push({...tables[0],...JSON.parse(options.body),id:"new-table",sortOrder:100});
+      return Response.json({id:"new-table"},{status:201});
+    }
+    if(url.pathname.endsWith("/tables")){
+      if(!url.searchParams.has("page"))return Response.json({tables});
+      let matching=tables.filter(row=>!url.searchParams.get("q")||row.code.includes(url.searchParams.get("q")));
+      const offset=Number(url.searchParams.get("cursor")?.replace("after-","")||0), hasMore=matching.length>offset+10;
+      return Response.json({tables:matching.slice(offset,offset+10),pagination:{page:Number(url.searchParams.get("page")),pageSize:10,hasMore,nextCursor:hasMore?"after-"+(offset+10):null}});
+    }
+    if(url.pathname.endsWith("/qr-designs"))return Response.json({designs:[{id:"design"}],allowCategoryBrowsing:true});
+    if(url.pathname.endsWith("/menus"))return Response.json({menus:[]});
+    throw new Error("Unexpected "+method+" "+url);
+  });
+  return {calls};
+}
+test("table management requests ten-row pages and reuses metadata between pages",async t=>{
+  const {calls}=pagingFixture(t), store=useQrDesignStore(), filters={query:"",branchId:"",groupId:""};
+  await store.loadTablePage(filters,1,true);
+  assert.equal(store.tables.length,10);
+  assert.equal(store.groups[0].tableCount,54);
+  assert.equal(calls.length,3);
+  await store.loadTablePage(filters,2);
+  assert.equal(calls.length,4);
+  assert.equal(store.tables[0].code,"T11");
+  assert.equal(calls.at(-1).url.searchParams.get("cursor"),"after-10");
+  await store.loadTablePage(filters,1);
+  assert.equal(store.tables[0].code,"T01");
+  await store.loadTablePage({...filters,query:"T54"},2);
+  assert.equal(store.tablePaging.page,1);
+  assert.deepEqual(store.tables.map(row=>row.code),["T54"]);
+  assert.equal(store.tablePaging.hasMore,false);
+});
+test("table mutations retain server paging and full sidebar counts",async t=>{
+  const {calls}=pagingFixture(t),store=useQrDesignStore();
+  await store.loadTablePage({query:"",branchId:"",groupId:""},1,true);
+  await store.addTable({groupId:"group",code:"T55",label:"New table"});
+  const post=calls.find(call=>call.method==="POST");
+  assert.equal(post.body.sortOrder,undefined);
+  assert.equal(store.tables.length,10);
+  assert.equal(store.groups[0].tableCount,55);
+  await store.deleteTables([store.tables[0].id],[],false);
+  assert.equal(store.tables.length,10);
+  assert.equal(store.groups[0].tableCount,54);
+  assert.ok(calls.filter(call=>call.method==="GET"&&call.url.pathname.endsWith("/tables")).every(call=>call.url.searchParams.get("pageSize")==="10"));
+});
+test("QR Designer reloads all tables after leaving the paged management list",async t=>{
+  pagingFixture(t);
+  const store=useQrDesignStore();
+  await store.load();
+  assert.equal(store.tables.length,54);
+  await store.loadTablePage({query:"",branchId:"",groupId:""});
+  assert.equal(store.tables.length,10);
+  assert.equal(store.loaded,false);
+  await store.load();
+  assert.equal(store.tablePaging,null);
+  assert.equal(store.tables.length,54);
+  assert.equal(store.activeTables.length,54);
+});

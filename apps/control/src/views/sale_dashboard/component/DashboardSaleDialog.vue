@@ -14,7 +14,7 @@
           <div><dt class="text-ink-gray-5">{{ t('salesDashboard.saleType') }}</dt><dd class="m-0 mt-1">{{ detail.sale.sale_type_name }}</dd></div>
           <div><dt class="text-ink-gray-5">{{ t('salesDashboard.settledBy') }}</dt><dd class="m-0 mt-1">{{ detail.sale.settled_by_name || '—' }}</dd></div>
           <div><dt class="text-ink-gray-5">{{ t('salesDashboard.guests') }}</dt><dd class="m-0 mt-1">{{ detail.sale.guest_cover ?? '—' }}</dd></div>
-          <div><dt class="text-ink-gray-5">{{ t('salesDashboard.exchangeRate') }}</dt><dd class="m-0 mt-1">1 {{ detail.sale.currency }} = {{ detail.sale.secondary_exchange_rate }} {{ detail.sale.currency === 'USD' ? 'KHR' : 'USD' }}</dd></div>
+          <div><dt class="text-ink-gray-5">{{ t('salesDashboard.exchangeRate') }}</dt><dd class="m-0 mt-1">{{ exchangeRateLabel(detail.sale.secondary_exchange_rate, detail.sale.currency) || '—' }}</dd></div>
         </dl>
         <div v-for="[label, linked] in [[t('salesDashboard.reverses'), detail.sale.reverses_sale_id], [t('salesDashboard.reversedBy'), detail.sale.reversed_by_sale_id]]" :key="label!" class="text-sm">
           <p v-if="linked">{{ label }}: <button class="break-all text-teal-800 underline" @click="$emit('select', linked)">{{ linked }}</button></p>
@@ -46,6 +46,7 @@
 <script setup lang="ts">
 import { Alert, Badge, Button, LoadingText } from 'frappe-ui';
 import ModalPanel from '../../../components/ModalPanel.vue';
+import { exchangeRateLabel } from '../../../../exchangeRate';
 import { formatPosAmount } from '../../../utils/currency';
 import { useDashboardSale, type DashboardSaleOptions } from '../composables/useDashboardSale';
 

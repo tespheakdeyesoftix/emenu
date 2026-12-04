@@ -20,6 +20,9 @@
       {{ t("selling.refreshProfileQuota") }}
     </Button>
   </section>
+  <section v-if="options && options.branches.length > 1" class="card mb-4 p-4">
+    <Select v-model="branchFilter" :aria-label="t('menus.branch')" :options="[{ label: t('menus.allBranches'), value: '' }, ...options.branches.map(branch => ({ label: branch.name, value: branch.id }))]" class="w-full sm:max-w-xs" />
+  </section>
   <section class="card overflow-hidden" :aria-busy="loading">
     <LoadingText v-if="loading" :text="t('common.loading')" role="status" class="p-6" />
     <Alert v-else-if="error" theme="red" :title="error" class="m-4">
@@ -98,8 +101,9 @@
 
 <script setup lang="ts">
 import { List, ListRow } from "frappe-ui/list";
-import { LoadingText, Alert, Button, toast } from "frappe-ui";
-import { computed, onMounted, ref } from "vue";
+import { LoadingText, Alert, Button, Select, toast } from "frappe-ui";
+import { computed, onMounted, ref, watch } from "vue";
+import { useDefaultBranchFilter } from "../composables/useDefaultBranchFilter";
 import { useI18n } from "vue-i18n";
 import { Plus } from "lucide-vue-next";
 import PageHeader from "../components/PageHeader.vue";
@@ -110,6 +114,8 @@ import type { PosProfileQuota } from "../../../../shared/posProfile";
 
 const { t } = useI18n();
 const store = useAdminStore();
+const branchFilter = useDefaultBranchFilter();
+watch(branchFilter, () => { void load(1); });
 const options = ref<PosProfileOptions>();
 const profiles = ref<PosProfile[]>([]);
 const page = ref(1);
@@ -129,7 +135,7 @@ async function load(nextPage: number) {
   error.value = "";
   try {
     const [list, choices] = await Promise.all([
-      store.request(`/api/admin/pos/profiles?page=${nextPage}`),
+      store.request(`/api/admin/pos/profiles?page=${nextPage}&branch_id=${encodeURIComponent(branchFilter.value)}`),
       store.request("/api/admin/pos/profile-options"),
     ]);
     profiles.value = list.profiles;

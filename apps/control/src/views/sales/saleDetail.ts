@@ -51,6 +51,7 @@ export type SaleDetailPayment = {
   cancelled_at_revision: number | null;
 };
 export type SaleDetail = {
+  booking?: import("../../../../../shared/bookingHost").SaleBookingSummary | null;
   duplicate_sales?: SaleDocumentDuplicates["duplicate_sales"];
   duplicate_count?: number;
   sale: SaleRow & {

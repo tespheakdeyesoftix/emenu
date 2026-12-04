@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:get/get.dart';
@@ -30,6 +31,9 @@ class ProductDetailController extends GetxController {
       picking = false.obs,
       stale = false.obs;
   final loadError = RxnString(), editError = RxnString();
+  final priceLists = Rxn<List<Json>>();
+  final loadingPriceLists = false.obs;
+  final priceListError = RxnString();
   final choosingKitchenPrinter = false.obs;
   bool changed = false;
   bool catalogRefreshNeeded = false;
@@ -45,6 +49,25 @@ class ProductDetailController extends GetxController {
       !saving.value &&
       !picking.value;
   List<Json> rows(String key) => jsonRows(data.value?[key]);
+
+  Future<void> loadPriceLists() async {
+    if (loadingPriceLists.value || !service.allowed || isClosed) return;
+    loadingPriceLists.value = true;
+    priceListError.value = null;
+    try {
+      final lists = await service.productPriceLists();
+      if (!isClosed && service.allowed) priceLists.value = lists;
+    } catch (error) {
+      if (!isClosed) priceListError.value = manageError(error);
+    } finally {
+      if (!isClosed) loadingPriceLists.value = false;
+    }
+  }
+
+  String priceListName(String id) {
+    final list = priceLists.value?.where((row) => row['id'] == id).firstOrNull;
+    return list?['name'] as String? ?? id;
+  }
 
   Future<bool> unassignMenu(String menuId) async {
     if (!editable || data.value?['menus_enabled'] != true) return false;
@@ -195,6 +218,13 @@ class ProductDetailController extends GetxController {
         }
         stale.value = false;
         editError.value = null;
+        if (priceLists.value == null &&
+            priceListError.value == null &&
+            jsonRows(product['portions']).any(
+              (row) => (row['priceRule'] as String? ?? '').isNotEmpty,
+            )) {
+          unawaited(loadPriceLists());
+        }
       }
     } catch (e) {
       if (!isClosed) {

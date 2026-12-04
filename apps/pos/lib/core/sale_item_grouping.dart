@@ -45,7 +45,11 @@ Object? saleItemDisplayName(Json row, String? language) {
   return row['product_name'] ?? row['product_code'] ?? row['product_id'];
 }
 
-List<Json> groupSaleItems(Iterable<Json> rows, {String? language}) {
+List<Json> groupSaleItems(
+  Iterable<Json> rows, {
+  String? language,
+  bool matchProductId = false,
+}) {
   final groups = <String, List<Json>>{};
   for (final row in rows) {
     final modifiers = row['modifiers'] as List? ?? const [];
@@ -61,6 +65,7 @@ List<Json> groupSaleItems(Iterable<Json> rows, {String? language}) {
     ]..sort();
     final rate = row['discount_bps'] as int? ?? 0;
     final key = jsonEncode([
+      if (matchProductId) row['product_id'] ?? row['product_code'],
       saleItemDisplayName(row, language),
       row['unit']?.toString().trim(),
       row['portion_id'],

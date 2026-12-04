@@ -1,6 +1,8 @@
 import { readProductPrinters } from "./productPrinters";
+import { businessRevenueGroups } from "./posRevenueGroups";
+import { cachedJson, catalogKey, readCachedText, writeCachedText } from "./catalogCache";
 import { requireLinePermissions } from "./posPermissions";
-import type { PosTaxRule } from "../../../shared/posProfile";
+import type { PosTaxRule, ProfileConfig } from "../../../shared/posProfile";
 import type { Env } from "./index";
 import {
   boolean,
@@ -15,7 +17,6 @@ import {
   optionalText,
   pagination,
   recordId,
-  respond,
   sql,
   type PosContext,
   type PosCurrency,
@@ -81,10 +82,11 @@ export function secondaryToPrimary(
       "INVALID_PRICING",
     );
   const secondary = primary === "USD" ? "KHR" : "USD";
+  const [amountNumerator, amountDenominator] = ratio(amount);
   return bounded(
     rounded(
-      BigInt(amount) * units(primary) * denominator,
-      units(secondary) * numerator,
+      amountNumerator * units(primary) * denominator,
+      amountDenominator * units(secondary) * numerator,
     ),
   );
 }
@@ -211,13 +213,13 @@ export function catalogProductQuery(
   const mode = config.catalog_mode;
   const isMenu = mode === "menu";
   const table = isMenu ? "menus" : "categories";
-  const params = [
-    businessId,
-    JSON.stringify(config.selected_ids),
-  ];
-  let scope = `${activeCatalogNodes(mode)}, selected_nodes(id) AS (
+  const selectedIds = config.selected_ids ?? null;
+  const params = [businessId, JSON.stringify(selectedIds)];
+  let scope = selectedIds === null
+    ? `${activeCatalogNodes(mode)}, selected_nodes(id) AS (SELECT id FROM active_nodes WHERE ?2='null')`
+    : `${activeCatalogNodes(mode)}, selected_nodes(id) AS (
       SELECT id FROM active_nodes
-      WHERE CASE WHEN ?2='null' THEN parent_id IS NULL ELSE id IN (SELECT value FROM json_each(?2)) END
+      WHERE id IN (SELECT value FROM json_each(?2))
       UNION
       SELECT node.id FROM active_nodes node JOIN selected_nodes parent ON node.parent_id=parent.id
     )`;
@@ -237,10 +239,7 @@ export function catalogProductQuery(
         WHERE x.business_id=mp.business_id AND x.menu_id=mp.menu_id AND x.product_id=mp.product_id)`;
   const products = `${scope}
     SELECT p.id,p.code,p.category_id AS categoryId,p.revenue_group AS revenueGroup,
-      coalesce((SELECT json_extract(g.value,'$.name') FROM businesses b,json_each(b.selling_settings_json,'$.revenue_groups') g
-        WHERE b.id=p.business_id AND json_extract(g.value,'$.id')=p.revenue_group),
-        CASE WHEN p.revenue_group='general' THEN 'General' ELSE p.revenue_group END) AS revenueGroupName,
-      (SELECT COALESCE(NULLIF(c.name_km,''),c.name) FROM categories c WHERE c.id=p.category_id AND c.business_id=p.business_id) AS categoryName,
+      ${isMenu ? "(SELECT COALESCE(NULLIF(c.name_km,''),c.name) FROM categories c WHERE c.id=p.category_id AND c.business_id=p.business_id)" : "NULL"} AS categoryName,
       COALESCE(NULLIF(p.name_km,''),p.name) AS name,
       p.name_km AS nameKm,p.name_en AS nameEn,p.name_zh AS nameZh,p.description,p.unit,p.image_url AS imageUrl,
       p.price_cents AS priceCents,p.portions_json AS portionsJson,p.modifier_groups_json AS modifierGroupsJson,
@@ -275,30 +274,36 @@ function catalogScope(context: PosContext, menuId?: string) {
   );
 }
 
-async function priced(
-  env: Env,
-  deps: PosDependencies,
-  context: PosContext,
-  products: Record<string, unknown>[],
-  ruleIds: string[] = [],
-) {
+function catalogPricing(env: Env, deps: PosDependencies, context: PosContext) {
   const identity = context.identity;
-  const pricing = await deps.pricing(
+  return deps.pricing(
     env,
     identity.business_id,
     context.config.default_price_list_id ? "manual" : identity.pricing_mode,
     context.config.default_price_list_id ?? identity.default_price_list_id,
     identity.timezone,
   );
+}
+
+async function priced(
+  env: Env,
+  deps: PosDependencies,
+  context: PosContext,
+  products: Record<string, unknown>[],
+  ruleIds: string[] = [],
+  pricing?: Awaited<ReturnType<typeof catalogPricing>>,
+) {
+  pricing ??= await catalogPricing(env, deps, context);
+  const identity = context.identity;
   const prices = await sql(
     context.db,
-    `SELECT price_list_id AS priceListId,product_id AS productId,
-      target_key AS targetKey,price_amount AS priceCents FROM product_prices
-    WHERE business_id=? AND price_list_id IN (SELECT value FROM json_each(?))
-      AND product_id IN (SELECT value FROM json_each(?))`,
+    `SELECT p.price_list_id AS priceListId,p.product_id AS productId,
+      p.target_key AS targetKey,p.price_amount AS priceCents
+     FROM json_each(?3) selected CROSS JOIN product_prices p ON p.business_id=?1 AND p.product_id=selected.value
+     WHERE p.price_list_id IN (SELECT value FROM json_each(?2))`,
     identity.business_id,
     JSON.stringify([...new Set([pricing.normalId, pricing.activeId, ...ruleIds])]),
-    JSON.stringify(products.map((product) => product.id)),
+    JSON.stringify([...new Set(products.map((product) => product.id))]),
   ).all<Record<string, unknown>>();
   const normal = deps.priceMap(prices.results, pricing.normalId);
   const active = deps.priceMap(prices.results, pricing.activeId);
@@ -369,25 +374,49 @@ export async function getCatalog(
   deps: PosDependencies,
   context: PosContext,
   url: URL,
+  ifNoneMatch: string | null = null,
 ) {
   const rawMenuId = url.searchParams.get("menu_id");
   const menuId = rawMenuId === null ? undefined : recordId(rawMenuId, "menu_id");
   if (menuId && context.config.catalog_mode !== "menu")
     invalid("menu_id requires a menu-based POS profile");
 
-  const { products, nodes, params } = catalogScope(context, menuId);
   const query = optionalText(url.searchParams.get("query"), "product search", 120);
   const productId = url.searchParams.has("product_id") ? recordId(url.searchParams.get("product_id"), "product_id") : null;
+  const { limit, offset, page } = pagination(url);
+  const { currency, catalog_version, business_id } = context.identity;
+  const pricing = await catalogPricing(env, deps, context);
+  // Browse pages are shared across authorized operators. Free-text searches
+  // and individual product reads can have unbounded cardinality.
+  const revision = !productId && !query ? await catalogKey("pos-v1", [
+    business_id, catalog_version, context.profile.id, context.profile.version, context.profile.branch_id,
+    context.config.catalog_mode, context.config.selected_ids, menuId,
+    pricing.normalId, pricing.activeId, currency, env.PUBLIC_ASSET_BASE, env.PUBLIC_MEDIA_BASE,
+  ]) : null;
+  const key = revision && `${revision}:${page}:${limit}`;
+  const etag = `W/"${key}"`;
+  const headers = { "content-type": "application/json; charset=utf-8", "cache-control": "private, no-store",
+    ...(key && revision ? { etag, "x-catalog-revision": revision } : {}),
+  };
+  if (key && !menuId && ifNoneMatch === etag)
+    return new Response(null, { status: 304, headers: { ...headers, "x-catalog-cache": "REVALIDATED" } });
+  if (key) {
+    const cached = await readCachedText(env.CATALOG_CACHE, key);
+    if (cached !== null) {
+      const hit = { ...headers, "x-catalog-cache": "HIT" };
+      if (ifNoneMatch === etag) return new Response(null, { status: 304, headers: hit });
+      return new Response(cached, { headers: hit });
+    }
+  }
+  const { products, nodes, params } = catalogScope(context, menuId);
   const searchParameter = "?" + (params.length + 2);
   // D1's LIKE pattern limit counts UTF-8 bytes; Khmer names can exceed it.
   const productSearch = ["p.code", "p.name", "p.name_km", "p.name_en", "p.name_zh"]
     .map(column => `instr(lower(COALESCE(${column},'')),lower(${searchParameter}))>0`).join(" OR ");
   const searchFilter = productId ? ` AND p.id=${searchParameter}` : query
     ? ` AND (${productSearch})` : "";
-  const { limit, offset, page } = pagination(url);
-  const [productRows, nodeRows] = await context.db.batch<
-    Record<string, unknown>
-  >([
+  const readNodes = async () => (await sql(context.db, nodes, ...params).all<Record<string, unknown>>()).results;
+  const [productRows, nodeRows] = await Promise.all([
     sql(
       context.db,
       products + searchFilter + " ORDER BY p.sort_order,p.id LIMIT ? OFFSET ?",
@@ -396,20 +425,20 @@ export async function getCatalog(
       ...(productId ? [productId] : query ? [query] : []),
       limit + 1,
       offset,
-    ),
-    sql(context.db, nodes, ...params),
+    ).all<Record<string, unknown>>(),
+    menuId ? readNodes() : cachedJson(env.CATALOG_CACHE, await catalogKey("pos-nodes-v1",
+      [business_id, catalog_version, context.profile.id, context.profile.version,
+        context.config.catalog_mode, context.config.selected_ids]), readNodes),
   ]);
-  if (menuId && !nodeRows.results.length) missing("Menu");
-  const { currency, catalog_version } = context.identity;
+  if (menuId && !nodeRows.length) missing("Menu");
   const publicMediaBase = env.PUBLIC_MEDIA_BASE?.trim().replace(/\/$/, "");
   const publicAssetBase = env.PUBLIC_ASSET_BASE?.trim().replace(/\/$/, "");
   const pageProductIds = productRows.results.slice(0, limit).map(product => String(product.id));
-  const [priceLists, printersByProduct, labelsByProduct, menuLabels] = await Promise.all([
+  const [priceLists, revenueGroups, { kitchen: printersByProduct, labels: labelsByProduct }, menuLabels] = await Promise.all([
     registerPriceLists(context),
+    businessRevenueGroups(context.db, business_id),
     readProductPrinters(context.db,context.identity.business_id,
       pageProductIds),
-    readProductPrinters(context.db,context.identity.business_id,
-      pageProductIds, "Label Printer"),
     context.config.catalog_mode === "category" && pageProductIds.length
       ? sql(context.db, `${activeCatalogNodes("menu")}
           SELECT mp.product_id,m.id,m.name_km,m.name_en,m.name_zh,
@@ -428,6 +457,8 @@ export async function getCatalog(
           .then(rows => rows.results)
       : [],
   ]);
+  const groupNames = new Map(revenueGroups.groups.map(group => [group.id, group.name]));
+  const categoryNames = new Map(nodeRows.map(node => [node.id, node.name]));
   const menusByProduct = new Map<string, { id: string; ancestor_ids: string[]; name: string; name_km: string; name_en: string; name_zh: string }[]>();
   for (const { product_id, ancestor_ids, ...labels } of menuLabels) {
     const assigned = menusByProduct.get(product_id) ?? [];
@@ -440,6 +471,7 @@ export async function getCatalog(
     context,
     productRows.results.slice(0, limit),
     priceLists.map(rule => rule.id),
+    pricing,
   );
   const normalProducts = new Map(productRows.results.slice(0, limit).map(product => [
     product.id, result.productAtPrice(product, result.pricing.normalId),
@@ -452,14 +484,14 @@ export async function getCatalog(
     priceVariants.set(key, variants);
   }
   const variantsFor = (key: string) => Object.fromEntries(priceVariants.get(key) ?? []);
-  return respond({
+  const body = JSON.stringify({
     catalog_version,
     currency,
     price_list_id: result.pricing.activeId,
     normal_price_list_id: result.pricing.normalId,
     price_lists: priceLists.map(({ id, name, is_normal }) => ({ id, name, is_normal: Boolean(is_normal) })),
     mode: context.config.catalog_mode,
-    nodes: nodeRows.results.map(({ image_media_id, image_object_key, ...node }) => ({
+    nodes: nodeRows.map(({ image_media_id, image_object_key, ...node }) => ({
       ...node,
       image_url: publicMediaBase && image_object_key
         ? `${publicMediaBase}/${String(image_object_key).split("/").map(encodeURIComponent).join("/")}`
@@ -491,8 +523,8 @@ export async function getCatalog(
       image_url: product.imageUrl,
       category_id: product.categoryId,
       revenue_group: product.revenueGroup,
-      revenue_group_name: product.revenueGroupName,
-      category_name: product.categoryName,
+      revenue_group_name: groupNames.get(String(product.revenueGroup)) ?? (product.revenueGroup === "general" ? "General" : product.revenueGroup),
+      category_name: context.config.catalog_mode === "category" ? categoryNames.get(product.categoryId) : product.categoryName,
       menu_ids: JSON.parse(String(product.menuIds)),
       ...(context.config.catalog_mode === "category" && { menu_labels: menusByProduct.get(String(product.id)) ?? [] }),
       price_minor: priceMinor(product.priceCents, currency),
@@ -520,6 +552,9 @@ export async function getCatalog(
       modifier_groups: modifierGroups(product.modifierGroups, currency),
     })),
   });
+  if (key && (page === 1 || productRows.results.length))
+    await writeCachedText(env.CATALOG_CACHE, key, body);
+  return new Response(body, { headers: { ...headers, "x-catalog-cache": key ? "MISS" : "BYPASS" } });
 }
 
 export function saleLineEdits(line: Record<string, unknown>) {
@@ -558,6 +593,8 @@ export async function saleLines(
   taxRate: number,
   taxRule: PosTaxRule | null,
   saved: Record<string, unknown>[] = [],
+  bookingPrices?: { unit?: string; modifierPrices?: Map<string, number> }[],
+  keepBookingPrices = false,
 ) {
   const inputs = list(value, "lines", 60).map((entry) => {
     const line = object(entry);
@@ -585,14 +622,41 @@ export async function saleLines(
     };
   });
   if (!inputs.length) invalid("A bill needs at least one line");
-  const scope = catalogScope(context);
-  const rows = await sql(
-    context.db,
-    scope.products + " AND p.id IN (SELECT value FROM json_each(?4))",
-    ...scope.params,
-    context.profile.branch_id,
-    JSON.stringify([...new Set(inputs.map((line) => line.productId))]),
-  ).all<Record<string, unknown>>();
+  const productIds = [...new Set(inputs.map((line) => line.productId))];
+  const readProducts = async (config: Pick<ProfileConfig, "catalog_mode" | "selected_ids">, ids: string[]) => {
+    const scope = catalogProductQuery(context.identity.business_id, config);
+    const { results } = await sql(
+      context.db,
+      scope.products + " AND p.id IN (SELECT value FROM json_each(?4))",
+      ...scope.params,
+      context.profile.branch_id,
+      JSON.stringify(ids),
+    ).all<Record<string, unknown>>();
+    return results;
+  };
+  const rows = await readProducts(context.config, productIds);
+  if (rows.length < productIds.length && context.profile.pending_config_json) {
+    const active: ProfileConfig = JSON.parse(context.profile.config_json);
+    if (active.catalog_mode !== context.config.catalog_mode ||
+        JSON.stringify(active.selected_ids) !== JSON.stringify(context.config.selected_ids)) {
+      const found = new Set(rows.map(row => row.id));
+      // Keep pricing lines from bills and queued orders made before Reload.
+      // The register's catalog response only includes the saved selection.
+      rows.push(...await readProducts(active, productIds.filter(id => !found.has(id))));
+    }
+  }
+  // Another profile edit may change the selection again before an existing
+  // bill is settled. Resolve retained items even after that intermediate
+  // selection is gone, while still checking product and branch availability.
+  if (rows.length < productIds.length && (saved.length || bookingPrices != null)) {
+    const retained = new Set(bookingPrices != null ? productIds : saved.map(line => line.product_id));
+    for (const mode of ["category", "menu"] as const) {
+      const found = new Set(rows.map(row => row.id));
+      const remaining = productIds.filter(id => retained.has(id) && !found.has(id));
+      if (!remaining.length) break;
+      rows.push(...await readProducts({ catalog_mode: mode, selected_ids: null }, remaining));
+    }
+  }
   const ruleIds = [...new Set(inputs.flatMap(input => input.priceListId ? [input.priceListId] : []))];
   if (ruleIds.length > 0) {
     const available = new Set((await registerPriceLists(context, ruleIds)).map(rule => rule.id));
@@ -606,8 +670,8 @@ export async function saleLines(
       }
     }
   }
-  const result = await priced(env, deps, context, rows.results, ruleIds);
-  const products = new Map(rows.results.map(product => [product.id, product]));
+  const result = await priced(env, deps, context, rows, ruleIds);
+  const products = new Map(rows.map(product => [product.id, product]));
   return inputs.map((input, index) => {
     const raw = products.get(input.productId);
     const activeId = input.priceListId ?? result.pricing.activeId;
@@ -630,6 +694,13 @@ export async function saleLines(
     if ((product.portions.length || input.portionId) && !portion) {
       conflict("Choose an available portion", "SELECTION_CHANGED");
     }
+    const bookingPrice = bookingPrices?.[index];
+    const previousModifiers = input.previous?.modifiers as { id: string; price_minor: number }[] | undefined;
+    const keepModifiers = keepBookingPrices && previousModifiers &&
+      input.previous?.product_id === input.productId && input.previous?.portion_id === input.portionId &&
+      input.previous?.base_price_override_minor != null &&
+      input.previous.base_price_override_minor === input.edits.base_price_override_minor &&
+      input.modifiers.length === previousModifiers.length && previousModifiers.every(option => input.modifiers.includes(option.id));
     const modifiers = modifierGroups(product.modifierGroups, currency).flatMap(
       (group) => {
         const selected = group.options.filter((option) =>
@@ -644,7 +715,13 @@ export async function saleLines(
             "SELECTION_CHANGED",
           );
         }
-        return selected.map((option) => ({ ...option, group_id: group.id }));
+        return selected.map(option => ({
+          ...option,
+          group_id: group.id,
+          price_minor: bookingPrice?.modifierPrices?.get(option.id) ??
+            (keepModifiers ? previousModifiers?.find(saved => saved.id === option.id)?.price_minor : undefined) ??
+            option.price_minor,
+        }));
       },
     );
     if (modifiers.length !== input.modifiers.length)
@@ -674,6 +751,9 @@ export async function saleLines(
       product_name: productName,
       allow_discount: input.previous && input.previous.product_id === input.productId
         ? Number(input.previous.allow_discount) : Number(Boolean(product.allowDiscount)),
+      unit: bookingPrice?.unit ?? (keepBookingPrices && input.previous?.product_id === input.productId &&
+        input.previous?.portion_id === input.portionId && typeof input.previous.unit === "string"
+        ? input.previous.unit : portion?.unit ?? product.unit ?? null),
       portion_id: input.portionId,
       portion_name: portion
         ? String(

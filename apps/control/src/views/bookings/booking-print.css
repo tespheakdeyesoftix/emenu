@@ -1,0 +1,207 @@
+.booking-print-sheet {
+  --booking-print-ink: #18221f;
+  --booking-print-muted: #486054;
+  --booking-print-line: #dce5df;
+  box-sizing: border-box;
+  width: 100%;
+  margin-inline: auto;
+  color: var(--booking-print-ink);
+  background: #fff;
+  font:
+    400 0.875rem/1.55 InterVar,
+    "eMenu Khmer",
+    Arial,
+    sans-serif;
+  overflow-wrap: anywhere;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.booking-print-sheet :is(h1, h2, p, dl, dd) {
+  margin: 0;
+}
+.booking-print-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 1.2rem 0 1.35rem;
+  border-top: 4px solid #164438;
+  break-inside: avoid;
+}
+.booking-print-logo {
+  width: 3rem;
+  height: 3rem;
+  object-fit: contain;
+  border-radius: 0.45rem;
+}
+.booking-print-sheet .booking-print-business {
+  color: #265949;
+  font-size: 0.8rem;
+  font-weight: 650;
+}
+.booking-print-header h1 {
+  font-size: 1.65rem;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -0.025em;
+}
+.booking-print-status {
+  align-self: center;
+  margin-inline-start: auto;
+  padding: 0.2rem 0.65rem;
+  border: 1px solid #c6d4cc;
+  border-radius: 2rem;
+  color: #385249;
+  font-size: 0.75rem;
+  font-weight: 650;
+  background: #f1f5f3;
+}
+.booking-print-status:is(
+  [data-status="confirmed"],
+  [data-status="checked_in"]
+) {
+  border-color: #b7d7c6;
+  color: #19553e;
+  background: #eaf5ed;
+}
+.booking-print-status[data-status="requested"] {
+  border-color: #deceb0;
+  color: #744a18;
+  background: #f9f3e9;
+}
+.booking-print-status:is(
+  [data-status="declined"],
+  [data-status="cancelled"],
+  [data-status="no_show"]
+) {
+  border-color: #e3c7c2;
+  color: #7b302a;
+  background: #f8efed;
+}
+
+.booking-print-visit {
+  padding: 1rem;
+  border: 1px solid #d8e7de;
+  border-radius: 0.75rem;
+  background: #f1f7f3;
+  break-inside: avoid;
+}
+.booking-print-visit dl,
+.booking-print-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  column-gap: 1.2rem;
+  row-gap: 0.7rem;
+}
+.booking-print-visit dt,
+.booking-print-details dt {
+  color: var(--booking-print-muted);
+  font-size: 0.75rem;
+  line-height: 1.55;
+}
+.booking-print-visit dd {
+  color: #164438;
+  font-size: 1.23rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.booking-print-party {
+  display: block;
+  font-weight: 400;
+  color: var(--booking-print-muted);
+  font-size: 0.72rem;
+}
+.booking-print-sheet .booking-print-details {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 1.05rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--booking-print-line);
+  break-inside: avoid;
+}
+.booking-print-details dd {
+  font-weight: 600;
+}
+.booking-print-reference,
+.booking-print-guest-phone {
+  font-variant-numeric: tabular-nums;
+}
+.booking-print-guest-phone {
+  display: block;
+  color: var(--booking-print-muted);
+  font-weight: 400;
+}
+
+.booking-print-request,
+.booking-print-menu {
+  margin-top: 1.2rem;
+}
+.booking-print-request p {
+  white-space: pre-line;
+}
+.booking-print-sheet h2 {
+  margin-bottom: 0.4rem;
+  color: #1a473a;
+  font-size: 0.9rem;
+  font-weight: 700;
+  break-after: avoid;
+}
+.booking-print-menu table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: auto;
+  font-variant-numeric: tabular-nums;
+}
+.booking-print-menu thead {
+  display: table-header-group;
+  background: #eff5f1;
+}
+.booking-print-menu :is(th, td) {
+  padding: 0.45rem 0.55rem;
+  border-bottom: 1px solid var(--booking-print-line);
+  text-align: start;
+  vertical-align: top;
+}
+.booking-print-menu :is(th, td):not(:first-child) {
+  text-align: end;
+  white-space: nowrap;
+}
+.booking-print-menu th,
+.booking-print-menu td span {
+  color: var(--booking-print-muted);
+  font-size: 0.75rem;
+}
+.booking-print-menu td span {
+  display: block;
+}
+.booking-print-menu tr {
+  break-inside: avoid;
+}
+.booking-print-contact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.7rem;
+  margin-top: 1.35rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--booking-print-line);
+  color: var(--booking-print-muted);
+  font-size: 0.75rem;
+  break-inside: avoid;
+}
+@media screen and (max-width: 640px) {
+  .booking-print-visit dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.55rem 0.75rem;
+  }
+  .booking-print-visit dd {
+    font-size: 1.1rem;
+  }
+  .booking-print-reference-field {
+    grid-column: 1 / -1;
+  }
+}
+@media print {
+  .booking-print-sheet {
+    width: 100%;
+  }
+}

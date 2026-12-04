@@ -4,6 +4,9 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:get/get.dart';
 
 import '../features/mini_apps/mini_apps_screen.dart';
+import '../features/bookings/booking_binding.dart';
+import '../features/bookings/booking_controller.dart';
+import '../features/bookings/booking_screen.dart';
 import '../features/manages/manage_sreen.dart';
 import '../features/customer_display/customer_display_binding.dart';
 import '../features/customer_display/customer_display_controller.dart';
@@ -157,6 +160,8 @@ class RegisterFeedbackLayer extends StatelessWidget {
         if (controller.message.value == dismissed &&
             (CartProductEdit.isWarning(dismissed) ||
                 dismissed == 'MERGE_SAME_BILL' ||
+                dismissed == 'exchange_rate_updated' ||
+                dismissed == 'exchange_rate_refresh_pending' ||
                 (controller.stage.value == RegisterStage.locked &&
                     LoginStatus.isPinToast(dismissed)))) {
           controller.message.value = null;
@@ -455,10 +460,19 @@ class _RegisterShellState extends State<RegisterShell> {
     TablePlanBinding(controller).dependencies();
     SaleListBinding(controller).dependencies();
     CustomerBinding(controller).dependencies();
+    BookingBinding(controller).dependencies();
     SettingBinding(controller).dependencies();
     OnlineOrderBinding(controller).dependencies();
     if (!Get.isRegistered<NotificationController>()) {
-      Get.put(NotificationController(controller, Get.find<OnlineOrderService>()));
+      // The shell owns notifications even when it mounts under a dialog.
+      Get.put(
+        NotificationController(
+          controller,
+          Get.find<OnlineOrderService>(),
+          Get.find<BookingController>(),
+        ),
+        permanent: true,
+      );
     }
     _notifications = Get.find<NotificationController>();
     if (controller.offerPinSetup) {
@@ -486,6 +500,7 @@ class _RegisterShellState extends State<RegisterShell> {
     Get.delete<SaleListController>();
     Get.delete<SaleListService>(force: true);
     Get.delete<CustomerController>(force: true);
+    Get.delete<BookingController>(force: true);
     Get.delete<SettingController>();
     Get.delete<SettingService>(force: true);
     super.dispose();
@@ -502,11 +517,16 @@ class _RegisterShellState extends State<RegisterShell> {
       final mode = controller.tableMode;
       final requiredTable = mode == 'required';
       final profileConfig = controller.config;
-      final showOnlineOrders = profileConfig['accept_online_order'] == true;
+      final showOnlineOrders = controller.canShowOnlineOrders;
+      final showBookings = controller.posFeatureEnabled('booking');
+      final showCustomerDisplay = controller.posFeatureEnabled(
+        'customer_display',
+      );
       // Read badge state in the shell observer, before ListTile lays out its
       // leading widget. Keep the icon subtree and its footprint stable at boot.
       final notificationCount = _notifications.count;
       final onlineOrderCount = _notifications.onlineOrders.unaccepted;
+      final arrivals = _notifications.arrivalCount;
       final showShiftManagement = !controller.mobileOrderMode &&
           (profileConfig['working_day_enabled'] == true ||
           profileConfig['cashier_shift_enabled'] == true);
@@ -518,6 +538,8 @@ class _RegisterShellState extends State<RegisterShell> {
         RegisterController.historyTab when controller.mobileOrderMode =>
           controller.landingTab,
         RegisterController.onlineOrdersTab when !showOnlineOrders =>
+          controller.landingTab,
+        RegisterController.bookingsTab when !showBookings =>
           controller.landingTab,
         RegisterController.shiftTab when !showShiftManagement =>
           controller.landingTab,
@@ -566,13 +588,15 @@ class _RegisterShellState extends State<RegisterShell> {
           (RegisterController.historyTab, Icons.receipt_long_outlined, 'history'),
         if (showOnlineOrders)
           (RegisterController.onlineOrdersTab, Icons.shopping_bag_outlined, 'online_orders'),
+        if (showBookings)
+          (RegisterController.bookingsTab, Icons.event_available_outlined, 'bk_bookings'),
         if (showShiftManagement)
           (RegisterController.shiftTab, Icons.schedule, 'shift'),
         if (controller.canManageProducts)
           (RegisterController.manageTab, Icons.inventory_2_outlined, 'manage'),
       ];
       final bottomDestinations = primaryDestinations
-          .where((row) => row.$1 != RegisterController.onlineOrdersTab)
+          .where((row) => row.$1 != RegisterController.onlineOrdersTab && row.$1 != RegisterController.bookingsTab)
           .toList();
       final bottomIndex = bottomDestinations.indexWhere((row) => row.$1 == navSelection);
       final table = selling ? controller.sales.selectedTable : null;
@@ -750,6 +774,10 @@ class _RegisterShellState extends State<RegisterShell> {
 
       final screen = switch (selected) {
         RegisterController.onlineOrdersTab => pane(const OnlineOrderScreen(showHeading: false)),
+        RegisterController.bookingsTab => BookingScreen(
+          key: ValueKey((actor?.id, controller.installation.value?.businessId, controller.installation.value?.profileId)),
+          layout: pane,
+        ),
         RegisterController.miniAppsTab => pane(MiniAppsScreen(controller)),
         RegisterController.manageTab => pane(ManageScreen(register: controller)),
         RegisterController.settingsTab => pane(SettingScreen(key: ValueKey(actor?.id))),
@@ -819,7 +847,7 @@ class _RegisterShellState extends State<RegisterShell> {
                             selected: navSelection == id,
                             selectedTileColor: colors.secondaryContainer,
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                            leading: _navIcon(id, icon, waiting, onlineOrderCount),
+                            leading: _navIcon(id, icon, waiting, onlineOrderCount, arrivals),
                             title: Text(label.tr,
                                 maxLines: 2, overflow: TextOverflow.ellipsis),
                             onTap: () {
@@ -845,14 +873,15 @@ class _RegisterShellState extends State<RegisterShell> {
                                 Row(children: [
                                   const LanguageButton(withIcon: true),
                                   const Spacer(),
-                                  IconButton(
-                                    tooltip: 'cd_title'.tr,
-                                    icon: const Icon(Icons.connected_tv_outlined),
-                                    onPressed: () {
-                                      Navigator.pop(context);
-                                      Get.find<CustomerDisplayController>().launch(this.context);
-                                    },
-                                  ),
+                                  if (showCustomerDisplay)
+                                    IconButton(
+                                      tooltip: 'cd_title'.tr,
+                                      icon: const Icon(Icons.connected_tv_outlined),
+                                      onPressed: () {
+                                        Navigator.pop(context);
+                                        Get.find<CustomerDisplayController>().launch(this.context);
+                                      },
+                                    ),
                                   IconButton(
                                     tooltip: 'lock_out'.tr,
                                     icon: const Icon(Icons.lock_outline),
@@ -903,7 +932,7 @@ class _RegisterShellState extends State<RegisterShell> {
                 destinations: [
                   for (final (id, icon, label) in bottomDestinations)
                     NavigationDestination(
-                      icon: _navIcon(id, icon, waiting, onlineOrderCount),
+                      icon: _navIcon(id, icon, waiting, onlineOrderCount, arrivals),
                       label: label.tr,
                     ),
                 ],
@@ -949,7 +978,7 @@ class _RegisterShellState extends State<RegisterShell> {
                           (row) => row.$1 != RegisterController.manageTab,
                         ))
                           RegisterRailItem(
-                            icon: _navIcon(id, icon, waiting, onlineOrderCount),
+                            icon: _navIcon(id, icon, waiting, onlineOrderCount, arrivals),
                             label: label.tr,
                             selected: navSelection == id,
                             onTap: () => selectDestination(id),
@@ -971,12 +1000,13 @@ class _RegisterShellState extends State<RegisterShell> {
                           ),
                       ],
                       footer: [
-                        RegisterRailItem(
-                          icon: const Icon(Icons.connected_tv_outlined),
-                          label: 'cd_title'.tr,
-                          selected: false,
-                          onTap: () => Get.find<CustomerDisplayController>().launch(context),
-                        ),
+                        if (showCustomerDisplay)
+                          RegisterRailItem(
+                            icon: const Icon(Icons.connected_tv_outlined),
+                            label: 'cd_title'.tr,
+                            selected: false,
+                            onTap: () => Get.find<CustomerDisplayController>().launch(context),
+                          ),
                         if (controller.canAccessSettings)
                           RegisterRailItem(icon: const Icon(Icons.settings_outlined),
                           label: 'settings'.tr,
@@ -1008,11 +1038,12 @@ class _RegisterShellState extends State<RegisterShell> {
                       ],
                       overflowSelected: selected == RegisterController.settingsTab,
                       overflowMenu: [
-                        MenuItemButton(
-                          leadingIcon: const Icon(Icons.connected_tv_outlined),
-                          onPressed: () => Get.find<CustomerDisplayController>().launch(context),
-                          child: Text('cd_title'.tr),
-                        ),
+                        if (showCustomerDisplay)
+                          MenuItemButton(
+                            leadingIcon: const Icon(Icons.connected_tv_outlined),
+                            onPressed: () => Get.find<CustomerDisplayController>().launch(context),
+                            child: Text('cd_title'.tr),
+                          ),
                         if (controller.canAccessSettings)
                           MenuItemButton(
                             leadingIcon: const Icon(Icons.settings_outlined),
@@ -1075,9 +1106,10 @@ class _RegisterShellState extends State<RegisterShell> {
   Widget _notificationIcon(int count) =>
       _navigationIcon(Icons.notifications_outlined, count);
 
-  Widget _navIcon(int id, IconData icon, int waiting, int onlineOrders) =>
+  Widget _navIcon(int id, IconData icon, int waiting, int onlineOrders, int arrivals) =>
       _navigationIcon(icon, switch (id) {
         RegisterController.onlineOrdersTab => onlineOrders,
+        RegisterController.bookingsTab => arrivals,
         RegisterController.historyTab => waiting,
         _ => 0,
       });

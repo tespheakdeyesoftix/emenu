@@ -19,6 +19,7 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test:pos-sync": "node --test --test-concurrency=1 tests/pos-sync.test.mjs",
     "test:pos-api": "node --test --test-concurrency=1 tests/pos-api.test.mjs",
+    "test:branch-access": "node --test tests/branch-access.test.mjs",
     "auth:setup": "node scripts/setup-auth-secret.mjs",
     "auth:reset-password": "node scripts/reset-password.mjs",
     "deploy:control": "node scripts/deploy-control.mjs",

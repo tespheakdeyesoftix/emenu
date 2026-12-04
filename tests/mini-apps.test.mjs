@@ -488,6 +488,16 @@ test("dashboard is read-only and returns only this branch cloud totals", async (
   );
   assert.equal(result.currencies[0].net_minor, 1200);
   assert.equal(result.currencies[0].completed_count, 1);
+  const dashboard = () => request("/api/mini-apps/dashboard/dashboard?date=2026-11-30", {
+    cookie, site: "http://localhost:5178",
+  });
+  const cached = await dashboard();
+  assert.deepEqual(await json(cached), result);
+  assert.equal(cached.headers.get("x-report-cache"), "HIT");
+  await q("UPDATE sales SET total_minor=1250 WHERE id='sale-a'").run();
+  const changed = await dashboard();
+  assert.equal((await json(changed)).currencies[0].net_minor, 1250);
+  assert.equal(changed.headers.get("x-report-cache"), "MISS");
   await json(
     await request("/api/mini-apps/dashboard/dashboard", {
       cookie,

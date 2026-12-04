@@ -10,6 +10,65 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 void main() {
+  test('a complete catalog revalidates once and keeps callers from changing its cached copy', () async {
+    final pages = <String>[];
+    final api = PosApi('https://pos.example.test', client: MockClient((request) async {
+      final page = request.url.queryParameters['page']!;
+      pages.add(page);
+      final headers = {'etag': 'W/"scope-$page"', 'x-catalog-revision': 'scope'};
+      if (request.headers['if-none-match'] == headers['etag']) {
+        return http.Response('', 304, headers: headers);
+      }
+      return http.Response(jsonEncode({
+        'products': [{'id': page}], 'has_more': page == '1',
+      }), 200, headers: headers);
+    }));
+    addTearDown(api.close);
+    final first = await api.catalog('token');
+    first['products'].clear();
+    final warm = await api.catalog('token');
+    expect(jsonRows(warm['products']).map((row) => row['id']), ['1', '2']);
+    expect(pages, ['1', '2', '1']);
+    await api.catalog('another-token');
+    expect(pages, ['1', '2', '1', '1', '2']);
+  });
+
+  test('publishing between catalog pages restarts the download', () async {
+    var calls = 0;
+    final api = PosApi('https://pos.example.test', client: MockClient((request) async {
+      final page = request.url.queryParameters['page']!;
+      final revision = ++calls == 1 ? 'old' : 'new';
+      return http.Response(jsonEncode({
+        'products': [{'id': '$revision-$page'}], 'has_more': page == '1',
+      }), 200, headers: {'etag': '"$revision-$page"', 'x-catalog-revision': revision});
+    }));
+    addTearDown(api.close);
+    final catalog = await api.catalog('token');
+    expect(jsonRows(catalog['products']).map((row) => row['id']), ['new-1', 'new-2']);
+    expect(calls, 4);
+  });
+
+  test('customer directory revalidates the first page and refreshes after edits', () async {
+    var revision = 'r1';
+    final pages = <String>[];
+    final api = PosApi('https://pos.example.test', client: MockClient((request) async {
+      final page = request.url.queryParameters['page']!;
+      pages.add(page);
+      final headers = {'etag': '"$revision-$page"', 'x-directory-revision': revision};
+      if (request.headers['if-none-match'] == headers['etag']) return http.Response('', 304, headers: headers);
+      return http.Response(jsonEncode({
+        'customers': [{'id': '$revision-$page'}], 'has_more': page == '1',
+      }), 200, headers: headers);
+    }));
+    addTearDown(api.close);
+    Future<List<Json>> directory() => api.pages(ApiEndpoint.customers, 'customers', 'token');
+    await directory();
+    expect((await directory()).last['id'], 'r1-2');
+    revision = 'r2';
+    expect((await directory()).last['id'], 'r2-2');
+    expect(pages, ['1', '2', '1', '1', '2']);
+  });
+
   test('catalog sends the selected menu on every page', () async {
     final requests = <http.Request>[];
     final api = PosApi(

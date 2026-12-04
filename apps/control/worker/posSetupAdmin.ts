@@ -43,6 +43,10 @@ const eligibleOperator = `s.profile_id IS NOT NULL AND s.issued_by_device=0
   AND EXISTS (SELECT 1 FROM pos_profiles p JOIN branches branch ON branch.id=p.branch_id
     WHERE p.id=s.profile_id AND p.business_id=s.business_id AND p.is_active=1 AND branch.is_active=1)`;
 
+export function isCustomerControlSession(auth: { role: string; sessionType: string }) {
+  return auth.sessionType === "customer" || (auth.sessionType === "pos_control" && auth.role === "owner");
+}
+
 export const liveControlParent = `EXISTS (
   SELECT 1 FROM pos_sessions parent JOIN users u ON u.id=parent.user_id
   WHERE parent.token_hash=substr(s.id,length('pos_control_')+1,64)

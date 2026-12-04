@@ -841,7 +841,8 @@ class _PaymentDialogState extends State<PaymentDialog> {
   String? _paymentDetail(Json entry) {
     final detail = [
       if (entry['currency'] == _secondary)
-        '1 ${widget.currency} = ${widget.rate} $_secondary',
+        if (exchangeRateLabel(widget.rate, widget.currency) case final String rate)
+          rate,
       if (entry['reference'] case final String reference) reference,
     ];
     return detail.isEmpty ? null : detail.join(' · ');

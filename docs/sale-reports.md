@@ -50,3 +50,11 @@ Void Sale includes cancelled bills and voided lines from any sale status. A canc
 The worker reads batches of 500 sales, enforces the existing 50,000-sale/3,660-day limits, verifies the sales revision fingerprint before returning, and limits full print/export snapshots to 10,000 rows. KPI totals and charts always reflect the entire filtered result, not just the current page. Printed footers and Excel formatting use the same shared pipeline as Sale Summary.
 
 Validation: `npm run typecheck -w @menuflow/control`; focused report API tests in `tests/pos-api.test.mjs`; report presentation tests in `tests/sale-reports.test.mjs`; existing Sale Summary financial, chart, print, export and preference tests.
+
+## D1 reads and report freshness
+
+The first request calculates the matching bills and lines. The Worker can reuse the calculation for 24 hours in the Cloudflare data center that served it. Paging, sorting, changing Top N, printing and exporting share the calculation for the same filters and grouping. To bound Worker memory, a calculation with more than 10,000 grouped rows runs live. The seven reports share their filter options after each page's permission check. Sale Analytics also caches repeated validated pivot queries, including their layout, expansion and output settings.
+
+D1 supplies the current cache token on every report request. A sale, payment, void or backdated correction updates eligibility in the same database transaction. Reports ending before the current business date can stay cached through later-day checkouts. A change on or before the latest protected end date refreshes those historical reports. Void Sale also checks for merge targets outside its date range and follows the live token. Relevant catalog, label and selling-settings changes refresh the reports that use them.
+
+The Admin sales list, sale detail, sales dashboard, branch mini-app dashboard and closed shift and working-day reports also reuse results. Open shift and day summary reports calculate their current ledger directly. The register checks access and reopen eligibility each time. Report responses keep `Cache-Control: private, no-store` for the client. In the response headers, `X-Report-Cache: HIT` indicates reuse, `MISS` indicates a new entry, and `BYPASS` indicates a live result where caching was skipped.

@@ -8,6 +8,18 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   tearDown(() => CurrencyFormatting.configure(null));
 
+  test('exchange quotes use the larger direction without losing the saved rate', () {
+    expect(exchangeRateLabel('0.00025', 'KHR'), '1 USD = 4,000 KHR');
+    expect(exchangeRateLabel('2.483238142537869e-4', 'KHR'), '1 USD = 4,027 KHR');
+    expect(exchangeRateLabel('4000.50', 'USD'), '1 USD = 4,000.5 KHR');
+    expect(exchangeRateLabel('1.000', 'KHR'), '1 KHR = 1 USD');
+    expect(exchangeRateLabel('0.3', 'USD'), '1 KHR = 3.333333 USD');
+    expect(exchangeRateLabel('1e-9', 'KHR'), '1 USD = 1,000,000,000 KHR');
+    for (final invalid in ['0', '-1', 'NaN', '1e99999999999999999999']) {
+      expect(exchangeRateLabel(invalid, 'KHR'), isNull);
+    }
+  });
+
   test(
     'major currency extensions group thousands and use currency precision',
     () {

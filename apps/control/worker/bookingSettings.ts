@@ -1,3 +1,4 @@
+import { storedBookingColors, validColorOverrides } from "../../../shared/bookingAppearance";
 import {
   bookingDefaults,
   validBookingDate,
@@ -52,22 +53,22 @@ export function parseBookingDates(json: string | null) {
 
 export async function bookingWorkspaceAccess(
   db: D1Database,
-  auth: { businessId: string; role: string; canViewBookings: number },
+  auth: { businessId: string; role: string; canViewBookings: number; canManageBookings?:number },
 ) {
-  const manager = auth.role === "owner" || auth.role === "manager";
+  const manager = auth.role === "owner" || auth.role === "manager" || auth.canManageBookings===1;
   if (!manager && auth.canViewBookings !== 1)
     return { visible: false, canManage: false };
-  const row = await db
+  const access = await db
     .prepare(
-      `SELECT (${bookingEnabled}) AS enabled,
-    EXISTS (SELECT 1 FROM bookings WHERE business_id=b.id) AS hasBookings
+      `SELECT CASE WHEN (${bookingEnabled}) THEN 'enabled'
+    WHEN EXISTS (SELECT 1 FROM bookings WHERE business_id=b.id) THEN 'history' END AS access
     FROM businesses b ${bookingPolicyJoins} WHERE b.id=?`,
     )
     .bind(auth.businessId)
-    .first<{ enabled: number; hasBookings: number }>();
+    .first<"enabled" | "history">("access");
   return {
-    visible: Boolean(row?.enabled || row?.hasBookings),
-    canManage: Boolean(manager && row?.enabled),
+    visible: Boolean(access),
+    canManage: manager && access === "enabled",
   };
 }
 
@@ -98,12 +99,12 @@ async function featureSummary(db: D1Database, businessId: string) {
     readBookingFeature(db, businessId),
     db
       .prepare(
-        `SELECT u.id AS userId,u.display_name AS name,u.email,m.can_view_bookings AS canView
+        `SELECT u.id AS userId,u.display_name AS name,u.email,m.can_manage_bookings AS canManage,m.can_view_bookings AS canView
       FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.business_id=? AND m.role NOT IN ('owner','manager')
       ORDER BY u.display_name,u.id`,
       )
       .bind(businessId)
-      .all<{ userId: string; name: string; email: string; canView: number }>(),
+      .all<{ userId: string; name: string; email: string; canManage:number; canView: number }>(),
   ]);
   return {
     enabled,
@@ -112,6 +113,7 @@ async function featureSummary(db: D1Database, businessId: string) {
     staff: staff.results.map((member) => ({
       ...member,
       canView: Boolean(member.canView),
+      canManage:Boolean(member.canManage),
     })),
   };
 }
@@ -126,7 +128,7 @@ async function settingsSummary(db: D1Database, businessId: string) {
   const [rules, branches, feature] = await Promise.all([
     db
       .prepare(
-        `SELECT ${bookingSettingsColumns}
+        `SELECT ${bookingSettingsColumns},settings.revision
       FROM business_booking_settings settings WHERE business_id=?`,
       )
       .bind(businessId)
@@ -147,6 +149,7 @@ async function settingsSummary(db: D1Database, businessId: string) {
     termsKm: "",
     termsEn: "",
     termsVersion: "",
+    revision: 0,
     ...rules,
     publication: {
       ...feature,
@@ -192,7 +195,8 @@ export async function manageBookingSettings(
   action: "feature" | "settings",
   method: "GET" | "PUT",
   input: Record<string, unknown>,
-  audit: (event: string) => D1PreparedStatement,
+  audit: ((event: string) => D1PreparedStatement) | null,
+  control = false,
 ) {
   const db = env.DB;
   const business = await db
@@ -215,11 +219,11 @@ export async function manageBookingSettings(
             bookingDefaults.minPax,
             bookingDefaults.maxPax,
           ),
-        audit("booking.feature_updated"),
+        audit!("booking.feature_updated"),
       ]);
     } else if (
       typeof input.userId === "string" &&
-      typeof input.canView === "boolean" &&
+      (typeof input.canView === "boolean" || typeof input.canManage === "boolean") &&
       Object.keys(input).length === 2
     ) {
       const membership = await db
@@ -233,11 +237,11 @@ export async function manageBookingSettings(
       await db.batch([
         db
           .prepare(
-            `UPDATE memberships SET can_view_bookings=? WHERE business_id=? AND user_id=?
+            `UPDATE memberships SET can_view_bookings=COALESCE(?,can_view_bookings),can_manage_bookings=COALESCE(?,can_manage_bookings) WHERE business_id=? AND user_id=?
           AND role NOT IN ('owner','manager')`,
           )
-          .bind(Number(input.canView), businessId, input.userId),
-        audit("booking.staff_access_updated"),
+          .bind(input.canManage===true?1:typeof input.canView==="boolean"?Number(input.canView):null,input.canView===false?0:typeof input.canManage==="boolean"?Number(input.canManage):null, businessId, input.userId),
+        audit!("booking.staff_access_updated"),
       ]);
     } else
       return failure(
@@ -277,6 +281,10 @@ export async function manageBookingSettings(
     .bind(businessId)
     .all<{ id: string }>();
   const allowed = new Set(branches.results.map((branch) => branch.id));
+  if (control && (!validInteger(input.revision, 0, Number.MAX_SAFE_INTEGER) || !validColorOverrides(input.statusColors)))
+    return failure(400, "Invalid booking settings revision or status colors");
+  const guard = control ? " WHERE EXISTS (SELECT 1 FROM business_booking_settings WHERE business_id=? AND revision=?)" : "";
+  const guardArgs = control ? [businessId, Number(input.revision)] : [];
   const updates: D1PreparedStatement[] = [];
   for (const branch of input.branches) {
     if (
@@ -284,7 +292,7 @@ export async function manageBookingSettings(
       typeof branch !== "object" ||
       typeof branch.id !== "string" ||
       !allowed.delete(branch.id) ||
-      typeof branch.enabled !== "boolean" ||
+      (control ? branch.enabled !== undefined : typeof branch.enabled !== "boolean") ||
       !Array.isArray(branch.blockedDates) ||
       branch.blockedDates.length > 366 ||
       !branch.blockedDates.every(
@@ -299,23 +307,29 @@ export async function manageBookingSettings(
       db
         .prepare(
           `INSERT INTO branch_booking_settings (business_id,branch_id,enabled,blocked_dates_json)
-      VALUES (?,?,?,?) ON CONFLICT(business_id,branch_id) DO UPDATE SET enabled=excluded.enabled,
+      SELECT ?,?,?,? ${guard || "WHERE 1"} ON CONFLICT(business_id,branch_id) DO UPDATE SET ${control ? "" : "enabled=excluded.enabled,"}
       blocked_dates_json=excluded.blocked_dates_json`,
         )
         .bind(
           businessId,
           branch.id,
-          Number(branch.enabled),
+          Number(branch.enabled === true),
           JSON.stringify([...new Set(branch.blockedDates)].sort()),
+          ...guardArgs,
         ),
     );
   }
-  await db.batch([
+  if (control)
+    updates.push(db.prepare(`UPDATE businesses SET booking_settings_json=json_set(booking_settings_json,'$.statusColors',json(?))
+      WHERE id=? AND EXISTS (SELECT 1 FROM business_booking_settings WHERE business_id=? AND revision=?)`)
+      .bind(JSON.stringify(input.statusColors), businessId, ...guardArgs));
+  const results = await db.batch([
+    ...updates,
     db
       .prepare(
         `INSERT INTO business_booking_settings
       (business_id,slot_minutes,notice_minutes,advance_days,min_pax,max_pax,terms_km,terms_en,terms_version)
-      VALUES (?,?,?,?,?,?,?,?,?)
+      SELECT ?,?,?,?,?,?,?,?,? ${guard || "WHERE 1"}
       ON CONFLICT(business_id) DO UPDATE SET slot_minutes=excluded.slot_minutes,notice_minutes=excluded.notice_minutes,
       advance_days=excluded.advance_days,min_pax=excluded.min_pax,max_pax=excluded.max_pax,
       terms_km=excluded.terms_km,terms_en=excluded.terms_en,terms_version=excluded.terms_version,revision=revision+1`,
@@ -330,9 +344,35 @@ export async function manageBookingSettings(
         termsKm,
         termsEn,
         termsVersion,
+        ...guardArgs,
       ),
-    ...updates,
-    audit("booking.settings_updated"),
+    ...(audit ? [audit("booking.settings_updated")] : []),
   ]);
-  return success(await settingsSummary(db, businessId));
+  if (control && !results[updates.length].meta.changes)
+    return failure(409, "Booking settings changed. Reload before saving.");
+  return success(control ? null : await settingsSummary(db, businessId));
+}
+
+export async function controlBookingSettings(request: Request, env: Env, businessId: string, canEdit: boolean) {
+  if (request.method === "PUT") {
+    if (!canEdit) return Response.json({ error: "Booking settings are read-only" }, { status: 403 });
+    const input = await request.json<Record<string, unknown>>().catch(() => null);
+    if (!input || typeof input !== "object" || Array.isArray(input)) return Response.json({error:"Invalid booking settings"}, {status:400});
+    const saved = await manageBookingSettings(env, businessId, "settings", "PUT", input, null, true);
+    if (!saved.ok) return Response.json({ error: saved.error }, {status: saved.status});
+  } else if (request.method !== "GET") return new Response(null, {status:405});
+  const [settings, business, notifications] = await Promise.all([
+    settingsSummary(env.DB, businessId),
+    env.DB.prepare("SELECT booking_settings_json AS preferences,business_hours_json AS hours,timezone FROM businesses WHERE id=?")
+      .bind(businessId).first<{preferences:string;hours:string;timezone:string}>(),
+    env.DB.prepare(`SELECT br.id,
+      (EXISTS(SELECT 1 FROM telegram_notifications n WHERE n.business_id=br.business_id AND n.source='Booking' AND n.enabled=1 AND (n.branch_id IS NULL OR n.branch_id=br.id))
+       OR EXISTS(SELECT 1 FROM business_booking_settings s JOIN branch_booking_settings bs ON bs.business_id=s.business_id WHERE s.business_id=br.business_id AND bs.branch_id=br.id AND s.telegram_enabled=1 AND s.encrypted_token IS NOT NULL AND trim(bs.chat_id)!='')) AS telegram
+      FROM branches br WHERE br.business_id=?`).bind(businessId).all<{id:string;telegram:number}>(),
+  ]);
+  const enabled = new Set(notifications.results.filter(b=>b.telegram).map(b=>b.id));
+  return Response.json({ ...settings, canEdit, statusColors: storedBookingColors(business?.preferences ?? null),
+    hours: JSON.parse(business?.hours || "[]"), timezone: business?.timezone,
+    branches: settings.branches.map(b=>({...b,telegram:enabled.has(b.id)})),
+  }, {headers:{"Cache-Control":"no-store"}});
 }

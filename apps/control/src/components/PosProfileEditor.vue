@@ -502,7 +502,7 @@ function toggleSaleType(code:string,checked:boolean) {
 }
 const name = ref(props.profile?.name ?? "");
 const branchId = ref(
-  props.profile?.branch_id ?? props.options.branches[0]?.id ?? "",
+  props.profile?.branch_id ?? store.preferredBranchId(props.options.branches),
 );
 const active = ref(props.profile?.is_active ?? true);
 const profileQuota = ref(props.quota);

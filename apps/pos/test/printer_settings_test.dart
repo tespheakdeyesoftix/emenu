@@ -26,11 +26,14 @@ import 'package:emenu_pos/features/settings/setting_controller.dart';
 import 'package:emenu_pos/features/settings/setting_services.dart';
 import 'package:emenu_pos/features/settings/setting_screen.dart';
 import 'package:emenu_pos/features/settings/widgets/printer_setting.dart';
+import 'package:emenu_pos/features/settings/widgets/pos_receipt_setting.dart';
 import 'package:emenu_pos/ui/register_app.dart';
 
 import 'support/receipt_fixture.dart';
 
 const cashier = ReceiptPrinterSettings(name: 'Cashier USB');
+const settingsOwner = RegisterOperator(id: 'owner', email: 'owner@example.test',
+    displayName: 'Owner', role: 'owner', failedPins: 0, accessRevoked: false);
 const office = ReceiptPrinterSettings(
   name: 'Office LAN',
   transport: 'network',
@@ -135,6 +138,7 @@ class TestReceiptSettings extends TestSettings {
   }
   ReceiptPrintEvent? sampleEvent;
   String? sampleLogo;
+  bool? sampleBusinessName;
   static const logo = '/media/test-logo';
   @override
   Future<String?> pickReceiptLogo(List<String> draft) async => logo;
@@ -149,6 +153,7 @@ class TestReceiptSettings extends TestSettings {
   Future<void> printSample(String expectedScope, PosReceiptSettings settings, ReceiptPrintEvent event) async {
     sampleEvent = event;
     sampleLogo = settings.logoUrl;
+    sampleBusinessName = settings.showBusinessName;
   }
 }
 
@@ -161,7 +166,8 @@ void main() {
     final db = RegisterDatabase(NativeDatabase.memory());
     addTearDown(db.close);
     await tester.runAsync(() => db.saveStationName('Counter'));
-    Get.put(SettingController(TestSettings(RegisterController(db))));
+    final register = RegisterController(db)..operator.value = settingsOwner;
+    Get.put(SettingController(TestSettings(register)));
     await tester.pumpWidget(GetMaterialApp(
       locale: const Locale('en'), translations: PosTranslations(),
       home: const Scaffold(body: SettingScreen()),
@@ -201,8 +207,7 @@ void main() {
     final db = RegisterDatabase(NativeDatabase.memory());
     addTearDown(db.close);
     final register = RegisterController(db);
-    register.operator.value = const RegisterOperator(id:'manager', email:'manager@example.test',
-      displayName:'Manager', role:'manager', failedPins:0, accessRevoked:false);
+    register.operator.value = settingsOwner;
     register.snapshot.value = {'context': {
       'profile': {'id': 'bakery', 'name': 'Bakery', 'config': {}},
       'business': {'name': 'Bakery', 'currency': 'USD'},
@@ -214,6 +219,11 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Classic thermal receipt'), findsOneWidget);
+    final businessNameSwitch = find.widgetWithText(
+      SwitchListTile,
+      'Show business name',
+    );
+    expect(tester.widget<SwitchListTile>(businessNameSwitch).value, isTrue);
     await tester.tap(find.text('58 mm'));
     await tester.pump();
     for (final action in ['Upload logo', 'Remove uploaded logo', 'Upload logo']) {
@@ -341,7 +351,7 @@ void main() {
     FocusManager.instance.primaryFocus?.unfocus();
     await tester.pump(const Duration(milliseconds: 350));
     for (final action in ['Show grand total in second currency',
-      'Show exchange rate on the last summary row', 'Quote the rate in the second currency',
+      'Show exchange rate on the last summary row',
       'Show bill note below summary', 'Upload bank QR code', 'Remove QR code', 'Upload bank QR code']) {
       final button = find.text(action);
       await Scrollable.ensureVisible(tester.element(button), alignment: .5);
@@ -357,11 +367,22 @@ void main() {
       await tester.ensureVisible(field);
       await tester.enterText(field, value);
     }
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump(const Duration(milliseconds: 350));
+    await Scrollable.ensureVisible(
+      tester.element(businessNameSwitch),
+      alignment: .5,
+    );
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(businessNameSwitch);
+    await tester.pump();
+    expect(tester.widget<SwitchListTile>(businessNameSwitch).value, isFalse);
     await tester.tap(find.text('Paid receipt'));
     await tester.pump();
     await tester.tap(find.text('Print sample'));
     await tester.pump();
     expect(service.sampleEvent, ReceiptPrintEvent.closeSale);
+    expect(service.sampleBusinessName, isFalse);
     expect(service.saved, isNull);
     final duplicate = find.byTooltip('Duplicate receipt template');
     await Scrollable.ensureVisible(tester.element(duplicate));
@@ -391,11 +412,13 @@ void main() {
     expect(service.clones.single.productLanguage, 'en');
     expect(service.clones.single.footer, service.saved!.footer);
     expect(service.clones.single.logoUrl, service.saved!.logoUrl);
+    expect(service.clones.single.showBusinessName, isFalse);
     expect(service.saved!.productLanguage, 'default');
     expect(service.saved?.paperMm, 58);
     expect(service.saved?.logoUrl, TestReceiptSettings.logo);
     expect(service.saved?.nameKm, 'ហាងនំប៉័ង');
     expect(service.saved?.nameEn, 'Bread House');
+    expect(service.saved?.showBusinessName, isFalse);
     expect(service.saved?.logoPosition, 'left');
     expect(service.saved?.showBillNote, isTrue);
     expect(service.saved?.showSecondaryTotal, isTrue);
@@ -404,7 +427,6 @@ void main() {
     expect(service.saved?.summaryLabel(ReceiptSummaryLabel.billDiscount), 'Order savings');
     expect(service.saved?.summaryLabel(ReceiptSummaryLabel.secondaryTotal), 'សរុបជារៀល');
     expect(service.saved?.showExchangeRate, isTrue);
-    expect(service.saved?.rateInSecondaryCurrency, isFalse);
     expect(service.saved?.bankQrUrl, TestReceiptSettings.logo);
     expect(service.saved?.items.titles[ReceiptItemColumn.description], 'Menu item');
     expect(service.saved?.draftTitle, 'Draft copy');
@@ -427,7 +449,7 @@ void main() {
     expect(service.saved!.items.width(ReceiptItemColumn.description), greaterThan(35));
     expect(tester.takeException(), isNull);
   });
-  testWidgets('cashier can choose, sample, and remove a draft logo', (tester) async {
+  testWidgets('cashier receipt preview can sample a draft logo without saving', (tester) async {
     await tester.runAsync(ReceiptFonts.load);
     await tester.binding.setSurfaceSize(const Size(1100, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -441,10 +463,9 @@ void main() {
       'business': {'name':'Bakery','currency':'USD'},
     }};
     final service = TestReceiptSettings(register);
-    Get.put(SettingController(service));
+    final controller = Get.put(SettingController(service));
     await tester.pumpWidget(GetMaterialApp(locale:const Locale('en'), translations:PosTranslations(),
-      home:const Scaffold(body:SettingScreen())));
-    await tester.tap(find.text('POS receipt settings'));
+      home:Scaffold(body:PosReceiptSetting(controller: controller))));
     await tester.pump();
     await tester.pump(const Duration(milliseconds:350));
     Future<void> tapLogoAction(String label) async {
@@ -698,13 +719,16 @@ void main() {
       final db = RegisterDatabase(NativeDatabase.memory());
       addTearDown(db.close);
       final register = RegisterController(db);
+      register.operator.value = settingsOwner;
       register.snapshot.value = {
         'context': {
           'profile': {
+            'id': 'bakery',
             'name': 'Bakery',
             'config': {'table_mode': 'disabled', 'tax_mode': 'disabled'},
           },
-          'business': {'currency': 'USD'},
+          'business': {'id': 'business', 'name': 'Bakery', 'timezone': 'Asia/Phnom_Penh',
+            'currency': 'USD', 'secondary_exchange_rate': '4000'},
           'printers': [
             {
               'id': 'receipt',

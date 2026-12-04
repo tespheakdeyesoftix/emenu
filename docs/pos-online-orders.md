@@ -81,6 +81,13 @@ Orders are listed newest first. `page` defaults to 1 and `page_size` defaults to
 filters across all pages, even if the requested page is empty. Calculate the
 number of pages with `Math.ceil(total_record / page_size)`.
 
+Polling clients can send `include_total=0` to omit the count. Follow
+`has_more` for pagination. `posting_date_from` is inclusive and
+`posting_date_before` is exclusive. Use the latter with `status=submitted`
+to fetch a backlog ending before the working date. Keep the complete list in
+the authenticated client. All pages must have the same `X-Orders-Revision`.
+Revalidate page one with its `ETag` in `If-None-Match`. A 304 reuses the list.
+
 Each order summary includes its `id`,
 `order_number`, `status`, `posting_date`, `submitted_at`, `table_id`,
 `table_code`, `table_label`, `table_group_id`, `table_group_name`,

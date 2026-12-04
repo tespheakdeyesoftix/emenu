@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:emenu_pos/core/pos_api.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
 import 'package:emenu_pos/features/sales/sale_controller.dart';
@@ -125,16 +127,27 @@ void main() {
     },
   );
 
-  for (final destination in ['Vacant B1', 'Patio A12']) {
-    testWidgets('table card recovers a changed bill and opens $destination', (
+  for (final (destination, action) in [
+    ('Vacant B1', 'discard'),
+    ('Patio A12', 'discard'),
+    ('Vacant B1', 'use'),
+    ('Patio A12', 'closed'),
+    ('Vacant B1', 'changed again'),
+    ('Vacant B1', 'legacy'),
+    ('Patio A12', 'existing'),
+    ('Patio A12', 'pending bill'),
+    ('Patio A12', 'new'),
+  ]) {
+    testWidgets('table card recovers a changed bill at $destination with $action', (
       tester,
     ) async {
       tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(390, 900);
+      tester.view.physicalSize = Size(action == 'existing' ? 1440 : 390, 900);
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       final register = (await tester.runAsync(() async {
         final register = await ReceiptTestRegister.create((_, _, _) async {});
+        (register.snapshot.value!['context']['capabilities'] as Map)['additional_table_bills'] = true;
         register.snapshot.value = {
           ...register.snapshot.value!,
           'tables': [
@@ -142,30 +155,55 @@ void main() {
             {'id': 'vacant', 'label': 'Vacant B1', 'status': 'available'},
           ],
         };
+        await register.database.saveSnapshot('front', register.snapshot.value!);
         register.addSampleSale();
         expect(await register.sales.holdCart(), isTrue);
         final old = await register.requestedBill();
         register.sales.resumeBill(old);
         register.sales.selectCustomer('local-edit');
+        if (action != 'discard') {
+          final iced = register.sales.cart.last.product;
+          register.sales.add(CartLine(iced, quantity: 2));
+          register.sales.add(CartLine(iced, note: 'Less ice'));
+        }
         await register.sales.flushCart();
-        // Simulate another station requesting this bill after it was opened.
+        await register.sales.loadCart(register.operator.value!);
+        // A second station updates the bill while this draft is still open.
+        final remote = jsonObjectFromString(old.payload);
+        if (action == 'existing') {
+          (remote['lines'] as List).last['quantity'] = 4;
+        }
         await register.database.holdBill(
           id: old.id,
           profileId: old.profileId,
           tableId: old.tableId,
           revision: old.revision,
           payload: {
-            ...jsonObjectFromString(old.payload),
-            'status': 'bill_requested',
-            'table_status': 'bill_requested',
+            ...remote,
+            if (action != 'existing' && action != 'pending bill')
+              ...{'status': 'bill_requested', 'table_status': 'bill_requested'},
           },
         );
         await register.requestedBill();
+        if (action == 'legacy') {
+          final draft = (await register.database.cartDraft('owner', 'front'))!;
+          final payload = jsonObjectFromString(draft.payload)..remove('saved_line_quantities');
+          await register.database.saveCartDraft(
+            operatorId: 'owner', profileId: 'front', billId: old.id, payload: jsonEncode(payload),
+          );
+          await register.sales.loadCart(register.operator.value!);
+        }
         register.tab.value = RegisterController.tablesTab;
         return register;
       }))!;
       addTearDown(Get.reset);
-      final latest = register.heldBills.single;
+      var latest = register.heldBills.single;
+      if (action == 'closed') {
+        await tester.runAsync(() async {
+          await register.database.discardHeldBill(latest.id, latest.profileId, latest.revision);
+          register.heldBills.clear();
+        });
+      }
       expect(register.sales.activeHeldBill, isNull);
       await tester.pumpWidget(
         GetMaterialApp(
@@ -192,16 +230,28 @@ void main() {
         of: find.byType(TablePlanView),
         matching: find.text(destination),
       );
-      final prompt = find.text('table_discard_stale_cart'.tr);
+      final prompt = find.text('stale_draft_title'.tr);
+      var pendingFinished = true;
+      bool finishedOpening() => pendingFinished && !Get.find<SaleController>().openingTable.value;
       Future<void> tapCard() async {
-        await tester.tap(card);
+        if (action == 'pending bill') {
+          pendingFinished = false;
+          register.sales.openPendingOrder(latest.id).then((_) => pendingFinished = true);
+        } else {
+          await tester.tap(card);
+        }
         await waitFor(() => prompt.evaluate().isNotEmpty);
         expect(find.text('Reload the bill'), findsNothing);
       }
 
       await tapCard();
+      if (action != 'discard') {
+        expect(find.text('Less ice'), findsOneWidget);
+        expect(find.textContaining('2 ×'), action == 'legacy' ? findsNothing : findsOneWidget);
+        if (action == 'legacy') expect(find.text('stale_draft_legacy_quantities'.tr), findsOneWidget);
+      }
       await tester.tap(find.widgetWithText(TextButton, 'Back'));
-      await waitFor(() => !Get.find<SaleController>().openingTable.value);
+      await waitFor(finishedOpening);
       await tester.pumpAndSettle();
       expect(prompt, findsNothing);
       expect(register.sales.activeBillId, latest.id);
@@ -209,15 +259,55 @@ void main() {
       expect(find.byType(TablePlanView), findsOneWidget);
 
       await tapCard();
-      await tester.runAsync(() async {
-        await tester.tap(find.widgetWithText(FilledButton, 'Discard'));
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
-      await waitFor(() => !Get.find<SaleController>().openingTable.value);
+      if (action == 'changed again') {
+        await tester.runAsync(() async {
+          await register.database.holdBill(
+            id: latest.id, profileId: latest.profileId, tableId: latest.tableId,
+            revision: latest.revision, payload: jsonObjectFromString(latest.payload),
+          );
+        });
+        await tester.tap(find.widgetWithText(FilledButton, 'Use unsaved items'));
+        await waitFor(() => !Get.find<SaleController>().openingTable.value);
+        await tester.pumpAndSettle();
+        expect(register.sales.customerId.value, 'local-edit');
+        expect(register.sales.cart.last.note, 'Less ice');
+        expect(register.sales.message.value, 'stale_draft_changed_again');
+        latest = register.heldBills.single;
+        await tapCard();
+      }
+      if (action == 'discard') {
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Discard'));
+      } else {
+        await tester.tap(find.widgetWithText(FilledButton, 'Use unsaved items'));
+        if (destination == 'Patio A12' && action != 'closed') {
+          await tester.pumpAndSettle();
+          expect(find.text('Which bill should receive these items?'), findsOneWidget);
+          final existing = find.widgetWithText(ListTile, 'Add to the selected bill');
+          expect(tester.widget<ListTile>(existing).enabled, action != 'new');
+          await tester.tap(action == 'new' ? find.text('New bill') : existing);
+        }
+      }
+      await waitFor(finishedOpening);
       await tester.pumpAndSettle();
       expect(register.sales.customerId.value, isNull);
       expect(register.errors, isEmpty);
-      if (destination == 'Patio A12') {
+      if (action != 'discard') {
+        final existing = action == 'existing' || action == 'pending bill';
+        expect(register.sales.tableId.value, destination == 'Patio A12' ? 'table' : 'vacant');
+        expect(register.sales.activeBillId, existing ? latest.id : null);
+        expect(register.sales.isStartingAdditionalTableBill, action == 'new');
+        final items = register.sales.cart;
+        expect(items.length, existing ? 4 : action == 'legacy' ? 1 : 2);
+        final expectedQuantity = switch (action) {
+          'existing' => 8, // Includes the other station's three added coffees.
+          'pending bill' => 5,
+          'legacy' => 1,
+          _ => 3,
+        };
+        expect(items.fold<num>(0, (sum, row) => sum + row.quantity), expectedQuantity);
+        expect(items.last.note, 'Less ice');
+        expect(items.last.order['line_key'], isNull);
+      } else if (destination == 'Patio A12') {
         expect(register.sales.activeHeldBill, latest);
         expect(register.sales.billRequested, isTrue);
         expect(find.byType(SaleCartScreen), findsOneWidget);
@@ -235,8 +325,29 @@ void main() {
         await tester.runAsync(
           () => register.database.heldBill('front', latest.id),
         ),
-        latest,
+        action == 'closed' ? isNull : latest,
       );
+      if (action != 'discard') {
+        // Reopen from disk, then save through the ordinary hold command.
+        final saved = () async {
+          await register.sales.loadCart(register.operator.value!);
+          final note = register.sales.cart.last.note;
+          final held = await register.sales.holdCart();
+          final bills = await register.database.watchHeldBills(profileId: 'front').first;
+          return (note, held, bills);
+        }();
+        var finished = false;
+        final verified = saved.whenComplete(() => finished = true);
+        await waitFor(() => finished);
+        final (note, held, bills) = await verified;
+        expect(note, 'Less ice');
+        expect(held, isTrue, reason: register.errors.toString());
+        final existing = action == 'existing' || action == 'pending bill';
+        expect(bills.length, existing || action == 'closed' ? 1 : 2);
+        final recovered = bills.singleWhere((bill) =>
+            jsonRows(jsonObjectFromString(bill.payload)['lines']).any((row) => row['note'] == 'Less ice'));
+        expect(recovered.id == latest.id, existing);
+      }
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
       await tester.pumpAndSettle();
@@ -310,6 +421,8 @@ void main() {
           expect(tester.takeException(), isNull);
           await tester.pumpWidget(const SizedBox());
           await tester.pumpAndSettle();
+          // The desktop customer display waits up to two seconds for native shutdown.
+          await tester.pump(const Duration(seconds: 2));
           return;
         }
         expect(register.tab.value, source);

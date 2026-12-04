@@ -8,6 +8,13 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:get/get.dart';
 import 'package:path_provider/path_provider.dart';
 
+enum AdminCatalogPage {
+  posMenus('/menus', 'manage_pos_menus');
+
+  const AdminCatalogPage(this.path, this.title);
+  final String path, title;
+}
+
 class AdminControlView extends StatefulWidget {
   const AdminControlView({
     super.key,
@@ -15,12 +22,14 @@ class AdminControlView extends StatefulWidget {
     this.openPosProfiles = false,
     this.setupCode,
     this.onRetry,
+    this.catalogPage,
   });
 
   final VoidCallback onClose;
   final bool openPosProfiles;
   final String? setupCode;
   final VoidCallback? onRetry;
+  final AdminCatalogPage? catalogPage;
 
   static Future<void> openSetup(BuildContext context, {String? setupCode}) =>
       Navigator.of(context).push<void>(
@@ -67,11 +76,13 @@ class _AdminControlViewState extends State<AdminControlView> {
   bool _ready = false;
   late bool _login = widget.setupCode == null;
   bool _failed = false;
+  bool _openCatalogAfterLogin = false;
   int _progress = 0;
 
   @override
   void initState() {
     super.initState();
+    _openCatalogAfterLogin = _login && widget.catalogPage != null;
     if (_url != null) _start();
   }
 
@@ -109,6 +120,7 @@ class _AdminControlViewState extends State<AdminControlView> {
       _failed = false;
       _preparing = true;
       _progress = 0;
+      _openCatalogAfterLogin = login && widget.catalogPage != null;
     });
     _start();
   }
@@ -153,13 +165,15 @@ class _AdminControlViewState extends State<AdminControlView> {
   Widget _browser(Uri origin) {
     final code = _login ? null : widget.setupCode;
     final marker = widget.openPosProfiles ? 'pos_setup' : 'pos_control';
+    final catalog = widget.catalogPage;
+    final destination = catalog == null ? origin : origin.resolve(catalog.path);
     final url = _login
         ? origin.resolve(
             widget.openPosProfiles ? '/login?next=posProfiles' : '/login',
           )
         : widget.openPosProfiles
         ? origin.resolve('/selling/pos-profiles')
-        : origin;
+        : destination;
     final entry = WebUri(
       (code == null ? url : url.replace(fragment: marker)).toString(),
     );
@@ -203,6 +217,28 @@ class _AdminControlViewState extends State<AdminControlView> {
         isInspectable: false,
       ),
       onWebViewCreated: (web) => _web = web,
+      onUpdateVisitedHistory: (web, next, _) async {
+        if (!_isCurrent(web) ||
+            !_openCatalogAfterLogin ||
+            next == null ||
+            next.scheme != origin.scheme ||
+            next.host != origin.host ||
+            next.port != origin.port ||
+            const {'/login', '/workspace-unavailable'}.contains(next.path) ||
+            (Platform.isAndroid && _androidBootstrap)) {
+          return;
+        }
+        _openCatalogAfterLogin = false;
+        if (next.path != destination.path) {
+          try {
+            await web.loadUrl(
+              urlRequest: URLRequest(url: WebUri(destination.toString())),
+            );
+          } catch (_) {
+            if (_isCurrent(web)) _loadFailed();
+          }
+        }
+      },
       onLoadStop: (web, _) async {
         if (!_isCurrent(web) || _ready) return;
         if (_androidBootstrap) {
@@ -300,7 +336,7 @@ class _AdminControlViewState extends State<AdminControlView> {
             tooltip: 'back'.tr,
             onPressed: _back,
           ),
-          title: Text('admin_control'.tr),
+          title: Text((widget.catalogPage?.title ?? 'admin_control').tr),
           trailing: IconButton(
             icon: const Icon(Icons.close),
             tooltip: 'close'.tr,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../ui/store_device_dialog.dart';
+import '../../core/telegram_notifications.dart';
 import '../../ui/local_transaction_reset_dialog.dart';
 import '../../shared/detail_dialog.dart';
 import '../../shared/app_version_label.dart';
@@ -15,9 +16,11 @@ import 'widgets/label_sticker_setting.dart';
 import 'widgets/station_name_card.dart';
 import 'widgets/device_mode_card.dart';
 import 'widgets/currency_rounding_card.dart';
+import 'widgets/exchange_rate_card.dart';
 import 'widgets/working_day_and_shift_report_setting.dart';
 import '../customer_display/widgets/customer_display_setting.dart';
 import 'widgets/settings_row.dart';
+import 'widgets/telegram_notification_setting.dart';
 
 class SettingScreen extends GetView<SettingController> {
   const SettingScreen({super.key});
@@ -26,6 +29,8 @@ class SettingScreen extends GetView<SettingController> {
   Widget build(BuildContext context) => Obx(() {
     final register = controller.service.register;
     if (!register.canAccessSettings) return const SizedBox.shrink();
+    final profileContext = register.snapshot.value?['context'];
+    final telegram = PosTelegramSettings.fromContext(profileContext);
 
     SettingsRow setting(
       IconData icon,
@@ -42,12 +47,13 @@ class SettingScreen extends GetView<SettingController> {
     final device = _SettingsGroup('settings_this_register'.tr, [
       DeviceModeCard(register: register),
       StationNameCard(database: register.database),
-      setting(
-        Icons.connected_tv_outlined,
-        'cd_title',
-        'cd_settings_hint',
-        () => showDetailDialog(context, (_) => const CustomerDisplaySetting()),
-      ),
+      if (register.posFeatureEnabled('customer_display'))
+        setting(
+          Icons.connected_tv_outlined,
+          'cd_title',
+          'cd_settings_hint',
+          () => showDetailDialog(context, (_) => const CustomerDisplaySetting()),
+        ),
     ]);
     final sales = _SettingsGroup('settings_sales_payments'.tr, [
       setting(
@@ -56,9 +62,12 @@ class SettingScreen extends GetView<SettingController> {
         'sell_screen_settings_hint',
         () => Get.find<SaleController>().openScreenSettings(),
       ),
+      ExchangeRateCard(register: register),
       CurrencyRoundingCard(register: register),
     ]);
     final network = _SettingsGroup('settings_store_network'.tr, [
+      if (telegram.events.isNotEmpty && register.installation.value != null)
+        TelegramNotificationSetting(register: register),
       setting(
         Icons.dns_outlined,
         'offline_pos_server',

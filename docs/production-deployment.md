@@ -109,9 +109,10 @@ ADMIN_APP_URL = "https://pos-admin.aagj7.com"
 ```
 
 The production KV namespace is already configured as
-`36a52e3abba94a4e87a5d35ad505cf10`. It caches one public catalog per business
-slug and is invalidated automatically when that business updates its profile,
-categories, menu items, ordering, or banners.
+`36a52e3abba94a4e87a5d35ad505cf10`. It holds versioned QR menus, POS catalog
+pages and Control catalog data. Apply D1 migrations before deploying the
+Worker. See [API read caching](cloudflare-setup.md#api-read-caching) for the
+cache scopes and verification steps.
 
 ### Optional but recommended: direct R2 image delivery
 
@@ -202,7 +203,12 @@ Pop-Location
 
 `No migrations to apply` is a successful result. Never use `--local` for the production database.
 
-This source version requires migrations through `0133_sale_created_source.sql` before the API Worker is updated. Migration 0133 adds immutable `sales.created_source` (`pos` or `admin`) and an index for source filtering. Existing backend creates are identified by successful Admin create commands; POS sales remain POS-created even when Admin has taken over their payment workflow. Migration 0132 adds `sales.activity_json` with empty attachment and comment arrays; existing sales keep their financial values. Migration 0131 adds branch tax settings with empty defaults and a revision counter. Keep the Product category series migration (0130) and the category revenue-group migration (0129) applied as well.
+This source version requires migrations through `0147_tenant_forward_price_reference.sql`
+before the API Worker is updated. Migration 0145 rejects existing cross-business references and adds tenant ownership guards; it does not repair or delete customer records. Migration 0146 adds hashed Control login limit buckets. Migration 0147 preserves older registration write ordering while enforcing both ends of a default-price reference. Apply these migrations before the new Worker so login can access its table. The chain includes the customer directory
+revision (0136), customer credit (0137 and 0139), and the read-path indexes and
+online-order revision (0138). Follow [POS rollout and verification](cloudflare-setup.md#pos-rollout-and-verification)
+when updating registers. Migration 0133 records whether POS or Admin created
+each sale and adds an index for source filtering.
 
 Sale attachments use the separate `SALE_ATTACHMENTS` R2 binding. Before the first deployment of this version, create its bucket with `npx wrangler r2 bucket create angkor-emenu-sale-attachments` if it does not exist. Keep this bucket private: do not enable an r2.dev URL or attach a public custom domain. The existing public `MEDIA` bucket remains for catalog images. Attachment downloads go through the authenticated sale API; internal comments and attachment metadata are excluded from public invoice shares.
 

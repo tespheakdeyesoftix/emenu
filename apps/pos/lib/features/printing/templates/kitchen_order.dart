@@ -31,6 +31,7 @@ class KitchenOrderTemplate {
 
   KitchenOrderTemplate({
     this.title = 'Kitchen Order',
+    this.showTitle = true,
     this.language = 'km',
     this.dateFormat = defaultDateFormat,
     this.rowSize = 12,
@@ -44,13 +45,14 @@ class KitchenOrderTemplate {
   final String title, language;
   final String dateFormat;
   final int rowSize;
-  final bool actualPrinter;
+  final bool showTitle, actualPrinter;
   final String voidLabel;
   final bool strikeDeletedItems;
   final Set<KitchenField> fields;
 
   factory KitchenOrderTemplate.fromJson(Json json) => KitchenOrderTemplate(
     title: json['title'] as String? ?? 'Kitchen Order',
+    showTitle: json['show_title'] != false,
     language: json['language'] == 'en' ? 'en' : 'km',
     dateFormat: dateFormats.containsKey(json['date_format'])
         ? json['date_format'] as String
@@ -68,6 +70,7 @@ class KitchenOrderTemplate {
 
   Json toJson() => {
     'title': title,
+    'show_title': showTitle,
     'language': language,
     'date_format': dateFormat,
     'row_size': rowSize,
@@ -107,7 +110,8 @@ class KitchenOrderTemplate {
     'date_format': dateFormat,
     'size_pt': 10,
     'blocks': [
-      {'text': '{{kot.title}}', 'align': 'center', 'bold': true, 'size_pt': 16},
+      if (showTitle)
+        {'text': '{{kot.title}}', 'align': 'center', 'bold': true, 'size_pt': 16},
       {'text': '{{kot.sale_reference}}', 'align': 'center'},
       if (fields.contains(KitchenField.printer))
         {'text': '{{kot.printer}}', 'align': 'center'},

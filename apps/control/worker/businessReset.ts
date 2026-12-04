@@ -17,7 +17,7 @@ const quote = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 const fail = (status: number, error: string, code?: string) => ({ ok: false as const, status, error, code });
 const success = <T>(data: T) => ({ ok: true as const, data });
 
-type Target = { name: string; where: string };
+type Target = { name: string; where: string; backupOnly?: boolean };
 type SnapshotChunk = { query: string; content: string };
 type Snapshot = Target & { columns: string[]; chunks: SnapshotChunk[]; count: number; tail: string };
 type ChunkResult = { count: number; bytes: number; lastRowid: string | null; content: string | null };
@@ -25,7 +25,7 @@ type ChunkResult = { count: number; bytes: number; lastRowid: string | null; con
 function targetsFor(scope: string, selections: Set<unknown>, profileId: string) {
   const selected = (key: string) => selections.has(key);
   const targets: Target[] = [];
-  const add = (name: string, where = own) => targets.push({ name, where });
+  const add = (name: string, where = own, backupOnly = false) => targets.push({ name, where, backupOnly });
   const resetScope = scope === "business" ? own : branchOnly;
   const profileScope = `${resetScope}${profileId ? " AND profile_id=?3" : ""}`;
   const workingDays = selected("workingDays");
@@ -73,6 +73,18 @@ function targetsFor(scope: string, selections: Set<unknown>, profileId: string) 
   }
   if (selected("sales") || cashierShifts) {
     const saleIds = `SELECT id FROM sales WHERE ${salesWhere}`;
+    // Repayment history blocks deletion; still include its (possibly empty)
+    // dependency table, and the customer balances changed by charge triggers.
+    add("customer_repayment_allocations", `${own} AND sale_id IN (${saleIds})`, true);
+    add("customer_credit_balances", `${own} AND customer_id IN (SELECT customer_id FROM sales WHERE ${salesWhere})`, true);
+    // Deleting a sale unlinks its booking and appends booking history through
+    // the FK/audit triggers. Sign and export that state without deleting it.
+    if (!bookings) {
+      const linkedBookings = `SELECT id FROM bookings WHERE ${own} AND sale_id IN (${saleIds})`;
+      add("booking_history", `booking_id IN (${linkedBookings})`, true);
+      add("booking_tables", `booking_id IN (${linkedBookings})`, true);
+      add("bookings", `${own} AND sale_id IN (${saleIds})`, true);
+    }
     // Resolve response IDs through each table's primary key rather than walking
     // every sale for every saved command. Split and nested responses also match.
     // CROSS JOIN keeps json_tree first; SQLite may reverse an ordinary join and
@@ -105,7 +117,11 @@ function targetsFor(scope: string, selections: Set<unknown>, profileId: string) 
     add("cashier_shifts", shiftsWhere);
   }
   if (workingDays) add("working_days", daysWhere);
-  if (bookings) add("bookings", branchOnly);
+  if (bookings) {
+    add("booking_history", `booking_id IN (${bookingIds})`);
+    add("booking_tables", `booking_id IN (${bookingIds})`);
+    add("bookings", branchOnly);
+  }
   if (tables) add("restaurant_tables", branchOnly);
   if (selected("tableGroups")) add("table_groups", branchOnly);
   if (selected("analytics")) add("analytics_events", branchOnly);
@@ -212,15 +228,15 @@ function scopeBindings(sql: string, businessId: string, branchId: string, profil
 async function snapshotSignature(secret: string, metadata: unknown[], snapshots: Snapshot[], signature?: string) {
   const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
   const manifests = [];
-  for (const { name, columns, chunks, tail } of snapshots) {
+  for (const { name, columns, chunks, tail, backupOnly } of snapshots) {
     const hashes = [];
     for (const { query, content } of chunks) {
       const hash = await crypto.subtle.digest("SHA-256", encoder.encode(content));
       hashes.push([query, Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("")]);
     }
-    manifests.push([name, columns, tail, hashes]);
+    manifests.push([name, columns, tail, hashes, Boolean(backupOnly)]);
   }
-  const content = encoder.encode(JSON.stringify(["business-data-reset-v3", metadata,
+  const content = encoder.encode(JSON.stringify(["business-data-reset-v4", metadata,
     manifests]));
   if (signature) {
     const bytes = Uint8Array.from(signature.match(/../g) ?? [], (part) => Number.parseInt(part, 16));
@@ -329,12 +345,18 @@ export async function resetBusinessData(
     error: resettingOperations ? "This POS working day, shift or sale was cleared by an administrator."
       : "This POS sale was cleared by an administrator.",
   });
-  if (sendDeletedWebhooks && !targets.some(({ name }) => name === "orders" || name === "bookings"))
+  if (sendDeletedWebhooks && !targets.some(({ name, backupOnly }) => !backupOnly && (name === "orders" || name === "bookings")))
     return fail(400, "Select a reset that removes orders or bookings to send Deleted webhooks.");
   const ownership = tenantChecks(targets);
   const blockers = menus && await db.prepare(`SELECT ${remainingMenuOrders} AS inUse`).bind(businessId).first<number>("inUse")
     ? ["Saved orders outside this reset still reference these menus."]
     : [];
+  if (sales) {
+    const creditHistory = `SELECT 1 FROM customer_repayment_allocations WHERE business_id=?1
+      AND sale_id IN (SELECT id FROM sales WHERE ${sales.where}) LIMIT 1`;
+    if (await db.prepare(creditHistory).bind(...scopeBindings(creditHistory,businessId,branchId,profileId)).first())
+      blockers.push('Customer repayment history references these sales. Keep these invoices to preserve the collection audit trail.');
+  }
   if (ownership.length) {
     const sql = `SELECT (${ownership.join(" AND ")}) AS valid`;
     if (!await db.prepare(sql).bind(...scopeBindings(sql, businessId, branchId, profileId)).first<number>("valid"))
@@ -349,7 +371,7 @@ export async function resetBusinessData(
   if (deleting && blockers.length) return fail(409, blockers[0]);
   const snapshots = await readSnapshot(db, targets, businessId, branchId, profileId);
   if (!snapshots) return fail(413, "This backup is too large. Select fewer data types and try again.");
-  const counts = snapshots.map(({ name, count }) => ({ name, count }));
+  const counts = snapshots.filter(({ backupOnly }) => !backupOnly).map(({ name, count }) => ({ name, count }));
   if (sendDeletedWebhooks && counts.reduce((total, { name, count }) =>
     total + (name === "orders" || name === "bookings" ? count : 0), 0) > 100) {
     const limit = "Deleted webhooks are limited to 100 orders and bookings combined. Turn off Deleted webhooks and prepare a fresh backup.";
@@ -366,8 +388,8 @@ export async function resetBusinessData(
       branch, profile, expiresAt, blockers,
       token: hasRows && !blockers.length
         ? `${expiresAt}.${await snapshotSignature(env.AUTH_PEPPER, metadata, snapshots)}` : null,
-      tables: snapshots.map(({ name, columns, chunks }) => ({
-        name, columns,
+      tables: snapshots.map(({ name, columns, chunks, backupOnly }) => ({
+        name, columns, ...(backupOnly ? { backupOnly: true } : {}),
         rows: chunks.flatMap(({ content }) => (JSON.parse(content) as (string | number | null)[][][]).map((row) => row.flat())),
       })),
     };
@@ -403,15 +425,15 @@ export async function resetBusinessData(
       audit,
       ...verifyChecks,
       ...verifyChunks,
-      ...(sendDeletedWebhooks ? targets.flatMap(({ name, where }) =>
-        name === "orders" || name === "bookings"
+      ...(sendDeletedWebhooks ? targets.flatMap(({ name, where, backupOnly }) =>
+        !backupOnly && (name === "orders" || name === "bookings")
           ? [captureWebhook(db, name, "deleted", `(${where}) AND ${guarded}`, [businessId, branchId, profileId, auditId])]
           : []) : []),
       ...(sales ? [db.prepare(`UPDATE cashier_shifts SET activity_revision=activity_revision+1
         WHERE business_id=?1 AND closed_at IS NULL AND id IN (
           SELECT shift_id FROM sales WHERE ${sales.where}
         ) AND ${guarded}`).bind(businessId, branchId, profileId, auditId)] : []),
-      ...snapshots.filter(({ name }) => name !== "pos_profiles").map(({ name, where, chunks, columns }) => {
+      ...snapshots.filter(({ name, backupOnly }) => name !== "pos_profiles" && !backupOnly).map(({ name, where, chunks, columns }) => {
         // Keep idempotency keys so old POS retries cannot recreate cleared records.
         const statement = name === "pos_commands"
           ? `UPDATE pos_commands SET response_status=410,response_json='${commandReset}'`

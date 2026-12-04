@@ -11,7 +11,7 @@ export function tableAmounts(table: TablePlanTable): TablePlanAmount[] {
   for (const sale of table.sales)
     amounts.set(
       sale.currency,
-      (amounts.get(sale.currency) || 0) + sale.total_minor + sale.tip_minor,
+      (amounts.get(sale.currency) || 0) + (sale.balance_minor ?? sale.total_minor + sale.tip_minor),
     );
   return [...amounts].map(([currency, amount_minor]) => ({
     currency,
@@ -20,7 +20,7 @@ export function tableAmounts(table: TablePlanTable): TablePlanAmount[] {
 }
 export function safeTableLayout(
   value: unknown,
-  tables: TablePlanTable[],
+  tables: ReadonlyArray<Pick<TablePlanTable, "id">>,
 ): TablePlanLayout | null {
   if (!value || typeof value !== "object") return null;
   const layout = value as TablePlanLayout;
@@ -78,7 +78,7 @@ export function tablePlanSections(
         (table) =>
           (!status ||
             (status === "occupied"
-              ? table.sales.length > 0
+              ? table.status === "occupied" || table.status === "bill_requested"
               : table.status === status)) &&
           (!needle ||
             [

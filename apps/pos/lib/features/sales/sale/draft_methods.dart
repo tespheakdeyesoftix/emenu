@@ -63,6 +63,19 @@ extension SaleDraftMethods on SaleService {
     final lines = jsonRows(saved['lines']);
     if (draft.billId case final String id) {
       _activeBill.value = (id: id, revision: saved['bill_revision'] as int);
+      final baseline = saved['saved_line_quantities'];
+      if (baseline is Map) {
+        _savedLineQuantities = Map<String, num>.from(baseline);
+      } else {
+        final original = heldBills.where((bill) => bill.id == id).firstOrNull ??
+            await database.heldBill(profileId, id);
+        if (!identical(operator.value, actor)) return;
+        if (original != null && original.revision == saved['bill_revision']) {
+          _savedLineQuantities = CartLine.savedQuantities(
+            jsonObjectFromString(original.payload),
+          );
+        }
+      }
       if (lines.any((row) => row['status'] == null)) {
         final bill =
             heldBills.where((bill) => bill.id == id).firstOrNull ??
@@ -129,6 +142,7 @@ extension SaleDraftMethods on SaleService {
     final payload = (items.isNotEmpty || _hasBillDetails)
         ? jsonEncode({
             'bill_revision': bill?.revision,
+            if (bill != null) 'saved_line_quantities': ?_savedLineQuantities,
             ..._cartSaleFields,
             'price_list_rule_id': ?selectedPriceListRule,
             'tax_rule': ?_selectedTaxRule.value,

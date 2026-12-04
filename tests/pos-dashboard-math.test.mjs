@@ -26,6 +26,24 @@ test('dashboard converts saved direct/reciprocal exchange rates in integer minor
   assert.equal(convert(100000000001, 'USD', 'KHR', 'USD', '4000'), 4000000000040);
   assert.throws(() => convert(1.5, 'USD', 'KHR', 'USD', '4000'), /Invalid monetary/);
 });
+test('dashboard converts 60- and 78-place 1/4027 snapshots without dropping financial totals', () => {
+  const convert = math.convertDashboardMoney;
+  for (const rate of [
+    '0.000248323814253786938167370250807052396324807549043953315123',
+    '0.000248323814253786938167370250807052396324807549043953315122920288055624534393',
+  ]) {
+    assert.equal(convert(4027, 'KHR', 'USD', 'KHR', rate), 100);
+    assert.equal(convert(100, 'USD', 'KHR', 'KHR', rate), 4027);
+    assert.equal(convert(-4027, 'KHR', 'USD', 'KHR', rate), -100);
+    assert.equal(convert(-100, 'USD', 'KHR', 'KHR', rate), -4027);
+    assert.equal(convert(4027000000, 'KHR', 'USD', 'KHR', rate), 100000000);
+    assert.equal(convert(100000000, 'USD', 'KHR', 'KHR', rate), 4027000000);
+    const denominator = 4027n;
+    const expected = Number((100000000000n * 100n + denominator / 2n) / denominator);
+    assert.equal(convert(100000000000, 'KHR', 'USD', 'KHR', rate), expected);
+    assert.equal(convert(4027, 'KHR', 'USD', 'KHR', rate + '1'.repeat(81 - rate.length)), null);
+  }
+});
 test('dashboard allocates only to discount-eligible lines and preserves signed exact remainders', () => {
   const line = (subtotal, discount = 0, eligible = 1) => ({ subtotal_minor: subtotal, discount_minor: discount, allow_discount: eligible, discount_bps: null });
   const lines = [line(101), line(101), line(100, 10), line(100, 0, 0)];

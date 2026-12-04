@@ -1,8 +1,38 @@
 # eMenu POS API v1
 
+## POS exchange-rate history
+
+Manage business-wide POS rates in **Selling → Exchange Rates**. Each change adds an immutable `currency_exchanges` record; correct an incorrect rate by adding another record. The Business Information exchange-rate setting continues to control the public eMenu site.
+
+`GET /api/admin/pos/currency-exchanges?page=1&page_size=50` returns `currency_exchanges`, `page`, `page_size`, `has_more`, and `current_rate`. History is ordered by `created_at DESC`, with insertion order breaking timestamp ties. Each record includes `id`, `from_currency`, `to_currency`, numeric `exchange_rate`, exact-text `exchange_rate_decimal` and `inverse_rate_decimal`, `created_at`, `created_by`, and `created_by_name`. Timestamps are UTC ISO strings. The admin UI displays dates day first in the business time zone.
+
+`POST /api/admin/pos/currency-exchanges` requires an admin bearer session, an active subscription, and a stable `Idempotency-Key`. The admin form fixes From to the business main currency and To to the secondary currency; it always asks for **KHR per 1 USD**. Send `{"base_currency":"KHR","khr_per_usd":"4100"}`. A USD main currency stores `4100` directly; a KHR main currency stores `1/4100` calculated to 60 decimal places, with the exact entered `4100` retained in `inverse_rate_decimal`. Entering `4010` uses `1/4010`. Quote inputs range from 1 through 1,000,000,000. If the supplied base currency no longer matches the business, the API returns 409 `SETTINGS_CHANGED`; reopen the form. Business, date and actor are assigned by the server. A new record returns 201; retrying the same operation returns the original record with 200. Reusing the key with different data returns 409. PUT, PATCH and DELETE are unavailable, and database triggers prevent editing or deleting history independently of the API.
+
+For compatible callers, the original body containing only `from_currency`, `to_currency`, and `exchange_rate` remains accepted. That form means **1 from-currency = rate to-currency**, supports distinct USD/KHR pairs, and accepts positive rates from `0.000000001` through `1000000000`. It does not automatically invert the supplied quote. Do not mix the two request shapes. Send decimal text to preserve precision.
+
+These management routes inherit owner/manager and authorized Super Admin support access, tenant isolation, POS subscription eligibility, and the Selling module/`currencyExchange` page visibility rules. Tenant deletion may remove its complete history with the business.
+
+**Users and Permissions → Items & pricing → Allow change currency exchange rate** controls `allow_change_currency_exchange_rate` in the existing users permission JSON. Owners always have the grant; staff and managers default to false until explicitly enabled. Both admin and register exchange-rate writes enforce the current grant and return 403 `PERMISSION_DENIED` when denied. Revoking it takes effect on existing sessions; old admin clients that omit this new field preserve its saved value. Reading the current rate remains available. Authorized Super Admin support sessions retain their existing support access. The admin history response includes `can_change_exchange_rate`, which controls whether the Add action is shown. No schema migration is needed.
+
+Every signed-in operator can use **Sell or Table plan → ⋮ → Change exchange rate**. Owners can also open the editor from **Settings → Sales & payments**. `POST /api/integrations/pos/v1/settings/exchange-rate` accepts `{"base_currency":"KHR","khr_per_usd":"4100"}` and a stable `Idempotency-Key`. Enter riel per US dollar from 1 through 1,000,000,000. A USD-based business saves the entered rate directly. A KHR-based business saves its reciprocal and keeps the exact entered quote in `inverse_rate_decimal`. The server takes the actor ID and name from the authenticated account. Reopen the editor if the base currency has changed.
+
+Each successful insert from Control or POS sends `exchange_rate.changed` on the native POS WebSocket to signed-in registers across the business. A register reads the latest quote from `GET /api/integrations/pos/v1/settings/exchange-rate`. Regular register refreshes also pick up missed changes.
+
+Rate inputs accept at most 80 characters, including the decimal point; a plain `0.…` quote can therefore contain up to 78 decimal places. The exact entered decimal is stored as TEXT, and reciprocal quotes are calculated with integer arithmetic to 60 decimal places. Send rates as JSON strings, since a JSON number may already have lost precision before reaching the API. For `1 KHR = 1/4027 USD`, prefer entering `from_currency: "USD"`, `to_currency: "KHR"`, `exchange_rate: "4027"` to preserve the exact source quote. The derived KHR-to-USD context rate is `0.000248323814253786938167370250807052396324807549043953315123`. The fraction has an infinite decimal expansion; a finite reciprocal is an approximation. Literal fractions such as `"1/4027"` are not accepted as rate input.
+
+`GET /api/integrations/pos/v1/context` retains the existing `business.secondary_exchange_rate` decimal-string field. It now resolves the latest exchange record for the authenticated business, converting direction when needed to match `business.currency` → `business.secondary_currency`. With no history, it falls back to the existing business rate. The admin `current_rate` also reports `source` (`history` or `business`), `record_id` and `created_at`; prefer `exchange_rate_decimal` over its numeric convenience value. New online sales and cashier shifts use the same resolved rate. Existing sales, shifts, refunds and imported offline snapshots retain their saved rates. The register, payment dialog, receipt previews and reprints show the reciprocal when the saved rate is below one. For example, a KHR-based rate of `0.00025` displays as `1 USD = 4,000 KHR`. Displayed quotes use up to six fractional digits. Conversion uses the saved decimal.
+
+The additive local schema changes are `0141_currency_exchanges.sql`, `0142_pos_exchange_rate_precision.sql`, and `0143_business_exchange_rate_precision.sql`. The latter two retain exact decimal quotes alongside legacy numeric values; old history rows continue to use their existing values. The latest-rate lookup uses the business/date index rather than scanning history.
+
 Use this API to connect a register to eMenu. The register selects a POS profile, reads the eligible catalog, saves open bills, and records completed payments. The profile determines which branch, tables, and operating controls the register uses. Register apps render and print receipts and handle payment processing.
 
 The [OpenAPI 3.1 contract](pos-api.openapi.json) defines the complete request and response shapes. The [catalog sync](pos-catalog-sync.md) and [online order](pos-online-orders.md) integrations use their existing endpoints and credentials.
+
+## Native POS bookings
+
+Admin Control sale details (`GET /api/admin/pos/sales/{id}`) include a nullable `booking` card summary with `id`, `status`, `arrivalDate`, `arrivalTime`, and `pax`. The indexed sale link is scoped to the current business and branch and read live so booking status changes remain visible even when bill data is cached. Opening the card reads the existing single-booking workspace endpoint and follows Bookings page permissions; private guest contact details and notes are not included in the card payload. Public invoice shares do not include booking data.
+
+A register can list branch arrivals, resume a check-in, link the existing POS sale and check a party out. The operation holds the primary and combined tables together. The booking handoff guide covers current prices, revisions, stable sale keys and recovery after a lost response. [Booking handoff for POS registers](booking-pos-api.md)
 
 ## Native POS online orders
 
@@ -11,6 +41,7 @@ Use the current profile-bound POS session for these routes under `/api/integrati
 | Method and path | Purpose |
 | --- | --- |
 | `GET /online-orders?posting_date_from=YYYY-MM-DD` | Page through orders dated on or after the current POS working date in the profile branch |
+| `GET /online-orders?status=submitted&posting_date_before=YYYY-MM-DD&include_total=0` | Poll earlier pending orders. Revalidate with the page ETag and follow `has_more` when the list changes. |
 | `GET /online-orders/{id}` | Read the order header, line IDs, portions, price lists, modifiers and notes |
 | `PATCH /online-orders/{id}` | Accept, complete or cancel; accepted item reviews include every line's accepted/rejected decision |
 | `GET /online-orders/ws` | Upgrade to WebSocket for branch-scoped `order.submitted` notifications |
@@ -31,7 +62,7 @@ All routes below use the current profile-bound POS bearer token under `/api/inte
 | `GET /table-groups/{id}/layout` | Read one group's latest layout and revision |
 | `PUT /table-groups/{id}/layout` | Replace the whole layout, or clear it with `null` |
 
-GET-one and PUT return `{ "id": "patio", "name": "Patio", "branch_id": "branch-id", "table_layout_config": null, "table_layout_revision": 0 }` (with saved values after PUT). The list wraps these records in `table_groups`, with `page`, `page_size`, and `has_more`. Continue paging until `has_more` is false. Existing `GET /tables` is unchanged; join placements to its tables by `table_id == id` to obtain current labels and operational status.
+GET-one and PUT return `{ "id": "patio", "name": "Patio", "branch_id": "branch-id", "table_layout_config": null, "table_layout_revision": 0 }` (with saved values after PUT). The list wraps these records in `table_groups`, with `page`, `page_size`, and `has_more`. Continue paging until `has_more` is false. Join placements to `GET /tables` by `table_id == id` for labels, occupancy, pending bills, and assigned bookings.
 
 PUT requires `Content-Type: application/json`, `Authorization: Bearer <profile-token>`, and `Idempotency-Key: <unique-key>` (8–128 ASCII letters, digits, underscores or hyphens). Example body:
 
@@ -133,7 +164,9 @@ A profile belongs to one branch. A `PATCH` with `config` replaces the full confi
 
 ### Shared sale types
 
-Manage sale types in Admin Control under **Selling → Sale types**. The list lives once per business in `businesses.selling_settings_json.sale_types`, with stable `code`, editable `name`, `enabled`, and `sort_order`. Every profile shares the list; profiles store only `config.default_sale_type`. Initial types are `dine_in` (Dine In), `take_away` (Take Away), `delivery` (Delivery), and `pickup` (Pickup). Existing sales and profile defaults backfill to `dine_in`.
+Manage sale types in Admin Control under **Selling → Sale types**. The list lives once per business in `businesses.selling_settings_json.sale_types`, with stable `code`, editable `name`, `enabled`, `require_table`, and `sort_order`. Every profile shares the list; profiles store only `config.default_sale_type`. Initial types are `dine_in` (Dine In), `take_away` (Take Away), `delivery` (Delivery), and `pickup` (Pickup). Existing sales and profile defaults backfill to `dine_in`.
+
+`require_table` is the **Require table selection** checkbox for each type. It defaults to `false` for existing JSON records and newly added types. PUT accepts booleans only; omitting it preserves the saved value for existing codes. Admin/profile options, admin sale form context, `business.sale_types`, and `allowed_sale_types` expose the flag. This update saves and exposes the configuration only; the POS project must consume it. Existing API table validation and profile `table_mode` behavior are unchanged.
 
 Owners and managers use `GET /api/admin/pos/sale-types` and `PUT` the same endpoint with the full `sale_types` array and returned `revision`. Array order sets the display order. Stale revisions return 409. Keep existing codes and disable unused types instead of deleting them. A current or pending profile default must remain enabled. Updates preserve unrelated keys in the business selling JSON. The profile options API returns this shared list, and `GET /context` includes it under `business.sale_types`.
 
@@ -270,11 +303,15 @@ To release an assignment, close operating activity and drain the register’s jo
 
 ## Run a register
 
+`GET /context` includes the branch’s `pos_feature_setting` with boolean `booking`, `online_order`, `customer_display`, and `manage` keys. Each defaults to enabled. Super Control manages these switches under **Branches → POS features**. Existing plan, register profile, and staff permissions also apply. A disabled POS feature returns `POS_FEATURE_DISABLED` (HTTP 403) on its native POS endpoints.
+
 1. If the profile uses working days, a manager opens one with `POST /working-days` and an empty JSON object. Each branch shares one open day across its profiles. The API captures its business date and time zone at opening. For example, a day opened on November 12 in Phnom Penh keeps November 12 for sales completed after local midnight, until the manager closes it. Profiles with working days disabled use the local date at checkout.
 2. If the profile uses cashier shifts, open one with `POST /cashier-shifts`. Supply optional `opening_cash` entries with `payment_type_id`, `currency`, and `amount_minor` for methods that allow cash floats. Omitted opening balances start at zero. Each profile has one open shift at a time.
-3. Load `GET /catalog`, `GET /tables`, and `GET /customers`. The table list shows the open sale ID for this profile, if any. Another profile can have its own bill at the same physical table. Use `page` and `page_size` on paginated routes and follow `has_more`. The catalog page size applies to products. Each page includes the eligible menu or category hierarchy.
+3. Load `GET /catalog`, `GET /tables`, and `GET /customers`. The table list shows the open sale ID for this profile, if any. Another profile can have its own bill at the same physical table. A table also includes a nullable `booking` summary with `id`, `status`, `arrivalDate`, `arrivalTime`, `guestName`, `pax`, and `releaseAt`. The summary covers confirmed arrivals awaiting check-in for the branch’s local date and eligible holds around the date boundary. After check-in, open bills determine the table’s occupancy. It is available on primary and additional tables, including when they have pending bills. Use `page` and `page_size` on paginated routes and follow `has_more`. The catalog page size applies to products. Each page includes the eligible menu or category hierarchy.
 
 For a menu-based profile, send `GET /catalog?menu_id=<menu-or-submenu-id>&page=1&page_size=100` to read one menu and all of its descendants. `nodes` includes the chosen menu with `parent_id: null` and its subtree on each page. `products` includes products assigned anywhere under that menu, including directly to it, and `menu_ids` contains only assignments within that subtree. Omit `menu_id` to load the full profile catalog, or use `profile.config.default_menu_id` from `GET /context` to open the default menu. A menu outside the active profile scope returns `404`. Category-based profiles return `400` if you pass `menu_id`.
+
+Catalog browse pages, customer lists and customer-group lists return a page-specific `ETag`. A register that already holds every page can send the first page's ETag in `If-None-Match` on the same authenticated request. A `304` revalidates the complete download when every saved page shared the same revision. Compare `X-Catalog-Revision` for products and `X-Directory-Revision` for customers or groups. If a revision changes between pages, start again at page one. Older Workers without these headers support ordinary pagination.
 
 Each catalog product includes the boolean fields `allow_discount`, `allow_change_price`, `is_open_product`, and `allow_free`. Configure them in the product editor's **POS Option** tab. Discount, price changes, and free items default to enabled. Open product defaults to disabled. These fields require migration `0090_product_pos_options.sql` and the updated Worker.
 

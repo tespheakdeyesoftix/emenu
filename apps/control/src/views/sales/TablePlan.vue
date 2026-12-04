@@ -361,7 +361,7 @@
             <span class="font-semibold">{{
               saleReferenceLabel(bill)
             }}</span><span class="shrink-0 font-semibold tabular-nums">{{
-              money(bill.total_minor + bill.tip_minor, bill.currency)
+              money(bill.balance_minor ?? bill.total_minor + bill.tip_minor, bill.currency)
             }}</span>
           </div>
           <div class="flex flex-wrap items-center gap-2">

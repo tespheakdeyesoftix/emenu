@@ -32,6 +32,8 @@ abstract interface class SalesRegister {
   List<Json> get customers;
   bool get storeOperations;
   bool get storeAuthorityPending;
+  bool get hasActiveOperator;
+  bool get canAccessSettings;
   bool get needsOperatingSetup;
 
   Future<List<HeldBill>> readPendingBills(
@@ -55,6 +57,7 @@ abstract interface class SalesRegister {
   Future<Json> sendCommand(RegisterAction action, Json body);
   Future<void> refreshAfterStoreOperation();
   Future<void> refreshRegister();
+  Future<bool> refreshExchangeRate();
   void wakeSaleSync();
   void showError(Object error);
   void selectTab(int destination);

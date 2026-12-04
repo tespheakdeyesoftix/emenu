@@ -139,7 +139,8 @@ export async function manageRevenueGroups(
     OR EXISTS(SELECT 1 FROM sale_products line JOIN sales sale ON sale.id=line.sale_id WHERE sale.business_id=?1 AND line.revenue_group=?4)`;
   const result = await sql(
     db,
-    `UPDATE businesses SET selling_settings_json=json_set(selling_settings_json,'$.revenue_groups',json(?2)),updated_at=CURRENT_TIMESTAMP
+    `UPDATE businesses SET selling_settings_json=json_set(selling_settings_json,'$.revenue_groups',json(?2)),
+      menu_cache_version=menu_cache_version+1,updated_at=CURRENT_TIMESTAMP
     WHERE id=?1 AND selling_settings_json=?3${removing ? ` AND NOT (${inUse})` : ""}`,
     businessId,
     JSON.stringify(groups),

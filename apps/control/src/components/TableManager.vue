@@ -43,6 +43,7 @@
         </TextInput>
       </div>
       <Select
+        v-if="store.branches.length > 1"
         size="lg"
         variant="outline"
         v-model="selectedBranchId"
@@ -66,7 +67,7 @@
         ]"
       />
       <span class="text-sm font-semibold text-black/55">
-        {{ t("pages.tables.count", { count: filteredTables.length }) }}
+        {{ query.trim() ? t('pages.tables.pageMatches', { count: filteredTables.length }) : t("pages.tables.count", { count: tableCount }) }}
       </span>
       <div
         v-if="selectingDelete && !admin.isReadOnly"
@@ -76,7 +77,7 @@
           {{ t("tableDeletion.selected", { tables: selectedTableIds.length, groups: selectedGroupIds.length }) }}
         </span>
         <Button variant="subtle" size="lg" type="button" :disabled="busy || !filteredTables.length" @click="selectMatchingTables">
-          {{ t("tableDeletion.selectTables") }}
+          {{ t("pages.tables.selectPage") }}
         </Button>
         <Button variant="subtle" size="lg" type="button" :disabled="busy || !visibleGroups.length" @click="selectVisibleGroups">
           {{ t("tableDeletion.selectGroups") }}
@@ -116,7 +117,7 @@
         >
           <template #prefix><LayoutGrid :size="17" aria-hidden="true" /></template>{{ t("pages.tables.allTables") }}
           <template #suffix>
-          <Badge :class="!selectedGroupId ? 'bg-white/10' : 'bg-black/[.06]'" class="ml-auto rounded-full px-2 py-0.5 text-xs">{{ branchTables.length }}</Badge>
+          <Badge :class="!selectedGroupId ? 'bg-white/10' : 'bg-black/[.06]'" class="ml-auto rounded-full px-2 py-0.5 text-xs">{{ branchTableCount }}</Badge>
         </template>
         </Button>
 
@@ -274,6 +275,15 @@
             }}
           </p>
         </div>
+        <nav v-if="filteredTables.length || page > 1" class="card flex flex-wrap items-center justify-between gap-3 p-4" :aria-label="t('pages.tables.pagination')">
+          <Button variant="subtle" size="lg" :disabled="store.loading || busy || page <= 1" @click="loadPage(page - 1)">
+            {{ t('pages.orders.previous') }}
+          </Button>
+          <span class="text-sm tabular-nums text-ink-gray-6">{{ t('pages.tables.pageInfo', { page }) }}</span>
+          <Button variant="subtle" size="lg" :disabled="store.loading || busy || !hasMore" @click="loadPage(page + 1)">
+            {{ t('pages.orders.next') }}
+          </Button>
+        </nav>
       </section>
     </div>
 
@@ -301,7 +311,7 @@
       @close="closeGroup"
     >
       <form id="table-group-form" class="space-y-4" @submit.prevent="saveGroup">
-        <label v-if="!editingGroupId"><span class="label">{{ t('menus.branch') }}</span>
+        <label v-if="!editingGroupId && store.activeBranches.length > 1"><span class="label">{{ t('menus.branch') }}</span>
           <Select
             size="lg"
             variant="outline"
@@ -427,7 +437,7 @@
 import PageHeader from "./PageHeader.vue";
 import { setIdSelected } from "../utils/selection";
 import { Badge, Alert, Button, Checkbox, Select, TextInput, Spinner } from "frappe-ui";
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   Armchair,
@@ -445,21 +455,20 @@ import MenuActionPopover from "./MenuActionPopover.vue";
 import ModalPanel from "./ModalPanel.vue";
 import { useAdminStore } from "../stores/admin";
 import { useQrDesignStore } from "../stores/qrDesigns";
+import { useTableManagementList } from "../composables/useTableManagementList";
 import type { RestaurantTable, TableGroup } from "../types/qrDesign";
 
 const admin = useAdminStore();
 const store = useQrDesignStore();
 const { t } = useI18n();
-const query = ref("");
-const selectedBranchId = ref("");
-const selectedGroupId = ref("");
+const { query, selectedBranchId, selectedGroupId, loadError, visibleGroups, branchTableCount, tableCount,
+  filteredTables, matchesBranch, page, hasMore, loadPage, loadTables } = useTableManagementList(store);
 const groupOpen = ref(false);
 const tableOpen = ref(false);
 const editingGroupId = ref("");
 const editingTableId = ref("");
 const busy = ref(false);
 const formError = ref("");
-const loadError = ref("");
 const selectingDelete = ref(false);
 const selectedTableIds = ref<string[]>([]);
 const selectedGroupIds = ref<string[]>([]);
@@ -478,24 +487,9 @@ const tableForm = reactive({
   isActive: true,
 });
 
-const matchesBranch = (id: string) => !selectedBranchId.value || id === selectedBranchId.value;
 const branchName = (id: string) => store.branches.find((branch) => branch.id === id)?.name ?? "";
-const visibleGroups = computed(() => store.groups.filter((group) => matchesBranch(group.branchId)));
-const branchTables = computed(() => store.tables.filter((table) => matchesBranch(table.branchId)));
-const filteredTables = computed(() => {
-  const search = query.value.trim().toLowerCase();
-  return branchTables.value.filter((table) => {
-    const matchesGroup =
-      !selectedGroupId.value || table.groupId === selectedGroupId.value;
-    const matchesSearch =
-      !search ||
-      `${table.code} ${table.label} ${table.groupName}`
-        .toLowerCase()
-        .includes(search);
-    return matchesGroup && matchesSearch;
-  });
-});
 watch([selectedBranchId, selectedGroupId, query], () => { selectedTableIds.value = []; });
+watch(page, () => { selectedTableIds.value = []; });
 watch(selectedBranchId, () => { selectedGroupIds.value = []; });
 
 function selectMatchingTables() {
@@ -563,7 +557,7 @@ const tablesInGroup = (groupId: string) =>
 function openNewGroup() {
   editingGroupId.value = "";
   const branch = store.activeBranches.find((item) => item.id === selectedBranchId.value)
-    ?? store.activeBranches.find((item) => item.isDefault);
+    ?? store.activeBranches.find((item) => item.id === admin.preferredBranchId(store.activeBranches));
   Object.assign(groupForm, { name: "", branchId: branch?.id ?? "", isActive: true });
   formError.value = "";
   groupOpen.value = true;
@@ -712,6 +706,7 @@ async function moveGroup(group: TableGroup, direction: number) {
 
 function canMoveTable(table: RestaurantTable, direction: number) {
   const tables = tablesInGroup(table.groupId);
+  if (store.tablePaging && (store.groups.find(group => group.id === table.groupId)?.tableCount ?? 0) > tables.length) return true;
   const index = tables.findIndex((item) => item.id === table.id);
   return (
     index >= 0 && index + direction >= 0 && index + direction < tables.length
@@ -719,24 +714,12 @@ function canMoveTable(table: RestaurantTable, direction: number) {
 }
 
 async function moveTable(table: RestaurantTable, direction: number) {
-  const tables = [...tablesInGroup(table.groupId)];
-  const index = tables.findIndex((item) => item.id === table.id);
-  if (index < 0 || !canMoveTable(table, direction)) return;
-  [tables[index], tables[index + direction]] = [
-    tables[index + direction],
-    tables[index],
-  ];
-  await run(() => store.reorderTables(table.groupId, tables));
+  await run(async () => {
+    const tables = store.tablePaging ? await store.tableSiblings(table.groupId) : [...tablesInGroup(table.groupId)];
+    const index = tables.findIndex(item => item.id === table.id), next = index + direction;
+    if (index < 0 || next < 0 || next >= tables.length) return;
+    [tables[index], tables[next]] = [tables[next], tables[index]];
+    await store.reorderTables(table.groupId, tables);
+  });
 }
-
-async function loadTables() {
-  loadError.value = "";
-  try {
-    await store.loadTables(true);
-  } catch (caught) {
-    loadError.value = caught instanceof Error ? caught.message : "មិនអាចផ្ទុកទិន្នន័យតុបានទេ";
-  }
-}
-
-onMounted(loadTables);
 </script>

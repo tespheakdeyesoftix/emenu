@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 import 'package:uuid/uuid.dart';
 
@@ -22,6 +23,9 @@ import '../../core/register_database.dart';
 import '../../core/register_directory.dart';
 import '../../core/register_network.dart';
 import '../../core/register_shift_reports.dart';
+import '../../core/telegram_notifications.dart';
+import '../../core/telegram_receipts.dart';
+import '../../core/telegram_shift_reports.dart';
 import '../../global.dart';
 import '../sales/sale/sale_sync.dart';
 import '../printing/receipt_assets.dart';
@@ -35,12 +39,15 @@ enum RegisterStage {
   loading, activation, needsPosProfile, locked, selectProfile, ready
 }
 
-class RegisterController extends GetxController implements SalesRegister {
+class RegisterController extends GetxController
+    with WidgetsBindingObserver
+    implements SalesRegister {
   RegisterController(
     this.database, {
     RegisterAccess? access,
     this.businessRegisters,
     this.openBusiness,
+    this._now = DateTime.now,
   }) : access = access ?? RegisterAccess(database),
       authority = RegisterAuthority(database);
 
@@ -52,16 +59,44 @@ class RegisterController extends GetxController implements SalesRegister {
   final BusinessRegisters? businessRegisters;
   final Future<RegisterController> Function(String key, String slug, String origin)? openBusiness;
   late final _kitchen = KitchenDispatcher(database);
+  late final telegramNotifications = TelegramNotifications(database);
   late final network = RegisterNetwork(authority, access, onError: showError);
   final stage = RegisterStage.loading.obs;
   final deviceMode = DeviceMode.pos.obs;
   bool get mobileOrderMode => deviceMode.value == DeviceMode.mobileOrder;
+  @override
+  bool get hasActiveOperator => operator.value?.accessRevoked == false;
+  @override
   bool get canAccessSettings =>
-      operator.value?.role == 'owner' && operator.value?.accessRevoked == false;
+      hasActiveOperator && operator.value?.role == 'owner';
+  static const _manageRoles = {'owner', 'manager'};
+
+  bool posFeatureEnabled(String feature) {
+    final settings = snapshot.value?['context']?['pos_feature_setting'] as Map?;
+    return settings?[feature] != false;
+  }
+
+  bool get canShowOnlineOrders =>
+      posFeatureEnabled('online_order') &&
+      snapshot.value != null &&
+      config['accept_online_order'] == true;
+
   bool get canManageProducts {
     final actor = operator.value;
-    return !mobileOrderMode && stage.value == RegisterStage.ready && actor != null &&
-        !actor.accessRevoked && (actor.role == 'owner' || actor.role == 'manager');
+    if (!posFeatureEnabled('manage') ||
+        mobileOrderMode ||
+        stage.value != RegisterStage.ready ||
+        actor == null ||
+        actor.accessRevoked ||
+        !_manageRoles.contains(actor.role)) {
+      return false;
+    }
+    // The shared profile can still contain the previous cashier after a PIN switch.
+    final profileActor = snapshot.value?['context']?['operator'];
+    return profileActor is! Map ||
+        profileActor['id'] != actor.id ||
+        !profileActor.containsKey('role') ||
+        _manageRoles.contains(profileActor['role']);
   }
 
   Future<void> loadDeviceMode() async {
@@ -120,7 +155,8 @@ class RegisterController extends GetxController implements SalesRegister {
       settingsTab = 6,
       miniAppsTab = 7,
       onlineOrdersTab = 8,
-      manageTab = 9;
+      manageTab = 9,
+      bookingsTab = 10;
   @override
   final tab = sellTab.obs;
   @override
@@ -202,6 +238,10 @@ class RegisterController extends GetxController implements SalesRegister {
   StreamSubscription<StoreOperatingEvent?>? _storeEvents;
   Timer? _refreshTimer;
   Timer? _storeTimer;
+  Timer? _signInExpiryTimer;
+  DateTime? _signInExpiresAt;
+  final DateTime Function() _now;
+  static const _signInLifetime = Duration(hours: 12);
   bool _refreshing = false;
   Completer<void>? _refreshFinished;
   int _operatingRevision = 0;
@@ -255,7 +295,18 @@ class RegisterController extends GetxController implements SalesRegister {
   @override
   List<Json> get products => sales.products;
   @override
-  List<Json> get tables => jsonRows(snapshot.value!['tables']);
+  List<Json> get tables {
+    final tables = jsonRows(snapshot.value!['tables']);
+    if (!posFeatureEnabled('booking')) {
+      for (final table in tables) {
+        table.remove('booking');
+        table.remove('booking_arrival_at');
+        table.remove('booking_pax');
+        if (table['status'] == 'booked') table['status'] = 'available';
+      }
+    }
+    return tables;
+  }
   @override
   List<Json> get customers => jsonRows(snapshot.value!['customers']);
   List<Json> get paymentTypes => jsonRows(context['payment_types']);
@@ -268,6 +319,7 @@ class RegisterController extends GetxController implements SalesRegister {
   @override
   void onInit() {
     super.onInit();
+    WidgetsBinding.instance.addObserver(this);
     WindowsReceiptPrinter.coordinate = network.withPrinterTurn;
     unawaited(_kitchen.start(showError).catchError((Object e) => showError(e)));
     _storeEvents = database.watchStoreEventHead().listen(
@@ -275,15 +327,114 @@ class RegisterController extends GetxController implements SalesRegister {
       onError: (Object error) => showError(error),
     );
     _refreshTimer = Timer.periodic(const Duration(seconds: 45), (_) {
-      if (!paired.value && stage.value == RegisterStage.ready && !busy.value) {
-        unawaited(refreshRegister());
+      if (stage.value == RegisterStage.ready && !busy.value) {
+        if (!paired.value) {
+          unawaited(refreshRegister());
+        } else if (context['capabilities']?['exchange_rate_settings'] == true) {
+          unawaited(refreshExchangeRate());
+        }
       }
     });
     _storeTimer = Timer.periodic(const Duration(seconds: 2), (_) {
-      if (paired.value && stage.value == RegisterStage.ready && !busy.value) {
+      if (stage.value != RegisterStage.ready || busy.value) return;
+      _deliverTelegram();
+      if (paired.value) {
         unawaited(refreshRegister());
+      } else if (storeOperations && network.host != null) {
+        final active = operator.value;
+        final setup = installation.value;
+        final api = _api;
+        if (active != null && setup != null && api != null) {
+          network.syncBookingDrafts(api, active.id, setup.profileId);
+        }
       }
     });
+  }
+
+  Future<void>? _telegramDelivery;
+  final _telegramRetryAfter = <String, DateTime>{};
+
+  void _deliverTelegram() {
+    final setup = installation.value;
+    final active = operator.value;
+    final api = _api;
+    if (_stopping != null || _telegramDelivery != null ||
+        setup == null || active == null || active.accessRevoked || api == null) {
+      return;
+    }
+    final profileId = setup.profileId;
+    final retryAt = _telegramRetryAfter[profileId];
+    if (retryAt != null && _now().isBefore(retryAt)) return;
+
+    _telegramDelivery = telegramNotifications.deliverNext(
+      profileId: profileId,
+      isCurrent: () => _stopping == null &&
+          stage.value == RegisterStage.ready &&
+          identical(operator.value, active) &&
+          installation.value?.profileId == profileId &&
+          installation.value?.businessId == setup.businessId,
+      readCredentials: () => _readTelegramCredentials(api, active.id, profileId),
+      canRenderReceipt: () => !busy.value,
+      readReport: readShiftManagement,
+      manager: shiftManager(active.role),
+    ).then<void>((retry) {
+      if (retry == null) {
+        _telegramRetryAfter.remove(profileId);
+      } else {
+        _telegramRetryAfter[profileId] = _now().add(retry);
+      }
+    }, onError: (Object _) {
+      _telegramRetryAfter[profileId] = _now().add(const Duration(seconds: 30));
+    }).whenComplete(() => _telegramDelivery = null);
+  }
+
+  Future<Json> _readTelegramCredentials(
+    PosApi api,
+    String operatorId,
+    String profileId,
+  ) => access.withSession(
+    api,
+    operatorId,
+    (token) => api.request(ApiEndpoint.telegramNotifications, token: token),
+    profileId: profileId,
+  );
+
+  Future<void> sendTelegramTest(
+    TelegramCloseEvent event,
+    String template, {
+    TelegramSaleDelivery saleDelivery = const TelegramSaleDelivery(),
+    TelegramReportDelivery reportDelivery = const TelegramReportDelivery(),
+  }) async {
+    final setup = installation.value;
+    final active = operator.value;
+    final api = _api;
+    const unavailable = FormatException('telegram_template_unavailable');
+    if (_stopping != null ||
+        !canAccessSettings ||
+        setup == null ||
+        active == null ||
+        api == null ||
+        snapshot.value == null) {
+      throw unavailable;
+    }
+    final settings = PosTelegramSettings.fromContext(context);
+    if (!settings.events.contains(event)) throw unavailable;
+
+    await telegramNotifications.sendTest(
+      event: event,
+      template: template,
+      currency: context['business']?['currency'] == 'KHR' ? 'KHR' : 'USD',
+      saleDelivery: saleDelivery,
+      reportDelivery: reportDelivery,
+      context: context,
+      apiOrigin: setup.apiOrigin,
+      chatId: settings.chatId,
+      readCredentials: () => _readTelegramCredentials(api, active.id, setup.profileId),
+      isCurrent: () => _stopping == null && canAccessSettings &&
+          identical(_api, api) &&
+          operator.value?.id == active.id &&
+          installation.value == setup,
+    );
   }
 
   @override
@@ -307,9 +458,98 @@ class RegisterController extends GetxController implements SalesRegister {
           : RegisterStage.needsPosProfile;
     } else {
       await connectToApi(setup.apiOrigin);
-      stage.value = RegisterStage.locked;
+      if (!await _restoreSignIn(setup)) stage.value = RegisterStage.locked;
     }
   }, showLoading: false);
+
+  Future<bool> _restoreSignIn(RegisterInstallation setup) async {
+    final saved = await access.rememberedSignIn(setup);
+    if (saved == null) return false;
+    if (!saved.expiresAt.isAfter(_now())) {
+      await access.forgetRememberedSignIn();
+      message.value = 'register_session_expired';
+      return false;
+    }
+    final actor = await database.operatorById(saved.operatorId);
+    final cached = await database.readSnapshot(setup.profileId);
+    if (actor == null ||
+        actor.accessRevoked ||
+        !await access.hasProfileAccess(actor.id) ||
+        cached == null) {
+      await access.forgetRememberedSignIn();
+      return false;
+    }
+    await loadSignedInOperator(actor, cached);
+    _trackSignInExpiry(saved.expiresAt);
+    stage.value = RegisterStage.ready;
+    unawaited(refreshRegister());
+    return true;
+  }
+
+  Future<void> loadSignedInOperator(RegisterOperator actor, Json cached) async {
+    final hasPin = await access.hasPin(actor.id);
+    await loadUserPermissions(actor.id);
+    operator.value = actor;
+    pinConfigured.value = hasPin;
+    offerPinSetup = false;
+    applyProfileSnapshot(cached);
+    await sales.loadCart(actor);
+    tab.value = landingTab;
+  }
+
+  Future<void> rememberSignIn({
+    DateTime? passwordExpiresAt,
+    bool keepExistingDeadline = false,
+  }) async {
+    final setup = installation.value!;
+    final actor = operator.value!;
+    var expiresAt = keepExistingDeadline && _signInExpiresAt != null
+        ? _signInExpiresAt!
+        : _now().add(_signInLifetime);
+    if (passwordExpiresAt != null && passwordExpiresAt.isBefore(expiresAt)) {
+      expiresAt = passwordExpiresAt;
+    }
+    _trackSignInExpiry(expiresAt);
+    await access.saveRememberedSignIn(setup, actor.id, expiresAt);
+  }
+
+  void _trackSignInExpiry(DateTime expiresAt) {
+    _signInExpiresAt = expiresAt;
+    _scheduleSignInExpiry(expiresAt.difference(_now()));
+  }
+
+  void _scheduleSignInExpiry(Duration delay) {
+    _signInExpiryTimer?.cancel();
+    _signInExpiryTimer = Timer(delay, () => unawaited(checkSignInExpiry()));
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(checkSignInExpiry());
+  }
+
+  Future<void> checkSignInExpiry() async {
+    final deadline = _signInExpiresAt;
+    if (deadline == null || _stopping != null) return;
+    final remaining = deadline.difference(_now());
+    if (remaining > Duration.zero || busy.value) {
+      _scheduleSignInExpiry(
+        remaining > Duration.zero ? remaining : const Duration(seconds: 1),
+      );
+    } else if (stage.value == RegisterStage.ready) {
+      await run(() async {
+        try {
+          await sales.flushCart();
+          await access.forgetRememberedSignIn();
+        } finally {
+          if (Get.isRegistered<GetMaterialController>()) {
+            Get.key.currentState?.popUntil((route) => route.isFirst);
+          }
+          _clearOperatorSession(message: 'register_session_expired');
+        }
+      }, showLoading: false);
+    }
+  }
 
   Future<void> connectToApi(String origin) async {
     final api = _api ??= PosApi(origin);
@@ -479,6 +719,7 @@ class RegisterController extends GetxController implements SalesRegister {
 
   void applyProfileSnapshot(Json? state) {
     final wasRequired = snapshot.value != null && tableMode == 'required';
+    final oldBusiness = snapshot.value?['context']?['business'];
     final profileContext = state?['context'];
     final profileBusiness = profileContext is Map
         ? profileContext['business']
@@ -487,6 +728,16 @@ class RegisterController extends GetxController implements SalesRegister {
       profileBusiness is Map ? Map<String, dynamic>.from(profileBusiness) : null,
     );
     snapshot.value = state;
+    if (stage.value == RegisterStage.ready &&
+        oldBusiness is Map && profileBusiness is Map &&
+        oldBusiness['id'] != null && oldBusiness['id'] == profileBusiness['id'] &&
+        oldBusiness['secondary_exchange_rate'] != null &&
+        profileBusiness['secondary_exchange_rate'] != null &&
+        (oldBusiness['currency'] != profileBusiness['currency'] ||
+            oldBusiness['secondary_exchange_rate'].toString() !=
+                profileBusiness['secondary_exchange_rate'].toString())) {
+      message.value = 'exchange_rate_updated';
+    }
     if (state != null) unawaited(warmReceiptAssets({...config, '_api_origin': installation.value?.apiOrigin, '_business_id': installation.value?.businessId}));
     if (state == null || tableMode != 'required') return;
     sales.clearStaleTableSelection(clearEmpty: !wasRequired);
@@ -497,10 +748,17 @@ class RegisterController extends GetxController implements SalesRegister {
 
   int get landingTab => tableMode == 'required' ? tablesTab : sellTab;
 
+  bool _canOpenFeatureTab(int destination) => switch (destination) {
+    manageTab => canManageProducts,
+    bookingsTab => posFeatureEnabled('booking'),
+    onlineOrdersTab => canShowOnlineOrders,
+    _ => true,
+  };
+
   @override
   void selectTab(int destination) {
     if ((destination == settingsTab && !canAccessSettings) ||
-        (destination == manageTab && !canManageProducts)) {
+        !_canOpenFeatureTab(destination)) {
       message.value = 'PERMISSION_DENIED';
       return;
     }
@@ -629,6 +887,13 @@ class RegisterController extends GetxController implements SalesRegister {
 
   Future<void> lock() => run(() async {
     await sales.flushCart();
+    await access.forgetRememberedSignIn();
+    _clearOperatorSession();
+  });
+
+  void _clearOperatorSession({String? message}) {
+    _signInExpiryTimer?.cancel();
+    _signInExpiresAt = null;
     sales.clearSession();
     tab.value = sellTab;
     offerPinSetup = false;
@@ -636,9 +901,9 @@ class RegisterController extends GetxController implements SalesRegister {
     tableGroupId.value = null;
     operator.value = null;
     commandPending.value = false;
-    message.value = null;
+    this.message.value = message;
     stage.value = RegisterStage.locked;
-  });
+  }
 
   Future<void> waitForRegisterRefresh() async {
     await _refreshFinished?.future;
@@ -671,7 +936,69 @@ class RegisterController extends GetxController implements SalesRegister {
     offerPinSetup = false;
     if (!keepCart) await sales.loadCart(next);
     applyProfileSnapshot(cached);
-    tab.value = destination;
+    tab.value = _canOpenFeatureTab(destination) ? destination : landingTab;
+  }
+
+  /// Fetch the latest quote even when an older notification arrives late.
+  @override
+  Future<bool> refreshExchangeRate() async {
+    final setup = installation.value;
+    final active = operator.value;
+    if (setup == null || active == null || _api == null) return false;
+    bool sameRegister() =>
+        !isClosed && stage.value == RegisterStage.ready &&
+        installation.value == setup && operator.value?.id == active.id;
+    Future<Json> readLatest() => access.withSession(
+      api, active.id,
+      (token) => api.request(ApiEndpoint.exchangeRateSettings, token: token),
+      profileId: setup.profileId,
+    );
+    Completer<void>? refresh;
+    try {
+      // A till can continue polling its LAN host when the internet is down.
+      if (network.isTill) {
+        final latest = await readLatest();
+        if (!sameRegister() || latest['business_id'] != setup.businessId) return false;
+        final business = jsonObject(context['business']);
+        if (business['currency'] == latest['base_currency'] &&
+            business['secondary_exchange_rate'] == latest['secondary_exchange_rate']) {
+          return true;
+        }
+      }
+      while (_refreshFinished != null) {
+        await _refreshFinished!.future;
+      }
+      if (!sameRegister()) return false;
+      refresh = _refreshFinished = Completer<void>();
+      _refreshing = true;
+      if (network.isTill) {
+        // The host must use the same quote when it accepts this till's bill.
+        return await _refreshTillProfile(active, reloadMenu: true);
+      }
+      final latest = await readLatest();
+      if (!sameRegister() || latest['business_id'] != setup.businessId) return false;
+      final base = latest['base_currency'] as String;
+      final rate = latest['secondary_exchange_rate'] as String;
+      final business = jsonObject(context['business']);
+      if (business['currency'] != base) return await _refreshCloudProfile(active);
+      return await authority.serialize(() async {
+        if (!sameRegister()) return false;
+        await database.cacheBusinessExchangeRate(setup.businessId, base, rate);
+        final updated = await database.readSnapshot(setup.profileId);
+        if (updated == null || !sameRegister()) return false;
+        applyProfileSnapshot(updated);
+        return true;
+      });
+    } catch (_) {
+      // Offline registers catch up on the next authoritative refresh.
+      return false;
+    } finally {
+      if (refresh != null) {
+        _refreshing = false;
+        _refreshFinished = null;
+        refresh.complete();
+      }
+    }
   }
 
   @override
@@ -776,7 +1103,9 @@ class RegisterController extends GetxController implements SalesRegister {
     var reloaded = false;
     await run(() async {
       // Finish an older poll before fetching the current profile configuration.
-      await _refreshFinished?.future;
+      while (_refreshFinished != null) {
+        await _refreshFinished!.future;
+      }
       final active = operator.value;
       if (active == null || _api == null) {
         throw const FormatException('SIGN_IN_REQUIRED');
@@ -807,7 +1136,9 @@ class RegisterController extends GetxController implements SalesRegister {
   }) async {
     final state = await network.state(active.id, reloadMenu: reloadMenu);
     if (operator.value?.id != active.id) return false;
-    if (state.snapshot != null) applyProfileSnapshot(state.snapshot);
+    if (state.snapshot case final data?) {
+      if (!await _applyRefreshedProfile(active.id, data)) return false;
+    }
     heldBills.assignAll(state.bills);
     pending.assignAll(state.sales);
     online.value = true;
@@ -830,6 +1161,7 @@ class RegisterController extends GetxController implements SalesRegister {
       throw const FormatException('WRONG_REGISTER_SESSION');
     }
     await access.adoptDeviceSession(api, active.id, context);
+    network.syncBookingDrafts(api, active.id, profileId);
     return authority.serialize(() async {
       if (_operatingRevision != revision ||
           network.isTill ||
@@ -838,11 +1170,41 @@ class RegisterController extends GetxController implements SalesRegister {
         return false;
       }
       final effective = await database.saveSnapshot(profileId, data);
-      applyProfileSnapshot(effective);
+      if (!await _applyRefreshedProfile(active.id, effective)) return false;
       online.value = true;
       shiftRefreshRevision.value++;
       return true;
     });
+  }
+
+  Future<bool> _applyRefreshedProfile(String operatorId, Json data) async {
+    final context = jsonObject(data['context']);
+    final profileId = context['profile']?['id'];
+    final current = operator.value;
+    if (current == null ||
+        current.id != operatorId ||
+        installation.value?.profileId != profileId) {
+      return false;
+    }
+    final actor = context['operator'];
+    if (actor is Map && actor['id'] == operatorId && actor['role'] is String) {
+      final role = actor['role'] as String;
+      if (role != current.role) {
+        await database.updateOperatorRole(operatorId, role);
+        final latest = operator.value;
+        if (latest == null ||
+            latest.id != operatorId ||
+            installation.value?.profileId != profileId) {
+          return false;
+        }
+        operator.value = latest.copyWith(role: role);
+        final index = staff.indexWhere((user) => user.id == operatorId);
+        if (index >= 0) staff[index] = staff[index].copyWith(role: role);
+      }
+    }
+    applyProfileSnapshot(data);
+    if (!_canOpenFeatureTab(tab.value)) tab.value = landingTab;
+    return true;
   }
 
   Future<void> setupOfflineServer() => run(() async {
@@ -1351,21 +1713,36 @@ class RegisterController extends GetxController implements SalesRegister {
       });
       final parts = path.split('/');
       final closing = parts.last == 'close';
-      if (parts.length == 2 || closing || parts.last == 'reopen') {
-        final key = parts[1] == 'working-days'
-            ? 'working_day'
-            : 'cashier_shift';
-        final next = {
-          ...snapshot.value!,
-          'context': {...context, key: closing ? null : result},
-        };
-        _operatingRevision++;
-        await database.saveSnapshot(profileId, next);
-        if (operator.value?.id == operatorId) applyProfileSnapshot(next);
+      final day = parts[1] == 'working-days';
+      final previousContext = context;
+      final key = day ? 'working_day' : 'cashier_shift';
+      final next = parts.length == 2 || closing || parts.last == 'reopen'
+          ? {
+              ...snapshot.value!,
+              'context': {...previousContext, key: closing ? null : result},
+            }
+          : null;
+      await database.transaction(() async {
+        if (next != null) {
+          _operatingRevision++;
+          await database.saveSnapshot(profileId, next);
+        }
+        if (closing) {
+          await telegramNotifications.enqueue(
+            profileId: profileId,
+            commandId: command.commandId,
+            event: day ? TelegramCloseEvent.working : TelegramCloseEvent.cashier,
+            context: previousContext,
+            result: result,
+          );
+        }
+        await database.removeTillCommand(command.commandId);
+      });
+      if (next != null && operator.value?.id == operatorId) {
+        applyProfileSnapshot(next);
       }
-      await database.removeTillCommand(command.commandId);
       if (closing && operator.value?.id == operatorId && installation.value?.profileId == profileId) {
-        _printClosedReport(parts[2], day: parts[1] == 'working-days');
+        _printClosedReport(parts[2], day: day);
       }
     } on PosApiError catch (error) {
       if (!error.transient && !const {401, 403, 408}.contains(error.status)) {
@@ -1750,7 +2127,12 @@ class RegisterController extends GetxController implements SalesRegister {
           profileId: installation.value?.profileId,
         );
 
-  Future<Json> requestCustomers(Json input) async {
+  Future<Json> requestCustomers(Json input) => _requestCustomers(input);
+
+  Future<Json> requestCloudCustomers(Json input) =>
+      _requestCustomers(input, directCloud: true);
+
+  Future<Json> _requestCustomers(Json input, {bool directCloud = false}) async {
     final active = operator.value;
     final setup = installation.value;
     final api = _api;
@@ -1770,6 +2152,7 @@ class RegisterController extends GetxController implements SalesRegister {
       active.id,
       setup.profileId,
       input,
+      directCloud: directCloud,
     );
     if (writes &&
         identical(operator.value, active) &&
@@ -1815,6 +2198,8 @@ class RegisterController extends GetxController implements SalesRegister {
   Future<void> stop() => _stopping ??= _stop();
 
   Future<void> _stop() async {
+    WidgetsBinding.instance.removeObserver(this);
+    _signInExpiryTimer?.cancel();
     await stopCustomerDisplay?.call();
     _refreshTimer?.cancel();
     _storeTimer?.cancel();
@@ -1825,6 +2210,7 @@ class RegisterController extends GetxController implements SalesRegister {
       if (_profileState != null) _profileState!.cancel(),
       if (_storeEvents != null) _storeEvents!.cancel(),
       if (_refreshFinished != null) _refreshFinished!.future,
+      ?_telegramDelivery,
     ]);
     await _disconnect();
     if (WindowsReceiptPrinter.coordinate == network.withPrinterTurn) {

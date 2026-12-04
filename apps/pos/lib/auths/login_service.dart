@@ -225,6 +225,7 @@ class LoginService extends GetxService {
           slug: setup.businessSlug,
           expectedOperatorId: actor.id,
           destination: register.tab.value,
+          keepSignInDeadline: password == null,
         );
         switched = true;
       } on PosApiError catch (error) {
@@ -574,6 +575,7 @@ class LoginService extends GetxService {
     bool recoverPairing = false,
     StoreInvitation? pairing,
     String? pairingLabel,
+    bool keepSignInDeadline = false,
   }) async {
     final previous = register.installation.value;
     final changingProfile = previous != null && previous.profileId != profileId;
@@ -587,7 +589,7 @@ class LoginService extends GetxService {
       }
       await register.sales.flushCart(persistCurrent: true);
     }
-    await _withProfileSession(
+    final passwordExpiresAt = await _withProfileSession(
       api,
       token,
       profileId,
@@ -664,10 +666,14 @@ class LoginService extends GetxService {
         // Sign-in succeeds even if the device cannot save the preference.
       }
     }
+    await register.rememberSignIn(
+      passwordExpiresAt: passwordExpiresAt,
+      keepExistingDeadline: keepSignInDeadline,
+    );
     register.stage.value = RegisterStage.ready;
   }
 
-  Future<void> _withProfileSession(
+  Future<DateTime?> _withProfileSession(
     PosApi api,
     String discoveryToken,
     String profileId, {
@@ -719,7 +725,9 @@ class LoginService extends GetxService {
           await register.network.enroll(operatorId, token);
         } on PosApiError catch (error) {
           if (!loginSelection || error.status != 401 ||
-              error.code != 'STORE_ACCESS_REQUIRED') rethrow;
+              error.code != 'STORE_ACCESS_REQUIRED') {
+            rethrow;
+          }
           final context = jsonObject(data['context']);
           final setup = register.installation.value!;
           if (context['operator']['role'] != 'owner') {
@@ -767,6 +775,8 @@ class LoginService extends GetxService {
       }
       enrolled = true;
       await finish(operatorId, firstSignIn, isTill);
+      final expiresAt = session['expires_at'];
+      return expiresAt is String ? DateTime.tryParse(expiresAt) : null;
     } catch (_) {
       if (!enrolled) await _logout(api, token);
       rethrow;
@@ -830,7 +840,7 @@ class LoginService extends GetxService {
         final token = login['token'] as String;
         try {
           RegisterOperator? next;
-          await _withProfileSession(
+          final expiresAt = await _withProfileSession(
             api,
             token,
             setup.profileId,
@@ -842,7 +852,7 @@ class LoginService extends GetxService {
               await register.refreshPinStaff();
             },
           );
-          return next!;
+          return (operator: next!, passwordExpiresAt: expiresAt);
         } finally {
           try {
             await _logout(api, token);
@@ -856,11 +866,13 @@ class LoginService extends GetxService {
       _switchUser((checkDraft) async {
         final next = await register.access.unlock(operatorId, pin);
         await checkDraft(next.id);
-        return next;
+        return (operator: next, passwordExpiresAt: null);
       });
 
   Future<bool> _switchUser(
-    Future<RegisterOperator> Function(Future<void> Function(String))
+    Future<({RegisterOperator operator, DateTime? passwordExpiresAt})> Function(
+      Future<void> Function(String),
+    )
     authenticate,
   ) async {
     var switched = false;
@@ -885,7 +897,7 @@ class LoginService extends GetxService {
       final keepCart =
           destination == RegisterController.sellTab && sales.hasCartDraft;
       await sales.flushCart(persistCurrent: keepCart);
-      final next = await authenticate((operatorId) async {
+      final authenticated = await authenticate((operatorId) async {
         if (keepCart && actor.id != operatorId) {
           await register.database.cartDraftForHandoff(
             actor.id,
@@ -895,9 +907,12 @@ class LoginService extends GetxService {
         }
       });
       await register.applyOperatorSwitch(
-        next,
+        authenticated.operator,
         destination: destination,
         keepCart: keepCart,
+      );
+      await register.rememberSignIn(
+        passwordExpiresAt: authenticated.passwordExpiresAt,
       );
       switched = true;
     });
@@ -917,13 +932,8 @@ class LoginService extends GetxService {
         'Sign in online to load the profile.',
       );
     }
-    register.operator.value = current;
-    register.pinConfigured.value = true;
-    register.offerPinSetup = false;
-    await register.loadUserPermissions(operatorId);
-    register.applyProfileSnapshot(cached);
-    await register.sales.loadCart(current);
-    register.tab.value = register.landingTab;
+    await register.loadSignedInOperator(current, cached);
+    await register.rememberSignIn();
     register.stage.value = RegisterStage.ready;
     unawaited(register.refreshRegister());
   });

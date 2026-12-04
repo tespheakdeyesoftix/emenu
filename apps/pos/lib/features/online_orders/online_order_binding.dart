@@ -9,11 +9,16 @@ class OnlineOrderBinding extends Bindings {
   final RegisterController register;
   @override
   void dependencies() {
+    // RegisterShell owns these dependencies and disposes them on sign-out.
+    // It can mount while the sign-in loading route is still active.
     if (!Get.isRegistered<OnlineOrderService>()) {
-      Get.put(OnlineOrderService(register));
+      Get.put(OnlineOrderService(register), permanent: true);
     }
     if (!Get.isRegistered<OnlineOrderController>()) {
-      Get.put(OnlineOrderController(Get.find<OnlineOrderService>()));
+      Get.put(
+        OnlineOrderController(Get.find<OnlineOrderService>()),
+        permanent: true,
+      );
     }
   }
 }

@@ -1,6 +1,16 @@
+import { controlLoginRetryAfter } from "./controlLoginLimit";
+import { readWorkspaceBranch, workspaceBranch } from "./workspaceBranch";
+import { branchScopedEnvironment } from "./branchAccess";
+import { adminCatalogPageSize } from "../../../shared/catalogPaging";
+import { storedExchangeRate } from '../exchangeRate';
+import { readManagementTables } from './tableManagement';
+import { registerPrinters } from "./posApiPrinters";
+import { cachedJson, cachedText, catalogKey, catalogScheduleWindow, publicMenuVersionStatement } from "./catalogCache";
 import { saleReportKinds, saleReportDefinitions } from "../../../shared/saleReports";
 import { readPublicInvoice } from "./saleInvoiceShares";
+import { manageBookingShares, readSharedBooking } from "./bookingShares";
 import { manageBranchSettings } from "./branchTaxSettings";
+import { parsePosFeaturePatch, readPosFeatureSetting } from "../../../shared/posFeatureSetting";
 import { controlModuleIds, hiddenModulePages, type ControlModule } from "../../../shared/controlNavigation";
 import { manageDocumentSeries } from "./posDocumentSeries";
 import { categoryDefaults, categoryProductSeries } from "./categoryDefaults";
@@ -25,7 +35,7 @@ import {
 } from "../../../shared/qrDesign";
 import { MAX_DAILY_ORDERS, type ManagedPlan } from "../../../shared/subscriptionPlans";
 import {
-  branchOrderColumns, branchOrderOverrides, branchOrderPolicy, findBranch, findMenuRoot, firstActiveMenuRoot, listBranches, orderMenuSections, ownsPortionBranches,
+  branchOrderColumns, branchOrderOverrides, branchOrderPolicy, findBranch, findMenuRoot, firstActiveMenuRoot, publicMenuBranch, listBranches, orderMenuSections, ownsPortionBranches,
   visibleMenuAssignments, visibleMenuIds, type Branch, type MenuRoot,
 } from "./catalogScope";
 import { isOrderStatus, isOrderStatusUpdate, updateOrderStatus } from "./orderStatus";
@@ -33,17 +43,18 @@ import { connectPosOrderEvents, OrderEvents } from "./orderEvents";
 import { handlePosOrders } from "./posOrders";
 import { manageMiniApps, handleMiniAppApi, cleanupMiniApps } from "./miniApps";
 import { handlePosApi } from "./posApi";
-import { liveControlParent, redeemSetupAdmin } from "./posSetupAdmin";
-import { businessTags, documentTagStatements, manageBusinessTags, manageDocumentTags, readDocumentTags, taggedTable } from "./documentTags";
+import { isCustomerControlSession, liveControlParent, redeemSetupAdmin } from "./posSetupAdmin";
+import { businessTags, catalogTagIds, documentTagStatements, manageBusinessTags, manageDocumentTags, readDocumentTags, taggedTable } from "./documentTags";
 import { PosError, isPosAdminPath, isPosApiPath, posAdminPath } from "./posApiCore";
 import { handlePosSetup } from "./posApiSetup";
+import {hostWorkspace} from "./bookingHost";
 import { adminBookings, publicBookings } from "./bookings";
 import { recoverOfflineServer } from "./superPosRecovery";
 import { businessResetOptionsFor, resetBusinessData } from "./businessReset";
 import { clearWebhookHistory, manageBranchWebhooks, type WebhookAdminAction } from "./webhookAdmin";
-import { runBranchWebhookScheduler, scheduleBranchWebhooks } from "./webhookDelivery";
+import { pruneWebhookRevisions, runBranchWebhookScheduler, scheduleBranchWebhooks } from "./webhookDelivery";
 import { captureWebhook } from "./webhookEvents";
-import { bookingWorkspaceAccess, manageBookingSettings } from "./bookingSettings";
+import { bookingWorkspaceAccess, controlBookingSettings, manageBookingSettings } from "./bookingSettings";
 import { retryBookingAlerts } from "./bookingTelegram";
 import { adminTelegramNotifications, canManageTelegramNotifications, deliverTelegramNotifications, telegramDeliveryExpiresAt } from "./telegramNotifications";
 import {
@@ -82,6 +93,7 @@ type Json = Record<string, unknown>;
 type SessionContext = {
   userId: string;
   businessId: string;
+  catalogVersion: number;
   role: string;
   sessionType: string;
   actorEmail: string | null;
@@ -90,6 +102,7 @@ type SessionContext = {
   disabledControlPagesJson: string;
   disabledControlModulesJson: string;
   canViewBookings: number;
+  canManageBookings: number;
   subscriptionFeaturesJson: string | null;
   posEnabled: number;
   subscriptionPlanCode: string | null;
@@ -137,17 +150,6 @@ const slugify = (value: string) =>
     .replace(/(^-|-$)/g, "");
 const recordSlug = (value: string, fallback: string, recordId: string) =>
   `${slugify(value) || fallback}-${recordId.slice(-8)}`;
-const catalogCacheKey = (
-  slug: string,
-  version: number,
-  priceListId: string,
-  bannerState: string,
-  env: Env,
-) => {
-  const mediaBase =
-    env.PUBLIC_MEDIA_BASE?.trim().replace(/\/$/, "") || "worker";
-  return `catalog:v13:${mediaBase}:${slug}:${version}:${priceListId}:${bannerState}`;
-};
 const workerMediaUrl = (env: Env, mediaId: string) =>
   `${env.PUBLIC_ASSET_BASE.replace(/\/$/, "")}/${mediaId}`;
 const mediaUrl = (env: Env, objectKey: unknown, fallback = "") => {
@@ -924,13 +926,13 @@ async function verifyAccount(env: Env, email: string, proof: string) {
 function cors(request: Request, env: Env): Record<string, string> {
   const path = new URL(request.url).pathname;
   if (path.startsWith("/api/public/")) {
-    return { "access-control-allow-origin": "*" };
+    return { "access-control-allow-origin": "*", "access-control-expose-headers": "etag,x-catalog-cache" };
   }
   const origin = request.headers.get("origin") ?? "";
   if (isPosApiPath(path)) {
     const allowed = (env.POS_ALLOWED_ORIGINS ?? "").split(",").map((value) => value.trim());
     return origin && allowed.includes(origin)
-      ? { "access-control-allow-origin": origin, vary: "Origin" }
+      ? { "access-control-allow-origin": origin, "access-control-expose-headers": "etag,x-catalog-cache,x-catalog-revision,x-directory-revision,x-orders-revision", vary: "Origin" }
       : { vary: "Origin" };
   }
   const allowed = env.ALLOWED_ORIGINS.split(",").map((x) => x.trim());
@@ -984,6 +986,10 @@ function localDateTimeNow(timeZone: string) {
   return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}`;
 }
 
+export function priceListLocalNow(timeZone: string) {
+  return localDateTimeNow(validTimezone(timeZone) ? timeZone : "Asia/Phnom_Penh");
+}
+
 function analyticsLocalNow(timeZone: string) {
   const value = localDateTimeNow(timeZone);
   return {
@@ -1027,30 +1033,18 @@ function analyticsFilter(
   branchId: string,
   alias = "event",
 ) {
-  return {
-    sql: `${alias}.business_id=? AND ${alias}.local_date BETWEEN ? AND ?
-      AND (?='' OR ${alias}.language=?)
-      AND (?='' OR ${alias}.table_id=?)
-      AND (?='' OR ${alias}.branch_id=?)
-      AND (?='' OR ${alias}.table_id IN (
-        SELECT id FROM restaurant_tables
-        WHERE business_id=? AND group_id=?
-      ))`,
-    values: [
-      businessId,
-      from,
-      to,
-      language,
-      language,
-      tableId,
-      tableId,
-      branchId,
-      branchId,
-      groupId,
-      businessId,
-      groupId,
-    ],
-  };
+  const filters = [`${alias}.business_id=?`, `${alias}.local_date BETWEEN ? AND ?`];
+  const values = [businessId, from, to];
+  for (const [column, value] of [["language", language], ["table_id", tableId], ["branch_id", branchId]]) {
+    if (!value) continue;
+    filters.push(`${alias}.${column}=?`);
+    values.push(value);
+  }
+  if (groupId) {
+    filters.push(`${alias}.table_id IN (SELECT id FROM restaurant_tables WHERE business_id=? AND group_id=?)`);
+    values.push(businessId, groupId);
+  }
+  return { sql: filters.join(" AND "), values };
 }
 
 function csvCell(value: unknown) {
@@ -1077,7 +1071,7 @@ function csvResponse(rows: Array<Record<string, unknown>>, filename: string) {
   });
 }
 
-async function analyticsReport(
+function menuAnalyticsQueries(
   env: Env,
   businessId: string,
   range: {
@@ -1122,27 +1116,12 @@ async function analyticsReport(
     SUM(CASE WHEN event.event_type='favourite_add' THEN 1 ELSE 0 END) AS favouriteAdds
     FROM analytics_events event WHERE ${filter}`;
 
-  const [
-    summaryResult,
-    previousResult,
-    dailyResult,
-    hourlyResult,
-    productResult,
-    categoryResult,
-    tableResult,
-    searchResult,
-    promotionResult,
-    actionResult,
-    languageResult,
-    sourceResult,
-  ] = await Promise.all([
-    env.DB.prepare(summarySql(current.sql))
-      .bind(...current.values)
-      .first(),
-    env.DB.prepare(summarySql(previous.sql))
-      .bind(...previous.values)
-      .first(),
-    env.DB.prepare(
+  return {
+    summary: env.DB.prepare(summarySql(current.sql))
+      .bind(...current.values),
+    previous: env.DB.prepare(summarySql(previous.sql))
+      .bind(...previous.values),
+    daily: env.DB.prepare(
       `SELECT event.local_date AS date,
         SUM(CASE WHEN event.event_type='menu_open' THEN 1 ELSE 0 END) AS menuOpens,
         COUNT(DISTINCT CASE WHEN event.event_type='menu_open' THEN event.session_id END) AS menuSessions,
@@ -1154,46 +1133,42 @@ async function analyticsReport(
        FROM analytics_events event WHERE ${current.sql}
        GROUP BY event.local_date ORDER BY event.local_date`,
     )
-      .bind(...current.values)
-      .all(),
-    env.DB.prepare(
+      .bind(...current.values),
+    hourly: env.DB.prepare(
       `SELECT event.local_hour AS hour,
         COUNT(DISTINCT CASE WHEN event.event_type='menu_open' THEN event.session_id END) AS menuSessions,
         SUM(CASE WHEN event.event_type='product_view' THEN 1 ELSE 0 END) AS productViews
        FROM analytics_events event WHERE ${current.sql}
        GROUP BY event.local_hour ORDER BY event.local_hour`,
     )
-      .bind(...current.values)
-      .all(),
-    env.DB.prepare(
+      .bind(...current.values),
+    products: env.DB.prepare(
       `SELECT product.id,COALESCE(product.name_km,product.name) AS name,
         COUNT(CASE WHEN event.event_type='product_view' THEN 1 END) AS views,
         COUNT(DISTINCT CASE WHEN event.event_type='product_view' THEN event.session_id END) AS viewingSessions,
         COUNT(CASE WHEN event.event_type='favourite_add' THEN 1 END) AS favouriteAdds,
         COUNT(CASE WHEN event.event_type='favourite_remove' THEN 1 END) AS favouriteRemoves
-       FROM products product LEFT JOIN analytics_events event
-        ON event.product_id=product.id AND ${current.sql}
-       WHERE product.business_id=?
+       FROM analytics_events event CROSS JOIN products product
+        ON product.id=event.product_id AND product.business_id=event.business_id
+       WHERE ${current.sql} AND event.event_type IN ('product_view','favourite_add','favourite_remove')
        GROUP BY product.id,product.name_km,product.name
        HAVING views>0 OR viewingSessions>0 OR favouriteAdds>0 OR favouriteRemoves>0
        ORDER BY views DESC,favouriteAdds DESC,name LIMIT 5000`,
     )
-      .bind(...current.values, businessId)
-      .all(),
-    env.DB.prepare(
+      .bind(...current.values),
+    categories: env.DB.prepare(
       `SELECT category.id,COALESCE(category.name_km,category.name) AS name,
         COUNT(CASE WHEN event.event_type='category_select' THEN 1 END) AS selections,
         COUNT(DISTINCT CASE WHEN event.event_type='category_select' THEN event.session_id END) AS sessions
-       FROM categories category LEFT JOIN analytics_events event
-        ON event.category_id=category.id AND ${current.sql}
-       WHERE category.business_id=?
+       FROM analytics_events event CROSS JOIN categories category
+        ON category.id=event.category_id AND category.business_id=event.business_id
+       WHERE ${current.sql} AND event.event_type='category_select'
        GROUP BY category.id,category.name_km,category.name
        HAVING selections>0 OR sessions>0
        ORDER BY selections DESC,name`,
     )
-      .bind(...current.values, businessId)
-      .all(),
-    env.DB.prepare(
+      .bind(...current.values),
+    tables: env.DB.prepare(
       `SELECT tables.id,tables.group_id AS groupId,tables.branch_id AS branchId,tables.code,tables.label,groups.name AS groupName,
         COUNT(DISTINCT CASE WHEN event.event_type='menu_open' THEN event.session_id END) AS menuSessions,
         COUNT(DISTINCT CASE WHEN event.event_type IN
@@ -1201,18 +1176,16 @@ async function analyticsReport(
            'banner_open','banner_cta_click','contact_click','language_change')
           THEN event.session_id END) AS engagedSessions,
         SUM(CASE WHEN event.event_type='product_view' THEN 1 ELSE 0 END) AS productViews
-       FROM restaurant_tables tables
-       JOIN table_groups groups ON groups.id=tables.group_id
-        AND groups.business_id=tables.business_id
-       LEFT JOIN analytics_events event ON event.table_id=tables.id AND ${current.sql}
-       WHERE tables.business_id=?
+       FROM analytics_events event CROSS JOIN restaurant_tables tables
+        ON tables.id=event.table_id AND tables.business_id=event.business_id
+       JOIN table_groups groups ON groups.id=tables.group_id AND groups.business_id=tables.business_id
+       WHERE ${current.sql} AND event.table_id IS NOT NULL
        GROUP BY tables.id,tables.group_id,tables.branch_id,tables.code,tables.label,groups.name
        HAVING menuSessions>0 OR engagedSessions>0 OR productViews>0
        ORDER BY menuSessions DESC,groups.name,tables.sort_order`,
     )
-      .bind(...current.values, businessId)
-      .all(),
-    env.DB.prepare(
+      .bind(...current.values),
+    searches: env.DB.prepare(
       `SELECT event.search_term AS term,COUNT(*) AS searches,
         SUM(CASE WHEN event.search_result_count=0 THEN 1 ELSE 0 END) AS noResultSearches,
         MAX(event.search_result_count) AS maxResults
@@ -1220,83 +1193,61 @@ async function analyticsReport(
        WHERE ${current.sql} AND event.event_type='search'
        GROUP BY event.search_term ORDER BY searches DESC,term LIMIT 100`,
     )
-      .bind(...current.values)
-      .all(),
-    env.DB.prepare(
+      .bind(...current.values),
+    promotions: env.DB.prepare(
       `SELECT banner.id,banner.title,
         COUNT(CASE WHEN event.event_type='banner_impression' THEN 1 END) AS impressions,
         COUNT(CASE WHEN event.event_type='banner_open' THEN 1 END) AS opens,
         COUNT(CASE WHEN event.event_type='banner_cta_click' THEN 1 END) AS ctaClicks
-       FROM banners banner LEFT JOIN analytics_events event
-        ON event.banner_id=banner.id AND ${current.sql}
-       WHERE banner.business_id=?
+       FROM analytics_events event CROSS JOIN banners banner
+        ON banner.id=event.banner_id AND banner.business_id=event.business_id
+       WHERE ${current.sql} AND event.event_type IN ('banner_impression','banner_open','banner_cta_click')
        GROUP BY banner.id,banner.title
        HAVING impressions>0 OR opens>0 OR ctaClicks>0
        ORDER BY impressions DESC,banner.title`,
     )
-      .bind(...current.values, businessId)
-      .all(),
-    env.DB.prepare(
+      .bind(...current.values),
+    actions: env.DB.prepare(
       `SELECT event.action_kind AS action,COUNT(*) AS actions,
         COUNT(DISTINCT event.session_id) AS sessions
        FROM analytics_events event
        WHERE ${current.sql} AND event.event_type='contact_click'
        GROUP BY event.action_kind ORDER BY actions DESC`,
     )
-      .bind(...current.values)
-      .all(),
-    env.DB.prepare(
+      .bind(...current.values),
+    languages: env.DB.prepare(
       `SELECT event.language,
         COUNT(DISTINCT CASE WHEN event.event_type='menu_open' THEN event.session_id END) AS menuSessions,
         SUM(CASE WHEN event.event_type='product_view' THEN 1 ELSE 0 END) AS productViews
        FROM analytics_events event WHERE ${current.sql}
        GROUP BY event.language ORDER BY menuSessions DESC`,
     )
-      .bind(...current.values)
-      .all(),
-    env.DB.prepare(
+      .bind(...current.values),
+    sources: env.DB.prepare(
       `SELECT event.source_type AS source,
         COUNT(DISTINCT CASE WHEN event.event_type='menu_open' THEN event.session_id END) AS menuSessions,
         SUM(CASE WHEN event.event_type='product_view' THEN 1 ELSE 0 END) AS productViews
        FROM analytics_events event WHERE ${current.sql}
        GROUP BY event.source_type ORDER BY menuSessions DESC`,
     )
-      .bind(...current.values)
-      .all(),
-  ]);
-
-  const numbers = (row: Record<string, unknown> | null) => {
-    const value = row || {};
-    const menuSessions = Number(value.menuSessions || 0);
-    const engagedSessions = Number(value.engagedSessions || 0);
-    return {
-      menuOpens: Number(value.menuOpens || 0),
-      menuSessions,
-      engagedSessions,
-      engagementRate: menuSessions ? engagedSessions / menuSessions : 0,
-      productViews: Number(value.productViews || 0),
-      averageProductViews: menuSessions
-        ? Number(value.productViews || 0) / menuSessions
-        : 0,
-      favouriteAdds: Number(value.favouriteAdds || 0),
-    };
+      .bind(...current.values),
   };
+}
+
+function analyticsSummary(row?: Json) {
+  const value = row || {};
+  const menuSessions = Number(value.menuSessions || 0);
+  const engagedSessions = Number(value.engagedSessions || 0);
   return {
-    range,
-    summary: numbers((summaryResult || null) as Record<string, unknown> | null),
-    previous: numbers(
-      (previousResult || null) as Record<string, unknown> | null,
-    ),
-    daily: dailyResult.results,
-    hourly: hourlyResult.results,
-    products: productResult.results,
-    categories: categoryResult.results,
-    tables: tableResult.results,
-    searches: searchResult.results,
-    promotions: promotionResult.results,
-    actions: actionResult.results,
-    languages: languageResult.results,
-    sources: sourceResult.results,
+    menuOpens: Number(value.menuOpens || 0),
+    menuSessions,
+    engagedSessions,
+    engagementRate: menuSessions ? engagedSessions / menuSessions : 0,
+    productViews: Number(value.productViews || 0),
+    averageProductViews: menuSessions
+      ? Number(value.productViews || 0) / menuSessions
+      : 0,
+    favouriteAdds: Number(value.favouriteAdds || 0),
   };
 }
 
@@ -1358,39 +1309,26 @@ async function normalPriceListId(env: Env, businessId: string) {
   return row?.id || "";
 }
 
-async function resolvePriceList(
+export async function resolvePriceList(
   env: Env,
   businessId: string,
   pricingMode: unknown,
   defaultPriceListId: unknown,
   timezone: unknown,
+  localNow?: string,
 ) {
-  const zone = validTimezone(String(timezone || ""))
-    ? String(timezone)
-    : "Asia/Phnom_Penh";
-  const normalId = await normalPriceListId(env, businessId);
-  let activeId = String(defaultPriceListId || normalId);
-  const selected = activeId
-    ? await env.DB.prepare(
-        "SELECT id FROM price_lists WHERE id=? AND business_id=? AND is_archived=0",
-      )
-        .bind(activeId, businessId)
-        .first()
-    : null;
-  if (!selected) activeId = normalId;
-  if (pricingMode === "automatic") {
-    const now = localDateTimeNow(zone);
-    const scheduled = await env.DB.prepare(
-      `SELECT id FROM price_lists
-       WHERE business_id=? AND is_archived=0 AND schedule_enabled=1
-         AND schedule_start_local<=? AND schedule_end_local>?
-       ORDER BY schedule_start_local DESC LIMIT 1`,
-    )
-      .bind(businessId, now, now)
-      .first<{ id: string }>();
-    if (scheduled?.id) activeId = scheduled.id;
-  }
-  return { activeId: activeId || normalId, normalId, timezone: zone };
+  const zone = validTimezone(String(timezone || "")) ? String(timezone) : "Asia/Phnom_Penh";
+  const now = pricingMode === "automatic" ? localNow ?? localDateTimeNow(zone) : null;
+  const row = await env.DB.prepare(`SELECT
+    (SELECT id FROM price_lists WHERE business_id=?1 AND is_normal=1) AS normalId,
+    COALESCE(CASE WHEN ?2 IS NOT NULL THEN (
+      SELECT id FROM price_lists WHERE business_id=?1 AND is_archived=0 AND schedule_enabled=1
+        AND schedule_start_local<=?2 AND schedule_end_local>?2
+      ORDER BY schedule_start_local DESC LIMIT 1) END,
+      (SELECT id FROM price_lists WHERE business_id=?1 AND id=?3 AND is_archived=0)) AS activeId`)
+    .bind(businessId, now, String(defaultPriceListId || "")).first<{ normalId: string | null; activeId: string | null }>();
+  const normalId = row?.normalId || "";
+  return { activeId: row?.activeId || normalId, normalId, timezone: zone };
 }
 
 function priceMap(rows: Array<Record<string, unknown>>, priceListId: string) {
@@ -1913,10 +1851,10 @@ async function sessionFrom(
   const tokenHash = await hashToken(token);
   return env.DB.prepare(
     `
-    SELECT s.user_id AS userId, m.business_id AS businessId, m.role AS role,
+    SELECT s.user_id AS userId, m.business_id AS businessId, m.role AS role, b.menu_cache_version AS catalogVersion,
       s.session_type AS sessionType, s.actor_email AS actorEmail,
       s.expires_at AS expiresAt, b.timezone,
-      b.disabled_control_pages_json AS disabledControlPagesJson, b.disabled_control_modules_json AS disabledControlModulesJson, m.can_view_bookings AS canViewBookings,
+      b.disabled_control_pages_json AS disabledControlPagesJson, b.disabled_control_modules_json AS disabledControlModulesJson, m.can_view_bookings AS canViewBookings,m.can_manage_bookings AS canManageBookings,
       sp.features_json AS subscriptionFeaturesJson,
       COALESCE(sp.pos_enabled,1) AS posEnabled,
       sp.code AS subscriptionPlanCode, sp.name AS subscriptionPlanName,
@@ -1996,6 +1934,7 @@ function controlPagesForResource(
       if (/^\/api\/admin\/pos\/revenue-groups(?:\/|$)/.test(path)) return ["revenueGroups"];
       if (/^\/api\/admin\/pos\/delivery-companies(?:\/|$)/.test(path)) return ["deliveryCompanies"];
       if (path === `${posAdminPath}/sale-types`) return ["posSaleTypes"];
+      if (/^\/api\/admin\/pos\/currency-exchanges(?:\/|$)/.test(path)) return ['currencyExchange'];
       if (path === `${posAdminPath}/payment-types` || path.startsWith(`${posAdminPath}/payment-types/`))
         return ["posPaymentTypes"];
       if (path === `${posAdminPath}/printers` || path.startsWith(`${posAdminPath}/printers/`))
@@ -2093,19 +2032,20 @@ async function provisionBusiness(env: Env, input: ProvisionBusinessInput) {
       `INSERT INTO businesses
        (id, name, slug, tagline, locale, currency, timezone, pricing_mode,
         default_price_list_id, disabled_control_pages_json)
-       VALUES (?, ?, ?, ?, 'km', 'KHR', 'Asia/Phnom_Penh', 'automatic', ?, ?)`,
+       VALUES (?, ?, ?, ?, 'km', 'KHR', 'Asia/Phnom_Penh', 'automatic', NULL, ?)`,
     ).bind(
       businessId,
       input.businessName,
       input.businessSlug,
       "Freshly made, beautifully served.",
-      priceListId,
       JSON.stringify(["sellingOverview", "posProfiles", "posPaymentTypes"] satisfies ControlPage[]),
     ),
     env.DB.prepare(
       `INSERT INTO price_lists (id,business_id,name,is_normal)
        VALUES (?,?,'Normal Rate',1)`,
     ).bind(priceListId, businessId),
+    // Establish the tenant-owned parent before setting its guarded reference.
+    env.DB.prepare("UPDATE businesses SET default_price_list_id=? WHERE id=?").bind(priceListId, businessId),
     env.DB.prepare(
       "INSERT INTO memberships (user_id, business_id, role) VALUES (?, ?, 'owner')",
     ).bind(userId, businessId),
@@ -2160,20 +2100,8 @@ async function provisionBusiness(env: Env, input: ProvisionBusinessInput) {
   };
 }
 
-async function invalidatePublicMenu(env: Env, businessId: string) {
-  await publicMenuVersionStatement(env.DB, businessId).run();
-}
-
-function publicMenuVersionStatement(
-  db: D1Database,
-  businessId: string,
-  onlyAfterChanges = false,
-) {
-  return db.prepare(
-    `UPDATE businesses SET menu_cache_version=menu_cache_version+1,
-     updated_at=CURRENT_TIMESTAMP WHERE id=?${onlyAfterChanges ? " AND changes()>0" : ""}`,
-  )
-    .bind(businessId);
+function writeCatalogChange(db: D1Database, businessId: string, write: D1PreparedStatement) {
+  return db.batch([write, publicMenuVersionStatement(db, businessId)]);
 }
 
 function menuPlacements(value: unknown) {
@@ -2305,6 +2233,40 @@ async function matchingProductIds(db: D1Database, sql: string, bindings: unknown
   return json({ productIds: results.map(({ id }) => id) });
 }
 
+async function adminCatalogReference(env: Env, businessId: string, version: number) {
+  const key = await catalogKey("admin-reference-v1", [businessId, version]);
+  return cachedJson(env.CATALOG_CACHE, key, async () => {
+    const [categories, banners, totals, groups] = await env.DB.batch<Json>([
+      env.DB.prepare(
+        `SELECT id, parent_id AS parentId, COALESCE(name_km, name) AS name,
+          name_km AS nameKm, name_en AS nameEn, name_zh AS nameZh,
+          slug, image_url AS imageUrl, image_media_id AS imageMediaId,
+          sort_order AS sortOrder, is_active AS isActive,
+          default_revenue_group AS defaultRevenueGroup, product_code_series_id AS productCodeSeriesId
+         FROM categories WHERE business_id=? ORDER BY sort_order, name`,
+      ).bind(businessId),
+      env.DB.prepare(
+        `SELECT id, title, subtitle, image_url AS imageUrl,
+            detail_text AS detailText, cta_label AS ctaLabel,
+            cta_url AS ctaUrl, starts_at AS startsAt, ends_at AS endsAt,
+            sort_order AS sortOrder, is_active AS isActive
+           FROM banners WHERE business_id=? ORDER BY sort_order, created_at`,
+      ).bind(businessId),
+      countAdminCatalogProducts(env.DB, businessId),
+      env.DB.prepare(
+        `SELECT category_id AS categoryId, COUNT(*) AS total
+           FROM products WHERE business_id = ? GROUP BY category_id`,
+      ).bind(businessId),
+    ]);
+    return {
+      categories: categories.results, banners: banners.results,
+      counts: { ...totals.results[0], byCategory: Object.fromEntries(
+        groups.results.map(row => [String(row.categoryId), Number(row.total || 0)]),
+      ) },
+    };
+  });
+}
+
 async function listAdminMenuProducts(
   env: Env,
   url: URL,
@@ -2313,6 +2275,7 @@ async function listAdminMenuProducts(
   isRoot: boolean,
   orderOnly: boolean,
   unassigned: boolean,
+  version: number,
 ) {
   const categoryId = orderOnly ? "" : (url.searchParams.get("categoryId") ?? "").trim();
   const filter = orderOnly ? "" : url.searchParams.get("filter") ?? "";
@@ -2368,7 +2331,7 @@ async function listAdminMenuProducts(
   if (assignmentIds || (!orderOnly && idMode === "matches"))
     return matchingProductIds(env.DB, `${scope} SELECT product.id ${from} ${where}`, bindings);
   const page = Math.min(1_000_000, Math.max(1, Number.parseInt(url.searchParams.get("page") ?? "", 10) || 1));
-  const pageSize = 48;
+  const pageSize = adminCatalogPageSize;
   const select = `${scope}
     SELECT product.id,product.code,product.name,product.name_km AS nameKm,
       product.name_en AS nameEn,product.name_zh AS nameZh,product.price_cents AS priceCents,
@@ -2383,28 +2346,31 @@ async function listAdminMenuProducts(
     LEFT JOIN media photo ON photo.id=product.primary_media_id AND photo.business_id=product.business_id
     ${where}
     ORDER BY sortOrder,product.sort_order,product.name,product.id`;
-  const statements = [
-    orderOnly
+  const totalKey = await catalogKey("admin-menu-product-total-v1", [businessId, version, menuId,
+    isRoot, unassigned, catalog, includeDescendants, categoryId, filter, query]);
+  const [products, total, counts] = await Promise.all([
+    (orderOnly
       ? env.DB.prepare(select).bind(...bindings)
-      : env.DB.prepare(`${select} LIMIT ? OFFSET ?`).bind(...bindings, pageSize, (page - 1) * pageSize),
-    env.DB.prepare(`${scope} SELECT COUNT(*) AS total ${from} ${where}`).bind(...bindings),
-  ];
-  if (!orderOnly && !unassigned && url.searchParams.get("includeCounts") === "1") {
-    statements.push(countAdminCatalogProducts(env.DB, businessId, true));
-  }
-  const [products, count, counts] = await env.DB.batch<Json>(statements);
+      : env.DB.prepare(`${select} LIMIT ? OFFSET ?`).bind(...bindings, pageSize, (page - 1) * pageSize)).all<Json>(),
+    cachedJson(env.CATALOG_CACHE, totalKey, async () => Number(await env.DB.prepare(
+      `${scope} SELECT COUNT(*) AS total ${from} ${where}`).bind(...bindings).first("total") ?? 0)),
+    !orderOnly && !unassigned && url.searchParams.get("includeCounts") === "1"
+      ? cachedJson(env.CATALOG_CACHE, await catalogKey("admin-menu-product-counts-v1", [businessId, version]),
+          () => countAdminCatalogProducts(env.DB, businessId, true).first<Json>())
+      : undefined,
+  ]);
   return json({
     products: products.results.map(({ objectKey, primaryMediaId, ...product }) => ({
       ...product,
       imageUrl: mediaUrl(env, objectKey, String(product.imageUrl ??
         (primaryMediaId ? `${env.PUBLIC_ASSET_BASE.replace(/\/$/, "")}/${primaryMediaId}` : ""))),
     })),
-    pagination: { page, pageSize, total: Number(count.results[0]?.total ?? 0) },
-    counts: counts?.results[0],
+    pagination: { page, pageSize, total },
+    counts: counts ?? undefined,
   });
 }
 
-async function adminMenuProducts(request: Request, url: URL, env: Env, businessId: string, menuId: string, orderOnly: boolean) {
+async function adminMenuProducts(request: Request, url: URL, env: Env, businessId: string, menuId: string, orderOnly: boolean, version: number) {
   const db = env.DB;
   const menu = await db.prepare(
     "SELECT parent_id AS parentId,source FROM menus WHERE business_id=? AND id=? AND deleted_in_admin=0",
@@ -2413,7 +2379,7 @@ async function adminMenuProducts(request: Request, url: URL, env: Env, businessI
   if (!menu) return json({ error: "Menu not found" }, 404);
   const unassigned = url.searchParams.get("unassigned") === "1";
   if (request.method === "GET" && (!unassigned && !orderOnly || menu.parentId))
-    return listAdminMenuProducts(env, url, businessId, menuId, !menu.parentId, orderOnly, unassigned);
+    return listAdminMenuProducts(env, url, businessId, menuId, !menu.parentId, orderOnly, unassigned, version);
   if (!menu.parentId) return json({ error: "Choose a submenu" }, 400);
   if (orderOnly ? request.method !== "PUT" : !["POST", "DELETE"].includes(request.method))
     return json({ error: "Method not allowed" }, 405);
@@ -2479,8 +2445,7 @@ async function adminMenuProducts(request: Request, url: URL, env: Env, businessI
   return json({ ok: true });
 }
 
-async function activeBanners(env: Env, businessId: string, timezone: string) {
-  const now = localDateTimeNow(timezone);
+async function activeBanners(env: Env, businessId: string, now: string) {
   return (
     await env.DB.prepare(
       `SELECT id, title, subtitle, image_url AS imageUrl,
@@ -2496,63 +2461,33 @@ async function activeBanners(env: Env, businessId: string, timezone: string) {
   ).results as Array<Record<string, unknown>>;
 }
 
-async function bannerStateKey(banners: Array<Record<string, unknown>>) {
-  const ids = banners.map((banner) => String(banner.id)).join(":");
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(ids),
-  );
-  return bytesToHex(digest).slice(0, 16);
-}
+async function cachedPublicMenu(request: Request, slug: string, env: Env, branchSlug: string | null, menuSlug: string | null) {
+  const unavailable = () => json({ error: "Menu not found" }, 404, { "cache-control": "no-store" });
+  const branch = await publicMenuBranch(env.DB, slug, branchSlug);
+  if (!branch) return unavailable();
+  const requiresMenu = menuSlug !== null || !branch.allowCategoryBrowsing;
+  const root = menuSlug !== null
+    ? await findMenuRoot(env.DB, branch.businessId, menuSlug)
+    : requiresMenu ? await firstActiveMenuRoot(env.DB, branch.businessId) : null;
+  if (requiresMenu && !root?.isActive) return unavailable();
 
-async function cachedPublicMenu(slug: string, env: Env, branchSlug: string | null, menuSlug: string | null) {
-  const context = await env.DB.prepare(
-    `SELECT id, pricing_mode AS pricingMode,
-      default_price_list_id AS defaultPriceListId, timezone,
-      allow_category_browsing AS allowCategoryBrowsing,
-      menu_cache_version AS menuCacheVersion
-     FROM businesses WHERE slug=? AND is_active=1`,
-  )
-    .bind(slug)
-    .first<Record<string, unknown>>();
-  if (!context) return { menu: null, cacheStatus: "MISS" };
-  const businessId = String(context.id);
-  const requiresMenu = menuSlug !== null || !context.allowCategoryBrowsing;
-  const [branch, root] = await Promise.all([
-    findBranch(env.DB, businessId, branchSlug),
-    menuSlug !== null
-      ? findMenuRoot(env.DB, businessId, menuSlug)
-      : requiresMenu ? firstActiveMenuRoot(env.DB, businessId) : null,
-  ]);
-  if (!branch?.isActive || (requiresMenu && !root?.isActive))
-    return { menu: null, cacheStatus: "MISS" };
-  const pricing = await resolvePriceList(
-    env,
-    String(context.id),
-    context.pricingMode,
-    context.defaultPriceListId,
-    context.timezone,
-  );
-  const banners = await activeBanners(
-    env,
-    String(context.id),
-    pricing.timezone,
-  );
-  const key = catalogCacheKey(
-    `${slug}:${branch.id}:${root?.id ?? "categories"}`,
-    Number(context.menuCacheVersion || 1),
-    pricing.activeId,
-    await bannerStateKey(banners),
-    env,
-  );
-  const cached = await env.CATALOG_CACHE.get(key, "json");
-  if (cached) return { menu: cached, cacheStatus: "HIT" };
-  const menu = await publicMenu(slug, env, branch, root, pricing, banners);
-  if (menu)
-    await env.CATALOG_CACHE.put(key, JSON.stringify(menu), {
-      expirationTtl: 86_400,
-    });
-  return { menu, cacheStatus: "MISS" };
+  const now = priceListLocalNow(branch.timezone);
+  const window = await catalogScheduleWindow(env, branch.businessId, branch.version, now);
+  const key = await catalogKey("public-v14", [branch.businessId, branch.businessSlug, branch.id, root?.id ?? null,
+    branch.version, window, env.PUBLIC_MEDIA_BASE, env.PUBLIC_ASSET_BASE]);
+  const etag = `W/"${key}"`;
+  const headers = { etag, "cache-control": "public, no-cache" };
+  const validators = request.headers.get("if-none-match")?.split(",").map(tag => tag.trim().replace(/^W\//, ""));
+  if (validators?.includes("*") || validators?.includes(etag.slice(2)))
+    return new Response(null, { status: 304, headers });
+
+  const result = await cachedText(env.CATALOG_CACHE, key, async () => {
+    const menu = await publicMenu(branch.businessSlug, env, branch, root, now);
+    return menu ? JSON.stringify(menu) : null;
+  });
+  return result.body === null ? unavailable() : new Response(result.body, {
+    headers: { ...headers, "content-type": "application/json; charset=utf-8", "x-catalog-cache": result.status },
+  });
 }
 
 async function publicMenu(
@@ -2560,8 +2495,7 @@ async function publicMenu(
   env: Env,
   branch: Branch,
   root: MenuRoot | null,
-  resolvedPricing?: { activeId: string; normalId: string; timezone: string },
-  resolvedBanners?: Array<Record<string, unknown>>,
+  localNow: string,
 ) {
   const business = await env.DB.prepare(
     `
@@ -2607,15 +2541,8 @@ async function publicMenu(
     .first<Record<string, unknown>>();
   if (!business) return null;
   const businessId = String(business.id);
-  const pricing =
-    resolvedPricing ||
-    (await resolvePriceList(
-      env,
-      businessId,
-      business.pricingMode,
-      business.defaultPriceListId,
-      business.timezone,
-    ));
+  const pricing = await resolvePriceList(env, businessId, business.pricingMode,
+    business.defaultPriceListId, business.timezone, localNow);
   const scopeBindings = root ? [businessId, root.id, businessId] : [businessId, businessId];
   const categoryQuery = root
     ? `${visibleMenuIds}
@@ -2835,9 +2762,7 @@ async function publicMenu(
         images,
       };
     }),
-    banners:
-      resolvedBanners ??
-      (await activeBanners(env, businessId, pricing.timezone)),
+    banners: await activeBanners(env, businessId, localNow),
   };
 }
 
@@ -3458,12 +3383,11 @@ async function productPriceStatements(
     ),
   ];
   if (specialListIds.length) {
-    const placeholders = specialListIds.map(() => "?").join(",");
     const owned = await env.DB.prepare(
       `SELECT COUNT(*) AS total FROM price_lists
-       WHERE business_id=? AND is_archived=0 AND id IN (${placeholders})`,
+       WHERE business_id=? AND is_archived=0 AND id IN (SELECT value FROM json_each(?))`,
     )
-      .bind(businessId, ...specialListIds)
+      .bind(businessId, JSON.stringify(specialListIds))
       .first<{ total: number }>();
     if (Number(owned?.total || 0) !== specialListIds.length)
       return { error: "A selected price list was not found" } as const;
@@ -3479,14 +3403,9 @@ async function productPriceStatements(
     ).bind(businessId, priceListId, productId, targetKey, amount);
 
   const statements: D1PreparedStatement[] = [];
-  if (submitted) {
-    for (const priceListId of specialListIds)
-      statements.push(
-        env.DB.prepare(
-          "DELETE FROM product_prices WHERE business_id=? AND product_id=? AND price_list_id=?",
-        ).bind(businessId, productId, priceListId),
-      );
-  }
+  if (specialListIds.length)
+    statements.push(env.DB.prepare(`DELETE FROM product_prices WHERE business_id=? AND product_id=?
+      AND price_list_id IN (SELECT value FROM json_each(?))`).bind(businessId, productId, JSON.stringify(specialListIds)));
   const targets = [...validTargets];
   const targetPlaceholders = targets.map(() => "?").join(",");
   statements.push(
@@ -3517,10 +3436,14 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       headers: {
         ...cors(request, env),
         "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
-        "access-control-allow-headers": isPosApiPath(path) || path.startsWith(posAdminPath + "/sales")
-          ? "content-type,authorization,idempotency-key" : "content-type,authorization",
+        "access-control-allow-headers": isPosApiPath(path) || path.startsWith(posAdminPath + "/sales") || path === posAdminPath + "/currency-exchanges"
+          ? "content-type,authorization,idempotency-key,if-none-match" : "content-type,authorization,if-none-match",
       },
     });
+  const publicMatch = path.match(/^\/api\/public\/businesses\/([a-z0-9-]+)\/menu$/);
+  if (request.method === "GET" && publicMatch)
+    return cachedPublicMenu(request, publicMatch[1], env, url.searchParams.get("branch"), url.searchParams.get("menu"));
+
   const publicBusiness = path.match(/^\/api\/public\/businesses\/([a-z0-9-]+)(\/.*)$/);
   if (publicBusiness) {
     const canonical = await env.DB.prepare(
@@ -3531,6 +3454,8 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   }
   const publicInvoice = path.match(/^\/api\/public\/invoices\/([^/]+)$/);
   if (publicInvoice) return readPublicInvoice(request, env.DB, publicInvoice[1]);
+  const publicBooking = path.match(/^\/api\/public\/booking-shares\/([^/]+)$/);
+  if (publicBooking) return readSharedBooking(request, env, publicBooking[1]);
   if (path === "/health")
     return json({ ok: true, service: "angkor-emenu-api" });
 
@@ -3555,13 +3480,15 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     upload: uploadCatalogPhoto,
     async enabled(db, businessId, page = "catalog") {
       const access = await db.prepare(`SELECT b.disabled_control_pages_json AS pages,
-        b.disabled_control_modules_json AS modules,sp.features_json AS features
+        b.disabled_control_modules_json AS modules,sp.features_json AS features,coalesce(sp.pos_enabled,1) AS posEnabled
         FROM businesses b LEFT JOIN business_subscriptions bs ON bs.business_id=b.id
         LEFT JOIN subscription_plans sp ON sp.id=bs.plan_id WHERE b.id=?`)
-        .bind(businessId).first<{ pages: string; modules: string; features: string | null }>();
+        .bind(businessId).first<{ pages: string; modules: string; features: string | null; posEnabled: number }>();
       return !!access && !jsonArray(access.pages).includes(page) &&
         !hiddenModulePages(jsonArray(access.modules)).includes(page) &&
-        (access.features === null || planFeatures(access.features).includes(page));
+        (page === "currencyExchange"
+          ? access.posEnabled === 1
+          : access.features === null || planFeatures(access.features).includes(page));
     },
   }, execution);
 
@@ -3608,7 +3535,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     if (!hostname) return json({ error: "Menu domain not found" }, 404);
     const business = await env.DB.prepare(
       `SELECT slug FROM businesses
-       WHERE custom_menu_hostname = ? COLLATE NOCASE AND is_active = 1`,
+       WHERE custom_menu_hostname <> '' AND custom_menu_hostname = ? COLLATE NOCASE AND is_active = 1`,
     )
       .bind(hostname)
       .first<{ slug: string }>();
@@ -3617,20 +3544,6 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       : json({ error: "Menu domain not found" }, 404, {
           "cache-control": "no-store",
         });
-  }
-
-  const publicMatch = path.match(
-    /^\/api\/public\/businesses\/([a-z0-9-]+)\/menu$/,
-  );
-  if (request.method === "GET" && publicMatch) {
-    const { menu, cacheStatus } = await cachedPublicMenu(publicMatch[1], env,
-      url.searchParams.get("branch"), url.searchParams.get("menu"));
-    return menu
-      ? json(menu, 200, {
-          "cache-control": "no-store",
-          "x-catalog-cache": cacheStatus,
-        })
-      : json({ error: "Menu not found" }, 404, { "cache-control": "no-store" });
   }
 
   const bookingMatch = path.match(/^\/api\/public\/businesses\/([a-z0-9-]+)\/bookings$/);
@@ -3661,7 +3574,8 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
        WHERE businesses.slug=? AND orders.id=? AND orders.submission_id=?`,
     ).bind(slug, orderId, receiptKey).first();
     if (!order) return json({ error: "Order not found" }, 404, headers);
-    if (url.searchParams.get("details") !== "1")
+    if (url.searchParams.get("details") !== "1" ||
+        (order.status === "submitted" && url.searchParams.get("if_submitted") === "summary"))
       return json({ status: order.status }, 200, headers);
 
     const items = await env.DB.prepare(
@@ -3755,27 +3669,20 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       tableId = table.id;
     }
 
-    const [products, categories, banners] = await env.DB.batch([
-      env.DB.prepare(
-        "SELECT id,COALESCE(name_km,name) AS label FROM products WHERE business_id=?",
-      ).bind(business.id),
-      env.DB.prepare(
-        "SELECT id,COALESCE(name_km,name) AS label FROM categories WHERE business_id=?",
-      ).bind(business.id),
-      env.DB.prepare(
-        "SELECT id,title AS label FROM banners WHERE business_id=?",
-      ).bind(business.id),
+    async function eventLabels(field: string, table: "products" | "categories" | "banners") {
+      const ids = [...new Set(rawEvents.map(event => String(event?.[field] ?? "")).filter(Boolean))];
+      if (!ids.length) return new Map<string, string>();
+      const label = table === "banners" ? "title" : "COALESCE(name_km,name)";
+      const { results } = await env.DB.prepare(`SELECT entity.id,${label} AS label
+        FROM json_each(?) requested CROSS JOIN ${table} entity
+        WHERE entity.id=requested.value AND entity.business_id=?`)
+        .bind(JSON.stringify(ids), business!.id).all<{ id: string; label: string }>();
+      return new Map(results.map(row => [row.id, row.label || ""]));
+    }
+    const [productLabels, categoryLabels, bannerLabels] = await Promise.all([
+      eventLabels("productId", "products"), eventLabels("categoryId", "categories"),
+      eventLabels("bannerId", "banners"),
     ]);
-    const labels = (rows: D1Result<unknown>) =>
-      new Map(
-        (rows.results as Array<Record<string, unknown>>).map((row) => [
-          String(row.id),
-          String(row.label || ""),
-        ]),
-      );
-    const productLabels = labels(products);
-    const categoryLabels = labels(categories);
-    const bannerLabels = labels(banners);
     const local = analyticsLocalNow(business.timezone || "UTC");
     const statements: D1PreparedStatement[] = [];
 
@@ -4037,6 +3944,10 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     const email = normalizeAccountIdentifier(String(body.identifier ?? body.email ?? body.phone ?? ""));
     const passwordProof = String(body.passwordProof ?? "").toLowerCase();
     const authVersion = String(body.authVersion ?? "");
+    const retryAfter = await controlLoginRetryAfter(env.DB, request, email);
+    if (retryAfter !== null) return json({
+      error: "Too many login attempts. Try again later.", code: "LOGIN_RATE_LIMIT",
+    }, 429, { "retry-after": String(retryAfter), "cache-control": "private, no-store" });
     if (
       authVersion !== AUTH_SCHEME ||
       !PASSWORD_PROOF_PATTERN.test(passwordProof)
@@ -4067,6 +3978,12 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   if (!auth) return json(isPosAdminPath(path)
     ? { error: "Authentication required", code: "AUTHENTICATION_REQUIRED" }
     : { error: "Authentication required" }, 401);
+
+  // A personal workspace preference is available independently of page access
+  // and subscription write access. The authenticated membership owns the value.
+  if (path.startsWith("/api/admin/")) env = await branchScopedEnvironment(env, auth.businessId, auth.userId);
+  if (path === "/api/admin/workspace-branch")
+    return workspaceBranch(request, env.DB, auth);
 
   if (request.method === "GET" && path === "/api/auth/session") {
     const user = await env.DB.prepare(
@@ -4165,15 +4082,33 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   }
   const canViewBusinessActivity =
     auth.role === "owner" || auth.role === "manager";
-  const canAccessSelling = canViewBusinessActivity &&
-    (auth.sessionType === "customer" || auth.sessionType === "support") && Boolean(auth.posEnabled);
+  const customerSession = isCustomerControlSession(auth);
+  const canManageBusiness = canViewBusinessActivity && (customerSession || auth.sessionType === "support");
+  const canAccessSelling = canManageBusiness && Boolean(auth.posEnabled);
   const workspaceAccessPath = ["/api/admin/workspace", "/api/admin/workspace-access", "/api/admin/overview"].includes(path);
   const bookingPath = path === "/api/admin/bookings" || path.startsWith("/api/admin/bookings/");
   const bookingAccess = bookingPath || workspaceAccessPath
     ? await bookingWorkspaceAccess(env.DB, auth)
     : { visible: false, canManage: false };
   if (bookingPath && hiddenControlPages.has("bookings")) return json({code:"CONTROL_PAGE_DISABLED",error:"This page is disabled for your business"},403);
-  if (bookingPath) return adminBookings(request, url, env, path, auth.businessId, bookingAccess, execution);
+  if (path==="/api/admin/bookings/workspace" || path.startsWith("/api/admin/bookings/workspace/")) {
+    if(!bookingAccess.visible)return json({error:"Booking access required"},403);
+    if (path === "/api/admin/bookings/workspace/settings") {
+      if (!canManageBusiness) return json({error:"Business owner or manager access required"},403);
+      return controlBookingSettings(request, env, auth.businessId, bookingAccess.canManage && (!subscriptionSummary(auth, auth.timezone).readOnly || auth.sessionType === "support"));
+    }
+    const bookingShare = path.match(/^\/api\/admin\/bookings\/workspace\/(BK-[A-F0-9]{16})\/shares(?:\/([a-zA-Z0-9_-]{1,80}))?$/);
+    if (bookingShare) {
+      if (!bookingAccess.canManage || (subscriptionSummary(auth, auth.timezone).readOnly && auth.sessionType !== "support"))
+        return json({error:"Booking management access required"},403);
+      return manageBookingShares(request, env.DB, auth.businessId, auth.userId, bookingShare[1], bookingShare[2]);
+    }
+    return hostWorkspace(
+      request, url, env, auth.businessId, auth.userId, bookingAccess.canManage, execution,
+      canAccessSelling && !disabledControlPages.has("salesList"),
+    );
+  }
+  if (bookingPath) return adminBookings(request, url, env, path, auth.businessId, bookingAccess, execution, undefined, auth.userId);
   const telegramPath = path === "/api/admin/telegram-notifications" || path.startsWith("/api/admin/telegram-notifications/");
   if (telegramPath && hiddenControlPages.has("telegramNotifications")) return json({code:"CONTROL_PAGE_DISABLED",error:"This page is disabled for your business"},403);
   const telegramAccess = !hiddenControlPages.has("telegramNotifications") && (telegramPath || workspaceAccessPath) && await canManageTelegramNotifications(env.DB, auth);
@@ -4182,9 +4117,8 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     : json({ error: "Telegram notifications are unavailable for this account or plan" }, 403);
   const accessibleControlPages = controlPageIds.filter(
     (page) =>
-      page === "users" ? !hiddenControlPages.has(page) && auth.role === "owner" && auth.sessionType === "customer" :
-      page === "tags" ? !disabledControlPages.has(page) && canViewBusinessActivity && (auth.sessionType === "customer" || auth.sessionType === "support") :
-      page === "branches" ? !disabledControlPages.has(page) && canViewBusinessActivity && (auth.sessionType === "customer" || auth.sessionType === "support") :
+      page === "users" ? !hiddenControlPages.has(page) && auth.role === "owner" && customerSession :
+      page === "tags" || page === "branches" ? !disabledControlPages.has(page) && canManageBusiness :
       page === "bookings" ? !hiddenControlPages.has(page) && bookingAccess.visible :
         page === "telegramNotifications" ? telegramAccess :
         sellingControlPages.includes(page) ? canAccessSelling && !disabledControlPages.has(page) &&
@@ -4192,7 +4126,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         !disabledControlPages.has(page) && ((page !== "orders" && page !== "reports") || canViewBusinessActivity),
   );
   if (request.method === "GET" && path === "/api/admin/workspace-access")
-    return json({ accessibleControlPages });
+    return json({ accessibleControlPages, branchSelection: await readWorkspaceBranch(env.DB, auth) });
 
   if (path.startsWith("/api/admin/")) {
     const requiredPages = controlPagesForResource(path, request.method);
@@ -4227,7 +4161,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
 
   const tagRoute = path.match(/^\/api\/admin\/tags(?:\/([a-zA-Z0-9_-]{1,80}))?$/);
   if (tagRoute) {
-    if (!['GET','HEAD'].includes(request.method) && (!canViewBusinessActivity || !['customer','support'].includes(auth.sessionType))) return json({error:'Only business owners and managers can manage tags'},403);
+    if (!['GET','HEAD'].includes(request.method) && !canManageBusiness) return json({error:'Only business owners and managers can manage tags'},403);
     return manageBusinessTags(request,env.DB,auth.businessId,tagRoute[1]);
   }
   const documentTagRoute = path.match(/^\/api\/admin\/document-tags\/([^/]+)\/([a-zA-Z0-9_-]{1,80})$/);
@@ -4256,44 +4190,54 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         priceMap,
         pricedProduct: applyResolvedPrices,
       },
+      execution,
     );
 
   const branchSettingsMatch = path.match(/^\/api\/admin\/branches\/([^/]+)(\/tax-settings)?$/);
   if (branchSettingsMatch) {
-    if (!canViewBusinessActivity || !["customer", "support"].includes(auth.sessionType))
+    if (!canManageBusiness)
       return json({ error: "Branch settings require an owner or manager account" }, 403);
     return manageBranchSettings(request, env.DB, auth.businessId, branchSettingsMatch[1], Boolean(branchSettingsMatch[2]));
   }
 
   if (request.method === "GET" && path === "/api/admin/branches") {
-    const { results } = await listBranches(env.DB, auth.businessId);
-    return json({ branches: results.map(({ id, slug, name, isDefault, isActive }) => ({ id, slug, name, isDefault, isActive })) });
+    const key = await catalogKey("branches-v1", [auth.businessId, auth.catalogVersion]);
+    const branches = await cachedJson(env.CATALOG_CACHE, key, async () => {
+      const { results } = await listBranches(env.DB, auth.businessId);
+      return results.map(({ id, slug, name, isDefault, isActive }) => ({ id, slug, name, isDefault, isActive }));
+    });
+    return json({ branches });
   }
 
   if (request.method === "GET" && path === "/api/admin/menus") {
-    const menus = env.DB.prepare(`SELECT m.id,m.slug,m.parent_id AS parentId,
-      m.name_km AS nameKm,m.name_en AS nameEn,m.name_zh AS nameZh,m.source,m.is_active AS isActive,
-      m.sort_order AS sortOrder,m.image_media_id AS imageMediaId,m.image_url AS imageUrl,photo.object_key AS objectKey
-      FROM menus m LEFT JOIN media photo ON photo.id=m.image_media_id AND photo.business_id=m.business_id
-      WHERE m.business_id=? AND m.deleted_in_admin=0
-      ORDER BY m.sort_order,COALESCE(NULLIF(m.name_km,''),NULLIF(m.name_en,''),m.name_zh),m.id`)
-      .bind(auth.businessId);
-    const categories = url.searchParams.get("includeCategories") === "1" && !disabledControlPages.has("menus")
-      ? env.DB.prepare(`SELECT id,parent_id AS parentId,name,name_km AS nameKm,
-          name_en AS nameEn,name_zh AS nameZh
-          FROM categories WHERE business_id=? ORDER BY sort_order,name,id`).bind(auth.businessId)
-      : null;
-    const [menuResult, categoryResult] = await env.DB.batch<Json>(categories ? [menus, categories] : [menus]);
-    return json({
-      menus: menuResult.results.map(({ objectKey, ...menu }) => ({ ...menu, imageUrl: mediaUrl(env,objectKey,
-        String(menu.imageUrl ?? (menu.imageMediaId ? `${env.PUBLIC_ASSET_BASE.replace(/\/$/, "")}/${menu.imageMediaId}` : ""))) })),
-      ...(categoryResult ? { categories: categoryResult.results } : {}),
+    const includeCategories = url.searchParams.get("includeCategories") === "1" && !disabledControlPages.has("menus");
+    const key = await catalogKey("menus-v1", [auth.businessId, auth.catalogVersion, includeCategories, env.PUBLIC_MEDIA_BASE, env.PUBLIC_ASSET_BASE]);
+    const directory = await cachedJson(env.CATALOG_CACHE, key, async () => {
+      const menus = env.DB.prepare(`SELECT m.id,m.slug,m.parent_id AS parentId,
+        m.name_km AS nameKm,m.name_en AS nameEn,m.name_zh AS nameZh,m.source,m.is_active AS isActive,
+        m.sort_order AS sortOrder,m.image_media_id AS imageMediaId,m.image_url AS imageUrl,photo.object_key AS objectKey
+        FROM menus m LEFT JOIN media photo ON photo.id=m.image_media_id AND photo.business_id=m.business_id
+        WHERE m.business_id=? AND m.deleted_in_admin=0
+        ORDER BY m.sort_order,COALESCE(NULLIF(m.name_km,''),NULLIF(m.name_en,''),m.name_zh),m.id`)
+        .bind(auth.businessId);
+      const categories = includeCategories
+        ? env.DB.prepare(`SELECT id,parent_id AS parentId,name,name_km AS nameKm,
+            name_en AS nameEn,name_zh AS nameZh
+            FROM categories WHERE business_id=? ORDER BY sort_order,name,id`).bind(auth.businessId)
+        : null;
+      const [menuResult, categoryResult] = await env.DB.batch<Json>(categories ? [menus, categories] : [menus]);
+      return {
+        menus: menuResult.results.map(({ objectKey, ...menu }) => ({ ...menu, imageUrl: mediaUrl(env,objectKey,
+          String(menu.imageUrl ?? (menu.imageMediaId ? `${env.PUBLIC_ASSET_BASE.replace(/\/$/, "")}/${menu.imageMediaId}` : ""))) })),
+        ...(categoryResult ? { categories: categoryResult.results } : {}),
+      };
     });
+    return json(directory);
   }
 
   const menuProductsMatch = path.match(/^\/api\/admin\/menus\/([a-zA-Z0-9_-]+)\/products(?:\/(order))?$/);
   if (menuProductsMatch)
-    return adminMenuProducts(request, url, env, auth.businessId, menuProductsMatch[1], Boolean(menuProductsMatch[2]));
+    return adminMenuProducts(request, url, env, auth.businessId, menuProductsMatch[1], Boolean(menuProductsMatch[2]), auth.catalogVersion);
 
   if (request.method === "POST" && path === "/api/admin/menus/assign-product") {
     const body = await readJson(request).catch(() => null);
@@ -4387,13 +4331,13 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
           parent_id=requested.parent_id, sort_order=requested.sort_order
         FROM requested
         WHERE menus.id=requested.id AND menus.business_id=?3 AND menus.deleted_in_admin=0
-          AND EXISTS (SELECT 1 FROM unchanged)`)
+          AND EXISTS (SELECT 1 FROM unchanged) RETURNING id`)
         .bind(JSON.stringify(before), JSON.stringify(updates), businessId),
       publicMenuVersionStatement(db, businessId, true),
       db.prepare("UPDATE pos_integrations SET catalog_version=catalog_version+1 WHERE business_id=? AND changes()>0")
         .bind(businessId),
     ]);
-    if (saved.meta.changes !== updates.length)
+    if (saved.results.length !== updates.length)
       return json({ error: "The menu tree changed. Close and reopen Sort Order to try again." }, 409);
     return json({ ok: true });
   }
@@ -4456,7 +4400,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
             EXISTS (SELECT 1 FROM moving)
             AND EXISTS (SELECT 1 FROM ancestors WHERE id=?3)
             AND NOT EXISTS (SELECT 1 FROM ancestors WHERE id=?5)
-          ))`)
+          )) RETURNING id`)
         .bind(JSON.stringify(menuIds), businessId, parentId, menuIds.length, movedMenuId, fromParentId, Number(includePos)),
       publicMenuVersionStatement(env.DB, businessId, true),
       // Reject any in-flight POS snapshot that read the previous order.
@@ -4464,7 +4408,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         "UPDATE pos_integrations SET catalog_version=catalog_version+1 WHERE business_id=? AND changes()>0",
       ).bind(businessId)] : []),
     ]);
-    if (saved.meta.changes !== menuIds.length)
+    if (saved.results.length !== menuIds.length)
       return json({
         error: move
           ? "The submenu could not be moved. Choose a local parent outside its branch and try again."
@@ -4752,7 +4696,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       (branchId && !RECORD_ID_PATTERN.test(branchId))
     )
       return json({ error: "Invalid report filter" }, 400);
-    const report = await analyticsReport(env, auth.businessId, {
+    const range = {
       from,
       to,
       previousFrom: shiftDate(from, -duration),
@@ -4761,29 +4705,23 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       tableId,
       groupId,
       branchId,
-    });
+    };
+    const { summary, previous, ...datasets } = menuAnalyticsQueries(env, auth.businessId, range);
     if (path.endsWith(".csv")) {
       const dataset = String(url.searchParams.get("dataset") || "daily");
-      const datasets: Record<string, unknown[]> = {
-        daily: report.daily,
-        hourly: report.hourly,
-        products: report.products,
-        categories: report.categories,
-        tables: report.tables,
-        searches: report.searches,
-        promotions: report.promotions,
-        actions: report.actions,
-        languages: report.languages,
-        sources: report.sources,
-      };
       if (!Object.hasOwn(datasets, dataset))
         return json({ error: "Unknown export dataset" }, 400);
       return csvResponse(
-        datasets[dataset] as Array<Record<string, unknown>>,
+        (await datasets[dataset as keyof typeof datasets].all<Json>()).results,
         `menu-analytics-${dataset}-${from}-to-${to}.csv`,
       );
     }
-    return json(report);
+    const entries = Object.entries(datasets);
+    const [current, comparison, ...series] = await env.DB.batch<Json>([
+      summary, previous, ...entries.map(([, statement]) => statement),
+    ]);
+    return json({ range, summary: analyticsSummary(current.results[0]), previous: analyticsSummary(comparison.results[0]),
+      ...Object.fromEntries(entries.map(([key], index) => [key, series[index].results])) });
   }
 
   if (
@@ -4794,7 +4732,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       `SELECT id, name, slug, tagline, description, logo_url AS logoUrl,
         logo_media_id AS logoMediaId, phone, address, currency,
         secondary_currency AS secondaryCurrency,
-        secondary_exchange_rate AS secondaryExchangeRate,
+        secondary_exchange_rate AS secondaryExchangeRate, secondary_exchange_rate_decimal AS secondaryExchangeRateDecimal,
         show_secondary_currency AS showSecondaryCurrency,
         enable_add_to_order AS enableAddToOrder, locale,
         business_hours_json AS businessHoursJson,
@@ -4864,7 +4802,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       .first();
     const [counts, catalogReadiness] = disabledControlPages.has("overview")
       ? [null, null]
-      : await Promise.all([
+      : await cachedJson(env.CATALOG_CACHE, await catalogKey("overview-v1", [auth.businessId, auth.catalogVersion]), () => Promise.all([
           env.DB.prepare(
             `SELECT (SELECT COUNT(*) FROM products WHERE business_id = ?) AS products,
           (SELECT COUNT(*) FROM categories WHERE business_id = ?) AS categories,
@@ -4897,10 +4835,11 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
               publishedProducts: number;
               missingPhotoProducts: number;
             }>(),
-        ]);
+        ]));
     return json({
       business,
       accessibleControlPages,
+      branchSelection: await readWorkspaceBranch(env.DB, auth),
       counts,
       readiness: {
         firstQrDownloadedAt,
@@ -4955,7 +4894,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       `SELECT currency, timezone, pricing_mode AS pricingMode,
         default_price_list_id AS defaultPriceListId,
         secondary_currency AS secondaryCurrency,
-        secondary_exchange_rate AS secondaryExchangeRate,
+        secondary_exchange_rate AS secondaryExchangeRate, secondary_exchange_rate_decimal AS secondaryExchangeRateDecimal,
         show_secondary_currency AS showSecondaryCurrency,
         enable_add_to_order AS enableAddToOrder,
         locations_json AS locationsJson, map_url AS mapUrl,
@@ -4989,18 +4928,30 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         400,
       );
     }
+    // Older clients only submit the numeric field. Retain the exact quote
+    // when they save unrelated business settings.
+    const savedDecimal = currentPricing?.secondaryExchangeRateDecimal;
+    const decimalInput = body.secondaryExchangeRateDecimal ?? savedDecimal;
+    let exactRate = storedExchangeRate(decimalInput);
+    if (body.secondaryExchangeRateDecimal != null && !exactRate) {
+      return json({ error: "Enter a valid decimal exchange rate" }, 400);
+    }
+    if (body.secondaryExchangeRate != null && Number(exactRate?.direct) !== Number(body.secondaryExchangeRate)) {
+      exactRate = storedExchangeRate(body.secondaryExchangeRate);
+    }
     let secondaryExchangeRate = Number(
       body.secondaryExchangeRate ??
-        currentPricing?.secondaryExchangeRate ??
+        exactRate?.direct ?? currentPricing?.secondaryExchangeRate ??
         (currency === "USD" ? 4000 : 0.00025),
     );
     if (
-      body.secondaryExchangeRate == null &&
+      body.secondaryExchangeRate == null && body.secondaryExchangeRateDecimal == null &&
       currentPricing?.currency &&
       currentPricing.currency !== currency &&
       secondaryExchangeRate > 0
     ) {
-      secondaryExchangeRate = 1 / secondaryExchangeRate;
+      if (exactRate) exactRate = { direct: exactRate.inverse, inverse: exactRate.direct };
+      secondaryExchangeRate = exactRate ? Number(exactRate.direct) : 1 / secondaryExchangeRate;
     }
     if (
       !Number.isFinite(secondaryExchangeRate) ||
@@ -5065,14 +5016,14 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       : null;
     await env.DB.prepare(
       `UPDATE businesses SET name=?, tagline=?, description=?, phone=?, address=?, currency=?,
-       secondary_currency=?,secondary_exchange_rate=?,show_secondary_currency=?,
+       secondary_currency=?,secondary_exchange_rate=?,secondary_exchange_rate_decimal=?,show_secondary_currency=?,
        enable_add_to_order=?,
        business_hours_json=?,contact_numbers_json=?,email=?,website_url=?,
        social_links_json=?,locations_json=?,map_url=?,map_label=?,wifi_ssid=?,wifi_password=?,
        wifi_security=?,show_header_location=?,show_header_phones=?,
        show_header_wifi=?,show_header_socials=?,show_header_tagline=?,show_business_hours=?,
        locale='km', enable_en=?, enable_zh=?, theme_color=?, logo_url=?, logo_media_id=?,
-       timezone=?,pricing_mode=?,default_price_list_id=?,
+       timezone=?,pricing_mode=?,default_price_list_id=?,menu_cache_version=menu_cache_version+1,
        updated_at=CURRENT_TIMESTAMP WHERE id=?`,
     )
       .bind(
@@ -5084,6 +5035,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         currency,
         secondaryCurrency,
         secondaryExchangeRate,
+        exactRate?.direct ?? null,
         showSecondaryCurrency,
         enableAddToOrder,
         JSON.stringify(shopInformation.businessHours),
@@ -5114,7 +5066,6 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         auth.businessId,
       )
       .run();
-    await invalidatePublicMenu(env, auth.businessId);
     return json({ ok: true });
   }
 
@@ -5160,12 +5111,11 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     }
     await env.DB.prepare(
       `UPDATE businesses
-       SET menu_theme_json=?, theme_color=?, updated_at=CURRENT_TIMESTAMP
+       SET menu_theme_json=?, theme_color=?, menu_cache_version=menu_cache_version+1, updated_at=CURRENT_TIMESTAMP
        WHERE id=?`,
     )
       .bind(JSON.stringify(nextTheme), nextTheme.primaryColor, auth.businessId)
       .run();
-    await invalidatePublicMenu(env, auth.businessId);
     return json({ ok: true, menuTheme: nextTheme });
   }
 
@@ -5224,7 +5174,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     }
     const priceListId = id("prl");
     try {
-      await env.DB.prepare(
+      await writeCatalogChange(env.DB, auth.businessId, env.DB.prepare(
         `INSERT INTO price_lists
          (id,business_id,name,schedule_enabled,schedule_start_local,schedule_end_local)
          VALUES (?,?,?,?,?,?)`,
@@ -5236,12 +5186,10 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
           fields.scheduleEnabled ? 1 : 0,
           fields.scheduleStartLocal,
           fields.scheduleEndLocal,
-        )
-        .run();
+        ));
     } catch {
       return json({ error: "A price list with this name already exists" }, 409);
     }
-    await invalidatePublicMenu(env, auth.businessId);
     return json({ id: priceListId }, 201);
   }
 
@@ -5298,7 +5246,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         );
     }
     try {
-      await env.DB.prepare(
+      await writeCatalogChange(env.DB, auth.businessId, env.DB.prepare(
         `UPDATE price_lists SET name=?,schedule_enabled=?,schedule_start_local=?,
           schedule_end_local=?,is_archived=?,updated_at=CURRENT_TIMESTAMP
          WHERE id=? AND business_id=?`,
@@ -5311,12 +5259,10 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
           isArchived ? 1 : 0,
           priceListId,
           auth.businessId,
-        )
-        .run();
+        ));
     } catch {
       return json({ error: "A price list with this name already exists" }, 409);
     }
-    await invalidatePublicMenu(env, auth.businessId);
     return json({ ok: true });
   }
 
@@ -5417,7 +5363,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         );
       }
     }
-    await env.DB.batch(statements);
+    await env.DB.batch([...statements, publicMenuVersionStatement(env.DB, auth.businessId)]);
     const normalId = await normalPriceListId(env, auth.businessId);
     let effectivePriceCents = amount;
     let inherited = false;
@@ -5435,7 +5381,6 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
           0,
       );
     }
-    await invalidatePublicMenu(env, auth.businessId);
     return json({ ok: true, effectivePriceCents, inherited });
   }
 
@@ -5627,13 +5572,9 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     const groups = await env.DB.prepare(
       `SELECT groups.id,groups.name,groups.sort_order AS sortOrder,groups.branch_id AS branchId,
         groups.is_active AS isActive,
-        COUNT(tables.id) AS tableCount,
-        SUM(CASE WHEN tables.is_active=1 THEN 1 ELSE 0 END) AS activeTableCount
+        groups.table_count AS tableCount,groups.active_table_count AS activeTableCount
        FROM table_groups groups
-       LEFT JOIN restaurant_tables tables ON tables.group_id=groups.id
-        AND tables.business_id=groups.business_id
        WHERE groups.business_id=? AND (?='' OR groups.branch_id=?)
-       GROUP BY groups.id
        ORDER BY groups.sort_order,groups.name`,
     )
       .bind(auth.businessId,branchId,branchId)
@@ -5744,21 +5685,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   }
 
   if (request.method === "GET" && path === "/api/admin/tables") {
-    const branchId = url.searchParams.get("branchId") || "";
-    const tables = await env.DB.prepare(
-      `SELECT tables.id,tables.group_id AS groupId,tables.branch_id AS branchId,tables.code,tables.label,
-        tables.public_token AS publicToken,tables.sort_order AS sortOrder,
-        tables.is_active AS isActive,groups.name AS groupName,
-        groups.is_active AS groupIsActive
-       FROM restaurant_tables tables
-       JOIN table_groups groups ON groups.id=tables.group_id
-        AND groups.business_id=tables.business_id
-       WHERE tables.business_id=? AND (?='' OR tables.branch_id=?)
-       ORDER BY groups.sort_order,tables.sort_order,tables.code`,
-    )
-      .bind(auth.businessId,branchId,branchId)
-      .all();
-    return json({ tables: tables.results });
+    return readManagementTables(env.DB, auth.businessId, url);
   }
 
   if (request.method === "POST" && path === "/api/admin/tables/bulk-delete") {
@@ -5831,7 +5758,9 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     const label = String(body.label ?? code)
       .trim()
       .slice(0, 80);
-    const sortOrder = parseSortOrder(body.sortOrder);
+    const sortOrder = body.sortOrder === undefined ? Number(await env.DB.prepare(
+      "SELECT COALESCE(MAX(sort_order),-1)+1 AS next FROM restaurant_tables WHERE business_id=? AND group_id=?",
+    ).bind(auth.businessId,groupId).first<number>("next")) : parseSortOrder(body.sortOrder);
     if (!code || !label)
       return json({ error: "Table code and label are required" }, 400);
     if (sortOrder == null) return json({ error: "Invalid table order" }, 400);
@@ -5945,7 +5874,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       1000,
       Math.max(
         1,
-        Number.parseInt(url.searchParams.get("pageSize") || "50", 10) || 50,
+        Number.parseInt(url.searchParams.get("pageSize") || String(adminCatalogPageSize), 10) || adminCatalogPageSize,
       ),
     );
     const search = String(url.searchParams.get("query") || "")
@@ -5953,6 +5882,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       .toLowerCase();
     const categoryId = String(url.searchParams.get("categoryId") || "").trim();
     const revenueGroup = (url.searchParams.get("revenueGroup") ?? "").trim();
+    const tagIds = catalogTagIds(url);
     const productId = (url.searchParams.get("productId") ?? "").trim();
     const filter = String(url.searchParams.get("filter") || "all");
     const requestedSort = String(
@@ -5988,6 +5918,12 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       where.push("product.revenue_group = ?");
       whereBindings.push(revenueGroup);
     }
+    if (tagIds.length) {
+      where.push(`EXISTS (SELECT 1 FROM document_tags assignment
+        WHERE assignment.business_id=product.business_id AND assignment.table_name='products'
+          AND assignment.document_id=product.id AND assignment.tag_id IN (SELECT value FROM json_each(?)))`);
+      whereBindings.push(JSON.stringify(tagIds));
+    }
     if (productId) {
       where.push("product.id = ?");
       whereBindings.push(productId);
@@ -6013,67 +5949,44 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     if (url.searchParams.get("ids") === "matches")
       return matchingProductIds(env.DB, `${filterCte}
         SELECT product.id FROM products product WHERE ${whereSql}`, commonBindings);
-    const [
-      categories,
-      banners,
-      totalResult,
-      products,
-      globalCounts,
-      categoryCounts,
-    ] = await env.DB.batch<Json>([
-      env.DB.prepare(
-        `SELECT id, parent_id AS parentId, COALESCE(name_km, name) AS name,
-          name_km AS nameKm, name_en AS nameEn, name_zh AS nameZh,
-          slug, image_url AS imageUrl, image_media_id AS imageMediaId,
-          sort_order AS sortOrder, is_active AS isActive,
-          default_revenue_group AS defaultRevenueGroup, product_code_series_id AS productCodeSeriesId
-         FROM categories WHERE business_id=? ORDER BY sort_order, name`,
-      ).bind(auth.businessId),
-      env.DB.prepare(
-        `SELECT id, title, subtitle, image_url AS imageUrl,
-            detail_text AS detailText, cta_label AS ctaLabel,
-            cta_url AS ctaUrl, starts_at AS startsAt, ends_at AS endsAt,
-            sort_order AS sortOrder, is_active AS isActive
-           FROM banners WHERE business_id=? ORDER BY sort_order, created_at`,
-      ).bind(auth.businessId),
-      env.DB.prepare(
-        `${filterCte}
-           SELECT COUNT(*) AS total FROM products product WHERE ${whereSql}`,
-      ).bind(...commonBindings),
-      env.DB.prepare(
-        `${filterCte}
-           SELECT product.id, product.code, product.rating,
-            product.category_id AS categoryId,product.revenue_group AS revenueGroup,
-            (SELECT json_group_array(assignment.menu_id) FROM menu_products assignment
-              JOIN menus section ON section.business_id=assignment.business_id AND section.id=assignment.menu_id
-              WHERE assignment.business_id=product.business_id AND assignment.product_id=product.id
-                AND section.parent_id IS NOT NULL) AS assignedMenuIdsJson,
-            COALESCE(product.name_km, product.name) AS name,
-            product.name_km AS nameKm, product.name_en AS nameEn,
-            product.name_zh AS nameZh, product.slug, product.description,
-            product.price_cents AS priceCents, product.max_price AS maxPrice,
-            product.unit,
-            product.portions_json AS portionsJson,
-            product.modifier_groups_json AS modifierGroupsJson,
-            product.image_url AS imageUrl,
-            product.primary_media_id AS primaryMediaId,
-            product.is_featured AS isFeatured,
-            product.allow_discount AS allowDiscount, product.allow_change_price AS allowChangePrice,
-            product.is_open_product AS isOpenProduct, product.allow_free AS allowFree,
-            product.allow_append_quantity AS allowAppendQuantity,
-            product.is_open_quantity AS isOpenQuantity, product.is_open_price AS isOpenPrice,
-            product.allow_send_to_kitchen AS allowSendToKitchen,
-             product.is_available AS isAvailable, product.sort_order AS sortOrder,
-             product.created_at AS createdAt, product.updated_at AS updatedAt
-           FROM products product WHERE ${whereSql}
-            ORDER BY ${sortColumn} ${sortDirection}${sortTieBreaker}, product.sort_order ASC,
-             product.name ASC, product.id ASC LIMIT ? OFFSET ?`,
-      ).bind(...commonBindings, pageSize, (page - 1) * pageSize),
-      countAdminCatalogProducts(env.DB, auth.businessId),
-      env.DB.prepare(
-        `SELECT category_id AS categoryId, COUNT(*) AS total
-           FROM products WHERE business_id = ? GROUP BY category_id`,
-      ).bind(auth.businessId),
+    const loadTotal = async () => Number(await env.DB.prepare(
+      `${filterCte} SELECT COUNT(*) AS total FROM products product WHERE ${whereSql}`,
+    ).bind(...commonBindings).first("total") ?? 0);
+    const [reference, total, products] = await Promise.all([
+      adminCatalogReference(env, auth.businessId, auth.catalogVersion),
+      // Standalone tag assignments have no catalog revision, so their totals stay live.
+      tagIds.length ? loadTotal() : cachedJson(env.CATALOG_CACHE,
+        await catalogKey("admin-product-total-v1", [auth.businessId, auth.catalogVersion,
+          categoryId, revenueGroup, productId, search, filter]), loadTotal),
+        env.DB.prepare(
+          `${filterCte}
+             SELECT product.id, product.code, product.rating,
+              product.category_id AS categoryId,product.revenue_group AS revenueGroup,
+              (SELECT json_group_array(assignment.menu_id) FROM menu_products assignment
+                JOIN menus section ON section.business_id=assignment.business_id AND section.id=assignment.menu_id
+                WHERE assignment.business_id=product.business_id AND assignment.product_id=product.id
+                  AND section.parent_id IS NOT NULL) AS assignedMenuIdsJson,
+              COALESCE(product.name_km, product.name) AS name,
+              product.name_km AS nameKm, product.name_en AS nameEn,
+              product.name_zh AS nameZh, product.slug, product.description,
+              product.price_cents AS priceCents, product.max_price AS maxPrice,
+              product.unit,
+              product.portions_json AS portionsJson,
+              product.modifier_groups_json AS modifierGroupsJson,
+              product.image_url AS imageUrl,
+              product.primary_media_id AS primaryMediaId,
+              product.is_featured AS isFeatured,
+              product.allow_discount AS allowDiscount, product.allow_change_price AS allowChangePrice,
+              product.is_open_product AS isOpenProduct, product.allow_free AS allowFree,
+              product.allow_append_quantity AS allowAppendQuantity,
+              product.is_open_quantity AS isOpenQuantity, product.is_open_price AS isOpenPrice,
+              product.allow_send_to_kitchen AS allowSendToKitchen,
+               product.is_available AS isAvailable, product.sort_order AS sortOrder,
+               product.created_at AS createdAt, product.updated_at AS updatedAt
+             FROM products product WHERE ${whereSql}
+              ORDER BY ${sortColumn} ${sortDirection}${sortTieBreaker}, product.sort_order ASC,
+               product.name ASC, product.id ASC LIMIT ? OFFSET ?`,
+        ).bind(...commonBindings, pageSize, (page - 1) * pageSize).all<Json>(),
     ]);
     const pageProducts = products.results;
     const productIds = pageProducts.map((product) => String(product.id));
@@ -6114,9 +6027,9 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       ]);
     }
     const tagAssignments = await readDocumentTags(env.DB,auth.businessId,"products",productIds);
-    const [printersByProduct,labelsByProduct] = await Promise.all([readProductPrinters(env.DB,auth.businessId,productIds),readProductPrinters(env.DB,auth.businessId,productIds,"Label Printer")]);
+    const { kitchen: printersByProduct, labels: labelsByProduct } = await readProductPrinters(env.DB,auth.businessId,productIds);
     return json({
-      categories: categories.results,
+      categories: reference.categories,
       productCodeSeries: (await env.DB.prepare("SELECT id,name,template,digits FROM document_series WHERE business_id=? AND table_name='products' ORDER BY name COLLATE NOCASE,id").bind(auth.businessId).all()).results,
       revenueGroups: (await businessRevenueGroups(env.DB, auth.businessId)).groups,
       tags: tagAssignments.definitions,
@@ -6129,24 +6042,14 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         labelPrinterIds: (labelsByProduct.get(String(product.id)) ?? []).map(printer => printer.id),
         images: imagesByProduct.get(String(product.id)) ?? [],
       })),
-      banners: banners.results,
+      banners: reference.banners,
       priceEntries: productPrices.results,
       pagination: {
         page,
         pageSize,
-        total: Number(totalResult.results[0]?.total ?? 0),
+        total,
       },
-      counts: {
-        ...globalCounts.results[0],
-        byCategory: Object.fromEntries(
-          (
-            categoryCounts.results as Array<{
-              categoryId: string;
-              total: number;
-            }>
-          ).map((item) => [item.categoryId, Number(item.total || 0)]),
-        ),
-      },
+      counts: reference.counts,
     });
   }
 
@@ -6199,7 +6102,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     const defaultRevenueGroup = await categoryDefaultRevenueGroup(env.DB, auth.businessId,
       body.defaultRevenueGroup === undefined ? body.default_revenue_group : body.defaultRevenueGroup);
     const productCodeSeriesId = await categoryProductSeries(env.DB, auth.businessId, body.productCodeSeriesId === undefined ? body.product_code_series_id : body.productCodeSeriesId);
-    await env.DB.prepare(
+    await writeCatalogChange(env.DB, auth.businessId, env.DB.prepare(
       `INSERT INTO categories
        (id,business_id,parent_id,name,name_km,name_en,name_zh,slug,image_url,image_media_id,sort_order,is_active,default_revenue_group,product_code_series_id)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -6229,9 +6132,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         isActive,
         defaultRevenueGroup,
         productCodeSeriesId,
-      )
-      .run();
-    await invalidatePublicMenu(env, auth.businessId);
+      ));
     return json({ id: categoryId }, 201);
   }
 
@@ -6240,10 +6141,8 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   }
 
   if (request.method === "GET" && path === "/api/admin/products/printer-options") {
-    const { results } = await env.DB.prepare(`SELECT id,printer_name,printer_type,group_item_by FROM printers
-      WHERE business_id=? AND printer_type IN ('KOT Printer','Label Printer') ORDER BY printer_name COLLATE NOCASE,id`)
-      .bind(auth.businessId).all();
-    return json({ printers: results });
+    const printers = await registerPrinters(env, auth.businessId, auth.catalogVersion);
+    return json({ printers: printers.filter(printer => printer.printer_type === "KOT Printer" || printer.printer_type === "Label Printer") });
   }
 
   if (request.method === "POST" && path === "/api/admin/products") {
@@ -6268,7 +6167,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     if (Number(owned?.total ?? 0) !== items.length)
       return json({ error: "One or more categories were not found" }, 404);
 
-    await env.DB.prepare(
+    await writeCatalogChange(env.DB, auth.businessId, env.DB.prepare(
       `UPDATE categories
        SET sort_order=CAST((
          SELECT json_extract(value, '$.sortOrder') FROM json_each(?)
@@ -6278,9 +6177,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
          SELECT json_extract(value, '$.id') FROM json_each(?)
        )`,
     )
-      .bind(sortJson, auth.businessId, sortJson)
-      .run();
-    await invalidatePublicMenu(env, auth.businessId);
+      .bind(sortJson, auth.businessId, sortJson));
     return json({ ok: true });
   }
 
@@ -6311,7 +6208,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     if (Number(owned?.total ?? 0) !== items.length)
       return json({ error: "One or more menu items were not found" }, 404);
 
-    await env.DB.prepare(
+    await writeCatalogChange(env.DB, auth.businessId, env.DB.prepare(
       `UPDATE products
        SET sort_order=CAST((
          SELECT json_extract(value, '$.sortOrder') FROM json_each(?)
@@ -6321,9 +6218,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
          SELECT json_extract(value, '$.id') FROM json_each(?)
        )`,
     )
-      .bind(sortJson, auth.businessId, categoryId, sortJson)
-      .run();
-    await invalidatePublicMenu(env, auth.businessId);
+      .bind(sortJson, auth.businessId, categoryId, sortJson));
     return json({ ok: true });
   }
 
@@ -6378,7 +6273,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       existing.default_revenue_group);
     const productCodeSeriesId = await categoryProductSeries(env.DB, auth.businessId,
       body.productCodeSeriesId === undefined ? body.product_code_series_id : body.productCodeSeriesId, existing.product_code_series_id);
-    await env.DB.prepare(
+    await writeCatalogChange(env.DB, auth.businessId, env.DB.prepare(
       `UPDATE categories SET parent_id=?, name=?, name_km=?, name_en=?, name_zh=?,
        slug=?, image_url=?, image_media_id=?, sort_order=?, is_active=?, default_revenue_group=?, product_code_series_id=?
        WHERE id=? AND business_id=?`,
@@ -6408,9 +6303,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         productCodeSeriesId,
         categoryId,
         auth.businessId,
-      )
-      .run();
-    await invalidatePublicMenu(env, auth.businessId);
+      ));
     return json({ ok: true });
   }
 
@@ -6520,38 +6413,18 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
           (existingCodes.get(item.id) || "").trim().toLocaleLowerCase(),
       )
       .map((item) => item.id);
-    for (let index = 0; index < changedCodeIds.length; index += 50) {
-      const idChunk = changedCodeIds.slice(index, index + 50);
-      const placeholders = idChunk.map(() => "?").join(",");
-      await env.DB.prepare(
-        `UPDATE products SET code=NULL
-         WHERE business_id=? AND id IN (${placeholders})`,
-      )
-        .bind(auth.businessId, ...idChunk)
-        .run();
-    }
-
+    const writes = [env.DB.prepare(`UPDATE products SET code=NULL
+      WHERE business_id=? AND id IN (SELECT value FROM json_each(?))`)
+      .bind(auth.businessId, JSON.stringify(changedCodeIds))];
     for (const chunk of chunks) {
-      await env.DB.batch(
-        chunk.map((item) =>
-          env.DB.prepare(
-            `UPDATE products SET code=?, name=?, name_km=?, name_en=?, name_zh=?, slug=?, unit=?,
-             updated_at=CURRENT_TIMESTAMP WHERE id=? AND business_id=?`,
-          ).bind(
-            item.code || null,
-            item.nameKm,
-            item.nameKm,
-            item.nameEn || null,
-            item.nameZh || null,
-            recordSlug(item.nameEn || item.nameKm, "menu-item", item.id),
-            item.unit,
-            item.id,
-            auth.businessId,
-          ),
-        ),
-      );
+      const rows = chunk.map(item => ({ ...item, slug: recordSlug(item.nameEn || item.nameKm, "menu-item", item.id) }));
+      writes.push(env.DB.prepare(`UPDATE products SET code=NULLIF(entry.value->>'code',''),
+        name=entry.value->>'nameKm',name_km=entry.value->>'nameKm',name_en=NULLIF(entry.value->>'nameEn',''),
+        name_zh=NULLIF(entry.value->>'nameZh',''),slug=entry.value->>'slug',unit=entry.value->>'unit',
+        updated_at=CURRENT_TIMESTAMP FROM json_each(?) entry
+        WHERE products.business_id=? AND products.id=entry.value->>'id'`).bind(JSON.stringify(rows), auth.businessId));
     }
-    await invalidatePublicMenu(env, auth.businessId);
+    await env.DB.batch([...writes, publicMenuVersionStatement(env.DB, auth.businessId)]);
     return json({ ok: true, updated: items.length });
   }
 
@@ -6771,7 +6644,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     const fields = bannerFields(body);
     if ("error" in fields) return json({ error: fields.error }, 400);
     const bannerId = id("ban");
-    await env.DB.prepare(
+    await writeCatalogChange(env.DB, auth.businessId, env.DB.prepare(
       `INSERT INTO banners
        (id,business_id,title,subtitle,image_url,detail_text,cta_label,cta_url,
         is_active,starts_at,ends_at)
@@ -6789,9 +6662,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         fields.isActive,
         fields.startsAt,
         fields.endsAt,
-      )
-      .run();
-    await invalidatePublicMenu(env, auth.businessId);
+      ));
     return json({ id: bannerId }, 201);
   }
 
@@ -6807,7 +6678,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     const body = await readJson(request);
     const fields = bannerFields(body);
     if ("error" in fields) return json({ error: fields.error }, 400);
-    await env.DB.prepare(
+    await writeCatalogChange(env.DB, auth.businessId, env.DB.prepare(
       `UPDATE banners SET title=?,subtitle=?,image_url=?,detail_text=?,
         cta_label=?,cta_url=?,is_active=?,starts_at=?,ends_at=?
        WHERE id=? AND business_id=?`,
@@ -6824,9 +6695,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         fields.endsAt,
         bannerId,
         auth.businessId,
-      )
-      .run();
-    await invalidatePublicMenu(env, auth.businessId);
+      ));
     return json({ ok: true });
   }
 
@@ -7407,16 +7276,14 @@ async function prepareCloneContext(
   if (sections.includes("businessSettings") && source.logo_media_id)
     referencedMediaIds.add(String(source.logo_media_id));
 
-  const allSourceMedia = referencedMediaIds.size
+  const media = referencedMediaIds.size
     ? await cloneRows(
         env,
-        "SELECT * FROM media WHERE business_id=?",
+        "SELECT * FROM media WHERE business_id=? AND id IN (SELECT value FROM json_each(?))",
         sourceBusinessId,
+        JSON.stringify([...referencedMediaIds]),
       )
     : [];
-  const media = allSourceMedia.filter((item) =>
-    referencedMediaIds.has(String(item.id)),
-  );
   const foundMediaIds = new Set(media.map((item) => String(item.id)));
   const missingMediaIds = [...referencedMediaIds].filter(
     (mediaId) => !foundMediaIds.has(mediaId),
@@ -8265,6 +8132,31 @@ export class SuperAdminService extends WorkerEntrypoint<Env> {
     }
     return rpcSuccess({ branches: (await listBranches(db,businessId)).results });
   }
+  async branchPosFeatures(actorEmail: string, businessId: string, branchId: string, input: Json | null): Promise<RpcResult<unknown>> {
+    const actor = normalizedAdminEmail(actorEmail);
+    if (!validAccountEmail(actor)) return rpcFailure(403, "Super-admin identity is invalid");
+    if (!RECORD_ID_PATTERN.test(businessId) || !RECORD_ID_PATTERN.test(branchId))
+      return rpcFailure(400, "Business or branch ID is invalid");
+    const db = this.env.DB;
+    const result = (stored: string | null) => stored === null
+      ? rpcFailure(404, "Branch not found")
+      : rpcSuccess({ pos_feature_setting: readPosFeatureSetting(stored) });
+    if (input === null) {
+      const stored = await db.prepare("SELECT pos_feature_setting FROM branches WHERE business_id=? AND id=?")
+        .bind(businessId, branchId).first<string>("pos_feature_setting");
+      return result(stored);
+    }
+    const updates = parsePosFeaturePatch(input);
+    if (!updates) return rpcFailure(400, "Choose valid POS features and boolean values");
+    const [updated] = await db.batch<{ pos_feature_setting: string }>([
+      db.prepare(`UPDATE branches SET pos_feature_setting=json_patch(pos_feature_setting,?)
+        WHERE business_id=? AND id=? RETURNING pos_feature_setting`)
+        .bind(JSON.stringify(updates), businessId, branchId),
+      auditStatement(this.env, actor, "branch.pos_features_updated", businessId, null, { branchId, updates }, true),
+    ]);
+    return result(updated.results[0]?.pos_feature_setting ?? null);
+  }
+
   async branchWebhooks(
     actorEmail: string, businessId: string, branchId: string, action: WebhookAdminAction, id: string | null, input: Json,
   ): Promise<RpcResult<unknown>> {
@@ -9264,7 +9156,6 @@ export class SuperAdminService extends WorkerEntrypoint<Env> {
         );
       throw error;
     }
-    await invalidatePublicMenu(this.env, businessId);
     return rpcSuccess({
       id: businessId,
       customMenuUrl: customMenu.url,
@@ -9409,6 +9300,7 @@ export default {
       if (!headers.has("referrer-policy")) headers.set("referrer-policy", "strict-origin-when-cross-origin");
       return new Response(response.body, { status: response.status, headers });
     } catch (error) {
+      if (String(error).includes("TENANT_REFERENCE_INVALID")) return json({ error: "A related record does not belong to this business. Refresh and retry.", code: "TENANT_REFERENCE_INVALID" }, 409, { ...cors(request, env), "cache-control": "private, no-store" });
       if (String(error).includes("DOCUMENT_TAG_INVALID") || String(error).includes("DOCUMENT_TAG_REFERENCED")) return json({error:"The document or tag changed. Refresh and choose tags from this business.",code:"DOCUMENT_TAG_CHANGED"},409,{...cors(request,env),"cache-control":"private, no-store"});
       if (String(error).includes("INVALID_CATEGORY_PARENT")) return json({ error: "Choose a parent category from this business without creating a category cycle", code: "INVALID_CATEGORY_PARENT" },400,{...cors(request,env),"cache-control":"private, no-store"});
       if (String(error).includes("CATEGORY_PRODUCT_SERIES_CHANGED")) return json({ error: "The category product code series changed. Refresh and select a Product series from this business.", code: "CATEGORY_PRODUCT_SERIES_CHANGED" },409,{...cors(request,env),"cache-control":"private, no-store"});
@@ -9464,6 +9356,8 @@ export default {
       env.DB.prepare(`DELETE FROM telegram_notification_deliveries AS delivery WHERE ${telegramDeliveryExpiresAt}<unixepoch()`),
       env.DB.prepare("DELETE FROM pos_sessions WHERE expires_at<=unixepoch()"),
       env.DB.prepare("DELETE FROM pos_login_limits WHERE window_start<unixepoch()-1200"),
+      env.DB.prepare("DELETE FROM auth_login_limits WHERE window_start<unixepoch()-1200"),
+      pruneWebhookRevisions(env.DB),
     ]);
   },
 };

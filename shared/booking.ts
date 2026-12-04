@@ -21,14 +21,38 @@ export type BookingStatus = (typeof bookingStatuses)[number];
 export type BookingLanguage = "km" | "en";
 
 export type BookingBranch = { id: string; slug: string; name: string };
-export type BookingReceipt = {
+export type BookingParty = { adults: number; children: number; pax: number };
+
+/** Older clients send only pax. Retain known children when updating those bookings. */
+export function bookingParty(
+  input: { adults?: unknown; children?: unknown; pax?: unknown },
+  previous?: BookingParty,
+): BookingParty | null {
+  const split = input.adults !== undefined || input.children !== undefined;
+  const count = (value: unknown): value is number =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  if (!split) {
+    const pax = input.pax === undefined ? previous?.pax : input.pax;
+    if (!count(pax) || pax < 1 || pax > 1000) return null;
+    const children = Math.min(previous?.children ?? 0, pax);
+    return { adults: pax - children, children, pax };
+  }
+  const adults = input.adults === undefined ? previous?.adults ?? 0 : input.adults;
+  const children = input.children === undefined ? previous?.children ?? 0 : input.children;
+  if (!count(adults) || !count(children)) return null;
+  const pax = adults + children;
+  if (pax < 1 || pax > 1000 || (input.pax !== undefined && input.pax !== pax)) return null;
+  return { adults, children, pax };
+}
+
+export type BookingReceipt = BookingParty & {
   reference: string;
   branchName: string;
   arrivalDate: string;
   arrivalTime: string;
-  pax: number;
 };
 export type BookingSummary = BookingReceipt & {
+  guestPhone: string;
   id: string;
   branchId: string;
   guestName: string;
@@ -78,4 +102,10 @@ export function bookingStatusActions(status: BookingStatus): BookingStatus[] {
   if (status === "requested") return ["confirmed", "declined", "cancelled"];
   if (status === "confirmed") return ["cancelled"];
   return [];
+}
+
+export function bookingPhone(value: unknown) {
+  if (typeof value !== "string" || value.length > 32) return null;
+  const phone = value.trim().replace(/[០-៩]/g, digit => String(digit.charCodeAt(0) - 0x17e0));
+  return /^\+?[\d ()-]+$/.test(phone) && /^\d{6,20}$/.test(phone.replace(/\D/g, "")) ? phone : null;
 }

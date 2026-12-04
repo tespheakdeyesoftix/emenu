@@ -165,6 +165,9 @@ class SaleListController extends GetxController {
       loadServer: entry.serverOnly
           ? () => service.loadDetail(entry, generation)
           : null,
+      loadBooking: !entry.serverOnly && entry.data['booking_id'] is String
+          ? () => service.loadDetail(entry, generation)
+          : null,
     );
     if (fromDesk && entry.serverOnly) {
       await detail.openFromDesk(context);

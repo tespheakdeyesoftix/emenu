@@ -396,20 +396,25 @@ void main() {
   test(
     'sample ticket renders the current template and product language',
     () async {
+      expect(KitchenOrderTemplate.fromJson({}).showTitle, isTrue);
       for (final english in [true, false]) {
-        final settings = KitchenOrderTemplate(
-          title: 'Captain Order',
-          language: english ? 'en' : 'km',
-          actualPrinter: english,
-          fields: {
-            KitchenField.printer,
-            if (english) ...{
-              KitchenField.note,
-              KitchenField.date,
-              KitchenField.submitter,
+        final settings = KitchenOrderTemplate.fromJson(
+          KitchenOrderTemplate(
+            title: 'Captain Order',
+            showTitle: english,
+            language: english ? 'en' : 'km',
+            actualPrinter: english,
+            fields: {
+              KitchenField.printer,
+              if (english) ...{
+                KitchenField.note,
+                KitchenField.date,
+                KitchenField.submitter,
+              },
             },
-          },
+          ).toJson(),
         );
+        expect(settings.title, 'Captain Order');
         final image = await ReceiptRenderer().render(
           data: settings.sample(
             submittedAt: DateTime.utc(2026, 11, 27),
@@ -423,8 +428,12 @@ void main() {
         );
         try {
           final text = image.records.map((r) => r.text).join('\n');
-          expect(image.records.take(2).map((r) => r.text),
-              ['Captain Order', '#56ABCDEF']);
+          expect(
+            image.records.first.text,
+            english ? 'Captain Order' : '#56ABCDEF',
+          );
+          expect(text.contains('Captain Order'), english);
+          expect(text, contains('#56ABCDEF'));
           expect(text, contains(english ? 'Iced coffee' : 'កាហ្វេទឹកកក'));
           expect(text, contains(english ? 'Grill station' : 'Kitchen Printer'));
           expect(text.contains('Less ice'), english);
@@ -558,7 +567,11 @@ void main() {
       ]);
       await KitchenOrderStore(db).save(
         scope,
-        KitchenOrderTemplate(title: 'Captain Order', actualPrinter: true),
+        KitchenOrderTemplate(
+          title: 'Captain Order',
+          showTitle: false,
+          actualPrinter: true,
+        ),
       );
       final authority = RegisterAuthority(db, now: () => fixture.overnight);
       Future<Json> send(String command, Json body) => authority.execute(
@@ -577,6 +590,11 @@ void main() {
       await send('kitchen_first', first);
       final jobs = await db.select(db.kitchenPrintJobs).get();
       expect(jobs, hasLength(2));
+      final queuedSettings = jsonObject(
+        jsonObjectFromString(jobs.first.payload)['settings'],
+      );
+      expect(queuedSettings['title'], 'Captain Order');
+      expect(queuedSettings['show_title'], isFalse);
       final recorder = RecordingPrinter();
       final dispatcher = KitchenDispatcher(
         db,
@@ -594,10 +612,10 @@ void main() {
       expect(recorder.jobs, hasLength(7));
       final last = recorder.jobs.last.records.map((r) => r.text).toList();
       expect(last.last, 'Front counter');
+      expect(last, isNot(contains('Captain Order')));
       expect(
         last,
         containsAll([
-          'Captain Order',
           'Drinks',
           'Bakery',
           'កាហ្វេ',

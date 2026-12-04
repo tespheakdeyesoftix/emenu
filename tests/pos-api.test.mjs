@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { branchAccessCases } from "./branch-access-cases.mjs";
 import { execFile } from "node:child_process";
 import { createHash, createHmac, generateKeyPairSync, pbkdf2Sync, randomBytes, randomUUID, sign } from "node:crypto";
 import { mkdir, readdir, readFile } from "node:fs/promises";
@@ -7,6 +8,8 @@ import { resolve } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { customerCreditCases } from './customer-credit-cases.mjs';
+import { currencyExchangeCases } from './currency-exchange-cases.mjs';
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(
@@ -36,10 +39,12 @@ let defaultSeriesConfig={};
 // Each test gets its own login-throttle window in this isolated database.
 // Otherwise a fast full-suite run can exhaust the shared localhost IP bucket.
 beforeEach(async () => {
-  await db.prepare("DELETE FROM pos_login_limits").run();
+  await db.batch([db.prepare("DELETE FROM pos_login_limits"), db.prepare("DELETE FROM auth_login_limits")]);
 });
 
 const prepare = (query, ...params) => db.prepare(query).bind(...params);
+branchAccessCases({ test, assert, prepare, fixture: (...args) => saleTypeFixture(...args), request, status, setup, account, emailFor: (...args) => emailFor(...args), proofFor: (...args) => proofFor(...args), version, start: (...args) => start(...args), write: (...args) => write(...args), randomUUID });
+customerCreditCases({ test, assert, prepare, db: () => db, fixture: (...args) => saleTypeFixture(...args), request, status, setup, randomUUID, account, login, start: (...args) => start(...args), write: (...args) => write(...args), read: (...args) => read(...args) });
 const proofFor = (email) =>
   pbkdf2Sync(
     "fixture-password",
@@ -49,6 +54,9 @@ const proofFor = (email) =>
     "sha256",
   ).toString("hex");
 const emailFor = (user) => `${user}@example.test`;
+currencyExchangeCases({ test, assert, prepare, fixture: (...args) => saleTypeFixture(...args), request, status, setup, randomUUID,
+  start: (...args) => start(...args), write: (...args) => write(...args), read: (...args) => read(...args),
+  closeShift: (...args) => closeShift(...args), reconciliation: (...args) => reconciliation(...args), account, login, proofFor, emailFor, runtime: () => runtime });
 
 async function account(user, business, role) {
   const email = emailFor(user);
@@ -210,7 +218,7 @@ before(async () => {
   await mkdir(directory, { recursive: true });
   const bundle = resolve(directory, "worker.mjs");
   await build({
-    entryPoints: [resolve(root, "apps/control/worker/index.ts")],
+    entryPoints: [resolve(root, "tests/fixtures/catalog-read-probe.mjs")],
     outfile: bundle,
     bundle: true,
     format: "esm",
@@ -248,6 +256,8 @@ before(async () => {
             const input=await request.json();
             const result=input.action==='detail'
               ? await env.ADMIN.businessDetail(input.actor??'super@example.test',input.business)
+              : input.action==='pos-features'
+                ? await env.ADMIN.branchPosFeatures(input.actor??'super@example.test',input.business,input.branch,input.settings??null)
               : input.action==='support'
                 ? await env.ADMIN.createSupportSession(input.actor??'super@example.test',input.business)
                 : await env.ADMIN.updateBusinessControlPages(input.actor??'super@example.test',input.business,input.settings);
@@ -324,6 +334,18 @@ before(async () => {
     if(name==="0116_label_printer.sql"){
       await prepare("INSERT INTO printers(id,business_id,printer_name,printer_type,group_item_by) VALUES ('label-migration-kot','cafe','Existing linked kitchen','KOT Printer','Order')").run();
       await prepare("INSERT INTO product_printers(business_id,product_id,printer_id) VALUES ('cafe','quantity-migration-product','label-migration-kot')").run();
+    }
+    if (name === '0137_customer_credit.sql') {
+      await db.batch([
+        prepare("INSERT INTO businesses(id,name,slug,currency) VALUES ('credit-backfill','Credit backfill','credit-backfill','USD')"),
+        prepare("INSERT INTO pos_customers(id,business_id,name) VALUES ('credit-backfill-customer','credit-backfill','Legacy account customer')"),
+        prepare("INSERT INTO pos_payment_types(id,business_id,name,kind,currency,payment_type_group) VALUES ('credit-backfill-account','credit-backfill','Account','other','USD','On Account'),('credit-backfill-foc','credit-backfill','Complimentary','other','USD','FOC')"),
+        prepare(`INSERT INTO sales(id,business_id,branch_id,status,business_date,currency,secondary_exchange_rate,tax_mode,tax_rate_bps,
+          subtotal_minor,tax_minor,total_minor,customer_id,customer_name,receipt_json,created_at,created_by,updated_at,updated_by,origin)
+          SELECT 'credit-backfill-sale','credit-backfill',id,'paid','2026-01-01','USD','4000','disabled',0,1000,0,1000,'credit-backfill-customer','Legacy account customer','{}','2026-01-01T00:00:00Z','owner','2026-01-01T00:00:00Z','owner','admin'
+          FROM branches WHERE business_id='credit-backfill' AND is_default=1`),
+        prepare("INSERT INTO sale_payments(id,sale_id,line_number,payment_type_id,payment_type_name,payment_kind,currency,entry_type,amount_minor) VALUES ('credit-backfill-one','credit-backfill-sale',1,'credit-backfill-account','Account','other','USD','tender',600),('credit-backfill-two','credit-backfill-sale',2,'credit-backfill-foc','Complimentary','other','USD','tender',400)"),
+      ]);
     }
     const statements = splitSql(
       await readFile(resolve(migrations, name), "utf8"),
@@ -493,7 +515,7 @@ test("POS subscription limits apply across branches and use the paid sale date",
     assert.deepEqual(await checkout(first, 200, checkoutKey), paid);
     assert.deepEqual(
       (await status(await request("/api/admin/workspace-access", admin), 200)).accessibleControlPages,
-      ["users", "sellingOverview", "cashierShiftOverview", "posProfiles", "documentSeries", "revenueGroups", "deliveryCompanies", "posSaleTypes", "posPaymentTypes", "printers", "posCustomers", "salesList", "pendingSales", "tablePlan", "workingDays", "cashierShifts", "saleSummaryReport", "saleTransactionReport", "hourlySaleSummary", "topSaleReport", "paymentTypeBreakdown", "voidSaleReport", "saleAnalyticsReport"],
+      ["users", "sellingOverview", "cashierShiftOverview", "posProfiles", "documentSeries", "revenueGroups", "deliveryCompanies", "posSaleTypes", "posPaymentTypes", "currencyExchange", "printers", "posCustomers", "salesList", "pendingSales", "tablePlan", "workingDays", "cashierShifts", "saleSummaryReport", "saleTransactionReport", "hourlySaleSummary", "topSaleReport", "paymentTypeBreakdown", "voidSaleReport", "saleAnalyticsReport"],
     );
     const choices = await adminWrite("/profile-options", "GET", undefined, 200);
     assert.ok(choices.branches.some((branch) => branch.id === main));
@@ -1183,6 +1205,37 @@ test("profile APIs omit retired receipt settings from new, existing and pending 
   assert.deepEqual((await read(token,"/sales/"+bill.id)).receipt,historicReceipt);
 });
 
+test("POS category management uses catalog permissions, revisions and safe deletion", async () => {
+  const profile = await newProfile("Manage categories", {catalog_mode: "category"});
+  const manager = await start(profile, await login("username-manager"));
+  await adminWrite(`/profiles/${profile.id}/grants`, "PUT", {user_ids: ["cashier"]}, 200);
+  const cashier = await start(profile, await login("cashier"));
+  const path = "/manage/categories";
+  const management = path + "?management=1";
+  const draft = {name_km: "Bakery", name_en: "Bakery", parent_id: null, sort_order: 0, is_active: true};
+  const find = async id => (await read(manager, management)).categories.find(row => row.id === id);
+  await read(cashier, management, 403);
+  await write(cashier, path, draft, 403);
+  await write(manager, path, {...draft, parent_id: "other-cat"}, 400);
+  const key = randomUUID();
+  const {id} = await write(manager, path, draft, 201, key);
+  assert.equal((await write(manager, path, draft, 201, key)).id, id);
+  const {id: child} = await write(manager, path, {...draft, name_km: "Bread", parent_id: id});
+  const current = await find(id);
+  assert.equal(current.name_km, "Bakery");
+  await write(manager, path + "/" + id, {...draft, parent_id: child, revision: current.revision}, 400, randomUUID(), "PATCH");
+  assert.equal((await write(manager, path + "/" + id, {revision: current.revision}, 409, randomUUID(), "DELETE")).code, "CATEGORY_IN_USE");
+  await write(manager, path + "/" + id, {...draft, is_active: false, revision: current.revision}, 200, randomUUID(), "PATCH");
+  assert.equal((await find(id)).is_active, 0);
+  assert.ok(!(await read(manager, path)).categories.some(row => row.id === id));
+  assert.equal((await write(manager, path + "/" + id, {...draft, revision: current.revision}, 409, randomUUID(), "PATCH")).code, "CATEGORY_CHANGED");
+  const drinks = await find("coffee-category");
+  assert.equal((await write(manager, path + "/coffee-category", {revision: drinks.revision}, 409, randomUUID(), "DELETE")).code, "CATEGORY_IN_USE");
+  await write(manager, path + "/" + child, {revision: (await find(child)).revision}, 200, randomUUID(), "DELETE");
+  await write(manager, path + "/" + id, {revision: (await find(id)).revision}, 200, randomUUID(), "DELETE");
+  assert.equal(await find(id), undefined);
+});
+
 test("POS product management grants owners and managers catalog access and creates a photographed product once", async () => {
   const profile = await newProfile("Manage products", {catalog_mode: "category"});
   const owner = await start(profile);
@@ -1657,6 +1710,15 @@ test("POS catalog scopes products and nodes to a menu or submenu", async () => {
   ]);
   try {
     const root = await catalog("?menu_id=main-menu");
+    const conditional = (path, etag) => request(prefix + path, token, "GET", undefined, undefined, { "if-none-match": etag });
+    const warm = await request(prefix + "/catalog?menu_id=main-menu", token);
+    assert.equal(warm.headers.get("x-catalog-cache"), "HIT");
+    assert.equal(warm.headers.get("cache-control"), "private, no-store");
+    const etag = warm.headers.get("etag");
+    assert.ok(etag);
+    assert.equal((await conditional("/catalog?menu_id=main-menu", etag)).status, 304);
+    assert.equal((await conditional("/catalog?menu_id=coffee-menu", etag)).status, 200);
+    assert.equal((await conditional("/catalog?menu_id=main-menu&page_size=1", etag)).status, 200);
     assert.deepEqual(root.products.map(row => row.id).sort(), ["coffee", "food-product"]);
     assert.deepEqual(root.products.find(row => row.id === "coffee").menu_ids.toSorted(), ["coffee-menu", "main-menu"]);
     assert.deepEqual(
@@ -1680,6 +1742,8 @@ test("POS catalog scopes products and nodes to a menu or submenu", async () => {
     assert.deepEqual([...first.products, ...second.products].map(row => row.id).sort(), ["coffee", "food-product"]);
     assert.deepEqual((await catalog("?menu_id=empty-test")).products, []);
     assert.deepEqual(await catalog(), root);
+    await prepare("UPDATE businesses SET menu_cache_version=menu_cache_version+1 WHERE id='cafe'").run();
+    assert.equal((await conditional("/catalog?menu_id=main-menu", etag)).status, 200);
     await catalog("?menu_id=food-menu", 404);
     await catalog("?menu_id=missing-menu", 404);
     await catalog("?menu_id=", 400);
@@ -1739,8 +1803,9 @@ test("a POS default menu must be a selected top-level menu", async () => {
   await patch({ selected_ids: ["food-menu"], default_menu_id: "food-menu" }, 200);
 
   const menuConfig = (await read(token, "/context")).profile.config;
-  assert.deepEqual(menuConfig.selected_ids, ["main-menu", "food-menu"]);
+  assert.deepEqual(menuConfig.selected_ids, ["food-menu"]);
   assert.equal(menuConfig.default_menu_id, "food-menu");
+  await read(token, "/catalog?menu_id=main-menu", 404);
   const food = await read(token, "/catalog?menu_id=food-menu");
   assert.deepEqual(food.products.map(({ id }) => id), ["food-product"]);
   const updated = await write(token, "/sales/" + narrowBill.id, {
@@ -1761,6 +1826,54 @@ test("a POS default menu must be a selected top-level menu", async () => {
   assert.equal((await read(token, "/context")).profile.config.default_menu_id, null);
 });
 
+
+test("POS reload applies category and menu edits during an open cashier shift", async () => {
+  const config = { cashier_shift_enabled: true, catalog_mode: "category", selected_ids: ["drinks"] };
+  const profile = await newProfile("Reload live catalog", config);
+  const token = await start(profile);
+  const shift = await write(token, "/cashier-shifts", {});
+  const bill = await write(token, "/sales", { lines: [coffee()] });
+  const billPath = "/sales/" + bill.id;
+  const patch = changes => adminWrite("/profiles/" + profile.id, "PATCH", {
+    config: profileConfig({ ...config, ...changes }),
+  }, 200);
+  const warm = await request(prefix + "/catalog", token);
+  const previousTag = warm.headers.get("etag");
+  assert.ok(previousTag);
+  assert.deepEqual((await warm.json()).products.map(({ id }) => id), ["coffee"]);
+
+  const saved = await patch({ selected_ids: ["food"] });
+  assert.deepEqual(saved.config.selected_ids, ["drinks"]);
+  assert.deepEqual(saved.pending_config.selected_ids, ["food"]);
+  const current = await read(token, "/context");
+  assert.equal(current.cashier_shift.id, shift.id);
+  assert.deepEqual(current.profile.config.selected_ids, ["food"]);
+  const fetched = await request(prefix + "/catalog", token, "GET", undefined, undefined,
+    { "If-None-Match": previousTag });
+  assert.equal(fetched.status, 200);
+  assert.notEqual(fetched.headers.get("etag"), previousTag);
+  const category = await fetched.json();
+  assert.deepEqual(category.nodes.map(({ id }) => id), ["food"]);
+  assert.deepEqual(category.products.map(({ id }) => id), ["food-product"]);
+  assert.deepEqual((await read(token, "/catalog?product_id=coffee")).products, []);
+
+  const lines = [coffee(), { product_id: "food-product", quantity: 1 }];
+  const updated = await write(token, billPath, { revision: bill.revision, lines }, 200, randomUUID(), "PATCH");
+  assert.deepEqual(updated.lines.map(({ product_id }) => product_id), ["coffee", "food-product"]);
+
+  await patch({ catalog_mode: "menu", selected_ids: ["main-menu"], default_menu_id: "main-menu" });
+  const menuContext = await read(token, "/context");
+  assert.equal(menuContext.profile.config.catalog_mode, "menu");
+  assert.equal(menuContext.profile.config.default_menu_id, "main-menu");
+  const menu = await read(token, "/catalog?menu_id=main-menu");
+  assert.deepEqual(menu.nodes.map(({ id }) => id).sort(), ["coffee-menu", "main-menu"]);
+  assert.deepEqual(menu.products.map(({ id }) => id), ["coffee"]);
+
+  const retained = await write(token, billPath, { revision: updated.revision, lines }, 200, randomUUID(), "PATCH");
+  assert.deepEqual(retained.lines.map(({ product_id }) => product_id), ["coffee", "food-product"]);
+  await write(token, billPath + "/cancel", { revision: retained.revision, reason: "Test" }, 200);
+  await closeShift(token, shift, await reconciliation(token, shift));
+});
 
 test("POS sales store discounted tax levels, aggregate lines and reverse the saved amounts", async () => {
   const inclusive = { ...compoundTax, id: "inclusive", tax_mode: "inclusive" };
@@ -2137,6 +2250,26 @@ test("active sales history pages current shift activity and carries open bills f
     rows.map(({ id, status, item_quantity }) => [id, status, item_quantity]),
     [[discarded.id, "cancelled", 1], [carryover.id, "open", 3]],
   );
+  const readHistory = async () => {
+    const res = await request(prefix + "/sales?history=active", token, "GET", undefined, undefined,
+      { "x-test-d1-reads": "1" });
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).sales.length, 2);
+    return Number(res.headers.get("x-test-rows-read"));
+  };
+  const beforeArchive = await readHistory();
+  const fields = "business_id,branch_id,profile_id,currency,secondary_exchange_rate,tax_mode,tax_rate_bps,subtotal_minor,tax_minor,total_minor,customer_id,customer_name,receipt_json,created_by,updated_by,status";
+  try {
+    await prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<500)
+      INSERT INTO sales(id,business_date,created_at,updated_at,${fields})
+      SELECT 'archived_history_'||i,'2001-01-01','2001-01-01T00:00:00Z','2001-01-01T00:00:00Z',${fields}
+      FROM sales CROSS JOIN n WHERE id=?`, previousVoid.id).run();
+    const afterArchive = await readHistory();
+    assert.ok(beforeArchive > 0 && afterArchive <= beforeArchive + 5, `${beforeArchive} -> ${afterArchive}`);
+    console.info(`active shift history: ${beforeArchive} rows before adding 500 archived bills, ${afterArchive} afterwards`);
+  } finally {
+    await prepare("DELETE FROM sales WHERE profile_id=? AND id GLOB 'archived_history_*'", profile.id).run();
+  }
   assert.equal((await read(token, `/sales?shift_id=${first.id}`)).sales[0].id, paidDraft.id);
   await closeShift(token, second, await reconciliation(token, second));
 });
@@ -3505,23 +3638,33 @@ test("table plan settings, real booking assignments, and guest snapshots reach t
 
   const booking = "BK-1234567890ABCDEF";
   const overlapping = "BK-1234567890ABCDE0";
+  const previousSettings = await prepare("SELECT enabled FROM branch_booking_settings WHERE branch_id=?",main).first();
   // This plan intentionally enables only bookings; do not leak it into later catalog tests.
   t.after(() => db.batch([
     prepare("DELETE FROM bookings WHERE id IN (?,?)",booking,overlapping),
+    previousSettings
+      ? prepare("UPDATE branch_booking_settings SET enabled=? WHERE branch_id=?",previousSettings.enabled,main)
+      : prepare("DELETE FROM branch_booking_settings WHERE branch_id=?",main),
     prepare("DELETE FROM business_booking_settings WHERE business_id='cafe'"),
     prepare("DELETE FROM business_subscriptions WHERE id='pos-reservations'"),
     prepare("DELETE FROM subscription_plans WHERE id='pos-reservations'"),
   ]));
-  const arrival = new Date(Date.now() + 10 * 60_000).toISOString();
+  const timezone = context.business.timezone;
+  const dateFormat = new Intl.DateTimeFormat("en-CA", {timeZone:timezone,year:"numeric",month:"2-digit",day:"2-digit"});
+  const timeFormat = new Intl.DateTimeFormat("en-GB", {timeZone:timezone,hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+  const laterToday = new Date(Date.now() + 2 * 60 * 60_000);
+  const arrival = dateFormat.format(laterToday) === context.local_date
+    ? laterToday : new Date(Date.now() + 10 * 60_000);
   await db.batch([
     prepare("INSERT INTO business_booking_settings(business_id,enabled) VALUES ('cafe',1)"),
+    prepare("INSERT INTO branch_booking_settings(business_id,branch_id,enabled) VALUES ('cafe',?,1) ON CONFLICT DO UPDATE SET enabled=1",main),
     prepare("INSERT INTO subscription_plans(id,code,name,pos_enabled,features_json) VALUES ('pos-reservations','pos-reservations','POS and bookings',1,?)", JSON.stringify(["bookings"])),
     prepare("INSERT INTO business_subscriptions(id,business_id,plan_id,status) VALUES ('pos-reservations','cafe','pos-reservations','active')"),
     ...[booking, overlapping].map((id) =>
       prepare(`INSERT INTO bookings(id,business_id,branch_id,submission_id,request_hash,arrival_date,arrival_time,arrival_at,
         timezone,pax,guest_name,guest_phone,preference,preference_text,note,status,terms_language,terms_version,terms_text)
-        VALUES (?,'cafe',?,?,'test',?,?,?,'Asia/Phnom_Penh',4,'Guest','012345678','indoor','','','confirmed','en','1','Terms')`,
-        id, main, id, arrival.slice(0, 10), arrival.slice(11, 16), arrival)),
+        VALUES (?,'cafe',?,?,'test',?,?,?,?,4,'Guest','012345678','indoor','','','confirmed','en','1','Terms')`,
+        id, main, id, dateFormat.format(arrival), timeFormat.format(arrival), arrival.toISOString(), timezone)),
   ]);
   const path = (id) => "/api/admin/bookings/" + id;
   const assignment = (id, tableId, expectedTableId = null) =>
@@ -3533,8 +3676,20 @@ test("table plan settings, real booking assignments, and guest snapshots reach t
   await status(await assignment(booking, "table-a"), 200);
   await status(await assignment(overlapping, "table-a"), 409);
   const table = async () => (await read(token, "/tables")).tables.find(({ id }) => id === "table-a");
-  assert.equal((await table()).status, "booked");
-  assert.equal((await table()).booking_pax, 4);
+  await prepare("UPDATE bookings SET status='requested' WHERE id=?",booking).run();
+  const requested = await table();
+  assert.equal(requested.status, "available");
+  assert.equal(requested.booking, null);
+  await prepare("UPDATE bookings SET status='confirmed' WHERE id=?",booking).run();
+  const reserved = await table();
+  assert.equal(reserved.status, "booked");
+  assert.equal(reserved.booking_pax, 4);
+  assert.deepEqual(reserved.booking, {
+    id: booking, status: "confirmed", guestName: "Guest", pax: 4,
+    arrivalDate: dateFormat.format(arrival), arrivalTime: timeFormat.format(arrival),
+    releaseAt: (await prepare("SELECT release_at FROM bookings WHERE id=?",booking).first()).release_at
+      ?? new Date(+arrival + 2 * 60 * 60_000).toISOString(),
+  });
 
   const counter = await write(token, "/sales", { lines: [coffee()], guest_cover: 4 });
   assert.equal(counter.guest_cover, 4);
@@ -3542,15 +3697,412 @@ test("table plan settings, real booking assignments, and guest snapshots reach t
   await write(token, "/sales", { lines: [coffee()], table_id: "table-a", guest_cover: 0 }, 400);
   const bill = await write(token, "/sales", { lines: [coffee()], table_id: "table-a", guest_cover: 4 });
   assert.equal(bill.guest_cover, 4);
-  assert.equal((await table()).status, "occupied");
-  assert.equal((await table()).guest_cover, 4);
+  const occupied = await table();
+  assert.equal(occupied.status, "occupied");
+  assert.equal(occupied.guest_cover, 4);
+  assert.equal(occupied.booking.id, booking);
+  assert.deepEqual(occupied.pending_sales.map(row => row.id), [bill.id]);
   const moved = await status(await request(prefix + "/sales/" + bill.id, token, "PATCH",
     { revision: bill.revision, table_id: null }, randomUUID()), 200);
   assert.equal(moved.guest_cover, null);
   assert.equal((await table()).status, "booked");
   await write(token, `/sales/${bill.id}/cancel`, { revision: moved.revision, reason: "Test" }, 200);
   await status(await assignment(booking, null, "table-a"), 200);
-  assert.equal((await table()).status, "available");
+  const unassigned = await table();
+  assert.equal(unassigned.status, "available");
+  assert.equal(unassigned.booking, null);
+});
+
+test("booking POS handoff resumes one sale, reprices the quote, and releases combined tables",async t=>{
+ const profile=await newProfile("Booking register",{table_mode:"optional",default_sale_type:"pickup"}),token=await start(profile);
+ const other=await start(await newProfile("Other booking register",{table_mode:"optional"}));
+ const id="BK-ABCDEF2345678910",second="BK-ABCDEF2345678911", now=new Date().toISOString();
+ const branchSetting=await prepare("SELECT 1 FROM branch_booking_settings WHERE branch_id=?",main).first();
+ t.after(()=>db.batch([
+  prepare("DELETE FROM bookings WHERE id IN (?,?)",id,second),
+  prepare("DELETE FROM restaurant_tables WHERE id IN ('booking-side-table','booking-spare-table')"),
+  ...(!branchSetting?[prepare("DELETE FROM branch_booking_settings WHERE branch_id=?",main)]:[]),
+  prepare("DELETE FROM business_booking_settings WHERE business_id='cafe'"),
+  prepare("DELETE FROM business_subscriptions WHERE id='bk-pos-test'"),
+  prepare("DELETE FROM subscription_plans WHERE id='bk-pos-test'")
+ ]));
+ await db.batch([
+  prepare("INSERT INTO business_booking_settings(business_id,enabled) VALUES ('cafe',1)"),
+  prepare("INSERT INTO branch_booking_settings(business_id,branch_id,enabled) VALUES ('cafe',?,1) ON CONFLICT DO UPDATE SET enabled=1",main),
+  prepare("INSERT INTO subscription_plans(id,code,name,pos_enabled,features_json) VALUES ('bk-pos-test','bk-pos-test','Booking',1,?)",JSON.stringify(["bookings"])),
+  prepare("INSERT INTO business_subscriptions(id,business_id,plan_id,status) VALUES ('bk-pos-test','cafe','bk-pos-test','active')"),
+  prepare(`INSERT INTO bookings(id,business_id,branch_id,submission_id,request_hash,arrival_date,arrival_time,arrival_at,timezone,pax,guest_name,guest_phone,preference,preference_text,note,status,terms_version,terms_text,table_id,quote_json)
+   VALUES (?,'cafe',?,?,'hash',?,'12:00',?,'Asia/Phnom_Penh',2,'Guest','','','','','confirmed','','','table-a',?)`,id,main,id,now.slice(0,10),now,JSON.stringify([{productId:"coffee",productName:"Coffee",portionId:"large",menuId:"menu",quantity:2,note:"",unitPrice:1,currency:"USD"}]))
+ ]);
+ const feed = "/bookings/arrivals";
+ const {today} = await read(token,feed);
+ const {timezone} = await prepare("SELECT timezone FROM businesses WHERE id='cafe'").first();
+ assert.equal(today,new Intl.DateTimeFormat("en-CA",{timeZone:timezone,year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date()));
+ const day = delta => new Date(Date.parse(today+"T12:00:00Z")+86400000*delta).toISOString().slice(0,10);
+ const arrivalId = i => "BK-"+i.toString(16).toUpperCase().padStart(16,"0");
+ const arrival = (i,delta,state,branch=main) => prepare(
+   `INSERT INTO bookings(id,business_id,branch_id,submission_id,request_hash,arrival_date,arrival_time,arrival_at,
+     timezone,pax,guest_name,guest_phone,preference,preference_text,note,status,terms_version,terms_text)
+    VALUES (?,'cafe',?,?,'arrival-feed-test',?,'12:00',?,?,2,?,?,'','','',?,'','')`,
+   arrivalId(i),branch,arrivalId(i),day(delta),day(delta)+"T12:00:00Z",timezone,"Feed guest "+i,"555-"+i,state);
+ t.after(()=>prepare("DELETE FROM bookings WHERE request_hash='arrival-feed-test'").run());
+ await db.batch([arrival(1,0,"confirmed"),arrival(2,0,"checked_in"),arrival(3,1,"requested"),
+   arrival(4,-1,"checked_in"),arrival(5,0,"no_show"),arrival(6,1,"cancelled"),arrival(7,0,"requested","other-branch"),
+   ...Array.from({length:48},(_,i)=>arrival(i+10,2,"confirmed"))]);
+ const expectedArrivals = await prepare(`SELECT count(*) AS count FROM bookings
+   WHERE business_id='cafe' AND branch_id=? AND arrival_date=? AND status IN ('requested','confirmed')`,main,today).first();
+ assert.equal((await read(token,feed+"?count_only=1")).arrivalCount,expectedArrivals.count);
+ const firstPage = await read(token,feed+"?q=FeEd");
+ assert.equal(firstPage.bookings.length,50);
+ assert.equal(firstPage.hasMore,true);
+ assert.deepEqual(firstPage.bookings.slice(0,3).map(b=>b.id),[1,2,3].map(arrivalId));
+ const lastPage = await read(token,feed+"?q=feed&page=2");
+ assert.deepEqual(lastPage.bookings.map(b=>b.id),[arrivalId(57)]);
+ assert.equal(lastPage.hasMore,false);
+ for (const q of ["555-57",arrivalId(57).toLowerCase()]) {
+   assert.deepEqual((await read(token,feed+"?q="+q)).bookings.map(b=>b.id),[arrivalId(57)]);
+ }
+ assert.deepEqual((await read(token,feed+"?q=%25")).bookings,[]);
+ await read(token,feed+"?page=0",400);
+ await read(token,"/bookings/"+arrivalId(7),404);
+ assert.deepEqual((await read(token,"/bookings/"+id)).booking.tableLabels,["Table A"]);
+ const extra="booking-side-table";
+ const earlier=new Date(Date.now()-3*3600000).toISOString(), estimate=new Date(Date.now()-3600000).toISOString();
+ await prepare("INSERT INTO restaurant_tables(id,business_id,branch_id,group_id,code,label,public_token) SELECT ?,business_id,branch_id,group_id,'BK-EXTRA','Combined table',? FROM restaurant_tables WHERE id='table-a'",extra,extra).run();
+ const spare = "booking-spare-table";
+ await prepare("INSERT INTO restaurant_tables(id,business_id,branch_id,group_id,code,label,public_token) SELECT ?,business_id,branch_id,group_id,'BK-SPARE','Spare table',? FROM restaurant_tables WHERE id='table-a'",spare,spare).run();
+ const seatingId = arrivalId(70);
+ await arrival(70,0,"requested").run();
+ const pendingToday = await read(token,feed+"?today_only=1&q=feed");
+ assert.deepEqual(pendingToday.bookings.map(b=>b.id),[1,70].map(arrivalId));
+ assert.equal(pendingToday.hasMore,false);
+ const seatingPath = "/bookings/" + seatingId;
+ const options = async () => Object.fromEntries(
+   (await read(token,seatingPath + "/table-availability")).tables.map(table => [table.id, table.state]),
+ );
+ const seating = (body, expected=200, key=randomUUID()) =>
+   write(token,seatingPath + "/seating",body,expected,key);
+ assert.equal((await read(token,seatingPath)).booking.canAssignTables,true);
+ assert.equal((await options())["table-a"],"booked");
+ assert.equal((await seating({revision:1,tableId:extra,extraTables:["table-a"]},409)).code,"BOOKING_TABLE_BOOKED");
+ await seating({revision:1,tableId:extra,extraTables:[extra]},400);
+ assert.equal((await seating({revision:1,tableId:"table-b",extraTables:[]},409)).code,"BOOKING_TABLE_UNAVAILABLE");
+ assert.equal((await read(token,seatingPath)).booking.revision,1);
+
+ const active = await write(token,"/sales",{lines:[coffee()],table_id:extra});
+ assert.equal((await options())[extra],"occupied");
+ assert.equal((await seating({revision:1,tableId:extra,extraTables:[]},409)).code,"BOOKING_TABLE_OCCUPIED");
+ await write(token,"/sales/" + active.id + "/cancel",{revision:active.revision,reason:"Seating test complete"},200);
+
+ await prepare(`INSERT INTO pos_store_authorities
+   (business_id,branch_id,device_id,epoch,timezone,enrolled_at,enrolled_by)
+   VALUES ('cafe',?,'seating-test-device','seating-test-epoch',?,CURRENT_TIMESTAMP,'test')`,main,timezone).run();
+ try {
+   const booking = (await read(token,seatingPath)).booking;
+   const review = await read(token,"/bookings/"+id+"/check-in");
+   assert.equal(review.storeHandoff,true);
+   assert.equal(review.table.id,"table-a");
+   assert.equal(booking.canAssignTables,true);
+   assert.equal(booking.seatingRestriction,null);
+   const availability = await options();
+   assert.equal(availability[extra],"available");
+   assert.equal(availability["table-a"],"booked");
+   assert.equal((await seating({revision:1,tableId:"table-a",extraTables:[]},409)).code,"BOOKING_TABLE_BOOKED");
+
+   const seatingKey = randomUUID();
+   const selection = {revision:1,tableId:extra,extraTables:[spare]};
+   const assigned = (await seating(selection,200,seatingKey)).booking;
+   assert.equal(assigned.tableId,extra);
+   assert.deepEqual(assigned.extraTables,[spare]);
+   assert.deepEqual((await read(token,seatingPath)).booking.tableLabels,["Combined table","Spare table"]);
+   assert.equal((await seating(selection,200,seatingKey)).booking.revision,2);
+   assert.equal((await seating({revision:1,tableId:null,extraTables:[]},409)).code,"BOOKING_CHANGED");
+   const cleared = (await seating({revision:2,tableId:null,extraTables:[]})).booking;
+   assert.equal(cleared.tableId,null);
+   assert.deepEqual(cleared.extraTables,[]);
+   assert.deepEqual(cleared.tableLabels,[]);
+   assert.equal((await read(token,seatingPath)).booking.tableId,null);
+ } finally {
+   await prepare("DELETE FROM pos_store_authorities WHERE epoch='seating-test-epoch'").run();
+ }
+ await prepare("UPDATE bookings SET extra_tables_json=?,arrival_at=?,estimate_at=?,release_at=? WHERE id=?",JSON.stringify([extra]),earlier,estimate,estimate,id).run();
+ await prepare(`INSERT INTO bookings(id,business_id,branch_id,submission_id,request_hash,arrival_date,arrival_time,arrival_at,timezone,pax,guest_name,guest_phone,preference,preference_text,note,status,terms_version,terms_text,table_id)
+   VALUES (?,'cafe',?,?,'later',?,'14:00',?,'Asia/Phnom_Penh',2,'Later party','','','','','confirmed','','',?)`,second,main,second,now.slice(0,10),now,extra).run();
+ const path="/bookings/"+id;
+ const catalog=await read(token,"/catalog?product_id=coffee");
+ const portion=catalog.products[0].portions[0];
+ await prepare("UPDATE bookings SET quote_json=json_set(quote_json,'$[0].portionId',?) WHERE id=?",portion?.id||"",id).run();
+ const quotedFree={menuId:"menu",menuName:"Menu",productId:"coffee",productName:"Coffee",portionId:portion?.id||"",portionName:portion?.label||"",currency:"USD",quantity:2,
+   basePrice:portion?.price_minor??catalog.products[0].price_minor,priceOverride:400,isFree:true,unitPrice:0,note:"Guest welcome drink",
+   modifiers:[{groupId:"discount",id:"less",name:"Less",price:-5}]};
+ await prepare("UPDATE bookings SET quote_json=json_insert(quote_json,'$[#]',json(?)) WHERE id=?",JSON.stringify(quotedFree),id).run();
+ const key=randomUUID();
+ const handoff=await write(token,path+"/start-check-in",{revision:1},200,key);
+ assert.equal(handoff.items[0].priceChanged,true);
+ assert.equal(handoff.items[0].currentUnitPrice,portion?.price_minor??catalog.products[0].price_minor);
+ assert.equal(handoff.items[1].currentUnitPrice,quotedFree.basePrice-5);
+ assert.deepEqual(handoff.items[1].modifiers,quotedFree.modifiers);
+ assert.equal(handoff.items[1].unitPrice,0);
+ assert.deepEqual(await write(token,path+"/start-check-in",{revision:1},200,key),handoff);
+ await write(other,path+"/start-check-in",{revision:2},409);
+ assert.equal((await read(token,path)).operation.id,handoff.operationId);
+ const body={lines:[coffee()],table_id:"table-a",guest_cover:2};
+ const sale=await write(token,"/sales",body,201,handoff.saleCommandKey);
+ assert.equal((await write(token,"/sales",body,201,handoff.saleCommandKey)).id,sale.id);
+ await write(token,path+"/abandon-check-in",{operationId:handoff.operationId,revision:2},409);
+ const link={saleId:sale.id,operationId:handoff.operationId,revision:2};
+ const linkKey=randomUUID();
+ assert.equal((await write(token,path+"/complete-check-in",link,200,linkKey)).status,"checked_in");
+ assert.equal((await write(token,path+"/complete-check-in",link,200,linkKey)).status,"checked_in");
+ assert.ok((await read(token,"/bookings")).bookings.some(b=>b.id===id&&b.extra_table_ids.includes(extra)));
+ const floor = (await read(token,"/tables")).tables;
+ const primary = floor.find(table => table.id === "table-a");
+ const additional = floor.find(table => table.id === extra);
+ assert.equal(primary.status,"occupied");
+ assert.equal(primary.booking,null);
+ assert.equal(primary.booking_pax,null);
+ assert.equal(primary.pending_sales[0].id,sale.id);
+ assert.equal(additional.status,"booked");
+ assert.equal(additional.booking.id,second);
+ assert.equal(additional.booking.status,"confirmed");
+ await write(other,"/bookings/"+second+"/start-check-in",{revision:1},409);
+ assert.equal((await read(other,"/bookings/"+second)).booking.status,"confirmed");
+ assert.equal((await write(token,path+"/checkout",{revision:3},200)).status,"checked_out");
+ assert.ok(!(await read(token,"/bookings")).bookings.some(b=>b.id===id));
+ const next=await write(other,"/bookings/"+second+"/start-check-in",{revision:1},200);
+ await write(other,"/bookings/"+second+"/abandon-check-in",{revision:2,operationId:next.operationId},200);
+ await write(other,"/sales",{lines:[coffee()],table_id:extra,guest_cover:2},409,next.saleCommandKey);
+ await write(token,"/sales/"+sale.id+"/cancel",{revision:sale.revision,reason:"Test finished"},200);
+
+ const checkinId = arrivalId(75), emptyId = arrivalId(76);
+ const checkin = "/bookings/" + checkinId + "/check-in";
+ const emptyCheckin = "/bookings/" + emptyId + "/check-in";
+ const quoted = {...quotedFree, isFree:false, unit:"Pot", note:"No ice", unitPrice:250, discountBps:500};
+ const skipped = {...quoted, note:"Skip this line"};
+ const current = {...quoted, note:"Use the new price", discountBps:0, discountMinor:10};
+ await db.batch([
+   arrival(75,0,"confirmed"), arrival(76,0,"confirmed"),
+   prepare("INSERT INTO pos_customers(id,business_id,name,phone_number) VALUES ('booking-match','cafe','Matched guest','+855 (12) 345 678')"),
+   prepare("UPDATE bookings SET table_id=?,extra_tables_json=?,quote_json=?,guest_phone='012 345 678' WHERE id=?",
+     spare, JSON.stringify(["table-a"]), JSON.stringify([quoted, quotedFree, skipped, current]), checkinId),
+ ]);
+ t.after(()=>prepare("DELETE FROM pos_customers WHERE id='booking-match' OR phone_number IN ('099998877','099998876')").run());
+ await read(token, "/bookings/" + seatingId + "/check-in", 409);
+ const occupiedBill = await write(token,"/sales",{lines:[coffee()],table_id:spare});
+ const preview = await read(token,checkin);
+ assert.equal(preview.table.occupied,true);
+ assert.equal(preview.table.id,spare);
+ assert.deepEqual(preview.matches.map(customer=>customer.id),["booking-match"]);
+ assert.equal(preview.items[0].priceChanged,true);
+ const choices = { revision:preview.revision, priceKey:preview.priceKey, shareTable:true,
+   customerId:"booking-match", items:[{index:0,price:"quote"},{index:1,price:"current"},{index:3,price:"current"}] };
+ assert.equal((await write(token,checkin,{...choices,shareTable:false},409)).code,"BOOKING_TABLE_OCCUPIED");
+ assert.equal((await write(token,checkin,{...choices,customerId:null},409)).code,"BOOKING_CUSTOMER_CHANGED");
+ assert.equal((await write(token,checkin,{...choices,priceKey:"stale"},409)).code,"BOOKING_PRICES_CHANGED");
+ const checkinKey = randomUUID();
+ const draft = await write(token,checkin,choices,201,checkinKey);
+ assert.equal(draft.status,"open");
+ assert.equal(draft.table_id,spare);
+ assert.equal(draft.additional_table_bill,true);
+ assert.equal(draft.customer_id,"booking-match");
+ assert.equal(draft.sale_type,"pickup");
+ assert.equal(draft.document_number,null);
+ assert.equal(draft.booking.id,checkinId);
+ assert.equal(draft.booking.status,"checked_in");
+ assert.deepEqual(draft.lines.map(line=>line.note),["No ice","Guest welcome drink","Use the new price"]);
+ assert.equal(draft.lines[0].unit,"Pot");
+ assert.equal(draft.lines[0].portion_id,quoted.portionId || null);
+ assert.equal(draft.lines[0].unit_price_minor,250);
+ assert.equal(draft.lines[0].discount_bps,500);
+ assert.equal(draft.lines[0].modifiers[0].id,"less");
+ assert.equal(draft.lines[1].is_free,true);
+ assert.equal(draft.lines[1].unit_price_minor,0);
+ assert.equal(draft.lines[2].unit_price_minor,preview.items[3].currentPrice);
+ assert.equal(draft.lines[2].discount_minor,10);
+ assert.ok(draft.lines.every(line=>line.status==="new"));
+ assert.equal((await write(token,checkin,choices,201,checkinKey)).id,draft.id);
+ assert.equal((await read(token,"/bookings/"+checkinId)).booking.saleId,draft.id);
+ assert.equal((await read(token,"/sales/"+draft.id)).booking.status,"checked_in");
+ const submitted = await write(token,"/sales/"+draft.id+"/submit",{
+   hosted_revision:draft.revision,expected_total_minor:draft.total_minor,
+   lines:draft.lines.map(line=>({
+     product_id:line.product_id,portion_id:line.portion_id,price_list_id:line.price_list_id,quantity:line.quantity,
+     line_key:line.line_key,order_session:randomUUID(),note:line.note,modifier_ids:line.modifiers.map(m=>m.id),
+     base_price_override_minor:line.base_price_override_minor,price_change_reason:line.price_change_reason,
+     discount_minor:line.discount_bps ? 0 : line.discount_minor,discount_bps:line.discount_bps,is_free:line.is_free,
+   })),
+ },200);
+ assert.equal(submitted.status,"submitted");
+ assert.equal(submitted.lines[0].unit_price_minor,250);
+ assert.equal(submitted.lines[0].unit,"Pot");
+ assert.ok(submitted.lines.every(line=>line.status==="submitted"));
+ await write(token,"/bookings/"+checkinId+"/checkout",{revision:preview.revision+1},200);
+ assert.equal((await read(token,"/sales/"+draft.id)).booking.status,"checked_out");
+ for (const bill of [submitted, occupiedBill])
+   await write(token,"/sales/"+bill.id+"/cancel",{revision:bill.revision,reason:"Test finished"},200);
+
+ await prepare("UPDATE bookings SET table_id=?,guest_phone='099998877' WHERE id=?",spare,emptyId).run();
+ const empty = await read(token,emptyCheckin);
+ assert.equal(empty.table.occupied,false);
+ assert.deepEqual(empty.matches,[]);
+ const emptyDraft = await write(token,emptyCheckin,{
+   revision:empty.revision,priceKey:empty.priceKey,items:[],customerId:null,shareTable:false,
+ },201);
+ assert.equal(emptyDraft.status,"open");
+ assert.deepEqual(emptyDraft.lines,[]);
+ assert.equal((await read(token,"/customers/"+emptyDraft.customer_id)).phone_number,"099998877");
+ await write(token,"/bookings/"+emptyId+"/checkout",{revision:empty.revision+1},200);
+ await write(token,"/sales/"+emptyDraft.id+"/cancel",{revision:emptyDraft.revision,reason:"Test finished"},200);
+
+ const formBooking = arrivalId(79);
+ const formPath = "/bookings/" + formBooking + "/check-in";
+ await db.batch([arrival(79,0,"confirmed"),
+   prepare("UPDATE bookings SET table_id=?,guest_phone='099998855' WHERE id=?",spare,formBooking)]);
+ const formReview = await read(token,formPath);
+ assert.equal(formReview.customerForm,true);
+ assert.deepEqual(formReview.matches,[]);
+ const form = {
+   revision:formReview.revision,priceKey:formReview.priceKey,items:[],customerId:null,shareTable:false,
+   newCustomer:{name:"Updated booking customer",phone_number:"099998876",email:"guest@example.test"},
+ };
+ assert.equal((await write(token,formPath,{
+   ...form,newCustomer:{...form.newCustomer,email:"bad email"},
+ },400)).code,"INVALID_REQUEST");
+ assert.equal((await write(token,formPath,{
+   ...form,newCustomer:{...form.newCustomer,phone_number:"012345678"},
+ },409)).code,"BOOKING_NEW_CUSTOMER_MATCH");
+ assert.equal((await read(token,"/bookings/"+formBooking)).booking.status,"confirmed");
+ const formKey = randomUUID();
+ const formSale = await write(token,formPath,form,201,formKey);
+ assert.equal((await write(token,formPath,form,201,formKey)).customer_id,formSale.customer_id);
+ const newCustomer = await read(token,"/customers/"+formSale.customer_id);
+ for (const [field,value] of Object.entries(form.newCustomer))
+   assert.equal(newCustomer[field],value);
+ assert.equal(formSale.booking.status,"checked_in");
+ await write(token,"/bookings/"+formBooking+"/checkout",{revision:formReview.revision+1},200);
+ await write(token,"/sales/"+formSale.id+"/cancel",{revision:formSale.revision,reason:"Test finished"},200);
+
+ const createdCustomer = await write(token,"/customers",{
+   name:"Check-in dialog customer",phone_number:"099998875",
+ });
+ t.after(()=>prepare("DELETE FROM pos_customers WHERE id=?",createdCustomer.id).run());
+ const dialogBooking = arrivalId(80), dialogPath = "/bookings/" + dialogBooking + "/check-in";
+ await db.batch([arrival(80,0,"confirmed"),
+   prepare("UPDATE bookings SET table_id=? WHERE id=?",spare,dialogBooking)]);
+ const dialogReview = await read(token,dialogPath);
+ assert.deepEqual(dialogReview.matches,[]);
+ const beforeCheckIn = (await read(token,feed+"?count_only=1")).arrivalCount;
+ const dialogSale = await write(token,dialogPath,{
+   revision:dialogReview.revision,priceKey:dialogReview.priceKey,items:[],shareTable:false,
+   customerId:createdCustomer.id,useSelectedCustomer:true,
+ });
+ assert.equal(dialogSale.customer_id,createdCustomer.id);
+ assert.equal((await read(token,feed+"?count_only=1")).arrivalCount,beforeCheckIn-1);
+ await write(token,"/bookings/"+dialogBooking+"/checkout",{revision:dialogReview.revision+1},200);
+ await write(token,"/sales/"+dialogSale.id+"/cancel",{revision:dialogSale.revision,reason:"Test finished"},200);
+
+ const storeToken = await start(profile);
+ const deviceId = randomUUID();
+ const publicKey = generateKeyPairSync("ed25519").publicKey.export({ format: "jwk" }).x;
+ await write(storeToken, "/devices", {
+   device_id: deviceId, device_name: "Booking store server",
+   public_key: Buffer.from(publicKey, "base64url").toString("hex"),
+ });
+ const epoch = randomUUID(), storeId = arrivalId(77), storePath = "/bookings/" + storeId + "/check-in";
+ const discardId = arrivalId(78), discardPath = "/bookings/" + discardId + "/check-in";
+ await db.batch([
+   prepare(`UPDATE pos_profiles SET config_json=json_set(config_json,
+     '$.working_day_enabled',json('true'),'$.catalog_mode','category','$.selected_ids',json('["food"]')) WHERE id=?`,profile.id),
+   arrival(77,0,"confirmed"), arrival(78,0,"confirmed"),
+   prepare("UPDATE bookings SET status='cancelled' WHERE id=?",second),
+   prepare("UPDATE bookings SET table_id=?,quote_json=?,guest_phone='012345678' WHERE id=?",
+     spare, JSON.stringify([quoted]), storeId),
+   prepare("UPDATE bookings SET table_id=?,guest_phone='012345678' WHERE id=?",extra,discardId),
+   prepare(`INSERT INTO pos_store_authorities
+     (business_id,branch_id,device_id,epoch,timezone,enrolled_at,enrolled_by)
+     VALUES ('cafe',?,?,?,?,CURRENT_TIMESTAMP,'test')`,main,deviceId,epoch,timezone),
+ ]);
+ try {
+   assert.deepEqual((await read(token,"/catalog?product_id=coffee")).products,[]);
+   const review = await read(token,storePath);
+   assert.equal(review.storeHandoff,true);
+   assert.equal(review.items[0].available,true);
+   const choices = {revision:review.revision,priceKey:review.priceKey,customerId:"booking-match",
+     shareTable:review.table.occupied,items:[{index:0,price:"quote"}]};
+   const key = randomUUID();
+   const held = await write(token,storePath,choices,201,key);
+   assert.equal(held.status,"open");
+   assert.equal(held.working_day_id,null);
+   assert.equal(held.receipt.store_booking_epoch,epoch);
+   assert.equal(typeof held.receipt.booking_routing.coffee.allow_send_to_kitchen,"boolean");
+   assert.equal(held.booking.status,"checked_in");
+   assert.equal((await write(token,storePath,choices,201,key)).id,held.id);
+   assert.deepEqual((await read(other,"/store-booking-drafts")).sales,[]);
+   assert.deepEqual((await read(storeToken,"/store-booking-drafts")).sales.map(sale=>sale.id),[held.id]);
+   assert.equal((await write(token,"/sales",{lines:[coffee()]},409)).code,"STORE_REGISTER_REQUIRED");
+
+   const opening = {
+     epoch, sequence:1, kind:"open_day", resource_id:randomUUID(),
+     occurred_at:new Date().toISOString(),
+     settings:{working_day_enabled:true,cashier_shift_enabled:false},
+     payload:{},
+   };
+   const day = await write(storeToken,"/store-operations",opening);
+   const event = {
+     ...opening, sequence:2, kind:"submit_sale", resource_id:held.id,
+     payload:{
+       sale_type:held.sale_type, table_id:held.table_id, table_mode:"optional",
+       table_code:held.table_code,table_label:held.table_label,guest_cover:held.guest_cover,
+       additional_table_bill:held.additional_table_bill,
+       currency:held.currency, exchange_rate:held.secondary_exchange_rate,
+       tax_mode:held.tax_mode,tax_rate_bps:held.tax_rate_bps,tax_rule:held.tax_rule,
+       customer_id:held.customer_id,customer_name:held.customer_name,
+       expected_context:{business_date:day.business_date,working_day_id:day.id,shift_id:null},
+       lines:held.lines.map(line=>({...line,order_session:randomUUID()})),
+       total_minor:held.total_minor,receipt:{business_name:"Cafe"},
+     },
+   };
+   const earlierSale = await write(storeToken,"/store-operations",{
+     ...event, resource_id:randomUUID(),
+     payload:{...event.payload,additional_table_bill:false,
+       lines:event.payload.lines.map(line=>({...line,line_key:randomUUID()}))},
+   });
+   assert.notEqual(earlierSale.id,held.id);
+   assert.equal(earlierSale.table_id,held.table_id);
+   assert.equal(earlierSale.booking,null);
+   const sent = await write(storeToken,"/store-operations",{
+     ...event,sequence:3,payload:{...event.payload,additional_table_bill:true},
+   });
+   assert.equal(sent.id,held.id);
+   assert.equal(sent.status,"submitted");
+   assert.equal(sent.working_day_id,day.id);
+   assert.equal(sent.lines[0].status,"submitted");
+   assert.equal(sent.lines[0].unit,"Pot");
+   assert.equal(sent.lines[0].unit_price_minor,250);
+   assert.equal(sent.lines[0].note,"No ice");
+   assert.equal(sent.lines[0].discount_bps,500);
+   assert.equal(sent.lines[0].modifiers[0].id,"less");
+   assert.equal(sent.booking.id,storeId);
+   assert.deepEqual((await read(storeToken,"/store-booking-drafts")).sales,[]);
+
+   const discardReview = await read(token,discardPath);
+   const toDiscard = await write(token,discardPath,{
+     revision:discardReview.revision,priceKey:discardReview.priceKey,customerId:"booking-match",
+     shareTable:discardReview.table.occupied,items:[],
+   });
+   const discarded = await write(storeToken,"/store-operations",{
+     ...event,sequence:4,kind:"cancel_sale",resource_id:toDiscard.id,payload:{reason:"Cancelled by guest"},
+   },200);
+   assert.equal(discarded.status,"cancelled");
+   assert.deepEqual((await read(storeToken,"/store-booking-drafts")).sales,[]);
+   for (const [sequence,resource_id] of [[5,held.id],[6,earlierSale.id]])
+     await write(storeToken,"/store-operations",{
+       ...event,sequence,kind:"cancel_sale",resource_id,payload:{reason:"Test finished"},
+     },200);
+   await write(storeToken,"/store-operations",{...opening,sequence:7,kind:"close_day"},200);
+ } finally {
+   await prepare("DELETE FROM pos_store_authorities WHERE epoch=?",epoch).run();
+ }
 });
 
 test("Selling customer and group CRUD preserve legacy customers and enforce tenant and profile boundaries", async () => {
@@ -3595,6 +4147,7 @@ test("Selling customer and group CRUD preserve legacy customers and enforce tena
   assert.deepEqual(await get(customerPath), {
     ...fields, id: customer.id, is_walk_in: 0, is_membership: 1,
     customer_group_name: "Regulars", has_uploaded_photo: 0, allow_credit: 0,
+    credit_balances: [], total_credit_minor: { USD: 0, KHR: 0 },
   });
   const listCustomers = (query) => get("/customers?" + new URLSearchParams(query));
   for (const term of ["CONTACT DETAILS", "m-001", "012345678", "+855 (012) 345-678"]) {
@@ -3695,6 +4248,14 @@ test("POS profile staff can manage customers and safely retry directory writes",
   await adminWrite(`/profiles/${profile.id}/grants`, "PUT", { user_ids: ["cashier"] }, 200);
   const token = await start(profile, await login("cashier"));
   const group = await adminWrite("/customer-groups", "POST", { name: "Register members" });
+  const getDirectory = (etag, session = token) => request(prefix + "/customers", session, "GET", undefined, undefined,
+    etag ? { "if-none-match": etag } : {});
+  const directory = await getDirectory();
+  assert.equal(directory.headers.get("cache-control"), "private, no-store");
+  const directoryTag = directory.headers.get("etag");
+  assert.ok(directoryTag);
+  assert.equal((await getDirectory(directoryTag)).status, 304);
+  assert.equal((await getDirectory(directoryTag, discovery)).status, 403);
   assert.equal((await read(token, "/context")).capabilities.customer_directory, true);
   assert.equal((await read(token, "/context")).capabilities.customer_photo_upload, true);
   assert.equal((await read(token, "/context")).capabilities.customer_credit, true);
@@ -3713,6 +4274,7 @@ test("POS profile staff can manage customers and safely retry directory writes",
     gender: "Female", dob: "1996-02-29", photo_upload: photo, allow_credit: true,
   };
   const created = await write(token, "/customers", fields, 201, key);
+  assert.equal((await getDirectory(directoryTag)).status, 200);
   const path = `/customers/${created.id}`;
   assert.deepEqual(await write(token, "/customers", fields, 201, key), created);
   assert.equal((await write(token, "/customers", { ...fields, name: "Different" }, 409, key)).code, "IDEMPOTENCY_CONFLICT");
@@ -4029,12 +4591,14 @@ test("tax rule permission defaults to owner-only for existing users", async () =
   });
   const owner = await start(profile);
   assert.equal((await read(owner, "/context")).operator.permissions.allow_change_tax_rule, true);
+  assert.equal((await read(owner, "/context")).operator.permissions.allow_change_currency_exchange_rate, true);
   for (const role of ["manager", "editor"]) {
     const user = `tax-permission-${role}`;
     await account(user, "cafe", role);
     await prepare("INSERT INTO pos_profile_grants(business_id,profile_id,user_id) VALUES ('cafe',?,?)", profile.id, user).run();
     const session = await start(profile, await login(user));
     assert.equal((await read(session, "/context")).operator.permissions.allow_change_tax_rule, false);
+    assert.equal((await read(session, "/context")).operator.permissions.allow_change_currency_exchange_rate, false);
     const users = await status(await request("/api/admin/users", admin), 200);
     assert.equal(users.users.find(row => row.id === user).permissions.allow_change_tax_rule, false);
   }
@@ -4043,7 +4607,7 @@ test("tax rule permission defaults to owner-only for existing users", async () =
 test("owners manage additional users and POS permissions take effect on existing sessions", async () => {
   const keys = [
     "allow_start_working_day","allow_close_working_day","allow_start_cashier_shift","allow_close_cashier_shift",
-    "allow_change_product_price","allow_change_tax_rule","allow_free_item","allow_discount_on_item","allow_discount_on_bill",
+    "allow_change_product_price","allow_change_tax_rule","allow_change_currency_exchange_rate","allow_free_item","allow_discount_on_item","allow_discount_on_bill",
     "allow_process_payment","allow_cancel_print_bill","allow_void_bill","allow_void_closed_bill","allow_edit_closed_bill","allow_accept_payment",
   ];
   const permissions = Object.fromEntries(keys.map(key => [key,false]));
@@ -4078,7 +4642,7 @@ test("owners manage additional users and POS permissions take effect on existing
     name:user.name,role:"editor",username:user.username,profile_ids:[profile.id],permissions:{...permissions,...changes},
   });
   assert.deepEqual((await read(session,"/context")).operator.permissions,permissions);
-  await update({allow_void_bill:true,allow_void_closed_bill:true,allow_edit_closed_bill:true,allow_accept_payment:true,allow_change_tax_rule:true});
+  await update({allow_void_bill:true,allow_void_closed_bill:true,allow_edit_closed_bill:true,allow_accept_payment:true,allow_change_tax_rule:true,allow_change_currency_exchange_rate:true});
   const corrected=(await manage()).users.find(row=>row.id===created.id).permissions;
   assert.equal(corrected.allow_void_bill,true);
   assert.equal(corrected.allow_void_closed_bill,true);
@@ -4092,7 +4656,7 @@ test("owners manage additional users and POS permissions take effect on existing
   assert.equal(stored.allow_edit_closed_bill,true);
   assert.equal(stored.allow_accept_payment,true);
   assert.equal(stored.allow_change_tax_rule,true);
-  const {allow_void_bill,allow_void_closed_bill,allow_edit_closed_bill,allow_accept_payment,allow_change_tax_rule,...legacyPermissions}=permissions;
+  const {allow_void_bill,allow_void_closed_bill,allow_edit_closed_bill,allow_accept_payment,allow_change_tax_rule,allow_change_currency_exchange_rate,...legacyPermissions}=permissions;
   await manage("/"+created.id,"PATCH",{
     name:user.name,role:"editor",username:user.username,profile_ids:[profile.id],permissions:legacyPermissions,
   });
@@ -4102,10 +4666,12 @@ test("owners manage additional users and POS permissions take effect on existing
   assert.equal(preserved.allow_edit_closed_bill,true);
   assert.equal(preserved.allow_accept_payment,true);
   assert.equal(preserved.allow_change_tax_rule,true);
+  assert.equal(preserved.allow_change_currency_exchange_rate,true);
   assert.equal((await read(session,"/context")).operator.permissions.allow_change_tax_rule,true);
   await manage("/"+created.id,"PATCH",{...user,permissions:{...permissions,allow_void_bill:"yes"}},400);
   for (const value of ["true", 1, null]) {
     await manage("/"+created.id,"PATCH",{...user,permissions:{...permissions,allow_change_tax_rule:value}},400);
+    await manage("/"+created.id,"PATCH",{...user,permissions:{...permissions,allow_change_currency_exchange_rate:value}},400);
   }
   for (const value of ["true",1,null]) await manage("/"+created.id,"PATCH",{...user,permissions:{...permissions,allow_void_closed_bill:value}},400);
   await update({});
@@ -5332,7 +5898,7 @@ test("register thermal receipt settings round trip and survive profile edits", a
     draft_title:"ពង្រាង · DRAFT", paid_title:"បង្កាន់ដៃ · Receipt", title_font:"battambang", title_size_pt:12,
     summary_labels:{total:"Grand total",change:"Change due",discount:"Menu savings",billDiscount:"Order savings"}, show_secondary_total:true, show_exchange_rate:true, total_divider_top:true, total_divider_bottom:false,
     rate_in_secondary_currency:false, summary_margin_percent:35, show_bill_note:true, receipt_number_code:"qr", bank_qr_width_mm:30, bank_qr_height_mm:26,
-    show_logo:false, logo_position:"left", logo_width_mm:24, logo_height_mm:10, address:"12 Main Street", phone:"012 345 678", vatin:"VAT-123"};
+    show_business_name:false, show_logo:false, logo_position:"left", logo_width_mm:24, logo_height_mm:10, address:"12 Main Street", phone:"012 345 678", vatin:"VAT-123"};
   const items = {titles:{number:"ល.រ.",amount:"Amount due"},widths:{number:7,description:42,quantity:10,price:15,discount:15,amount:18},
     hidden_columns:["number"],hidden_details:["modifiers","free"],header_background:true,
     header_border_top:false,header_border_bottom:true,item_divider:true,header_font:"kh_muol",item_font:"battambang",
@@ -5340,7 +5906,7 @@ test("register thermal receipt settings round trip and survive profile edits", a
   const cell = {field:"date",label:"កាលបរិច្ឆេទ",label_align:"left",value_align:"right",stacked:true,format:"date"};
   const bill_info = {equal_label_widths:true,column_widths:[45,15,30],cells:[[cell,null],[null,{...cell,field:"total",format:"amountOnly"}],[{...cell,field:"timeIn",format:"dateTime"},{...cell,field:"timeOut",format:"time12"}],[{...cell,field:"closedBy",format:"standard"},null],[{...cell,field:"saleType",format:"standard"},{...cell,field:"deliveryCompany",format:"standard"}]]};
   const branded = {...receipt, ...header, items, bill_info};
-  const english = {...receipt, template_name:"Receipt EN", product_language:"en"};
+  const english = {...receipt, template_name:"Receipt EN", product_language:"en", show_business_name:true};
   const bilingual = {...branded, template_name:"Receipt KH", product_language:"km", variants:[english]};
   assert.deepEqual((await put(bilingual,200)).pos_receipt,bilingual);
   await put({...bilingual,variants:[english,english]},400);
@@ -5368,6 +5934,7 @@ test("register thermal receipt settings round trip and survive profile edits", a
   await put({...branded, logo_width_mm:0},400);
   await put({...branded, logo_height_mm:61},400);
   await put({...branded, show_logo:"false"},400);
+  await put({...branded, show_business_name:"false"},400);
   await put({...branded, phone:"1".repeat(81)},400);
   assert.deepEqual((await put(receipt, 200)).pos_receipt, branded);
   assert.deepEqual((await read(token,"/context")).profile.config.pos_receipt, branded);
@@ -5545,28 +6112,104 @@ test('sales dashboard reconciles currencies, discounts, reversals, live bills an
   const incomplete = await get(); assert.equal(incomplete.meta.incomplete_sales, 1); assert.equal(incomplete.summary.net_minor, 730); assert.equal(incomplete.summary.completed_count, 3);
 });
 
-test('sales dashboard keyset paging includes every bill across business dates', async () => {
+test('sales dashboard keyset paging includes every bill across business dates', async (t) => {
   const f = await saleTypeFixture('dashboard-paging');
   const profile = await f.profile('Paging register');
   await prepare(`WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM numbers WHERE n<606)
     INSERT INTO sales(id,business_id,branch_id,profile_id,status,business_date,currency,secondary_exchange_rate,
       tax_mode,tax_rate_bps,subtotal_minor,tax_minor,total_minor,customer_id,customer_name,receipt_json,
       created_at,updated_at,settled_at,created_by,updated_by,settled_by)
-    SELECT 'dashboard-page-'||printf('%04d',607-n),?,?,?,'paid',CASE WHEN n%2=0 THEN '2026-11-18' ELSE '2026-11-17' END,
-      'USD','4000','disabled',0,1,0,1,'walk-in','Guest','{}','2026-11-18T01:00:00Z','2026-11-18T01:00:00Z',
-      '2026-11-18T01:00:00Z',?,?,? FROM numbers`, f.business, f.branch, profile.id, f.owner, f.owner, f.owner).run();
+    SELECT 'dashboard-page-'||printf('%04d',607-n),?,?,?,'paid',CASE WHEN n%2=0 THEN '2006-11-18' ELSE '2006-11-17' END,
+      'USD','4000','disabled',0,1,0,1,'walk-in','Guest','{}','2006-11-18T01:00:00Z','2006-11-18T01:00:00Z',
+      '2006-11-18T01:00:00Z',?,?,? FROM numbers`, f.business, f.branch, profile.id, f.owner, f.owner, f.owner).run();
   await prepare(`INSERT INTO sale_products(id,sale_id,line_number,product_id,product_name,price_list_id,modifiers_json,
     quantity,unit_price_minor,subtotal_minor,tax_minor,total_minor)
     SELECT id||'-line',id,1,?,'Coffee','normal','[]',1,1,1,0,1 FROM sales WHERE business_id=?`, f.product, f.business).run();
   await prepare(`INSERT INTO sale_payments(id,sale_id,line_number,payment_type_id,payment_type_name,payment_kind,currency,entry_type,amount_minor)
     SELECT id||'-pay',id,1,?,'Cash','cash','USD','tender',1 FROM sales WHERE business_id=?`, f.tender(1).payment_type_id, f.business).run();
-  const report = await adminWrite('/dashboard?from=2026-11-18&to=2026-11-18', 'GET', undefined, 200, f.token);
+  const report = await adminWrite('/dashboard?from=2006-11-18&to=2006-11-18', 'GET', undefined, 200, f.token);
   assert.equal(report.summary.completed_count, 303); assert.equal(report.previous.completed_count, 303);
   assert.equal(report.summary.net_minor, 303); assert.equal(report.previous.net_minor, 303);
   assert.equal(report.breakdowns.products[0].net_minor, 303); assert.equal(report.summary.conversion_rounding_minor, 0);
-  const range = await adminWrite('/dashboard?from=2026-11-17&to=2026-11-18&comparison=off', 'GET', undefined, 200, f.token);
+  const range = await adminWrite('/dashboard?from=2006-11-17&to=2006-11-18&comparison=off', 'GET', undefined, 200, f.token);
   assert.equal(range.summary.completed_count, 606); assert.equal(range.trend.length, 2);
   assert.deepEqual(range.trend.map(row => row.net_minor), [303, 303]);
+  const measure = async (path, body) => {
+    const response = await request(setup + path, f.token, body ? "POST" : "GET", body, undefined, { "x-test-d1-reads": "1" });
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    return { body: await status(response, 200), cache: response.headers.get("x-report-cache"),
+      reads: Number(response.headers.get("x-test-rows-read")), statements: Number(response.headers.get("x-test-statements")) };
+  };
+  const compare = (name, cold, warm) => {
+    assert.equal(cold.cache, "MISS", name);
+    assert.equal(warm.cache, "HIT", name);
+    assert.ok(warm.reads < cold.reads && warm.statements < cold.statements, name);
+    t.diagnostic(`${name}: ${cold.reads} -> ${warm.reads} D1 rows, ${cold.statements} -> ${warm.statements} statements`);
+  };
+  const dates = '?from=2006-11-17&to=2006-11-18';
+  const path = '/reports/sale-transaction' + dates;
+  const first = await measure(path + '&page_size=10');
+  const second = await measure(path + '&page=2&page_size=10');
+  compare('Transaction report, next page', first, second);
+  assert.notEqual(first.body.rows[0].id, second.body.rows[0].id);
+  const exported = await measure(path + '&output=export&sort_dir=asc');
+  assert.equal(exported.cache, 'HIT');
+  assert.equal(exported.body.rows.length, 606);
+  assert.equal(first.body.meta.generated_at, exported.body.meta.generated_at);
+  compare('Shared filter options', await measure('/reports/top-sale/options'), await measure('/reports/sale-analytics/options'));
+  const salesList = await measure('/sales?page_size=25');
+  compare('Admin sales list', salesList, await measure('/sales?page_size=25'));
+  const pivot = { filters: { from: '2006-11-17', to: '2006-11-18' },
+    layout: { rows: ['product'], columns: ['date'], measures: ['total_minor'], mode: 'subcolumns', rowTotals: true, columnTotals: true } };
+  compare('Analytics pivot', await measure('/reports/sale-analytics/query', pivot), await measure('/reports/sale-analytics/query', pivot));
+  const dashboard = await measure('/dashboard' + dates);
+  compare('Sales dashboard', dashboard, await measure('/dashboard?to=2006-11-18&from=2006-11-17'));
+  await prepare(`INSERT INTO sales(id,business_id,branch_id,profile_id,status,business_date,currency,secondary_exchange_rate,
+    tax_mode,tax_rate_bps,subtotal_minor,tax_minor,total_minor,customer_id,customer_name,receipt_json,created_at,updated_at,created_by,updated_by)
+    SELECT 'report-cache-later-sale',business_id,branch_id,profile_id,'paid','2006-11-19',currency,secondary_exchange_rate,
+      tax_mode,tax_rate_bps,subtotal_minor,tax_minor,total_minor,customer_id,customer_name,receipt_json,created_at,updated_at,created_by,updated_by
+    FROM sales WHERE id='dashboard-page-0001'`).run();
+  assert.equal((await measure(path)).cache, 'HIT', 'a later sale leaves this completed period reusable');
+  const newSaleList = await measure('/sales?page_size=25');
+  assert.equal(newSaleList.cache, 'MISS'); assert.equal(newSaleList.body.total, 607);
+  assert.ok(newSaleList.reads < 606, 'refreshing the first 25 bills does not recount the complete history');
+  t.diagnostic(`Sales list after a new bill: ${salesList.reads} -> ${newSaleList.reads} rows`);
+  assert.equal((await measure('/reports/sale-analytics/query', pivot)).cache, 'HIT');
+  const afterCheckout = await measure('/dashboard' + dates);
+  assert.equal(afterCheckout.cache, 'MISS', 'the dashboard also contains live figures');
+  assert.deepEqual(afterCheckout.body.summary, dashboard.body.summary);
+  assert.deepEqual(afterCheckout.body.breakdowns, dashboard.body.breakdowns);
+  assert.ok(afterCheckout.reads < dashboard.reads / 10, 'a later checkout skips the completed-period scan');
+  t.diagnostic(`Dashboard after a later checkout: ${dashboard.reads} -> ${afterCheckout.reads} D1 rows`);
+  await prepare("UPDATE sales SET business_date='2006-11-17' WHERE id='report-cache-later-sale'").run();
+  const backdated = await measure(path);
+  assert.equal(backdated.cache, 'MISS');
+  assert.equal(backdated.body.pagination.total, 607);
+  assert.equal((await measure('/dashboard' + dates)).body.summary.completed_count, 607);
+  await prepare("UPDATE sales SET business_date='2006-11-19' WHERE id='report-cache-later-sale'").run();
+  assert.equal((await measure(path)).body.pagination.total, 606, 'moving the sale out invalidates the old day');
+  await prepare("UPDATE sale_products SET product_name='Renamed line' WHERE id='dashboard-page-0001-line'").run();
+  assert.equal((await measure(path)).cache, 'MISS');
+  const changed = await measure('/reports/sale-analytics/query', pivot);
+  assert.equal(changed.cache, 'MISS');
+  assert.equal((await measure('/reports/sale-analytics/query', pivot)).cache, 'HIT');
+  const today = report.meta.today;
+  const yesterday = new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10);
+  await prepare("UPDATE sales SET business_date=? WHERE business_id=? AND id LIKE 'dashboard-page-%'", yesterday, f.business).run();
+  const rollingPath = '/dashboard?comparison=off&from=' + yesterday + '&to=' + today;
+  const rolling = await measure(rollingPath);
+  await prepare(`INSERT INTO sales(id,business_id,branch_id,profile_id,status,business_date,currency,secondary_exchange_rate,
+    tax_mode,tax_rate_bps,subtotal_minor,tax_minor,total_minor,customer_id,customer_name,receipt_json,created_at,updated_at,created_by,updated_by)
+    SELECT 'report-cache-todays-sale',business_id,branch_id,profile_id,'paid',?,currency,secondary_exchange_rate,
+      tax_mode,tax_rate_bps,subtotal_minor,tax_minor,total_minor,customer_id,customer_name,receipt_json,created_at,updated_at,created_by,updated_by
+    FROM sales WHERE id='report-cache-later-sale'`, today).run();
+  const rollingUpdated = await measure(rollingPath);
+  assert.equal(rollingUpdated.cache, 'MISS');
+  assert.deepEqual(rollingUpdated.body.daily_trend.map(row => row.count), [606, 1]);
+  assert.equal(rollingUpdated.body.summary.net_minor, rolling.body.summary.net_minor + 1);
+  assert.equal(rollingUpdated.body.breakdowns.products[0].quantity, 606);
+  t.diagnostic(`Dashboard spanning yesterday and today after a sale: ${rolling.reads} -> ${rollingUpdated.reads} D1 rows`);
+  assert.ok(rollingUpdated.reads < rolling.reads / 10 && rollingUpdated.reads < 400);
 });
 
 async function saleTypeFixture(business) {
@@ -6086,6 +6729,41 @@ test("business JSON sale types are shared across profiles and retain stable code
   assert.equal(changed.config.default_sale_type,"drive_through");
   assert.equal(a.config.default_sale_type,"delivery");
   await f.manage("PUT",{revision:initial.revision,sale_types:types},409);
+});
+
+test("sale type table-selection setting persists, defaults safely and is exposed in profile context",async()=>{
+  const f=await saleTypeFixture("sale-types-require-table");
+  const initial=await f.manage();
+  assert.ok(initial.sale_types.every(type=>type.require_table===false));
+  const saved=await f.manage("PUT",{revision:initial.revision,sale_types:initial.sale_types.map(type=>({
+    ...type,require_table:type.code==="dine_in",
+  }))});
+  assert.equal(saved.sale_types.find(type=>type.code==="dine_in").require_table,true);
+  assert.equal((await f.manage()).sale_types.find(type=>type.code==="dine_in").require_table,true);
+  const json=JSON.parse(await prepare("SELECT selling_settings_json FROM businesses WHERE id=?",f.business).first("selling_settings_json"));
+  assert.equal(json.sale_types.find(type=>type.code==="dine_in").require_table,true);
+  assert.equal((await f.options()).sale_types.find(type=>type.code==="dine_in").require_table,true);
+  const profile=await f.profile("Table setting context"),token=await start(profile,f.discovery);
+  const context=await read(token,"/context");
+  assert.equal(context.business.sale_types.find(type=>type.code==="dine_in").require_table,true);
+  assert.equal(context.allowed_sale_types.find(type=>type.code==="dine_in").require_table,true);
+  assert.ok((await status(await request(setup+"/sale-types",admin),200)).sale_types.every(type=>!type.require_table));
+  for(const value of [null,1,"true",{},[]]) {
+    await f.manage("PUT",{revision:saved.revision,sale_types:saved.sale_types.map(type=>({
+      ...type,require_table:value,
+    }))},400);
+  }
+  const olderClient=saved.sale_types.map(({require_table,...type})=>type);
+  const preserved=await f.manage("PUT",{revision:saved.revision,sale_types:[...olderClient,
+    {code:"counter_sale",name:"Counter Sale",enabled:true},
+  ]});
+  assert.equal(preserved.sale_types.find(type=>type.code==="dine_in").require_table,true);
+  assert.equal(preserved.sale_types.find(type=>type.code==="counter_sale").require_table,false);
+  const cleared=await f.manage("PUT",{revision:preserved.revision,sale_types:preserved.sale_types.map(type=>({
+    ...type,require_table:false,
+  }))});
+  assert.ok(cleared.sale_types.every(type=>type.require_table===false));
+  await f.manage("PUT",{revision:initial.revision,sale_types:initial.sale_types},409);
 });
 
 test("sale type management validates input, tenant boundaries, access and profile defaults",async()=>{
@@ -7264,6 +7942,14 @@ test('native online orders include the working date and later dates before pagin
   const exact=await read(token,'/online-orders?posting_date=2026-11-30');
   assert.deepEqual(exact.orders.map(row=>row.id),['range-same']);
   await read(token,'/online-orders?posting_date_from=2026-02-30',400);
+  const backlogPath = prefix + '/online-orders?status=submitted&posting_date_before=2026-11-30&include_total=0';
+  const backlog = await request(backlogPath, token);
+  assert.deepEqual((await backlog.json()).orders.filter(row=>row.id.startsWith('range-')).map(row=>row.id), ['range-before']);
+  const headers = { 'if-none-match': backlog.headers.get('etag') };
+  assert.equal((await request(backlogPath, token, 'GET', undefined, undefined, headers)).status, 304);
+  assert.equal((await request(backlogPath + '&branch_id=other-branch', token, 'GET', undefined, undefined, headers)).status, 403);
+  assert.equal((await request(backlogPath, null, 'GET', undefined, undefined, headers)).status, 401);
+  await read(token,'/online-orders?posting_date_before=2026-02-30',400);
   // Keep this fixture separate from the subsequent exact-date review test.
   await prepare("DELETE FROM orders WHERE id IN ('range-before','range-same','range-after','range-foreign')").run();
 });
@@ -7360,6 +8046,88 @@ test('native online orders websocket uses the POS session and closes after revoc
   }
 });
 
+test("POS owner Admin Control shows the browser workspace and enforces its access rules", async () => {
+  const f = await saleTypeFixture("pos-control-owner");
+  const profile = await f.profile("Front register");
+  const origin = "http://localhost:5173";
+  const handoff = async (parent, user) => {
+    const { code } = await status(await request(prefix + "/auth/admin-control", parent, "POST", {
+      origin, operator_id: user, business_id: f.business, profile_id: profile.id,
+    }), 200);
+    const { token } = await status(await request("/api/auth/pos-control", null, "POST", { code }, undefined, { origin }), 200);
+    return token;
+  };
+  const pages = async (token) => (await status(await request("/api/admin/workspace-access", token), 200)).accessibleControlPages;
+  const parent = await start(profile, f.discovery);
+  const owner = await handoff(parent, f.owner);
+  const browserPages = await pages(f.token);
+  for (const page of ["sellingOverview", "salesList", "posProfiles", "users", "tags", "branches"]) {
+    assert.ok(browserPages.includes(page), page);
+  }
+  assert.deepEqual(await pages(owner), browserPages);
+  for (const path of [setup + "/profiles", "/api/admin/users", "/api/admin/branches/" + f.branch]) {
+    await status(await request(path, owner), 200);
+  }
+
+  const base = setup + "/sales";
+  const options = await status(await request(base + "/form-options", owner), 200);
+  const { id: customer } = options.customers.find(row => row.is_walk_in);
+  const saved = await status(await request(base + "?profile_id=" + profile.id, owner, "POST", {
+    customer_id: customer, sale_type: "take_away", lines: [{ ...f.line, line_key: "coffee" }],
+  }, randomUUID()), 201);
+  assert.equal(saved.created_by_name, f.owner);
+
+  await prepare("UPDATE businesses SET disabled_control_pages_json=? WHERE id=?", '["posProfiles"]', f.business).run();
+  assert.deepEqual(await pages(owner), await pages(f.token));
+  assert.ok(!(await pages(owner)).includes("posProfiles"));
+  await status(await request(setup + "/profiles", owner), 403);
+
+  const manager = f.business + "-manager";
+  await account(manager, f.business, "manager");
+  const managerPos = await start(profile, await login(manager, f.business));
+  const managerControl = await handoff(managerPos, manager);
+  const managerPages = await pages(managerControl);
+  assert.ok(!managerPages.includes("users") && !managerPages.includes("salesList"));
+  await status(await request("/api/admin/users", managerControl), 403);
+  await status(await request(setup + "/sales", managerControl), 403);
+
+  await status(await request(prefix + "/sessions/current", parent, "DELETE"), 200);
+  await status(await request("/api/admin/workspace-access", owner), 401);
+  await pages(f.token);
+});
+
+test("Super Control switches gate native POS features by branch", async () => {
+  const f = await saleTypeFixture("branch-pos-features");
+  const otherBranch = await prepare("SELECT id FROM branches WHERE business_id=? AND is_default=1", f.business).first("id");
+  const proxy = await runtime.getWorker("sidebar-test");
+  const settings = async (patch, expected = 200, branch = f.branch, business = f.business) => status(await proxy.fetch("http://test/", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "pos-features", business, branch, settings: patch }),
+  }), expected);
+  const defaults = { booking: true, online_order: true, customer_display: true, manage: true };
+  const disabled = { booking: false, online_order: false, customer_display: false, manage: false };
+  assert.deepEqual((await settings()).pos_feature_setting, defaults);
+  await settings({ booking: "false" }, 400);
+  await settings({ catalog: false }, 400);
+  await settings({ booking: false }, 404, f.branch, "other-business");
+
+  const profile = await f.profile("Disabled features");
+  const token = await start(profile, f.discovery);
+  assert.deepEqual((await read(token, "/context")).pos_feature_setting, defaults);
+  assert.deepEqual((await settings(disabled)).pos_feature_setting, disabled);
+  assert.deepEqual((await settings(undefined, 200, otherBranch)).pos_feature_setting, defaults);
+  assert.deepEqual((await read(token, "/context")).pos_feature_setting, disabled);
+  for (const path of ["/bookings/arrivals", "/online-orders", "/settings/customer-display", "/manage/products", "/manage/categories"]) {
+    assert.equal((await read(token, path, 403)).code, "POS_FEATURE_DISABLED", path);
+  }
+  await read(token, "/catalog");
+  await read(token, "/tables");
+  await status(await request(`/api/admin/branches/${f.branch}/pos-features`, f.token, "PATCH", { manage: true }), 404);
+  assert.deepEqual((await settings({ manage: true })).pos_feature_setting, { ...disabled, manage: true });
+  await read(token, "/manage/products");
+  assert.equal(await prepare("SELECT COUNT(*) AS n FROM super_admin_audit_log WHERE business_id=? AND action='branch.pos_features_updated'", f.business).first("n"), 2);
+});
+
 test('Control module visibility persists independently of pages and blocks module pages without changing POS access',async()=>{
   const f=await saleTypeFixture('control-module-visibility'),other=await saleTypeFixture('control-modules-other');
   const features=['overview','business','appearance','catalog','menus','priceLists','managePrices','orders','bookings','telegramNotifications','reports','tables','banners','qrDesigns'];
@@ -7435,6 +8203,10 @@ test("Super Admin support sessions access enabled Selling pages and manage their
   assert.equal(workspace.business.id,f.business);assert.equal(workspace.supportSession.actorEmail,"super@example.test");
   assert.equal(access.accessibleControlPages.includes("users"),false);
   for(const path of supportSellingPaths)await api(path);
+  assert.equal((await api("/currency-exchanges")).can_change_exchange_rate, true);
+  const supportFx = await status(await request(setup + "/currency-exchanges", token, "POST",
+    { base_currency: "USD", khr_per_usd: "4100" }, randomUUID()), 201);
+  assert.equal(supportFx.exchange_rate_decimal, "4100");
   assert.ok((await api("/sales")).sales.some(sale=>sale.id===bill.id));
   await api("/shift-audit");
   await api("/profile-options");await api("/profile-quota");
@@ -8364,6 +9136,38 @@ test('Sale Summary report reconciles all dimensions, pages, filters and access',
   await get('', 403); await adminWrite('/reports/sale-summary/options', 'GET', undefined, 403, f.token);
 });
 
+test("Admin Sale detail exposes a live, tenant-scoped booking link and defers private booking details",async()=>{
+  const f=await saleTypeFixture("sale-booking-detail"),other=await saleTypeFixture("sale-booking-other");
+  const profile=await f.profile("Booking detail register"),native=await start(profile,f.discovery);
+  const bill=await write(native,"/sales",{lines:[f.line]});
+  const detail=()=>adminWrite("/sales/"+bill.id,"GET",undefined,200,f.token);
+  assert.equal((await detail()).booking,null);
+  const bookingId="BK-718293A4B5C6D7E8",foreignId="BK-8192A3B4C5D6E7F8";
+  async function seed(id,business,branch,saleId){
+    await prepare(`INSERT INTO bookings(id,business_id,branch_id,submission_id,request_hash,
+      arrival_date,arrival_time,arrival_at,timezone,pax,children,guest_name,guest_phone,
+      preference,preference_text,note,terms_version,terms_text,status,sale_id)
+      VALUES (?,?,?,?,?,'2026-12-04','12:00','2026-12-04T05:00:00Z','Asia/Phnom_Penh',4,1,
+      'Private Guest','012345678','','','Private booking request','1','Terms','checked_in',?)`,
+      id,business,branch,randomUUID(),"hash",saleId).run();
+  }
+  await seed(bookingId,f.business,f.branch,bill.id);
+  await seed(foreignId,other.business,other.branch,null);
+  assert.deepEqual((await detail()).booking,{id:bookingId,status:"checked_in",arrivalDate:"2026-12-04",arrivalTime:"12:00",pax:4});
+  const full=await status(await request("/api/admin/bookings/workspace/"+bookingId,f.token),200);
+  assert.equal(full.booking.saleId,bill.id);assert.equal(full.booking.guestName,"Private Guest");
+  await status(await request("/api/admin/bookings/workspace/"+bookingId,other.token),404);
+  await adminWrite("/sales/"+bill.id,"GET",undefined,404,other.token);
+  // Booking changes must remain visible even while the bill response is cached.
+  await prepare("UPDATE bookings SET status='checked_out' WHERE id=?",bookingId).run();
+  assert.equal((await detail()).booking.status,"checked_out");
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[\"bookings\"]' WHERE id=?",f.business).run();
+  await status(await request("/api/admin/bookings/workspace/"+bookingId,f.token),403);
+  assert.deepEqual(Object.keys((await detail()).booking).sort(),["arrivalDate","arrivalTime","id","pax","status"]);
+  await prepare("UPDATE bookings SET sale_id=NULL WHERE id=?",bookingId).run();
+  assert.equal((await detail()).booking,null);
+});
+
 test("Admin Sale detail enforces tenant, Sales page and support-session access",async()=>{
   const f=await saleTypeFixture("admin-sale-detail-access"),other=await saleTypeFixture("admin-sale-detail-other");
   const profile=await f.profile("Own detail register"),native=await start(profile,f.discovery),bill=await write(native,"/sales",{lines:[f.line]});
@@ -8614,6 +9418,136 @@ test('currency rounding store imports verify cash, saved rate and sequence befor
   assert.equal((await read(f.token,'/store-authority')).authority.last_sequence,1);
 });
 
+
+test("Selling list caches isolate branches and refresh balances, floor occupancy and historical choices", async t => {
+  const f = await saleTypeFixture('selling-list-cache');
+  const group = 'selling-list-main', table = 'selling-list-01', otherBranch = 'selling-list-annex';
+  await db.batch([
+    prepare("INSERT INTO branches(id,business_id,slug,name) VALUES (?,?,'annex','Annex')", otherBranch, f.business),
+    prepare("INSERT INTO table_groups(id,business_id,branch_id,name) VALUES (?,?,?,'Room')", group, f.business, f.branch),
+    prepare("INSERT INTO restaurant_tables(id,business_id,branch_id,group_id,code,label,public_token) VALUES (?,?,?,?,'01','Table 01',?)",
+      table, f.business, f.branch, group, randomUUID()),
+  ]);
+  const profile = await f.profile('Room register', { table_mode: 'optional' }), native = await start(profile, f.discovery);
+  const bill = await write(native, '/sales', { table_id: table, lines: [{ ...f.line, quantity: 5 }] });
+  const measure = async path => {
+    const res = await request(setup + path, f.token, 'GET', undefined, undefined, { 'x-test-d1-reads': '1' });
+    assert.equal(res.headers.get('cache-control'), 'private, no-store');
+    return { body: await status(res, 200), cache: res.headers.get('x-report-cache'),
+      reads: Number(res.headers.get('x-test-rows-read')), saleQueries: Number(res.headers.get('x-test-sale-queries')) };
+  };
+  const list = '/sales?branch_id=' + f.branch, pending = list + '&scope=pending', floor = '/table-plan?branch_id=' + f.branch;
+  for (const path of [list, pending, floor]) {
+    const cold = await measure(path), warm = await measure(path);
+    assert.equal(cold.cache, 'MISS'); assert.equal(warm.cache, 'HIT');
+    assert.equal(warm.saleQueries, 0); assert.ok(warm.reads < cold.reads);
+    t.diagnostic(path + ': ' + cold.reads + ' -> ' + warm.reads + ' rows, 0 repeat sale queries');
+  }
+  await measure('/sales');
+  await prepare(`INSERT INTO sales(id,business_id,branch_id,profile_id,status,business_date,currency,secondary_exchange_rate,
+    tax_mode,tax_rate_bps,subtotal_minor,tax_minor,total_minor,customer_id,customer_name,receipt_json,created_at,updated_at,created_by,updated_by)
+    SELECT 'selling-list-annex-bill',business_id,?,NULL,'open',business_date,currency,secondary_exchange_rate,
+      tax_mode,tax_rate_bps,subtotal_minor,tax_minor,total_minor,customer_id,customer_name,receipt_json,created_at,updated_at,created_by,updated_by
+    FROM sales WHERE id=?`, otherBranch, bill.id).run();
+  for (const path of [list, pending, floor]) assert.equal((await measure(path)).cache, 'HIT', path);
+  assert.equal((await measure('/sales')).body.total, 2);
+  assert.equal((await measure('/sales?branch_id=' + otherBranch)).body.sales[0].id, 'selling-list-annex-bill');
+  await prepare("UPDATE sales SET branch_id=?,status='paid' WHERE id='selling-list-annex-bill'", f.branch).run();
+  assert.equal((await measure(list)).body.total, 2);
+  assert.equal((await measure(pending)).body.total, 1);
+  assert.equal((await measure('/sales?branch_id=' + otherBranch)).body.total, 0);
+  await prepare("DELETE FROM sales WHERE id='selling-list-annex-bill'").run();
+  assert.equal((await measure(list)).body.total, 1);
+  assert.equal((await measure('/sales')).body.total, 1);
+  const choices = '/sales/filter-options';
+  await measure(choices);
+  const paymentId = randomUUID(), amount = 1;
+  await prepare(`INSERT INTO sale_payments(id,sale_id,line_number,payment_type_id,payment_type_name,payment_kind,currency,entry_type,amount_minor)
+    VALUES (?,?,1,?,'Cash','cash','USD','tender',?)`, paymentId, bill.id, f.tender(amount).payment_type_id, amount).run();
+  assert.equal((await measure(choices)).cache, 'HIT', 'payments using an existing method retain the directory');
+  for (const path of [list, pending]) {
+    const updated = await measure(path);
+    assert.equal(updated.cache, 'MISS');
+    assert.equal(updated.body.sales[0].paid_minor, amount);
+    assert.equal(updated.body.sales[0].payment_status, 'partially_paid');
+  }
+  const partial = await measure(floor);
+  assert.equal(partial.cache, 'MISS');
+  assert.equal(partial.saleQueries, 1, 'a partial payment reuses the paid table totals');
+  assert.equal(partial.body.summary.occupied, 1);
+  assert.equal(partial.body.summary.outstanding[0].amount_minor, bill.total_minor - amount);
+  await prepare("UPDATE sale_products SET quantity=3 WHERE sale_id=?", bill.id).run();
+  assert.equal((await measure(floor)).body.tables[0].sales[0].item_quantity, 3);
+  const secondTable = 'selling-list-02';
+  await prepare("INSERT INTO restaurant_tables(id,business_id,branch_id,group_id,code,label,public_token) VALUES (?,?,?,?,'02','Table 02',?)",
+    secondTable, f.business, f.branch, group, randomUUID()).run();
+  await prepare("UPDATE sales SET table_id=? WHERE id=?", secondTable, bill.id).run();
+  const moved = await measure(floor);
+  assert.deepEqual(moved.body.tables.map(row => [row.id,row.status]), [[table,'available'],[secondTable,'occupied']]);
+  await prepare("UPDATE sales SET table_id=? WHERE id=?", table, bill.id).run();
+  await prepare("DELETE FROM sale_payments WHERE id=?", paymentId).run();
+  assert.equal((await measure(pending)).body.sales[0].paid_minor, 0);
+  const settled = await write(native, '/sales/' + bill.id + '/checkout',
+    { revision: bill.revision, expected_total_minor: bill.total_minor, payments: [f.tender(bill.total_minor)] }, 200);
+  assert.equal((await measure(pending)).body.total, 0);
+  assert.equal((await measure(list)).body.sales[0].status, 'paid');
+  const released = await measure(floor);
+  assert.equal(released.body.tables[0].status, 'available');
+  assert.equal(released.body.summary.served_count, 1);
+  assert.equal(released.body.summary.net_sales[0].amount_minor, settled.total_minor);
+  await prepare("UPDATE sales SET customer_id='missing-customer',customer_name='Archived guest' WHERE id=?", bill.id).run();
+  assert.equal((await measure(pending)).cache, 'HIT', 'editing a closed sale leaves pending pages reusable');
+  assert.ok((await measure(choices)).body.customers.some(row => row.id === 'missing-customer' && row.name === 'Archived guest'));
+  await prepare("UPDATE branches SET name='Updated branch' WHERE id=?", f.branch).run();
+  assert.equal((await measure(list)).body.sales[0].branch_name, 'Updated branch');
+  assert.equal((await measure(floor)).body.groups[0].branch_name, 'Updated branch');
+  // Once the reservation expires, the next cached read must release the table without a booking edit.
+  const starts = new Date(), ends = new Date(starts.getTime() + 3500);
+  await prepare(`INSERT INTO bookings(id,business_id,branch_id,submission_id,request_hash,arrival_date,arrival_time,arrival_at,
+    timezone,pax,guest_name,guest_phone,preference,preference_text,note,status,terms_language,terms_version,terms_text,table_id,release_at)
+    VALUES (?,?,?,?,'fixture',?,'12:00',?,'UTC',2,'Guest','000','none','','','confirmed','en','v1','Fixture',?,?)`,
+    randomUUID(), f.business, f.branch, randomUUID(), released.body.date, starts.toISOString(), table, ends.toISOString()).run();
+  const held = await measure(floor);
+  assert.equal(held.body.tables[0].status, 'booked');
+  assert.equal(held.saleQueries, 0);
+  await new Promise(resolve => setTimeout(resolve, Math.max(0, ends.getTime() - Date.now() + 25)));
+  const expired = await measure(floor);
+  assert.equal(expired.cache, 'HIT'); assert.equal(expired.saleQueries, 0);
+  assert.equal(expired.body.tables[0].status, 'available');
+
+  // Complete a real checkout after the open-bills query has read the old row.
+  // A cache fill must return the coherent ledger even across that exact interleaving.
+  const racingBill = await write(native, '/sales', { table_id: table, lines: [f.line] });
+  const module = await build({ entryPoints: [resolve(root, 'apps/control/worker/posAdminTablePlan.ts')],
+    platform: 'node', bundle: true, format: 'esm', write: false });
+  const { readAdminTablePlan } = await import('data:text/javascript;base64,' + Buffer.from(module.outputFiles[0].contents).toString('base64'));
+  let checkoutRan = false;
+  const originals = new Map();
+  const interleaved = {
+    prepare(query) {
+      const statement = db.prepare(query);
+      if (!query.includes('INDEXED BY idx_pos_open_bill_branch')) return statement;
+      return { bind(...params) {
+        const bound = statement.bind(...params);
+        const intercepted = { async all() {
+          const oldBills = await bound.all();
+          if (!checkoutRan) {
+            checkoutRan = true;
+            await write(native, '/sales/' + racingBill.id + '/checkout', { revision: racingBill.revision,
+              expected_total_minor: racingBill.total_minor, payments: [f.tender(racingBill.total_minor)] }, 200);
+          }
+          return oldBills;
+        } };
+        originals.set(intercepted, bound);
+        return intercepted;
+      } };
+    },
+    batch: statements => db.batch(statements.map(statement => originals.get(statement) ?? statement)),
+  };
+  const concurrent = await (await readAdminTablePlan(interleaved, new URL(setup + floor, 'https://local.test'), f.business)).json();
+  assert.ok(checkoutRan); assert.equal(concurrent.summary.open_bills, 0); assert.equal(concurrent.summary.served_count, 2);
+  assert.equal(concurrent.tables[0].status, 'available');
+});
 
 test("Pending Sales filters unclosed bills before counting and pagination and inherits Sales access",async()=>{
   const f=await saleTypeFixture("admin-pending-sales"),other=await saleTypeFixture("admin-pending-foreign");
@@ -9146,7 +10080,7 @@ test("category form creates Product series with catalog access, tenant validatio
  await prepare("UPDATE businesses SET disabled_control_pages_json='[\"catalog\"]' WHERE id=?",f.business).run();await call(base,403);await call(base,403,editor);
 });
 
-test('Cashier Shift Overview is read only, matches native totals and isolates business and page access', async () => {
+test('Cashier Shift Overview is read only, matches native totals and isolates business and page access', async t => {
   const f = await saleTypeFixture('shift-overview');
   const paymentId = f.settings.payment_types[0].id;
   const riel = await adminWrite('/payment-types', 'POST', { name: 'Cash KHR', payment_type_group: 'Cash', currency: 'KHR' }, 201, f.token);
@@ -9157,7 +10091,22 @@ test('Cashier Shift Overview is read only, matches native totals and isolates bu
   const shift = await write(native, '/cashier-shifts', { opening_cash: [f.tender(1000), { payment_type_id: riel.id, currency: 'KHR', amount_minor: 20000 }] });
   const base = '/cashier-shift-overview';
   const get = (path, token = f.token, expected = 200) => adminWrite(base + path, 'GET', undefined, expected, token);
-  const empty = await get('/shifts/' + shift.id);
+  const measure = async path => {
+    const res = await request(setup + base + path, f.token, 'GET', undefined, undefined, { 'x-test-d1-reads': '1' });
+    return { body: await status(res, 200), cache: res.headers.get('x-report-cache'), reads: Number(res.headers.get('x-test-rows-read')) };
+  };
+  const picker = '/shift-picker?status=open&profile_id=' + profile.id;
+  const firstPicker = await measure(picker);
+  assert.equal(firstPicker.cache, 'MISS');
+  assert.equal(firstPicker.body.records[0].id, shift.id);
+  assert.ok(firstPicker.body.options.profiles.some(row => row.id === profile.id));
+  const firstDetail = await measure('/shifts/' + shift.id);
+  const repeatDetail = await measure('/shifts/' + shift.id);
+  assert.equal(firstDetail.cache, 'MISS');
+  assert.equal(repeatDetail.cache, 'HIT');
+  assert.ok(repeatDetail.reads < firstDetail.reads);
+  t.diagnostic(`Shift overview: ${firstDetail.reads} -> ${repeatDetail.reads} D1 rows`);
+  const empty = firstDetail.body;
   assert.equal(empty.totals.revenue, 0); assert.equal(empty.totals.average, null);
   assert.equal(empty.working_day.id, day.id);
   assert.equal(empty.payments.length, 2); assert.ok(empty.payments.every(row => row.amount_minor === 0));
@@ -9168,12 +10117,37 @@ test('Cashier Shift Overview is read only, matches native totals and isolates bu
   let bill = await write(native, '/sales', { lines: [f.line] });
   bill = await write(native, '/sales/' + bill.id + '/checkout', { revision: bill.revision, expected_total_minor: bill.total_minor, payments: [f.tender(bill.total_minor)] }, 200);
   const pending = await write(native, '/sales', { lines: [{ ...f.line, quantity: 10 }] });
-  const overview = await get('/shifts/' + shift.id);
+  const paidDetail = await measure('/shifts/' + shift.id);
+  const overview = paidDetail.body;
   const nativeReport = await read(native, '/cashier-shifts/' + shift.id + '/summary');
   assert.equal(overview.totals.revenue, nativeReport.sales[0].amount_minor);
   assert.equal(overview.totals.paid_bills, 1); assert.equal(overview.totals.average, bill.total_minor);
   assert.equal(overview.drawers.find(row => row.currency === 'USD').expected_minor, 1100 + bill.total_minor);
   assert.equal(overview.movements.length, 2); assert.ok(overview.movements.every(row => row.kind !== 'opening'));
+  const warmPicker = await measure(picker);
+  assert.equal(warmPicker.cache, 'HIT', 'checkout and cash movements leave the picker reusable');
+  assert.deepEqual(warmPicker.body, firstPicker.body);
+  assert.ok(warmPicker.reads < firstPicker.reads);
+  t.diagnostic(`Shift picker across checkout: ${firstPicker.reads} -> ${warmPicker.reads} D1 rows`);
+  const otherRegister = await f.profile('Second overview register', { working_day_enabled: false, cashier_shift_enabled: false });
+  const otherNative = await start(otherRegister, f.discovery);
+  const otherBill = await write(otherNative, '/sales', { lines: [f.line] });
+  await write(otherNative, '/sales/' + otherBill.id + '/checkout', { revision: otherBill.revision,
+    expected_total_minor: otherBill.total_minor, payments: [f.tender(otherBill.total_minor)] }, 200);
+  const afterOtherRegister = await measure('/shifts/' + shift.id);
+  assert.equal(afterOtherRegister.cache, 'MISS');
+  assert.deepEqual(afterOtherRegister.body.totals, overview.totals);
+  assert.deepEqual(afterOtherRegister.body.drawers, overview.drawers);
+  assert.ok(afterOtherRegister.reads < paidDetail.reads);
+  t.diagnostic(`Selected shift after another register's checkout: ${paidDetail.reads} -> ${afterOtherRegister.reads} D1 rows`);
+  await prepare("UPDATE sale_payments SET payment_type_name='Edited tender name' WHERE sale_id=?", bill.id).run();
+  const edited = await get('/shifts/' + shift.id);
+  assert.equal(edited.payments.find(row => row.payment_type_id === paymentId).payment_type_name, 'Edited tender name');
+  await prepare("UPDATE pos_profiles SET name='Updated overview register' WHERE id=?", profile.id).run();
+  const renamed = await measure(picker);
+  assert.equal(renamed.cache, 'MISS');
+  assert.equal(renamed.body.records[0].profile_name, 'Updated overview register');
+  assert.equal(renamed.body.options.profiles.find(p => p.id === profile.id).name, 'Updated overview register');
   await write(native, '/sales/' + bill.id + '/reverse', { reason: 'Return' });
   const voided = await get('/shifts/' + shift.id);
   assert.equal(voided.totals.revenue, 0); assert.equal(voided.totals.refunds, bill.total_minor);
@@ -9188,18 +10162,35 @@ test('Cashier Shift Overview is read only, matches native totals and isolates bu
   await get('/working-days/' + day.id + '/summary-report', admin, 404);
   // The shared admin business can have its own shifts from earlier tests.
   assert.ok((await get('/shifts', admin)).records.every(row => row.id !== shift.id));
+  assert.ok((await get('/shift-picker', admin)).records.every(row => row.id !== shift.id));
   await status(await request(setup + base + '/options', null), 401);
   await prepare("UPDATE businesses SET disabled_control_pages_json='[\"cashierShifts\",\"workingDays\"]' WHERE id=?", f.business).run();
   assert.equal((await get('/shifts/' + shift.id)).record.id, shift.id);
   await prepare("UPDATE businesses SET disabled_control_pages_json='[\"cashierShiftOverview\"]' WHERE id=?", f.business).run();
   await get('/options', f.token, 403); await get('/shifts/' + shift.id, f.token, 403);
+  await get(picker, f.token, 403);
   await prepare("UPDATE businesses SET disabled_control_pages_json='[]' WHERE id=?", f.business).run();
   await write(native, '/sales/' + pending.id + '/cancel', { revision: pending.revision, reason: 'Cancel pending bill' }, 200);
   await closeShift(native, shift, await reconciliation(native, shift));
   const closed = await get('/shifts/' + shift.id);
+  const openChoices = await measure(picker);
+  assert.equal(openChoices.cache, 'MISS');
+  assert.equal(openChoices.body.total, 0);
+  assert.equal((await get('/shift-picker?status=closed')).records[0].id, shift.id);
   assert.ok(closed.record.closed_at);
   assert.equal(closed.drawers.find(row => row.currency === 'USD').declared_minor, 1100);
   assert.equal(closed.drawers.find(row => row.currency === 'USD').variance_minor, 0);
+  for (const [path, token] of [
+    [prefix + '/cashier-shifts/' + shift.id + '/summary?include_bills=true', native],
+    [setup + base + '/cashier-shifts/' + shift.id + '/summary-report', f.token],
+  ]) {
+    const first = await request(path, token);
+    await status(first, 200);
+    assert.equal(first.headers.get('x-report-cache'), 'MISS');
+    const repeat = await request(path, token);
+    await status(repeat, 200);
+    assert.equal(repeat.headers.get('x-report-cache'), 'HIT');
+  }
   assert.equal((await get('/shifts?status=closed')).records[0].id, shift.id);
 });
 
@@ -9389,7 +10380,8 @@ test('document tag database guards reject cross-tenant documents and tags, and c
   await f.assign('products',f.product,[tag.id]);
   await assert.rejects(prepare('UPDATE document_tags SET document_id=? WHERE business_id=?',other.product,f.business).run(),/DOCUMENT_TAG_INVALID/);
   await assert.rejects(prepare("UPDATE businesses SET selling_settings_json=json_set(selling_settings_json,'$.tags',json('[]')) WHERE id=?",f.business).run(),/DOCUMENT_TAG_REFERENCED/);
-  await assert.rejects(prepare('UPDATE products SET business_id=? WHERE id=?',other.business,f.product).run(),/DOCUMENT_TAG_REFERENCED|PRODUCT_REVENUE_GROUP_CHANGED/);
+  await assert.rejects(prepare('UPDATE products SET business_id=? WHERE id=?',other.business,f.product).run(),/DOCUMENT_TAG_REFERENCED|PRODUCT_REVENUE_GROUP_CHANGED|TENANT_REFERENCE_INVALID/);
+  assert.equal(await prepare('SELECT business_id FROM products WHERE id=?',f.product).first('business_id'),f.business);
   await prepare('DELETE FROM products WHERE business_id=? AND id=?',f.business,f.product).run();
   assert.equal(await prepare('SELECT COUNT(*) AS n FROM document_tags WHERE business_id=?',f.business).first('n'),0);
   const customer=await adminWrite('/customers','POST',{name:'Delete tags'},201,f.token);await f.assign('pos_customers',customer.id,[tag.id]);
@@ -9410,4 +10402,53 @@ test('document tags respect role and page visibility',async()=>{
   await prepare('UPDATE businesses SET disabled_control_pages_json=? WHERE id=?',JSON.stringify(['catalog']),f.business).run();
   await f.assign('products',f.product,[],403);
   await status(await request('/api/admin/tags',null),401);
+});
+
+
+test('catalog tag filter matches any selected tag before pagination and combines category, revenue, search and status filters',async()=>{
+  const f=await documentTagFixture('catalog-tag-filter');
+  const a=(await f.create('Food')).tag,b=(await f.create('Popular','#FACC15')).tag;
+  const category=await prepare('SELECT category_id FROM products WHERE id=?',f.product).first('category_id');
+  const otherCategory=await status(await request('/api/admin/categories',f.token,'POST',{nameKm:'Other',defaultRevenueGroup:'general'}),201);
+  const create=async(code,tagIds,extra={})=>status(await request('/api/admin/products',f.token,'POST',{nameKm:code,code,categoryId:category,revenueGroup:'general',priceCents:2,tagIds,...extra}),201);
+  const pa=await create('TAG-A',[a.id]),pab=await create('TAG-AB',[a.id,b.id],{isAvailable:false}),pb=await create('TAG-B',[b.id]),outside=await create('TAG-OUTSIDE',[a.id],{categoryId:otherCategory.id});
+  await create('TAG-NONE',[]);
+  const groups=await adminWrite('/revenue-groups','GET',undefined,200,f.token);
+  const revenue=(await adminWrite('/revenue-groups','POST',{revision:groups.revision,name:'Secondary'},201,f.token)).revenue_group;
+  await prepare('UPDATE products SET revenue_group=? WHERE id=?',revenue.id,pb.id).run();
+  const get=async(params={},expected=200)=>status(await request('/api/admin/catalog?'+new URLSearchParams(params),f.token),expected);
+  const ids=result=>result.products.map(row=>row.id).sort();
+  const chosen=[a.id,b.id].join(',');
+  const all=await get({tagIds:chosen});assert.equal(all.pagination.total,4);assert.deepEqual(ids(all),[pa.id,pab.id,pb.id,outside.id].sort());
+  assert.equal(all.products.filter(row=>row.id===pab.id).length,1,'multiple matching assignments must not duplicate the product');
+  const first=await get({tagIds:chosen,pageSize:'1',page:'1'}),second=await get({tagIds:chosen,pageSize:'1',page:'2'});
+  assert.equal(first.pagination.total,4);assert.equal(first.products.length,1);assert.equal(second.products.length,1);assert.notEqual(first.products[0].id,second.products[0].id);
+  const matches=await get({tagIds:chosen,ids:'matches',pageSize:'1'});assert.deepEqual(matches.productIds.sort(),[pa.id,pab.id,pb.id,outside.id].sort());
+  assert.deepEqual(ids(await get({tagIds:chosen,categoryId:category})),[pa.id,pab.id,pb.id].sort());
+  assert.deepEqual(ids(await get({tagIds:chosen,categoryId:category,filter:'published'})),[pa.id,pb.id].sort());
+  assert.deepEqual(ids(await get({tagIds:chosen,categoryId:category,filter:'published',revenueGroup:'general'})),[pa.id]);
+  assert.deepEqual(ids(await get({tagIds:chosen,query:'TAG-AB',filter:'unpublished'})),[pab.id]);
+  assert.deepEqual(ids(await get({tagIds:chosen,categoryId:category,revenueGroup:revenue.id})),[pb.id]);
+  assert.equal((await get({tagIds:chosen,query:'does-not-exist'})).pagination.total,0);
+  assert.equal((await get({tagIds:[a.id,a.id].join(',')})).pagination.total,3);
+  const repeated=await status(await request('/api/admin/catalog?tagIds='+a.id+'&tagIds='+b.id,f.token),200);assert.equal(repeated.pagination.total,4);
+  assert.equal((await get({tagIds:''})).pagination.total,(await get()).pagination.total,'empty selection clears the filter');
+  await f.change(b,{enabled:false});
+  const retired=await get({tagIds:b.id});assert.equal(retired.pagination.total,2);assert.equal(retired.tags.find(tag=>tag.id===b.id).enabled,false);
+});
+
+test('catalog tag filter validates query IDs and isolates business and document table assignments',async()=>{
+  const f=await documentTagFixture('catalog-tag-filter-scope'),other=await documentTagFixture('catalog-tag-filter-other');
+  const own=(await f.create('Local')).tag,customerOnly=(await f.create('Customer only')).tag,foreign=(await other.create('Foreign')).tag;
+  await f.assign('products',f.product,[own.id]);await other.assign('products',other.product,[foreign.id]);
+  await prepare('INSERT INTO pos_customers(id,business_id,name) VALUES (?,?,?)',f.product,f.business,'Shared document ID').run();
+  await f.assign('pos_customers',f.product,[customerOnly.id]);
+  const get=async(value,expected=200)=>status(await request('/api/admin/catalog?'+new URLSearchParams({tagIds:value}),f.token),expected);
+  assert.equal((await get(customerOnly.id)).pagination.total,0,'customer tags cannot match products with the same document ID');
+  assert.equal((await get(foreign.id)).pagination.total,0);assert.equal((await get('missing')).pagination.total,0);
+  assert.deepEqual((await get([own.id,foreign.id].join(','))).products.map(row=>row.id),[f.product]);
+  const matches=await status(await request('/api/admin/catalog?'+new URLSearchParams({tagIds:foreign.id,ids:'matches'}),f.token),200);assert.deepEqual(matches.productIds,[]);
+  for(const value of ['bad id',"x'); DROP TABLE products;--",'x'.repeat(81),Array.from({length:51},()=>own.id).join(',')])await get(value,400);
+  assert.equal(await prepare('SELECT COUNT(*) AS n FROM products WHERE business_id=?',f.business).first('n'),1);
+  await status(await request('/api/admin/catalog?tagIds='+own.id,null),401);
 });

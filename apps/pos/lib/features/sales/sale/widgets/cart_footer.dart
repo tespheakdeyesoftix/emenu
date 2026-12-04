@@ -36,11 +36,7 @@ class CartFooter extends GetView<SaleController> {
         currency,
         rate,
       )).toMinorCurrency(secondaryCurrency);
-      final value = double.parse(rate);
-      if (value.isFinite && value > 0) {
-        rateLabel =
-            '1 $currency = ${formatExchangeRate(value)} $secondaryCurrency';
-      }
+      rateLabel = exchangeRateLabel(rate, currency);
     } on FormatException {
       // Keep the primary amount available if the alternate currency is invalid.
     }

@@ -7,7 +7,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../shared/dialog_action_bar.dart';
 import '../../core/pos_api.dart';
-import '../../core/sale_types.dart';
+import '../../core/sale_types.dart' show allowsTablelessSale;
 import '../../core/bill_information.dart';
 import '../../shared/forms/posting_date_picker.dart';
 import '../../shared/note_dialog_widget.dart';
@@ -15,6 +15,10 @@ import '../../core/pricing.dart';
 import '../../core/register_database.dart' show HeldBill;
 import '../../global.dart';
 import '../../helpers/helper.dart';
+import '../bookings/booking_controller.dart';
+import '../bookings/booking_model.dart';
+import '../bookings/widgets/booking_detail_widget.dart';
+import '../bookings/widgets/booking_tile.dart';
 import '../customers/customer_controller.dart';
 import '../../ui/shared_widgets.dart';
 import 'sale/cart_line.dart';
@@ -181,7 +185,7 @@ class SaleController extends GetxController {
   }
 
   Future<void> openScreenSettings() async {
-    if (!service.canAccessSettings) {
+    if (!service.register.hasActiveOperator) {
       service.message.value = 'PERMISSION_DENIED';
       return;
     }

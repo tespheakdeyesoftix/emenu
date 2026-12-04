@@ -22,13 +22,6 @@
         >
         <Button
           variant="subtle"
-          :loading="busy === 'pdf'"
-          :disabled="Boolean(busy)"
-          @click="action('pdf')"
-          ><template #prefix><FileDown :size="16" /></template>PDF</Button
-        >
-        <Button
-          variant="subtle"
           :loading="busy === 'xlsx'"
           :disabled="Boolean(busy)"
           @click="action('xlsx')"
@@ -86,7 +79,7 @@
 </template>
 <script setup lang="ts">
 import { Alert, Button, Select } from "frappe-ui";
-import { FileDown, Printer, Share2, Sheet } from "lucide-vue-next";
+import { Printer, Share2, Sheet } from "lucide-vue-next";
 import type { InvoiceSnapshot } from "../invoiceDocument";
 import { useInvoicePreview } from "../composables/useInvoicePreview";
 import ComInvoiceSharePanel from "./ComInvoiceSharePanel.vue";

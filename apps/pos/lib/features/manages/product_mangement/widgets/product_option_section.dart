@@ -87,7 +87,8 @@ class ProductOptionSection extends StatelessWidget {
                             .firstOrNull?['name'] ??
                         'pd_all_branches'.tr,
                   ),
-                  ProductFact('pd_price_rule', item['priceRule']),
+                  if (item['priceRule'] case final String id when id.isNotEmpty)
+                    Obx(() => ProductFact('pd_price_list', c.priceListName(id))),
                 ] else ...[
                   Text(
                     [

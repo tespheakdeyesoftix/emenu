@@ -9,6 +9,8 @@ Json editableBillSnapshot(Json bill, Json snapshot, Json operatingContext) {
   final catalog = jsonObject(snapshot['catalog']);
   final currency = business['currency'];
   final products = {for (final p in jsonRows(catalog['products'])) p['id']: p};
+  final receipt = jsonObject(bill['receipt'] ?? {});
+  final bookingRouting = jsonObject(receipt['booking_routing'] ?? {});
 
   // Restore the captured price and order history. Catalog fields supply
   // local translations, images and printer routing for the regular cart.
@@ -31,10 +33,13 @@ Json editableBillSnapshot(Json bill, Json snapshot, Json operatingContext) {
     return {
       ...row,
       'product': {
+        if (bookingRouting[row['product_id']] case final Map routing)
+          ...jsonObject(routing),
         ...?product,
         'id': row['product_id'],
         'name': row['product_name'],
         'code': row['product_code'],
+        if (row['unit'] case final String unit) 'unit': unit,
         if (row['allow_discount'] != null)
           'allow_discount':
               row['allow_discount'] == true || row['allow_discount'] == 1,
@@ -46,6 +51,7 @@ Json editableBillSnapshot(Json bill, Json snapshot, Json operatingContext) {
               ...?portion,
               'id': row['portion_id'],
               'label': row['portion_name'],
+              if (row['unit'] case final String unit) 'unit': unit,
               ...price,
             },
       if (row['status'] == 'void') 'source_line_key': row['line_key'],
@@ -53,7 +59,6 @@ Json editableBillSnapshot(Json bill, Json snapshot, Json operatingContext) {
     };
   }
 
-  final receipt = jsonObject(bill['receipt'] ?? {});
   final quoteConfig = {
     ...config,
     'sale_tax_rule': bill['tax_rule'],
@@ -65,8 +70,10 @@ Json editableBillSnapshot(Json bill, Json snapshot, Json operatingContext) {
     },
     'split_rounding_minor': bill['split_rounding_minor'] ?? 0,
   };
+  final sale = {...bill}..remove('booking');
   final payload = {
-    ...bill,
+    ...sale,
+    'booking_id': ?bill['booking']?['id'],
     'hosted_revision': bill['revision'],
     'table_status': switch (bill['status']) {
       'bill_requested' => 'bill_requested',

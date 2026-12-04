@@ -6,6 +6,10 @@ import 'package:emenu_pos/core/register_database.dart';
 import 'package:emenu_pos/core/device_mode.dart';
 import 'package:emenu_pos/core/register_authority.dart';
 import 'package:emenu_pos/core/pos_api.dart';
+import 'package:emenu_pos/features/bookings/booking_controller.dart';
+import 'package:emenu_pos/features/bookings/booking_service.dart';
+import 'package:emenu_pos/features/bookings/widgets/booking_detail_widget.dart';
+import 'package:emenu_pos/features/customer_display/customer_display_platform.dart';
 import 'package:emenu_pos/features/notifications/notification_controller.dart';
 import 'package:emenu_pos/features/notifications/notification_screen.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
@@ -56,6 +60,7 @@ class PreviewService extends OnlineOrderService {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   tz.initializeTimeZones();
   late RegisterDatabase db;
   late RegisterController register;
@@ -73,6 +78,8 @@ void main() {
   });
   setUp(() async {
     Get.testMode = true;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(NativeCustomerDisplay.channel, (_) async => null);
     db = RegisterDatabase(NativeDatabase.memory());
     await fixture.prepare(db);
     final data = fixture.snapshot('morning');
@@ -107,6 +114,8 @@ void main() {
   });
   tearDown(() async {
     Get.reset();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(NativeCustomerDisplay.channel, null);
     await db.close();
   });
   Future<void> mount(
@@ -380,10 +389,12 @@ void main() {
     expect(Get.isRegistered<OnlineOrderController>(), isFalse);
     expect(Get.isRegistered<NotificationController>(), isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(Duration.zero);
   }, variant: TargetPlatformVariant({TargetPlatform.windows}));
 
   test('unsynced sales update notifications without opening or refreshing the panel', () async {
-    final notifications = Get.put(NotificationController(register, service));
+    final bookings = Get.put(BookingController(BookingService((_, _) async => {})));
+    final notifications = Get.put(NotificationController(register, service, bookings));
     addTearDown(() => Get.delete<NotificationController>(force: true));
     Future<void> waitForCount(int expected) async {
       await Stream.periodic(const Duration(milliseconds: 10), (_) => notifications.unsyncedCount)
@@ -404,6 +415,34 @@ void main() {
     testWidgets(
       'notifications combine sources, deduplicate bills and open ${mobile ? 'fullscreen' : 'a dialog'}',
       (tester) async {
+        const today = '2026-12-04';
+        const arrival = {
+          'id': 'BK-ARRIVAL',
+          'status': 'confirmed',
+          'arrivalDate': today,
+          'arrivalTime': '14:30',
+          'guestName': 'Arrival guest',
+          'pax': 2,
+        };
+        var arrivalCount = 2;
+        final bookings = Get.put(
+          BookingController(BookingService((path, query) async {
+            if (path == '/bookings/BK-ARRIVAL') return {'booking': arrival};
+            expect(path, '/bookings/arrivals');
+            if (query['count_only'] == '1') return {'arrivalCount': arrivalCount};
+            expect(query['today_only'], '1');
+            final first = query['page'] == '1';
+            return {
+              'today': today,
+              'rolloverSeconds': 3600,
+              'bookings': first
+                  ? [arrival, {...arrival, 'id': 'BK-IN', 'status': 'checked_in', 'guestName': 'Seated guest'}]
+                  : [{...arrival, 'id': 'BK-LATER', 'status': 'requested', 'guestName': 'Second arrival'}],
+              'hasMore': first,
+            };
+          })),
+        );
+        await bookings.refreshArrivalCount();
         await tester.runAsync(() async {
           await db.queueSale(
             id: 'unsynced_bill',
@@ -439,32 +478,33 @@ void main() {
         await tester.pumpAndSettle();
         expect(notifications.unsyncedCount, 1);
         expect(notifications.failedCount, 1);
-        expect(notifications.count, 3);
-        if (mobile) {
-          expect(find.descendant(of: find.byTooltip('Open navigation menu'),
-              matching: find.text('3')), findsOneWidget);
-          await tester.tap(find.byTooltip('Open navigation menu'));
+        expect(notifications.count, 5);
+        final entry = find.byTooltip(mobile ? 'Open navigation menu' : 'Notifications');
+        expect(find.descendant(of: entry, matching: find.text('5')), findsOneWidget);
+        Future<void> openNotifications() async {
+          await tester.tap(entry);
           await tester.pumpAndSettle();
-          await tester.tap(
-            find.byKey(const ValueKey('notification-drawer-entry')),
-          );
-        } else {
-          expect(
-            find.descendant(
-              of: find.byTooltip('Notifications'),
-              matching: find.text('3'),
-            ),
-            findsOneWidget,
-          );
-          await tester.tap(find.byTooltip('Notifications'));
+          if (mobile) {
+            await tester.tap(find.byKey(const ValueKey('notification-drawer-entry')));
+            await tester.pumpAndSettle();
+          }
         }
-        await tester.pumpAndSettle();
+
+        await openNotifications();
         final screen = find.byType(NotificationScreen);
         expect(screen, findsOneWidget);
         expect(tester.widget<NotificationScreen>(screen).fullscreen, mobile);
         expect(find.byType(Dialog), mobile ? findsNothing : findsOneWidget);
         if (mobile) expect(tester.getSize(screen), const Size(390, 844));
+        expect(find.text('Notifications (5)'), findsOneWidget);
         expect(find.text('Online orders (2)'), findsOneWidget);
+        await tester.tap(find.text('Arrival Booking (2)'));
+        await tester.pumpAndSettle();
+        expect(find.text('Arrival guest'), findsOneWidget);
+        expect(find.text('Seated guest'), findsNothing);
+        await tester.tap(find.text('Load more bookings'));
+        await tester.pumpAndSettle();
+        expect(find.text('Second arrival'), findsOneWidget);
         await tester.tap(find.text('Unsynced sales (1)'));
         await tester.pumpAndSettle();
         expect(find.text('Sales with sync errors: 1'), findsOneWidget);
@@ -485,24 +525,33 @@ void main() {
           notifications.jobs.every((job) => job['status'] == 'pending'),
           isTrue,
         );
-        expect(notifications.count, 3);
+        expect(notifications.count, 5);
         // Keep a sale visible until all its queued operations are acknowledged.
         await tester.runAsync(() async {
           await db.saveSettlement('unsynced_bill', {'id': 'paid'});
         });
         await tester.runAsync(notifications.refreshQueue);
         await tester.pumpAndSettle();
-        expect(notifications.count, 3);
+        expect(notifications.count, 5);
         expect(notifications.failedCount, 0);
         await tester.runAsync(() async {
           await db.acknowledgeSubmittedOrder((await db.nextSubmittedOrder())!);
         });
         await tester.runAsync(notifications.refreshQueue);
         await tester.pumpAndSettle();
-        expect(notifications.count, 2);
-        expect(find.text('Unsynced sales (0)'), findsOneWidget);
-        Navigator.of(tester.element(screen)).pop();
+        expect(notifications.count, 4);
+        expect(find.textContaining('Unsynced sales'), findsNothing);
+        await tester.tap(find.text('Arrival Booking (2)'));
         await tester.pumpAndSettle();
+        await tester.tap(find.text('Arrival guest'));
+        await tester.pumpAndSettle();
+        final detail = find.byType(BookingDetailWidget);
+        expect(detail, findsOneWidget);
+        expect(find.textContaining('04/12/2026'), findsWidgets);
+        await tester.tap(find.descendant(of: detail, matching: find.byType(CloseButton)));
+        await tester.pumpAndSettle();
+        arrivalCount = 0;
+        await bookings.refreshArrivalCount();
         register
                 .snapshot
                 .value!['context']['profile']['config']['accept_online_order'] =
@@ -511,6 +560,11 @@ void main() {
         await tester.pumpAndSettle();
         expect(notifications.count, 0);
         if (!mobile) expect(find.byTooltip('Notifications'), findsOneWidget);
+        await openNotifications();
+        expect(find.text('No notifications'), findsOneWidget);
+        expect(find.descendant(of: screen, matching: find.byType(ChoiceChip)), findsNothing);
+        Navigator.of(tester.element(screen)).pop();
+        await tester.pumpAndSettle();
         await tester.pumpWidget(const SizedBox());
         await tester.pumpAndSettle();
       },

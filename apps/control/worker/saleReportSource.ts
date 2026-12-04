@@ -36,7 +36,7 @@ export async function readSaleReportPeriod(
   const days = (Date.parse(to) - Date.parse(from)) / 86400000 + 1;
   if (days < 1 || days > SALE_SUMMARY_MAX_DAYS)
     invalid(`Choose a date range of 1 to ${SALE_SUMMARY_MAX_DAYS} days`);
-  return { business, timezone, from, to, days };
+  return { business, timezone, from, to, days, today };
 }
 export function saleReportScope(
   p: URLSearchParams,

@@ -30,6 +30,7 @@ class _SaleScreenSettingDialogWidgetState
     extends State<SaleScreenSettingDialogWidget> {
   final _form = GlobalKey<FormState>();
   late SaleScreenLayout _layout = widget.initialSettings.layout;
+  late SaleCartPosition _cartPosition = widget.initialSettings.cartPosition;
   late SaleProductLanguage _language = widget.initialSettings.productLanguage;
   late SaleProductSort _sort = widget.initialSettings.productSort;
   late final _width = TextEditingController(
@@ -50,6 +51,7 @@ class _SaleScreenSettingDialogWidgetState
     final saved = await widget.save(
       SaleScreenSettings(
         layout: _layout,
+        cartPosition: _cartPosition,
         productLanguage: _language,
         productSort: _sort,
         productNameSize: _nameSize,
@@ -101,13 +103,49 @@ class _SaleScreenSettingDialogWidgetState
             spacing: 18,
             children: [
               Obx(() => RegisterNotice(widget.message.value)),
+              AppSelectionField<SaleCartPosition>(
+                decoration: InputDecoration(
+                  labelText: 'cart_position'.tr,
+                  helperText: 'cart_position_help'.tr,
+                ),
+                initialValue: _cartPosition,
+                isExpanded: true,
+                items: [
+                  for (final position in SaleCartPosition.values)
+                    DropdownMenuItem(
+                      value: position,
+                      child: Text('cart_position_${position.name}'.tr),
+                    ),
+                ],
+                onChanged: _saving
+                    ? null
+                    : (value) => setState(() {
+                        _cartPosition = value!;
+                        if (_cartPosition == SaleCartPosition.left &&
+                            _layout == SaleScreenLayout.menuLeft) {
+                          _layout = SaleScreenLayout.menuTop;
+                        }
+                      }),
+              ),
               AppSelectionField<SaleScreenLayout>(
-                label: 'sell_screen_layout',
+                key: ValueKey(_cartPosition),
+                decoration: InputDecoration(
+                  labelText: 'sell_screen_layout'.tr,
+                  helperText: _cartPosition == SaleCartPosition.left
+                      ? 'menu_left_requires_cart_right'.tr
+                      : null,
+                  helperMaxLines: 2,
+                ),
                 initialValue: _layout,
                 isExpanded: true,
                 items: [
                   for (final layout in SaleScreenLayout.values)
-                    DropdownMenuItem(value: layout, child: Text(layout.key.tr)),
+                    DropdownMenuItem(
+                      value: layout,
+                      enabled: _cartPosition == SaleCartPosition.right ||
+                          layout != SaleScreenLayout.menuLeft,
+                      child: Text(layout.key.tr),
+                    ),
                 ],
                 onChanged: _saving
                     ? null

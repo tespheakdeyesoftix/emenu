@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../../core/pos_api.dart';
 import '../product_detail_controller.dart';
+import 'portion_price_list_field.dart';
 import 'product_editor.dart';
 
 Json _newOption() => {
@@ -47,6 +50,7 @@ Future<void> editProductOption(
               'options': [_newOption()],
             });
   final branches = c.rows('branches');
+  if (portion && c.editable) unawaited(c.loadPriceLists());
   return editProductSection(
     context,
     c,
@@ -85,7 +89,7 @@ Future<void> editProductOption(
           ],
           onChanged: (v) => d['branchId'] = v == '' ? null : v,
         ),
-        editText(d, 'priceRule', 'pd_price_rule'),
+        PortionPriceListField(c, d),
       ] else ...[
         editSwitch(d, 'required', 'pd_selection_required', rebuild),
         editSwitch(d, 'multiple', 'pd_multiple_options', rebuild),

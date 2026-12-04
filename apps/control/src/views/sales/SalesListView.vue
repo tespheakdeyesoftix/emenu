@@ -1,6 +1,6 @@
 <template>
   <PageHeader :title="t(pendingOnly ? 'nav.pendingSales' : 'nav.salesList')">
-    <Button variant="subtle" size="lg" :loading="loading" @click="load(page)">
+    <Button variant="subtle" size="lg" :loading="loading" @click="refresh">
       <template #prefix><RefreshCw :size="16" /></template
       >{{ t("pages.orders.refresh") }}
     </Button>
@@ -532,6 +532,7 @@ const {
   loading,
   error,
   load,
+  refresh,
   pageActions,
   saleFormOpen,
   editingSaleId,

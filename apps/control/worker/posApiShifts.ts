@@ -1,4 +1,5 @@
 import { issueDocuments } from "./posDocumentNumbers";
+import { posExchangeRateString } from './currencyExchanges';
 import { requirePosPermission } from "./posPermissions";
 import {
   allowsCashFloat,
@@ -29,6 +30,7 @@ import {
   type PosContext,
 } from "./posApiCore";
 import { daySummary, registerManager, shiftNameColumns, shiftSummary } from "./posApiShiftReports";
+import { cachedReportData } from "./saleReportCache";
 
 const dayColumns =
   "id document_number branch_id business_date timezone opened_at opened_by closed_at closed_by base_currency";
@@ -251,10 +253,21 @@ export async function readOperations(
       ),
     );
   }
+  // Access and reopen eligibility are evaluated against the live register. Only
+  // reuse ledger calculations after the reporting window has ended.
+  function ledger<T>(closedAt: string | null, load: () => Promise<T>) {
+    if (!closedAt || !(Date.parse(closedAt) <= Date.parse(context.now)))
+      return load().then(data => ({ data, status: "BYPASS" }));
+    return cachedReportData(db, url, identity.business_id,
+      ["register-ledger", resource, id, closedAt, profile.branch_id, profile.id, identity.role, includeBills, includeProducts], load);
+  }
   if (days && action === "summary") {
     const day = await selectDay(context, id);
     if (!day) missing("Working day");
-    return respond({ ...day, ...await daySummary(context, id, includeBills, includeProducts) });
+    const summary = await ledger(day.closed_at, () => daySummary(context, id, includeBills, includeProducts));
+    const response = respond({ ...day, ...summary.data });
+    response.headers.set("X-Report-Cache", summary.status);
+    return response;
   }
   if (days && !action) {
     const row = await sql(
@@ -276,12 +289,15 @@ export async function readOperations(
     const result = shiftResult(id);
     const [details, summary, eligible] = await Promise.all([
       sql(db, result.query, ...result.params).first<string>("value"),
-      shiftSummary(context, id, includeBills, includeProducts, manager && !shift.closed_at ? expectedCounts(db, id) : undefined),
+      ledger(shift.closed_at, () => shiftSummary(context, id, includeBills, includeProducts,
+        manager && !shift.closed_at ? expectedCounts(db, id) : undefined)),
       manager && context.config.cashier_shift_enabled && context.config.working_day_enabled === Boolean(shift.working_day_id)
         ? sql(db, `SELECT 1 FROM cashier_shifts s WHERE s.id=? AND s.profile_id=? AND ${reopenEligible}`,
           id, profile.id).first<number>() : null,
     ]);
-    return respond({ ...JSON.parse(details!), ...summary, tenders: shiftTenders(shift), can_reopen: eligible !== null });
+    const response = respond({ ...JSON.parse(details!), ...summary.data, tenders: shiftTenders(shift), can_reopen: eligible !== null });
+    response.headers.set("X-Report-Cache", summary.status);
+    return response;
   }
   if (action === "cash-floats") {
     return respond(
@@ -599,7 +615,7 @@ export async function writeShift(
         actor,
         JSON.stringify(types),
         context.storeImport?.baseCurrency ?? identity.currency,
-        context.storeImport?.exchangeRate ?? String(identity.secondary_exchange_rate),
+        context.storeImport?.exchangeRate ?? posExchangeRateString(identity.secondary_exchange_rate),
         day?.business_date ?? context.localDate,
         note,
         identity.business_id,

@@ -110,14 +110,52 @@ extension MinorCurrencyAmount on int {
       CurrencyFormatting.current.formatMinor(this, currency);
 }
 
-String formatExchangeRate(double rate) {
-  // A rate can be smaller than the display precision of either currency.
-  final digits = double.parse(rate.toStringAsPrecision(12)).toString();
-  if (digits.contains('e')) return digits;
-  final parts = digits.split('.');
-  final whole = parts.first.replaceAllMapped(
-    RegExp(r'(\d)(?=(\d{3})+$)'),
-    (match) => '${match[1]},',
-  );
-  return parts.length == 1 || parts[1] == '0' ? whole : '$whole.${parts[1]}';
+(BigInt, BigInt) exchangeRateRatio(String value) {
+  final match = RegExp(r'^(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$')
+      .firstMatch(value);
+  if (match == null) throw const FormatException('Invalid exchange rate.');
+  final fraction = match[2] ?? '';
+  final exponent = int.tryParse(match[3] ?? '0');
+  var numerator = BigInt.parse(match[1]! + fraction);
+  if (exponent == null ||
+      numerator <= BigInt.zero ||
+      exponent < fraction.length - 308 ||
+      exponent > fraction.length + 308) {
+    throw const FormatException('Invalid exchange rate.');
+  }
+  final scale = fraction.length - exponent;
+  if (scale < 0) numerator *= BigInt.from(10).pow(-scale);
+  return (numerator, scale > 0 ? BigInt.from(10).pow(scale) : BigInt.one);
+}
+
+/// Display the direction whose quoted amount is at least one. Only the label
+/// is rounded. Bills and payments use the original rate in its saved direction.
+String? exchangeRateLabel(String rate, String base) {
+  final (BigInt numerator, BigInt denominator) ratio;
+  try {
+    ratio = exchangeRateRatio(rate);
+  } on FormatException {
+    return null;
+  }
+  final (numerator, denominator) = ratio;
+  final reverse = numerator < denominator;
+  final (top, bottom) = reverse
+      ? (denominator, numerator)
+      : (numerator, denominator);
+  final rounded = (top * BigInt.from(1000000) + bottom ~/ BigInt.two) ~/ bottom;
+  final digits = rounded.toString().padLeft(7, '0');
+  final whole = digits
+      .substring(0, digits.length - 6)
+      .replaceAllMapped(
+        RegExp(r'(\d)(?=(\d{3})+$)'),
+        (match) => '${match[1]},',
+      );
+  final fraction = digits
+      .substring(digits.length - 6)
+      .replaceFirst(RegExp(r'0+$'), '');
+  final amount = fraction.isEmpty ? whole : '$whole.$fraction';
+  final secondary = base == 'USD' ? 'KHR' : 'USD';
+  return reverse
+      ? '1 $secondary = $amount $base'
+      : '1 $base = $amount $secondary';
 }
