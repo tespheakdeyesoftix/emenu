@@ -6,6 +6,7 @@
       :user-initials="userInitials"
       :role-label="roleLabel"
       @open-account="accountOpen = true"
+      @open-search="search.show"
     />
     <div class="min-w-0 flex-1" :style="{ '--workspace-header-height': headerHeight + 'px' }">
       <div
@@ -116,6 +117,7 @@
         </div>
       </main>
     </div>
+    <WorkspaceCommandPalette v-model:open="search.open.value" v-model:query="search.query.value" :groups="search.groups.value" :text="search.text.value" @select="search.select" />
     <AccountDialog
       :open="accountOpen"
       :name="userName"
@@ -147,6 +149,8 @@ import { AlertTriangle, RefreshCw } from "lucide-vue-next";
 import AccountDialog from "./AccountDialog.vue";
 import ChangePasswordDialog from "./ChangePasswordDialog.vue";
 import WorkspaceNavigation from "./WorkspaceNavigation.vue";
+import WorkspaceCommandPalette from "./WorkspaceCommandPalette.vue";
+import { useWorkspaceSearch } from "../composables/useWorkspaceSearch";
 import WorkspaceUnavailableView from "../views/WorkspaceUnavailableView.vue";
 import { useAdminStore } from "../stores/admin";
 import { workspaceActionsDisabled } from "../utils/workspaceHeader";
@@ -165,6 +169,7 @@ watch(
 const route = useRoute();
 const fullWidthBookingView = computed(() => route.name === "bookings" && ["tables", "calendar"].includes(String(route.params.bookingId)));
 const mobile = ref(false);
+const search = useWorkspaceSearch(() => { mobile.value = false; });
 const workspaceHeader = useTemplateRef<HTMLElement>("workspaceHeader");
 const headerHeight = ref(72);
 let headerObserver: ResizeObserver | undefined;

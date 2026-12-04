@@ -5,6 +5,7 @@ import '../../../core/telegram_notifications.dart';
 import '../../../core/telegram_receipts.dart';
 import '../../../core/telegram_shift_reports.dart';
 import '../../../shared/detail_dialog.dart';
+import '../../../shared/dialog_action_bar.dart';
 import '../../register/register_controller.dart';
 import '../../shifts/summary_report_settings.dart';
 import 'settings_row.dart';
@@ -23,16 +24,36 @@ class TelegramNotificationSetting extends StatelessWidget {
       final setup = register.installation.value;
       final actor = register.operator.value;
       if (!register.canAccessSettings || setup == null || actor == null) return;
-      showResponsiveDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => _TelegramTemplatesDialog(
-          register: register,
-          profileId: setup.profileId,
-          businessId: setup.businessId,
-          operatorId: actor.id,
-        ),
+      final bottomSheet = usesFullScreenDetail(context);
+      final dialog = _TelegramTemplatesDialog(
+        register: register,
+        profileId: setup.profileId,
+        businessId: setup.businessId,
+        operatorId: actor.id,
+        bottomSheet: bottomSheet,
       );
+      if (bottomSheet) {
+        showModalBottomSheet<void>(
+          context: context,
+          useRootNavigator: true,
+          isScrollControlled: true,
+          useSafeArea: true,
+          isDismissible: false,
+          enableDrag: false,
+          builder: (context) => Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.viewInsetsOf(context).bottom,
+            ),
+            child: FractionallySizedBox(heightFactor: .92, child: dialog),
+          ),
+        );
+      } else {
+        showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => dialog,
+        );
+      }
     },
   );
 }
@@ -43,10 +64,12 @@ class _TelegramTemplatesDialog extends StatefulWidget {
     required this.profileId,
     required this.businessId,
     required this.operatorId,
+    required this.bottomSheet,
   });
 
   final RegisterController register;
   final String profileId, businessId, operatorId;
+  final bool bottomSheet;
 
   @override
   State<_TelegramTemplatesDialog> createState() =>
@@ -192,6 +215,7 @@ class _TelegramTemplatesDialogState extends State<_TelegramTemplatesDialog> {
       DropdownButtonFormField<TelegramReportFormat>(
         key: ValueKey(event),
         initialValue: report.format,
+        isExpanded: true,
         decoration: InputDecoration(
           labelText: 'telegram_delivery_format'.tr,
           border: const OutlineInputBorder(),
@@ -200,7 +224,10 @@ class _TelegramTemplatesDialogState extends State<_TelegramTemplatesDialog> {
           for (final format in TelegramReportFormat.values)
             DropdownMenuItem(
               value: format,
-              child: Text('telegram_format_${format.name}'.tr),
+              child: Text(
+                'telegram_format_${format.name}'.tr,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
         ],
         onChanged: canEdit
@@ -268,6 +295,7 @@ class _TelegramTemplatesDialogState extends State<_TelegramTemplatesDialog> {
     return [
       DropdownButtonFormField<TelegramSaleFormat>(
         initialValue: _saleDelivery.format,
+        isExpanded: true,
         decoration: InputDecoration(
           labelText: 'telegram_delivery_format'.tr,
           border: const OutlineInputBorder(),
@@ -276,7 +304,10 @@ class _TelegramTemplatesDialogState extends State<_TelegramTemplatesDialog> {
           for (final format in TelegramSaleFormat.values)
             DropdownMenuItem(
               value: format,
-              child: Text('telegram_format_${format.name}'.tr),
+              child: Text(
+                'telegram_format_${format.name}'.tr,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
         ],
         onChanged: canEdit
@@ -339,118 +370,151 @@ class _TelegramTemplatesDialogState extends State<_TelegramTemplatesDialog> {
         event == TelegramCloseEvent.sale &&
         _saleDelivery.format == TelegramSaleFormat.text;
     final fence = TelegramMessageTemplate.fence;
-    return ResponsiveFormDialog(
-      title: Text('telegram_notification_settings'.tr),
-      constraints: const BoxConstraints(maxWidth: 640),
-      scrollable: true,
-      canPop: !_saving,
-      content: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 12,
-        children: [
-          if (events.isEmpty)
-            Text('telegram_template_unavailable'.tr)
-          else if (_loading && _error == null)
-            const Center(child: CircularProgressIndicator())
-          else if (!_loading && event != null) ...[
+    final title = 'telegram_notification_settings'.tr;
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        if (events.isEmpty)
+          Text('telegram_template_unavailable'.tr)
+        else if (_loading && _error == null)
+          const Center(child: CircularProgressIndicator())
+        else if (!_loading && event != null) ...[
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final option in events)
+                ChoiceChip(
+                  label: Text(option.label.tr),
+                  selected: option == event,
+                  onSelected: !canEdit
+                      ? null
+                      : (_) => setState(() {
+                          _selected = option;
+                          _error = null;
+                          _testSent = false;
+                        }),
+                ),
+            ],
+          ),
+          if (event == TelegramCloseEvent.sale) ..._deliveryFields(canEdit),
+          if (event != TelegramCloseEvent.sale)
+            ..._reportFields(event, canEdit),
+          if (showText) ...[
+            Text('telegram_template_help'.tr),
+            TextField(
+              controller: _saleEditor,
+              focusNode: _focus,
+              enabled: canEdit,
+              minLines: 8,
+              maxLines: 12,
+              maxLength: TelegramMessageTemplate.maxLength,
+              style: const TextStyle(fontFamily: 'monospace'),
+              keyboardType: TextInputType.multiline,
+              decoration: InputDecoration(
+                labelText: 'telegram_message_template'.tr,
+                border: const OutlineInputBorder(),
+                alignLabelWithHint: true,
+              ),
+              onChanged: (_) => _clearFeedback(),
+            ),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                icon: const Icon(Icons.code),
+                label: Text('telegram_insert_code_block'.tr),
+                onPressed: canEdit
+                    ? () => _insert(
+                        '\n$fence\n\n$fence\n',
+                        caret: fence.length + 2,
+                      )
+                    : null,
+              ),
+            ),
+            Text('telegram_template_fields'.tr),
             Wrap(
               spacing: 8,
               runSpacing: 4,
               children: [
-                for (final option in events)
-                  ChoiceChip(
-                    label: Text(option.label.tr),
-                    selected: option == event,
-                    onSelected: !canEdit
-                        ? null
-                        : (_) => setState(() {
-                            _selected = option;
-                            _error = null;
-                            _testSent = false;
-                          }),
+                for (final field in TelegramCloseEvent.sale.fields)
+                  ActionChip(
+                    label: Text('{{$field}}'),
+                    onPressed: canEdit ? () => _insert('{{$field}}') : null,
                   ),
               ],
             ),
-            if (event == TelegramCloseEvent.sale) ..._deliveryFields(canEdit),
-            if (event != TelegramCloseEvent.sale)
-              ..._reportFields(event, canEdit),
-            if (showText) ...[
-              Text('telegram_template_help'.tr),
-              TextField(
-                controller: _saleEditor,
-                focusNode: _focus,
-                enabled: canEdit,
-                minLines: 8,
-                maxLines: 12,
-                maxLength: TelegramMessageTemplate.maxLength,
-                style: const TextStyle(fontFamily: 'monospace'),
-                keyboardType: TextInputType.multiline,
-                decoration: InputDecoration(
-                  labelText: 'telegram_message_template'.tr,
-                  border: const OutlineInputBorder(),
-                  alignLabelWithHint: true,
-                ),
-                onChanged: (_) => _clearFeedback(),
+          ],
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: OutlinedButton.icon(
+              icon: const Icon(Icons.send_outlined),
+              label: Text(
+                (_sendingTest ? 'telegram_test_sending' : 'telegram_send_test')
+                    .tr,
               ),
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: TextButton.icon(
-                  icon: const Icon(Icons.code),
-                  label: Text('telegram_insert_code_block'.tr),
-                  onPressed: canEdit
-                      ? () => _insert(
-                          '\n$fence\n\n$fence\n',
-                          caret: fence.length + 2,
-                        )
-                      : null,
-                ),
-              ),
-              Text('telegram_template_fields'.tr),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
+              onPressed: canEdit ? () => _sendTest(event) : null,
+            ),
+          ),
+          if (_testSent)
+            Semantics(liveRegion: true, child: Text('telegram_test_sent'.tr)),
+        ],
+        if (_error case final error?)
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              error.tr,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+      ],
+    );
+    final actions = [
+      TextButton(
+        onPressed: _saving ? null : () => Navigator.of(context).pop(),
+        child: Text('cancel'.tr),
+      ),
+      FilledButton(onPressed: canEdit ? _save : null, child: Text('save'.tr)),
+    ];
+    return PopScope(
+      canPop: !_saving,
+      child: widget.bottomSheet
+          ? SafeArea(
+              top: false,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  for (final field in TelegramCloseEvent.sale.fields)
-                    ActionChip(
-                      label: Text('{{$field}}'),
-                      onPressed: canEdit ? () => _insert('{{$field}}') : null,
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: 16,
+                        children: [
+                          Text(
+                            title,
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                          content,
+                        ],
+                      ),
                     ),
+                  ),
+                  const Divider(height: 1),
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: DialogActionBar(children: actions),
+                  ),
                 ],
               ),
-            ],
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: OutlinedButton.icon(
-                icon: const Icon(Icons.send_outlined),
-                label: Text(
-                  (_sendingTest
-                          ? 'telegram_test_sending'
-                          : 'telegram_send_test')
-                      .tr,
-                ),
-                onPressed: canEdit ? () => _sendTest(event) : null,
-              ),
+            )
+          : AlertDialog(
+              title: Text(title),
+              constraints: const BoxConstraints.tightFor(width: 680),
+              scrollable: true,
+              content: content,
+              actions: dialogActions(actions),
             ),
-            if (_testSent)
-              Semantics(liveRegion: true, child: Text('telegram_test_sent'.tr)),
-          ],
-          if (_error case final error?)
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                error.tr,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          child: Text('cancel'.tr),
-        ),
-        FilledButton(onPressed: canEdit ? _save : null, child: Text('save'.tr)),
-      ],
     );
   });
 }

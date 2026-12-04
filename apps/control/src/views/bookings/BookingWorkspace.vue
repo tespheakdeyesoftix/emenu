@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useWorkspacePageActions } from "../../composables/useWorkspacePageActions";
 import { Alert, Button, LoadingText, Select } from "frappe-ui";
 import { computed, defineAsyncComponent, ref } from "vue";
 import PageHeader from "../../components/PageHeader.vue";
@@ -46,6 +47,10 @@ function createBooking() {
     ...(branchBoard.value ? { branchId: w.branch.value } : {}),
   });
 }
+useWorkspacePageActions("bookings", { "new-booking": () => {
+  if (!w.canManage.value || newBookingIssue.value) return false;
+  createBooking();
+} }, () => !w.busy.value);
 </script>
 <template>
   <PageHeader v-if="w.page.value !== 'reports'" :title="title">

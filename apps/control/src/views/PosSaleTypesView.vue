@@ -123,6 +123,7 @@
 </template>
 
 <script setup lang="ts">
+import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import {
   Alert,
   Button,
@@ -238,4 +239,10 @@ async function save() {
   }
 }
 onMounted(load);
+useWorkspacePageActions("posSaleTypes", { "new-sale-type": () => {
+  if (saving.value || types.value.length >= 50) return false;
+  newName.value = "";
+  newRequireTable.value = false;
+  adding.value = true;
+} }, () => !loading.value);
 </script>

@@ -124,6 +124,7 @@
 </template>
 
 <script setup lang="ts">
+import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import { Alert, Badge, Button, Checkbox, Icon, LoadingText, Select, TextInput } from "frappe-ui";
 import { ListView } from "frappe-ui/experimental";
 import { computed, onMounted, ref } from "vue";
@@ -252,4 +253,5 @@ async function remove() {
   finally { removing.value = false; }
 }
 onMounted(load);
+useWorkspacePageActions("users", { "new-user": () => { if (atCapacity.value) return false; edit(); } }, () => !loading.value);
 </script>

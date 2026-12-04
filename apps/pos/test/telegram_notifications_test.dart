@@ -11,6 +11,7 @@ import 'package:emenu_pos/core/telegram_shift_reports.dart';
 import 'package:emenu_pos/features/printing/receipt_data.dart';
 import 'package:emenu_pos/features/sales/sale/cart_line.dart';
 import 'package:emenu_pos/features/settings/widgets/telegram_notification_setting.dart';
+import 'package:emenu_pos/features/shifts/thermal_report_paper.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -169,6 +170,34 @@ void main() {
       '<pre>😀\nExtra &amp; milk</pre>',
     ]);
   });
+
+  test(
+    'Telegram report places values on one right edge and wraps long fields',
+    () {
+      final rows = telegramReportText(const [
+        TicketLine.section('Sales'),
+        TicketLine.divider(),
+        TicketLine('Total', r'$1,234.50'),
+        TicketLine('Cash', r'$20.00'),
+        TicketLine('Closed by', 'Sample Cashier with a long name'),
+        TicketLine('Received cash after currency rounding', r'$10.00'),
+      ]).split('\n');
+      expect(rows[1], 'Sales');
+      expect(rows[2].length, 36);
+      expect(rows[3], startsWith('Total'));
+      expect(rows[3], endsWith(r'$1,234.50'));
+      expect(rows[4], startsWith('Cash'));
+      expect(rows[4], endsWith(r'$20.00'));
+      expect(rows[5], endsWith('Sample Cashier with a'));
+      expect(rows[6], endsWith('long name'));
+      expect(rows[7], endsWith(r'$10.00'));
+      expect(rows[7], startsWith('Received cash after currency'));
+      expect(rows[8], 'rounding');
+      for (final row in rows.sublist(3, 8)) {
+        expect(row.length, 36);
+      }
+    },
+  );
 
   test(
     'checkout queues a receipt and deletes each attachment after delivery',
@@ -636,8 +665,11 @@ void main() {
       await enqueue('current');
       final client = MockClient((request) async {
         final body = jsonObjectFromString(request.body);
-        expect(body['text'], contains('report_date 03/12/2026'));
-        expect(body['text'], contains('report_closed_at 04/12/2026 · 00:30'));
+        expect(body['text'], contains(RegExp(r'report_date +03/12/2026')));
+        expect(
+          body['text'],
+          contains(RegExp(r'report_closed_at +04/12/2026 · 00:30')),
+        );
         return http.Response('{"ok":true}', 200);
       });
       addTearDown(client.close);
@@ -804,7 +836,7 @@ void main() {
       'sendDocument',
     ]);
     final text = jsonObjectFromString(requests.first.body)['text'];
-    expect(text, contains('report_closed_by Dara'));
+    expect(text, contains(RegExp(r'report_closed_by +Dara')));
     expect(text, contains('report_sale_breakdown'));
     expect(text, isNot(contains('report_payment_breakdown')));
     expect(text, isNot(contains('report_void_bills')));
@@ -834,6 +866,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('telegram_sale'), findsOneWidget);
       expect(find.text('telegram_working'), findsOneWidget);
+      final dialogCard = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Material && widget.type == MaterialType.card,
+        ),
+      );
+      expect(tester.getSize(dialogCard).width, 680);
       expect(find.text('telegram_cashier'), findsNothing);
       expect(find.textContaining('Reference: {{reference}}'), findsOneWidget);
       expect(find.widgetWithText(ActionChip, '{{products}}'), findsOneWidget);
@@ -874,6 +913,7 @@ void main() {
       await tester.ensureVisible(find.text('telegram_working'));
       await tester.tap(find.text('telegram_working'));
       await tester.pumpAndSettle();
+      expect(tester.getSize(dialogCard).width, 680);
       expect(find.widgetWithText(ActionChip, '{{products}}'), findsNothing);
       expect(find.widgetWithText(ActionChip, '{{summary}}'), findsNothing);
       expect(find.widgetWithText(ActionChip, '{{payments}}'), findsNothing);
@@ -890,6 +930,48 @@ void main() {
       await tester.pumpAndSettle();
       expect(register.sent, (TelegramCloseEvent.working, ''));
       expect(register.sentReport?.hidden, contains('report_payment_breakdown'));
+    },
+  );
+
+  testWidgets(
+    'phone settings open a bottom sheet with actions above the keyboard',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetViewInsets);
+      final register = (await tester.runAsync(_register))!;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: TelegramNotificationSetting(register: register)),
+        ),
+      );
+      await tester.tap(find.text('telegram_notification_settings'));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      await tester.pumpAndSettle();
+
+      final sheet = find.byType(BottomSheet);
+      final save = find.widgetWithText(FilledButton, 'save');
+      expect(sheet, findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(tester.getRect(sheet).bottom, 844);
+      expect(save.hitTestable(), findsOneWidget);
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.tap(find.byType(TextField));
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(save).bottom, lessThanOrEqualTo(544));
+      expect(save.hitTestable(), findsOneWidget);
+
+      tester.view.physicalSize = const Size(844, 390);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 290);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(save).bottom, lessThanOrEqualTo(100));
+      expect(save.hitTestable(), findsOneWidget);
     },
   );
 }

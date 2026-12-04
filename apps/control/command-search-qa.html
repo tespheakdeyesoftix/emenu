@@ -1,0 +1,27 @@
+<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1.0"/><title>Command search local QA</title></head><body><div id="app"></div><script type="module">
+import {createApp,h} from 'vue';
+import {createPinia,setActivePinia} from 'pinia';
+import {createRouter,createMemoryHistory,RouterView} from 'vue-router';
+import {Button} from 'frappe-ui';
+import AppShell from '/src/components/AppShell.vue';
+import PageHeader from '/src/components/PageHeader.vue';
+import PrintersView from '/src/views/PrintersView.vue';
+import {useAdminStore} from '/src/stores/admin';
+import {i18n} from '/src/i18n';
+import {controlPageIds,controlPages} from '/@fs/D:/github/emenu/shared/controlPages.ts';
+import '/src/style.css';
+const query=new URLSearchParams(location.search);
+const pinia=createPinia();setActivePinia(pinia);
+const store=useAdminStore();store.business.id='qa-business';store.business.name='Pheakdey Bakery';store.business.slug='bakery';
+store.user={id:'qa-user',displayName:'Local QA',email:'qa@example.test'};store.role='owner';store.loaded=true;store.loading=false;
+store.accessibleControlPages=query.has('restricted')?['catalog','reports']:controlPageIds;
+store.workspaceCapabilities={canManageBookings:true};store.subscription.status='active';store.subscription.readOnly=query.has('readonly');
+store.load=async()=>{};store.refreshWorkspaceAccess=async()=>store.accessibleControlPages;
+store.workspaceBranches=[{id:'br-one',name:'Pheakdey Bakery',isDefault:1,address:'Siem Reap'}];store.defaultBranchId='br-one';
+store.request=async path=>{if(path.startsWith('/api/admin/pos/printers'))return {printers:[],page:1,has_more:false};throw new Error('Unexpected fixture request: '+path)};
+const routes=controlPageIds.map(page=>({path:page==='bookings'?'/bookings/:bookingId?':controlPages[page].path,name:page,component:page==='printers'?PrintersView:{setup:()=>()=>[h(PageHeader,{title:controlPages[page].label}),h('section',{class:'card p-8'},[h('h2',{class:'text-lg font-semibold'},'Find your next task'),h('p',{class:'text-ink-gray-5'},'Use the search button under the logo, or press Ctrl / Cmd + K to find pages, reports, settings, and new records.')])]}}));
+const router=createRouter({history:createMemoryHistory(),routes:[{path:'/',component:AppShell,children:routes}]});
+i18n.global.locale.value=query.has('km')?'km':'en';
+await router.push('/');await router.isReady();
+createApp({render:()=>h(RouterView)}).use(pinia).use(router).use(i18n).mount('#app');
+</script></body></html>

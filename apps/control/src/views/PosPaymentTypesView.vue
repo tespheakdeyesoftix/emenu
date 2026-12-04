@@ -131,6 +131,7 @@
 </template>
 
 <script setup lang="ts">
+import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import { List, ListRow } from "frappe-ui/list";
 import { LoadingText, Alert, Button, Select, TextInput } from "frappe-ui";
 import { onMounted, ref } from "vue";
@@ -216,4 +217,5 @@ async function save() {
   }
 }
 onMounted(() => load(1));
+useWorkspacePageActions("posPaymentTypes", { "new-payment-type": () => edit() }, () => !loading.value);
 </script>

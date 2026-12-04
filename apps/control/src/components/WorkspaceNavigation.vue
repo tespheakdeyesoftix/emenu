@@ -21,6 +21,18 @@
           compact
         />
       </div>
+      <SidebarRailItem
+        id="workspace-search-trigger"
+        :label="`${searchText.title} (Ctrl/Cmd+K)`"
+        variant="ghost"
+        class="!mt-2 !h-12 !w-full shrink-0 flex-col gap-1"
+        :disabled="!store.loaded || !store.accessibleControlPages.length"
+        aria-haspopup="dialog"
+        @click="emit('openSearch')"
+      >
+        <Search :size="18" aria-hidden="true" />
+        <KeyboardShortcut combo="Mod+K" class="!text-[10px]" />
+      </SidebarRailItem>
       <nav
         :aria-label="t('shell.workspace')"
         class="min-h-0 w-full flex-1 space-y-1 overflow-y-auto overscroll-contain py-3"
@@ -174,6 +186,17 @@
         :aria-label="t('shell.workspace')"
         class="!h-auto min-h-0 flex-1 space-y-1 overflow-y-auto p-3"
       >
+        <Button
+          variant="outline"
+          size="lg"
+          icon-left="lucide-search"
+          class="mb-3 w-full !justify-start"
+          :disabled="!store.loaded || !store.accessibleControlPages.length"
+          @click="requestMobileSearch"
+        >
+          {{ searchText.title }}
+          <template #suffix><KeyboardShortcut combo="Mod+K" /></template>
+        </Button>
         <DefaultBranchSelector class="mb-3 border-b border-outline-gray-1 pb-3" />
         <div v-for="group in visibleGroups" :key="group.id">
           <SidebarItem
@@ -263,6 +286,7 @@ import {
   Button,
   Dialog,
   Divider,
+  KeyboardShortcut,
   Sidebar,
   SidebarHeader,
   SidebarItem,
@@ -292,6 +316,7 @@ import {
   QrCode,
   Receipt,
   Send,
+  Search,
   ShoppingCart,
   SlidersHorizontal,
   Store,
@@ -311,12 +336,14 @@ import { useAdminStore } from "../stores/admin";
 import BrandMark from "./BrandMark.vue";
 import DefaultBranchSelector from "./DefaultBranchSelector.vue";
 import LanguageSwitcher from "./LanguageSwitcher.vue";
+import { workspaceSearchText } from "../commands/workspaceCommands";
 
 defineProps<{ userName: string; userInitials: string; roleLabel: string }>();
-const emit = defineEmits<{ openAccount: [] }>();
+const emit = defineEmits<{ openAccount: []; openSearch: [] }>();
 const mobileOpen = defineModel<boolean>("mobileOpen", { required: true });
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const searchText = computed(() => workspaceSearchText[locale.value === "km" ? "km" : "en"]);
 const route = useRoute();
 const store = useAdminStore();
 const { sectionKind, sectionOpen, toggleSection } = useSidebarSections();
@@ -480,6 +507,11 @@ watch(
 );
 
 let accountRequested = false;
+let searchRequested = false;
+function requestMobileSearch() {
+  searchRequested = true;
+  mobileOpen.value = false;
+}
 function requestMobileAccount() {
   accountRequested = true;
   mobileOpen.value = false;
@@ -492,6 +524,10 @@ function restoreNavigationFocus() {
   if (accountRequested) {
     accountRequested = false;
     emit("openAccount");
+  }
+  if (searchRequested) {
+    searchRequested = false;
+    emit("openSearch");
   }
 }
 function closeDrawerOnDesktop(event: MediaQueryListEvent) {

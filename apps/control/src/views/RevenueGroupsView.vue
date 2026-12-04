@@ -148,6 +148,7 @@
   />
 </template>
 <script setup lang="ts">
+import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import {
   Alert,
   Badge,
@@ -268,4 +269,5 @@ async function remove() {
   }
 }
 onMounted(load);
+useWorkspacePageActions("revenueGroups", { "new-revenue-group": () => edit() }, () => !loading.value);
 </script>

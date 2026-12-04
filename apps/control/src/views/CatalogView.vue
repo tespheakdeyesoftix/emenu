@@ -662,6 +662,7 @@
 </template>
 
 <script setup lang="ts">
+import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import PageHeader from "../components/PageHeader.vue";
 import { setIdSelected } from "../utils/selection";
 import { Divider, Alert, Badge, Button, Checkbox, Select, TextInput, Spinner } from "frappe-ui";
@@ -1496,4 +1497,11 @@ async function saveCategory() {
     saving.value = false;
   }
 }
+useWorkspacePageActions("catalog", {
+  "new-product": openNewProduct,
+  "new-category": () => openNewCategory(),
+  "bulk-edit-products": openBulkEdit,
+  "sort-categories": openSortCategories,
+  "sort-products": openSortProducts,
+}, () => !store.loading && !store.catalogLoading);
 </script>

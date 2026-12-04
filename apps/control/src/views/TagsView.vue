@@ -119,6 +119,7 @@
   />
 </template>
 <script setup lang="ts">
+import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -164,4 +165,5 @@ const columns = computed(() => [
   },
   { key: "actions", label: "", width: "140px", align: "end" },
 ]);
+useWorkspacePageActions("tags", { "new-tag": () => edit() }, () => !loading.value);
 </script>

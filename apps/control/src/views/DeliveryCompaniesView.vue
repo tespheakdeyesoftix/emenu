@@ -230,6 +230,7 @@
 </template>
 
 <script setup lang="ts">
+import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import {
   Alert,
   Badge,
@@ -380,4 +381,5 @@ async function remove() {
   }
 }
 onMounted(load);
+useWorkspacePageActions("deliveryCompanies", { "new-delivery-company": () => edit() }, () => !loading.value);
 </script>

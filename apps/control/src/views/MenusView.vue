@@ -282,6 +282,7 @@
 </template>
 
 <script setup lang="ts">
+import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import PageHeader from "../components/PageHeader.vue";
 import { Badge, Alert, LoadingText, Button, Checkbox, Select, TextInput } from "frappe-ui";
 import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
@@ -682,4 +683,5 @@ async function save() {
   }
 }
 onMounted(() => void load());
+useWorkspacePageActions("menus", { "new-menu": () => open() });
 </script>

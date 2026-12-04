@@ -286,6 +286,7 @@
   />
 </template>
 <script setup lang="ts">
+import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -556,4 +557,5 @@ async function remove() {
   }
 }
 onMounted(load);
+useWorkspacePageActions("documentSeries", { "new-document-series": () => edit() }, () => !loading.value);
 </script>

@@ -374,6 +374,7 @@
 </template>
 
 <script setup lang="ts">
+import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import {
   Alert,
   Button,
@@ -809,4 +810,5 @@ onUnmounted(() => {
   draft.value = null;
   setPhotoPreview("");
 });
+useWorkspacePageActions("posCustomers", { "new-customer": () => edit() }, () => !loading.value);
 </script>

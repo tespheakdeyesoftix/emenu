@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:get/get.dart';
@@ -98,14 +100,64 @@ Future<List<TicketLine>> telegramReportLines(
   ];
 }
 
-String telegramReportText(List<TicketLine> lines) => [
-  for (final line in lines)
-    switch (line.style) {
-      TicketStyle.section => '\n${line.semanticsLabel}',
-      TicketStyle.divider => '------------------------',
-      _ => line.semanticsLabel,
-    },
-].join('\n');
+const _telegramReportWidth = 36;
+
+String telegramReportText(List<TicketLine> lines) =>
+    lines.expand(_telegramReportRows).join('\n');
+
+Iterable<String> _telegramReportRows(TicketLine line) sync* {
+  if (line.style == TicketStyle.divider) {
+    yield '-' * _telegramReportWidth;
+    return;
+  }
+  if (line.style == TicketStyle.section) yield '';
+  final value = line.amount?.trim();
+  if (value == null || value.isEmpty) {
+    yield* _wrapReportText(line.semanticsLabel, _telegramReportWidth);
+    return;
+  }
+
+  const gap = 2;
+  const minimumLabelWidth = 12;
+  final valueWidth = math.min(
+    value.characters.length,
+    _telegramReportWidth - minimumLabelWidth - gap,
+  );
+  final labels = _wrapReportText(
+    line.label,
+    _telegramReportWidth - valueWidth - gap,
+  ).toList();
+  final values = _wrapReportText(value, valueWidth).toList();
+  for (var index = 0; index < math.max(labels.length, values.length); index++) {
+    final label = index < labels.length ? labels[index] : '';
+    final amount = index < values.length ? values[index] : '';
+    if (amount.isEmpty) {
+      yield label;
+    } else {
+      final padding =
+          _telegramReportWidth -
+          label.characters.length -
+          amount.characters.length;
+      yield '$label${' ' * padding}$amount';
+    }
+  }
+}
+
+Iterable<String> _wrapReportText(String text, int width) sync* {
+  for (final paragraph in text.replaceAll('\t', ' ').split('\n')) {
+    var remaining = paragraph.trim().characters;
+    while (remaining.length > width) {
+      final prefix = remaining.take(width).toString();
+      final space = prefix.lastIndexOf(' ');
+      final count = space > 0 && remaining.elementAt(width) != ' '
+          ? prefix.substring(0, space).characters.length
+          : width;
+      yield remaining.take(count).toString().trimRight();
+      remaining = remaining.skip(count).toString().trimLeft().characters;
+    }
+    yield remaining.toString();
+  }
+}
 
 Json sampleTelegramReport({required bool day, required String currency}) {
   final amount = currency == 'KHR' ? 40000 : 1000;

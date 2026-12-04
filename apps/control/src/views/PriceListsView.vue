@@ -137,6 +137,7 @@
 </template>
 
 <script setup lang="ts">
+import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import { Badge, Alert, Button, Checkbox, TextInput } from "frappe-ui";
 import { computed, reactive, ref } from "vue";
 import { BadgeDollarSign, Pencil, Plus } from "lucide-vue-next";
@@ -209,4 +210,5 @@ async function save() {
     saving.value = false;
   }
 }
+useWorkspacePageActions("priceLists", { "new-price-list": openNew });
 </script>

@@ -85,6 +85,7 @@
 </template>
 
 <script setup lang="ts">
+import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import { Alert, Button, Dropdown, LoadingText, Select, TextInput, toast } from "frappe-ui";
 import { ListView } from "frappe-ui/experimental";
 import { Printer as PrinterIcon } from "lucide-vue-next";
@@ -193,4 +194,5 @@ async function remove() {
   finally { removing.value = false; }
 }
 onMounted(() => load());
+useWorkspacePageActions("printers", { "new-printer": () => edit() }, () => !loading.value);
 </script>

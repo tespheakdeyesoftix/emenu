@@ -118,6 +118,7 @@
 </template>
 
 <script setup lang="ts">
+import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import { Badge, Alert, Button, Spinner } from "frappe-ui";
 import { onMounted, ref } from "vue";
 import {
@@ -195,4 +196,5 @@ async function remove() {
   }
 }
 onMounted(() => run(() => store.load(true)));
+useWorkspacePageActions("qrDesigns", { "new-qr-design": openNew }, () => !store.loading);
 </script>

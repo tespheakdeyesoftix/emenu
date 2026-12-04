@@ -4126,7 +4126,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         !disabledControlPages.has(page) && ((page !== "orders" && page !== "reports") || canViewBusinessActivity),
   );
   if (request.method === "GET" && path === "/api/admin/workspace-access")
-    return json({ accessibleControlPages, branchSelection: await readWorkspaceBranch(env.DB, auth) });
+    return json({ accessibleControlPages, capabilities: { canManageBookings: bookingAccess.canManage }, branchSelection: await readWorkspaceBranch(env.DB, auth) });
 
   if (path.startsWith("/api/admin/")) {
     const requiredPages = controlPagesForResource(path, request.method);
@@ -4839,6 +4839,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     return json({
       business,
       accessibleControlPages,
+      capabilities: { canManageBookings: bookingAccess.canManage },
       branchSelection: await readWorkspaceBranch(env.DB, auth),
       counts,
       readiness: {

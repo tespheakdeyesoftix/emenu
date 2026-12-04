@@ -100,6 +100,7 @@
 </template>
 
 <script setup lang="ts">
+import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import { List, ListRow } from "frappe-ui/list";
 import { LoadingText, Alert, Button, Select, toast } from "frappe-ui";
 import { computed, onMounted, ref, watch } from "vue";
@@ -172,4 +173,5 @@ function profileSaved(profile: PosProfile) {
 }
 
 onMounted(() => load(1));
+useWorkspacePageActions("posProfiles", { "new-pos-profile": async () => { await openNewProfile(); return Boolean(editor.value); } }, () => !loading.value && !checkingQuota.value);
 </script>

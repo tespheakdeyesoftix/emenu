@@ -1,4 +1,5 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useWorkspacePageActions } from "../../../composables/useWorkspacePageActions";
 import { useI18n } from "vue-i18n";
 import { useAdminStore } from "../../../stores/admin";
 import type { SaleRow, SalesPage } from "../../../utils/salesTable";
@@ -110,6 +111,14 @@ export function useSalesList(pendingOnly = false) {
     editingSaleId.value = "";
     saleFormOpen.value = true;
   }
+  useWorkspacePageActions("salesList", {
+    "new-sale": openNewSale,
+    "sale-columns": () => { columns.columnsOpen.value = true; },
+    "export-sales": () => {
+      if (filters.searchPending.value || error.value || !sales.value.length) return false;
+      exporter.openExport();
+    },
+  }, () => !loading.value);
   function editSale(id: string) {
     navigation.closeSaleDetail();
     editingSaleId.value = id;

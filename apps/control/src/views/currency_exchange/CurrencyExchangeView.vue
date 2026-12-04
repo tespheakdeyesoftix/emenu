@@ -204,6 +204,7 @@
 </template>
 
 <script setup lang="ts">
+import { useWorkspacePageActions } from "../../composables/useWorkspacePageActions";
 import {
   Alert,
   Badge,
@@ -242,4 +243,5 @@ const {
   close,
   save,
 } = useCurrencyExchange();
+useWorkspacePageActions("currencyExchange", { "new-exchange-rate": () => { if (!canChange.value) return false; add(); } }, () => !loading.value);
 </script>

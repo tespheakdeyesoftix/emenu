@@ -248,6 +248,7 @@
 </template>
 
 <script setup lang="ts">
+import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import { Badge, Alert, Button, Checkbox, TextInput, Textarea } from "frappe-ui";
 import { onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import {
@@ -480,4 +481,5 @@ watch(
 onBeforeUnmount(() => {
   if (clock !== undefined) window.clearInterval(clock);
 });
+useWorkspacePageActions("banners", { "new-banner": openNew });
 </script>

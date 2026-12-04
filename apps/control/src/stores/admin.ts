@@ -388,6 +388,7 @@ export const useAdminStore = defineStore("admin", {
     catalogRequestId: 0,
     role: "owner",
     accessibleControlPages: [] as ControlPage[],
+    workspaceCapabilities: { canManageBookings: false },
     loading: true,
     loaded: false,
     loadError: "",
@@ -533,6 +534,7 @@ export const useAdminStore = defineStore("admin", {
     async refreshWorkspaceAccess() {
       const workspace = await this.requestWorkspace("workspace-access");
       const accessibleControlPages = workspacePages(workspace);
+      this.workspaceCapabilities = { canManageBookings: workspace.capabilities?.canManageBookings === true };
       if (workspace.branchSelection) {
         this.workspaceBranches = workspace.branchSelection.branches;
         this.defaultBranchId = workspace.branchSelection.defaultBranchId;
@@ -552,6 +554,7 @@ export const useAdminStore = defineStore("admin", {
       this.workspaceBranches = [];
       this.defaultBranchId = "";
       this.branchPreferenceError = "";
+      this.workspaceCapabilities = { canManageBookings: false };
       this.supportSession = null;
       this.subscription = emptySubscription();
       this.readiness = {
@@ -619,6 +622,7 @@ export const useAdminStore = defineStore("admin", {
               : [],
         };
         this.user = overview.user;
+        this.workspaceCapabilities = { canManageBookings: overview.capabilities?.canManageBookings === true };
         this.workspaceBranches = overview.branchSelection?.branches || [];
         this.defaultBranchId = overview.branchSelection?.defaultBranchId || "";
         this.supportSession = overview.supportSession || null;

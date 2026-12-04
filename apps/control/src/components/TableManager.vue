@@ -434,6 +434,7 @@
 </template>
 
 <script setup lang="ts">
+import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import PageHeader from "./PageHeader.vue";
 import { setIdSelected } from "../utils/selection";
 import { Badge, Alert, Button, Checkbox, Select, TextInput, Spinner } from "frappe-ui";
@@ -722,4 +723,8 @@ async function moveTable(table: RestaurantTable, direction: number) {
     await store.reorderTables(table.groupId, tables);
   });
 }
+useWorkspacePageActions("tables", {
+  "new-table": () => { if (!availableGroups.value.length) return false; openNewTable(); },
+  "new-table-group": () => { if (!store.activeBranches.length) return false; openNewGroup(); },
+}, () => !store.loading);
 </script>
