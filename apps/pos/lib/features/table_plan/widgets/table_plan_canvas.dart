@@ -22,6 +22,7 @@ class TablePlanCanvas extends StatefulWidget {
     this.onResize,
     this.showGrid = false,
     this.onGridChanged,
+    this.dockActions = const [],
     this.fitWidth = false,
     this.bottomInset = 0,
     this.groupId,
@@ -34,6 +35,7 @@ class TablePlanCanvas extends StatefulWidget {
   final void Function(String, Offset, double)? onMove, onResize;
   final bool showGrid;
   final ValueChanged<bool>? onGridChanged;
+  final List<Widget> dockActions;
   final bool fitWidth;
   final double bottomInset;
   final String? groupId;
@@ -225,6 +227,7 @@ class _TablePlanCanvasState extends State<TablePlanCanvas> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  ...widget.dockActions,
                   if (widget.onGridChanged != null)
                     IconButton(
                       key: const ValueKey('table-plan-grid-toggle'),
@@ -365,30 +368,31 @@ class _DraggablePlanTableState extends State<DraggablePlanTable> {
               ),
             ),
           ),
-        Positioned(
-          right: 0,
-          bottom: 0,
-          child: Semantics(
-            label: 'table_plan_resize'.tr,
-            child: GestureDetector(
-              key: ValueKey('resize-${widget.placement.tableId}'),
-              behavior: HitTestBehavior.opaque,
-              onHorizontalDragStart: start,
-              onHorizontalDragUpdate: (d) => update(d, true),
-              onVerticalDragStart: start,
-              onVerticalDragUpdate: (d) => update(d, true),
-              child: MouseRegion(
-                cursor: SystemMouseCursors.resizeDownRight,
-                child: Container(
-                  width: 32,
-                  height: 32,
-                  color: Theme.of(context).colorScheme.primaryContainer,
-                  child: const Icon(Icons.open_in_full, size: 18),
+        if (widget.selected)
+          Positioned(
+            right: 0,
+            bottom: 0,
+            child: Semantics(
+              label: 'table_plan_resize'.tr,
+              child: GestureDetector(
+                key: ValueKey('resize-${widget.placement.tableId}'),
+                behavior: HitTestBehavior.opaque,
+                onHorizontalDragStart: start,
+                onHorizontalDragUpdate: (d) => update(d, true),
+                onVerticalDragStart: start,
+                onVerticalDragUpdate: (d) => update(d, true),
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.resizeDownRight,
+                  child: Container(
+                    width: 32,
+                    height: 32,
+                    color: Theme.of(context).colorScheme.primaryContainer,
+                    child: const Icon(Icons.open_in_full, size: 18),
+                  ),
                 ),
               ),
             ),
           ),
-        ),
       ],
     );
   }

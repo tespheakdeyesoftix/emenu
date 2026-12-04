@@ -1,7 +1,7 @@
 import type { Env } from "./index";
 import {
-  Command, bodyOf, conflict, integer, invalid, jsonRow, missing, object, pageOf,
-  pagination, PosError, recordId, respond, sql, type PosContext,
+  Command, bodyOf, choice, conflict, integer, invalid, jsonRow, missing, object, pageOf,
+  newId, pagination, PosError, recordId, requireManager, respond, sql, string, type PosContext,
 } from "./posApiCore";
 
 // Logical canvas units are independent of device pixels and viewport size.
@@ -52,7 +52,7 @@ function layoutConfig(value: unknown) {
 }
 
 const columns = "g.id,g.name,g.branch_id,g.table_layout_config,g.table_layout_revision";
-function scope(context: PosContext) {
+export function posTableGroupScope(context: PosContext) {
   return {
     query: `g.business_id=? AND g.branch_id=? AND g.is_active=1
       AND (? IS NULL OR g.id IN (SELECT value FROM json_each(?)))`,
@@ -72,7 +72,7 @@ export async function readTableGroups(context: PosContext, url: URL) {
     const { page, limit } = pagination(url);
     return respond({ table_groups: [], page, page_size: limit, has_more: false });
   }
-  const filter = scope(context);
+  const filter = posTableGroupScope(context);
   const result = await pageOf(context.db, url, "table_groups",
     `SELECT ${columns} FROM table_groups g WHERE ${filter.query}
       ORDER BY (SELECT key FROM json_each(?) WHERE value=g.id),g.sort_order,g.name,g.id`,
@@ -80,10 +80,143 @@ export async function readTableGroups(context: PosContext, url: URL) {
   return respond({ ...result, table_groups: (result.table_groups as Group[]).map(view) });
 }
 
+function updateProfileGroupSelection(context: PosContext, current: string[], next: string[]) {
+  const nextJson = JSON.stringify(next);
+  return sql(context.db, `UPDATE pos_profiles SET
+    config_json=json_set(config_json,'$.table_group_ids',json(?1)),
+    pending_config_json=CASE WHEN json_extract(pending_config_json,'$.table_group_ids')=?2
+      THEN json_set(pending_config_json,'$.table_group_ids',json(?1)) ELSE pending_config_json END,
+    version=version+1 WHERE business_id=?3 AND id=?4`,
+    nextJson, JSON.stringify(current), context.identity.business_id, context.profile.id);
+}
+
+export async function createRegisterTableGroup(context: PosContext, request: Request, readOnly: boolean) {
+  requireManager(context.identity.role);
+  if (context.config.table_mode === "disabled") missing("Table group");
+  if (readOnly) throw new PosError(402, "READ_ONLY", "The profile is read only.");
+  const command = await Command.read(request, context);
+  if (command instanceof Response) return command;
+  const name = string(command.body.name, "group name", 80);
+  const { db, identity, profile } = context;
+  const business = identity.business_id, branch = profile.branch_id;
+  const selected = context.config.table_group_ids;
+  if (selected && selected.length >= 500) invalid("A profile can select up to 500 table groups.");
+  const id = newId("grp");
+  const writes = [sql(db, `INSERT INTO table_groups (id,business_id,branch_id,name,sort_order,is_active)
+    VALUES (?,?,?,?,(SELECT COALESCE(MAX(sort_order),-1)+1 FROM table_groups WHERE business_id=? AND branch_id=?),1)`,
+    id, business, branch, name, business, branch)];
+  if (selected) writes.push(updateProfileGroupSelection(context, selected, [...selected, id]));
+  try {
+    return await command.commit(201, { query: "1", params: [], manager: true, allowStoreAuthority: true }, writes, {
+      query: `SELECT ${jsonRow("g", "id name branch_id table_layout_revision", {
+        table_layout_config: "json(g.table_layout_config)",
+      })} FROM table_groups g WHERE g.business_id=? AND g.id=?`,
+      params: [business, id],
+    });
+  } catch (error) {
+    const replay = await command.replay();
+    if (replay) return replay;
+    if (String(error).includes("UNIQUE constraint failed: table_groups.business_id, table_groups.branch_id, table_groups.name"))
+      conflict("This table group name already exists in the branch.", "TABLE_GROUP_NAME_EXISTS");
+    throw error;
+  }
+}
+
+export async function reorderRegisterTableGroups(context: PosContext, request: Request, readOnly: boolean) {
+  requireManager(context.identity.role);
+  if (context.config.table_mode === "disabled") missing("Table group");
+  if (readOnly) throw new PosError(402, "READ_ONLY", "The profile is read only.");
+  const command = await Command.read(request, context);
+  if (command instanceof Response) return command;
+  const input = command.body.group_ids;
+  if (!Array.isArray(input) || input.length === 0) invalid("Send the table groups in the new order.");
+  const ids = input.map(id => recordId(id, "table group ID"));
+  const visible = new Set(ids);
+  if (visible.size !== ids.length) invalid("Table groups must be unique.");
+  const encoded = JSON.stringify(ids);
+  const filter = posTableGroupScope(context);
+  const matches = `SELECT COUNT(*)=? AND COALESCE(SUM(g.id IN (SELECT value FROM json_each(?))),0)=?
+    AS valid FROM table_groups g WHERE ${filter.query}`;
+  const params = [ids.length, encoded, ids.length, ...filter.params];
+  if (!await sql(context.db, matches, ...params).first<number>("valid"))
+    conflict("The visible table groups changed. Reload the groups before reordering.", "TABLE_GROUPS_CHANGED");
+  const selected = context.config.table_group_ids;
+  let index = 0;
+  const write = selected
+    ? updateProfileGroupSelection(context, selected, selected.map(id => visible.has(id) ? ids[index++] : id))
+    : sql(context.db, `UPDATE table_groups SET sort_order=(SELECT key FROM json_each(?1) WHERE value=table_groups.id),
+        updated_at=?2 WHERE business_id=?3 AND branch_id=?4 AND is_active=1
+        AND id IN (SELECT value FROM json_each(?1))`,
+        encoded, context.now, context.identity.business_id, context.profile.branch_id);
+  try {
+    return await command.commit(200, { query: `(${matches})`, params, manager: true, allowStoreAuthority: true },
+      [write], { query: "SELECT json_object('ok',json('true'))", params: [] });
+  } catch (error) {
+    const replay = await command.replay();
+    if (replay) return replay;
+    throw error;
+  }
+}
+
+export function readTableAppearance(shapeValue: unknown, color: unknown) {
+  const shape = choice(shapeValue, "shape", ["rectangle", "rounded_rectangle", "circle", "oval"] as const);
+  if (color !== null && (typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color)))
+    invalid("Use a color in #RRGGBB format.");
+  return { shape, background_color: color?.toUpperCase() ?? null };
+}
+
+
+export async function createRegisterTable(context: PosContext, request: Request, readOnly: boolean) {
+  requireManager(context.identity.role);
+  if (context.config.table_mode === "disabled") missing("Table group");
+  if (readOnly) throw new PosError(402, "READ_ONLY", "The profile is read only.");
+  const command = await Command.read(request, context);
+  if (command instanceof Response) return command;
+  const groupId = recordId(command.body.group_id, "group_id");
+  const code = string(command.body.code, "table number", 30);
+  const appearance = command.body.shape === undefined && command.body.background_color === undefined
+    ? null
+    : readTableAppearance(
+        command.body.shape === undefined ? "rounded_rectangle" : command.body.shape,
+        command.body.background_color ?? null,
+      );
+  const { db, identity, profile } = context;
+  const business = identity.business_id, branch = profile.branch_id;
+  const filter = posTableGroupScope(context);
+  const groupQuery = `SELECT 1 FROM table_groups g WHERE ${filter.query} AND g.id=?`;
+  const groupParams = [...filter.params, groupId];
+  if (!await sql(db, groupQuery, ...groupParams).first()) missing("Table group");
+  const id = newId("tbl");
+  try {
+    return await command.commit(201, {
+      query: `EXISTS (${groupQuery})`,
+      params: groupParams,
+      manager: true,
+      allowStoreAuthority: true,
+    }, [sql(db, `INSERT INTO restaurant_tables
+      (id,business_id,group_id,branch_id,code,label,public_token,layout_appearance,sort_order,is_active)
+      VALUES (?,?,?,?,?,?,?,?,
+        (SELECT COALESCE(MAX(sort_order),-1)+1 FROM restaurant_tables WHERE business_id=? AND group_id=?),1)`,
+      id, business, groupId, branch, code, code, newId("scan"), appearance === null ? null : JSON.stringify(appearance), business, groupId,
+    )], {
+      query: `SELECT ${jsonRow("t", "id code label group_id is_active", { group_name: "g.name", layout_appearance: "json(t.layout_appearance)" })}
+        FROM restaurant_tables t JOIN table_groups g ON g.id=t.group_id
+        WHERE t.id=? AND t.business_id=?`,
+      params: [id, business],
+    });
+  } catch (error) {
+    const replay = await command.replay();
+    if (replay) return replay;
+    if (String(error).includes("UNIQUE constraint failed: restaurant_tables.business_id, restaurant_tables.branch_id, restaurant_tables.code"))
+      conflict("This table number already exists in the branch.", "TABLE_NUMBER_EXISTS");
+    throw error;
+  }
+}
+
 export async function tableGroupLayout(context: PosContext, request: Request, id: string, readOnly: boolean, env: Env) {
   if (context.config.table_mode === "disabled") missing("Table group");
   const { db } = context;
-  const filter = scope(context);
+  const filter = posTableGroupScope(context);
   const query = `SELECT ${columns} FROM table_groups g WHERE ${filter.query} AND g.id=?`;
   const params = [...filter.params, id];
   const group = await sql(db, query, ...params).first<Group>();
@@ -157,7 +290,7 @@ function floorPlanPng(bytes: Uint8Array) {
 
 export async function tableGroupImage(context: PosContext, request: Request, group: string, imageId: string | undefined, readOnly: boolean, env: Env) {
   if (context.config.table_mode === "disabled") missing("Table group");
-  const filter = scope(context);
+  const filter = posTableGroupScope(context);
   const allowed = await sql(context.db, "SELECT 1 FROM table_groups g WHERE " + filter.query + " AND g.id=?", ...filter.params, group).first();
   if (!allowed) missing("Table group");
   if (request.method === "GET" && imageId) {

@@ -1,5 +1,6 @@
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useWorkspacePageActions } from "../../../composables/useWorkspacePageActions";
+import { workspaceShellKey } from "../../../composables/workspaceShellContext";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { useAdminStore } from "../../../stores/admin";
@@ -12,6 +13,7 @@ import { useSaleNavigation } from "./useSaleNavigation";
 export function useSalesList(pendingOnly = false) {
   const { t } = useI18n();
   const store = useAdminStore();
+  const workspaceHome = inject(workspaceShellKey)?.home;
   const route = useRoute();
   const router = useRouter();
   const filters = useSalesFilters(pendingOnly);
@@ -26,6 +28,7 @@ export function useSalesList(pendingOnly = false) {
   const viewQuery = ref("");
   const saleFormOpen = ref(false);
   const editingSaleId = ref("");
+  const startWithPayment = ref(false);
   let listRequest: AbortController | undefined;
 
   const filterQuery = filters.filterQuery;
@@ -132,6 +135,7 @@ export function useSalesList(pendingOnly = false) {
 
   function openNewSale() {
     editingSaleId.value = "";
+    startWithPayment.value = false;
     saleFormOpen.value = true;
   }
   useWorkspacePageActions("salesList", {
@@ -142,17 +146,25 @@ export function useSalesList(pendingOnly = false) {
       exporter.openExport();
     },
   }, () => !loading.value);
-  function editSale(id: string) {
+  function editSale(id: string, withPayment = false) {
     closeSaleDetail();
     editingSaleId.value = id;
+    startWithPayment.value = withPayment;
     saleFormOpen.value = true;
   }
   function closeSaleForm() {
     saleFormOpen.value = false;
     editingSaleId.value = "";
+    startWithPayment.value = false;
   }
   async function refresh() {
     await Promise.all([load(page.value), filters.loadOptions()]);
+  }
+  async function saleSaved() {
+    workspaceHome?.retry();
+    await refresh();
+    if (pendingOnly && !loading.value && !error.value && !sales.value.length && page.value > 1)
+      await load(page.value - 1);
   }
 
   watch(filters.queryString, () => {
@@ -184,9 +196,10 @@ export function useSalesList(pendingOnly = false) {
     pageActions,
     saleFormOpen,
     editingSaleId,
+    startWithPayment,
     openNewSale,
     editSale,
     closeSaleForm,
-    saleSaved: refresh,
+    saleSaved,
   };
 }

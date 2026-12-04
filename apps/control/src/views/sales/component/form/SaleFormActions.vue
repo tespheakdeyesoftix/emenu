@@ -1,6 +1,6 @@
 <template>
   <div class="flex w-full flex-wrap items-center justify-between gap-3">
-    <div class="flex items-center gap-1">
+    <div v-if="!startWithPayment" class="flex items-center gap-1">
       <Dropdown :options="secondaryActions">
         <template #trigger
           ><Button
@@ -29,6 +29,7 @@
     </div>
     <div class="ml-auto flex w-full gap-2 sm:w-auto">
       <Button
+        v-if="!startWithPayment"
         type="button"
         variant="outline"
         size="lg"
@@ -43,11 +44,9 @@
         variant="solid"
         size="lg"
         :loading="saving"
-        :disabled="!canSave"
+        :disabled="!canSave || (startWithPayment && !recordingPayment)"
         class="flex-1 sm:flex-none"
-        >{{
-          t(editing ? "saleForm.saveChanges" : "saleForm.createSale")
-        }}</Button
+        >{{ submitLabel }}</Button
       >
     </div>
   </div>
@@ -55,6 +54,7 @@
 <script setup lang="ts">
 import { Button, Dropdown } from "frappe-ui";
 import { ChevronDown, Ellipsis, Printer } from "lucide-vue-next";
+import { computed } from "vue";
 import { useSaleFormContext } from "../../composables/useSaleForm";
 const {
   t,
@@ -64,6 +64,14 @@ const {
   printLoading,
   canSave,
   editing,
+  startWithPayment,
+  recordingPayment,
+  closesSale,
   saveAndNew,
 } = useSaleFormContext();
+const submitLabel = computed(() => {
+  if (closesSale.value) return t("saleForm.savePaymentAndClose");
+  if (startWithPayment.value) return t("saleForm.savePayment");
+  return t(editing.value ? "saleForm.saveChanges" : "saleForm.createSale");
+});
 </script>

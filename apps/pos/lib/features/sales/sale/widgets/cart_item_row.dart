@@ -52,11 +52,11 @@ class CartItemRow extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       margin: const EdgeInsets.only(bottom: 8),
       elevation: 0,
-      color: selected ? AppColors.selectedCard : AppColors.card,
+      color: selected ? colors.primaryContainer : colors.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
         side: BorderSide(
-          color: selected ? colors.primary : AppColors.cardOutline,
+          color: selected ? colors.primary : colors.outlineVariant,
         ),
       ),
       child: Column(
@@ -123,7 +123,7 @@ class CartItemRow extends StatelessWidget {
                             style: type.bodySmall?.copyWith(
                               color: selected
                                   ? colors.onPrimaryContainer
-                                  : AppColors.cardMuted,
+                                  : colors.onSurfaceVariant,
                             ),
                           ),
                           if (line.modifiers.isNotEmpty)

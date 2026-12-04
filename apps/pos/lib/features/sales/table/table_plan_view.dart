@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../../core/pos_api.dart';
-import '../../../core/sale_types.dart';
 import '../../../shared/empty_state_widget.dart';
 import '../../../shared/mobile_pull_to_refresh.dart';
 import '../sale_controller.dart';
@@ -45,12 +44,7 @@ class TablePlanView extends GetView<SaleController> {
             child: GroupedTableCards(
               showAllTables: controller.tablePlanGrid.value,
               layoutGroups: layouts,
-              bottomInset:
-                  service.saleTypes.types.any(
-                    (t) => allowsTablelessSale(t['code']),
-                  )
-                  ? 80
-                  : 0,
+              bottomInset: service.saleTypes.counterTypes.isNotEmpty ? 80 : 0,
               tables: tables,
               totals: service.tableSaleTotals(tables),
               pendingBills: service.pendingTableBills(tables),

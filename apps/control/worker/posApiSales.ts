@@ -679,16 +679,11 @@ async function readActiveSales(context: PosContext, url: URL) {
     [...url.searchParams].filter(([key]) => ["history_from","history_to","history_shift","history_day"].includes(key))) });
 }
 
-function allowsTablelessSale(code: string) {
-  // The sale type is validated against the business and profile before this check.
-  return code.length > 0 && code !== "dine_in";
-}
-
 async function chooseTable(
   context: PosContext,
   input: unknown,
   previous: Sale | null,
-  saleType: string,
+  requireTable = false,
 ) {
   const tableId =
     input === undefined
@@ -697,8 +692,8 @@ async function chooseTable(
         ? null
         : recordId(input, "table_id");
   if (!tableId) {
-    if (context.config.table_mode === "required" && !allowsTablelessSale(saleType))
-      invalid("This profile requires a table");
+    if (requireTable)
+      invalid("This sale type requires a table");
     return { id: null, code: null, label: null, check: false as const };
   }
   if (context.config.table_mode === "disabled")
@@ -859,7 +854,7 @@ async function moveRequestedTable(
     conflict("The bill belongs to a different working day", "BILL_WORKING_DAY_CHANGED");
   const expected = integer(body.expected_total_minor ?? body.total_minor, "expected total", 0);
   if (expected !== sale.total_minor) conflict("Refresh the saved bill", "BILL_CHANGED");
-  const table = await chooseTable(context, body.table_id, sale, sale.sale_type);
+  const table = await chooseTable(context, body.table_id, sale);
   if (table.id == null || table.id === sale.table_id)
     invalid("Select another table");
   const guard = openSaleGuard(openGuard(operating.day, operating.shift), sale, sale.revision);
@@ -1052,7 +1047,7 @@ export async function saveSale(
     );
   }
   const sale = id ?? newId("possale");
-  const table = await chooseTable(context, body.table_id, existing, saleType.code);
+  const table = await chooseTable(context, body.table_id, existing, saleType.requireTable);
   if (merging && existing && table.id !== existing.table_id)
     conflict("The destination bill changed tables", "BILL_CHANGED");
   const merged = merging
@@ -1457,9 +1452,8 @@ async function checkout(
   checkSplitState(command.body, sale);
   const { db, identity, now } = context;
   const saleType=await chooseSaleType(db,identity.business_id,command.body.sale_type,context.config.default_sale_type,sale.sale_type,false,context.config.allowed_sale_types);
-  if (command.body.sale_type !== undefined && saleType.code !== sale.sale_type &&
-      context.config.table_mode === "required" && !sale.table_id && !allowsTablelessSale(saleType.code))
-    invalid("This profile requires a table");
+  if (!sale.table_id && saleType.requireTable)
+    invalid("This sale type requires a table");
   const deliveryCompany=await chooseDeliveryCompany(db,identity.business_id,saleType.code,command.body.delivery_company,context.config.default_delivery_company,sale.delivery_company);
   if (sale.status === "bill_requested" && (saleType.code !== sale.sale_type || deliveryCompany !== sale.delivery_company))
     conflict("Cancel Print Bill before editing this bill.","BILL_REQUESTED");
@@ -1736,10 +1730,11 @@ export async function importStoreSale(
   const allowAdditional = table != null && (table === previous?.table_id
     ? previous.additional_table_bill === 1 || (takingStagedBill && additionalTableBill)
     : (!previous || moving) && (additionalTableBill || Boolean(stagedCollision)));
-  if (
-    (tableMode === "required" && !table && !allowsTablelessSale(saleType.code)) ||
-    (tableMode === "disabled" && table)
-  ) {
+  // Signed store sales use the table rule that applied when they were saved.
+  const requireTable = body.sale_type_requires_table === undefined
+    ? tableMode === "required" && saleType.code === "dine_in"
+    : boolean(body.sale_type_requires_table, "sale_type_requires_table");
+  if ((requireTable && !table) || (tableMode === "disabled" && table)) {
     invalid("The table does not match the saved profile mode");
   }
   const keepsCounterCover = previous?.table_id == null && previous?.guest_cover != null && previous.guest_cover === body.guest_cover;

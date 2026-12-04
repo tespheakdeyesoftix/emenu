@@ -38,6 +38,12 @@ export const controlModules = [
     additionalPages: [],
   },
   {
+    id: "employees",
+    label: "Employee Management",
+    sections: [["employeeOverview", "employees"], ["employeePositions", "employeeDepartments", "employeeEmploymentTypes", "employeeSeparationReasons"]],
+    additionalPages: [],
+  },
+  {
     id: "business",
     label: "Business",
     sections: [["business", "branches", "users", "tags", "telegramNotifications"]],

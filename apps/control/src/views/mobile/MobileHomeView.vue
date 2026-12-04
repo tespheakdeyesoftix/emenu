@@ -9,9 +9,10 @@
         <img
           :src="welcomePhoto"
           alt=""
-          class="absolute inset-0 size-full object-cover object-[74%_center]"
+          class="absolute inset-0 size-full object-cover"
+          :class="welcomePhoto === personalPhoto ? 'object-center' : 'object-[74%_center]'"
           fetchpriority="high"
-          @error="failedPhoto = welcomePhoto"
+          @error="rememberFailedPhoto"
         />
         <div
           aria-hidden="true"
@@ -21,7 +22,8 @@
           class="relative flex min-h-[11.25rem] flex-col items-start justify-center gap-3 px-4 py-5 sm:px-6"
         >
           <div
-            class="flex max-w-full items-center gap-2 rounded-full bg-[#25493a] px-2.5 py-1.5 text-xs-medium text-[#efffe3]"
+            class="flex items-center gap-2 rounded-full bg-[#25493a] px-2.5 py-1.5 text-xs-medium text-[#efffe3]"
+            :class="canCustomize ? 'max-w-[calc(100%_-_2.5rem)]' : 'max-w-full'"
           >
             <Store
               :size="14"
@@ -56,6 +58,18 @@
             }}</time>
           </p>
         </div>
+        <Button
+          v-if="canCustomize"
+          type="button"
+          variant="ghost"
+          icon="lucide-image-plus"
+          :aria-label="t('mobileWorkspace.banner.title')"
+          :title="t('mobileWorkspace.banner.title')"
+          aria-haspopup="dialog"
+          :aria-expanded="editorOpen"
+          class="absolute right-3 top-3 z-10 !size-11 !rounded-xl border border-white/30 !bg-black/60 !text-white shadow-sm hover:!bg-black/75 focus-visible:!outline-white"
+          @click="openEditor"
+        />
       </section>
       <DefaultBranchSelector class="mt-3" />
     </div>
@@ -184,20 +198,51 @@
       </div>
     </section>
   </div>
+  <BottomSheet
+    v-if="canCustomize"
+    v-model:open="editorOpen"
+    :title="t('mobileWorkspace.banner.title')"
+    :dismissible="!bannerSaving"
+  >
+    <div class="space-y-3 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+      <p class="m-0 text-sm text-ink-gray-6">{{ t("mobileWorkspace.banner.fileHint") }}</p>
+      <Alert v-if="bannerError" theme="red" :title="bannerError" role="alert" />
+      <ImageUploadButton
+        variant="solid"
+        class="w-full !min-h-11"
+        :label="t(personalPhoto ? 'mobileWorkspace.banner.replace' : 'mobileWorkspace.banner.upload')"
+        :loading="bannerSaving"
+        :loading-text="t('common.saving')"
+        @select="selectBanner"
+      />
+      <Button
+        v-if="personalPhoto"
+        variant="outline"
+        size="lg"
+        icon-left="lucide-rotate-ccw"
+        :label="t('mobileWorkspace.banner.restore')"
+        :disabled="bannerSaving"
+        class="w-full !min-h-11"
+        @click="restoreBanner"
+      />
+    </div>
+  </BottomSheet>
 </template>
 
 <script setup lang="ts">
-import { Alert, Button, LoadingText } from "frappe-ui";
+import { Alert, BottomSheet, Button, LoadingText } from "frappe-ui";
 import { ArrowUpRight, CalendarDays, CalendarPlus, CircleCheck, Receipt, Store } from "lucide-vue-next";
-import { computed, ref } from "vue";
+import { computed, reactive } from "vue";
 import { useI18n } from "vue-i18n";
 import { workspaceActivityGroups } from "../../../../../shared/workspaceHome";
 import defaultWelcomePhoto from "../../assets/workspace-welcome.jpg";
 import DefaultBranchSelector from "../../components/DefaultBranchSelector.vue";
+import ImageUploadButton from "../../components/ImageUploadButton.vue";
 import MobileWorkspaceHeader from "../../components/MobileWorkspaceHeader.vue";
 import MobileWorkspaceRow from "../../components/MobileWorkspaceRow.vue";
 import WorkspaceShortcutPin from "../../components/WorkspaceShortcutPin.vue";
 import { useWorkspaceNavigation } from "../../composables/useWorkspaceNavigation";
+import { useWorkspaceBanner } from "../../composables/useWorkspaceBanner";
 import { useWorkspaceShell } from "../../composables/workspaceShellContext";
 import { useAdminStore } from "../../stores/admin";
 import { mobileOverviewPath, mobileWorkspaceRoutes } from "../../utils/mobileWorkspace";
@@ -212,15 +257,27 @@ const {
   shortcuts: { pinned },
 } = useWorkspaceShell();
 const { pageNavigation } = useWorkspaceNavigation();
-const failedPhoto = ref("");
+const {
+  canCustomize,
+  photo: personalPhoto,
+  editorOpen,
+  saving: bannerSaving,
+  error: bannerError,
+  openEditor,
+  selectBanner,
+  restoreBanner,
+} = useWorkspaceBanner();
+const failedPhotos = reactive(new Set<string>());
 const welcomePhoto = computed(() => {
   const theme = store.business.menuTheme;
-  return theme.backgroundType === "image" &&
-    theme.backgroundImageUrl &&
-    theme.backgroundImageUrl !== failedPhoto.value
-    ? theme.backgroundImageUrl
-    : defaultWelcomePhoto;
+  const themePhoto = theme.backgroundType === "image" ? theme.backgroundImageUrl : "";
+  return [personalPhoto.value, themePhoto].find((url) => url && !failedPhotos.has(url))
+    || defaultWelcomePhoto;
 });
+function rememberFailedPhoto(event: Event) {
+  const url = (event.target as HTMLImageElement).getAttribute("src");
+  if (url) failedPhotos.add(url);
+}
 const quickActions = computed(() =>
   branchId.value
     ? ["new-booking", "new-sale"].flatMap((id) =>

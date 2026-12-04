@@ -807,6 +807,29 @@ class RegisterDatabase extends _$RegisterDatabase {
     return row == null ? null : effectiveSnapshot(row);
   }
 
+  Future<bool> hasLocalTableTransactions(String tableId) async {
+    final row = await customSelect(
+      '''SELECT EXISTS(SELECT 1 FROM held_bills WHERE table_id=?1)
+        OR EXISTS(SELECT 1 FROM local_sales WHERE json_extract(request, '\$.draft.table_id')=?1)
+        OR EXISTS(SELECT 1 FROM discarded_bills WHERE json_extract(payload, '\$.table_id')=?1)
+        AS linked''',
+      variables: [Variable.withString(tableId)],
+    ).getSingle();
+    return row.read<int>('linked') == 1;
+  }
+
+  Future<void> removeCachedTable(String tableId) async {
+    await customUpdate(
+      '''UPDATE profile_snapshots SET payload=json_set(payload, '\$.tables', json(
+        (SELECT json_group_array(json(entry.value)) FROM json_each(payload, '\$.tables') entry
+         WHERE json_extract(entry.value, '\$.id') IS NOT ?1)))
+        WHERE EXISTS (SELECT 1 FROM json_each(payload, '\$.tables') entry
+         WHERE json_extract(entry.value, '\$.id')=?1)''',
+      variables: [Variable.withString(tableId)],
+      updates: {profileSnapshots},
+    );
+  }
+
   Stream<Json?> watchSnapshot(String profileId) => customSelect(
     'SELECT 1',
     readsFrom: {
@@ -907,18 +930,48 @@ class RegisterDatabase extends _$RegisterDatabase {
     return match != null;
   }
 
-  Future<Json> saveSnapshot(String profileId, Json snapshot) async {
+  Future<Json> saveSnapshot(String profileId, Json snapshot) =>
+      _saveSnapshot(profileId, snapshot, updateSettings: true);
+
+  Future<Json> saveProfileReload(
+    String profileId,
+    ProfileReload scope,
+    Json update,
+  ) => transaction(() async {
+    final cached = await profileSnapshot(profileId);
+    if (cached == null) throw const FormatException('SYNC_REQUIRED');
+    final previous = jsonObjectFromString(cached.payload);
+    final settings = scope == ProfileReload.settings;
+    return _saveSnapshot(profileId, {
+      ...previous,
+      if (settings) 'context': update['context'],
+      if (settings) 'tables': update['tables'],
+      'catalog': catalogWithProfileScope(
+        jsonObject((settings ? previous : update)['catalog'] ?? {}),
+        jsonObject(previous['context']),
+      ),
+    }, updateSettings: settings);
+  });
+
+  Future<Json> _saveSnapshot(
+    String profileId,
+    Json snapshot, {
+    required bool updateSettings,
+  }) async {
     snapshot = await normalizeReceiptSnapshot(snapshot);
-    final bookingHints = <String, Json>{};
-    final cached = _withoutBookingTableHints(snapshot, liveHints: bookingHints);
-    // Table Plan can display cloud booking hints during this session.
-    // Keep them out of the persisted offline snapshot.
-    if (bookingHints.isEmpty) {
-      _liveBookingTableHints.remove(profileId);
-    } else {
-      _liveBookingTableHints[profileId] = bookingHints;
+    var cached = snapshot;
+    if (updateSettings) {
+      final bookingHints = <String, Json>{};
+      cached = _withoutBookingTableHints(snapshot, liveHints: bookingHints);
+      // Table Plan can display cloud booking hints during this session.
+      // Keep them out of the persisted offline snapshot.
+      if (bookingHints.isEmpty) {
+        _liveBookingTableHints.remove(profileId);
+      } else {
+        _liveBookingTableHints[profileId] = bookingHints;
+      }
+      await saveOperatorPermissions(profileId, jsonObject(jsonObject(snapshot["context"])["operator"] ?? const {}));
     }
-    await saveOperatorPermissions(profileId, jsonObject(jsonObject(snapshot["context"])["operator"] ?? const {}));
     await into(profileSnapshots).insertOnConflictUpdate(
       ProfileSnapshotsCompanion.insert(
         profileId: profileId,

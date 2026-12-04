@@ -51,10 +51,12 @@ export type SaleDetailPayment = {
   cancelled_at_revision: number | null;
 };
 export type SaleDetail = {
+  can_cancel?: boolean;
   booking?: import("../../../../../shared/bookingHost").SaleBookingSummary | null;
   duplicate_sales?: SaleDocumentDuplicates["duplicate_sales"];
   duplicate_count?: number;
   sale: SaleRow & {
+    revision: number;
     activity?: import("../../../../../shared/saleActivity").SaleActivity;
     timezone: string;
     updated_by_name?: string | null;

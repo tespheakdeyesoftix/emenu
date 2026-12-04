@@ -1,13 +1,40 @@
 <script setup lang="ts">
 import { BottomSheet, Button, Popover, Spinner } from "frappe-ui";
 import { ChevronsUpDown, Store } from "lucide-vue-next";
+import { computed } from "vue";
 import BranchChooserContent from "./BranchChooserContent.vue";
 import { useWorkspaceBranchChooser } from "../composables/useWorkspaceBranchChooser";
+
+defineProps<{ iconOnly?: boolean }>();
 const c = useWorkspaceBranchChooser();
+const triggerProps = computed(() => ({
+  id: c.triggerId,
+  "aria-label": c.t("workspaceBranch.change", { name: c.selected.value?.name || "" }),
+  "aria-haspopup": "dialog" as const,
+  "aria-expanded": c.open.value,
+  "aria-controls": c.open.value ? c.panelId : undefined,
+  disabled: c.store.branchPreferenceSaving,
+}));
 </script>
 <template>
-  <div v-if="c.canChoose.value">
+  <div v-if="c.canChoose.value || (iconOnly && c.store.loaded && c.selected.value)">
+    <template v-if="iconOnly">
+      <Button
+        v-if="c.canChoose.value"
+        v-bind="triggerProps"
+        variant="ghost"
+        size="lg"
+        icon="lucide-store"
+        :title="triggerProps['aria-label']"
+        class="workspace-branch-icon !size-10"
+        @click="c.show"
+      />
+      <span v-else class="workspace-branch-icon grid size-10 place-items-center text-ink-gray-5" aria-hidden="true">
+        <Store :size="20" />
+      </span>
+    </template>
     <Popover
+      v-else
       trigger="manual"
       :open="c.open.value && !c.mobile.value"
       side="right"
@@ -19,18 +46,9 @@ const c = useWorkspaceBranchChooser();
     >
       <template #trigger>
         <Button
-          :id="c.triggerId"
+          v-bind="triggerProps"
           variant="outline"
           class="branch-trigger group !h-auto w-full !justify-start !whitespace-normal !rounded-xl !p-3 text-left shadow-sm"
-          :aria-label="
-            c.t('workspaceBranch.change', {
-              name: c.selected.value?.name || '',
-            })
-          "
-          aria-haspopup="dialog"
-          :aria-expanded="c.open.value"
-          :aria-controls="c.open.value ? c.panelId : undefined"
-          :disabled="c.store.branchPreferenceSaving"
           @click="c.show"
         >
           <span class="flex w-full min-w-0 items-center gap-2.5">
@@ -83,7 +101,7 @@ const c = useWorkspaceBranchChooser();
       </div>
     </Popover>
     <BottomSheet
-      v-if="c.mobile.value"
+      v-if="c.canChoose.value && (iconOnly || c.mobile.value)"
       :open="c.open.value"
       :title="c.t('workspaceBranch.choose')"
       @update:open="

@@ -5,6 +5,7 @@ import {
   BadgeDollarSign,
   BarChart3,
   CalendarClock,
+  ContactRound,
   ClipboardList,
   CreditCard,
   Images,
@@ -42,6 +43,7 @@ const moduleIcons = {
   menu: Utensils,
   service: ClipboardList,
   selling: ShoppingCart,
+  employees: ContactRound,
   business: Store,
 } satisfies Record<ControlModule, LucideIcon>;
 const groups = controlModules.map((module) => ({
@@ -52,6 +54,12 @@ const groups = controlModules.map((module) => ({
 const pageNavigation = {
   overview: { group: "menu", icon: LayoutDashboard },
   users: { group: "business", icon: Users },
+  employeeOverview: { group: "employees", icon: LayoutDashboard },
+  employees: { group: "employees", icon: Users },
+  employeePositions: { group: "employees", icon: ContactRound },
+  employeeDepartments: { group: "employees", icon: ListTree },
+  employeeEmploymentTypes: { group: "employees", icon: ClipboardList },
+  employeeSeparationReasons: { group: "employees", icon: Tags },
   business: { group: "business", icon: Store },
   tags: { group: "business", icon: Tags },
   branches: { group: "business", icon: Store },

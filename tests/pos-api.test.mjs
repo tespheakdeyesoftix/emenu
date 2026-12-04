@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { branchAccessCases } from "./branch-access-cases.mjs";
+import { businessTypesCases } from "./business-types-cases.mjs";
+import { employeeManagementCases } from "./employee-management-cases.mjs";
 import { execFile } from "node:child_process";
 import { createHash, createHmac, generateKeyPairSync, pbkdf2Sync, randomBytes, randomUUID, sign } from "node:crypto";
 import { mkdir, readdir, readFile } from "node:fs/promises";
@@ -44,6 +46,7 @@ beforeEach(async () => {
 
 const prepare = (query, ...params) => db.prepare(query).bind(...params);
 branchAccessCases({ test, assert, prepare, fixture: (...args) => saleTypeFixture(...args), request, status, setup, account, emailFor: (...args) => emailFor(...args), proofFor: (...args) => proofFor(...args), version, start: (...args) => start(...args), write: (...args) => write(...args), randomUUID });
+businessTypesCases({ test, assert, prepare, fixture: (...args) => saleTypeFixture(...args), request, status, randomUUID, proofFor: (...args) => proofFor(...args), version, runtime: () => runtime, start: (...args) => start(...args), read: (...args) => read(...args) });
 customerCreditCases({ test, assert, prepare, db: () => db, fixture: (...args) => saleTypeFixture(...args), request, status, setup, randomUUID, account, login, start: (...args) => start(...args), write: (...args) => write(...args), read: (...args) => read(...args) });
 const proofFor = (email) =>
   pbkdf2Sync(
@@ -54,6 +57,10 @@ const proofFor = (email) =>
     "sha256",
   ).toString("hex");
 const emailFor = (user) => `${user}@example.test`;
+employeeManagementCases({ test, assert, prepare, request, status, account, runtime: () => runtime, adminLogin: async user => {
+  const email = emailFor(user);
+  return (await status(await request("/api/auth/login", null, "POST", { email, passwordProof: proofFor(email), authVersion: version }), 200)).token;
+} });
 currencyExchangeCases({ test, assert, prepare, fixture: (...args) => saleTypeFixture(...args), request, status, setup, randomUUID,
   start: (...args) => start(...args), write: (...args) => write(...args), read: (...args) => read(...args),
   closeShift: (...args) => closeShift(...args), reconciliation: (...args) => reconciliation(...args), account, login, proofFor, emailFor, runtime: () => runtime });
@@ -256,6 +263,12 @@ before(async () => {
             const input=await request.json();
             const result=input.action==='detail'
               ? await env.ADMIN.businessDetail(input.actor??'super@example.test',input.business)
+              : input.action==='business-type'
+                ? await env.ADMIN.setBusinessType(input.actor??'super@example.test',input.business,input.settings)
+              : input.action==='branches'
+                ? await env.ADMIN.businessBranches(input.actor??'super@example.test',input.business,input.branch??null,input.settings??null)
+              : input.action==='create-business'
+                ? await env.ADMIN.createBusiness(input.actor??'super@example.test',input.settings)
               : input.action==='pos-features'
                 ? await env.ADMIN.branchPosFeatures(input.actor??'super@example.test',input.business,input.branch,input.settings??null)
               : input.action==='support'
@@ -1868,6 +1881,23 @@ test("POS reload applies category and menu edits during an open cashier shift", 
   const menu = await read(token, "/catalog?menu_id=main-menu");
   assert.deepEqual(menu.nodes.map(({ id }) => id).sort(), ["coffee-menu", "main-menu"]);
   assert.deepEqual(menu.products.map(({ id }) => id), ["coffee"]);
+  assert.equal(menu.default_menu_id, "main-menu");
+
+  const bothMenus = { catalog_mode: "menu", selected_ids: ["main-menu", "food-menu"] };
+  await patch({ ...bothMenus, default_menu_id: "main-menu" });
+  const twoMenus = await request(prefix + "/catalog", token);
+  const twoMenusTag = twoMenus.headers.get("etag");
+  assert.ok(twoMenusTag);
+  assert.deepEqual((await twoMenus.json()).selected_ids, bothMenus.selected_ids);
+  await patch({ ...bothMenus, default_menu_id: "food-menu" });
+  const changedDefault = await request(prefix + "/catalog", token, "GET", undefined, undefined,
+    { "If-None-Match": twoMenusTag });
+  assert.equal(changedDefault.status, 200);
+  const newTag = changedDefault.headers.get("etag");
+  assert.notEqual(newTag, twoMenusTag);
+  assert.equal((await changedDefault.json()).default_menu_id, "food-menu");
+  assert.equal((await request(prefix + "/catalog", token, "GET", undefined, undefined,
+    { "If-None-Match": newTag })).status, 304);
 
   const retained = await write(token, billPath, { revision: updated.revision, lines }, 200, randomUUID(), "PATCH");
   assert.deepEqual(retained.lines.map(({ product_id }) => product_id), ["coffee", "food-product"]);
@@ -3086,7 +3116,6 @@ test("KHR sales keep table and product snapshots and reconcile a reversal under 
   const token = await start(profile, await login("stranger", "other"));
   const shift = await write(token, "/cashier-shifts", {});
   const lines = [{ product_id: "other-product", quantity: 1 }];
-  await write(token, "/sales", { lines }, 400);
   const sale = await write(token, "/sales", { table_id: "test-table", lines });
   assert.equal(sale.total_minor, 1001);
   await write(
@@ -3250,6 +3279,131 @@ test("POS profiles restrict table groups to their branch and apply the saved gro
   const legacyTables = (await read(await start(legacy), "/tables")).tables.map(({ id }) => id);
   assert.ok(legacyTables.includes("table-a"));
   assert.deepEqual(legacyTables.filter((id) => ["table-room", "table-bar"].includes(id)), ["table-room", "table-bar"]);
+});
+
+test("POS table creation is branch scoped, validates numbers and replays safely", async () => {
+  const f = await saleTypeFixture("pos-table-create");
+  const group = "pos-table-create-main";
+  const other = "pos-table-create-other";
+  const foreign = "pos-table-create-foreign";
+  await db.batch([
+    prepare("INSERT INTO branches(id,business_id,slug,name) VALUES (?, ?, 'other', 'Other')", foreign, f.business),
+    prepare("INSERT INTO table_groups(id,business_id,branch_id,name) VALUES (?,?,?,'Main')", group, f.business, f.branch),
+    prepare("INSERT INTO table_groups(id,business_id,branch_id,name) VALUES (?,?,?,'Extra')", other, f.business, f.branch),
+    prepare("INSERT INTO table_groups(id,business_id,branch_id,name) VALUES (?,?,?,'Foreign')", foreign, f.business, foreign),
+  ]);
+  const profile = await f.profile("Table creator", { table_mode: "optional", table_group_ids: [group] });
+  const token = await start(profile, f.discovery);
+  const key = randomUUID();
+  const input = { group_id: group, code: " U04 ", shape: "oval", background_color: "#d9b99b" };
+  assert.equal((await read(token, "/context")).capabilities.table_creation, true);
+  await write(token, "/tables", { ...input, code: " " }, 400);
+  await write(token, "/tables", { ...input, code: "x".repeat(31) }, 400);
+  await write(token, "/tables", { ...input, shape: "square" }, 400);
+  await write(token, "/tables", { ...input, background_color: "tan" }, 400);
+  await write(token, "/tables", { ...input, group_id: other }, 404);
+  await write(token, "/tables", { ...input, group_id: foreign }, 404);
+  const created = await write(token, "/tables", input, 201, key);
+  assert.equal(created.code, "U04");
+  assert.equal(created.label, "U04");
+  assert.equal(created.group_id, group);
+  assert.deepEqual(created.layout_appearance, { shape: "oval", background_color: "#D9B99B" });
+  assert.equal(await prepare("SELECT branch_id FROM restaurant_tables WHERE id=?", created.id).first("branch_id"), f.branch);
+  assert.deepEqual(await write(token, "/tables", input, 201, key), created);
+  assert.equal((await write(token, "/tables", { ...input, code: "u04" }, 409)).code, "TABLE_NUMBER_EXISTS");
+  assert.equal((await write(token, "/tables", { ...input, code: "U05" }, 409, key)).code, "IDEMPOTENCY_CONFLICT");
+  const listed = (await read(token, "/tables")).tables.find(row => row.id === created.id);
+  assert.deepEqual(listed.layout_appearance, created.layout_appearance);
+  const cashier = "pos-table-create-cashier";
+  await account(cashier, f.business, "editor");
+  await adminWrite(`/profiles/${profile.id}/grants`, "PUT", { user_ids: [cashier] }, 200, f.token);
+  const till = await start(profile, await login(cashier, f.business));
+  await write(till, "/tables", { ...input, code: "U05" }, 403);
+});
+
+test("POS table groups append and reorder within branch and profile scope", async () => {
+  const f = await saleTypeFixture("pos-group-management");
+  const all = await start(await f.profile("All groups", { table_mode: "optional" }), f.discovery);
+  const key = randomUUID();
+  const main = await write(all, "/table-groups", { name: " Main " }, 201, key);
+  const deck = await write(all, "/table-groups", { name: "Deck" });
+  const ids = async token => (await read(token, "/table-groups")).table_groups.map(group => group.id);
+  assert.equal(main.name, "Main");
+  assert.equal(main.branch_id, f.branch);
+  assert.equal((await read(all, "/context")).capabilities.table_group_management, true);
+  assert.deepEqual(await write(all, "/table-groups", { name: " Main " }, 201, key), main);
+  assert.equal((await write(all, "/table-groups", { name: "main" }, 409)).code, "TABLE_GROUP_NAME_EXISTS");
+  await write(all, "/table-groups", { name: " " }, 400);
+  assert.deepEqual(await ids(all), [main.id, deck.id]);
+  const reorder = (token, group_ids, expected = 200) =>
+    write(token, "/table-groups/order", { group_ids }, expected, randomUUID(), "PUT");
+  await reorder(all, [deck.id], 409);
+  await reorder(all, [deck.id, deck.id], 400);
+  await reorder(all, [deck.id, main.id]);
+  assert.deepEqual(await ids(all), [deck.id, main.id]);
+
+  const profile = await f.profile("Selected groups", { table_mode: "optional", table_group_ids: [deck.id] });
+  const limited = await start(profile, f.discovery);
+  const terrace = await write(limited, "/table-groups", { name: "Terrace" });
+  assert.deepEqual(await ids(limited), [deck.id, terrace.id]);
+  await reorder(limited, [main.id, terrace.id], 409);
+  await reorder(limited, [terrace.id, deck.id]);
+  assert.deepEqual(await ids(limited), [terrace.id, deck.id]);
+  assert.deepEqual(await ids(all), [deck.id, main.id, terrace.id]);
+
+  const cashier = "pos-group-management-cashier";
+  await account(cashier, f.business, "editor");
+  await adminWrite(`/profiles/${profile.id}/grants`, "PUT", { user_ids: [cashier] }, 200, f.token);
+  const till = await start(profile, await login(cashier, f.business));
+  await write(till, "/table-groups", { name: "Cashier group" }, 403);
+  await reorder(till, [deck.id, terrace.id], 403);
+});
+
+test("POS table edits and removal preserve linked bookings, online orders and sales", async () => {
+  const f = await saleTypeFixture("pos-table-actions");
+  const profile = await f.profile("Table actions", { table_mode: "optional" });
+  const token = await start(profile, f.discovery);
+  const group = await write(token, "/table-groups", { name: "Dining" });
+  const make = code => write(token, "/tables", { code, group_id: group.id });
+  const clean = await make("T01"), booked = await make("T02"), ordered = await make("T03"), sold = await make("T04");
+  const layoutPath = `/table-groups/${group.id}/layout`;
+  const layout = { version: 1, canvas: { width: 1200, height: 800 }, tables: [clean, booked, ordered, sold].map((table, i) =>
+    ({ table_id: table.id, shape: "rectangle", x: i * 170, y: 10, width: 150, height: 100 })) };
+  const current = await write(token, layoutPath, { revision: 0, table_layout_config: layout }, 200, randomUUID(), "PUT");
+  const path = table => "/tables/" + table.id;
+  const preview = async table => (await read(token, path(table) + "/removal")).mode;
+  const remove = (table, mode, expected = 200) => write(token, path(table), { mode }, expected, randomUUID(), "DELETE");
+  const edit = await write(token, path(clean), { group_id: group.id, code: "U01", shape: "circle",
+    background_color: "#d9b99b", layout_revision: current.table_layout_revision }, 200, randomUUID(), "PUT");
+  assert.deepEqual(edit.table.layout_appearance, { shape: "circle", background_color: "#D9B99B" });
+  assert.equal(edit.table.label, "U01");
+  const placement = edit.group.table_layout_config.tables[0];
+  assert.equal(placement.shape, "circle");
+  assert.equal(placement.width, placement.height);
+
+  assert.equal(await preview(booked), "delete");
+  await prepare(`INSERT INTO bookings(id,business_id,branch_id,submission_id,request_hash,arrival_date,arrival_time,
+    arrival_at,timezone,pax,guest_name,guest_phone,preference,preference_text,note,status,terms_version,terms_text,table_id)
+    VALUES ('table-action-booking',?,?, 'fixture','fixture','2027-01-04','12:00','2027-01-04T05:00:00Z',
+      'Asia/Phnom_Penh',2,'Guest','000','none','','','confirmed','v1','Fixture terms',?)`, f.business, f.branch, booked.id).run();
+  assert.equal((await remove(booked, "delete", 409)).code, "TABLE_REMOVAL_CHANGED");
+  await prepare(`INSERT INTO orders(id,business_id,branch_id,table_id,posting_date,total_quantity,total_amount,currency,submission_id,submission_hash,order_number)
+    VALUES ('table-action-order',?,?,?,'2027-01-04',1,10,'USD','fixture','fixture','270104-001')`, f.business, f.branch, ordered.id).run();
+  const sale = await write(token, "/sales", { table_id: sold.id, lines: [f.line] });
+
+  for (const table of [booked, ordered, sold]) {
+    assert.equal(await preview(table), "disable");
+    assert.equal((await remove(table, "disable")).mode, "disable");
+    assert.equal(await prepare("SELECT is_active FROM restaurant_tables WHERE id=?", table.id).first("is_active"), 0);
+  }
+  assert.equal(await preview(clean), "delete");
+  assert.equal((await remove(clean, "delete")).mode, "delete");
+  assert.equal(await prepare("SELECT id FROM restaurant_tables WHERE id=?", clean.id).first("id"), null);
+  assert.equal(await prepare("SELECT table_id FROM bookings WHERE id='table-action-booking'").first("table_id"), booked.id);
+  assert.equal(await prepare("SELECT table_id FROM orders WHERE id='table-action-order'").first("table_id"), ordered.id);
+  assert.equal(await prepare("SELECT table_id FROM sales WHERE id=?", sale.id).first("table_id"), sold.id);
+  assert.deepEqual((await read(token, "/tables")).tables, []);
+  assert.deepEqual((await read(token, layoutPath)).table_layout_config.tables, []);
 });
 
 test("table layouts round-trip JSON with scoped access, validation, revision checks and safe retries", async () => {
@@ -6241,6 +6395,57 @@ async function saleTypeFixture(business) {
   return {business,branch,product,owner,token,manage,profile,discovery,options,patch,line,tender,settings,deliveryCompany};
 }
 
+test("Home banner is private to the user and preserves other JSON preferences", async () => {
+  const f = await saleTypeFixture("personal-workspace-banner");
+  const path = "/api/admin/workspace-home/banner";
+  const peerId = "personal-workspace-banner-peer";
+  await account(peerId, f.business, "editor");
+  const peer = (await status(await request("/api/auth/login", null, "POST", {
+    email: emailFor(peerId), passwordProof: proofFor(emailFor(peerId)), authVersion: version,
+  }), 200)).token;
+  await prepare("UPDATE users SET preferences_json=? WHERE id=?", JSON.stringify({ anotherPreference: true }), f.owner).run();
+  const preferences = async () => JSON.parse(await prepare("SELECT preferences_json FROM users WHERE id=?", f.owner).first("preferences_json"));
+  const jpeg = await readFile(resolve(root, "apps/control/src/assets/workspace-welcome.jpg"));
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/FioAAAAASUVORK5CYII=", "base64");
+  const upload = (body, contentType, token = f.token) => runtime.dispatchFetch("http://localhost" + path, {
+    method: "PUT", headers: { authorization: "Bearer " + token, "content-type": contentType }, body,
+  });
+
+  assert.equal((await request(path, null)).status, 401);
+  assert.equal((await request(path, f.token)).status, 204);
+  await status(await upload(jpeg, "image/jpeg"), 200);
+  const first = await preferences();
+  assert.equal(first.anotherPreference, true);
+  assert.match(first.mobileHomeBannerId, /^[0-9a-f-]+$/);
+  const original = await request(path, f.token);
+  assert.equal(original.headers.get("content-type"), "image/jpeg");
+  assert.equal(original.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(Buffer.from(await original.arrayBuffer()), jpeg);
+  assert.equal((await request(path, peer)).status, 204);
+  await status(await upload(png, "image/png", peer), 200);
+
+  await status(await upload("not an image", "image/png"), 400);
+  const oversized = await upload(Buffer.alloc(800 * 1024 + 1), "image/png");
+  assert.equal(oversized.status, 413);
+  assert.equal((await oversized.arrayBuffer()).byteLength, 0);
+  assert.deepEqual(await preferences(), first);
+  await status(await upload(png, "image/png"), 200);
+  const second = await preferences();
+  assert.notEqual(second.mobileHomeBannerId, first.mobileHomeBannerId);
+  const replacement = await request(path, f.token);
+  assert.equal(replacement.headers.get("content-type"), "image/png");
+  assert.deepEqual(Buffer.from(await replacement.arrayBuffer()), png);
+  const bucket = await runtime.getR2Bucket("SALE_ATTACHMENTS");
+  const prefix = `workspace-banners/${f.owner}/`;
+  assert.deepEqual((await bucket.list({ prefix })).objects.map(object => object.key), [prefix + second.mobileHomeBannerId]);
+
+  await status(await request(path, f.token, "DELETE"), 200);
+  assert.deepEqual(await preferences(), { anotherPreference: true });
+  assert.equal((await request(path, f.token)).status, 204);
+  assert.equal((await bucket.list({ prefix })).objects.length, 0);
+  assert.deepEqual(Buffer.from(await (await request(path, peer)).arrayBuffer()), png);
+});
+
 test("Sale creation source stays fixed across backend payment takeover and filters lists before paging", async () => {
   const f = await saleTypeFixture('sale-created-source');
   const profile = await f.profile('Source register');
@@ -6646,6 +6851,10 @@ test("Admin sale form supports branch-only invoices, dated partial payments and 
   assert.equal(partial.lines[0].unit, "cup");
   assert.equal(partial.payments[0].payment_date, "2026-11-30");
   assert.match(partial.document_number, /^ADM-/);
+  const activityPath = `/api/admin/workspace-home?branchId=${branch.id}&includeActivity=1`;
+  const beforeSettlement = await status(await request(activityPath, f.token), 200);
+  assert.equal(beforeSettlement.counts.pendingSales, 1);
+  assert.deepEqual(beforeSettlement.activity.pendingSales.map(row => row.id), [partial.id]);
   await status(await request(base + scope, f.token, "POST", body, key), 201);
   assert.equal((await status(await request(base + "/" + partial.id + "/form", f.token), 200)).payments.length, 1);
   const closedDay = "admin-payment-prior-day";
@@ -6661,6 +6870,9 @@ test("Admin sale form supports branch-only invoices, dated partial payments and 
   assert.equal(paid.balance_minor, 0);
   assert.equal(paid.payments.length, 3);
   assert.deepEqual(paid.payments.map(payment => payment.payment_date), ["2026-11-30", "2026-12-01", "2026-12-02"]);
+  const afterSettlement = await status(await request(activityPath, f.token), 200);
+  assert.equal(afterSettlement.counts.pendingSales, 0);
+  assert.deepEqual(afterSettlement.activity.pendingSales, []);
   const list = await status(await request(base + "?branch_id=" + branch.id, f.token), 200);
   assert.ok(list.sales.some(row => row.id === partial.id && row.payment_status === "paid"));
   const detail = await status(await request(base + "/" + partial.id, f.token), 200);
@@ -6682,26 +6894,89 @@ test("Admin sale form supports branch-only invoices, dated partial payments and 
   assert.deepEqual((await prepare("PRAGMA foreign_key_check").all()).results, []);
 });
 
+test("Control cancels unpaid pending sales with permission and preserves their history", async () => {
+  const f = await saleTypeFixture("admin-sale-cancellation");
+  const base = setup + "/sales";
+  const options = await status(await request(base + "/form-options", f.token), 200);
+  const context = await status(await request(base + "/form-context?branch_id=" + f.branch, f.token), 200);
+  const body = {
+    branch_id: f.branch, customer_id: options.customers.find(row => row.is_walk_in).id,
+    sale_type: "take_away", posting_date: context.business_date, apply_tax: false,
+    lines: [{ ...f.line, line_key: "cancel-item" }],
+  };
+  const create = (payments = []) => request(base, f.token, "POST", { ...body, payments }, randomUUID()).then(response => status(response, 201));
+  const sale = await create();
+  const payment = amount => ({ id: randomUUID(), ...f.tender(amount), payment_date: context.business_date });
+  const partial = await create([payment(50)]);
+  const paid = await create([payment(200)]);
+  const profile = await f.profile("Register");
+  const native = await write(await start(profile, f.discovery), "/sales", { sale_type: "take_away", lines: [f.line] });
+  const detail = (id, token = f.token) => request(base + "/" + id, token).then(response => status(response, 200));
+  const cancel = (row, { token = f.token, revision = row.revision, key = randomUUID() } = {}) =>
+    request(base + "/" + row.id + "/cancel", token, "POST", { revision, reason: "Created by mistake" }, key);
+  assert.equal((await detail(sale.id)).can_cancel, true);
+  for (const ineligible of [partial, paid, native]) {
+    assert.equal((await detail(ineligible.id)).can_cancel, false);
+    assert.equal((await status(await cancel(ineligible), 409)).code, "SALE_NOT_CANCELLABLE");
+  }
+  assert.equal((await status(await cancel(sale, { revision: sale.revision + 1 }), 409)).code, "BILL_CHANGED");
+
+  const manager = "admin-sale-cancellation-manager";
+  await account(manager, f.business, "manager");
+  const managerToken = (await status(await request("/api/auth/login", null, "POST", {
+    email: emailFor(manager), passwordProof: proofFor(emailFor(manager)), authVersion: version,
+  }), 200)).token;
+  assert.equal((await detail(sale.id, managerToken)).can_cancel, false);
+  assert.equal((await status(await cancel(sale, { token: managerToken }), 403)).code, "PERMISSION_DENIED");
+  await prepare("UPDATE users SET permissions=? WHERE id=?", JSON.stringify({ allow_void_bill: true }), manager).run();
+  assert.equal((await detail(sale.id, managerToken)).can_cancel, true);
+
+  const activityPath = `/api/admin/workspace-home?branchId=${f.branch}&includeActivity=1`;
+  const before = await status(await request(activityPath, f.token), 200);
+  const key = randomUUID();
+  const result = await status(await cancel(sale, { key, token: managerToken }), 200);
+  assert.deepEqual(result, { id: sale.id, status: "cancelled" });
+  assert.deepEqual(await status(await cancel(sale, { key, token: managerToken }), 200), result);
+  const saved = await detail(sale.id);
+  assert.equal(saved.can_cancel, false);
+  assert.equal(saved.sale.status, "cancelled");
+  assert.equal(saved.sale.revision, sale.revision + 1);
+  assert.equal(saved.sale.reason, "Created by mistake");
+  assert.equal(saved.lines[0].status, "cancelled");
+  const after = await status(await request(activityPath, f.token), 200);
+  assert.equal(after.counts.pendingSales, before.counts.pendingSales - 1);
+  assert.ok(!after.activity.pendingSales.some(row => row.id === sale.id));
+  const history = await status(await request(base + "?status=cancelled", f.token), 200);
+  assert.ok(history.sales.some(row => row.id === sale.id));
+});
+
 test("new custom sale types can submit and pay without a table while profile restrictions remain enforced",async()=>{
   const f=await saleTypeFixture('sale-types-custom-counter');
   const profile=await f.profile('Custom counter',{table_mode:'required',allowed_sale_types:null});
   const restricted=await f.profile('Restricted counter',{table_mode:'required',allowed_sale_types:['pickup']});
+  const optional=await f.profile('Optional tables',{table_mode:'optional'});
   const token=await start(profile,f.discovery);
+  const optionalToken=await start(optional,f.discovery);
   const current=await f.manage();
   await f.manage('PUT',{revision:current.revision,sale_types:[...current.sale_types,
     {code:'drive_through',name:'Drive Through',enabled:true},
+    {code:'table_service',name:'Table Service',enabled:true,require_table:true},
     {code:'catering',name:'Catering',enabled:false},
   ]});
   assert.ok((await read(token,'/context')).allowed_sale_types.some(type=>type.code==='drive_through'));
-  for(const sale_type of ['dine_in','catering','unknown_type'])
+  assert.equal((await write(token,'/sales',{sale_type:'dine_in',table_id:null,lines:[f.line]})).table_id,null);
+  await write(optionalToken,'/sales',{sale_type:'table_service',table_id:null,lines:[f.line]},400);
+  for(const sale_type of ['table_service','catering','unknown_type'])
     await write(token,'/sales',{sale_type,table_id:null,lines:[f.line]},400);
   const restrictedToken=await start(restricted,f.discovery);
   await write(restrictedToken,'/sales',{sale_type:'drive_through',table_id:null,lines:[f.line]},400);
   const bill=await write(token,'/sales',{sale_type:'drive_through',table_id:null,lines:[f.line]});
   const submitted=await write(token,'/sales/'+bill.id+'/submit',{revision:bill.revision},200);
-  const paid=await write(token,'/sales/'+bill.id+'/checkout',{
+  const payment={
     revision:submitted.revision,expected_total_minor:submitted.total_minor,payments:[f.tender(submitted.total_minor)],
-  },200);
+  };
+  await write(token,'/sales/'+bill.id+'/checkout',{...payment,sale_type:'table_service'},400);
+  const paid=await write(token,'/sales/'+bill.id+'/checkout',payment,200);
   assert.equal(paid.sale_type,'drive_through');
   assert.equal(paid.table_id,null);
 });
@@ -6887,8 +7162,11 @@ test("offline sale imports retain known disabled types and validate unknown type
   assert.equal((await write(token,"/store-operations",event(2,legacy))).sale_type,"take_away");
   const tableless = { ...payload, table_mode: "required", table_id: null };
   await write(token, "/store-operations", event(3, { ...tableless, sale_type: "dine_in" }), 400);
+  await write(token, "/store-operations", event(3, { ...tableless, sale_type_requires_table: true }), 400);
   assert.equal((await write(token, "/store-operations", event(3, tableless))).sale_type, "pickup");
-  await write(token,"/store-authority",{epoch,last_sequence:3},200,randomUUID(),"DELETE");
+  const noTableRequired = { ...tableless, sale_type: "dine_in", sale_type_requires_table: false };
+  assert.equal((await write(token, "/store-operations", event(4, noTableRequired))).sale_type, "dine_in");
+  await write(token,"/store-authority",{epoch,last_sequence:4},200,randomUUID(),"DELETE");
 });
 
 
@@ -7191,7 +7469,8 @@ test("profile allowed sale types reject new selections while saved bills and pen
   const queued=await f.patch(profile,{allowed_sale_types:["dine_in"]});
   assert.deepEqual(queued.config.allowed_sale_types,["dine_in","take_away"]);
   assert.deepEqual(queued.pending_config.allowed_sale_types,["dine_in"]);
-  assert.deepEqual((await read(token,"/context")).allowed_sale_types.map(type=>type.code),["dine_in","take_away"]);
+  assert.deepEqual((await read(token,"/context")).allowed_sale_types.map(type=>type.code),["dine_in"]);
+  await write(token,"/sales",{lines:[f.line],sale_type:"take_away"},400);
   const paid=await write(token,"/sales/"+sale.id+"/checkout",{revision:sale.revision,expected_total_minor:sale.total_minor,payments:[f.tender(sale.total_minor)]},200);
   assert.equal(paid.sale_type,"take_away");
   assert.deepEqual((await read(token,"/context")).allowed_sale_types.map(type=>type.code),["dine_in"]);
@@ -7201,7 +7480,7 @@ test("profile allowed sale types reject new selections while saved bills and pen
   assert.equal(reversal.sale_type,"take_away");
 });
 
-test("sale choices and delivery defaults remain staged until the open cashier shift closes", async () => {
+test("POS reload applies sale choices and delivery defaults while a cashier shift is open", async () => {
   const f=await saleTypeFixture("sale-choice-staging");
   const profile=await f.profile("Staged choices",{cashier_shift_enabled:true,default_sale_type:"pickup",
     allowed_sale_types:["pickup","delivery"]});
@@ -7210,13 +7489,20 @@ test("sale choices and delivery defaults remain staged until the open cashier sh
   const queued=await f.patch(profile,{allowed_sale_types:["dine_in"],default_sale_type:"dine_in",default_delivery_company:null});
   assert.equal(queued.config.default_sale_type,"pickup");
   assert.equal(queued.pending_config.default_sale_type,"dine_in");
-  const current=await read(token,"/context");
-  assert.equal(current.profile.config.default_sale_type,"pickup");
-  assert.deepEqual(current.allowed_sale_types.map(type=>type.code),["delivery","pickup"]);
-  assert.equal(current.profile.config.default_delivery_company,f.deliveryCompany.id);
+  const response=await request(prefix+"/context",token);
+  assert.equal(response.headers.get("cache-control"),"private, no-store");
+  const current=await status(response,200);
+  assert.equal(current.cashier_shift.id,shift.id);
+  assert.equal(current.profile.config.default_sale_type,"dine_in");
+  assert.deepEqual(current.profile.config.allowed_sale_types,["dine_in"]);
+  assert.deepEqual(current.allowed_sale_types.map(type=>type.code),["dine_in"]);
+  assert.equal(current.profile.config.default_delivery_company,null);
   const listed=await listedProfile(profile.id,f.discovery);
-  assert.equal(listed.config.default_sale_type,"pickup");
-  assert.equal(listed.config.default_delivery_company,f.deliveryCompany.id);
+  assert.equal(listed.config.default_sale_type,"dine_in");
+  assert.equal(listed.config.default_delivery_company,null);
+  const sale=await write(token,"/sales",{lines:[f.line]});
+  assert.equal(sale.sale_type,"dine_in");
+  await write(token,"/sales/"+sale.id+"/cancel",{revision:sale.revision,reason:"Test"},200);
   await closeShift(token,shift,await reconciliation(token,shift));
   const promoted=await read(token,"/context");
   assert.equal(promoted.profile.config.default_sale_type,"dine_in");
@@ -7377,6 +7663,10 @@ test("delivery company JSON CRUD preserves business settings and validates owned
 
 test("table-required registers submit and close off-premise sales without a table", async () => {
   const f = await deliveryFixture("off-premise-orders");
+  const types = await f.manage();
+  await f.manage("PUT", { revision: types.revision, sale_types: types.sale_types.map(
+    type => ({ ...type, require_table: type.code === "dine_in" }),
+  ) });
   const profile = await f.profile("Mixed register", { table_mode: "required", default_delivery_company: null });
   const token = await start(profile, f.discovery);
   await write(token, "/sales", { lines: [f.line], sale_type: "dine_in" }, 400);
@@ -8144,6 +8434,7 @@ test('Control module visibility persists independently of pages and blocks modul
   const profile=await f.profile('Module independent POS'),posToken=await start(profile,f.discovery);
   assert.ok((await access()).includes('bookings'));assert.ok((await access()).includes('telegramNotifications'));
   assert.ok((await access()).includes('branches'), 'Branches inherit existing Business plan access');
+  assert.ok((await access()).includes('employeeOverview'), 'Employees inherit Business plan access');
   await status(await request('/api/admin/bookings',f.token),200);
   assert.deepEqual(await set(['menu']),{disabledControlPages:['priceLists'],disabledControlModules:['menu']});
   let detail=await rpc('detail');assert.deepEqual(detail.business.disabledControlModules,['menu']);assert.deepEqual(detail.business.disabledControlPages,['priceLists']);
@@ -8158,6 +8449,9 @@ test('Control module visibility persists independently of pages and blocks modul
   for(const path of ['/api/admin/users','/api/admin/users/options','/api/admin/business','/api/admin/telegram-notifications'])
     assert.equal((await status(await request(path,f.token),403)).code,'CONTROL_PAGE_DISABLED');
   assert.ok((await access()).every(page=>!['business','users','telegramNotifications'].includes(page)));
+  assert.ok((await access()).includes('employeeOverview'), 'Employee Management has independent module visibility');
+  await set(['employees']);
+  assert.equal((await status(await request('/api/admin/employees/overview',f.token),403)).code,'CONTROL_PAGE_DISABLED');
   await set(['service']);
   for(const path of ['/api/admin/bookings','/api/admin/orders'])assert.equal((await status(await request(path,f.token),403)).code,'CONTROL_PAGE_DISABLED');
   assert.ok((await access()).every(page=>!['orders','bookings'].includes(page)));
@@ -8171,7 +8465,7 @@ test('Control module visibility persists independently of pages and blocks modul
   for(const invalid of [['design'],['menu','menu'],'menu',null,[1]])await set(invalid,['priceLists'],400);
   await rpc('set',{disabledControlPages:[],disabledControlModules:[]},403,'');
   assert.deepEqual((await rpc('detail')).business.disabledControlModules,['service']);
-  await set(['menu','service','selling','business']);assert.deepEqual(await access(),[]);
+  await set(['menu','service','selling','employees','business']);assert.deepEqual(await access(),[]);
   await read(posToken,'/context');
   assert.deepEqual(await access(other.token),otherBefore);
   await set([]);detail=await rpc('detail');assert.deepEqual(detail.business.disabledControlPages,['priceLists']);

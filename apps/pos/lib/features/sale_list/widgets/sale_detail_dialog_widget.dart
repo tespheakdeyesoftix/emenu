@@ -24,7 +24,9 @@ String salesActivityLabel(
 ) {
   final local = tz.TZDateTime.from(time, zone);
   final format = MaterialLocalizations.of(context);
-  return '${format.formatShortDate(local)} · '
+  return '${local.day.toString().padLeft(2, '0')}/'
+      '${local.month.toString().padLeft(2, '0')}/'
+      '${local.year.toString().padLeft(4, '0')} · '
       '${format.formatTimeOfDay(TimeOfDay.fromDateTime(local))}';
 }
 

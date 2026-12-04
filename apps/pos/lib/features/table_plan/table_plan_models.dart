@@ -8,6 +8,23 @@ const tablePlanMinHeight = 48.0;
 
 enum TablePlanShape { rectangle, roundedRectangle, circle, oval }
 
+enum TableRemovalMode { disable, delete }
+
+typedef TableAppearance = ({TablePlanShape shape, String? color});
+
+TableAppearance tableAppearanceFromRow(Json table) {
+  final appearance = table['layout_appearance'];
+  return (
+    shape: TablePlanShape.values.firstWhere(
+      (shape) => appearance is Map && shape.wireName == appearance['shape'],
+      orElse: () => TablePlanShape.roundedRectangle,
+    ),
+    color: appearance is Map
+        ? tablePlanColor(appearance['background_color'])
+        : null,
+  );
+}
+
 enum TablePlanBackground {
   plain,
   wood,

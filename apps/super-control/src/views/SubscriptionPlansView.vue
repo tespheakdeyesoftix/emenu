@@ -137,7 +137,7 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { controlPageIds, controlPages, sellingControlPages, type ControlPage } from "../../../../shared/controlPages";
+import { controlPageIds, controlPages, employeeControlPages, sellingControlPages, type ControlPage } from "../../../../shared/controlPages";
 import { MAX_DAILY_ORDERS, planPrice, type ManagedPlan, type PlanLimits, type PlanPos } from "../../../../shared/subscriptionPlans";
 import { api, loadSubscriptionPlans } from "../api";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
@@ -154,7 +154,7 @@ const error = ref("");
 const assigned = ref(0);
 const wasArchived = ref(false);
 const endpoint = "/api/super/subscription-plans";
-const planControlPages = controlPageIds.filter((page) => !sellingControlPages.includes(page));
+const planControlPages = controlPageIds.filter((page) => !sellingControlPages.includes(page) && !employeeControlPages.includes(page));
 const limitFields = [
   { key: "users", label: "Users (including owner)", min: 1, max: undefined, placeholder: "Unlimited" },
   { key: "branches", label: "Branches", min: 1, max: undefined, placeholder: "Unlimited" },

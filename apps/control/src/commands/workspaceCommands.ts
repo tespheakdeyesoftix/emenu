@@ -1,6 +1,7 @@
 import {
   controlPageIds,
   controlPages,
+  employeeSettingsControlPages,
   type ControlPage,
 } from "../../../../shared/controlPages";
 import {
@@ -68,6 +69,7 @@ const aliases: Partial<Record<ControlPage, string>> = {
   telegramNotifications: "telegram bot token chat id notifications alerts",
 };
 const settingsPages = new Set<ControlPage>([
+  ...employeeSettingsControlPages,
   "users",
   "business",
   "tags",
@@ -365,6 +367,7 @@ export const workspaceSearchText = {
       menu: "Menu",
       service: "Services",
       selling: "Selling",
+      employees: "Employee Management",
       business: "Business",
     },
   },
@@ -389,6 +392,7 @@ export const workspaceSearchText = {
       menu: "ម៉ឺនុយ",
       service: "សេវាកម្ម",
       selling: "ការលក់",
+      employees: "គ្រប់គ្រងបុគ្គលិក",
       business: "អាជីវកម្ម",
     },
   },

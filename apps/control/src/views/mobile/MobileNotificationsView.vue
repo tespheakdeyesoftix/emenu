@@ -14,7 +14,6 @@
     </template>
   </MobileWorkspaceHeader>
   <div class="mx-auto max-w-xl space-y-4 pb-2">
-    <DefaultBranchSelector />
     <Alert
       v-if="failed"
       theme="red"
@@ -87,20 +86,25 @@
                 class="!h-auto !min-h-14 w-full !justify-between !gap-2 !rounded-xl !px-2 !py-2.5 text-start [&>span.truncate]:min-w-0 [&>span.truncate]:flex-1 [&>span.truncate]:whitespace-normal"
               >
                 <span class="block break-words text-base font-semibold text-ink-gray-9">
-                  {{ group.id === "todaysBookings" ? item.detail : item.reference }}
+                  {{ itemTitle(group.id, item) }}
                 </span>
                 <span class="mt-0.5 block break-words text-xs leading-normal text-ink-gray-6">
                   {{ itemSubtitle(group.id, item) }}
                 </span>
                 <template #suffix>
-                  <span class="max-w-[44%] break-words text-end">
+                  <div class="min-w-0 max-w-[44%] break-words text-end">
                     <strong
                       v-if="item.amountMinor !== undefined && item.currency"
                       class="block text-sm-semibold tabular-nums text-ink-gray-9"
                     >{{ formatPosAmount(item.amountMinor, item.currency) }}</strong>
                     <strong v-else-if="item.time" class="block text-sm-semibold tabular-nums text-ink-gray-9">{{ item.time }}</strong>
-                    <span class="block text-xs leading-normal text-ink-gray-6">{{ statusText(group.id, item.status) }}</span>
-                  </span>
+                    <Badge
+                      size="sm"
+                      :theme="statusTheme(group.id, item.status)"
+                      :label="statusText(group.id, item.status)"
+                      class="mt-1 !h-auto min-h-5 max-w-full !whitespace-normal break-words py-0.5 !leading-snug"
+                    />
+                  </div>
                   <ChevronRight :size="15" aria-hidden="true" class="shrink-0 text-ink-gray-5" />
                 </template>
               </Button>
@@ -128,7 +132,7 @@
 </template>
 
 <script setup lang="ts">
-import { Alert, Button, LoadingText } from "frappe-ui";
+import { Alert, Badge, Button, LoadingText } from "frappe-ui";
 import { ChevronRight, CircleCheck } from "lucide-vue-next";
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
@@ -138,16 +142,18 @@ import {
   type WorkspaceActivityGroup,
   type WorkspaceActivityItem,
 } from "../../../../../shared/workspaceHome";
-import DefaultBranchSelector from "../../components/DefaultBranchSelector.vue";
 import MobileWorkspaceHeader from "../../components/MobileWorkspaceHeader.vue";
 import { useWorkspaceShell } from "../../composables/workspaceShellContext";
 import { formatPosAmount } from "../../utils/currency";
-import { formatBusinessDate } from "../../utils/salesTable";
+import { saleReferenceLabel } from "../../utils/saleReference";
+import { formatBusinessDate, saleStatusTheme } from "../../utils/salesTable";
 import { activityAppearance, activityRoute } from "../../utils/workspaceActivity";
 import { useBookingText } from "../bookings/bookingLabels";
+import { useBookingColors } from "../bookings/useBookingColors";
 
 const { t } = useI18n();
 const bookingText = useBookingText();
+const { bookingStatusThemes } = useBookingColors();
 const { home: { branchId, summary, loading, failed, total, retry } } = useWorkspaceShell();
 const selected = ref<WorkspaceActivityGroup | "all">("all");
 const groups = computed(() => workspaceActivityGroups.flatMap((id) => {
@@ -166,6 +172,13 @@ const filters = computed(() => [
   ...groups.value.map(({ id, count }) => ({ id, count, label: t(`mobileWorkspace.filter.${id}`) })),
 ]);
 
+function itemTitle(group: WorkspaceActivityGroup, item: WorkspaceActivityItem) {
+  if (group === "todaysBookings") return item.detail;
+  if (group === "pendingSales")
+    return saleReferenceLabel({ id: item.id, document_number: item.reference });
+  return item.reference;
+}
+
 function itemSubtitle(group: WorkspaceActivityGroup, item: WorkspaceActivityItem) {
   const detail = group === "todaysBookings"
     ? t("mobileWorkspace.guests", { count: item.guests ?? 0 }, item.guests ?? 0)
@@ -177,5 +190,11 @@ function statusText(group: WorkspaceActivityGroup, status: string) {
   if (group === "todaysBookings") return bookingText.status(status as HostStatus);
   const key = group === "pendingSales" ? "selling.statuses" : "pages.orders.statuses";
   return t(`${key}.${status}`);
+}
+
+function statusTheme(group: WorkspaceActivityGroup, status: string) {
+  if (group === "todaysBookings") return bookingStatusThemes.value[status as HostStatus] ?? "gray";
+  if (group === "pendingSales") return saleStatusTheme(status);
+  return status === "submitted" ? "amber" : "gray";
 }
 </script>

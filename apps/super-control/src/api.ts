@@ -1,6 +1,7 @@
 import type { ControlModule } from "../../../shared/controlNavigation";
 import type { ControlPage } from "../../../shared/controlPages";
 import type { ManagedPlan } from "../../../shared/subscriptionPlans";
+import type { BusinessClassification } from "../../../shared/businessTypes";
 
 export type SessionIdentity = { email: string };
 export type PosIntegration = {
@@ -82,7 +83,7 @@ export type OrderingSettings = {
   hourlyDeviceOrderLimit: number;
 };
 export type BusinessDetail = {
-  business: BusinessListItem & OrderingSettings & {
+  business: BusinessListItem & OrderingSettings & BusinessClassification & {
     subscriptionPlanId: string | null;
     tagline: string;
     description: string;

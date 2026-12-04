@@ -73,15 +73,12 @@ class SaleListController extends GetxController {
     if (vertical.hasClients) vertical.jumpTo(0);
   }
 
-  void nextPage() {
-    if (limit.value < resultCount) limit.value += 20;
-  }
-
   void scrollChanged() {
-    if (vertical.hasClients &&
-        vertical.position.extentAfter < 96 &&
-        vertical.offset > 0) {
-      nextPage();
+    if (limit.value < resultCount &&
+        vertical.hasClients &&
+        vertical.position.hasContentDimensions &&
+        vertical.position.extentAfter < 96) {
+      limit.value += 20;
     }
   }
 

@@ -274,10 +274,13 @@
     @close="closeSaleDetail"
     @select="openSaleDetail"
     @edit="editSale"
+    @record-payment="editSale($event, true)"
+    @cancelled="saleSaved"
   />
   <ComSaleForm
     v-if="saleFormOpen"
     :sale-id="editingSaleId || undefined"
+    :start-with-payment="startWithPayment"
     @close="closeSaleForm"
     @saved="saleSaved"
   />
@@ -538,6 +541,7 @@ const {
   pageActions,
   saleFormOpen,
   editingSaleId,
+  startWithPayment,
   openNewSale,
   editSale,
   closeSaleForm,

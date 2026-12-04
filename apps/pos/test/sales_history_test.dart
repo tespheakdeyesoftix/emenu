@@ -10,6 +10,7 @@ import 'package:emenu_pos/features/sale_list/sale_list_screen.dart';
 import 'package:emenu_pos/features/sale_list/sale_list_binding.dart';
 import 'package:emenu_pos/features/sale_list/sale_list_controller.dart';
 import 'package:emenu_pos/features/sales/sale_binding.dart';
+import 'package:emenu_pos/shared/app_theme.dart';
 import 'package:emenu_pos/ui/translations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -52,8 +53,9 @@ Json hostedSale(String id, {int total = 500, String currency = 'USD'}) => {
 };
 
 class HistoryRegister extends RegisterController {
-  HistoryRegister(super.database);
+  HistoryRegister(super.database, {this.serverRows});
 
+  final List<Json>? serverRows;
   bool serverUnavailable = false;
   Completer<Json>? pendingServer;
   Completer<Json>? pendingDetail;
@@ -94,7 +96,7 @@ class HistoryRegister extends RegisterController {
     }
     final rows = [
       hostedSale('possale_aaaaaaaa'),
-      {...hostedSale('possale_bbbbbbbb'), 'status': 'open'},
+      {...hostedSale('possale_bbbbbbbb'), 'status': 'submitted'},
     ];
     if (saleId != null) {
       return {
@@ -132,7 +134,7 @@ class HistoryRegister extends RegisterController {
       if (serverPage == null)
         ...const RegisterHistory().toJson()
       else
-        'sales': rows,
+        'sales': serverRows ?? rows,
     };
   }
 }
@@ -255,9 +257,14 @@ void main() {
     },
   );
 
-  Future<HistoryRegister> openHistory(WidgetTester tester, Size size) async {
+  Future<HistoryRegister> openHistory(
+    WidgetTester tester,
+    Size size, {
+    List<Json>? serverRows,
+  }) async {
     final register = HistoryRegister(
       RegisterDatabase(NativeDatabase.memory()),
+      serverRows: serverRows,
     );
     addTearDown(() async {
       Get.reset();
@@ -298,6 +305,7 @@ void main() {
     await tester.pumpWidget(
       GetMaterialApp(
         translations: PosTranslations(),
+        theme: AppTheme.light,
         locale: const Locale('en'),
         supportedLocales: const [Locale('en'), Locale('km')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -375,6 +383,56 @@ void main() {
       TargetPlatform.android,
       TargetPlatform.iOS,
     }),
+  );
+
+  testWidgets(
+    'compact Sales cards load remaining sales without a paging footer',
+    (tester) async {
+      await openHistory(
+        tester,
+        const Size(390, 800),
+        serverRows: [
+          for (var i = 1; i <= 25; i++)
+            {
+              ...hostedSale('sale-${i.toString().padLeft(2, '0')}'),
+              'document_number': 'INV-$i',
+              'table_label': 'Table 6',
+              if (i == 1) 'reversed_by_sale_id': 'reversal',
+            },
+        ],
+      );
+      final controller = Get.find<SaleListController>();
+      final grid = find.byType(GridView);
+      final card = find.ancestor(
+        of: find.text('INV-1'),
+        matching: find.byType(Card),
+      );
+      int? displayedCount() =>
+          tester.widget<GridView>(grid).childrenDelegate.estimatedChildCount;
+      expect(tester.getSize(card).height, lessThan(140));
+      expect(find.textContaining('18/11/2026'), findsWidgets);
+      expect(find.text('Reversed'), findsOneWidget);
+      expect(find.textContaining('Show more'), findsNothing);
+      expect(displayedCount(), 20);
+
+      controller.vertical.jumpTo(controller.vertical.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(displayedCount(), 25);
+
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      controller.firstPage();
+      await tester.pumpAndSettle();
+      expect(find.text('Reversed'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+      tester.view.physicalSize = const Size(1540, 1100);
+      controller.cards.value = true;
+      await tester.pumpAndSettle();
+      expect(displayedCount(), 25);
+      await tester.pumpWidget(const SizedBox());
+    },
   );
 
   testWidgets(

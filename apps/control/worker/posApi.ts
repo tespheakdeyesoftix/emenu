@@ -1,3 +1,4 @@
+import { manageRegisterTable } from "./posTableManagement";
 import {posBookings} from "./posBookings";
 import { branchScopedEnvironment } from "./branchAccess";
 import { bookingEnabled, bookingPolicyJoins } from "./bookingSettings";
@@ -90,7 +91,7 @@ import {
 } from "./posApiShifts";
 import { openOperatorAdmin, openSetupAdmin } from "./posSetupAdmin";
 import { posPlanEnabled } from "./subscriptionPlans";
-import { readTableGroups, tableGroupLayout, tableGroupImage } from "./posTableLayouts";
+import { createRegisterTable, createRegisterTableGroup, readTableGroups, reorderRegisterTableGroups, tableGroupLayout, tableGroupImage } from "./posTableLayouts";
 
 function unauthenticated(): never {
   throw new PosError(401, "INVALID_POS_SESSION", "Sign in to the POS API");
@@ -361,7 +362,7 @@ async function authenticate(request: Request, db: D1Database) {
 export async function authenticatePosSessionHash(db: D1Database, tokenHash: string) {
   const identity = await sql(
     db,
-    `SELECT s.business_id,b.name AS business_name,b.logo_url AS business_logo_url,s.user_id,u.display_name,u.permissions,m.role,s.profile_id,
+    `SELECT s.business_id,b.name AS business_name,b.business_type,b.business_type_group,b.logo_url AS business_logo_url,s.user_id,u.display_name,u.permissions,m.role,s.profile_id,
     b.timezone,b.currency,${posExchangeRateSql()} AS secondary_exchange_rate,b.menu_cache_version AS catalog_version,b.customer_directory_version,b.online_orders_version,b.pricing_mode,
     b.default_price_list_id,s.credential_version,s.token_hash,sub.status AS subscriptionStatus,
     sub.current_period_end_at AS currentPeriodEndAt,
@@ -449,7 +450,9 @@ export async function activeProfile(db: D1Database, identity: PosIdentity) {
     );
   const profile = await sql(
     db,
-    `SELECT ${profileColumns},b.pos_feature_setting FROM pos_profiles p JOIN branches b ON b.id=p.branch_id
+    `SELECT ${profileColumns},b.pos_feature_setting,
+      b.business_type AS branch_business_type,b.business_type_group AS branch_business_type_group
+    FROM pos_profiles p JOIN branches b ON b.id=p.branch_id AND b.business_id=p.business_id
     WHERE p.business_id=? AND p.id=? AND p.is_active=1 AND b.is_active=1 AND ${managerOrGrant}
       AND EXISTS (SELECT 1 FROM memberships access WHERE access.business_id=p.business_id AND access.user_id=?4
         AND (access.role='owner' OR access.branch_access_restricted=0 OR EXISTS (
@@ -459,7 +462,7 @@ export async function activeProfile(db: D1Database, identity: PosIdentity) {
     identity.profile_id,
     identity.role,
     identity.user_id,
-  ).first<PosProfile & { pos_feature_setting: string }>();
+  ).first<PosProfile & { pos_feature_setting: string; branch_business_type: string; branch_business_type_group: string }>();
   if (!profile)
     throw new PosError(
       403,
@@ -492,7 +495,7 @@ async function tables(context: PosContext, url: URL, showBookings: boolean) {
       JOIN branch_booking_settings bs ON bs.business_id=b.id
       WHERE ?7 AND b.id=?2 AND bs.branch_id=?3 AND bs.enabled=1 AND (${bookingEnabled})
     )
-    SELECT t.id,t.code,t.label,t.group_id,g.name AS group_name,
+    SELECT t.id,t.code,t.label,t.group_id,g.name AS group_name,t.layout_appearance,
     s.id AS open_sale_id,s.guest_cover,bk.arrival_at AS booking_arrival_at,bk.pax AS booking_pax,
     CASE WHEN bk.id IS NOT NULL THEN json_object(
       'id',bk.id,'status',bk.status,'arrivalDate',bk.arrival_date,'arrivalTime',bk.arrival_time,
@@ -529,13 +532,14 @@ async function tables(context: PosContext, url: URL, showBookings: boolean) {
   );
   return respond({
     ...result,
-    tables: (result.tables as { booking: string | null; pending_sales: string }[]).map(row => {
+    tables: (result.tables as { booking: string | null; pending_sales: string; layout_appearance: string | null }[]).map(row => {
       const pending = JSON.parse(row.pending_sales) as {
         id: string; status: string; guest_cover: number | null; total_minor: number;
       }[];
       return {
         ...row,
         booking: row.booking === null ? null : JSON.parse(row.booking),
+        layout_appearance: row.layout_appearance === null ? null : JSON.parse(row.layout_appearance),
         pending_sales: pending,
         submitted_sales: pending
           .filter(sale => sale.status === "submitted" || sale.status === "bill_requested")
@@ -556,12 +560,16 @@ function posProfileView(profile: PosProfile, origin: string) {
   const pending: ProfileConfig | null = profile.pending_config_json
     ? JSON.parse(profile.pending_config_json)
     : null;
+  const { allowed_sale_types, default_sale_type, default_delivery_company } = registerConfig(profile);
   const { tax_mode, tax_rate_bps, ...taxSettings } = registerTaxSettings(profile);
   return {
     ...settings,
     config: {
       ...config,
       sale_document_number_on: saleNumberTiming(settings.config, pending),
+      allowed_sale_types: allowed_sale_types ?? null,
+      default_sale_type,
+      default_delivery_company: default_delivery_company ?? null,
       prompt_guest_cover: pending?.prompt_guest_cover ?? config.prompt_guest_cover,
       // Order intake visibility can change without closing accounting sessions.
       accept_online_order: pending?.accept_online_order ?? config.accept_online_order,
@@ -589,6 +597,12 @@ export function registerConfig(profile: PosProfile): ProfileConfig {
     catalog_mode: pending.catalog_mode,
     selected_ids: pending.selected_ids ?? null,
     default_menu_id: pending.default_menu_id ?? null,
+    // Sale choices can refresh during an open shift or while a bill is open.
+    allowed_sale_types: pending.allowed_sale_types === undefined ? active.allowed_sale_types : pending.allowed_sale_types,
+    default_sale_type: pending.default_sale_type ?? active.default_sale_type,
+    default_delivery_company: pending.default_delivery_company === undefined
+      ? active.default_delivery_company
+      : pending.default_delivery_company,
   };
 }
 
@@ -669,7 +683,7 @@ export async function handlePosApi(
       });
     }
 
-    const profile = await activeProfile(db, identity);
+    const { branch_business_type, branch_business_type_group, ...profile } = await activeProfile(db, identity);
     const features = readPosFeatureSetting(profile.pos_feature_setting);
     const requireFeature = (feature: keyof typeof features) => {
       if (!features[feature]) throw new PosError(403, "POS_FEATURE_DISABLED", "This POS feature is disabled for this branch");
@@ -876,6 +890,8 @@ export async function handlePosApi(
         business: {
           id: identity.business_id,
           name: identity.business_name,
+          business_type: identity.business_type,
+          business_type_group: identity.business_type_group,
           sale_types: saleTypes.types,
           delivery_companies: deliveryCompanies.companies,
           timezone: identity.timezone,
@@ -884,6 +900,12 @@ export async function handlePosApi(
           // Display precision only; POS storage remains USD cents and whole KHR.
           currency_precision: { USD: 2, KHR: 0 },
           secondary_exchange_rate: posExchangeRateString(identity.secondary_exchange_rate),
+        },
+        branch: {
+          id: profile.branch_id,
+          name: profile.branch_name,
+          business_type: branch_business_type,
+          business_type_group: branch_business_type_group,
         },
         pos_feature_setting: features,
         delivery_companies: deliveryCompanies.companies.filter(company=>company.enabled),
@@ -901,6 +923,9 @@ export async function handlePosApi(
           mini_apps: true,
           additional_table_bills: true,
           table_layout_config: true,
+          table_creation: true,
+          table_group_management: true,
+          table_management: true,
           table_bill_changes: true,
           split_bill: true,
           repeat_bill_split: true,
@@ -955,18 +980,29 @@ export async function handlePosApi(
         : methodNotAllowed();
     const layoutImage = path.match(/^\/table-groups\/([a-zA-Z0-9_-]{1,80})\/layout\/images(?:\/([0-9a-f]{64}))?$/);
     if (layoutImage) return await tableGroupImage(context, request, layoutImage[1], layoutImage[2], readOnly, env);
-    if (path === "/table-groups")
-      return request.method === "GET"
-        ? await readTableGroups(context, url)
+    if (path === "/table-groups") {
+      if (request.method === "GET") return await readTableGroups(context, url);
+      if (request.method === "POST") return await createRegisterTableGroup(context, request, readOnly);
+      return methodNotAllowed();
+    }
+    if (path === "/table-groups/order")
+      return request.method === "PUT"
+        ? await reorderRegisterTableGroups(context, request, readOnly)
         : methodNotAllowed();
     const tableLayout = path.match(/^\/table-groups\/([a-zA-Z0-9_-]{1,80})\/layout$/);
     if (tableLayout)
       return ["GET", "PUT"].includes(request.method)
         ? await tableGroupLayout(context, request, tableLayout[1], readOnly, env)
         : methodNotAllowed();
-    if (path === "/tables")
-      return request.method === "GET"
-        ? await tables(context, url, features.booking)
+    if (path === "/tables") {
+      if (request.method === "GET") return await tables(context, url, features.booking);
+      if (request.method === "POST") return await createRegisterTable(context, request, readOnly);
+      return methodNotAllowed();
+    }
+    const tableManagement = path.match(/^\/tables\/([a-zA-Z0-9_-]{1,80})(\/removal)?$/);
+    if (tableManagement)
+      return (tableManagement[2] ? request.method === "GET" : ["PUT", "DELETE"].includes(request.method))
+        ? await manageRegisterTable(context, request, tableManagement[1], readOnly)
         : methodNotAllowed();
     const customerPhoto = path.match(/^\/customers\/([a-zA-Z0-9_-]{1,80})\/photo$/);
     if (customerPhoto)

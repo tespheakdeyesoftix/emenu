@@ -26,11 +26,13 @@ void main() {
     addTearDown(api.close);
     final first = await api.catalog('token');
     first['products'].clear();
+    await api.catalog('token', menuId: 'menu');
     final warm = await api.catalog('token');
     expect(jsonRows(warm['products']).map((row) => row['id']), ['1', '2']);
-    expect(pages, ['1', '2', '1']);
+    await api.catalog('token', menuId: 'menu');
+    expect(pages, ['1', '2', '1', '2', '1', '1']);
     await api.catalog('another-token');
-    expect(pages, ['1', '2', '1', '1', '2']);
+    expect(pages, ['1', '2', '1', '2', '1', '1', '1', '2']);
   });
 
   test('publishing between catalog pages restarts the download', () async {

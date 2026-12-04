@@ -29,8 +29,10 @@ export type AdminSaleRow = Record<string, any> & {
   branch_id: string;
   profile_id: string | null;
   revision: number;
+  created_source: "admin" | "pos";
   origin: "admin" | "pos";
   status: string;
+  reverses_sale_id: string | null;
   currency: "USD" | "KHR";
   secondary_exchange_rate: string;
   total_minor: number;

@@ -1,3 +1,5 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -13,85 +15,94 @@ class OnlineOrderScreen extends GetView<OnlineOrderController> {
     final service = controller.service;
     final rows = controller.filtered;
     final theme = Theme.of(context);
+    final scrollBehavior = ScrollConfiguration.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final status in [
-                '',
-                'submitted',
-                'accepted',
-                'completed',
-                'cancelled',
-              ])
-                ChoiceChip(
-                  key: ValueKey('online-status-$status'),
-                  showCheckmark: false,
-                  selected: controller.statusFilter.value == status,
-                  onSelected: (_) => controller.statusFilter.value = status,
-                  backgroundColor: onlineStatusColor(
-                    context,
-                    status,
-                  ).withValues(alpha: .07),
-                  selectedColor: onlineStatusColor(
-                    context,
-                    status,
-                  ).withValues(alpha: .16),
-                  side: BorderSide(
-                    color: onlineStatusColor(context, status).withValues(
-                      alpha: controller.statusFilter.value == status ? .6 : .18,
+        ScrollConfiguration(
+          behavior: scrollBehavior.copyWith(
+            dragDevices: {
+              ...scrollBehavior.dragDevices,
+              PointerDeviceKind.mouse,
+            },
+          ),
+          child: SingleChildScrollView(
+            key: const ValueKey('online-status-scroll'),
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            child: Row(
+              spacing: 8,
+              children: [
+                for (final status in [
+                  '',
+                  'submitted',
+                  'accepted',
+                  'completed',
+                  'cancelled',
+                ])
+                  ChoiceChip(
+                    key: ValueKey('online-status-$status'),
+                    showCheckmark: false,
+                    selected: controller.statusFilter.value == status,
+                    onSelected: (_) => controller.statusFilter.value = status,
+                    backgroundColor: onlineStatusColor(
+                      context,
+                      status,
+                    ).withValues(alpha: .07),
+                    selectedColor: onlineStatusColor(
+                      context,
+                      status,
+                    ).withValues(alpha: .16),
+                    side: BorderSide(
+                      color: onlineStatusColor(context, status).withValues(
+                        alpha: controller.statusFilter.value == status
+                            ? .6
+                            : .18,
+                      ),
                     ),
-                  ),
-                  labelStyle: TextStyle(
-                    color: onlineStatusColor(context, status),
-                    fontWeight: FontWeight.w600,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  label: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: Text(
+                    labelStyle: TextStyle(
+                      color: onlineStatusColor(context, status),
+                      fontWeight: FontWeight.w600,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    label: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
                           (status.isEmpty ? 'online_all' : 'online_$status').tr,
                           maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
+                        const SizedBox(width: 10),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: onlineStatusColor(
+                              context,
+                              status,
+                            ).withValues(alpha: .12),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            service.orders
+                                .where(
+                                  (order) =>
+                                      status.isEmpty || order.status == status,
+                                )
+                                .length
+                                .toString(),
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
                         ),
-                        decoration: BoxDecoration(
-                          color: onlineStatusColor(
-                            context,
-                            status,
-                          ).withValues(alpha: .12),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          service.orders
-                              .where(
-                                (order) =>
-                                    status.isEmpty || order.status == status,
-                              )
-                              .length
-                              .toString(),
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
         if (service.error.value != null || service.syncError.value != null)
@@ -140,12 +151,17 @@ class OnlineOrderScreen extends GetView<OnlineOrderController> {
   });
   Widget _cards(BuildContext context, List<OnlineOrder> rows) => LayoutBuilder(
     builder: (context, constraints) => GridView.builder(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: (constraints.maxWidth / 320).floor().clamp(1, 6),
-        mainAxisExtent: 220,
-        crossAxisSpacing: 16,
-        mainAxisSpacing: 16,
+        mainAxisExtent:
+            176.0 +
+            (MediaQuery.textScalerOf(context).scale(20) - 20)
+                    .clamp(0.0, double.infinity)
+                    .toDouble() *
+                4,
+        crossAxisSpacing: 12,
+        mainAxisSpacing: 12,
       ),
       itemCount: rows.length,
       itemBuilder: (context, index) {
@@ -156,7 +172,7 @@ class OnlineOrderScreen extends GetView<OnlineOrderController> {
           child: InkWell(
             onTap: () => controller.showDetail(context, order),
             child: Padding(
-              padding: const EdgeInsets.all(18),
+              padding: const EdgeInsets.all(14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -166,12 +182,14 @@ class OnlineOrderScreen extends GetView<OnlineOrderController> {
                         child: Text(
                           '#${order.number}',
                           style: Theme.of(context).textTheme.titleMedium,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
                       OnlineOrderStatus(order.status),
                     ],
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 10),
                   Row(
                     children: [
                       const Icon(Icons.table_restaurant_outlined, size: 21),

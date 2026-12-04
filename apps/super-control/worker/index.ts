@@ -377,6 +377,13 @@ async function handleApi(request: Request, env: Env, actorEmail: string) {
     return fromRpc(await env.CONTROL_ADMIN.businessBranches(actorEmail,branchMatch[1],branchMatch[2] || null,body));
   }
 
+  const businessTypeMatch = path.match(/^\/api\/super\/businesses\/([a-zA-Z0-9_-]+)\/business-type$/);
+  if (request.method === "PATCH" && businessTypeMatch) {
+    const body = await bodyJson(request).catch(() => null);
+    if (!body) return responseJson({ error: "Expected a JSON body" }, 400);
+    return fromRpc(await env.CONTROL_ADMIN.setBusinessType(actorEmail, businessTypeMatch[1], body));
+  }
+
   const slugMatch = path.match(/^\/api\/super\/businesses\/([a-zA-Z0-9_-]+)\/slug$/);
   if (request.method === "PATCH" && slugMatch) {
     const body = await bodyJson(request).catch(() => null);

@@ -110,7 +110,7 @@ class _OnlineOrderAppBarState extends State<OnlineOrderAppBar> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(
-                        onlineDate(context, service.date.value),
+                        onlineDate(service.date.value),
                         style: style,
                       ),
                       Row(

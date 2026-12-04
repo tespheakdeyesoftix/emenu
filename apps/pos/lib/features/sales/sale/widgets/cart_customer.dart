@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../../../helpers/helper.dart';
-import '../../../../shared/app_theme.dart';
 import '../../../../shared/customer_avatar.dart';
 import '../../../customers/customer_controller.dart';
 import '../../sale_controller.dart';
@@ -23,10 +22,11 @@ class CartCustomer extends GetView<SaleController> {
     final editor = Get.isRegistered<CustomerController>()
         ? Get.find<CustomerController>()
         : null;
+    final colors = Theme.of(context).colorScheme;
     return Material(
-      color: AppColors.card,
+      color: colors.surface,
       shape: RoundedRectangleBorder(
-        side: const BorderSide(color: AppColors.cardOutline),
+        side: BorderSide(color: colors.outlineVariant),
         borderRadius: BorderRadius.circular(14),
       ),
       clipBehavior: Clip.antiAlias,
@@ -108,13 +108,16 @@ class _CustomerIdentity extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final type = Theme.of(context).textTheme;
+    final theme = Theme.of(context);
+    final type = theme.textTheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           label,
-          style: type.bodySmall?.copyWith(color: AppColors.cardMuted),
+          style: type.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
         ),
         Text(
           name,

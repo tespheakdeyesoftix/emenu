@@ -4,6 +4,8 @@ export const workspaceActivityGroups = [
   "ordersToAccept",
 ] as const;
 
+export const workspaceBannerMaxBytes = 800 * 1024;
+
 export type WorkspaceActivityGroup = (typeof workspaceActivityGroups)[number];
 export type WorkspaceHomeCounts = Partial<Record<WorkspaceActivityGroup, number>>;
 

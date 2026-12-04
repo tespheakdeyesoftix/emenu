@@ -7,7 +7,6 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../shared/dialog_action_bar.dart';
 import '../../core/pos_api.dart';
-import '../../core/sale_types.dart' show allowsTablelessSale;
 import '../../core/bill_information.dart';
 import '../../shared/forms/posting_date_picker.dart';
 import '../../shared/note_dialog_widget.dart';
@@ -157,6 +156,12 @@ class SaleController extends GetxController {
   Future<void> reloadMenu() async {
     if (service.busy.value) return;
     if (await service.reloadMenu() && !isClosed) resetCatalog();
+  }
+
+  Future<void> reloadProfileSection(ProfileReload scope) async {
+    if (service.busy.value) return;
+    final reloaded = await service.register.reloadProfileSection(scope);
+    if (reloaded && !isClosed && scope == ProfileReload.catalog) resetCatalog();
   }
 
   Future<void> switchMenu(BuildContext context) async {

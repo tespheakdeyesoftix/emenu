@@ -96,9 +96,68 @@ class TablePlanService {
     '/table-groups',
     'table_groups',
   )).map(TablePlanGroup.fromJson).toList();
+
+  Future<TablePlanGroup> createGroup(String name, String commandId) async =>
+      TablePlanGroup.fromJson(
+        await request(
+          '/table-groups',
+          method: 'POST',
+          body: {'name': name},
+          commandId: commandId,
+        ),
+      );
+
+  Future<void> reorderGroups(List<String> ids, String commandId) async {
+    await request(
+      '/table-groups/order',
+      method: 'PUT',
+      body: {'group_ids': ids},
+      commandId: commandId,
+    );
+  }
+
   Future<List<Json>> tables() async => (await _pages('/tables', 'tables'))
       .where((row) => row['is_active'] != false && row['is_active'] != 0)
       .toList();
+  Future<Json> createTable(
+    String groupId,
+    String number,
+    TableAppearance appearance,
+    String commandId,
+  ) => request(
+    '/tables',
+    method: 'POST',
+    body: {
+      'group_id': groupId,
+      'code': number,
+      'shape': appearance.shape.wireName,
+      'background_color': appearance.color,
+    },
+    commandId: commandId,
+  );
+
+  Future<Json> editTable(String id, Json body, String commandId) => request(
+    '/tables/${Uri.encodeComponent(id)}',
+    method: 'PUT',
+    body: body,
+    commandId: commandId,
+  );
+
+  Future<Json> tableRemoval(String id) =>
+      request('/tables/${Uri.encodeComponent(id)}/removal');
+
+  Future<Json> removeTable(
+    String id,
+    TableRemovalMode mode,
+    bool preserveLocal,
+    String commandId,
+  ) => request(
+    '/tables/${Uri.encodeComponent(id)}',
+    method: 'DELETE',
+    body: {'mode': mode.name, 'preserve_local': preserveLocal},
+    commandId: commandId,
+  );
+
   Future<TablePlanGroup> group(String id) async => TablePlanGroup.fromJson(
     await request('/table-groups/${Uri.encodeComponent(id)}/layout'),
   );

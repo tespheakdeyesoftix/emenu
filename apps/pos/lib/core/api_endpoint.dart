@@ -313,6 +313,8 @@ abstract final class StoreApiEndpoint {
   /// Send null for snapshot_version when no snapshot is cached.
   /// Set reload_menu to fetch fresh cloud profile configuration and catalog.
   /// Successful reloads return a full snapshot and menu_reloaded: true.
+  /// Set reload_profile to "settings" or "catalog" for a scoped reload. The
+  /// response echoes profile_reloaded and contains only that snapshot section.
   ///
   /// ```json
   /// {"snapshot_version":null,"reload_menu":true}

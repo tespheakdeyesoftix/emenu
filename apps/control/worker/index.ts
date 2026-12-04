@@ -1,6 +1,7 @@
 import { controlLoginRetryAfter } from "./controlLoginLimit";
 import { readWorkspaceBranch, workspaceBranch } from "./workspaceBranch";
 import { readWorkspaceHome } from "./workspaceHome";
+import { workspaceBanner } from "./workspaceBanner";
 import { branchScopedEnvironment } from "./branchAccess";
 import { adminCatalogPageSize } from "../../../shared/catalogPaging";
 import { storedExchangeRate } from '../exchangeRate';
@@ -18,10 +19,13 @@ import { categoryDefaults, categoryProductSeries } from "./categoryDefaults";
 import { businessRevenueGroups, categoryDefaultRevenueGroup, productRevenueGroup } from "./posRevenueGroups";
 import { labelPrinterAssignments, productPrinterAssignments, readProductPrinters } from "./productPrinters";
 import { adminUsers } from "./adminUsers";
+import { adminEmployees, employeeResourcePage } from "./adminEmployees";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import {
   catalogReaderPages,
   controlPageIds,
+  employeeControlPages,
+  employeeSettingsControlPages,
   priceListReaderPages,
   sellingControlPages,
   type ControlPage,
@@ -35,6 +39,7 @@ import {
   maxQrTablePrefixLength,
 } from "../../../shared/qrDesign";
 import { MAX_DAILY_ORDERS, type ManagedPlan } from "../../../shared/subscriptionPlans";
+import { defaultBusinessClassification, businessClassification, hasBusinessClassificationFields, parseBusinessClassification, type BusinessClassification } from "../../../shared/businessTypes";
 import {
   branchOrderColumns, branchOrderOverrides, branchOrderPolicy, findBranch, findMenuRoot, firstActiveMenuRoot, publicMenuBranch, listBranches, orderMenuSections, ownsPortionBranches,
   visibleMenuAssignments, visibleMenuIds, type Branch, type MenuRoot,
@@ -1981,6 +1986,7 @@ async function createSession(userId: string, env: Env) {
 }
 
 type ProvisionBusinessInput = {
+  classification?: BusinessClassification;
   email: string;
   displayName: string;
   businessName: string;
@@ -2005,6 +2011,7 @@ function planChangedDuringSignup(error: unknown) {
 }
 
 async function provisionBusiness(env: Env, input: ProvisionBusinessInput) {
+  const classification = input.classification ?? defaultBusinessClassification;
   const userId = id("usr");
   const businessId = id("biz");
   const priceListId = id("prl");
@@ -2032,14 +2039,16 @@ async function provisionBusiness(env: Env, input: ProvisionBusinessInput) {
     env.DB.prepare(
       `INSERT INTO businesses
        (id, name, slug, tagline, locale, currency, timezone, pricing_mode,
-        default_price_list_id, disabled_control_pages_json)
-       VALUES (?, ?, ?, ?, 'km', 'KHR', 'Asia/Phnom_Penh', 'automatic', NULL, ?)`,
+        default_price_list_id, disabled_control_pages_json, business_type, business_type_group)
+       VALUES (?, ?, ?, ?, 'km', 'KHR', 'Asia/Phnom_Penh', 'automatic', NULL, ?, ?, ?)`,
     ).bind(
       businessId,
       input.businessName,
       input.businessSlug,
       "Freshly made, beautifully served.",
       JSON.stringify(["sellingOverview", "posProfiles", "posPaymentTypes"] satisfies ControlPage[]),
+      classification.businessType,
+      classification.businessTypeGroup,
     ),
     env.DB.prepare(
       `INSERT INTO price_lists (id,business_id,name,is_normal)
@@ -2084,6 +2093,7 @@ async function provisionBusiness(env: Env, input: ProvisionBusinessInput) {
       auditStatement(env, input.actorEmail, "business.created", businessId, userId, {
         businessName: input.businessName, slug: input.businessSlug,
         ownerEmail: input.email, planId: input.plan.id, priceId: input.plan.priceId,
+        ...classification,
       }),
     ] : []),
   ]);
@@ -2097,6 +2107,7 @@ async function provisionBusiness(env: Env, input: ProvisionBusinessInput) {
       id: businessId,
       name: input.businessName,
       slug: input.businessSlug,
+      ...classification,
     },
   };
 }
@@ -3980,8 +3991,15 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     ? { error: "Authentication required", code: "AUTHENTICATION_REQUIRED" }
     : { error: "Authentication required" }, 401);
 
+  if (path === "/api/admin/workspace-home/banner") {
+    return isCustomerControlSession(auth)
+      ? workspaceBanner(request, env, auth.userId)
+      : json({ error: "Use your own Control account to access a personal banner." }, 403);
+  }
+
   // A personal workspace preference is available independently of page access
   // and subscription write access. The authenticated membership owns the value.
+  const unscopedDb = env.DB;
   if (path.startsWith("/api/admin/")) env = await branchScopedEnvironment(env, auth.businessId, auth.userId);
   if (path === "/api/admin/workspace-branch")
     return workspaceBranch(request, env.DB, auth);
@@ -4073,6 +4091,10 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     // Branch settings are included with Business Information in existing plans.
     if (included.has("business")) included.add("branches");
     if (included.has("business") || included.has("catalog")) included.add("tags");
+    for (const page of employeeControlPages) {
+      if (included.has("business")) included.add(page);
+      else included.delete(page);
+    }
     for (const page of controlPageIds)
       if (page !== "users" && !sellingControlPages.includes(page) && !included.has(page)) disabledControlPages.add(page);
   }
@@ -4086,6 +4108,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   const customerSession = isCustomerControlSession(auth);
   const canManageBusiness = canViewBusinessActivity && (customerSession || auth.sessionType === "support");
   const canAccessSelling = canManageBusiness && Boolean(auth.posEnabled);
+  const canAccessEmployees = canViewBusinessActivity && customerSession;
   const workspaceAccessPath = ["/api/admin/workspace", "/api/admin/workspace-access", "/api/admin/overview"].includes(path);
   const workspaceHomePath = request.method === "GET" && path === "/api/admin/workspace-home";
   const bookingPath = path === "/api/admin/bookings" || path.startsWith("/api/admin/bookings/");
@@ -4120,6 +4143,8 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   const accessibleControlPages = controlPageIds.filter(
     (page) =>
       page === "users" ? !hiddenControlPages.has(page) && auth.role === "owner" && customerSession :
+      employeeControlPages.includes(page) ? !disabledControlPages.has(page) && canAccessEmployees &&
+        (!employeeSettingsControlPages.includes(page) || auth.role === "owner") :
       page === "tags" || page === "branches" ? !disabledControlPages.has(page) && canManageBusiness :
       page === "bookings" ? !hiddenControlPages.has(page) && bookingAccess.visible :
         page === "telegramNotifications" ? telegramAccess :
@@ -4143,7 +4168,8 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   }
 
   if (path.startsWith("/api/admin/")) {
-    const requiredPages = controlPagesForResource(path, request.method);
+    const employeePage = employeeResourcePage(path);
+    const requiredPages = employeePage ? [employeePage] : controlPagesForResource(path, request.method);
     if (requiredPages?.every((page) => disabledControlPages.has(page)))
       return json(
         {
@@ -4171,6 +4197,12 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       },
       402,
     );
+  }
+
+  const employeePage = employeeResourcePage(path);
+  if (employeePage) {
+    if (!accessibleControlPages.includes(employeePage)) return json({ error: "Employee Management access required" }, 403);
+    return adminEmployees(request, url, env, unscopedDb, auth, subscription.readOnly);
   }
 
   const tagRoute = path.match(/^\/api\/admin\/tags(?:\/([a-zA-Z0-9_-]{1,80}))?$/);
@@ -4901,6 +4933,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
 
   if (request.method === "PUT" && path === "/api/admin/business") {
     const body = await readJson(request);
+    if (hasBusinessClassificationFields(body)) return json({ error: "Business type can only be changed in Super Admin Control" }, 403);
     const currency = String(body.currency ?? "KHR").toUpperCase();
     if (currency !== "USD" && currency !== "KHR") {
       return json({ error: "Currency must be USD or KHR" }, 400);
@@ -8071,22 +8104,43 @@ export class SuperAdminService extends WorkerEntrypoint<Env> {
     return rpcSuccess({ planId: plan.id });
   }
 
+  async setBusinessType(actorEmail: string, businessId: string, input: Json): Promise<RpcResult<unknown>> {
+    const actor = normalizedAdminEmail(actorEmail);
+    if (!validAccountEmail(actor)) return rpcFailure(403, "Super-admin identity is invalid");
+    if (!RECORD_ID_PATTERN.test(businessId)) return rpcFailure(400, "Business ID is invalid");
+    const before = await this.env.DB.prepare("SELECT business_type AS businessType,business_type_group AS businessTypeGroup FROM businesses WHERE id=?")
+      .bind(businessId).first<BusinessClassification>();
+    if (!before) return rpcFailure(404, "Business not found");
+    const classification = parseBusinessClassification(input, before);
+    if (!classification) return rpcFailure(400, "Choose a valid business type and its matching group");
+    await this.env.DB.batch([
+      this.env.DB.prepare("UPDATE businesses SET business_type=?,business_type_group=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+        .bind(classification.businessType, classification.businessTypeGroup, businessId),
+      auditStatement(this.env, actor, "business.type_updated", businessId, null, { before, ...classification }),
+    ]);
+    return rpcSuccess(classification);
+  }
+
   async businessBranches(actorEmail: string, businessId: string, branchId: string | null, input: Json | null): Promise<RpcResult<unknown>> {
     const actor = normalizedAdminEmail(actorEmail);
     if (!validAccountEmail(actor)) return rpcFailure(403,"Super-admin identity is invalid");
     const db = this.env.DB;
-    const business = await db.prepare("SELECT latitude,longitude FROM businesses WHERE id=?")
-      .bind(businessId).first<{ latitude: number | null; longitude: number | null }>();
+    const business = await db.prepare("SELECT latitude,longitude,business_type AS businessType,business_type_group AS businessTypeGroup FROM businesses WHERE id=?")
+      .bind(businessId).first<BusinessClassification & { latitude: number | null; longitude: number | null }>();
     if (!business)
       return rpcFailure(404,"Business not found");
     if (!input) return rpcSuccess({ branches: (await listBranches(db,businessId)).results });
     const existing = branchId ? await db.prepare(`SELECT id,slug,name,address,phone,map_url AS mapUrl,
+      business_type AS businessType,business_type_group AS businessTypeGroup,
       ${branchOrderOverrides.latitude} AS latitude,${branchOrderOverrides.longitude} AS longitude,
       enable_submit_order AS enableSubmitOrder,
       ${branchOrderOverrides.radius} AS orderRadiusMeters,
       is_default AS isDefault,is_active AS isActive
       FROM branches branch WHERE business_id=? AND id=?`).bind(businessId,branchId).first<Branch>() : null;
     if (branchId && !existing) return rpcFailure(404,"Branch not found");
+    const classification = parseBusinessClassification(input, businessClassification(existing?.businessType ?? business.businessType) ?? defaultBusinessClassification);
+    if (!classification) return rpcFailure(400,"Choose a valid business type and its matching group");
+    const classificationValues = [classification.businessType, classification.businessTypeGroup];
     const name = String(input.name ?? existing?.name ?? "").trim().slice(0,160);
     const slug = String(input.slug ?? "").trim();
     const active = input.isActive ?? existing?.isActive ?? 1;
@@ -8122,19 +8176,19 @@ export class SuperAdminService extends WorkerEntrypoint<Env> {
       has_order_location_override=?,enable_submit_order=?,order_radius_meters=?,use_business_order_radius=?`;
     const profile = [branchAddress, phone, mapUrl ?? "", isActive];
     const write = existing?.isDefault
-      ? db.prepare(`UPDATE branches SET name=?,${updatePolicy}
-          WHERE business_id=? AND id=?`).bind(name,...policy,businessId,recordId)
+      ? db.prepare(`UPDATE branches SET name=?,business_type=?,business_type_group=?,${updatePolicy}
+          WHERE business_id=? AND id=?`).bind(name,...classificationValues,...policy,businessId,recordId)
       : branchId
-        ? db.prepare(`UPDATE branches SET name=?,address=?,phone=?,map_url=?,is_active=?,${updatePolicy}
-            WHERE business_id=? AND id=?`).bind(name,...profile,...policy,businessId,recordId)
+        ? db.prepare(`UPDATE branches SET name=?,address=?,phone=?,map_url=?,is_active=?,business_type=?,business_type_group=?,${updatePolicy}
+            WHERE business_id=? AND id=?`).bind(name,...profile,...classificationValues,...policy,businessId,recordId)
         : db.prepare(`INSERT INTO branches (id,business_id,slug,name,address,phone,map_url,is_active,
-            latitude,longitude,has_order_location_override,enable_submit_order,order_radius_meters,use_business_order_radius)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(recordId,businessId,slug,name,...profile,...policy);
+            latitude,longitude,has_order_location_override,enable_submit_order,order_radius_meters,use_business_order_radius,business_type,business_type_group)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(recordId,businessId,slug,name,...profile,...policy,...classificationValues);
     try {
       await db.batch([
         write,
         publicMenuVersionStatement(db,businessId),
-        auditStatement(this.env,actor,branchId ? "branch.updated" : "branch.created",businessId,null,{ branchId: recordId,name,isActive }),
+        auditStatement(this.env,actor,branchId ? "branch.updated" : "branch.created",businessId,null,{ branchId: recordId,name,isActive,...classification }),
       ]);
     } catch (error) {
       if (String(error).includes("UNIQUE constraint failed: branches.business_id, branches.slug"))
@@ -8498,6 +8552,7 @@ export class SuperAdminService extends WorkerEntrypoint<Env> {
     const [business, members, counts] = await Promise.all([
       this.env.DB.prepare(
         `SELECT b.id,b.name,b.slug,b.tagline,b.description,b.phone,b.address,
+          b.business_type AS businessType,b.business_type_group AS businessTypeGroup,
           b.email AS contactEmail,b.website_url AS websiteUrl,
           b.custom_menu_url AS customMenuUrl,b.currency,b.locale,b.timezone,
           b.allow_category_browsing AS allowCategoryBrowsing,
@@ -8630,6 +8685,8 @@ export class SuperAdminService extends WorkerEntrypoint<Env> {
   ): Promise<RpcResult<unknown>> {
     if (!validAccountEmail(normalizedAdminEmail(actorEmail)))
       return rpcFailure(403, "Super-admin identity is invalid");
+    const classification = parseBusinessClassification(input);
+    if (!classification) return rpcFailure(400, "Choose a valid business type and its matching group");
     const email = normalizedAdminEmail(input.ownerEmail);
     const displayName = String(input.ownerDisplayName || "")
       .trim()
@@ -8676,6 +8733,7 @@ export class SuperAdminService extends WorkerEntrypoint<Env> {
         plan,
         publicSignup: false,
         actorEmail: normalizedAdminEmail(actorEmail),
+        classification,
       });
       return rpcSuccess(created);
     } catch (error) {

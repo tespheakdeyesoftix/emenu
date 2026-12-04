@@ -33,6 +33,7 @@ import '../features/settings/setting_binding.dart';
 import '../features/settings/setting_controller.dart';
 import '../features/settings/setting_services.dart';
 import '../features/settings/setting_screen.dart';
+import '../features/settings/theme_settings.dart';
 import '../features/register/register_controller.dart';
 import '../features/sales/sale_binding.dart';
 import '../features/table_plan/table_plan_binding.dart';
@@ -70,9 +71,14 @@ import 'shift_view.dart';
 import 'translations.dart';
 
 class PosApp extends StatefulWidget {
-  const PosApp({super.key, this.initialLocale = const Locale('km')});
+  const PosApp({
+    super.key,
+    this.initialLocale = const Locale('km'),
+    this.themeSettings,
+  });
 
   final Locale initialLocale;
+  final ThemeSettings? themeSettings;
 
   @override
   State<PosApp> createState() => _PosAppState();
@@ -93,7 +99,8 @@ class _PosAppState extends State<PosApp> {
     initialBinding: BindingsBuilder(() {
       LoginBinding(controller).dependencies();
       SaleListBinding(controller).dependencies();
-      SettingBinding(controller).dependencies();
+      SettingBinding(controller, themeSettings: widget.themeSettings)
+          .dependencies();
     }),
     title: 'ePOS',
     debugShowCheckedModeBanner: false,
@@ -102,7 +109,8 @@ class _PosAppState extends State<PosApp> {
     supportedLocales: const [Locale('km'), Locale('en')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     translations: PosTranslations(),
-    theme: AppTheme.light,
+    theme: widget.themeSettings?.selection.buildTheme() ?? AppTheme.light,
+    themeMode: ThemeMode.light,
     builder: (_, navigator) => WindowFullscreen(
       onError: () => controller.message.value = 'window_fullscreen_failed',
       child: RegisterFeedbackLayer(controller: controller, child: navigator!),

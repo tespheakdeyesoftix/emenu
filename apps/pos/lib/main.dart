@@ -12,6 +12,7 @@ import 'core/app_language.dart';
 import 'core/register_access.dart';
 import 'core/register_directory.dart';
 import 'features/register/register_controller.dart';
+import 'features/settings/theme_settings.dart';
 import 'ui/register_app.dart';
 import 'ui/pos_splash_screen.dart';
 
@@ -68,6 +69,8 @@ Future<void> _initializePos(ValueNotifier<Widget> screen) async {
   await folder.create(recursive: true);
   final registers = BusinessRegisters(folder);
   await registers.restore();
+  final themeSettings = ThemeSettings();
+  await themeSettings.restore();
 
   RegisterController mount(RegisterAccess access, Locale locale) {
     late final RegisterController controller;
@@ -104,7 +107,7 @@ Future<void> _initializePos(ValueNotifier<Widget> screen) async {
       },
     );
     Get.put(controller);
-    screen.value = PosApp(initialLocale: locale);
+    screen.value = PosApp(initialLocale: locale, themeSettings: themeSettings);
     return controller;
   }
 

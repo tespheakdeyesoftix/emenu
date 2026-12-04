@@ -3,6 +3,7 @@ import {
   type BranchTaxSettings,
 } from "../../../shared/branchTaxSettings";
 import { listBranches } from "./catalogScope";
+import { hasBusinessClassificationFields } from "../../../shared/businessTypes";
 import {
   bodyOf,
   conflict,
@@ -113,6 +114,7 @@ export async function manageBranchSettings(
     return respond({ error: "Method not allowed" }, 405);
   const saved = await branchTaxSettings(db, businessId, branchId);
   const body = await bodyOf(request);
+  if (hasBusinessClassificationFields(body)) return respond({ error: "Business type can only be changed in Super Admin Control" }, 403);
   const revision = integer(
     body.revision,
     "revision",

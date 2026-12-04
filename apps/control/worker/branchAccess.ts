@@ -54,6 +54,7 @@ export const branchTables = [
   "sales",
   "bookings",
   "user_branch_grants",
+  "employee_branches",
 ] as const;
 // These records inherit the tenant solely through their branch foreign key.
 export const branchTablesWithoutBusiness = ["pos_document_ranges"] as const;
@@ -192,7 +193,7 @@ export function branchScopedSql(query: string, access: BranchAccess) {
       sourceWords[i + 1].value === "main" &&
       query.slice(sourceWords[i + 1].end, sourceWords[i + 2].start).trim() ===
         "." &&
-      ["branches", ...branchTables, ...Object.keys(branchChildTables)].includes(
+      ["branches", "employee", ...branchTables, ...Object.keys(branchChildTables)].includes(
         sourceWords[i + 2].value,
       )
     )
@@ -221,6 +222,7 @@ export function branchScopedSql(query: string, access: BranchAccess) {
       );
   };
   add("branches", `business_id=${business} AND id IN (${ids})`);
+  add("employee", `business_id=${business} AND id IN (SELECT employee_id FROM main.employee_branches WHERE business_id=${business} AND branch_id IN (${ids}))`);
   for (const table of branchTables)
     add(
       table,

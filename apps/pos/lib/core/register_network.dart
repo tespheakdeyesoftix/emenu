@@ -111,18 +111,22 @@ class RegisterNetwork {
       printerQueue: _printerQueue,
       verifyPosSession: (token) =>
           api.request(ApiEndpoint.context, token: token),
-      reloadProfile: (operatorId, profileId) async {
+      reloadProfile: (operatorId, profileId, {scope}) async {
         final store = await _db.storeOperatingState();
         final snapshot = await access.withSession(
           api,
           operatorId,
-          (token) => access.prepareProfile(api, token),
+          (token) => scope == null
+              ? access.prepareProfile(api, token)
+              : access.prepareProfileReload(api, token, scope),
           profileId: profileId,
         );
-        final context = jsonObject(snapshot['context']);
-        if (jsonObject(context['profile'])['id'] != profileId ||
-            jsonObject(context['operator'])['id'] != operatorId) {
-          throw _wrongActor;
+        if (scope != ProfileReload.catalog) {
+          final context = jsonObject(snapshot['context']);
+          if (jsonObject(context['profile'])['id'] != profileId ||
+              jsonObject(context['operator'])['id'] != operatorId) {
+            throw _wrongActor;
+          }
         }
         await authority.serialize(() async {
           final current = await _db.storeOperatingState();
@@ -130,7 +134,11 @@ class RegisterNetwork {
               current?.phase != store?.phase) {
             throw const FormatException('SALE_CONTEXT_CHANGED');
           }
-          await _db.saveSnapshot(profileId, snapshot);
+          if (scope == null) {
+            await _db.saveSnapshot(profileId, snapshot);
+          } else {
+            await _db.saveProfileReload(profileId, scope, snapshot);
+          }
         });
       },
       readServerSaleHistory:
@@ -448,27 +456,50 @@ class RegisterNetwork {
       List<(LocalSale, SaleOutboxData)> sales,
     })
   >
-  state(String operatorId, {bool reloadMenu = false}) async {
-    final reply = await _till!.state(
+  state(
+    String operatorId, {
+    bool reloadMenu = false,
+    ProfileReload? reload,
+  }) async {
+    final client = _till!;
+    final setup = (await _db.installation())!;
+    final reply = await client.state(
       await _staff(operatorId),
       snapshotVersion: _snapshotVersion,
       reloadMenu: reloadMenu,
+      reload: reload,
     );
-    final snapshot = reply['snapshot'];
-    if (reloadMenu && (reply['menu_reloaded'] != true || snapshot is! Map)) {
+    final received = reply['snapshot'];
+    if ((reloadMenu && (reply['menu_reloaded'] != true || received is! Map)) ||
+        (reload != null &&
+            (reply['profile_reloaded'] != reload.name || received is! Map))) {
       throw const PosApiError(
         503,
         'SERVER_UPGRADE_REQUIRED',
-        'Update the store register to reload menus.',
+        'Update the store register to reload settings or catalog.',
       );
     }
-    if (snapshot is Map) {
-      final setup = (await _db.installation())!;
-      await _db.saveSnapshot(setup.profileId, jsonObject(snapshot));
+    if (!identical(_till, client) ||
+        (await _db.installation())?.profileId != setup.profileId) {
+      throw const FormatException('SALE_CONTEXT_CHANGED');
     }
-    _snapshotVersion = reply['snapshot_version'] as String;
+    Json? snapshot;
+    if (received is Map) {
+      snapshot = jsonObject(received);
+      if (reload == null) {
+        await _db.saveSnapshot(setup.profileId, snapshot);
+      } else {
+        snapshot = await _db.saveProfileReload(
+          setup.profileId,
+          reload,
+          snapshot,
+        );
+      }
+    }
+    // A scoped response does not advance the version of the full local snapshot.
+    if (reload == null) _snapshotVersion = reply['snapshot_version'] as String;
     return (
-      snapshot: snapshot == null ? null : jsonObject(snapshot),
+      snapshot: snapshot,
       bills: jsonRows(reply['bills']).map(HeldBill.fromJson).toList(),
       sales: jsonRows(reply['sales'])
           .map(

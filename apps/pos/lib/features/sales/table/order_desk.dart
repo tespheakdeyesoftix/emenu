@@ -100,9 +100,7 @@ class OrderDesk extends StatelessWidget {
   Widget build(BuildContext context) => Obx(() {
     final sales = controller.service;
     final choices = sales.saleTypes;
-    final types = choices.types
-        .where((t) => choices.allowsCounterSale(t['code']))
-        .toList();
+    final types = choices.counterTypes.toList();
     final delivery = choices.allows('delivery');
     final preferred = controller.orderDeskTab.value;
     final tab = preferred == OrderDeskTab.delivery && !delivery
@@ -172,18 +170,23 @@ class OrderDeskTabs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Obx(() {
-    final delivery = controller.service.saleTypes.allows('delivery');
+    final sales = controller.service;
+    final delivery = sales.saleTypes.allows('delivery');
     final preferred = controller.orderDeskTab.value;
     final tab = preferred == OrderDeskTab.delivery && !delivery
         ? OrderDeskTab.pending
         : preferred;
     final data = OrderDeskData.of(context);
+    final tableBillIds = {
+      for (final bills in sales.pendingTableBills(sales.tables).values)
+        for (final bill in bills) bill.id,
+    };
     final tabs = [
       (
         OrderDeskTab.tables,
         Icons.table_restaurant_outlined,
         'tables'.tr,
-        data.bills.where((bill) => bill.data['sale_type'] == 'dine_in').length,
+        tableBillIds.length,
       ),
       (
         OrderDeskTab.pending,
@@ -234,7 +237,9 @@ class OrderDeskTabs extends StatelessWidget {
                               borderRadius: BorderRadius.circular(4),
                             ),
                             child: Text(
-                              data.loading && data.bills.isEmpty
+                              value != OrderDeskTab.tables &&
+                                      data.loading &&
+                                      data.bills.isEmpty
                                   ? '…'
                                   : '$count',
                               style: TextStyle(

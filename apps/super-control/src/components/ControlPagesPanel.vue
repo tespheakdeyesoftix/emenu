@@ -182,6 +182,7 @@ import { computed, ref, watch } from "vue";
 import {
   ChevronDown,
   ClipboardList,
+  ContactRound,
   LoaderCircle,
   PanelLeft,
   Save,
@@ -219,6 +220,7 @@ const moduleIcons = {
   menu: Utensils,
   service: ClipboardList,
   selling: ShoppingCart,
+  employees: ContactRound,
   business: Store,
 };
 const modules = controlModules.map((module) => ({

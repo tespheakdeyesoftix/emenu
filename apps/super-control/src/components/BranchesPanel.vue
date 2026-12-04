@@ -26,6 +26,7 @@
       >
         <div class="min-w-0 flex-1">
           <strong>{{ branch.name }}</strong>
+          <p class="mb-0 mt-1 text-xs text-black/60">{{ branch.businessType }} · {{ businessTypeGroupLabel(branch.businessTypeGroup) }}</p>
           <p class="m-0 break-words text-xs text-black/55">
             {{ branch.slug }} ·
             {{
@@ -123,6 +124,7 @@
               required
           /></label>
         </div>
+        <BusinessTypeFields v-model="draft.businessType" :disabled="saving || locating" />
         <p v-if="draft.isDefault" class="m-0 text-sm text-black/60">
           This branch uses the business profile for its public contact details.
         </p>
@@ -267,6 +269,8 @@
 </template>
 
 <script setup lang="ts">
+import BusinessTypeFields from "./BusinessTypeFields.vue";
+import { businessClassification, businessTypeGroupLabel, defaultBusinessClassification } from "../../../../shared/businessTypes";
 import { computed, onMounted, reactive, ref } from "vue";
 import ModalPanel from "./ModalPanel.vue";
 import { api } from "../api";
@@ -277,6 +281,8 @@ import BranchWebhooksPanel from "./BranchWebhooksPanel.vue";
 import { currentLocation } from "../utils/currentLocation";
 
 type Branch = {
+  businessType: string;
+  businessTypeGroup: string;
   id: string;
   name: string;
   slug: string;
@@ -310,13 +316,14 @@ const dialogTitle = computed(() =>
       : "Branches",
 );
 const editing = computed(() => dialogAction.value === "edit");
-const props = defineProps<{ businessId: string }>();
+const props = defineProps<{ businessId: string; businessType?: string }>();
 const branches = ref<Branch[]>([]);
 const loading = ref(true);
 const saving = ref(false);
 const locating = ref(false);
 const error = ref("");
 const blank = () => ({
+  businessType: props.businessType || defaultBusinessClassification.businessType,
   id: "",
   name: "",
   slug: "",
@@ -404,6 +411,7 @@ async function save() {
       method: draft.id ? "PUT" : "POST",
       body: JSON.stringify({
         ...branch,
+        ...businessClassification(draft.businessType),
         latitude: draft.latitude === "" ? null : Number(draft.latitude),
         longitude: draft.longitude === "" ? null : Number(draft.longitude),
         orderRadiusMeters:

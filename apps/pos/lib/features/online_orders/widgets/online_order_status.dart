@@ -9,11 +9,14 @@ import '../online_order_model.dart';
 
 String onlineMoney(num value, String currency) =>
     CurrencyFormatting.current.format(value, currency);
-String onlineDate(BuildContext context, String value) {
+String _displayDate(DateTime date) =>
+    '${date.day.toString().padLeft(2, '0')}/'
+    '${date.month.toString().padLeft(2, '0')}/'
+    '${date.year.toString().padLeft(4, '0')}';
+
+String onlineDate(String value) {
   final date = DateTime.tryParse(value);
-  return date == null
-      ? value
-      : MaterialLocalizations.of(context).formatShortDate(date);
+  return date == null ? value : _displayDate(date);
 }
 
 Color onlineStatusColor(BuildContext context, String status) {
@@ -30,14 +33,16 @@ Color onlineStatusColor(BuildContext context, String status) {
 
 String onlineTime(BuildContext context, OnlineOrder order, String? zone) {
   final utc = order.submittedAt;
-  if (utc == null) return onlineDate(context, order.date);
+  if (utc == null) return onlineDate(order.date);
   DateTime local = utc.toLocal();
   if (zone != null) {
     try {
       local = tz.TZDateTime.from(utc, tz.getLocation(zone));
     } catch (_) {}
   }
-  return '${MaterialLocalizations.of(context).formatShortDate(local)} · ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(local))}';
+  final time = MaterialLocalizations.of(context)
+      .formatTimeOfDay(TimeOfDay.fromDateTime(local));
+  return '${_displayDate(local)} · $time';
 }
 
 String onlineTimeAgo(DateTime submittedAt, DateTime now) {

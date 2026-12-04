@@ -13,6 +13,7 @@ import {
   displaySaleStatus,
   formatSaleTimestamp,
   saleActivityTimestamp,
+  saleStatusTheme,
   saleColumnDefinitions,
   saleColumnValue,
   saleTimeAgo,
@@ -99,23 +100,8 @@ export function useSalesColumns() {
       ")"
     );
   }
-  function statusTheme(
-    sale: SaleRow,
-  ): "green" | "red" | "amber" | "blue" | "gray" {
-    switch (displaySaleStatus(sale)) {
-      case "paid":
-        return "green";
-      case "cancelled":
-      case "reversed":
-        return "red";
-      case "bill_requested":
-      case "reversal":
-        return "amber";
-      case "submitted":
-        return "blue";
-      default:
-        return "gray";
-    }
+  function statusTheme(sale: SaleRow) {
+    return saleStatusTheme(displaySaleStatus(sale));
   }
 
   function activityLabel(row: SaleRow) {

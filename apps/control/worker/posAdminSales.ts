@@ -20,6 +20,7 @@ import {
 } from "./adminSaleContext";
 import { quoteAdminSale, saveAdminSale } from "./adminSaleInvoice";
 import { AdminSaleCommand } from "./adminSaleCommand";
+import { cancelAdminSale } from "./adminSaleCancellation";
 import {
   duplicateSaleDocuments,
   saleDocumentNumber,
@@ -41,6 +42,13 @@ export async function handleAdminSaleForm(
   );
   if (attachment)
     return saleAttachmentRequest(request, env, auth, attachment[1]);
+  const cancellation = path.match(/^\/sales\/([a-zA-Z0-9_-]{1,80})\/cancel$/);
+  if (cancellation) {
+    if (request.method !== "POST") return respond({ error: "Method not allowed" }, 405);
+    const sale = await findAdminSale(db, auth.businessId, cancellation[1]);
+    const { context } = await adminSaleContext(request, env, auth, deps, sale.branch_id);
+    return cancelAdminSale(request, context, sale, await bodyOf(request, 4000));
+  }
   if (path === "/sales/document-number-matches" && request.method === "GET") {
     return respond(
       await duplicateSaleDocuments(

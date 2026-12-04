@@ -10,6 +10,7 @@
           :key="tab.id"
           :value="tab.id"
           :label="tab.label"
+          :icon-left="tab.icon"
         />
       </TabList>
     </div>
@@ -20,9 +21,10 @@
 
 <script setup lang="ts">
 import { TabList, Tabs, TabTrigger } from "frappe-ui";
+import type { Component } from "vue";
 
 defineProps<{
-  tabs: { id: string; label: string }[];
+  tabs: { id: string; label: string; icon?: string | Component }[];
   modelValue: string;
   label: string;
 }>();

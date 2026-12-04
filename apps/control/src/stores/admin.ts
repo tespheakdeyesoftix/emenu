@@ -8,7 +8,7 @@ import { AUTH_VERSION, createPasswordProof } from "../utils/passwordProof";
 import { compressImageForUpload } from "../utils/imageCompression";
 import { khmerError } from "../utils/khmer";
 import { defaultMenuTheme, type MenuTheme } from "../types/menuTheme";
-import { catalogReaderPages, controlPageIds, priceListReaderPages, sellingControlPages, type ControlPage } from "../../../../shared/controlPages";
+import { catalogReaderPages, controlPageIds, employeeControlPages, priceListReaderPages, sellingControlPages, type ControlPage } from "../../../../shared/controlPages";
 import { telegramOrderQuery } from "../utils/telegramOrderLink";
 
 export class ControlRequestError extends Error {
@@ -23,7 +23,7 @@ function workspacePages(workspace: { accessibleControlPages?: ControlPage[]; rol
   // The previous production API returned the role from /overview.
   const { role } = workspace;
   if (role !== "owner" && role !== "manager" && role !== "editor") return [];
-  return controlPageIds.filter((page) => !sellingControlPages.includes(page) && page !== "orders" && page !== "reports" && page !== "bookings" && page !== "telegramNotifications" && (page !== "users" || role === "owner"));
+  return controlPageIds.filter((page) => !sellingControlPages.includes(page) && !employeeControlPages.includes(page) && page !== "orders" && page !== "reports" && page !== "bookings" && page !== "telegramNotifications" && (page !== "users" || role === "owner"));
 }
 
 export type Business = {

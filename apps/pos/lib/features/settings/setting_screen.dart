@@ -9,6 +9,7 @@ import '../../shared/app_version_label.dart';
 import '../sales/sale_controller.dart';
 import 'operator_admin_screen.dart';
 import 'setting_controller.dart';
+import 'theme_settings.dart';
 import 'widgets/printer_setting.dart';
 import 'widgets/pos_receipt_setting.dart';
 import 'widgets/kitchen_order_setting.dart';
@@ -21,6 +22,7 @@ import 'widgets/working_day_and_shift_report_setting.dart';
 import '../customer_display/widgets/customer_display_setting.dart';
 import 'widgets/settings_row.dart';
 import 'widgets/telegram_notification_setting.dart';
+import 'widgets/theme_setting_dialog_widget.dart';
 
 class SettingScreen extends GetView<SettingController> {
   const SettingScreen({super.key});
@@ -47,6 +49,18 @@ class SettingScreen extends GetView<SettingController> {
     final device = _SettingsGroup('settings_this_register'.tr, [
       DeviceModeCard(register: register),
       StationNameCard(database: register.database),
+      setting(
+        Icons.palette_outlined,
+        'theme_settings',
+        'theme_settings_hint',
+        () => showResponsiveDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => ThemeSettingDialogWidget(
+            settings: Get.find<ThemeSettings>(),
+          ),
+        ),
+      ),
       if (register.posFeatureEnabled('customer_display'))
         setting(
           Icons.connected_tv_outlined,

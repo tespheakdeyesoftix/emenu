@@ -40,6 +40,10 @@ class MemoryTablePlanApi {
   }
   late List<Json> groupRows;
   List<Json> tableRows = [planTable('t1')];
+  final tableCreates = <({String key, Json body})>[];
+  final groupOrders = <List<String>>[];
+  final linkedTables = <String>{};
+  final tableRemovals = <({String id, String mode})>[];
   final writes = <({String key, Json body})>[];
   Object? readError, saveError;
   Completer<void>? saving;
@@ -55,6 +59,52 @@ class MemoryTablePlanApi {
     String? commandId,
     Map<String, String>? query,
   }) async {
+    if (path.startsWith('/tables/')) {
+      final id = path.split('/')[2];
+      final table = tableRows.singleWhere((row) => row['id'] == id);
+      final linked = linkedTables.contains(id);
+      if (method == 'GET') {
+        return {'mode': linked ? 'disable' : 'delete', 'linked': linked};
+      }
+      final groupIndex = groupRows.indexWhere(
+        (row) => row['id'] == table['group_id'],
+      );
+      final original = groupRows[groupIndex];
+      final revision = original['table_layout_revision'] as int;
+      final layout = TablePlanGroup.fromJson(original).layout;
+      final deleting = method == 'DELETE';
+      final mode = body!['mode'] as String?;
+      if (deleting) tableRemovals.add((id: id, mode: mode!));
+      final updated = {
+        ...table,
+        if (!deleting) ...{
+          'code': body['code'],
+          'label': body['code'],
+          'group_id': body['group_id'],
+          'layout_appearance': {
+            'shape': body['shape'],
+            'background_color': body['background_color'],
+          },
+        },
+      };
+      tableRows = [
+        for (final row in tableRows)
+          if (row['id'] != id) row else if (!deleting) updated,
+      ];
+      final group = groupRows[groupIndex] = {
+        ...original,
+        'table_layout_revision': revision + 1,
+        if (deleting && layout != null)
+          'table_layout_config': layout
+              .copyWith(tables: layout.tables.where((p) => p.tableId != id))
+              .toJson(),
+      };
+      return {
+        'group': group,
+        'previous_revision': revision,
+        if (deleting) 'mode': mode else 'table': updated,
+      };
+    }
     if (path.contains('/layout/images')) {
       final group = path.split('/')[2];
       if (method == 'POST') {
@@ -73,9 +123,18 @@ class MemoryTablePlanApi {
       imageReads++;
       if (readError != null) throw readError!;
       final encoded = images['$group/${path.split('/').last}'];
-      if (encoded == null)
+      if (encoded == null) {
         throw const PosApiError(404, 'NOT_FOUND', 'Image missing');
+      }
       return {'image': encoded};
+    }
+    if (path == '/table-groups/order' && method == 'PUT') {
+      final ids = (body!['group_ids'] as List).cast<String>();
+      groupOrders.add(ids);
+      groupRows = [
+        for (final id in ids) groupRows.singleWhere((row) => row['id'] == id),
+      ];
+      return {'ok': true};
     }
     if (method == 'PUT') {
       writes.add((key: commandId!, body: body!));
@@ -92,7 +151,37 @@ class MemoryTablePlanApi {
     }
     if (readError != null) throw readError!;
     if (path == '/table-groups') {
+      if (method == 'POST') {
+        final name = body!['name'] as String;
+        if (groupRows.any((row) => row['name'] == name)) {
+          throw const PosApiError(
+            409,
+            'TABLE_GROUP_NAME_EXISTS',
+            'Duplicate group',
+          );
+        }
+        final group = {...planGroup('added-${groupRows.length}'), 'name': name};
+        groupRows = [...groupRows, group];
+        return group;
+      }
       return {'table_groups': groupRows, 'has_more': false};
+    }
+    if (path == '/tables' && method == 'POST') {
+      final code = body!['code'] as String;
+      final group = body['group_id'] as String;
+      tableCreates.add((key: commandId!, body: body));
+      if (tableRows.any((row) => row['code'] == code)) {
+        throw const PosApiError(409, 'TABLE_NUMBER_EXISTS', 'Duplicate table');
+      }
+      final row = {
+        ...planTable(code, group: group),
+        'layout_appearance': {
+          'shape': body['shape'],
+          'background_color': body['background_color'],
+        },
+      };
+      tableRows = [...tableRows, row];
+      return row;
     }
     if (path == '/tables') return {'tables': tableRows, 'has_more': false};
     final id = Uri.decodeComponent(path.split('/')[2]);

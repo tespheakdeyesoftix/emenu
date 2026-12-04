@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:ui';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:get/get.dart';
 import 'package:uuid/uuid.dart';
 
@@ -32,16 +33,16 @@ class TablePlanController extends GetxController {
   TableLayout? _baseline;
   int _generation = 0;
 
-  bool get canEdit =>
+  bool get canManageGroups =>
       editing.value &&
-      selected.value != null &&
       online.value &&
       supported.value &&
       !readOnly.value &&
       !loading.value &&
       !saving.value &&
-      !uploadingImage.value &&
-      pending.value == null;
+      !uploadingImage.value;
+  bool get canEdit =>
+      canManageGroups && selected.value != null && pending.value == null;
   bool get dirty =>
       selected.value != null &&
       (pending.value != null ||
@@ -170,6 +171,200 @@ class TablePlanController extends GetxController {
     }
   }
 
+  Future<String> createGroup(String name, String commandId) async {
+    _requireOnline();
+    if (!canManageGroups) throw const FormatException('table_plan_unavailable');
+    final generation = _generation;
+    loading.value = true;
+    try {
+      final group = await service.createGroup(name, commandId);
+      if (generation != _generation) {
+        throw const FormatException('WRONG_REGISTER_SESSION');
+      }
+      if (groups.every((existing) => existing.id != group.id)) {
+        groups.add(group);
+      }
+      return group.id;
+    } finally {
+      if (generation == _generation) loading.value = false;
+    }
+  }
+
+  Future<bool> reorderGroups(int from, int to) async {
+    if (!canManageGroups || from == to) return false;
+    final generation = _generation;
+    final previous = groups.toList();
+    final reordered = [...previous];
+    reordered.insert(to, reordered.removeAt(from));
+    loading.value = true;
+    error.value = null;
+    groups.assignAll(reordered);
+    final ids = reordered.map((group) => group.id).toList();
+    try {
+      await service.reorderGroups(ids, const Uuid().v4());
+      return generation == _generation;
+    } catch (failure) {
+      if (generation != _generation) return false;
+      var latest = previous;
+      try {
+        latest = await service.groups();
+      } catch (_) {
+        // Keep the last known order if the group directory cannot be read.
+      }
+      if (generation != _generation) return false;
+      groups.assignAll(latest);
+      final persisted = listEquals(
+        latest.map((group) => group.id).toList(),
+        ids,
+      );
+      if (!persisted) {
+        error.value =
+            failure is PosApiError && failure.code == 'TABLE_GROUPS_CHANGED'
+            ? 'TABLE_GROUPS_CHANGED'
+            : 'table_group_reorder_failed';
+      }
+      return persisted;
+    } finally {
+      if (generation == _generation) loading.value = false;
+    }
+  }
+
+  Future<void> createTable(
+    String groupId,
+    String number,
+    TableAppearance appearance,
+    String commandId,
+  ) async {
+    _requireOnline();
+    if (!canEdit || !groups.any((group) => group.id == groupId)) {
+      throw const FormatException('table_plan_group_missing');
+    }
+    final generation = _generation;
+    final table = await service.createTable(
+      groupId,
+      number,
+      appearance,
+      commandId,
+    );
+    if (generation != _generation) {
+      throw const FormatException('WRONG_REGISTER_SESSION');
+    }
+    final index = tables.indexWhere((row) => row['id'] == table['id']);
+    if (index == -1) {
+      tables.add(table);
+    } else {
+      tables[index] = table;
+    }
+  }
+
+  Future<Json> editTable({
+    required String id,
+    required String groupId,
+    required String code,
+    required TableAppearance appearance,
+    required String commandId,
+  }) async {
+    _requireOnline();
+    if (!canEdit || !activeTables.any((table) => table['id'] == id)) {
+      throw const FormatException('table_plan_unavailable');
+    }
+    final generation = _generation;
+    final result = await service.editTable(id, {
+      'group_id': groupId,
+      'code': code,
+      'shape': appearance.shape.wireName,
+      'background_color': appearance.color,
+      'layout_revision': selected.value!.revision,
+    }, commandId);
+    if (generation != _generation) {
+      throw const FormatException('WRONG_REGISTER_SESSION');
+    }
+    final table = jsonObject(result['table']);
+    _applyTableChange(id, result, table: table, appearance: appearance);
+    return table;
+  }
+
+  Future<({TableRemovalMode mode, bool linked})> checkTableRemoval(
+    String id,
+    bool preserveLocal,
+  ) async {
+    _requireOnline();
+    final result = await service.tableRemoval(id);
+    final remoteMode = TableRemovalMode.values.byName(result['mode'] as String);
+    return (
+      mode: preserveLocal ? TableRemovalMode.disable : remoteMode,
+      linked:
+          preserveLocal || result['linked'] == 1 || result['linked'] == true,
+    );
+  }
+
+  Future<void> removeTable(
+    String id,
+    TableRemovalMode mode,
+    bool preserveLocal,
+  ) async {
+    _requireOnline();
+    if (!canEdit || !activeTables.any((table) => table['id'] == id)) {
+      throw const FormatException('table_plan_unavailable');
+    }
+    final generation = _generation;
+    final result = await service.removeTable(
+      id,
+      mode,
+      preserveLocal,
+      const Uuid().v4(),
+    );
+    if (generation != _generation) {
+      throw const FormatException('WRONG_REGISTER_SESSION');
+    }
+    _applyTableChange(id, result);
+  }
+
+  void _applyTableChange(
+    String id,
+    Json result, {
+    Json? table,
+    TableAppearance? appearance,
+  }) {
+    final group = TablePlanGroup.fromJson(jsonObject(result['group']));
+    final index = tables.indexWhere((row) => row['id'] == id);
+    if (table == null) {
+      tables.removeWhere((row) => row['id'] == id);
+    } else if (index >= 0) {
+      tables[index] = {...tables[index], ...table};
+    }
+    final groupIndex = groups.indexWhere((entry) => entry.id == group.id);
+    if (groupIndex >= 0) groups[groupIndex] = group;
+    final remainsInGroup = table?['group_id'] == group.id;
+
+    TableLayout? updateLayout(TableLayout? layout) => layout?.copyWith(
+      tables: [
+        for (final placement in layout.tables)
+          if (placement.tableId != id)
+            placement
+          else if (remainsInGroup && appearance != null)
+            _withAppearance(placement, appearance, layout),
+      ],
+    );
+
+    if (selected.value?.id == group.id &&
+        selected.value?.revision == result['previous_revision']) {
+      selected.value = group;
+    }
+    _baseline = updateLayout(_baseline);
+    draft.value = updateLayout(draft.value);
+    if (!remainsInGroup) selectedTable.value = null;
+  }
+
+  TablePlacement _withAppearance(
+    TablePlacement placement,
+    TableAppearance appearance,
+    TableLayout layout,
+  ) => shapeTable(placement, appearance.shape, layout).copyWith(
+    backgroundColor: appearance.color,
+    clearColor: appearance.color == null,
+  );
+
   Future<bool> _load(String id, int generation) async {
     final group = await service.group(id);
     final rows = await service.tables();
@@ -184,7 +379,7 @@ class TablePlanController extends GetxController {
     final active = activeTables.map((t) => t['id'] as String).toSet();
     final saved = group.layout;
     _baseline = saved == null
-        ? initialTableLayout(active)
+        ? _initialLayoutWithAppearance(active)
         : saved.copyWith(
             tables: saved.tables.where((p) => active.contains(p.tableId)),
           );
@@ -204,6 +399,24 @@ class TablePlanController extends GetxController {
     error.value = null;
     final index = groups.indexWhere((g) => g.id == group.id);
     if (index >= 0) groups[index] = group;
+  }
+
+  TableLayout _initialLayoutWithAppearance(Set<String> ids) {
+    final layout = initialTableLayout(ids);
+    final appearance = {
+      for (final table in activeTables)
+        if (table['layout_appearance'] != null)
+          table['id']: tableAppearanceFromRow(table),
+    };
+    return layout.copyWith(
+      tables: [
+        for (final placement in layout.tables)
+          if (appearance[placement.tableId] case final appearance?)
+            _withAppearance(placement, appearance, layout)
+          else
+            placement,
+      ],
+    );
   }
 
   void discard() {
@@ -254,22 +467,16 @@ class TablePlanController extends GetxController {
     }
   }
 
-  void shape(TablePlanShape shape) {
-    final table = draft.value?.tables
-        .where((t) => t.tableId == selectedTable.value)
-        .firstOrNull;
-    if (table != null) updatePlacement(shapeTable(table, shape, draft.value!));
-  }
-
-  void canvasSize(double width, double height) {
-    if (!canEdit || draft.value == null) return;
+  bool canvasSize(double width, double height) {
+    if (!canEdit || draft.value == null) return false;
     final next = draft.value!.copyWith(width: width, height: height);
     try {
       next.validate();
       draft.value = next;
       error.value = null;
-    } catch (e) {
-      error.value = _error(e);
+      return true;
+    } on FormatException {
+      return false;
     }
   }
 
@@ -402,10 +609,16 @@ class TablePlanController extends GetxController {
       width: 200,
       height: 160,
     );
-    draft.value = layout.copyWith(
+    final expanded = layout.copyWith(
       width: layout.width < 224 ? 224 : layout.width,
       height: layout.height < 184 ? 184 : layout.height,
-      tables: [...layout.tables, table],
+    );
+    final row = activeTables.singleWhere((t) => t['id'] == id);
+    draft.value = expanded.copyWith(
+      tables: [
+        ...layout.tables,
+        _withAppearance(table, tableAppearanceFromRow(row), expanded),
+      ],
     );
     resetRequested.value = false;
     selectedTable.value = id;

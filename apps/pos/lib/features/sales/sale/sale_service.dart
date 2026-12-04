@@ -476,7 +476,15 @@ class SaleService extends GetxService {
   Json get _catalogConfig {
     final context = jsonObject(register.snapshot.value?['context'] ?? {});
     final profile = jsonObject(context['profile'] ?? {});
-    return jsonObject(profile['config'] ?? {});
+    final config = jsonObject(profile['config'] ?? {});
+    final products = catalog;
+    if (!products.containsKey('default_menu_id')) return config;
+    return {
+      ...config,
+      'catalog_mode': products['mode'],
+      'selected_ids': products['selected_ids'],
+      'default_menu_id': products['default_menu_id'],
+    };
   }
 
   bool get restrictToDefaultMenu =>

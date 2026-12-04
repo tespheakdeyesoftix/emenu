@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
-import '../../../../shared/app_theme.dart';
 import '../../../../shared/network_cached_image_widget.dart';
 import '../sale_screen_settings.dart';
 
@@ -190,11 +189,11 @@ class ProductCard extends StatelessWidget {
 
     return Card(
       margin: EdgeInsets.zero,
-      color: AppColors.card,
+      color: colors.surface,
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: const BorderSide(color: AppColors.cardOutline),
+        side: BorderSide(color: colors.outlineVariant),
       ),
       clipBehavior: Clip.antiAlias,
       child: Stack(

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../../core/pos_api.dart' show ProfileReload;
+import '../../../../shared/detail_dialog.dart' show usesFullScreenDetail;
 import '../../sale_controller.dart';
 import '../../../settings/widgets/exchange_rate_card.dart';
 import '../../../table_plan/table_plan_controller.dart';
@@ -33,6 +35,26 @@ class SaleScreenSettingsMenu extends GetView<SaleController> {
   const SaleScreenSettingsMenu({super.key, this.tablePlanLargeScreen = false});
   final bool tablePlanLargeScreen;
 
+  Future<void> _chooseReload(BuildContext context) async {
+    final compact = usesFullScreenDetail(context);
+    final scope = compact
+        ? await showModalBottomSheet<ProfileReload>(
+            context: context,
+            useRootNavigator: true,
+            useSafeArea: true,
+            isScrollControlled: true,
+            showDragHandle: true,
+            builder: (_) => const _ReloadMenuChoices(bottomSheet: true),
+          )
+        : await showDialog<ProfileReload>(
+            context: context,
+            builder: (_) => const _ReloadMenuChoices(),
+          );
+    if (scope != null && context.mounted && !controller.isClosed) {
+      await controller.reloadProfileSection(scope);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Obx(
     () => PopupMenuButton<String>(
@@ -48,7 +70,7 @@ class SaleScreenSettingsMenu extends GetView<SaleController> {
             controller.service,
           );
         } else if (value == 'reload') {
-          controller.reloadMenu();
+          _chooseReload(context);
         } else if (value == 'settings') {
           controller.openScreenSettings();
         } else if (value == 'exchange-rate') {
@@ -83,4 +105,63 @@ class SaleScreenSettingsMenu extends GetView<SaleController> {
       ],
     ),
   );
+}
+
+class _ReloadMenuChoices extends StatelessWidget {
+  const _ReloadMenuChoices({this.bottomSheet = false});
+  final bool bottomSheet;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = 'reload_menu'.tr;
+    final choices = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 8,
+      children: [
+        for (final (scope, icon) in [
+          (ProfileReload.settings, Icons.settings_outlined),
+          (ProfileReload.catalog, Icons.inventory_2_outlined),
+        ])
+          Card.outlined(
+            margin: EdgeInsets.zero,
+            child: ListTile(
+              leading: Icon(icon),
+              title: Text('reload_${scope.name}'.tr),
+              subtitle: Text('reload_${scope.name}_hint'.tr),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.pop(context, scope),
+            ),
+          ),
+      ],
+    );
+    if (!bottomSheet) {
+      return AlertDialog(
+        title: Text(title),
+        content: SizedBox(width: 380, child: choices),
+        scrollable: true,
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text('cancel'.tr),
+          ),
+        ],
+      );
+    }
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 12,
+          children: [
+            Text(title, style: Theme.of(context).textTheme.titleLarge),
+            choices,
+          ],
+        ),
+      ),
+    );
+  }
 }

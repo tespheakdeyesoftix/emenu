@@ -26,16 +26,16 @@
           :disabled="busy"
           @click="requestClose"
         >
-          {{ t("common.cancel") }}
+          {{ dismissLabel || t("common.cancel") }}
         </Button>
         <Button
           variant="solid"
           theme="red"
           size="lg"
-          icon-left="lucide-trash-2"
+          :icon-left="confirmIcon"
           :label="confirmLabel || t('common.delete')"
           :loading="busy"
-          :loading-text="t('common.deleting')"
+          :loading-text="loadingLabel || t('common.deleting')"
           @click="$emit('confirm')"
         />
       </div>
@@ -55,11 +55,15 @@ const props = withDefaults(
     title: string;
     message: string;
     confirmLabel?: string;
+      confirmIcon?: string;
+      dismissLabel?: string;
+      loadingLabel?: string;
     busy?: boolean;
     error?: string;
   }>(),
   {
     confirmLabel: "",
+    confirmIcon: "lucide-trash-2",
     busy: false,
     error: "",
   },

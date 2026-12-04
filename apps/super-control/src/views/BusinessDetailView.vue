@@ -195,6 +195,7 @@
               </div>
             </form>
           </section>
+          <BusinessTypePanel :key="detail.business.id" :business-id="detail.business.id" :business-type="detail.business.businessType" @saved="Object.assign(detail.business, $event)" />
           <section
             class="panel grid grid-cols-2 gap-px overflow-hidden bg-black/[.06] sm:grid-cols-3"
             aria-label="Business counts"
@@ -418,7 +419,7 @@
       />
     </section>
     <section v-if="activeTab === 'branches'" id="business-panel-branches" role="tabpanel" aria-labelledby="business-tab-branches" tabindex="0">
-      <BranchesPanel :key="detail.business.id" :business-id="detail.business.id" />
+      <BranchesPanel :key="detail.business.id" :business-id="detail.business.id" :business-type="detail.business.businessType" />
     </section>
     <section v-if="activeTab === 'booking'" id="business-panel-booking" role="tabpanel" aria-labelledby="business-tab-booking" tabindex="0">
       <BookingSettingsPanel :key="detail.business.id" :business-id="detail.business.id"
@@ -576,6 +577,7 @@ import ControlPagesPanel from "../components/ControlPagesPanel.vue";
 import BookingFeaturePanel from "../components/BookingFeaturePanel.vue";
 import BookingSettingsPanel from "../components/BookingSettingsPanel.vue";
 import BranchesPanel from "../components/BranchesPanel.vue";
+import BusinessTypePanel from "../components/BusinessTypePanel.vue";
 import BusinessResetPanel from "../components/BusinessResetPanel.vue";
 import OrderingSettingsPanel from "../components/OrderingSettingsPanel.vue";
 import PosIntegrationPanel from "../components/PosIntegrationPanel.vue";

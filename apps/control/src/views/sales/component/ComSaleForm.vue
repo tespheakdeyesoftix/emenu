@@ -31,7 +31,7 @@
         <form
           id="admin-sale-form"
           class="overflow-hidden rounded-xl border border-outline-gray-2 bg-surface-white"
-          @submit.prevent="save()"
+          @submit.prevent="submit"
         >
           <SaleFormHeader />
           <div class="space-y-5 p-4 sm:p-5">
@@ -132,7 +132,7 @@ const {
   blocked,
   discardOpen,
   load,
-  save,
+  submit,
   printLoading,
   printError,
   draft,

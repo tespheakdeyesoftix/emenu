@@ -576,6 +576,8 @@ void main() {
         message: register.message,
       ));
       await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ExpansionTile, 'Catalog'));
+      await tester.pumpAndSettle();
       final selector = find.byType(DropdownButtonFormField<SaleProductSort>);
       await tester.ensureVisible(selector);
       await tester.tap(selector);
@@ -656,6 +658,8 @@ void main() {
       save: service.saveScreenSettings,
       message: register.message,
     ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ExpansionTile, 'Catalog'));
     await tester.pumpAndSettle();
     final selector = find.byType(DropdownButtonFormField<SaleProductSort>);
     await tester.ensureVisible(selector);
@@ -952,6 +956,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Reload menu'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Reload Catalog'));
+    await tester.pumpAndSettle();
     expect(register.message.value, 'SIGN_IN_REQUIRED');
     expect(register.busy.value, isFalse);
     expect(register.snapshot.value, same(snapshot));
@@ -987,6 +993,61 @@ void main() {
       expect(service.screenSettings.value.catalogWidth, 200);
     },
   );
+
+  testWidgets('collapsed sell settings retain drafts and reopen for errors', (
+    tester,
+  ) async {
+    await mount(tester, size: const Size(390, 800));
+    controller.openScreenSettings();
+    await tester.pumpAndSettle();
+    final dialog = find.byType(SaleScreenSettingDialogWidget);
+    final width = settingsField('order-product-list-width');
+    final orderItems = find.descendant(
+      of: dialog,
+      matching: find.byType(SwitchListTile),
+    );
+    final priceColor = find.text('Product card price color');
+    final save = find.widgetWithText(FilledButton, 'Save');
+    Future<void> toggleSection(String title) async {
+      final section = find.widgetWithText(ExpansionTile, title);
+      final heading = find.descendant(of: section, matching: find.text(title));
+      await tester.ensureVisible(heading);
+      await tester.tap(heading);
+      await tester.pumpAndSettle();
+    }
+
+    expect(
+      find.descendant(of: dialog, matching: find.byType(ExpansionTile)),
+      findsNWidgets(4),
+    );
+    expect(width, findsOneWidget);
+    expect(orderItems, findsNothing);
+    expect(priceColor, findsNothing);
+    await tester.enterText(width, '700');
+    await toggleSection('Layout');
+    expect(width, findsNothing);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.text('Enter a width from 280 to 600.'), findsOneWidget);
+
+    await tester.enterText(width, '470');
+    await toggleSection('Layout');
+    expect(width, findsNothing);
+    await toggleSection('Product cards');
+    expect(priceColor, findsOneWidget);
+    await toggleSection('Product cards');
+    expect(priceColor, findsNothing);
+    await toggleSection('Order items');
+    final initialValue = tester.widget<SwitchListTile>(orderItems).value;
+    await tester.tap(orderItems);
+    await tester.pumpAndSettle();
+    await toggleSection('Order items');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
+    expect(service.screenSettings.value.orderProductListWidth, 470);
+    expect(service.screenSettings.value.showSubmittedDeletions, !initialValue);
+  });
 
   testWidgets(
     'saving settings applies width after persistence and survives controller recreation',

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../../../shared/network_cached_image_widget.dart';
-import '../../../../shared/app_theme.dart';
 
 class CatalogFolderCard extends StatelessWidget {
   const CatalogFolderCard({
@@ -30,10 +29,10 @@ class CatalogFolderCard extends StatelessWidget {
       excludeFromSemantics: true,
       child: Card(
         margin: EdgeInsets.zero,
-        color: AppColors.menuCard,
+        color: colors.surfaceContainer,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
-          side: const BorderSide(color: AppColors.cardOutline),
+          side: BorderSide(color: colors.outlineVariant),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(

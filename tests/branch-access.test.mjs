@@ -139,6 +139,14 @@ test("every branch-bearing database table is covered by the read boundary", () =
           .run(foreign, "u"),
       /TENANT_MISMATCH/,
     );
+    const own = db.prepare("SELECT id FROM branches WHERE business_id='one'").get().id;
+    db.exec("BEGIN");
+    db.prepare(`INSERT INTO employee(id,business_id,employee_code,employee_name,primary_branch_id,revision)
+      VALUES ('staff','one','S-01','Staff',?,'first')`).run(own);
+    db.prepare("INSERT INTO employee_branches(business_id,employee_id,branch_id) VALUES ('one','staff',?)").run(own);
+    db.exec("COMMIT");
+    assert.throws(() => db.prepare("DELETE FROM employee_branches WHERE employee_id='staff'").run(), /FOREIGN KEY/);
+    assert.throws(() => db.prepare("INSERT INTO employee_branches(business_id,employee_id,branch_id) VALUES ('one','staff',?)").run(foreign), /FOREIGN KEY/);
   } finally {
     db.close();
   }
@@ -185,6 +193,23 @@ test("all branch-bearing tables and transactional children exclude other branche
       ).total,
       100,
     );
+  } finally {
+    db.close();
+  }
+});
+
+test("employee visibility follows any granted assignment, including main-qualified reads", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(`CREATE TABLE employee(id TEXT PRIMARY KEY,business_id TEXT NOT NULL,primary_branch_id TEXT NOT NULL,employee_name TEXT NOT NULL);
+      CREATE TABLE employee_branches(business_id TEXT NOT NULL,employee_id TEXT NOT NULL,branch_id TEXT NOT NULL);
+      INSERT INTO employee VALUES ('shared','business-a','b','Shared'),('hidden','business-a','b','Hidden'),('foreign','business-b','a','Foreign');
+      INSERT INTO employee_branches VALUES ('business-a','shared','a'),('business-a','shared','b'),('business-a','hidden','b'),('business-b','foreign','a');`);
+    const query = branchScopedSql(`SELECT e.id,(SELECT json_group_array(branch_id) FROM main.employee_branches WHERE employee_id=e.id) AS branches
+      FROM main.employee e ORDER BY e.id`, scope);
+    const rows = db.prepare(query).all();
+    assert.deepEqual(rows.map(({ id, branches }) => ({ id, branches: JSON.parse(branches) })), [{ id: "shared", branches: ["a"] }]);
+    assert.equal(db.prepare(branchScopedSql("UPDATE employee SET employee_name='Changed' WHERE id='hidden'", scope)).run().changes, 0);
   } finally {
     db.close();
   }

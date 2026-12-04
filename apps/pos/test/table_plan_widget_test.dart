@@ -6,6 +6,9 @@ import 'package:emenu_pos/core/register_database.dart';
 import 'package:emenu_pos/features/bookings/booking_controller.dart';
 import 'package:emenu_pos/features/bookings/booking_service.dart';
 import 'package:emenu_pos/features/bookings/widgets/booking_detail_widget.dart';
+import 'package:emenu_pos/features/manages/table_management/create_table_group_widget.dart';
+import 'package:emenu_pos/features/manages/table_management/edit_table_widget.dart';
+import 'package:emenu_pos/features/manages/table_management/create_table_widget.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
 import 'package:emenu_pos/features/sales/sale_controller.dart';
 import 'package:emenu_pos/features/sales/sale/sale_service.dart';
@@ -153,7 +156,7 @@ void main() {
           await tester.tap(find.text('Table plan management'));
           await tester.pumpAndSettle();
           expect(find.byType(TablePlanEditor), findsOneWidget);
-          await tester.tap(find.text('Cancel'));
+          await tester.tap(find.byTooltip('Back'));
           await tester.pumpAndSettle();
         } else {
           await tester.tapAt(const Offset(700, 700));
@@ -163,6 +166,281 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('Create table registers a table without saving layout edits', (
+    tester,
+  ) async {
+    register.snapshot.value!['context']['capabilities']['table_creation'] = true;
+    await openEditor(tester);
+    plan.move('t1', const Offset(30, 0), 1);
+    await tester.pumpAndSettle();
+    final draft = plan.draft.value;
+    final create = find.byKey(const ValueKey('table-plan-create-table'));
+    final canvas = find.byType(TablePlanCanvas);
+    final viewport = tester.getRect(canvas);
+    final button = tester.getRect(create);
+    expect(viewport.bottom, 850 - 16);
+    expect(button.bottomRight, viewport.bottomRight - const Offset(12, 12));
+    final scroll = tester.widget<SingleChildScrollView>(
+      find.byKey(const ValueKey('table-plan-vertical')),
+    ).controller!;
+    expect(scroll.position.maxScrollExtent, greaterThan(0));
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(create), button);
+    await tester.tap(create);
+    await tester.pumpAndSettle();
+
+    final dialog = find.byType(CreateTableWidget);
+    Finder field(Finder widget) => find.descendant(of: dialog, matching: widget);
+    final selector = field(find.byType(DropdownButtonFormField<String>));
+    final number = field(find.byType(TextFormField));
+    final save = field(find.widgetWithText(FilledButton, 'Save'));
+    expect(
+      tester.widget<DropdownButtonFormField<String>>(selector).initialValue,
+      'main',
+    );
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(api.tableCreates, isEmpty);
+
+    await tester.tap(field(find.byType(DropdownButtonFormField<TablePlanShape>)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Circle').last);
+    await tester.pumpAndSettle();
+    await tester.tap(field(find.text('Table background color')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('#D9B99B'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Apply').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(number, 'T1');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('This table number already exists in this branch'),
+      findsOneWidget,
+    );
+    await tester.enterText(number, ' U26 ');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+
+    expect(dialog, findsNothing);
+    expect(api.tableCreates.last.body, {
+      'group_id': 'main',
+      'code': 'U26',
+      'shape': 'circle',
+      'background_color': '#D9B99B',
+    });
+    expect(plan.unplaced.single['code'], 'U26');
+    final unplaced = find.widgetWithText(ActionChip, 'U26');
+    expect(unplaced, findsOneWidget);
+    expect(
+      tester.getRect(create).bottom,
+      lessThan(tester.getRect(unplaced).top),
+    );
+    expect(plan.draft.value, same(draft));
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    await tester.tap(unplaced);
+    await tester.pumpAndSettle();
+    final placed = plan.draft.value!.tables.singleWhere(
+      (placement) => placement.tableId == 'U26',
+    );
+    expect(placed.shape, TablePlanShape.circle);
+    expect(placed.backgroundColor, '#D9B99B');
+    expect(plan.dirty, isTrue);
+    expect(api.writes, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('group chips show counts, reorder, and append a new group', (
+    tester,
+  ) async {
+    register.snapshot.value!['context']['capabilities']['table_group_management'] =
+        true;
+    await openEditor(tester);
+    plan.move('t1', const Offset(30, 0), 1);
+    final draft = plan.draft.value;
+    await tester.pumpAndSettle();
+    final main = find.widgetWithText(ChoiceChip, 'Main · 1');
+    final empty = find.widgetWithText(ChoiceChip, 'Empty group · 0');
+    final add = find.byKey(const ValueKey('table-plan-add-group'));
+    final reset = find.byKey(const ValueKey('table-plan-reset'));
+    expect(tester.widget<ChoiceChip>(main).selected, isTrue);
+    expect(tester.widget<ChoiceChip>(empty).selected, isFalse);
+    expect(
+      find.descendant(of: find.byType(AppBar), matching: reset),
+      findsOneWidget,
+    );
+
+    final handle = find.byKey(const ValueKey('table-plan-group-drag-main'));
+    final start = tester.getCenter(handle);
+    final drag = await tester.startGesture(start);
+    await drag.moveBy(const Offset(25, 0));
+    await tester.pump();
+    await drag.moveTo(Offset(tester.getTopRight(empty).dx + 40, start.dy));
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(api.groupOrders.single, ['empty', 'main']);
+    expect(tester.getTopLeft(empty).dx, lessThan(tester.getTopLeft(main).dx));
+    expect(tester.widget<ChoiceChip>(main).selected, isTrue);
+
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    final dialog = find.byType(CreateTableGroupWidget);
+    final name = find.descendant(of: dialog, matching: find.byType(TextFormField));
+    final save = find.descendant(
+      of: dialog,
+      matching: find.widgetWithText(FilledButton, 'Save'),
+    );
+    await tester.enterText(name, ' Terrace ');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    final terrace = find.widgetWithText(ChoiceChip, 'Terrace · 0');
+    expect(dialog, findsNothing);
+    expect(tester.getTopLeft(main).dx, lessThan(tester.getTopLeft(terrace).dx));
+    expect(tester.getTopLeft(terrace).dx, lessThan(tester.getTopLeft(add).dx));
+    expect(plan.draft.value, same(draft));
+    expect(api.writes, isEmpty);
+    await tester.tap(terrace);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Discard'));
+    await tester.pumpAndSettle();
+    expect(plan.selected.value?.name, 'Terrace');
+    expect(tester.widget<ChoiceChip>(terrace).selected, isTrue);
+  });
+
+  testWidgets('only the selected table shows a resize handle', (tester) async {
+    api.tableRows.add(planTable('t2'));
+    api.groupRows[0] = planGroup('main', layout: planLayout().copyWith(tables: [
+      ...planLayout().tables,
+      const TablePlacement(tableId: 't2', x: 360, y: 60, width: 200, height: 160),
+    ]));
+    await openEditor(tester);
+    final first = find.byKey(const ValueKey('resize-t1'));
+    final second = find.byKey(const ValueKey('resize-t2'));
+    expect(first, findsNothing);
+    expect(second, findsNothing);
+    await tester.tap(find.byKey(const ValueKey('drag-t1')));
+    await tester.pumpAndSettle();
+    expect(first, findsOneWidget);
+    expect(second, findsNothing);
+    await tester.tap(find.byKey(const ValueKey('drag-t2')));
+    await tester.pumpAndSettle();
+    expect(first, findsNothing);
+    expect(second, findsOneWidget);
+  });
+
+  testWidgets('selected table opens the appearance editor from its action dock', (
+    tester,
+  ) async {
+    register.snapshot.value!['context']['capabilities']['table_management'] = true;
+    await openEditor(tester);
+    final dock = find.byKey(const ValueKey('table-plan-table-actions'));
+    final edit = find.byKey(const ValueKey('table-plan-edit-table'));
+    final resizeAll = find.byKey(const ValueKey('table-plan-resize-all'));
+    final remove = find.byKey(const ValueKey('table-plan-remove-table'));
+    final canvas = find.byType(TablePlanCanvas);
+    final viewport = tester.getRect(canvas);
+    expect(find.descendant(of: dock, matching: resizeAll), findsOneWidget);
+    expect(edit, findsNothing);
+    await tester.tap(find.byKey(const ValueKey('drag-t1')));
+    await tester.pumpAndSettle();
+    expect(dock, findsOneWidget);
+    expect(tester.getCenter(edit).dx, lessThan(tester.getCenter(resizeAll).dx));
+    expect(tester.getCenter(resizeAll).dx, lessThan(tester.getCenter(remove).dx));
+    expect(find.byType(DropdownButton<TablePlanShape>), findsNothing);
+    expect(tester.getRect(canvas), viewport);
+    expect(tester.getCenter(dock).dx, viewport.center.dx);
+    expect(tester.getRect(dock).bottom, viewport.bottom - 12);
+    final dockPosition = tester.getRect(dock);
+    final scroll = tester.widget<SingleChildScrollView>(
+      find.byKey(const ValueKey('table-plan-vertical')),
+    ).controller!;
+    expect(scroll.position.maxScrollExtent, greaterThan(0));
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(dock), dockPosition);
+    await tester.tap(edit);
+    await tester.pumpAndSettle();
+    final editor = find.byType(EditTableWidget);
+    final shape = find.descendant(of: editor, matching: find.byType(DropdownButtonFormField<TablePlanShape>));
+    await tester.tap(shape);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Circle').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Table background color').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('#D9B99B'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Apply').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: editor, matching: find.widgetWithText(FilledButton, 'Save')));
+    await tester.pumpAndSettle();
+    expect(editor, findsNothing);
+    expect(plan.draft.value!.tables.single.shape, TablePlanShape.circle);
+    expect(plan.draft.value!.tables.single.backgroundColor, '#D9B99B');
+  });
+
+  for (final source in ['unused', 'linked', 'local bill']) {
+    testWidgets('table removal confirms the outcome for $source', (
+      tester,
+    ) async {
+      register.snapshot.value!['context']['capabilities']['table_management'] =
+          true;
+      if (source == 'linked') api.linkedTables.add('t1');
+      if (source == 'local bill') {
+        await tester.runAsync(() => db.holdBill(
+          id: 'local',
+          profileId: 'profile',
+          tableId: 't1',
+          payload: {'table_id': 't1'},
+        ));
+      }
+      final disable = source != 'unused';
+      await openEditor(tester);
+      await tester.tap(find.byKey(const ValueKey('drag-t1')));
+      await tester.pumpAndSettle();
+      if (source == 'linked') {
+        await tester.tap(find.byKey(const ValueKey('table-plan-edit-table')));
+        await tester.pumpAndSettle();
+        final number = find.descendant(
+          of: find.byType(EditTableWidget),
+          matching: find.byType(TextFormField),
+        );
+        await tester.enterText(number, 'Unsaved code');
+        final delete = find.byKey(const ValueKey('edit-table-delete'));
+        await tester.tap(delete);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('linked booking'), findsOneWidget);
+        await tester.tap(find.widgetWithText(TextButton, 'Cancel').last);
+        await tester.pumpAndSettle();
+        expect(api.tableRemovals, isEmpty);
+        expect(
+          tester.widget<TextFormField>(number).controller!.text,
+          'Unsaved code',
+        );
+        await tester.tap(delete);
+      } else {
+        await tester.tap(find.byKey(const ValueKey('table-plan-remove-table')));
+      }
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining(disable ? 'linked booking' : 'Permanently delete'),
+        findsOneWidget,
+      );
+      expect(api.tableRemovals, isEmpty);
+      await tester.tap(
+        find.widgetWithText(FilledButton, disable ? 'Disable table' : 'Delete'),
+      );
+      await tester.pumpAndSettle();
+      expect(api.tableRemovals.single, (id: 't1', mode: disable ? 'disable' : 'delete'));
+      expect(find.byType(EditTableWidget), findsNothing);
+      expect(find.byKey(const ValueKey('drag-t1')), findsNothing);
+      expect(register.tables.any((table) => table['id'] == 't1'), isFalse);
+    });
+  }
   testWidgets(
     'saved plan uses desktop canvas and mobile keeps the existing grid',
     (tester) async {
@@ -326,9 +604,7 @@ void main() {
       plan.move('t1', const Offset(30, 0), 1);
       await tester.pumpAndSettle();
       Future<void> chooseEmpty() async {
-        await tester.tap(find.byKey(const ValueKey('table-plan-group')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Empty group').last);
+        await tester.tap(find.byKey(const ValueKey('table-plan-group-empty')));
         await tester.pumpAndSettle();
       }
 
@@ -383,7 +659,7 @@ void main() {
         find.text('Connect online to edit and save the table layout.'),
         findsOneWidget,
       );
-      await tester.tap(find.text('Cancel'));
+      await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     },
@@ -411,7 +687,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('table-plan-save')));
     await tester.pumpAndSettle();
     expect(api.writes.single.body['table_layout_config'], isNull);
-    await tester.tap(find.text('Cancel'));
+    await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
   });
   testWidgets(
@@ -489,7 +765,7 @@ void main() {
       expect(plan.draft.value!.toJson(), original);
     }
     expect(tester.takeException(), isNull);
-    await tester.tap(find.text('Cancel'));
+    await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
   });
 
@@ -497,6 +773,14 @@ void main() {
     testWidgets(
       '${kind.name} drag and resize use the current scale without HTTP writes',
       (tester) async {
+        final layout = planLayout();
+        final table = layout.tables.single;
+        api.groupRows[0] = planGroup(
+          'main',
+          layout: layout.copyWith(tables: [
+            table.copyWith(shape: TablePlanShape.circle, height: table.width),
+          ]),
+        );
         await openEditor(tester);
         await tester.tap(find.byTooltip('Zoom in'));
         await tester.pumpAndSettle();
@@ -517,10 +801,6 @@ void main() {
         final moved = plan.draft.value!.tables.single;
         expect(moved.x, closeTo(before.x + 48 / scale, .01));
         expect(moved.y, closeTo(before.y + 24 / scale, .01));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byType(DropdownButton<TablePlanShape>));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Circle').last);
         await tester.pumpAndSettle();
         final resizeScale = tester
             .widget<DraggablePlanTable>(find.byType(DraggablePlanTable))
@@ -546,7 +826,7 @@ void main() {
         );
         expect(plan.dirty, isTrue);
         expect(api.writes, isEmpty);
-        await tester.tap(find.text('Cancel'));
+        await tester.tap(find.byTooltip('Back'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Discard'));
         await tester.pumpAndSettle();
@@ -554,6 +834,54 @@ void main() {
       },
     );
   }
+
+  testWidgets('canvas resize opens from the right dock and updates the draft', (
+    tester,
+  ) async {
+    await openEditor(tester);
+    final resize = find.byTooltip('Resize canvas');
+    final width = find.byKey(const ValueKey('table_plan_canvas_width'));
+    final height = find.byKey(const ValueKey('table_plan_canvas_height'));
+    final apply = find.widgetWithText(FilledButton, 'Apply size');
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('table-plan-floating-dock')),
+        matching: resize,
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Canvas width'), findsNothing);
+    await tester.tap(resize);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(width).controller!.text, '1200');
+    expect(tester.widget<TextField>(height).controller!.text, '800');
+
+    await tester.enterText(width, '100');
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('fit every table'), findsOneWidget);
+    expect(plan.draft.value!.width, 1200);
+    await tester.enterText(width, '1300.5');
+    await tester.enterText(height, '900');
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+    expect(apply, findsNothing);
+    expect(plan.draft.value!.width, 1300.5);
+    expect(plan.draft.value!.height, 900);
+    expect(api.writes, isEmpty);
+
+    await tester.tap(resize);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(width).controller!.text, '1300.5');
+    await tester.enterText(width, '1400');
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(plan.draft.value!.width, 1300.5);
+    await tester.tap(find.byKey(const ValueKey('table-plan-save')));
+    await tester.pumpAndSettle();
+    expect(api.writes.single.body['table_layout_config']['canvas']['width'], 1300.5);
+    expect(api.writes.single.body['table_layout_config']['canvas']['height'], 900);
+  });
 
   testWidgets('bulk size dialog validates, previews small tables and saves', (
     tester,
@@ -590,7 +918,7 @@ void main() {
       api.writes.single.body['table_layout_config']['tables'][0]['width'],
       80,
     );
-    await tester.tap(find.text('Cancel'));
+    await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
   });
 
@@ -600,7 +928,15 @@ void main() {
     await openEditor(tester);
     await tester.tap(find.byKey(const ValueKey('drag-t1')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('table-plan-appearance')));
+    final appearance = find.byTooltip('Appearance');
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('table-plan-floating-dock')),
+        matching: appearance,
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(appearance);
     await tester.pumpAndSettle();
     for (final preset in TablePlanBackground.values) {
       await tester.tap(find.byKey(ValueKey('background-${preset.name}')));
@@ -647,7 +983,7 @@ void main() {
       plan.selected.value!.layout!.tables.single.backgroundColor,
       '#D9B99B',
     );
-    await tester.tap(find.text('Cancel'));
+    await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
   });
 
@@ -835,9 +1171,24 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Table plan management'));
       await tester.pumpAndSettle();
-      expect(find.byType(TablePlanEditor), findsOneWidget);
-      await tester.tap(find.text('Cancel'));
+      final editor = find.byType(TablePlanEditor);
+      expect(editor, findsOneWidget);
+      expect(
+        ModalRoute.of(tester.element(editor)),
+        isA<MaterialPageRoute<void>>(),
+      );
+      expect(find.byTooltip('Back'), findsOneWidget);
+      expect(find.text('Cancel'), findsNothing);
+
+      plan.move('t1', const Offset(30, 0), 1);
       await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Discard'), findsOneWidget);
+      await tester.tap(find.text('Discard'));
+      await tester.pumpAndSettle();
+      expect(editor, findsNothing);
+      expect(api.writes, isEmpty);
       await tester.binding.setSurfaceSize(const Size(790, 850));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('sale-screen-settings-menu')));
@@ -932,7 +1283,10 @@ void main() {
     await tester.tap(find.text('close'.tr));
     await tester.pumpAndSettle();
     plan.discard();
-    await tester.tap(find.text('cancel'.tr));
+    final localizations = MaterialLocalizations.of(
+      tester.element(find.byType(TablePlanEditor)),
+    );
+    await tester.tap(find.byTooltip(localizations.backButtonTooltip));
     await tester.pumpAndSettle();
   });
 

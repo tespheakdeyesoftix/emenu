@@ -305,6 +305,7 @@ import { workspaceActionsDisabled } from "../utils/workspaceHeader";
 import {
   controlPageIds,
   sellingControlPages,
+  employeeControlPages,
 } from "../../../../shared/controlPages";
 const { t, locale } = useI18n();
 const store = useAdminStore();
@@ -397,7 +398,7 @@ const contentReadOnly = computed(
     route.name !== "reports" &&
     route.name !== "orders" &&
     route.name !== "bookings" &&
-    !(currentPage.value && sellingControlPages.includes(currentPage.value)),
+    !(currentPage.value && (sellingControlPages.includes(currentPage.value) || employeeControlPages.includes(currentPage.value))),
 );
 provide(workspaceActionsDisabled, contentReadOnly);
 const userName = computed(

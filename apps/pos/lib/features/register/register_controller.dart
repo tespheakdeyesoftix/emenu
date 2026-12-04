@@ -1097,7 +1097,13 @@ class RegisterController extends GetxController
   }
 
   @override
-  Future<bool> reloadMenu() async {
+  Future<bool> reloadMenu() => _reloadRegister();
+
+  @override
+  Future<bool> reloadProfileSection(ProfileReload scope) =>
+      _reloadRegister(scope: scope);
+
+  Future<bool> _reloadRegister({ProfileReload? scope}) async {
     var reloaded = false;
     await run(() async {
       // Finish an older poll before fetching the current profile configuration.
@@ -1112,10 +1118,18 @@ class RegisterController extends GetxController
       _refreshFinished = Completer<void>();
       try {
         reloaded = network.isTill
-            ? await _refreshTillProfile(active, reloadMenu: true)
-            : await _refreshCloudProfile(active);
+            ? await _refreshTillProfile(
+                active,
+                reloadMenu: scope == null,
+                reload: scope,
+              )
+            : await _refreshCloudProfile(active, reload: scope);
         if (!reloaded) throw const FormatException('SALE_CONTEXT_CHANGED');
-        message.value = 'MENU_RELOADED';
+        message.value = switch (scope) {
+          ProfileReload.settings => 'register_settings_reloaded',
+          ProfileReload.catalog => 'register_catalog_reloaded',
+          null => 'MENU_RELOADED',
+        };
       } catch (_) {
         online.value = false;
         rethrow;
@@ -1131,35 +1145,53 @@ class RegisterController extends GetxController
   Future<bool> _refreshTillProfile(
     RegisterOperator active, {
     bool reloadMenu = false,
+    ProfileReload? reload,
   }) async {
-    final state = await network.state(active.id, reloadMenu: reloadMenu);
+    final state = await network.state(
+      active.id,
+      reloadMenu: reloadMenu,
+      reload: reload,
+    );
     if (operator.value?.id != active.id) return false;
     if (state.snapshot case final data?) {
-      if (!await _applyRefreshedProfile(active.id, data)) return false;
+      if (reload == ProfileReload.catalog) {
+        snapshot.value = data;
+      } else if (!await _applyRefreshedProfile(active.id, data)) {
+        return false;
+      }
     }
-    heldBills.assignAll(state.bills);
-    pending.assignAll(state.sales);
+    if (reload == null) {
+      heldBills.assignAll(state.bills);
+      pending.assignAll(state.sales);
+    }
     online.value = true;
-    shiftRefreshRevision.value++;
+    if (reload != ProfileReload.catalog) shiftRefreshRevision.value++;
     return true;
   }
 
-  Future<bool> _refreshCloudProfile(RegisterOperator active) async {
+  Future<bool> _refreshCloudProfile(
+    RegisterOperator active, {
+    ProfileReload? reload,
+  }) async {
     final revision = _operatingRevision;
     final profileId = installation.value!.profileId;
     final api = _api!;
     final data = await access.withSession(
       api,
       active.id,
-      (token) => access.prepareProfile(api, token),
+      (token) => reload == null
+          ? access.prepareProfile(api, token)
+          : access.prepareProfileReload(api, token, reload),
     );
-    final context = jsonObject(data['context']);
-    if (jsonObject(context['profile'])['id'] != profileId ||
-        jsonObject(context['operator'])['id'] != active.id) {
-      throw const FormatException('WRONG_REGISTER_SESSION');
+    if (reload != ProfileReload.catalog) {
+      final context = jsonObject(data['context']);
+      if (jsonObject(context['profile'])['id'] != profileId ||
+          jsonObject(context['operator'])['id'] != active.id) {
+        throw const FormatException('WRONG_REGISTER_SESSION');
+      }
+      await access.adoptDeviceSession(api, active.id, context);
     }
-    await access.adoptDeviceSession(api, active.id, context);
-    network.syncBookingDrafts(api, active.id, profileId);
+    if (reload == null) network.syncBookingDrafts(api, active.id, profileId);
     return authority.serialize(() async {
       if (_operatingRevision != revision ||
           network.isTill ||
@@ -1167,10 +1199,20 @@ class RegisterController extends GetxController
           operator.value?.id != active.id) {
         return false;
       }
-      final effective = await database.saveSnapshot(profileId, data);
-      if (!await _applyRefreshedProfile(active.id, effective)) return false;
+      final effective = reload == null
+          ? await database.saveSnapshot(profileId, data)
+          : await database.saveProfileReload(profileId, reload, data);
+      if (reload == ProfileReload.catalog) {
+        if (operator.value?.id != active.id ||
+            installation.value?.profileId != profileId) {
+          return false;
+        }
+        snapshot.value = effective;
+      } else if (!await _applyRefreshedProfile(active.id, effective)) {
+        return false;
+      }
       online.value = true;
-      shiftRefreshRevision.value++;
+      if (reload != ProfileReload.catalog) shiftRefreshRevision.value++;
       return true;
     });
   }

@@ -1,3 +1,5 @@
+import { workspaceBannerMaxBytes } from "../../../../shared/workspaceHome";
+
 const MAX_SOURCE_BYTES = 8 * 1024 * 1024;
 const DEFAULT_MAX_OUTPUT_BYTES = 200 * 1024;
 const DEFAULT_MAX_WIDTH = 500;
@@ -102,7 +104,7 @@ export async function compressImageForUpload(
       : profile === "background"
         ? 1024 * 1024
         : profile === "banner"
-          ? 800 * 1024
+            ? workspaceBannerMaxBytes
           : DEFAULT_MAX_OUTPUT_BYTES;
   let width = Math.min(maxWidth, image.naturalWidth);
   let canvas = drawImage(image, width, image.naturalWidth, image.naturalHeight);
@@ -126,8 +128,9 @@ export async function compressImageForUpload(
   const baseName = file.name
     .replace(/\.[^.]+$/, "")
     .replace(/[^a-zA-Z0-9_-]/g, "-");
-  return new File([blob], `${baseName || "image"}.webp`, {
-    type: "image/webp",
+  const extension = blob.type === "image/png" ? "png" : "webp";
+  return new File([blob], `${baseName || "image"}.${extension}`, {
+    type: blob.type,
     lastModified: file.lastModified,
   });
 }

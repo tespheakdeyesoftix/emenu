@@ -1,4 +1,6 @@
 export type Branch = {
+  businessType: string;
+  businessTypeGroup: string;
   id: string;
   slug: string;
   name: string;
@@ -35,6 +37,7 @@ export const branchOrderColumns = `
   ${branchOrderPolicy.enabled} AS enableSubmitOrder`;
 
 const branchFields = `branch.id,branch.slug,branch.name,branch.is_default AS isDefault,branch.is_active AS isActive,
+  branch.business_type AS businessType,branch.business_type_group AS businessTypeGroup,
   CASE WHEN branch.is_default=1 THEN business.address ELSE branch.address END AS address,
   CASE WHEN branch.is_default=1 THEN business.phone ELSE branch.phone END AS phone,
   CASE WHEN branch.is_default=1 THEN business.map_url ELSE branch.map_url END AS mapUrl,

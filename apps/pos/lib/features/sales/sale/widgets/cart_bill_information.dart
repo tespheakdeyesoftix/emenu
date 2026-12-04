@@ -97,8 +97,10 @@ class CartBillInformation extends GetView<SaleController> {
             key: const ValueKey('bill-table'),
             label: table == null
                 ? (service.missingRequiredTable
-                    ? 'table_plan_select_table'.tr
-                    : tableMode == 'optional' ? 'counter'.tr : 'table'.tr)
+                      ? 'table_plan_select_table'.tr
+                      : tableMode == 'optional'
+                      ? 'counter'.tr
+                      : 'table'.tr)
                 : tableLabel(table),
             onRemove: service.canRemoveTable ? service.removeTable : null,
             onTap: service.missingRequiredTable && service.cartEditable

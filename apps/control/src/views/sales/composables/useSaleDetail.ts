@@ -34,8 +34,24 @@ export function useSaleDetail(props: Readonly<SaleDetailProps>) {
   const detailView = ref("details");
   const loading = ref(false);
   const error = ref("");
+  const cancellationTarget = ref<{ id: string; revision: number; reference: string } | null>(null);
+  const cancellationReason = ref("");
+  const cancelling = ref(false);
+  const cancellationError = ref("");
+  let cancellationAttempt = { body: "", key: "" };
   let request: AbortController | undefined;
   const sale = computed(() => detail.value?.sale ?? null);
+  const canCancelSale = computed(() => !store.isReadOnly && Boolean(detail.value?.can_cancel));
+  const canRecordPayment = computed(() => {
+    const row = sale.value;
+    return Boolean(
+      !store.isReadOnly &&
+      row?.origin === "admin" &&
+      !row.reverses_sale_id &&
+      (row.status === "open" || row.status === "submitted") &&
+      (row.balance_minor ?? 0) > 0,
+    );
+  });
   const reference = computed(() =>
     sale.value ? saleReferenceLabel(sale.value) : "",
   );
@@ -198,6 +214,42 @@ export function useSaleDetail(props: Readonly<SaleDetailProps>) {
       toast.error(t("saleDetail.copyFailed"));
     }
   }
+  function requestCancellation() {
+    const row = sale.value;
+    if (!row || !canCancelSale.value) return;
+    cancellationTarget.value = { id: row.id, revision: row.revision, reference: reference.value };
+    cancellationReason.value = "";
+    cancellationError.value = "";
+    cancellationAttempt = { body: "", key: "" };
+  }
+  function dismissCancellation() {
+    if (!cancelling.value) cancellationTarget.value = null;
+  }
+  async function cancelSale() {
+    const target = cancellationTarget.value;
+    if (!target || target.id !== sale.value?.id || !canCancelSale.value || cancelling.value) return false;
+    const body = JSON.stringify({ revision: target.revision, reason: cancellationReason.value.trim() });
+    if (body !== cancellationAttempt.body)
+      cancellationAttempt = { body, key: crypto.randomUUID() };
+    cancelling.value = true;
+    cancellationError.value = "";
+    try {
+      await store.request("/api/admin/pos/sales/" + encodeURIComponent(target.id) + "/cancel", {
+        method: "POST",
+        headers: { "Idempotency-Key": cancellationAttempt.key },
+        body,
+      });
+      cancellationTarget.value = null;
+      toast.success(t("saleForm.saleCancelled"));
+      void load();
+      return true;
+    } catch (cause) {
+      cancellationError.value = cause instanceof Error ? cause.message : t("saleForm.cancelSaleFailed");
+      return false;
+    } finally {
+      cancelling.value = false;
+    }
+  }
   async function load() {
     request?.abort();
     detail.value = null;
@@ -224,12 +276,22 @@ export function useSaleDetail(props: Readonly<SaleDetailProps>) {
     }
   }
   watch(() => [props.saleId, props.open], load, { immediate: true });
+  watch(() => props.saleId, dismissCancellation);
   onBeforeUnmount(() => request?.abort());
   return {
     t,
     detail,
     detailView,
     sale,
+    canCancelSale,
+    cancellationTarget,
+    cancellationReason,
+    cancellationError,
+    cancelling,
+    requestCancellation,
+    dismissCancellation,
+    cancelSale,
+    canRecordPayment,
     loading,
     error,
     reference,

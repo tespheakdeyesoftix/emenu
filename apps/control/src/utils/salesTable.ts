@@ -1,4 +1,5 @@
 import type { SupportedCurrency } from "./currency";
+import { collectListExportRows } from "./collectListExportRows";
 
 export type SaleRow = {
   created_source?: "pos" | "admin";
@@ -102,17 +103,24 @@ export function normalizeSaleColumns(value: unknown): SaleColumnKey[] {
   return known.length ? known : [...defaultSaleColumns];
 }
 
-export function moveSaleColumn(keys: readonly SaleColumnKey[], key: SaleColumnKey, direction: -1 | 1): SaleColumnKey[] {
-  const result = [...keys];
-  const index = result.indexOf(key);
-  const target = index + direction;
-  if (index < 0 || target < 0 || target >= result.length) return result;
-  [result[index], result[target]] = [result[target], result[index]];
-  return result;
-}
-
 export function displaySaleStatus(sale: SaleRow) {
   return sale.reverses_sale_id ? "reversal" : sale.reversed_by_sale_id ? "reversed" : sale.status;
+}
+export function saleStatusTheme(status: string) {
+  switch (status) {
+    case "paid":
+      return "green";
+    case "cancelled":
+    case "reversed":
+      return "red";
+    case "bill_requested":
+    case "reversal":
+      return "amber";
+    case "submitted":
+      return "blue";
+    default:
+      return "gray";
+  }
 }
 export function saleActivityTimestamp(sale: Pick<SaleRow, "settled_at" | "created_at">) {
   return sale.settled_at || sale.created_at;
@@ -162,23 +170,8 @@ export function saleColumnValue(sale: SaleRow, key: SaleColumnKey, translate: (k
 
 export type SalesPage = { sales: SaleRow[]; page: number; total: number; has_more: boolean };
 export async function collectSaleExportRows(fetchPage: (page: number) => Promise<SalesPage>, signal: AbortSignal, progress: (count: number) => void): Promise<SaleRow[]> {
-  const rows: SaleRow[] = [];
-  const ids = new Set<string>();
-  let expectedTotal: number | undefined;
-  for (let page = 1; ; page++) {
-    signal.throwIfAborted();
+  return collectListExportRows(async (page) => {
     const result = await fetchPage(page);
-    signal.throwIfAborted();
-    expectedTotal ??= result.total;
-    if (result.page !== page || result.total !== expectedTotal || (!result.sales.length && result.has_more)) throw new Error("SALES_EXPORT_CHANGED");
-    for (const sale of result.sales) {
-      if (ids.has(sale.id)) throw new Error("SALES_EXPORT_CHANGED");
-      ids.add(sale.id); rows.push(sale);
-    }
-    progress(rows.length);
-    if (!result.has_more) {
-      if (rows.length !== expectedTotal) throw new Error("SALES_EXPORT_CHANGED");
-      return rows;
-    }
-  }
+    return { rows: result.sales, page: result.page, total: result.total, hasMore: result.has_more };
+  }, signal, progress, "SALES_EXPORT_CHANGED");
 }

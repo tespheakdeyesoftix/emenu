@@ -58,6 +58,8 @@ import { readSaleAnalytics } from "./saleAnalyticsReport";
 import { manageCustomerDirectory, readCustomerPhoto } from "./posApiCustomers";
 import { handleCustomerCredit } from "./customerCredit";
 import { handleAdminSaleForm } from "./posAdminSales";
+import { canCancelAdminSale } from "./adminSaleCancellation";
+import { permissionSql } from "./posPermissions";
 import type { SaleBookingSummary } from "../../../shared/bookingHost";
 import type { PosDependencies } from "./posApiCore";
 
@@ -775,7 +777,7 @@ export async function handlePosSetup(
     }
     if (saleDependencies && (
       ["/sales/form-options", "/sales/form-context", "/sales/products", "/sales/quote", "/sales/document-number-matches"].includes(path) ||
-      /^\/sales\/[a-zA-Z0-9_-]{1,80}\/form$/.test(path) ||
+      /^\/sales\/[a-zA-Z0-9_-]{1,80}\/(form|cancel)$/.test(path) ||
       /^\/sales\/attachments(?:\/[a-zA-Z0-9_-]{1,80})?$/.test(path) ||
       (path === "/sales" && request.method !== "GET")
     )) return await handleAdminSaleForm(request, url, env, auth, path, saleDependencies);
@@ -817,13 +819,22 @@ export async function handlePosSetup(
       if (saleDetail) {
         const response = await cachedOverview(() => readBusinessSaleDetail(db, auth.businessId, saleDetail[1]));
         if (!response.ok) return response;
+        const detail = await response.json<{
+          sale: Parameters<typeof canCancelAdminSale>[0];
+          payments: unknown[];
+        }>();
+        const canCancel = canCancelAdminSale(detail.sale, detail.payments.length > 0)
+          && (auth.role === "owner" || Boolean(await sql(db,
+            `SELECT ${permissionSql("allow_void_bill")} AS allowed FROM memberships m
+             JOIN users u ON u.id=m.user_id WHERE m.business_id=? AND m.user_id=?`,
+            auth.businessId, auth.userId).first<number>("allowed")));
         // Booking status can change independently of the cached bill. The unique sale_id
         // lookup stays live and exposes no private booking notes or contact information.
         const booking = await sql(db, `SELECT bk.id,bk.status,bk.arrival_date AS arrivalDate,
           bk.arrival_time AS arrivalTime,bk.pax FROM bookings bk
           JOIN sales s ON s.id=bk.sale_id AND s.business_id=bk.business_id AND s.branch_id=bk.branch_id
           WHERE bk.business_id=? AND bk.sale_id=?`, auth.businessId, saleDetail[1]).first<SaleBookingSummary>();
-        return new Response(JSON.stringify({ ...await response.json<Record<string, unknown>>(), booking }), { headers: response.headers });
+        return new Response(JSON.stringify({ ...detail, booking, can_cancel: canCancel }), { headers: response.headers });
       }
       if (path === "/shift-audit") return await cachedOverview(() => readShiftAudit(db, url, auth.businessId));
       const operations = path.match(/^\/(working-days|cashier-shifts)(?:\/([a-zA-Z0-9_-]{1,80})(?:\/(summary-report))?)?$/);

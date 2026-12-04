@@ -131,6 +131,10 @@ class _ToastMessage extends StatelessWidget {
         Colors.green.shade800,
         Icons.check_circle_outline_rounded,
       ),
+      'register_settings_reloaded' || 'register_catalog_reloaded' => (
+        Colors.blue.shade800,
+        Icons.info_outline_rounded,
+      ),
       'exchange_rate_refresh_pending' ||
       'STORE_COMMAND_PENDING' ||
       'STORE_AUTHORITY_PENDING' ||

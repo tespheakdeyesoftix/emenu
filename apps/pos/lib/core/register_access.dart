@@ -102,7 +102,54 @@ class RegisterAccess {
     Json? context,
     bool enablingStore = false,
   }) async {
-    var profileContext = context ?? await api.request(ApiEndpoint.context, token: token);
+    final profileContext = await _readProfileContext(api, token, context);
+    final profile = jsonObject(profileContext['profile']);
+    final config = jsonObject(profile['config'] ?? {});
+    final selectedIds = config['selected_ids'] as List?;
+    // The unscoped request still respects the menus assigned to the profile.
+    final menuId = selectedIds != null && selectedIds.length > 1
+        ? null
+        : defaultCatalogMenuId(profileContext);
+    final responses = await Future.wait<Object>([
+      api.catalog(token, menuId: menuId),
+      api.pages(ApiEndpoint.tables, 'tables', token),
+      api.pages(ApiEndpoint.customers, 'customers', token),
+    ]);
+    await _refreshProfileNumbering(
+      api,
+      token,
+      profileContext,
+      enablingStore: enablingStore,
+    );
+    return _normalizeProfile(api, {
+      'context': profileContext,
+      'catalog': responses[0],
+      'tables': responses[1],
+      'customers': responses[2],
+    });
+  }
+
+  Future<Json> prepareProfileReload(
+    PosApi api,
+    String token,
+    ProfileReload scope,
+  ) async {
+    if (scope == ProfileReload.catalog) {
+      return {'catalog': await api.catalog(token)};
+    }
+    final context = await _readProfileContext(api, token, null);
+    final tables = await api.pages(ApiEndpoint.tables, 'tables', token);
+    await _refreshProfileNumbering(api, token, context);
+    return _normalizeProfile(api, {'context': context, 'tables': tables});
+  }
+
+  Future<Json> _readProfileContext(
+    PosApi api,
+    String token,
+    Json? context,
+  ) async {
+    var profileContext =
+        context ?? await api.request(ApiEndpoint.context, token: token);
     final receipt = (profileContext['profile'] as Map?)?['config']?['pos_receipt'];
     if (receipt is Map && profileContext['read_only'] != true &&
         {'owner','manager'}.contains(profileContext['operator']?['role']) &&
@@ -120,18 +167,15 @@ class RegisterAccess {
         }
       }
     }
-    final profile = jsonObject(profileContext['profile']);
-    final config = jsonObject(profile['config'] ?? {});
-    final selectedIds = config['selected_ids'] as List?;
-    // The unscoped request still respects the menus assigned to the profile.
-    final menuId = selectedIds != null && selectedIds.length > 1
-        ? null
-        : defaultCatalogMenuId(profileContext);
-    final responses = await Future.wait<Object>([
-      api.catalog(token, menuId: menuId),
-      api.pages(ApiEndpoint.tables, 'tables', token),
-      api.pages(ApiEndpoint.customers, 'customers', token),
-    ]);
+    return profileContext;
+  }
+
+  Future<void> _refreshProfileNumbering(
+    PosApi api,
+    String token,
+    Json profileContext, {
+    bool enablingStore = false,
+  }) async {
     if ((profileContext['document_numbering'] as Map?)?['series'] != null) {
       await refreshDocumentRanges(
         database,
@@ -142,13 +186,13 @@ class RegisterAccess {
             enablingStore || await database.storeOperatingState() != null,
       );
     }
-    return database.normalizeReceiptSnapshot({
-      'context': profileContext,
-      'catalog': responses[0],
-      'tables': responses[1],
-      'customers': responses[2],
-    },assetScope:{'_api_origin':api.origin.origin,'_business_id':profileContext['business']?['id']});
   }
+
+  Future<Json> _normalizeProfile(PosApi api, Json snapshot) =>
+      database.normalizeReceiptSnapshot(snapshot, assetScope: {
+        '_api_origin': api.origin.origin,
+        '_business_id': snapshot['context']?['business']?['id'],
+      });
 
   Future<void> enroll({
     required PosApi api,

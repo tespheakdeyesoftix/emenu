@@ -9,18 +9,27 @@ extension BillInformationMethods on SaleController {
         !isClosed &&
         generation == service.billGeneration &&
         service.cartEditable;
-    final code = await showDialog<String>(
-      context: context,
-      builder: (_) => Obx(() {
-        final saleTypes = service.saleTypes;
-        return ChangeSaleTypeDialogWidget(
-          types: saleTypes.types,
-          requiresTable: saleTypes.requiresTable,
-          selected: service.saleType,
-          tablesDisabled: service.tableMode == 'disabled',
-        );
-      }),
-    );
+    final bottomSheet = usesFullScreenDetail(context);
+    Widget picker(BuildContext context) => Obx(() {
+      final saleTypes = service.saleTypes;
+      return ChangeSaleTypeDialogWidget(
+        types: saleTypes.types,
+        requiresTable: saleTypes.requiresTable,
+        selected: service.saleType,
+        tablesDisabled: service.tableMode == 'disabled',
+        bottomSheet: bottomSheet,
+      );
+    });
+    final code = bottomSheet
+        ? await showModalBottomSheet<String>(
+            context: context,
+            builder: picker,
+            useRootNavigator: true,
+            useSafeArea: true,
+            isScrollControlled: true,
+            showDragHandle: true,
+          )
+        : await showDialog<String>(context: context, builder: picker);
     if (context.mounted && isCurrent() && code != null) {
       await _changeSaleTypeTo(context, code);
     }
@@ -50,7 +59,9 @@ extension BillInformationMethods on SaleController {
         builder: (dialogContext) => AlertDialog(
           title: Text('change_sale_type'.tr),
           content: Text(
-            'change_sale_type_remove_table'.trParams({'type': saleTypes.typeName(code)}),
+            'change_sale_type_remove_table'.trParams({
+              'type': saleTypes.typeName(code),
+            }),
           ),
           actions: dialogActions([
             TextButton(
@@ -82,11 +93,18 @@ extension BillInformationMethods on SaleController {
       );
       if (company == null || !isCurrent()) return;
     }
-    service.setSaleType(code, company, requiredTableId: table?.id, cover: table?.cover);
+    service.setSaleType(
+      code,
+      company,
+      requiredTableId: table?.id,
+      cover: table?.cover,
+    );
   }
 
   Future<void> changeDeliveryCompany(BuildContext context) async {
-    if (service.saleType == 'delivery') await _changeSaleTypeTo(context, 'delivery');
+    if (service.saleType == 'delivery') {
+      await _changeSaleTypeTo(context, 'delivery');
+    }
   }
 
   Future<bool> assignRequiredSaleTable(BuildContext context) async {
@@ -106,7 +124,8 @@ extension BillInformationMethods on SaleController {
         service.missingRequiredTable &&
         service.cartEditable;
     final table = await _chooseSaleTable(context, isCurrent);
-    return table != null && isCurrent() &&
+    return table != null &&
+        isCurrent() &&
         service.assignRequiredTable(table.id, table.cover);
   }
 

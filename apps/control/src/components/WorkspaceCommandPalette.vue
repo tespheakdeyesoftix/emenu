@@ -16,6 +16,7 @@ import {
   Plus,
   Settings2,
   ShoppingCart,
+  ContactRound,
   Store,
   Utensils,
   Wrench,
@@ -34,6 +35,7 @@ const icons = {
   menu: Utensils,
   service: ClipboardList,
   selling: ShoppingCart,
+  employees: ContactRound,
   business: Store,
 };
 </script>

@@ -146,6 +146,30 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('settings and catalog reloads show informational toasts', (
+    tester,
+  ) async {
+    await mount(tester);
+    for (final message in [
+      'register_settings_reloaded',
+      'register_catalog_reloaded',
+    ]) {
+      register.message.value = message;
+      await tester.pumpAndSettle();
+      expect(find.text(message.tr), findsOneWidget);
+      expect(tester.widget<Material>(toast).color, Colors.blue.shade800);
+      expect(
+        find.descendant(
+          of: toast,
+          matching: find.byIcon(Icons.info_outline_rounded),
+        ),
+        findsOneWidget,
+      );
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 5));
+  });
+
   testWidgets(
     'toasts close manually and repeated actions can display the same message',
     (tester) async {

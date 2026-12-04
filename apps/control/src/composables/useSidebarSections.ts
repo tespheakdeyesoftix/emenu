@@ -1,5 +1,5 @@
 import { ref, watch } from "vue";
-import type { ControlPage } from "../../../../shared/controlPages";
+import { employeeSettingsControlPages, type ControlPage } from "../../../../shared/controlPages";
 import {
   controlModules,
   type ControlModule,
@@ -21,14 +21,15 @@ const settingsPages = new Set<ControlPage>([
 ]);
 
 export function sectionKind(module: ControlModule, section: ControlPage[]) {
+  if (module === "employees") return section.some(page => employeeSettingsControlPages.includes(page)) ? "settings" : null;
   if (module !== "selling") return null;
   if (section.some((page) => reportPages.has(page))) return "reports";
   if (section.some((page) => settingsPages.has(page))) return "settings";
   return null;
 }
 
-function storedOpen(section: "reports" | "settings") {
-  const storageKey = `angkor_emenu_control_selling_${section}_open`;
+function storedOpen(section: "reports" | "settings", module: "selling" | "employees" = "selling") {
+  const storageKey = `angkor_emenu_control_${module}_${section}_open`;
   const open = ref(true);
   try {
     open.value = localStorage.getItem(storageKey) !== "false";
@@ -52,18 +53,22 @@ function storedOpen(section: "reports" | "settings") {
 export function useSidebarSections() {
   const reportsOpen = storedOpen("reports");
   const settingsOpen = storedOpen("settings");
+  const employeeSettingsOpen = storedOpen("settings", "employees");
   function sectionOpen(module: ControlModule, section: ControlPage[]) {
     const kind = sectionKind(module, section);
     return kind === "reports"
       ? reportsOpen.value
       : kind === "settings"
-        ? settingsOpen.value
+        ? (module === "employees" ? employeeSettingsOpen : settingsOpen).value
         : true;
   }
   function toggleSection(module: ControlModule, section: ControlPage[]) {
     const kind = sectionKind(module, section);
     if (kind === "reports") reportsOpen.value = !reportsOpen.value;
-    if (kind === "settings") settingsOpen.value = !settingsOpen.value;
+    if (kind === "settings") {
+      const open = module === "employees" ? employeeSettingsOpen : settingsOpen;
+      open.value = !open.value;
+    }
   }
   return {
     reportsOpen,

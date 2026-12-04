@@ -3,7 +3,6 @@ import 'package:get/get.dart';
 
 import '../../../../core/currency_format.dart';
 import '../../../../core/pricing.dart';
-import '../../../../shared/app_theme.dart';
 
 class CartSummary extends StatelessWidget {
   const CartSummary({
@@ -39,7 +38,7 @@ class CartSummary extends StatelessWidget {
 
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: AppColors.card,
+        color: Theme.of(context).colorScheme.surface,
         borderRadius: BorderRadius.circular(14),
       ),
       child: Padding(
@@ -114,7 +113,9 @@ class CartAmount extends StatelessWidget {
             fontSize: 23,
             color: theme.colorScheme.primary,
           )
-        : theme.textTheme.bodySmall?.copyWith(color: AppColors.cardMuted);
+        : theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          );
     return Row(
       spacing: 8,
       children: [

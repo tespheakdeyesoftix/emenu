@@ -25,7 +25,8 @@ class ProfileSaleTypes {
   bool? _tableSetting(Object? code) {
     if (code is! String) return null;
     final choice = types.where((row) => row['code'] == code).firstOrNull;
-    final value = choice?['require_table'] ?? businessType(code)?['require_table'];
+    final value =
+        choice?['require_table'] ?? businessType(code)?['require_table'];
     return value is bool ? value : null;
   }
 
@@ -34,6 +35,9 @@ class ProfileSaleTypes {
 
   bool allowsCounterSale(Object? code) =>
       code is String && code.isNotEmpty && !requiresTable(code);
+
+  Iterable<Json> get counterTypes =>
+      types.where((type) => allowsCounterSale(type['code']));
 
   bool requiresTableForBill(Object? code, Object? tableMode) =>
       _tableSetting(code) ??

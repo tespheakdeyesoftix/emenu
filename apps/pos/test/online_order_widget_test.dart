@@ -615,7 +615,7 @@ void main() {
     },
   );
 
-  testWidgets('status chips count the full day and filter orders', (
+  testWidgets('mobile status chips scroll and filter compact order cards', (
     tester,
   ) async {
     service.orders.add(
@@ -628,6 +628,16 @@ void main() {
     );
     await mount(tester, const Size(390, 844));
     Finder chip(String status) => find.byKey(ValueKey('online-status-$status'));
+    final scroll = find.byKey(const ValueKey('online-status-scroll'));
+    final firstCard = find.ancestor(
+      of: find.text('#261111-001'),
+      matching: find.byType(Card),
+    );
+    expect(tester.getSize(firstCard).height, lessThan(200));
+    expect(
+      find.descendant(of: firstCard, matching: find.text('11/11/2026')),
+      findsOneWidget,
+    );
     expect(
       find.descendant(of: chip(''), matching: find.text('3')),
       findsOneWidget,
@@ -640,10 +650,24 @@ void main() {
       find.descendant(of: chip('accepted'), matching: find.text('1')),
       findsOneWidget,
     );
+    expect(chip('cancelled').hitTestable(), findsNothing);
+    final position = tester
+        .state<ScrollableState>(
+          find.descendant(of: scroll, matching: find.byType(Scrollable)),
+        )
+        .position;
+    await tester.drag(scroll, Offset(-position.maxScrollExtent - 48, 0));
+    await tester.pumpAndSettle();
+    expect(position.pixels, greaterThan(0));
+    expect(chip('cancelled').hitTestable(), findsOneWidget);
+    await tester.ensureVisible(chip('accepted'));
+    await tester.pumpAndSettle();
     await tester.tap(chip('accepted'));
     await tester.pumpAndSettle();
     expect(find.text('#261111-003'), findsOneWidget);
     expect(find.text('#261111-001'), findsNothing);
+    await tester.ensureVisible(chip(''));
+    await tester.pumpAndSettle();
     await tester.tap(chip(''));
     await tester.tap(find.byTooltip('Search table #'));
     await tester.pumpAndSettle();

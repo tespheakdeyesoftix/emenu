@@ -54,6 +54,7 @@ abstract interface class SalesRegister {
   });
   Future<void> run(Future<void> Function() action, {bool showLoading = true});
   Future<bool> reloadMenu();
+  Future<bool> reloadProfileSection(ProfileReload scope);
   Future<Json> sendCommand(RegisterAction action, Json body);
   Future<void> refreshAfterStoreOperation();
   Future<void> refreshRegister();

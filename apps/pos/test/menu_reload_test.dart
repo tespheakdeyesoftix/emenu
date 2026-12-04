@@ -14,7 +14,11 @@ import 'package:emenu_pos/core/store_transport.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
 import 'package:emenu_pos/features/sales/sale/sale_service.dart';
 import 'package:emenu_pos/features/sales/sale_controller.dart';
+import 'package:emenu_pos/features/sales/sale/widgets/sale_screen_settings_menu.dart';
+import 'package:emenu_pos/ui/translations.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart' hide Value;
 import 'package:uuid/uuid.dart';
 
 Json menuSnapshot(String menu, {bool categories = false}) => {
@@ -141,12 +145,172 @@ class ReloadAccess extends RegisterAccess {
   ) async {}
 }
 
+class ReloadMenuRegister extends RegisterController {
+  ReloadMenuRegister(super.database);
+
+  final reloads = <ProfileReload>[];
+
+  @override
+  Future<bool> reloadProfileSection(ProfileReload scope) async {
+    reloads.add(scope);
+    return true;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() {
     final previous = HttpOverrides.current;
     HttpOverrides.global = null; // Exercise the loopback register server.
     addTearDown(() => HttpOverrides.global = previous);
+  });
+
+  testWidgets('phone Reload menu offers separate settings and catalog cards', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 800);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final db = RegisterDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    addTearDown(Get.reset);
+    final register = ReloadMenuRegister(db)
+      ..snapshot.value = menuSnapshot('old');
+    Get.put(SaleController(register.sales));
+    await tester.pumpWidget(
+      GetMaterialApp(
+        locale: const Locale('en'),
+        translations: PosTranslations(),
+        home: const Scaffold(body: SaleScreenSettingsMenu()),
+      ),
+    );
+    for (final (label, scope) in [
+      ('Reload Setting', ProfileReload.settings),
+      ('Reload Catalog', ProfileReload.catalog),
+    ]) {
+      await tester.tap(find.byKey(const ValueKey('sale-screen-settings-menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Reload menu'));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(find.byType(Card), findsNWidgets(2));
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      expect(register.reloads.last, scope);
+    }
+    expect(register.reloads, ProfileReload.values);
+  });
+
+  test('scoped reloads fetch and store only settings or catalog', () async {
+    final db = RegisterDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    await prepareDatabase(db);
+    await db.saveSnapshot('profile', {
+      ...menuSnapshot('old'),
+      'customers': [
+        {'id': 'customer', 'name': 'Existing customer'},
+      ],
+    });
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final origin = 'http://127.0.0.1:${server.port}';
+    final requests = <String>[];
+    final validators = <String?>[];
+    var catalogRevision = 1;
+    String getEtag() => '"catalog-$catalogRevision"';
+    server.listen((request) async {
+      final path = request.uri.path.substring(ApiEndpoint.prefix.length);
+      requests.add(path);
+      final response = request.response;
+      response.headers.contentType = ContentType.json;
+      if (path == ApiEndpoint.catalog) {
+        final validator = request.headers.value(HttpHeaders.ifNoneMatchHeader);
+        validators.add(validator);
+        response.headers
+          ..set(HttpHeaders.etagHeader, getEtag())
+          ..set('x-catalog-revision', '$catalogRevision');
+        if (validator == getEtag()) {
+          response.statusCode = 304;
+        } else {
+          final menu = catalogRevision == 1 ? 'new' : 'newer';
+          response.write(
+            jsonEncode({
+              ...jsonObject(menuSnapshot(menu)['catalog']),
+              'default_menu_id': menu,
+              'selected_ids': [menu],
+            }),
+          );
+        }
+      } else if (path == ApiEndpoint.context) {
+        response.headers.set(
+          HttpHeaders.cacheControlHeader,
+          'private, no-store',
+        );
+        final context = jsonObject(menuSnapshot('new')['context']);
+        final dineIn = {
+          'code': 'dine_in',
+          'name': 'Dine In',
+          'require_table': true,
+        };
+          context['business'] = {
+            ...jsonObject(context['business']),
+            'sale_types': [dineIn],
+          };
+        context['allowed_sale_types'] = [dineIn];
+        context['profile']['config']['allowed_sale_types'] = ['dine_in'];
+        response.write(jsonEncode(context));
+      } else if (path == ApiEndpoint.tables) {
+        response.write(
+          jsonEncode({
+            'tables': [
+              {'id': 'table', 'status': 'available'},
+            ],
+            'has_more': false,
+          }),
+        );
+      } else {
+        response.statusCode = 500;
+      }
+      await response.close();
+    });
+    final register = RegisterController(db, access: ReloadAccess(db, origin));
+    addTearDown(register.stop);
+    register.installation.value = await db.installation();
+    register.operator.value = await db.operatorById('owner');
+    register.snapshot.value = await db.readSnapshot('profile');
+    await register.connectToApi(origin);
+    register.add(CartLine(register.sales.products.single));
+    await register.sales.flushCart();
+    final draft = (await db.cartDraft('owner', 'profile'))!.payload;
+
+    expect(await register.reloadProfileSection(ProfileReload.settings), isTrue);
+    expect(requests, [ApiEndpoint.context, ApiEndpoint.tables]);
+    expect(register.sales.saleTypes.allows('dine_in'), isTrue);
+    expect(register.tables.single['id'], 'table');
+    expect(register.config['default_menu_id'], 'new');
+    expect(register.sales.rootMenuId, 'old');
+    expect(register.sales.products.single['id'], 'old-product');
+
+    requests.clear();
+    for (var index = 0; index < 2; index++) {
+      expect(
+        await register.reloadProfileSection(ProfileReload.catalog),
+        isTrue,
+      );
+      expect(register.sales.rootMenuId, 'new');
+      expect(register.sales.products.single['id'], 'new-product');
+    }
+    expect(validators, [null, getEtag()]);
+    catalogRevision++;
+    expect(await register.reloadProfileSection(ProfileReload.catalog), isTrue);
+    expect(requests, List.filled(3, ApiEndpoint.catalog));
+    expect(register.sales.rootMenuId, 'newer');
+    expect(register.sales.products.single['id'], 'newer-product');
+    expect(register.config['default_menu_id'], 'new');
+    expect(register.sales.saleTypes.allows('dine_in'), isTrue);
+    expect(register.customers.single['id'], 'customer');
+    expect((await db.cartDraft('owner', 'profile'))!.payload, draft);
   });
   for (final scenario in [
     'success',
@@ -384,7 +548,10 @@ void main() {
     addTearDown(database.close);
     await prepareDatabase(database);
     final table = {'id': 'table', 'status': 'available'};
-    final snapshot = {...menuSnapshot('old'), 'tables': [table]};
+    final snapshot = {
+      ...menuSnapshot('old'),
+      'tables': [table],
+    };
     await database.saveSnapshot('profile', snapshot);
     var reloads = 0;
     var offline = false;
@@ -392,12 +559,20 @@ void main() {
       RegisterAuthority(database),
       StoreCertificate.generate(),
       verifyPosSession: (_) async => jsonObject(menuSnapshot('old')['context']),
-      reloadProfile: (operatorId, profileId) async {
+      reloadProfile: (operatorId, profileId, {scope}) async {
         expect(operatorId, 'owner');
         expect(profileId, 'profile');
         reloads++;
         if (offline) throw const PosApiError(503, 'OFFLINE', 'Try again');
-        await database.saveSnapshot(profileId, menuSnapshot('new'));
+        if (scope == null) {
+          await database.saveSnapshot(profileId, menuSnapshot('new'));
+        } else {
+          await database.saveProfileReload(
+            profileId,
+            scope,
+            menuSnapshot(scope.name),
+          );
+        }
       },
     );
     await host.start(address: InternetAddress.loopbackIPv4, port: 0);
@@ -427,7 +602,10 @@ void main() {
       'status': 'booked',
       'booking': {'id': 'BK-1234567890ABCDEF', 'status': 'confirmed'},
     };
-    await database.saveSnapshot('profile', {...snapshot, 'tables': [booked]});
+    await database.saveSnapshot('profile', {
+      ...snapshot,
+      'tables': [booked],
+    });
     expect((await database.profileSnapshot('profile'))!.payload, cached);
     final bookingUpdate = await client.state(
       credential,
@@ -464,6 +642,26 @@ void main() {
         credential,
       ))['snapshot']['context']['profile']['config']['default_menu_id'],
       'new',
+    );
+    offline = false;
+    final settings = await client.state(
+      credential,
+      reload: ProfileReload.settings,
+    );
+    expect(settings['profile_reloaded'], 'settings');
+    expect(
+      jsonObject(settings['snapshot']).keys,
+      unorderedEquals(['context', 'tables']),
+    );
+    final catalog = await client.state(
+      credential,
+      reload: ProfileReload.catalog,
+    );
+    expect(catalog['profile_reloaded'], 'catalog');
+    expect(jsonObject(catalog['snapshot']).keys, ['catalog']);
+    expect(
+      catalog['snapshot']['catalog']['products'].single['id'],
+      'catalog-product',
     );
     final previousReloads = reloads;
     await expectLater(

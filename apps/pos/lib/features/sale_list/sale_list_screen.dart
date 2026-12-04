@@ -123,6 +123,12 @@ class SaleListScreen extends GetView<SaleListController> {
             screen.maxWidth <
             800 * MediaQuery.textScalerOf(context).scale(14) / 14;
         final compactSearchOpen = compact ? searchExpanded : null;
+        if (!loading && totalMatches > limit) {
+          // Load another batch if this one fits without scrolling.
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (context.mounted) controller.scrollChanged();
+          });
+        }
         final toolbar = HistoryControls(
           controller,
           index,
@@ -249,17 +255,6 @@ class SaleListScreen extends GetView<SaleListController> {
                         ),
                 ),
               ),
-              if (totalMatches > limit)
-                Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: TextButton.icon(
-                    onPressed: controller.nextPage,
-                    icon: const Icon(Icons.expand_more),
-                    label: Text(
-                      '${'history_more'.tr} · $limit / $totalMatches',
-                    ),
-                  ),
-                ),
             ],
           ),
         );
@@ -479,9 +474,9 @@ class _SalesCards extends StatelessWidget {
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: columns,
           mainAxisExtent:
-              166 * max(1, MediaQuery.textScalerOf(context).scale(1)),
+              128 * max(1, MediaQuery.textScalerOf(context).scale(1)),
           crossAxisSpacing: 12,
-          mainAxisSpacing: 12,
+          mainAxisSpacing: 8,
         ),
         itemBuilder: (context, index) {
           final entry = rows[index];
@@ -491,7 +486,7 @@ class _SalesCards extends StatelessWidget {
             child: InkWell(
               onTap: () => onOpen(entry),
               child: Padding(
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -517,11 +512,21 @@ class _SalesCards extends StatelessWidget {
                       style: style.bodySmall,
                     ),
                     const SizedBox(height: 4),
-                    _Cell(
-                      entry.table ?? 'counter'.tr,
-                      style: style.titleMedium,
+                    Row(
+                      spacing: 8,
+                      children: [
+                        Expanded(
+                          child: _Cell(
+                            entry.table ?? 'counter'.tr,
+                            style: style.titleSmall,
+                          ),
+                        ),
+                        if (entry.customer case final customer?)
+                          Expanded(
+                            child: _Cell(customer, align: TextAlign.end),
+                          ),
+                      ],
                     ),
-                    if (entry.customer case final customer?) _Cell(customer),
                     const Spacer(),
                     Row(
                       children: [

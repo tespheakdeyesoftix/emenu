@@ -105,17 +105,12 @@ export async function chooseSaleType(
   const { json, types } = await businessSaleTypes(db, businessId);
   const code =
     value === undefined ? (existing ?? fallback ?? "dine_in") : codeOf(value);
-  if (
-    !types.some(
-      (type) =>
-        type.code === code &&
-        (code === existing ||
-          offline ||
-          (type.enabled && (allowed == null || allowed.includes(code)))),
-    )
-  )
+  const type = types.find((type) => type.code === code);
+  if (!type || (code !== existing && !offline &&
+      (!type.enabled || (allowed != null && !allowed.includes(code))))) {
     invalid("Choose an enabled sale type allowed by this POS profile");
-  return { code, json };
+  }
+  return { code, json, requireTable: type.require_table };
 }
 export function guardSaleTypes(guard: Guard, businessId: string, json: string) {
   guard.query +=

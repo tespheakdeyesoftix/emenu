@@ -30,6 +30,8 @@ export function allowsCashFloat(type: PaymentType) {
 export type PosIdentity = {
   business_id: string;
   business_name: string;
+  business_type: string;
+  business_type_group: string;
   business_logo_url: string | null;
   user_id: string;
   display_name: string;

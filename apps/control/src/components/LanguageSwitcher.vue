@@ -12,22 +12,24 @@
     </template>
   </Dropdown>
   <div v-else
-    class="inline-flex items-center rounded-xl border border-black/[0.08] bg-white p-1 shadow-sm"
+    :class="fullWidth
+      ? 'grid w-full grid-cols-2 gap-1 rounded-xl bg-surface-gray-1 p-1'
+      : 'inline-flex items-center rounded-xl border border-black/[0.08] bg-white p-1 shadow-sm'"
     role="group"
     :aria-label="t('language.label')"
   >
-    <Languages :size="15" class="mx-1.5 text-black/40" aria-hidden="true" />
+    <Languages v-if="!fullWidth" :size="15" class="mx-1.5 text-black/40" aria-hidden="true" />
     <Button
-      size="sm"
+      :size="fullWidth ? 'lg' : 'sm'"
       :variant="locale === option.value ? 'solid' : 'ghost'"
       v-for="option in options"
       :key="option.value"
       type="button"
-      class="!text-xs"
+      :class="fullWidth ? '!min-h-11 !rounded-lg' : '!text-xs'"
       :aria-pressed="locale === option.value"
       @click="selectLocale(option.value)"
     >
-      {{ option.label }}
+      {{ fullWidth && option.value === "en" ? "English" : option.label }}
     </Button>
   </div>
 </template>
@@ -39,7 +41,7 @@ import { Languages } from "lucide-vue-next";
 import { useI18n } from "vue-i18n";
 import { CONTROL_LOCALE_KEY, type ControlLocale } from "../i18n";
 
-defineProps<{ compact?: boolean }>();
+defineProps<{ compact?: boolean; fullWidth?: boolean }>();
 const { locale, t } = useI18n();
 const options: Array<{ value: ControlLocale; label: string }> = [
   { value: "en", label: "EN" },

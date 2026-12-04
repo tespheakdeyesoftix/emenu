@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import '../../../../shared/detail_dialog.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
+import '../../../../shared/detail_dialog.dart';
 import '../../../../shared/forms/app_selection_field.dart';
 import '../../../../shared/forms/app_text_form_field.dart';
 import '../../../../ui/shared_widgets.dart';
@@ -29,6 +29,8 @@ class SaleScreenSettingDialogWidget extends StatefulWidget {
 class _SaleScreenSettingDialogWidgetState
     extends State<SaleScreenSettingDialogWidget> {
   final _form = GlobalKey<FormState>();
+  final _layoutHeading = GlobalKey();
+  final _layoutSection = ExpansibleController();
   late SaleScreenLayout _layout = widget.initialSettings.layout;
   late SaleCartPosition _cartPosition = widget.initialSettings.cartPosition;
   late SaleProductLanguage _language = widget.initialSettings.productLanguage;
@@ -40,13 +42,22 @@ class _SaleScreenSettingDialogWidgetState
     text: '${widget.initialSettings.catalogWidth}',
   );
   bool _saving = false;
-  late bool _showSubmittedDeletions = widget.initialSettings.showSubmittedDeletions;
+  late bool _showSubmittedDeletions =
+      widget.initialSettings.showSubmittedDeletions;
   late int _nameSize = widget.initialSettings.productNameSize;
   late int _priceSize = widget.initialSettings.productPriceSize;
   late String? _priceColor = widget.initialSettings.productPriceColor;
 
   Future<void> _save() async {
-    if (_saving || !_form.currentState!.validate()) return;
+    if (_saving) return;
+    if (!_form.currentState!.validate()) {
+      _layoutSection.expand();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final heading = _layoutHeading.currentContext;
+        if (heading != null) Scrollable.ensureVisible(heading);
+      });
+      return;
+    }
     setState(() => _saving = true);
     final saved = await widget.save(
       SaleScreenSettings(
@@ -72,6 +83,7 @@ class _SaleScreenSettingDialogWidgetState
 
   @override
   void dispose() {
+    _layoutSection.dispose();
     _width.dispose();
     _catalogWidth.dispose();
     super.dispose();
@@ -81,10 +93,45 @@ class _SaleScreenSettingDialogWidgetState
       AppSelectionField<int>(
         label: label,
         initialValue: size,
-        items: [for (final value in SaleScreenSettings.fontSizes)
-          DropdownMenuItem(value: value, child: Text('$value'))],
+        items: [
+          for (final value in SaleScreenSettings.fontSizes)
+            DropdownMenuItem(value: value, child: Text('$value')),
+        ],
         onChanged: _saving ? null : (value) => setState(() => change(value!)),
       );
+
+  Widget _section(
+    String title,
+    IconData icon,
+    List<Widget> fields, {
+    bool initiallyExpanded = false,
+    ExpansibleController? controller,
+    Key? titleKey,
+  }) => Card.outlined(
+    margin: EdgeInsets.zero,
+    clipBehavior: Clip.antiAlias,
+    child: ExpansionTile(
+      controller: controller,
+      initiallyExpanded: initiallyExpanded,
+      maintainState: true,
+      shape: const Border(),
+      collapsedShape: const Border(),
+      leading: Icon(icon, size: 20),
+      title: Text(title.tr, key: titleKey),
+      childrenPadding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+      onExpansionChanged: (expanded) {
+        if (!expanded) FocusScope.of(context).unfocus();
+      },
+      children: [
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 14,
+          children: fields,
+        ),
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) => PopScope(
@@ -100,137 +147,180 @@ class _SaleScreenSettingDialogWidgetState
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 18,
+            spacing: 10,
             children: [
               Obx(() => RegisterNotice(widget.message.value)),
-              AppSelectionField<SaleCartPosition>(
-                decoration: InputDecoration(
-                  labelText: 'cart_position'.tr,
-                  helperText: 'cart_position_help'.tr,
-                ),
-                initialValue: _cartPosition,
-                isExpanded: true,
-                items: [
-                  for (final position in SaleCartPosition.values)
-                    DropdownMenuItem(
-                      value: position,
-                      child: Text('cart_position_${position.name}'.tr),
+              _section(
+                'sell_settings_layout',
+                Icons.view_quilt_outlined,
+                [
+                  AppSelectionField<SaleCartPosition>(
+                    decoration: InputDecoration(
+                      labelText: 'cart_position'.tr,
+                      helperText: 'cart_position_help'.tr,
                     ),
-                ],
-                onChanged: _saving
-                    ? null
-                    : (value) => setState(() {
-                        _cartPosition = value!;
-                        if (_cartPosition == SaleCartPosition.left &&
-                            _layout == SaleScreenLayout.menuLeft) {
-                          _layout = SaleScreenLayout.menuTop;
-                        }
-                      }),
-              ),
-              AppSelectionField<SaleScreenLayout>(
-                key: ValueKey(_cartPosition),
-                decoration: InputDecoration(
-                  labelText: 'sell_screen_layout'.tr,
-                  helperText: _cartPosition == SaleCartPosition.left
-                      ? 'menu_left_requires_cart_right'.tr
-                      : null,
-                  helperMaxLines: 2,
-                ),
-                initialValue: _layout,
-                isExpanded: true,
-                items: [
-                  for (final layout in SaleScreenLayout.values)
-                    DropdownMenuItem(
-                      value: layout,
-                      enabled: _cartPosition == SaleCartPosition.right ||
-                          layout != SaleScreenLayout.menuLeft,
-                      child: Text(layout.key.tr),
+                    initialValue: _cartPosition,
+                    isExpanded: true,
+                    items: [
+                      for (final position in SaleCartPosition.values)
+                        DropdownMenuItem(
+                          value: position,
+                          child: Text('cart_position_${position.name}'.tr),
+                        ),
+                    ],
+                    onChanged: _saving
+                        ? null
+                        : (value) => setState(() {
+                            _cartPosition = value!;
+                            if (_cartPosition == SaleCartPosition.left &&
+                                _layout == SaleScreenLayout.menuLeft) {
+                              _layout = SaleScreenLayout.menuTop;
+                            }
+                          }),
+                  ),
+                  AppSelectionField<SaleScreenLayout>(
+                    key: ValueKey(_cartPosition),
+                    decoration: InputDecoration(
+                      labelText: 'sell_screen_layout'.tr,
+                      helperText: _cartPosition == SaleCartPosition.left
+                          ? 'menu_left_requires_cart_right'.tr
+                          : null,
+                      helperMaxLines: 2,
                     ),
-                ],
-                onChanged: _saving
-                    ? null
-                    : (value) => setState(() => _layout = value!),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text('show_submitted_deletions'.tr),
-                value: _showSubmittedDeletions,
-                onChanged: _saving ? null : (value) => setState(() => _showSubmittedDeletions = value),
-              ),
-              AppSelectionField<SaleProductLanguage>(
-                label: 'receipt_product_language',
-                initialValue: _language,
-                isExpanded: true,
-                items: [
-                  for (final language in SaleProductLanguage.values)
-                    DropdownMenuItem(value: language, child: Text(
-                      (language == SaleProductLanguage.auto ? 'use_app_language' : 'receipt_lang_${language.name}').tr,
-                    )),
-                ],
-                onChanged: _saving ? null : (value) => setState(() => _language = value!),
-              ),
-              AppTextFormField(
-                key: const ValueKey('order-product-list-width'),
-                controller: _width,
-                enabled: !_saving,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: InputDecoration(
-                  labelText: 'order_product_list_width'.tr,
-                  suffixText: 'px',
-                  helperText: 'order_width_help'.tr,
-                  helperMaxLines: 3,
-                ),
-                validator: (input) {
-                  final value = int.tryParse(input ?? '');
-                  return value == null ||
-                          value < SaleScreenSettings.minWidth ||
-                          value > SaleScreenSettings.maxWidth
-                      ? 'INVALID_ORDER_WIDTH'.tr
-                      : null;
-                },
-                onFieldSubmitted: _saving ? null : (_) => _save(),
-              ),
-              AppTextFormField(
-                key: const ValueKey('catalog-width'),
-                controller: _catalogWidth,
-                enabled: !_saving,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: InputDecoration(
-                  labelText: 'catalog_width'.tr,
-                  suffixText: 'px',
-                  helperText: 'catalog_width_help'.tr,
-                  helperMaxLines: 3,
-                ),
-                validator: (input) {
-                  final value = int.tryParse(input ?? '');
-                  return value == null ||
-                          value < SaleScreenSettings.minCatalogWidth ||
-                          value > SaleScreenSettings.maxCatalogWidth
-                      ? 'INVALID_CATALOG_WIDTH'.tr
-                      : null;
-                },
-                onFieldSubmitted: _saving ? null : (_) => _save(),
-              ),
-              PriceColorPicker(
-                value: _priceColor,
-                onChanged: _saving ? null : (value) => setState(() => _priceColor = value),
-              ),
-              _fontSize('product_card_name_size', _nameSize, (size) => _nameSize = size),
-              _fontSize('product_card_price_size', _priceSize, (size) => _priceSize = size),
-              AppSelectionField<SaleProductSort>(
-                label: 'sort_products_by',
-                initialValue: _sort,
-                isExpanded: true,
-                items: [
-                  for (final sort in SaleProductSort.values)
-                    DropdownMenuItem(
-                      value: sort,
-                      child: Text('sell_sort_${sort.key}'.tr),
+                    initialValue: _layout,
+                    isExpanded: true,
+                    items: [
+                      for (final layout in SaleScreenLayout.values)
+                        DropdownMenuItem(
+                          value: layout,
+                          enabled:
+                              _cartPosition == SaleCartPosition.right ||
+                              layout != SaleScreenLayout.menuLeft,
+                          child: Text(layout.key.tr),
+                        ),
+                    ],
+                    onChanged: _saving
+                        ? null
+                        : (value) => setState(() => _layout = value!),
+                  ),
+                  AppTextFormField(
+                    key: const ValueKey('order-product-list-width'),
+                    controller: _width,
+                    enabled: !_saving,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    decoration: InputDecoration(
+                      labelText: 'order_product_list_width'.tr,
+                      suffixText: 'px',
+                      helperText: 'order_width_help'.tr,
+                      helperMaxLines: 3,
                     ),
+                    validator: (input) {
+                      final value = int.tryParse(input ?? '');
+                      return value == null ||
+                              value < SaleScreenSettings.minWidth ||
+                              value > SaleScreenSettings.maxWidth
+                          ? 'INVALID_ORDER_WIDTH'.tr
+                          : null;
+                    },
+                    onFieldSubmitted: _saving ? null : (_) => _save(),
+                  ),
+                  AppTextFormField(
+                    key: const ValueKey('catalog-width'),
+                    controller: _catalogWidth,
+                    enabled: !_saving,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    decoration: InputDecoration(
+                      labelText: 'catalog_width'.tr,
+                      suffixText: 'px',
+                      helperText: 'catalog_width_help'.tr,
+                      helperMaxLines: 3,
+                    ),
+                    validator: (input) {
+                      final value = int.tryParse(input ?? '');
+                      return value == null ||
+                              value < SaleScreenSettings.minCatalogWidth ||
+                              value > SaleScreenSettings.maxCatalogWidth
+                          ? 'INVALID_CATALOG_WIDTH'.tr
+                          : null;
+                    },
+                    onFieldSubmitted: _saving ? null : (_) => _save(),
+                  ),
                 ],
-                onChanged: _saving ? null : (value) => setState(() => _sort = value!),
+                controller: _layoutSection,
+                titleKey: _layoutHeading,
+                initiallyExpanded: true,
+              ),
+              _section('sell_settings_catalog', Icons.inventory_2_outlined, [
+                AppSelectionField<SaleProductLanguage>(
+                  label: 'receipt_product_language',
+                  initialValue: _language,
+                  isExpanded: true,
+                  items: [
+                    for (final language in SaleProductLanguage.values)
+                      DropdownMenuItem(
+                        value: language,
+                        child: Text(
+                          (language == SaleProductLanguage.auto
+                                  ? 'use_app_language'
+                                  : 'receipt_lang_${language.name}')
+                              .tr,
+                        ),
+                      ),
+                  ],
+                  onChanged: _saving
+                      ? null
+                      : (value) => setState(() => _language = value!),
+                ),
+                AppSelectionField<SaleProductSort>(
+                  label: 'sort_products_by',
+                  initialValue: _sort,
+                  isExpanded: true,
+                  items: [
+                    for (final sort in SaleProductSort.values)
+                      DropdownMenuItem(
+                        value: sort,
+                        child: Text('sell_sort_${sort.key}'.tr),
+                      ),
+                  ],
+                  onChanged: _saving
+                      ? null
+                      : (value) => setState(() => _sort = value!),
+                ),
+              ]),
+              _section('sell_settings_product_cards', Icons.style_outlined, [
+                PriceColorPicker(
+                  value: _priceColor,
+                  onChanged: _saving
+                      ? null
+                      : (value) => setState(() => _priceColor = value),
+                ),
+                _fontSize(
+                  'product_card_name_size',
+                  _nameSize,
+                  (size) => _nameSize = size,
+                ),
+                _fontSize(
+                  'product_card_price_size',
+                  _priceSize,
+                  (size) => _priceSize = size,
+                ),
+              ]),
+              _section(
+                'sell_settings_order_items',
+                Icons.receipt_long_outlined,
+                [
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('show_submitted_deletions'.tr),
+                    value: _showSubmittedDeletions,
+                    onChanged: _saving
+                        ? null
+                        : (value) =>
+                              setState(() => _showSubmittedDeletions = value),
+                  ),
+                ],
               ),
             ],
           ),

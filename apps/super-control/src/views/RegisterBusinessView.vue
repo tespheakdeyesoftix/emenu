@@ -19,6 +19,7 @@
           maxlength="160"
           required
       /></label>
+      <BusinessTypeFields v-model="form.businessType" :disabled="saving" />
       <label
         ><span class="label">Menu link</span>
         <div
@@ -105,6 +106,8 @@
 </template>
 
 <script setup lang="ts">
+import BusinessTypeFields from "../components/BusinessTypeFields.vue";
+import { businessClassification, defaultBusinessClassification } from "../../../../shared/businessTypes";
 import { reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import {
@@ -131,6 +134,7 @@ const error = ref("");
 const selectedPlan = ref<ManagedPlan | null>(null);
 const planPicker = ref<InstanceType<typeof SubscriptionPlanPicker> | null>(null);
 const form = reactive({
+  businessType: defaultBusinessClassification.businessType as string,
   businessName: "",
   slug: "",
   ownerDisplayName: "",
@@ -165,6 +169,7 @@ async function submit() {
         method: "POST",
         body: JSON.stringify({
           businessName: form.businessName,
+          ...businessClassification(form.businessType),
           slug: form.slug,
           ownerDisplayName: form.ownerDisplayName,
           ownerEmail: email,

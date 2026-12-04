@@ -388,9 +388,9 @@ export async function getCatalog(
   const pricing = await catalogPricing(env, deps, context);
   // Browse pages are shared across authorized operators. Free-text searches
   // and individual product reads can have unbounded cardinality.
-  const revision = !productId && !query ? await catalogKey("pos-v1", [
+  const revision = !productId && !query ? await catalogKey("pos-v2", [
     business_id, catalog_version, context.profile.id, context.profile.version, context.profile.branch_id,
-    context.config.catalog_mode, context.config.selected_ids, menuId,
+    context.config.catalog_mode, context.config.selected_ids, context.config.default_menu_id, menuId,
     pricing.normalId, pricing.activeId, currency, env.PUBLIC_ASSET_BASE, env.PUBLIC_MEDIA_BASE,
   ]) : null;
   const key = revision && `${revision}:${page}:${limit}`;
@@ -491,6 +491,8 @@ export async function getCatalog(
     normal_price_list_id: result.pricing.normalId,
     price_lists: priceLists.map(({ id, name, is_normal }) => ({ id, name, is_normal: Boolean(is_normal) })),
     mode: context.config.catalog_mode,
+    selected_ids: context.config.selected_ids ?? null,
+    default_menu_id: context.config.catalog_mode === "menu" ? context.config.default_menu_id ?? null : null,
     nodes: nodeRows.map(({ image_media_id, image_object_key, ...node }) => ({
       ...node,
       image_url: publicMediaBase && image_object_key

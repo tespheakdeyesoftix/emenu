@@ -64,9 +64,24 @@ Json profile() {
   final Json snapshot = jsonDecode(jsonEncode(fixture.snapshot('morning')));
   final context = snapshot['context'];
   context['business']['sale_types'] = [
-    {'code': 'dine_in', 'name': 'Dine In', 'enabled': true},
-    {'code': 'pickup', 'name': 'Pickup', 'enabled': true},
-    {'code': 'delivery', 'name': 'Delivery', 'enabled': true},
+    {
+      'code': 'dine_in',
+      'name': 'Dine In',
+      'enabled': true,
+      'require_table': true,
+    },
+    {
+      'code': 'pickup',
+      'name': 'Pickup',
+      'enabled': true,
+      'require_table': false,
+    },
+    {
+      'code': 'delivery',
+      'name': 'Delivery',
+      'enabled': true,
+      'require_table': false,
+    },
   ];
   context['delivery_companies'] = [
     {'id': 'own', 'name': 'Own Delivery', 'enabled': true},
@@ -179,6 +194,56 @@ void main() {
     },
   );
 
+  test(
+    'local checkout and order save use the configured table requirement',
+    () async {
+      final db = RegisterDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      await fixture.prepare(db);
+      final snapshot = profile();
+      final context = snapshot['context'];
+      context['profile']['config']['table_mode'] = 'optional';
+      context['business']['sale_types'].first['require_table'] = false;
+      context['business']['sale_types'].last['require_table'] = true;
+      await db.saveSnapshot(fixture.profileId, snapshot);
+      final authority = RegisterAuthority(db, now: () => fixture.overnight);
+      final order = fixture.order()
+        ..['sale_type'] = 'delivery'
+        ..['table_id'] = null;
+      for (final action in [RegisterAction.hold, RegisterAction.checkout]) {
+        await expectLater(
+          authority.execute(
+            commandId: 'missing-${action.name}',
+            operatorId: 'owner',
+            action: action,
+            body: order,
+          ),
+          throwsA(
+            isA<FormatException>().having(
+              (error) => error.message,
+              'message',
+              'TABLE_REQUIRED',
+            ),
+          ),
+        );
+      }
+      expect(ProfileSaleTypes(context).counterTypes.map((row) => row['code']), [
+        'dine_in',
+      ]);
+      context['profile']['config']['table_mode'] = 'required';
+      await db.saveSnapshot(fixture.profileId, snapshot);
+      await authority.execute(
+        commandId: 'counter-dine-in',
+        operatorId: 'owner',
+        action: RegisterAction.hold,
+        body: {...order, 'sale_type': 'dine_in'},
+      );
+      final saved = await db.heldBill(fixture.profileId, 'counter-dine-in');
+      expect(saved?.tableId, isNull);
+      expect(jsonObjectFromString(saved!.payload)['sale_type'], 'dine_in');
+    },
+  );
+
   testWidgets(
     'pending bills combine status and type filters and delivery groups pending bills by partner',
     (tester) async {
@@ -193,7 +258,18 @@ void main() {
         register.installation.value = await db.installation();
         register.operator.value = await db.operatorById('owner');
       });
-      register.snapshot.value = profile();
+      register.snapshot.value = profile()
+        ..['tables'] = [
+          {
+            'id': 'table',
+            'pending_sales': [
+              {'id': 'DLV-01', 'status': 'submitted', 'sale_type': 'delivery'},
+              {'id': 'TABLE-02', 'status': 'bill_requested'},
+            ],
+          },
+          {'id': 'patio', 'open_sale_id': 'TABLE-03'},
+          {'id': 'reserved', 'status': 'booked'},
+        ];
       final controller = SaleController(register.sales);
       await tester.pumpWidget(
         MaterialApp(
@@ -214,6 +290,11 @@ void main() {
         await tester.tap(target);
         await tester.pumpAndSettle();
       }
+
+      final tablesTab = find.widgetWithText(InkWell, 'tables');
+      Finder tableCount(String count) =>
+          find.descendant(of: tablesTab, matching: find.text(count));
+      expect(tableCount('3'), findsOneWidget);
 
       await tap(find.text('table_pending_bills'));
       expect(find.byKey(const ValueKey('DLV-01')), findsOneWidget);
@@ -240,6 +321,29 @@ void main() {
       expect(find.text('Own Delivery'), findsOneWidget);
       expect(find.byKey(const ValueKey('DLV-01')), findsOneWidget);
       expect(find.byKey(const ValueKey('PK-01')), findsNothing);
+
+      HeldBill localBill(String id, String? tableId) => HeldBill(
+        id: id,
+        profileId: fixture.profileId,
+        tableId: tableId,
+        payload: '{"table_status":"hold"}',
+        revision: 1,
+        updatedAt: fixture.overnight,
+      );
+      register.heldBills.addAll([
+        localBill('DLV-01', 'table'),
+        localBill('counter-dine-in', null),
+      ]);
+      await tester.pumpAndSettle();
+      expect(tableCount('3'), findsOneWidget);
+      register.heldBills.add(localBill('offline-table-bill', 'table'));
+      await tester.pumpAndSettle();
+      expect(tableCount('4'), findsOneWidget);
+      register.snapshot.value!['tables'][1].remove('open_sale_id');
+      register.snapshot.refresh();
+      await tester.pumpAndSettle();
+      expect(tableCount('3'), findsOneWidget);
+
       await tester.pumpWidget(const SizedBox());
       await tester.pumpAndSettle();
       await tester.runAsync(db.close);
@@ -458,10 +562,12 @@ void main() {
       expect(restored.sales.saleType, 'delivery');
       expect(restored.sales.deliveryCompany, 'partner');
       expect(restored.cart.single.product['id'], 'coffee');
-      // A legacy delivery draft can still carry its original table.
+      // Choosing a type that requires a table can keep an assigned table.
       expect(restored.sales.tableId.value, 'table');
-      expect(restored.sales.setSaleType('dine_in', null), isFalse);
-      expect(restored.sales.saleType, 'delivery');
+      expect(restored.sales.setSaleType('dine_in', null), isTrue);
+      expect(restored.sales.saleType, 'dine_in');
+      expect(restored.sales.tableId.value, 'table');
+      await restored.sales.flushCart();
     },
   );
 
@@ -488,7 +594,7 @@ void main() {
         await db.close();
       });
       expect(
-        register.sales.setSaleType('dine_in', null, dineInTableId: 'table'),
+        register.sales.setSaleType('dine_in', null, requiredTableId: 'table'),
         isTrue,
       );
       await tester.pumpWidget(
@@ -563,68 +669,96 @@ void main() {
       await tap('confirm');
       expect(register.sales.saleType, 'pickup');
       expect(register.sales.tableId.value, isNull);
-    },
-  );
 
-  testWidgets(
-    'Dine In explains a profile restriction and becomes selectable when enabled',
-    (tester) async {
-      final db = RegisterDatabase(NativeDatabase.memory());
-      final register = RegisterController(db);
-      final snapshot = profile();
-      final context = snapshot['context'];
-      final types = jsonRows(context['business']['sale_types']);
-      context['profile']['config']['allowed_sale_types'] = [
-        'delivery',
-        'pickup',
-      ];
-      context['allowed_sale_types'] = types
-          .where((type) => type['code'] != 'dine_in')
-          .toList();
-      register.snapshot.value = snapshot;
-      SaleBinding(register).dependencies();
-      addTearDown(() async {
-        Get.reset();
-        await db.close();
-      });
-      final controller = Get.find<SaleController>();
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: TextButton(
-                onPressed: () => controller.changeSaleType(context),
-                child: const Text('Type'),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.tap(find.text('Type'));
+      withPickup['context']['business']['sale_types'].last['require_table'] =
+          true;
+      register.snapshot.refresh();
       await tester.pumpAndSettle();
-      final dineIn = find.widgetWithText(ListTile, 'Dine In');
-      expect(tester.widget<ListTile>(dineIn).enabled, isFalse);
-      expect(find.text('dine_in_profile_disabled'), findsOneWidget);
-      await tester.tap(dineIn);
-      await tester.pumpAndSettle();
+      await openTypes();
+      await tap('Delivery');
+      expect(find.text('table_plan_select_table'), findsOneWidget);
+      await tap('A1');
+      expect(find.text('Own Delivery'), findsOneWidget);
+      await tap('cancel');
+      expect(register.sales.saleType, 'pickup');
+      expect(register.sales.tableId.value, isNull);
+      await openTypes();
+      await tap('Delivery');
+      await tap('A1');
+      await tap('Partner');
       expect(register.sales.saleType, 'delivery');
-
-      final updated = profile();
-      updated['context']['allowed_sale_types'] = [
-        for (final type in types)
-          if (type['code'] == 'dine_in' || type['code'] == 'delivery') type,
-      ];
-      register.snapshot.value = updated;
-      await tester.pumpAndSettle();
-      expect(tester.widget<ListTile>(dineIn).enabled, isTrue);
-      await tester.tap(dineIn);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('A1'));
-      await tester.pumpAndSettle();
+      expect(register.sales.tableId.value, 'table');
+      expect(register.sales.canRemoveTable, isFalse);
+      await openTypes();
+      await tap('change_sale_type');
+      await tap('Dine In');
+      expect(find.text('table_plan_select_table'), findsNothing);
       expect(register.sales.saleType, 'dine_in');
       expect(register.sales.tableId.value, 'table');
     },
   );
+
+  testWidgets('the phone sale-type sheet follows the POS profile', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 800);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final db = RegisterDatabase(NativeDatabase.memory());
+    final register = RegisterController(db);
+    final snapshot = profile();
+    final context = snapshot['context'];
+    final types = jsonRows(context['business']['sale_types']);
+    context['profile']['config']['allowed_sale_types'] = ['delivery', 'pickup'];
+    context['allowed_sale_types'] = types
+        .where((type) => type['code'] != 'dine_in')
+        .toList();
+    register.snapshot.value = snapshot;
+    SaleBinding(register).dependencies();
+    addTearDown(() async {
+      Get.reset();
+      await db.close();
+    });
+    final controller = Get.find<SaleController>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => controller.changeSaleType(context),
+              child: const Text('Type'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Type'));
+    await tester.pumpAndSettle();
+    final sheet = find.byType(BottomSheet);
+    expect(sheet, findsOneWidget);
+    expect(tester.getRect(sheet).bottom, 800);
+    expect(find.byType(AlertDialog), findsNothing);
+    final dineIn = find.widgetWithText(ListTile, 'Dine In');
+    expect(dineIn, findsNothing);
+    expect(register.sales.saleType, 'delivery');
+
+    final updated = profile();
+    updated['context']['allowed_sale_types'] = [
+      for (final type in types)
+        if (type['code'] == 'dine_in' || type['code'] == 'delivery') type,
+    ];
+    register.snapshot.value = updated;
+    await tester.pumpAndSettle();
+    expect(tester.widget<ListTile>(dineIn).enabled, isTrue);
+    await tester.tap(dineIn);
+    await tester.pumpAndSettle();
+    expect(sheet, findsNothing);
+    await tester.tap(find.text('A1'));
+    await tester.pumpAndSettle();
+    expect(register.sales.saleType, 'dine_in');
+    expect(register.sales.tableId.value, 'table');
+  });
 
   testWidgets(
     'a counter-only register explains why it cannot switch to Dine In',
@@ -650,15 +784,26 @@ void main() {
       );
       await tester.tap(find.text('Type'));
       await tester.pumpAndSettle();
-      expect(find.text('dine_in_requires_tables'), findsOneWidget);
+      expect(find.text('sale_type_requires_tables'), findsOneWidget);
       await tester.tap(find.text('Dine In'));
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsOneWidget);
       expect(register.sales.saleType, 'delivery');
       expect(
-        register.sales.setSaleType('dine_in', null, dineInTableId: 'table'),
+        register.sales.setSaleType('dine_in', null, requiredTableId: 'table'),
         isFalse,
       );
+      final updated = profile();
+      updated['context']['profile']['config']['table_mode'] = 'disabled';
+      updated['context']['business']['sale_types'].first['require_table'] =
+          false;
+      register.snapshot.value = updated;
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Dine In'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(register.sales.saleType, 'dine_in');
+      expect(register.sales.tableId.value, isNull);
     },
   );
 
@@ -677,7 +822,10 @@ void main() {
     final actor = (await db.operatorById('owner'))!;
     register.operator.value = actor;
     final sales = register.sales;
-    expect(sales.setSaleType('dine_in', null, dineInTableId: 'table'), isTrue);
+    expect(
+      sales.setSaleType('dine_in', null, requiredTableId: 'table'),
+      isTrue,
+    );
     register.add(CartLine(fixture.coffee));
     expect(await sales.submitOrder(), isTrue);
     final original =
@@ -698,7 +846,10 @@ void main() {
     expect(jsonDecode(updated.payload)['receipt']['table_label'], isNull);
     register.heldBills.assignAll([updated]);
     expect(await sales.openPendingOrder(updated.id), isTrue);
-    expect(sales.setSaleType('dine_in', null, dineInTableId: 'table'), isTrue);
+    expect(
+      sales.setSaleType('dine_in', null, requiredTableId: 'table'),
+      isTrue,
+    );
     await sales.flushCart();
     await sales.loadCart(actor);
     expect(sales.saleType, 'dine_in');

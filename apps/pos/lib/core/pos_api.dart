@@ -8,6 +8,20 @@ import 'api_endpoint.dart';
 
 typedef Json = Map<String, dynamic>;
 
+enum ProfileReload { settings, catalog }
+
+/// Older catalog responses use the scope from their accompanying snapshot.
+Json catalogWithProfileScope(Json catalog, Json context) {
+  if (catalog.containsKey('default_menu_id')) return catalog;
+  final config = jsonObject(context['profile']?['config'] ?? {});
+  return {
+    ...catalog,
+    'mode': catalog['mode'] ?? config['catalog_mode'],
+    'selected_ids': config['selected_ids'],
+    'default_menu_id': config['default_menu_id'],
+  };
+}
+
 /// Category catalogs do not accept menu_id.
 String? defaultCatalogMenuId(Json context) {
   final config = jsonObject(jsonObject(context['profile'])['config'] ?? {});
@@ -157,8 +171,14 @@ class PosApi {
     }
   }
 
-  Future<Json> catalog(String token, {String? menuId}) =>
-      _readCollection(ApiEndpoint.catalog, 'products', token, 'x-catalog-revision', filters: {'menu_id': ?menuId});
+  Future<Json> catalog(String token, {String? menuId}) => _readCollection(
+    ApiEndpoint.catalog,
+    'products',
+    token,
+    'x-catalog-revision',
+    filters: {'menu_id': ?menuId},
+    slot: menuId == null ? null : 'menu-catalog',
+  );
 
   Future<Json> onlineOrderPages(String token, String branchId, String date, {required bool earlierPending}) =>
       _readCollection(ApiEndpoint.onlineOrders, 'orders', token, 'x-orders-revision',

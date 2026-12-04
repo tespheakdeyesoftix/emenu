@@ -34,7 +34,11 @@ class StoreHost {
   final StoreCertificate certificate;
   final Future<Json> Function(String token) verifyPosSession;
   final Future<void> Function(Json context, String token)? onVerified;
-  final Future<void> Function(String operatorId, String profileId)?
+  final Future<void> Function(
+    String operatorId,
+    String profileId, {
+    ProfileReload? scope,
+  })?
   reloadProfile;
   final Future<Json> Function(
     String operatorId,
@@ -470,8 +474,16 @@ class StoreHost {
     final setup = await _db.installation();
     if (staff == null || setup == null) throw _unauthorized;
     final profileId = staff.profileId ?? setup.profileId;
-    syncBookingDrafts?.call(staff.grant.operatorId, profileId);
-    if (body['reload_menu'] == true) {
+    final requested = body['reload_profile'];
+    final scope = ProfileReload.values
+        .where((value) => value.name == requested)
+        .firstOrNull;
+    if (requested != null && scope == null) {
+      throw const PosApiError(400, 'INVALID_REQUEST', 'Choose settings or catalog.');
+    }
+    if (scope == null) syncBookingDrafts?.call(staff.grant.operatorId, profileId);
+    final reloadMenu = body['reload_menu'] == true;
+    if (reloadMenu || scope != null) {
       final reload = reloadProfile;
       if (reload == null) {
         throw const PosApiError(
@@ -481,19 +493,21 @@ class StoreHost {
         );
       }
       // Network I/O must finish outside the state transaction.
-      await reload(staff.grant.operatorId, profileId);
+      await reload(staff.grant.operatorId, profileId, scope: scope);
     }
     final state = await _cachedState(
       hash,
-      body['reload_menu'] == true ? null : body['snapshot_version'],
+      reloadMenu || scope != null ? null : body['snapshot_version'],
+      scope: scope,
     );
-    return {...state, if (body['reload_menu'] == true) 'menu_reloaded': true};
+    return {...state, if (reloadMenu) 'menu_reloaded': true};
   }
 
   Future<Json> _cachedState(
     String hash,
-    Object? knownVersion,
-  ) => _db.transaction(() async {
+    Object? knownVersion, {
+    ProfileReload? scope,
+  }) => _db.transaction(() async {
     final staff = await _db.storeStaff(hash);
     final setup = await _db.installation();
     if (staff == null || setup == null) throw _unauthorized;
@@ -502,6 +516,12 @@ class StoreHost {
     final cached = await _db.profileSnapshot(profileId);
     if (cached == null) {
       throw const PosApiError(409, 'SYNC_REQUIRED', 'Load the store profile.');
+    }
+    if (scope == ProfileReload.catalog) {
+      return {
+        'profile_reloaded': ProfileReload.catalog.name,
+        'snapshot': {'catalog': jsonObjectFromString(cached.payload)['catalog']},
+      };
     }
     final snapshot = await _db.effectiveSnapshot(cached);
     final context = jsonObject(snapshot['context']);
@@ -542,6 +562,12 @@ class StoreHost {
         ),
       },
     };
+    if (scope == ProfileReload.settings) {
+      return {
+        'profile_reloaded': ProfileReload.settings.name,
+        'snapshot': {'context': snapshot['context'], 'tables': snapshot['tables']},
+      };
+    }
     final version =
         '${cached.payload.hashCode}-${jsonEncode(snapshot['context']).hashCode}'
         '-${jsonEncode(snapshot['tables']).hashCode}';

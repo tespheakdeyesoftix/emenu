@@ -269,12 +269,14 @@ class StoreClient {
     String staffCredential, {
     String? snapshotVersion,
     bool reloadMenu = false,
+    ProfileReload? reload,
   }) => _request(
     StoreApiEndpoint.state,
     credential: staffCredential,
     body: {
       'snapshot_version': snapshotVersion,
       if (reloadMenu) 'reload_menu': true,
+      if (reload != null) 'reload_profile': reload.name,
     },
   );
 

@@ -374,6 +374,13 @@ export function useSalesFilters(pendingOnly = false) {
     }, 1000);
   });
   watch(() => route.fullPath, readRouteFilters);
+  watch(() => store.defaultBranchId, (next, previous) => {
+    if (!next || next === branchId.value || (route.query.branch_id !== undefined && branchId.value !== previous))
+      return;
+    branchId.value = next;
+    tableId.value = "";
+    profileId.value = "";
+  });
   watch(
     [
       appliedSearch,

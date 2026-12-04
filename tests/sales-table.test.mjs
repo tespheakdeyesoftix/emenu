@@ -12,11 +12,11 @@ let table, exporter, detailModel, columnControls;
 before(async () => {
   const outdir = resolve(root, ".wrangler/sales-table-tests");
   await mkdir(outdir, { recursive: true });
-  await build({ entryPoints: [resolve(root, "apps/control/src/utils/salesTable.ts"), resolve(root, "apps/control/src/utils/tableExport.ts"), resolve(root, "apps/control/src/views/sales/saleDetail.ts"), resolve(root, "apps/control/src/views/sales/composables/useSalesControls.ts")], outdir, entryNames: "[name]", bundle: true, external: ["vue"], platform: "node", format: "cjs", outExtension: { ".js": ".cjs" } });
+  await build({ entryPoints: [resolve(root, "apps/control/src/utils/salesTable.ts"), resolve(root, "apps/control/src/utils/tableExport.ts"), resolve(root, "apps/control/src/views/sales/saleDetail.ts"), resolve(root, "apps/control/src/composables/useListColumnPicker.ts")], outdir, entryNames: "[name]", bundle: true, external: ["vue"], platform: "node", format: "cjs", outExtension: { ".js": ".cjs" } });
   table = require(resolve(outdir, "salesTable.cjs"));
   exporter = require(resolve(outdir, "tableExport.cjs"));
   detailModel = require(resolve(outdir, "saleDetail.cjs"));
-  columnControls = require(resolve(outdir, "useSalesControls.cjs"));
+  columnControls = require(resolve(outdir, "useListColumnPicker.cjs"));
 });
 
 test("source columns and exports use permanent creation source rather than workflow origin", () => {
@@ -124,7 +124,7 @@ test("Column preferences retain cross-group order and safely recover invalid sav
 test("Column picker arrows, drag order and visibility changes preserve the selected order", () => {
   const { ref } = require("vue");
   const model = ref(["total_minor", "customer_name", "id"]);
-  const picker = columnControls.useSalesColumnPicker(model);
+  const picker = columnControls.useListColumnPicker(model, () => table.saleColumnDefinitions, () => table.defaultSaleColumns);
   picker.move("customer_name", -1);
   assert.deepEqual(model.value, ["customer_name", "total_minor", "id"]);
   picker.move("customer_name", -1);

@@ -7,25 +7,14 @@
     @close="$emit('close')"
   >
     <template v-if="navigationEnabled" #header-actions>
-      <Button
-        variant="ghost"
-        size="lg"
-        icon="lucide-chevron-left"
-        class="min-h-10 min-w-10"
-        :aria-label="t('saleDetail.previousSale')"
-        :title="t('saleDetail.previousSale')"
-        :disabled="loading || navigationLoading || !canPrevious"
-        @click="$emit('previous')"
-      />
-      <Button
-        variant="ghost"
-        size="lg"
-        icon="lucide-chevron-right"
-        class="min-h-10 min-w-10"
-        :aria-label="t('saleDetail.nextSale')"
-        :title="t('saleDetail.nextSale')"
-        :disabled="loading || navigationLoading || !canNext"
-        @click="$emit('next')"
+      <DetailNavigationButtons
+        :previous-label="t('saleDetail.previousSale')"
+        :next-label="t('saleDetail.nextSale')"
+        :can-previous="canPrevious"
+        :can-next="canNext"
+        :disabled="loading || navigationLoading"
+        @previous="$emit('previous')"
+        @next="$emit('next')"
       />
     </template>
     <div :aria-busy="loading" class="space-y-5">
@@ -98,6 +87,9 @@
               >
                 {{ payable }}
               </p>
+              <p v-if="sale.balance_minor && sale.status !== 'cancelled'" class="mb-0 mt-1 text-sm tabular-nums text-ink-gray-6">
+                {{ t("saleForm.balanceDue") }} {{ money(sale.balance_minor) }}
+              </p>
             </div>
           </div>
           <ComSaleDuplicateWarning
@@ -118,6 +110,17 @@
               </dd>
             </div>
           </dl>
+          <div v-if="editEnabled && canCancelSale" class="mt-4 border-t border-outline-gray-1 pt-3">
+            <Button
+              variant="ghost"
+              theme="red"
+              size="lg"
+              icon-left="lucide-ban"
+              :label="t('saleForm.cancelSale')"
+              :disabled="loading || navigationLoading"
+              @click="requestCancellation"
+            />
+          </div>
         </section>
 
         <ComSaleBookingCard :b="bookingView" />
@@ -428,7 +431,7 @@
                 <p class="mb-0 mt-1 text-xs text-ink-gray-5">
                   {{ paymentLabel(payment) }} · {{ payment.currency }}
                   <span v-if="payment.payment_date">
-                    · {{ payment.payment_date }}</span
+                    · {{ formatBusinessDate(payment.payment_date) }}</span
                   >
                 </p>
                 <p
@@ -524,7 +527,7 @@
             </Button>
           </template>
         </Dropdown>
-        <div class="ml-auto flex items-center gap-2">
+        <div class="ml-auto flex flex-wrap items-center justify-end gap-2">
           <Button
             v-if="
               editEnabled &&
@@ -542,13 +545,42 @@
             >{{ t("saleForm.editTitle") }}
           </Button>
           <ResponsiveActionButton variant="subtle" size="lg" :disabled="loading" icon="lucide-refresh-cw" :label="t('pages.orders.refresh')" @click="load" />
-          <Button variant="solid" size="lg" @click="$emit('close')">{{
+          <Button
+            v-if="editEnabled && canRecordPayment && sale"
+            variant="solid"
+            size="lg"
+            icon-left="lucide-credit-card"
+            :disabled="loading || navigationLoading"
+            @click="$emit('record-payment', sale.id)"
+          >{{ t("saleForm.recordPayment") }}</Button>
+          <Button :variant="editEnabled && canRecordPayment ? 'subtle' : 'solid'" size="lg" @click="$emit('close')">{{
             t("common.close")
           }}</Button>
         </div>
       </div>
     </template>
   </ModalPanel>
+  <ConfirmDialog
+    :open="cancellationTarget !== null"
+    :title="t('saleForm.cancelSaleTitle')"
+    :message="t('saleForm.cancelSalePrompt', { reference: cancellationTarget?.reference })"
+    :confirm-label="t('saleForm.cancelSale')"
+    confirm-icon="lucide-ban"
+    :dismiss-label="t('saleForm.keepSale')"
+    :loading-label="t('saleForm.cancellingSale')"
+    :busy="cancelling"
+    :error="cancellationError"
+    @close="dismissCancellation"
+    @confirm="confirmCancellation"
+  >
+    <TextInput
+      v-model="cancellationReason"
+      class="mt-4"
+      :label="t('saleForm.cancelReason')"
+      :maxlength="500"
+      :disabled="cancelling"
+    />
+  </ConfirmDialog>
   <ComInvoicePreview
     v-if="previewSnapshot"
     :snapshot="previewSnapshot"
@@ -564,6 +596,7 @@ import {
   Dropdown,
   LoadingText,
   TabButtons,
+  TextInput,
 } from "frappe-ui";
 import {
   ArrowUpRight,
@@ -572,7 +605,10 @@ import {
   Printer,
 } from "lucide-vue-next";
 import ResponsiveActionButton from "../../../components/ResponsiveActionButton.vue";
+import ConfirmDialog from "../../../components/ConfirmDialog.vue";
+import { formatBusinessDate } from "../../../utils/salesTable";
 import ModalPanel from "../../../components/ModalPanel.vue";
+import DetailNavigationButtons from "../../../components/DetailNavigationButtons.vue";
 import {
   useSaleDetail,
   type SaleDetailProps,
@@ -606,10 +642,12 @@ const props = withDefaults(
     navigationError: "",
   },
 );
-defineEmits<{
+const emit = defineEmits<{
   close: [];
   select: [id: string];
   edit: [id: string];
+  "record-payment": [id: string];
+  cancelled: [];
   previous: [];
   next: [];
 }>();
@@ -618,6 +656,15 @@ const {
   detail,
   detailView,
   sale,
+  canCancelSale,
+  cancellationTarget,
+  cancellationReason,
+  cancellationError,
+  cancelling,
+  requestCancellation,
+  dismissCancellation,
+  cancelSale,
+  canRecordPayment,
   loading,
   error,
   reference,
@@ -645,4 +692,7 @@ const {
 } = useSaleDetail(props);
 const bookingView = useSaleBooking(detail, props);
 const { previewSnapshot, printOptions, closePreview } = useSalePrint(detail);
+async function confirmCancellation() {
+  if (await cancelSale()) emit("cancelled");
+}
 </script>

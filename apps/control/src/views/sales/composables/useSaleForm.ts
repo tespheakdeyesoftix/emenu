@@ -41,7 +41,7 @@ import { saleTaxDefaults, useSaleFormAmounts } from "./useSaleFormAmounts";
 import { useSaleBillDiscount } from "./useSaleBillDiscount";
 import { useSaleActivity } from "./useSaleActivity";
 
-export type SaleFormProps = { saleId?: string; open?: boolean };
+export type SaleFormProps = { saleId?: string; open?: boolean; startWithPayment?: boolean };
 const formKey: InjectionKey<ReturnType<typeof useSaleForm>> =
   Symbol("sale-form");
 export function useSaleFormContext() {
@@ -70,6 +70,7 @@ export function useSaleForm(
     saving = ref(false);
   const printLoading = ref(false),
     linkedSaleId = ref("");
+  const openPaymentOnLoad = ref(false);
   const error = ref(""),
     saveError = ref(""),
     discardOpen = ref(false),
@@ -122,9 +123,10 @@ export function useSaleForm(
       label: series.name,
     })),
   ]);
-  const title = computed(() =>
-    t(editing.value ? "saleForm.editTitle" : "saleForm.newTitle"),
-  );
+  const title = computed(() => {
+    if (props.startWithPayment) return t("saleForm.recordPayment");
+    return t(editing.value ? "saleForm.editTitle" : "saleForm.newTitle");
+  });
   const editable = computed(
     () =>
       !record.value ||
@@ -238,9 +240,24 @@ export function useSaleForm(
       !quoteState.quoteLoading.value &&
       !quoteState.quoteError.value,
   );
-  const paymentStatus = computed(
-    () =>
-      quote.value?.payment_status ?? record.value?.payment_status ?? "unpaid",
+  const paymentStatus = computed(() => {
+    const saved = record.value?.payment_status ?? "unpaid";
+    return props.startWithPayment ? saved : (quote.value?.payment_status ?? saved);
+  });
+  const recordingPayment = computed(
+    () => props.startWithPayment && draft.value.payments.length > 0,
+  );
+  const closesSale = computed(
+    () => recordingPayment.value && quote.value?.payment_status === "paid",
+  );
+  watch(
+    () => openPaymentOnLoad.value && canSave.value,
+    (ready) => {
+      if (!ready) return;
+      openPaymentOnLoad.value = false;
+      if (record.value?.origin === "admin" && quote.value?.balance_minor)
+        payments.addPayment();
+    },
   );
   const snapshot = () => JSON.stringify(payload.value);
   const dirty = computed(
@@ -407,6 +424,7 @@ export function useSaleForm(
     record.value = null;
     context.value = null;
     quote.value = null;
+    openPaymentOnLoad.value = Boolean(props.startWithPayment);
     if (props.open === false) return;
     const controller = new AbortController();
     loadRequest = controller;
@@ -473,8 +491,9 @@ export function useSaleForm(
     newSale();
     draft.value = copy;
   }
-  async function save(mode: "stay" | "new" = "stay") {
+  async function save(mode: "stay" | "new" | "close" = "stay") {
     if (!canSave.value) return false;
+    const recording = recordingPayment.value;
     const body = JSON.stringify({
       ...payload.value,
       expected_total_minor: quote.value!.totals.total_minor,
@@ -489,9 +508,12 @@ export function useSaleForm(
         lastSave.key,
       );
       hydrate(saved);
-      toast.success(t("saleForm.saved"));
+      const closed = recording && saved.status === "paid";
+      const message = closed ? "saleForm.saleClosed" : "saleForm.paymentRecorded";
+      toast.success(t(recording ? message : "saleForm.saved"));
       emit("saved", saved.id);
       if (mode === "new") newSale();
+      if (mode === "close" && closed) emit("close");
       return true;
     } catch (cause) {
       saveError.value =
@@ -503,6 +525,10 @@ export function useSaleForm(
   }
   function saveAndNew() {
     return save("new");
+  }
+  function submit() {
+    if (props.startWithPayment && !recordingPayment.value) return;
+    return save(closesSale.value ? "close" : "stay");
   }
   function requestClose() {
     if (
@@ -580,6 +606,9 @@ export function useSaleForm(
     fieldsValid,
     canSave,
     paymentStatus,
+    recordingPayment,
+    closesSale,
+    startWithPayment: computed(() => props.startWithPayment),
     money,
     paymentMoney,
     localized,
@@ -592,6 +621,7 @@ export function useSaleForm(
     newSale,
     cloneSale,
     save,
+    submit,
     saveAndNew,
     requestClose,
     discard,

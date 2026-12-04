@@ -149,6 +149,7 @@ export function branchAccessCases({
     );
     await get(setup + "/sales/" + saleB.id, 404);
     await get(setup + "/sales/" + saleB.id + "/form", 404);
+    await status(await request(setup + "/sales/" + saleB.id + "/cancel", admin, "POST", { revision: saleB.revision }, randomUUID()), 404);
     await get(setup + "/sales/" + saleA.id);
     for (const path of [
       "/api/admin/branches",

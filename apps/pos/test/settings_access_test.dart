@@ -11,7 +11,10 @@ import 'package:emenu_pos/features/sales/sale/widgets/sale_screen_setting_dialog
 import 'package:emenu_pos/features/settings/widgets/exchange_rate_card.dart';
 import 'package:emenu_pos/features/settings/setting_binding.dart';
 import 'package:emenu_pos/features/settings/setting_screen.dart';
+import 'package:emenu_pos/features/settings/theme_settings.dart';
+import 'package:emenu_pos/features/settings/widgets/theme_setting_dialog_widget.dart';
 import 'package:emenu_pos/shared/app_theme.dart';
+import 'package:emenu_pos/shared/color_picker_dialog_widget.dart';
 import 'package:emenu_pos/ui/register_app.dart';
 import 'package:emenu_pos/ui/translations.dart';
 import 'package:flutter/material.dart';
@@ -186,6 +189,92 @@ void main() {
     expect(find.byKey(const ValueKey('device-mode-card')), findsOneWidget);
     await cleanup(tester);
   });
+
+  for (final width in [390.0, 1280.0]) {
+    testWidgets('Settings applies or cancels POS color changes at width $width', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 844);
+      addTearDown(tester.view.reset);
+      final settings = ThemeSettings();
+      SettingBinding(register, themeSettings: settings).dependencies();
+      await tester.pumpWidget(
+        GetMaterialApp(
+          locale: const Locale('en'),
+          translations: PosTranslations(),
+          theme: AppTheme.light,
+          home: const Scaffold(body: SettingScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final screen = find.byType(SettingScreen);
+      final dialog = find.byType(ThemeSettingDialogWidget);
+      Color primary() => Theme.of(tester.element(screen)).colorScheme.primary;
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text('App theme'));
+      expect(dialog, findsOneWidget);
+      final cards = find.descendant(of: dialog, matching: find.byType(Card));
+      expect(cards, findsNWidgets(11));
+      expect(tester.getSize(cards.first).height, greaterThanOrEqualTo(70));
+      await tap(find.text('Slate'));
+      expect(
+        find.descendant(of: cards.at(9), matching: find.byIcon(Icons.check_circle)),
+        findsOneWidget,
+      );
+      await tap(find.text('Cancel'));
+      expect(primary(), AppTheme.light.colorScheme.primary);
+      expect(settings.selection.preset, PosThemePreset.original);
+
+      await tap(find.text('App theme'));
+      await tap(find.text('Ocean'));
+      await tap(find.text('Save'));
+      expect(settings.selection.preset, PosThemePreset.ocean);
+      expect(
+        primary(),
+        const ThemeSelection(preset: PosThemePreset.ocean)
+            .buildTheme()
+            .colorScheme
+            .primary,
+      );
+
+      await tap(find.text('App theme'));
+      await tap(find.text('Custom'));
+      await tap(find.text('Primary color'));
+      expect(find.byType(ColorPickerDialogWidget), findsOneWidget);
+      expect(find.byType(Slider), findsNWidgets(3));
+      const customPrimary = Color(0xff13579b);
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.enterText(find.byType(TextField), '#13579B');
+      await tester.pumpAndSettle();
+      await tap(find.text('Apply'));
+      await tap(find.text('Accent color'));
+      await tap(find.byTooltip('#AD1457'));
+      await tap(find.text('Apply'));
+      await tap(find.text('Save'));
+      expect(dialog, findsNothing);
+      expect(settings.selection.preset, isNull);
+      expect(settings.selection.palette.primary, customPrimary);
+      expect(settings.selection.palette.accent, PosThemePreset.plum.accent);
+      expect(
+        primary(),
+        settings.selection.buildTheme().colorScheme.primary,
+      );
+      expect(primary(), isNot(AppTheme.light.colorScheme.primary));
+
+      await tap(find.text('App theme'));
+      await tap(find.text('Default'));
+      await tap(find.text('Save'));
+      expect(primary(), AppTheme.light.colorScheme.primary);
+      expect(tester.takeException(), isNull);
+      await cleanup(tester);
+    });
+  }
 
   testWidgets('each signed-in role can open selling settings and the rate editor from the menu', (
     tester,
