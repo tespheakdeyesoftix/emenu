@@ -58,6 +58,44 @@ void main() {
     expect(records.map((record) => record.saleId), ['sale-1']);
   });
 
+  test('clears only records for the selected business and profile', () async {
+    await store.add(activity(1));
+    await store.add(activity(2, profileId: 'another-profile'));
+    await store.add(
+      RecentActivity(
+        type: RecentActivityType.submitOrder,
+        businessId: 'another-business',
+        profileId: 'profile',
+        saleId: 'sale-3',
+        saleNumber: '3',
+        table: null,
+        operatorId: 'operator',
+        operatorName: 'Cashier',
+      ),
+    );
+
+    await store.clear(businessId: 'business', profileId: 'profile');
+
+    expect(
+      (await store.read(businessId: 'business', profileId: 'profile')),
+      isEmpty,
+    );
+    expect(
+      (await store.read(
+        businessId: 'business',
+        profileId: 'another-profile',
+      )).map((record) => record.saleId),
+      ['sale-2'],
+    );
+    expect(
+      (await store.read(
+        businessId: 'another-business',
+        profileId: 'profile',
+      )).map((record) => record.saleId),
+      ['sale-3'],
+    );
+  });
+
   test('shows only the last UUID group for a sale number', () {
     final record = activity(1);
     final uuidRecord = RecentActivity(

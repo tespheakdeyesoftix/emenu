@@ -173,6 +173,33 @@ class NotificationController extends GetxController {
     }
   }
 
+  Future<void> clearRecentActivities() async {
+    final setup = register.installation.value;
+    if (setup == null) return;
+    final generation = ++_activityGeneration;
+    try {
+      await register.recentActivityStore.clear(
+        businessId: setup.businessId,
+        profileId: setup.profileId,
+      );
+      if (isClosed ||
+          generation != _activityGeneration ||
+          register.installation.value?.profileId != setup.profileId ||
+          register.installation.value?.businessId != setup.businessId) {
+        return;
+      }
+      recentActivities.clear();
+      recentActivityError.value = null;
+    } catch (error) {
+      if (!isClosed &&
+          generation == _activityGeneration &&
+          register.installation.value?.profileId == setup.profileId &&
+          register.installation.value?.businessId == setup.businessId) {
+        register.showError(error);
+      }
+    }
+  }
+
   Future<void> refreshQueue() async {
     final scope = _scope;
     if (scope == null || _reading || isClosed) return;

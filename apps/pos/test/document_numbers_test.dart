@@ -99,7 +99,9 @@ void main() {
       final bill = await register.requestedBill();
       expect(
         printed.single,
-        mode == 'print_bill' ? 'INV-0001' : displaySaleReference(bill.id, null),
+        mode == 'print_bill'
+            ? 'INV-0001'
+            : '#${bill.id.split('-').last.toUpperCase()}',
       );
       register.sales.resumeBill(bill);
       expect(

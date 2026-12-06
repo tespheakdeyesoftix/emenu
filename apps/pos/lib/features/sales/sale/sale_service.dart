@@ -123,17 +123,20 @@ class SaleService extends GetxService {
   Future<void> _printRequested(Json? result, Json printContext) async {
     if (result == null) return;
     final actorId = operator.value?.id;
+    late final List<HeldBill> bills;
     try {
       final snapshots = jsonRows(result['requested_bills']);
       if (snapshots.isEmpty) throw const FormatException('receipt_snapshot_unavailable');
-      await printReceipts([
-        for (final snapshot in snapshots)
-          ReceiptData.requested(HeldBill.fromJson(snapshot), printContext, operatorName: operator.value?.displayName),
-      ], jsonObject((printContext['profile'] as Map?)?['config']), ReceiptPrintEvent.requestBill);
-      for (final snapshot in snapshots) {
-        final bill = HeldBill.fromJson(snapshot);
-        final saved = jsonObjectFromString(bill.payload);
-        if (actorId != null) {
+      bills = snapshots.map(HeldBill.fromJson).toList();
+    } catch (error) {
+      register.showError(error);
+      return;
+    }
+
+    if (actorId != null) {
+      for (final bill in bills) {
+        try {
+          final saved = jsonObjectFromString(bill.payload);
           await register.recordRecentActivity(
             RecentActivityType.requestBill,
             operatorId: actorId,
@@ -141,8 +144,17 @@ class SaleService extends GetxService {
             saleNumber: saved['document_number'] as String?,
             tableId: bill.tableId,
           );
+        } catch (error) {
+          register.showError(error);
         }
       }
+    }
+
+    try {
+      await printReceipts([
+        for (final bill in bills)
+          ReceiptData.requested(bill, printContext, operatorName: operator.value?.displayName),
+      ], jsonObject((printContext['profile'] as Map?)?['config']), ReceiptPrintEvent.requestBill);
     } catch (error) {
       register.showError(error);
     }

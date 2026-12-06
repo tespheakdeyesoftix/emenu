@@ -187,6 +187,15 @@ class _NotificationScreenState extends State<NotificationScreen> {
             },
             icon: const Icon(Icons.refresh),
           ),
+          Obx(
+            () => controller.recentActivities.isEmpty
+                ? const SizedBox.shrink()
+                : IconButton(
+                    tooltip: 'notification_clear_recent_activities'.tr,
+                    onPressed: () => _confirmClearRecentActivities(context),
+                    icon: const Icon(Icons.delete_sweep_outlined),
+                  ),
+          ),
           if (!widget.fullscreen)
             IconButton(
               tooltip: 'close'.tr,
@@ -281,6 +290,28 @@ class _NotificationScreenState extends State<NotificationScreen> {
         }),
       ),
     );
+  }
+
+  Future<void> _confirmClearRecentActivities(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('notification_clear_recent_activities_title'.tr),
+        content: Text('notification_clear_recent_activities_message'.tr),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text('cancel'.tr),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text('notification_clear_recent_activities'.tr),
+          ),
+        ],
+      ),
+    );
+    if (!context.mounted || confirmed != true) return;
+    await widget.controller.clearRecentActivities();
   }
 
   Widget _recentActivities(List<RecentActivity> activities) {

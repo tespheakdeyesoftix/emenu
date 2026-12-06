@@ -205,7 +205,12 @@ class ReceiptData {
           },
       ],
       'bill': {
-        'number': displaySaleReference(saved['id'] as String, sale['document_number']),
+        'number': sale['status'] == 'bill_requested'
+            ? displayRequestBillReference(
+                saved['id'] as String,
+                sale['document_number'],
+              )
+            : displaySaleReference(saved['id'] as String, sale['document_number']),
         'table': sale['table_code'] ?? receipt['table_label'] ?? '',
         'cashier': closedBy ?? billCreatorName(saved) ?? '',
         'closed_by': closedBy ?? billPersonName([requestingOperatorName]),

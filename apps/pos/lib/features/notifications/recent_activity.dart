@@ -148,17 +148,41 @@ class RecentActivityStore {
       final file = await _file();
       final records = await _readAll(file);
       records.insert(0, activity);
-      final temporary = File('${file.path}.tmp');
-      await temporary.writeAsString(
-        jsonEncode(
-          records.take(maxRecords).map((record) => record.toJson()).toList(),
-        ),
-        flush: true,
-      );
-      await temporary.rename(file.path);
+      await _writeAll(file, records.take(maxRecords).toList());
     });
     _writes = job.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return job;
+  }
+
+  Future<void> clear({
+    required String businessId,
+    required String profileId,
+  }) {
+    final previous = _writes;
+    final job = previous.then((_) async {
+      final file = await _file();
+      final records = await _readAll(file);
+      final remaining = records
+          .where(
+            (activity) =>
+                activity.businessId != businessId ||
+                activity.profileId != profileId,
+          )
+          .toList();
+      if (remaining.length == records.length) return;
+      await _writeAll(file, remaining);
+    });
+    _writes = job.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return job;
+  }
+
+  Future<void> _writeAll(File file, List<RecentActivity> records) async {
+    final temporary = File('${file.path}.tmp');
+    await temporary.writeAsString(
+      jsonEncode(records.map((record) => record.toJson()).toList()),
+      flush: true,
+    );
+    await temporary.rename(file.path);
   }
 
   Future<List<RecentActivity>> _readAll(File file) async {

@@ -5,21 +5,29 @@ import 'package:emenu_pos/core/register_database.dart';
 import 'package:emenu_pos/features/printing/receipt_printing.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
 import 'package:emenu_pos/features/sales/sale/sale_service.dart';
-
+import 'package:emenu_pos/features/notifications/recent_activity.dart';
 
 /// Exercises receipt and cart behavior with the local authority and SQLite.
 class ReceiptTestRegister extends RegisterController {
   ReceiptTestRegister(super.database, this.printReceipts, this.openDrawer);
   final PrintReceipts printReceipts;
   final Future<bool> Function(Json)? openDrawer;
+  final recentActivityTypes = <RecentActivityType>[];
   @override
   bool get directOnlineSales => false;
-  late final _receiptSales = SaleService(this, printReceipts: printReceipts, openDrawer: openDrawer);
+  late final _receiptSales = SaleService(
+    this,
+    printReceipts: printReceipts,
+    openDrawer: openDrawer,
+  );
   @override
   SaleService get sales => _receiptSales;
   final errors = <Object>[];
   @override
-  Future<void> run(Future<void> Function() action, {bool showLoading = true}) async {
+  Future<void> run(
+    Future<void> Function() action, {
+    bool showLoading = true,
+  }) async {
     busy.value = true;
     try {
       await action();
@@ -39,7 +47,21 @@ class ReceiptTestRegister extends RegisterController {
   @override
   void wakeSaleSync() {}
 
-  static Future<ReceiptTestRegister> create(PrintReceipts printReceipts, {Future<bool> Function(Json)? openDrawer}) async {
+  @override
+  Future<void> recordRecentActivity(
+    RecentActivityType type, {
+    required String operatorId,
+    required String saleId,
+    String? saleNumber,
+    String? tableId,
+  }) async {
+    recentActivityTypes.add(type);
+  }
+
+  static Future<ReceiptTestRegister> create(
+    PrintReceipts printReceipts, {
+    Future<bool> Function(Json)? openDrawer,
+  }) async {
     final db = RegisterDatabase(NativeDatabase.memory());
     await db
         .into(db.registerInstallations)
@@ -87,7 +109,10 @@ class ReceiptTestRegister extends RegisterController {
             'cashier_shift_enabled': false,
             'tax_mode': 'exclusive',
             'tax_rate_bps': 1000,
-            'pos_receipt': {'template_id': 'pos_receipt', 'close_sale_copies': 2},
+            'pos_receipt': {
+              'template_id': 'pos_receipt',
+              'close_sale_copies': 2,
+            },
           },
         },
         'payment_types': [
