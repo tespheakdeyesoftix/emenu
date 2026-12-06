@@ -29,6 +29,8 @@ import '../../core/telegram_notifications.dart';
 import '../../core/telegram_receipts.dart';
 import '../../core/telegram_shift_reports.dart';
 import '../../global.dart';
+import '../notifications/recent_activity.dart';
+import '../../helpers/helper.dart' show tableLabel;
 import '../sales/sale/sale_sync.dart';
 import '../printing/receipt_assets.dart';
 import '../printing/kitchen_dispatcher.dart';
@@ -41,7 +43,12 @@ export '../sales/sale/cart_line.dart' show CartLine;
 part 'online_sale_methods.dart';
 
 enum RegisterStage {
-  loading, activation, needsPosProfile, locked, selectProfile, ready
+  loading,
+  activation,
+  needsPosProfile,
+  locked,
+  selectProfile,
+  ready,
 }
 
 class RegisterController extends GetxController
@@ -54,7 +61,7 @@ class RegisterController extends GetxController
     this.openBusiness,
     this._now = DateTime.now,
   }) : access = access ?? RegisterAccess(database),
-      authority = RegisterAuthority(database);
+       authority = RegisterAuthority(database);
 
   @override
   final RegisterDatabase database;
@@ -62,12 +69,19 @@ class RegisterController extends GetxController
   final RegisterAccess access;
   final RegisterAuthority authority;
   final BusinessRegisters? businessRegisters;
-  final Future<RegisterController> Function(String key, String slug, String origin)? openBusiness;
+  final Future<RegisterController> Function(
+    String key,
+    String slug,
+    String origin,
+  )?
+  openBusiness;
   late final _kitchen = KitchenDispatcher(database);
   late final telegramNotifications = TelegramNotifications(database);
   late final network = RegisterNetwork(authority, access, onError: showError);
   final stage = RegisterStage.loading.obs;
   final deviceMode = DeviceMode.pos.obs;
+  final recentActivityStore = RecentActivityStore();
+  final recentActivityRevision = 0.obs;
   bool get mobileOrderMode => deviceMode.value == DeviceMode.mobileOrder;
   @override
   bool get hasActiveOperator => operator.value?.accessRevoked == false;
@@ -115,10 +129,15 @@ class RegisterController extends GetxController
     if (busy.value || commandPending.value) {
       throw const FormatException('device_mode_busy');
     }
-    await access.vault.storage.write(key: DeviceMode.storageKey, value: mode.value);
+    await access.vault.storage.write(
+      key: DeviceMode.storageKey,
+      value: mode.value,
+    );
     deviceMode.value = mode;
     if (mobileOrderMode &&
-        (tab.value == historyTab || tab.value == shiftTab || tab.value == manageTab)) {
+        (tab.value == historyTab ||
+            tab.value == shiftTab ||
+            tab.value == manageTab)) {
       tab.value = landingTab;
     }
     // Invalidate subscriptions that also serve the pending-order desk.
@@ -128,6 +147,7 @@ class RegisterController extends GetxController
   void requirePosMode() {
     if (mobileOrderMode) throw const FormatException('device_mode_order_only');
   }
+
   PendingBusiness? pendingBusiness;
   @override
   final busy = false.obs;
@@ -186,6 +206,7 @@ class RegisterController extends GetxController
     unawaited(_sync?.wake());
     onOnlineOrdersChanged?.call();
   }
+
   RxList<CartLine> get cart => sales.cart;
   RxnString get tableId => sales.tableId;
   RxnString get tableGroupId => sales.tableGroupId;
@@ -324,6 +345,7 @@ class RegisterController extends GetxController
     }
     return tables;
   }
+
   @override
   List<Json> get customers => jsonRows(snapshot.value!['customers']);
   List<Json> get paymentTypes => jsonRows(context['payment_types']);
@@ -377,34 +399,48 @@ class RegisterController extends GetxController
     final setup = installation.value;
     final active = operator.value;
     final api = _api;
-    if (_stopping != null || _telegramDelivery != null ||
-        setup == null || active == null || active.accessRevoked || api == null) {
+    if (_stopping != null ||
+        _telegramDelivery != null ||
+        setup == null ||
+        active == null ||
+        active.accessRevoked ||
+        api == null) {
       return;
     }
     final profileId = setup.profileId;
     final retryAt = _telegramRetryAfter[profileId];
     if (retryAt != null && _now().isBefore(retryAt)) return;
 
-    _telegramDelivery = telegramNotifications.deliverNext(
-      profileId: profileId,
-      isCurrent: () => _stopping == null &&
-          stage.value == RegisterStage.ready &&
-          identical(operator.value, active) &&
-          installation.value?.profileId == profileId &&
-          installation.value?.businessId == setup.businessId,
-      readCredentials: () => _readTelegramCredentials(api, active.id, profileId),
-      canRenderReceipt: () => !busy.value,
-      readReport: readShiftManagement,
-      manager: shiftManager(active.role),
-    ).then<void>((retry) {
-      if (retry == null) {
-        _telegramRetryAfter.remove(profileId);
-      } else {
-        _telegramRetryAfter[profileId] = _now().add(retry);
-      }
-    }, onError: (Object _) {
-      _telegramRetryAfter[profileId] = _now().add(const Duration(seconds: 30));
-    }).whenComplete(() => _telegramDelivery = null);
+    _telegramDelivery = telegramNotifications
+        .deliverNext(
+          profileId: profileId,
+          isCurrent: () =>
+              _stopping == null &&
+              stage.value == RegisterStage.ready &&
+              identical(operator.value, active) &&
+              installation.value?.profileId == profileId &&
+              installation.value?.businessId == setup.businessId,
+          readCredentials: () =>
+              _readTelegramCredentials(api, active.id, profileId),
+          canRenderReceipt: () => !busy.value,
+          readReport: readShiftManagement,
+          manager: shiftManager(active.role),
+        )
+        .then<void>(
+          (retry) {
+            if (retry == null) {
+              _telegramRetryAfter.remove(profileId);
+            } else {
+              _telegramRetryAfter[profileId] = _now().add(retry);
+            }
+          },
+          onError: (Object _) {
+            _telegramRetryAfter[profileId] = _now().add(
+              const Duration(seconds: 30),
+            );
+          },
+        )
+        .whenComplete(() => _telegramDelivery = null);
   }
 
   Future<Json> _readTelegramCredentials(
@@ -446,8 +482,11 @@ class RegisterController extends GetxController
       context: context,
       apiOrigin: setup.apiOrigin,
       chatId: settings.chatId,
-      readCredentials: () => _readTelegramCredentials(api, active.id, setup.profileId),
-      isCurrent: () => _stopping == null && canAccessSettings &&
+      readCredentials: () =>
+          _readTelegramCredentials(api, active.id, setup.profileId),
+      isCurrent: () =>
+          _stopping == null &&
+          canAccessSettings &&
           identical(_api, api) &&
           operator.value?.id == active.id &&
           installation.value == setup,
@@ -597,7 +636,8 @@ class RegisterController extends GetxController
       _profileState = null;
     }
     _sales ??= database.watchSales(profileId: profileId).listen((sales) {
-      if (!paired.value && installation.value?.profileId == profileId) pending.assignAll(sales);
+      if (!paired.value && installation.value?.profileId == profileId)
+        pending.assignAll(sales);
     }, onError: showError);
     _heldSales ??= database.watchHeldBills(profileId: profileId).listen((
       bills,
@@ -655,14 +695,21 @@ class RegisterController extends GetxController
   String _usernameCacheKey(String businessId, String id) =>
       'emenu.pos.username.$businessId.$id';
 
-  Future<void> _applyOwnDisplayName(String id, String profileId, Json row) async {
+  Future<void> _applyOwnDisplayName(
+    String id,
+    String profileId,
+    Json row,
+  ) async {
     final name = row['display_name'];
-    if (name is! String || operator.value?.id != id ||
-        installation.value?.profileId != profileId || operator.value!.displayName == name) {
+    if (name is! String ||
+        operator.value?.id != id ||
+        installation.value?.profileId != profileId ||
+        operator.value!.displayName == name) {
       return;
     }
     await database.updateOperatorDisplayName(id, name);
-    if (operator.value?.id != id || installation.value?.profileId != profileId) return;
+    if (operator.value?.id != id || installation.value?.profileId != profileId)
+      return;
     operator.value = operator.value!.copyWith(displayName: name);
     final index = staff.indexWhere((actor) => actor.id == id);
     if (index >= 0) staff[index] = staff[index].copyWith(displayName: name);
@@ -675,7 +722,9 @@ class RegisterController extends GetxController
     try {
       final api = _api!;
       final row = await access.withSession(
-        api, id, (token) => api.request(ApiEndpoint.ownUsername, token: token),
+        api,
+        id,
+        (token) => api.request(ApiEndpoint.ownUsername, token: token),
         profileId: setup.profileId,
       );
       if (row['user_id'] != id) {
@@ -693,7 +742,11 @@ class RegisterController extends GetxController
     }
   }
 
-  Future<Json?> saveOwnProfile(String expectedOperatorId, {String? username, String? displayName}) async {
+  Future<Json?> saveOwnProfile(
+    String expectedOperatorId, {
+    String? username,
+    String? displayName,
+  }) async {
     Json? saved;
     await run(() async {
       final id = operator.value?.id;
@@ -706,14 +759,18 @@ class RegisterController extends GetxController
       final Json result;
       try {
         result = await access.withSession(
-          api, id,
+          api,
+          id,
           (token) => api.request(
-            displayName == null ? ApiEndpoint.ownUsername : ApiEndpoint.ownProfile,
+            displayName == null
+                ? ApiEndpoint.ownUsername
+                : ApiEndpoint.ownProfile,
             method: 'PUT',
             token: token,
             commandId: commandId,
             body: {
-              if (username != null) 'username': username.trim().isEmpty ? null : username.trim(),
+              if (username != null)
+                'username': username.trim().isEmpty ? null : username.trim(),
               if (displayName != null) 'display_name': displayName.trim(),
             },
           ),
@@ -728,8 +785,10 @@ class RegisterController extends GetxController
       if (result['user_id'] != id) {
         throw const FormatException('WRONG_REGISTER_SESSION');
       }
-      await access.vault.write(key: _usernameCacheKey(setup.businessId, id),
-          value: result['username'] as String? ?? '');
+      await access.vault.write(
+        key: _usernameCacheKey(setup.businessId, id),
+        value: result['username'] as String? ?? '',
+      );
       await _applyOwnDisplayName(id, setup.profileId, result);
       saved = result;
       message.value = 'profile_changes_saved';
@@ -745,12 +804,16 @@ class RegisterController extends GetxController
         ? profileContext['business']
         : null;
     CurrencyFormatting.configure(
-      profileBusiness is Map ? Map<String, dynamic>.from(profileBusiness) : null,
+      profileBusiness is Map
+          ? Map<String, dynamic>.from(profileBusiness)
+          : null,
     );
     snapshot.value = state;
     if (stage.value == RegisterStage.ready &&
-        oldBusiness is Map && profileBusiness is Map &&
-        oldBusiness['id'] != null && oldBusiness['id'] == profileBusiness['id'] &&
+        oldBusiness is Map &&
+        profileBusiness is Map &&
+        oldBusiness['id'] != null &&
+        oldBusiness['id'] == profileBusiness['id'] &&
         oldBusiness['secondary_exchange_rate'] != null &&
         profileBusiness['secondary_exchange_rate'] != null &&
         (oldBusiness['currency'] != profileBusiness['currency'] ||
@@ -758,10 +821,19 @@ class RegisterController extends GetxController
                 profileBusiness['secondary_exchange_rate'].toString())) {
       message.value = 'exchange_rate_updated';
     }
-    if (state != null) unawaited(warmReceiptAssets({...config, '_api_origin': installation.value?.apiOrigin, '_business_id': installation.value?.businessId}));
+    if (state != null)
+      unawaited(
+        warmReceiptAssets({
+          ...config,
+          '_api_origin': installation.value?.apiOrigin,
+          '_business_id': installation.value?.businessId,
+        }),
+      );
     if (state == null || tableMode != 'required') return;
     sales.clearStaleTableSelection(clearEmpty: !wasRequired);
-    if (tab.value == sellTab && (sales.needsTableSelection || (!wasRequired && tableId.value != null))) {
+    if (tab.value == sellTab &&
+        (sales.needsTableSelection ||
+            (!wasRequired && tableId.value != null))) {
       tab.value = tablesTab;
     }
   }
@@ -782,14 +854,13 @@ class RegisterController extends GetxController
       message.value = 'PERMISSION_DENIED';
       return;
     }
-    if (mobileOrderMode && (destination == historyTab || destination == shiftTab)) {
+    if (mobileOrderMode &&
+        (destination == historyTab || destination == shiftTab)) {
       message.value = 'device_mode_order_only';
       return;
     }
     if (destination != sellTab && !sales.cancelTableMove()) return;
-    tab.value =
-        destination == sellTab &&
-            sales.needsTableSelection
+    tab.value = destination == sellTab && sales.needsTableSelection
         ? tablesTab
         : destination;
   }
@@ -813,7 +884,9 @@ class RegisterController extends GetxController
       !storeAuthorityPending;
 
   bool get canOpenOperatingSession =>
-      !mobileOrderMode && operatingCommandsAvailable && context['read_only'] != true;
+      !mobileOrderMode &&
+      operatingCommandsAvailable &&
+      context['read_only'] != true;
 
   bool get allowsStartingWorkingDay => allowsAction('allow_start_working_day');
 
@@ -886,7 +959,8 @@ class RegisterController extends GetxController
   Future<void> refreshPinStaff() async {
     final eligible = <RegisterOperator>[];
     for (final actor in await database.operators()) {
-      if (!actor.accessRevoked && await access.hasPin(actor.id) &&
+      if (!actor.accessRevoked &&
+          await access.hasPin(actor.id) &&
           await access.hasProfileAccess(actor.id)) {
         eligible.add(actor);
       }
@@ -969,10 +1043,13 @@ class RegisterController extends GetxController
     final active = operator.value;
     if (setup == null || active == null || _api == null) return false;
     bool sameRegister() =>
-        !isClosed && stage.value == RegisterStage.ready &&
-        installation.value == setup && operator.value?.id == active.id;
+        !isClosed &&
+        stage.value == RegisterStage.ready &&
+        installation.value == setup &&
+        operator.value?.id == active.id;
     Future<Json> readLatest() => access.withSession(
-      api, active.id,
+      api,
+      active.id,
       (token) => api.request(ApiEndpoint.exchangeRateSettings, token: token),
       profileId: setup.profileId,
     );
@@ -981,10 +1058,12 @@ class RegisterController extends GetxController
       // A till can continue polling its LAN host when the internet is down.
       if (network.isTill) {
         final latest = await readLatest();
-        if (!sameRegister() || latest['business_id'] != setup.businessId) return false;
+        if (!sameRegister() || latest['business_id'] != setup.businessId)
+          return false;
         final business = jsonObject(context['business']);
         if (business['currency'] == latest['base_currency'] &&
-            business['secondary_exchange_rate'] == latest['secondary_exchange_rate']) {
+            business['secondary_exchange_rate'] ==
+                latest['secondary_exchange_rate']) {
           return true;
         }
       }
@@ -999,11 +1078,13 @@ class RegisterController extends GetxController
         return await _refreshTillProfile(active, reloadMenu: true);
       }
       final latest = await readLatest();
-      if (!sameRegister() || latest['business_id'] != setup.businessId) return false;
+      if (!sameRegister() || latest['business_id'] != setup.businessId)
+        return false;
       final base = latest['base_currency'] as String;
       final rate = latest['secondary_exchange_rate'] as String;
       final business = jsonObject(context['business']);
-      if (business['currency'] != base) return await _refreshCloudProfile(active);
+      if (business['currency'] != base)
+        return await _refreshCloudProfile(active);
       return await authority.serialize(() async {
         if (!sameRegister()) return false;
         await database.cacheBusinessExchangeRate(setup.businessId, base, rate);
@@ -1046,16 +1127,21 @@ class RegisterController extends GetxController
                 reopenedBill,
                 reason: pendingBody['reason'] as String?,
               );
-            } else if (resumed == null || resumed.consumesCart ||
+            } else if (resumed == null ||
+                resumed.consumesCart ||
                 resumed == RegisterAction.requestTableBills) {
               await sales.loadCart(active);
             }
           }
           if (identical(operator.value, active)) {
             commandPending.value = false;
-            if (resumed == RegisterAction.closeDay || resumed == RegisterAction.closeShift) {
+            if (resumed == RegisterAction.closeDay ||
+                resumed == RegisterAction.closeShift) {
               final day = resumed == RegisterAction.closeDay;
-              _printClosedReport(pendingBody[day ? 'day_id' : 'shift_id'] as String, day: day);
+              _printClosedReport(
+                pendingBody[day ? 'day_id' : 'shift_id'] as String,
+                day: day,
+              );
             }
             final mergeTarget = pendingBody['merge_target_id'];
             final merged =
@@ -1096,7 +1182,9 @@ class RegisterController extends GetxController
         return;
       }
       final pendingCommand = await database.tillCommand(active.id);
-      if (pendingCommand?.action == OnlineSaleCommands.pendingAction && directOnlineSales && !busy.value) {
+      if (pendingCommand?.action == OnlineSaleCommands.pendingAction &&
+          directOnlineSales &&
+          !busy.value) {
         await _recoverOnlineSale(active, pendingCommand!);
       }
       if (pendingCommand?.action == 'cloud_shift' &&
@@ -1228,7 +1316,9 @@ class RegisterController extends GetxController
           operator.value?.id != active.id) {
         return false;
       }
-      if (reload != ProfileReload.catalog && tablesRevision != _onlineTablesRevision && directOnlineSales) {
+      if (reload != ProfileReload.catalog &&
+          tablesRevision != _onlineTablesRevision &&
+          directOnlineSales) {
         data['tables'] = snapshot.value?['tables'] ?? data['tables'];
       }
       final effective = reload == null
@@ -1440,13 +1530,16 @@ class RegisterController extends GetxController
         // A different device's assignment cannot be released by a local reset.
         // If the cloud still identifies this device as owner, recover it first.
         final result = await access.withSession(
-          api, actor, (token) => api.request(ApiEndpoint.storeAuthority, token: token),
+          api,
+          actor,
+          (token) => api.request(ApiEndpoint.storeAuthority, token: token),
         );
         if (!result.containsKey('authority')) {
           throw const FormatException('SYNC_REQUIRED');
         }
         final assigned = result['authority'];
-        if (assigned != null && jsonObject(assigned)['owned_by_device'] != false) {
+        if (assigned != null &&
+            jsonObject(assigned)['owned_by_device'] != false) {
           throw const FormatException('RESTORE_STORE_DATA');
         }
         if (store?.phase == 'claiming' && assigned == null) {
@@ -1458,13 +1551,15 @@ class RegisterController extends GetxController
         }
         if (store != null || assigned != null) {
           final cached = (await database.readSnapshot(profileId))!;
-          applyProfileSnapshot(await database.saveSnapshot(profileId, {
-            ...cached,
-            'context': {
-              ...jsonObject(cached['context']),
-              if (assigned != null) 'store_authority_required': true,
-            },
-          }));
+          applyProfileSnapshot(
+            await database.saveSnapshot(profileId, {
+              ...cached,
+              'context': {
+                ...jsonObject(cached['context']),
+                if (assigned != null) 'store_authority_required': true,
+              },
+            }),
+          );
         }
         return;
       }
@@ -1523,9 +1618,15 @@ class RegisterController extends GetxController
     }
   }
 
-  Future<List<Json>> readTablesForSyncReview(String actorId, String profileId) =>
-      access.withSession(api, actorId, (token) => api.pages(ApiEndpoint.tables, 'tables', token),
-          profileId: profileId);
+  Future<List<Json>> readTablesForSyncReview(
+    String actorId,
+    String profileId,
+  ) => access.withSession(
+    api,
+    actorId,
+    (token) => api.pages(ApiEndpoint.tables, 'tables', token),
+    profileId: profileId,
+  );
 
   Future<void> retryStoreSync() => run(() async {
     await database.retryStoreEvent();
@@ -1560,64 +1661,108 @@ class RegisterController extends GetxController
     }
   }
 
-  Future<String?> resetLocalTransactions(LocalResetPreview preview, String confirmation,
-      RegisterInstallation setup, String ownerId) async {
+  Future<String?> resetLocalTransactions(
+    LocalResetPreview preview,
+    String confirmation,
+    RegisterInstallation setup,
+    String ownerId,
+  ) async {
     String? backupPath;
     await run(() async {
-      bool stillOwner() => canAccessSettings && operator.value?.id == ownerId &&
-          installation.value == setup && !network.isTill && !paired.value;
+      bool stillOwner() =>
+          canAccessSettings &&
+          operator.value?.id == ownerId &&
+          installation.value == setup &&
+          !network.isTill &&
+          !paired.value;
       if (!stillOwner()) throw const FormatException('OWNER_REQUIRED');
-      if (confirmation != setup.businessSlug) throw const FormatException('local_reset_changed');
+      if (confirmation != setup.businessSlug)
+        throw const FormatException('local_reset_changed');
       final worker = _sync;
-      if (worker == null || commandPending.value) throw const FormatException('local_reset_in_progress');
-      await worker.withUploadsPaused(() => authority.serialize(() async {
-        await sales.flushCart();
-        if (!stillOwner()) throw const FormatException('OWNER_REQUIRED');
-        await access.withSession(api, ownerId, (token) async {
-          final cloud = await api.request(ApiEndpoint.context, token: token);
-          if (cloud['operator']?['role'] != 'owner' || cloud['operator']?['id'] != ownerId ||
-              cloud['business']?['id'] != setup.businessId || cloud['profile']?['id'] != setup.profileId ||
-              cloud['profile']?['branch_id'] != setup.branchId) {
-            throw const FormatException('OWNER_REQUIRED');
-          }
-          final info = await api.request(ApiEndpoint.storeAuthority, token: token);
-          if (!info.containsKey('authority') || !cloud.containsKey('store_authority_required') ||
-              (info['authority'] != null) != cloud['store_authority_required']) {
-            throw const FormatException('local_reset_authority');
-          }
-          final assignment = info['authority'] as Json?;
-          if (assignment != null || await database.storeOperatingState() != null) {
-            // Context only reports the selected profile's drawer. A store journal
-            // also serves other profiles in this branch.
-            for (final (path, collection) in [(ApiEndpoint.workingDays, 'working_days'), (ApiEndpoint.cashierShifts, 'cashier_shifts')]) {
-              for (var page = 1; ; page++) {
-                final reply = await api.request(path, token: token,
-                  query: {'scope': 'branch', 'page': '$page', 'page_size': '100'});
-                if (reply[collection] is! List || reply['has_more'] is! bool) {
-                  throw const FormatException('local_reset_authority');
+      if (worker == null || commandPending.value)
+        throw const FormatException('local_reset_in_progress');
+      await worker.withUploadsPaused(
+        () => authority.serialize(() async {
+          await sales.flushCart();
+          if (!stillOwner()) throw const FormatException('OWNER_REQUIRED');
+          await access.withSession(api, ownerId, (token) async {
+            final cloud = await api.request(ApiEndpoint.context, token: token);
+            if (cloud['operator']?['role'] != 'owner' ||
+                cloud['operator']?['id'] != ownerId ||
+                cloud['business']?['id'] != setup.businessId ||
+                cloud['profile']?['id'] != setup.profileId ||
+                cloud['profile']?['branch_id'] != setup.branchId) {
+              throw const FormatException('OWNER_REQUIRED');
+            }
+            final info = await api.request(
+              ApiEndpoint.storeAuthority,
+              token: token,
+            );
+            if (!info.containsKey('authority') ||
+                !cloud.containsKey('store_authority_required') ||
+                (info['authority'] != null) !=
+                    cloud['store_authority_required']) {
+              throw const FormatException('local_reset_authority');
+            }
+            final assignment = info['authority'] as Json?;
+            if (assignment != null ||
+                await database.storeOperatingState() != null) {
+              // Context only reports the selected profile's drawer. A store journal
+              // also serves other profiles in this branch.
+              for (final (path, collection) in [
+                (ApiEndpoint.workingDays, 'working_days'),
+                (ApiEndpoint.cashierShifts, 'cashier_shifts'),
+              ]) {
+                for (var page = 1; ; page++) {
+                  final reply = await api.request(
+                    path,
+                    token: token,
+                    query: {
+                      'scope': 'branch',
+                      'page': '$page',
+                      'page_size': '100',
+                    },
+                  );
+                  if (reply[collection] is! List ||
+                      reply['has_more'] is! bool) {
+                    throw const FormatException('local_reset_authority');
+                  }
+                  if (jsonRows(reply[collection])
+                      .any((row) => row['closed_at'] == null)) {
+                    throw const FormatException('local_reset_cloud_open');
+                  }
+                  if (reply['has_more'] == false) break;
                 }
-                if (jsonRows(reply[collection]).any((row) => row['closed_at'] == null)) {
-                  throw const FormatException('local_reset_cloud_open');
-                }
-                if (reply['has_more'] == false) break;
               }
             }
-          }
-          final tables = await api.pages(ApiEndpoint.tables, 'tables', token);
-          final cached = await database.profileSnapshot(setup.profileId);
-          if (cached == null) throw const FormatException('SYNC_REQUIRED');
-          final backup = File('${(await registerSupportDirectory()).path}/transaction-backups/${const Uuid().v4()}.sqlite');
-          await database.resetLocalTransactions(ownerId: ownerId, businessId: setup.businessId,
-            profileId: setup.profileId, expected: preview, assignment: assignment, backup: backup,
-            stillOwner: stillOwner, cloudSnapshot: {...jsonObjectFromString(cached.payload),
-              'context': cloud, 'tables': tables});
-          backupPath = backup.path;
-        }, profileId: setup.profileId);
-        _operatingRevision++;
-        sales.clearSession();
-        applyProfileSnapshot(await database.readSnapshot(setup.profileId));
-        shiftRefreshRevision.value++;
-      }));
+            final tables = await api.pages(ApiEndpoint.tables, 'tables', token);
+            final cached = await database.profileSnapshot(setup.profileId);
+            if (cached == null) throw const FormatException('SYNC_REQUIRED');
+            final backup = File(
+              '${(await registerSupportDirectory()).path}/transaction-backups/${const Uuid().v4()}.sqlite',
+            );
+            await database.resetLocalTransactions(
+              ownerId: ownerId,
+              businessId: setup.businessId,
+              profileId: setup.profileId,
+              expected: preview,
+              assignment: assignment,
+              backup: backup,
+              stillOwner: stillOwner,
+              cloudSnapshot: {
+                ...jsonObjectFromString(cached.payload),
+                'context': cloud,
+                'tables': tables,
+              },
+            );
+            backupPath = backup.path;
+          }, profileId: setup.profileId);
+          _operatingRevision++;
+          sales.clearSession();
+          applyProfileSnapshot(await database.readSnapshot(setup.profileId));
+          shiftRefreshRevision.value++;
+        }),
+      );
     });
     return backupPath;
   }
@@ -1684,7 +1829,8 @@ class RegisterController extends GetxController
         };
         await sendCommand(action, payload);
         saved = true;
-        if (action == RegisterAction.closeDay || action == RegisterAction.closeShift) {
+        if (action == RegisterAction.closeDay ||
+            action == RegisterAction.closeShift) {
           _printClosedReport(parts[2], day: action == RegisterAction.closeDay);
         }
         await refreshAfterStoreOperation();
@@ -1740,20 +1886,25 @@ class RegisterController extends GetxController
     if (network.isTill) return;
     final setup = installation.value;
     final actor = operator.value;
-    if (setup == null || actor == null) throw const FormatException('SIGN_IN_REQUIRED');
+    if (setup == null || actor == null)
+      throw const FormatException('SIGN_IN_REQUIRED');
     await authority.serialize(() async {
       var store = await database.storeOperatingState();
       if (store == null || (store.phase == 'claiming' && store.epoch.isEmpty)) {
         final required = context['store_authority_required'] == true;
         final host = (await database.networkSettings())?.mode == 'host';
-        final capable = (context['capabilities'] as Map?)?['store_operations'] == true;
+        final capable =
+            (context['capabilities'] as Map?)?['store_operations'] == true;
         if (!host) {
           if (required) throw const FormatException('STORE_REGISTER_REQUIRED');
           return;
         }
         if (capable || required || store != null) {
-          final result = await access.withSession(api, actor.id, (token) =>
-            api.request(ApiEndpoint.storeAuthority, token: token));
+          final result = await access.withSession(
+            api,
+            actor.id,
+            (token) => api.request(ApiEndpoint.storeAuthority, token: token),
+          );
           if (operator.value?.id != actor.id ||
               installation.value?.profileId != setup.profileId) {
             throw const FormatException('SALE_CONTEXT_CHANGED');
@@ -1769,12 +1920,19 @@ class RegisterController extends GetxController
             }
             final epoch = assignment['epoch'];
             final timezone = assignment['timezone'];
-            if (epoch is! String || epoch.isEmpty || timezone is! String || timezone.isEmpty) {
+            if (epoch is! String ||
+                epoch.isEmpty ||
+                timezone is! String ||
+                timezone.isEmpty) {
               throw const FormatException('STORE_AUTHORITY_PENDING');
             }
-            final events = await (database.select(database.storeOperatingEvents)
-              ..where((row) => row.epoch.equals(epoch))..limit(1)).get();
-            if (events.isNotEmpty) throw const FormatException('RESTORE_STORE_DATA');
+            final events =
+                await (database.select(database.storeOperatingEvents)
+                      ..where((row) => row.epoch.equals(epoch))
+                      ..limit(1))
+                    .get();
+            if (events.isNotEmpty)
+              throw const FormatException('RESTORE_STORE_DATA');
             if ((store == null && hasCartDraft) ||
                 (await database.watchHeldBills().first).isNotEmpty ||
                 await database.hasUnsentSales()) {
@@ -1852,7 +2010,9 @@ class RegisterController extends GetxController
           await telegramNotifications.enqueue(
             profileId: profileId,
             commandId: command.commandId,
-            event: day ? TelegramCloseEvent.working : TelegramCloseEvent.cashier,
+            event: day
+                ? TelegramCloseEvent.working
+                : TelegramCloseEvent.cashier,
             context: previousContext,
             result: result,
           );
@@ -1862,7 +2022,9 @@ class RegisterController extends GetxController
       if (next != null && operator.value?.id == operatorId) {
         applyProfileSnapshot(next);
       }
-      if (closing && operator.value?.id == operatorId && installation.value?.profileId == profileId) {
+      if (closing &&
+          operator.value?.id == operatorId &&
+          installation.value?.profileId == profileId) {
         _printClosedReport(parts[2], day: day);
       }
     } on PosApiError catch (error) {
@@ -1883,39 +2045,51 @@ class RegisterController extends GetxController
     final setup = installation.value;
     final actor = operator.value;
     if (setup == null || actor == null) return;
-    unawaited(reportPrinting.printAfterClose(
-      database: database, installation: setup, id: id, day: day, context: context,
-      manager: const {'owner', 'manager'}.contains(actor.role),
-      readReport: ({required includeBills, required includeProducts}) {
-        if (installation.value != setup || operator.value?.id != actor.id) {
-          throw const FormatException('SIGN_IN_REQUIRED');
-        }
-        return readShiftManagement({
-          'kind': day ? 'day' : 'summary',
-          'id': id,
-          'historical': true,
-          if (includeBills) 'include_bills': true,
-          if (includeProducts) 'include_products': true,
-        });
-      },
-    ).catchError((Object error) {
-      if (isClosed) return;
-      final detail = error is FormatException ? error.message.tr : '';
-      message.value = ['report_auto_print_failed'.tr, if (detail.isNotEmpty) detail].join(' ');
-    }));
+    unawaited(
+      reportPrinting
+          .printAfterClose(
+            database: database,
+            installation: setup,
+            id: id,
+            day: day,
+            context: context,
+            manager: const {'owner', 'manager'}.contains(actor.role),
+            readReport: ({required includeBills, required includeProducts}) {
+              if (installation.value != setup ||
+                  operator.value?.id != actor.id) {
+                throw const FormatException('SIGN_IN_REQUIRED');
+              }
+              return readShiftManagement({
+                'kind': day ? 'day' : 'summary',
+                'id': id,
+                'historical': true,
+                if (includeBills) 'include_bills': true,
+                if (includeProducts) 'include_products': true,
+              });
+            },
+          )
+          .catchError((Object error) {
+            if (isClosed) return;
+            final detail = error is FormatException ? error.message.tr : '';
+            message.value = [
+              'report_auto_print_failed'.tr,
+              if (detail.isNotEmpty) detail,
+            ].join(' ');
+          }),
+    );
   }
 
   Future<List<Json>> readShiftCashMovements(String shiftId) async {
     requirePosMode();
     return access.withSession(
-        _api!,
-        operator.value!.id,
-        (token) => _api!.pages(
-          ApiEndpoint.cashierShiftCashFloatsFor(shiftId),
-          'cash_floats',
-          token,
-        ),
-      );
+      _api!,
+      operator.value!.id,
+      (token) => _api!.pages(
+        ApiEndpoint.cashierShiftCashFloatsFor(shiftId),
+        'cash_floats',
+        token,
+      ),
+    );
   }
 
   Future<Json> readShiftManagement(Json input) async {
@@ -2043,7 +2217,10 @@ class RegisterController extends GetxController
       }
       if (!supportsStoreShiftManagement) return jsonObject(shift);
       if (paired.value && context['store_close_shift_breakdown'] != true) {
-        return cashierShiftMetadata(jsonObject(shift), shiftManager(operator.value?.role ?? ''));
+        return cashierShiftMetadata(
+          jsonObject(shift),
+          shiftManager(operator.value?.role ?? ''),
+        );
       }
       Json? preview;
       await run(() async {
@@ -2089,7 +2266,11 @@ class RegisterController extends GetxController
   }
 
   @override
-  Future<List<HeldBill>> readPendingBills(String profileId, String operatorId, Set<String> ids) async {
+  Future<List<HeldBill>> readPendingBills(
+    String profileId,
+    String operatorId,
+    Set<String> ids,
+  ) async {
     if (!network.isTill) {
       final local = await database.pendingBillsById(profileId, ids);
       if (!directOnlineSales) return local;
@@ -2098,11 +2279,19 @@ class RegisterController extends GetxController
         return saved['hosted_revision'] == null &&
             !OnlineSaleCommands.openStatuses.contains(saved['status']);
       }).toList();
-      final remoteIds = ids.difference(localOnly.map((bill) => bill.id).toSet());
+      final remoteIds = ids.difference(
+        localOnly.map((bill) => bill.id).toSet(),
+      );
       if (remoteIds.isEmpty) return localOnly;
-      return [...localOnly, ...await _readOnlineBills(operatorId, profileId, remoteIds)];
+      return [
+        ...localOnly,
+        ...await _readOnlineBills(operatorId, profileId, remoteIds),
+      ];
     }
-    final result = await network.salesHistory(operatorId, heldIds: ids.toList());
+    final result = await network.salesHistory(
+      operatorId,
+      heldIds: ids.toList(),
+    );
     if (result['held'] is! List) throw const FormatException('SYNC_REQUIRED');
     return jsonRows(result['held'])
         .where((row) => ids.contains(row['id']))
@@ -2156,7 +2345,11 @@ class RegisterController extends GetxController
     if (detail['id'] != billId ||
         detail['profile_id'] != target ||
         detail['working_day_id'] != dayId ||
-        !const {'open', 'submitted', 'bill_requested'}.contains(detail['status'])) {
+        !const {
+          'open',
+          'submitted',
+          'bill_requested',
+        }.contains(detail['status'])) {
       throw const FormatException('pending_bill_no_longer_open');
     }
     return detail;
@@ -2189,7 +2382,8 @@ class RegisterController extends GetxController
       return await api.request(path, token: token);
     } finally {
       unawaited(
-        api.request(ApiEndpoint.currentSession, method: 'DELETE', token: token)
+        api
+            .request(ApiEndpoint.currentSession, method: 'DELETE', token: token)
             .then<void>((_) {}, onError: (Object _) {}),
       );
     }
@@ -2299,30 +2493,140 @@ class RegisterController extends GetxController
 
   @override
   Future<Json> sendCommand(RegisterAction action, Json body) async {
-    if (action != RegisterAction.hold && action != RegisterAction.requestTableBills) {
+    if (action != RegisterAction.hold &&
+        action != RegisterAction.requestTableBills) {
       requirePosMode();
     }
     final operatorId = operator.value!.id;
+    late final Json result;
     if (network.isTill) {
       try {
-        return await network.submit(operatorId, action, body);
+        result = await network.submit(operatorId, action, body);
       } finally {
         commandPending.value = await database.tillCommand(operatorId) != null;
       }
+    } else if (directOnlineSales &&
+        const {
+          RegisterAction.hold,
+          RegisterAction.checkout,
+          RegisterAction.discard,
+          RegisterAction.requestTableBills,
+        }.contains(action)) {
+      result = await _sendOnlineSale(operatorId, action, body);
+    } else {
+      result = await authority.execute(
+        commandId: const Uuid().v4(),
+        operatorId: operatorId,
+        action: action,
+        body: body,
+        consumeLocalCart: true,
+      );
     }
-    if (directOnlineSales && const {
-      RegisterAction.hold, RegisterAction.checkout, RegisterAction.discard,
-      RegisterAction.requestTableBills,
-    }.contains(action)) {
-      return _sendOnlineSale(operatorId, action, body);
+    await _recordRecentActivity(action, body, result, operatorId);
+    return result;
+  }
+
+  Future<void> _recordRecentActivity(
+    RegisterAction action,
+    Json body,
+    Json result,
+    String operatorId,
+  ) async {
+    final requestBill =
+        body['request_bill'] == true ||
+        body['table_status'] == 'bill_requested' ||
+        body['request_print'] == true ||
+        body['requested_template_name'] != null;
+    final type = switch (action) {
+      RegisterAction.checkout => RecentActivityType.closeBill,
+      RegisterAction.hold when body['submit_order'] == true =>
+        RecentActivityType.forOrderSubmission(
+          existingBillId:
+              body['bill_id'] as String? ?? body['merge_target_id'] as String?,
+          requestBill: requestBill,
+        ),
+      _ => null,
+    };
+    if (type == null) return;
+    final setup = installation.value;
+    final actor = operator.value;
+    if (setup == null || actor?.id != operatorId) return;
+
+    try {
+      final resultSale = switch (result) {
+        {'hosted_sale': final Map sale} => jsonObject(sale),
+        {'closed_bill': final Map sale} => jsonObject(sale),
+        {'sale': final Map sale} => jsonObject(sale),
+        {'open_bills': final List bills} when bills.isNotEmpty => jsonObject(
+          bills.first,
+        ),
+        {'requested_bills': final List bills} when bills.isNotEmpty =>
+          jsonObject(bills.first),
+        _ => <String, dynamic>{},
+      };
+      final saleId =
+          resultSale['id'] as String? ??
+          result['bill_id'] as String? ??
+          body['bill_id'] as String?;
+      if (saleId == null) {
+        throw const FormatException('Recent activity sale number unavailable');
+      }
+      final tableId =
+          resultSale['table_id'] as String? ?? body['table_id'] as String?;
+      final saleNumber =
+          resultSale['document_number'] as String? ??
+          resultSale['number'] as String? ??
+          sales.activeDocumentNumber ??
+          saleId;
+      await recordRecentActivity(
+        type,
+        operatorId: operatorId,
+        saleId: saleId,
+        saleNumber: saleNumber,
+        tableId: tableId,
+      );
+    } catch (_) {
+      showError(
+        const FormatException('notification_recent_activity_save_failed'),
+      );
     }
-    return authority.execute(
-      commandId: const Uuid().v4(),
-      operatorId: operatorId,
-      action: action,
-      body: body,
-      consumeLocalCart: true,
-    );
+  }
+
+  @override
+  Future<void> recordRecentActivity(
+    RecentActivityType type, {
+    required String operatorId,
+    required String saleId,
+    String? saleNumber,
+    String? tableId,
+  }) async {
+    final setup = installation.value;
+    final actor = operator.value;
+    if (setup == null || actor == null || actor.id != operatorId) return;
+    try {
+      final table = tables.where((row) => row['id'] == tableId).firstOrNull;
+      await recentActivityStore.add(
+        RecentActivity(
+          type: type,
+          businessId: setup.businessId,
+          profileId: setup.profileId,
+          saleId: saleId,
+          saleNumber: saleNumber ?? saleId,
+          table: table == null ? null : tableLabel(table),
+          operatorId: operatorId,
+          operatorName: actor.displayName,
+        ),
+      );
+      if (operator.value?.id == operatorId &&
+          installation.value?.businessId == setup.businessId &&
+          installation.value?.profileId == setup.profileId) {
+        recentActivityRevision.value++;
+      }
+    } catch (_) {
+      showError(
+        const FormatException('notification_recent_activity_save_failed'),
+      );
+    }
   }
 
   @override

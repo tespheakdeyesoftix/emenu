@@ -5,6 +5,7 @@ import '../../core/register_history_scope.dart';
 import '../../core/register_access.dart';
 import '../../core/register_authority.dart';
 import '../../core/register_database.dart';
+import '../notifications/recent_activity.dart';
 
 /// Register infrastructure used by sales, shared by standalone and paired tills.
 abstract interface class SalesRegister {
@@ -62,6 +63,13 @@ abstract interface class SalesRegister {
   Future<void> refreshRegister();
   Future<bool> refreshExchangeRate();
   void wakeSaleSync();
+  Future<void> recordRecentActivity(
+    RecentActivityType type, {
+    required String operatorId,
+    required String saleId,
+    String? saleNumber,
+    String? tableId,
+  });
   void showError(Object error);
   void selectTab(int destination);
 }

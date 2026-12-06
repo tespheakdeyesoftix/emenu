@@ -8,6 +8,7 @@ import '../bookings/booking_controller.dart';
 import '../online_orders/online_order_model.dart';
 import '../online_orders/online_order_service.dart';
 import '../register/register_controller.dart';
+import 'recent_activity.dart';
 
 class NotificationController extends GetxController {
   NotificationController(this.register, this.onlineOrders, this.bookings);
@@ -15,14 +16,18 @@ class NotificationController extends GetxController {
   final OnlineOrderService onlineOrders;
   final BookingController bookings;
   final jobs = <Json>[].obs;
+  final recentActivities = <RecentActivity>[].obs;
   final loading = false.obs, unavailable = false.obs;
   final actionError = RxnString();
+  final recentActivityError = RxnString();
   final _today = ''.obs;
   StreamSubscription<List<Json>>? _watch;
   Worker? _scopeWorker;
+  Worker? _activityWorker;
   Timer? _poll;
   (String, String, bool)? _scope;
   int _generation = 0;
+  int _activityGeneration = 0;
   bool _reading = false;
 
   String? get onlineOrderTimezone =>
@@ -62,6 +67,7 @@ class NotificationController extends GetxController {
     _updateDate();
     return Future.wait<void>([
       refreshQueue(),
+      refreshRecentActivities(),
       if (register.canShowOnlineOrders) onlineOrders.refresh(),
       if (register.posFeatureEnabled('booking')) bookings.refreshArrivalCount(),
     ]);
@@ -85,6 +91,9 @@ class NotificationController extends GetxController {
         if (_scope?.$3 == true) unawaited(refreshQueue());
       },
     );
+    _activityWorker = ever(register.recentActivityRevision, (_) {
+      unawaited(refreshRecentActivities());
+    });
     _bind();
     _poll = Timer.periodic(const Duration(seconds: 15), (_) {
       _updateDate();
@@ -101,14 +110,18 @@ class NotificationController extends GetxController {
     if (_scope == scope) return;
     _scope = scope;
     final generation = ++_generation;
+    ++_activityGeneration;
     unawaited(_watch?.cancel());
     _watch = null;
     _reading = false;
     jobs.clear();
+    recentActivities.clear();
+    recentActivityError.value = null;
     actionError.value = null;
     unavailable.value = false;
     loading.value = scope != null;
     if (scope == null) return;
+    unawaited(refreshRecentActivities());
     if (scope.$3) {
       unawaited(refreshQueue());
     } else {
@@ -127,6 +140,36 @@ class NotificationController extends GetxController {
               loading.value = false;
             },
           );
+    }
+  }
+
+  Future<void> refreshRecentActivities() async {
+    final setup = register.installation.value;
+    if (setup == null) {
+      recentActivities.clear();
+      recentActivityError.value = null;
+      return;
+    }
+    final generation = ++_activityGeneration;
+    try {
+      final records = await register.recentActivityStore.read(
+        businessId: setup.businessId,
+        profileId: setup.profileId,
+      );
+      if (isClosed ||
+          generation != _activityGeneration ||
+          register.installation.value?.profileId != setup.profileId ||
+          register.installation.value?.businessId != setup.businessId) {
+        return;
+      }
+      recentActivities.assignAll(records);
+      recentActivityError.value = null;
+    } catch (error) {
+      if (!isClosed && generation == _activityGeneration) {
+        recentActivities.clear();
+        recentActivityError.value = 'notification_recent_activity_unavailable';
+        register.showError(error);
+      }
     }
   }
 
@@ -176,7 +219,9 @@ class NotificationController extends GetxController {
   void onClose() {
     ++_generation;
     _scopeWorker?.dispose();
+    _activityWorker?.dispose();
     _poll?.cancel();
+    ++_activityGeneration;
     unawaited(_watch?.cancel());
     super.onClose();
   }

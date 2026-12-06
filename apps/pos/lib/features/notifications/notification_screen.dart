@@ -2,7 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:timezone/timezone.dart' as tz;
 
+import '../../core/pos_api.dart' show jsonObject;
+import '../../core/register_operating.dart' show registerLocalDate;
 import '../../shared/empty_state_widget.dart';
 import '../../ui/shift_pending_bills.dart';
 import '../../ui/shift_reports_view.dart' show shiftTimestamp;
@@ -10,15 +13,20 @@ import '../bookings/booking_model.dart';
 import '../bookings/widgets/booking_detail_widget.dart';
 import '../online_orders/online_order_controller.dart';
 import '../online_orders/online_order_model.dart';
-import '../online_orders/widgets/online_order_status.dart';
+import '../online_orders/widgets/online_order_status.dart'
+    show onlineMoney, onlineTime, onlineTimeAgo;
+import '../sale_list/sale_list_controller.dart';
+import '../sales/sale/sale_history_entry.dart';
 import '../shifts/widgets/bill_sync_review_dialog.dart';
 import 'arrival_notifications.dart';
 import 'notification_controller.dart';
+import 'recent_activity.dart';
 
 Future<void> showNotifications(BuildContext context) async {
   final controller = Get.find<NotificationController>();
   final actor = controller.register.operator.value?.id;
   final profile = controller.register.installation.value?.profileId;
+  final business = controller.register.installation.value?.businessId;
   final compact = MediaQuery.sizeOf(context).width < 800;
   unawaited(controller.refreshNotifications());
   final selection = compact
@@ -43,7 +51,8 @@ Future<void> showNotifications(BuildContext context) async {
   if (!context.mounted ||
       controller.isClosed ||
       actor != controller.register.operator.value?.id ||
-      profile != controller.register.installation.value?.profileId) {
+      profile != controller.register.installation.value?.profileId ||
+      business != controller.register.installation.value?.businessId) {
     return;
   }
   switch (selection) {
@@ -55,10 +64,92 @@ Future<void> showNotifications(BuildContext context) async {
         controller.bookings,
         booking.id,
       );
+    case RecentActivity activity:
+      await _openRecentActivity(context, controller, activity);
   }
 }
 
-enum _NotificationCategory { onlineOrders, unsyncedSales, arrivals }
+Future<void> _openRecentActivity(
+  BuildContext context,
+  NotificationController notifications,
+  RecentActivity activity,
+) async {
+  final register = notifications.register;
+  final actor = register.operator.value?.id;
+  final setup = register.installation.value;
+  if (actor == null ||
+      setup == null ||
+      setup.businessId != activity.businessId ||
+      setup.profileId != activity.profileId) {
+    return;
+  }
+  final controller = Get.find<SaleListController>();
+  final service = controller.service;
+  service.start();
+  try {
+    await service.refresh();
+    if (!context.mounted ||
+        register.operator.value?.id != actor ||
+        register.installation.value?.profileId != activity.profileId ||
+        register.installation.value?.businessId != activity.businessId) {
+      return;
+    }
+
+    var entry = service.rows
+        .where((row) => row.id == activity.saleId)
+        .firstOrNull;
+    final scope = service.scope;
+    if (entry == null && scope != null) {
+      final local = await register.database.watchSalesHistory(scope).first;
+      entry = buildSalesHistory(
+        local,
+        const [],
+        scope,
+        storeOperations: register.storeOperations,
+        businessDate: (time) => registerLocalDate(register.context, time),
+      ).where((row) => row.id == activity.saleId).firstOrNull;
+      if (entry == null) {
+        final sale = await register.readSalesHistory(
+          actor,
+          saleId: activity.saleId,
+        );
+        entry = buildSalesHistory(
+          local,
+          [sale],
+          scope,
+          storeOperations: register.storeOperations,
+          businessDate: (time) => registerLocalDate(register.context, time),
+        ).where((row) => row.id == activity.saleId).firstOrNull;
+      }
+    }
+    if (!context.mounted ||
+        register.operator.value?.id != actor ||
+        register.installation.value?.profileId != activity.profileId ||
+        register.installation.value?.businessId != activity.businessId) {
+      return;
+    }
+    if (entry == null) {
+      throw const FormatException('notification_sale_unavailable');
+    }
+    final business = jsonObject(register.context['business']);
+    final zone = tz.getLocation(business['timezone'] as String? ?? 'UTC');
+    await controller.open(context, entry, zone);
+  } catch (error) {
+    if (context.mounted &&
+        register.operator.value?.id == actor &&
+        register.installation.value?.profileId == activity.profileId &&
+        register.installation.value?.businessId == activity.businessId) {
+      register.showError(error);
+    }
+  }
+}
+
+enum _NotificationCategory {
+  recentActivities,
+  onlineOrders,
+  unsyncedSales,
+  arrivals,
+}
 
 class NotificationScreen extends StatefulWidget {
   const NotificationScreen({
@@ -111,6 +202,12 @@ class _NotificationScreenState extends State<NotificationScreen> {
           final unsynced = controller.unsyncedCount;
           final arrivals = controller.arrivalCount;
           final tabs = [
+            (
+              _NotificationCategory.recentActivities,
+              Icons.history,
+              'notification_recent_activities',
+              controller.recentActivities.length,
+            ),
             if (orders.isNotEmpty)
               (
                 _NotificationCategory.onlineOrders,
@@ -160,6 +257,9 @@ class _NotificationScreenState extends State<NotificationScreen> {
                 ),
               Expanded(
                 child: switch (selected) {
+                  _NotificationCategory.recentActivities => _recentActivities(
+                    controller.recentActivities,
+                  ),
                   _NotificationCategory.onlineOrders => _onlineOrders(orders),
                   _NotificationCategory.unsyncedSales => _unsyncedSales(
                     context,
@@ -180,6 +280,74 @@ class _NotificationScreenState extends State<NotificationScreen> {
           );
         }),
       ),
+    );
+  }
+
+  Widget _recentActivities(List<RecentActivity> activities) {
+    final controller = widget.controller;
+    if (controller.recentActivityError.value case final error?) {
+      return EmptyStateWidget(
+        icon: Icons.cloud_off_outlined,
+        title: error.tr,
+        action: TextButton(
+          onPressed: controller.refreshRecentActivities,
+          child: Text('retry'.tr),
+        ),
+      );
+    }
+    if (activities.isEmpty) {
+      return EmptyStateWidget(
+        icon: Icons.history,
+        title: 'notification_recent_empty'.tr,
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+      itemCount: activities.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (context, index) {
+        final activity = activities[index];
+        final title = switch (activity.type) {
+          RecentActivityType.submitOrder => 'notification_activity_submit',
+          RecentActivityType.createOrder =>
+            'notification_activity_create_order',
+          RecentActivityType.updateOrder =>
+            'notification_activity_update_order',
+          RecentActivityType.requestBill =>
+            'notification_activity_request_bill',
+          RecentActivityType.closeBill => 'notification_activity_close_bill',
+        };
+        final details = [
+          '${'notification_activity_sale'.tr} #${activity.displaySaleNumber}',
+          if (activity.table != null)
+            '${'notification_activity_table'.tr}: ${activity.table}',
+          '${'notification_activity_user'.tr}: ${activity.operatorName}',
+        ].join('\n');
+        return Card.outlined(
+          margin: EdgeInsets.zero,
+          clipBehavior: Clip.antiAlias,
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 8,
+            ),
+            leading: Icon(switch (activity.type) {
+              RecentActivityType.submitOrder ||
+              RecentActivityType.createOrder => Icons.send_outlined,
+              RecentActivityType.updateOrder => Icons.edit_outlined,
+              RecentActivityType.requestBill => Icons.print_outlined,
+              RecentActivityType.closeBill => Icons.payments_outlined,
+            }),
+            title: Text(title.tr),
+            subtitle: Text(details),
+            trailing: Text(
+              onlineTimeAgo(activity.occurredAt, DateTime.now()),
+              textAlign: TextAlign.end,
+            ),
+            onTap: () => Navigator.pop(context, activity),
+          ),
+        );
+      },
     );
   }
 

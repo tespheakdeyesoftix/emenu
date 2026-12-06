@@ -200,7 +200,14 @@ extension HeldBillMethods on SaleService {
 
   Future<void> reprintRequestedBill() async {
     var bill = activeHeldBill;
-    if (bill == null || !billRequested || busy.value || commandPending.value) return;
+    final activityOperatorId = operator.value?.id;
+    if (bill == null ||
+        activityOperatorId == null ||
+        !billRequested ||
+        busy.value ||
+        commandPending.value) {
+      return;
+    }
     try {
       if (register.directOnlineSales) {
         final profile = bill.profileId;
@@ -213,6 +220,14 @@ extension HeldBillMethods on SaleService {
       }
       await ReceiptPrinting.instance.reprint(
         ReceiptData.requested(bill, context, operatorName: operator.value?.displayName), _printerConfig(config), ReceiptPrintEvent.requestBill,
+      );
+      await register.recordRecentActivity(
+        RecentActivityType.requestBill,
+        operatorId: activityOperatorId,
+        saleId: bill.id,
+        saleNumber:
+            jsonObjectFromString(bill.payload)['document_number'] as String?,
+        tableId: bill.tableId,
       );
     } catch (error) { register.showError(error); }
   }

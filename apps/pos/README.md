@@ -174,6 +174,11 @@ If Android shows **Hold the current bill first** during pairing, return to Sell 
 
 ## Sales and synchronization
 
+The Notifications panel includes **Recent Activities** for the current business
+and profile. It keeps up to 50 records in a device-local JSON file (separate from
+the offline sales database) for created/updated orders, successfully printed
+request bills, and paid/closed bills. Select a record to open its sale details.
+
 On small screens (under 800 logical pixels), opening an existing POS bill shows its full-screen cart directly above the current screen. From the table plan, selecting an empty table or tapping **+** on a bill opens the sell screen as a full-screen page above the table plan. **Back** returns to the table plan, with the existing save/discard prompt for new items. Finishing the table order closes the stacked sell page. Wider screens retain the catalog and cart side by side.
 
 On a large table screen, open the app bar **⋮ → Table plan management** menu to arrange tables per group. The entry requires the API's `table_layout_config` capability and at least 800 logical pixels of content width. Editing and saving require an online API connection, including on paired tills. Choose a group, drag tables, resize with the corner handles, choose a shape, and click **Save**. **Reset layout** is confirmed and takes effect only when saved. Closing or changing groups prompts to save, discard, or cancel.

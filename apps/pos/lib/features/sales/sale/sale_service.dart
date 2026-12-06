@@ -35,6 +35,7 @@ import '../../printing/receipt_template.dart';
 import '../../printing/receipt_template_picker.dart';
 import '../../printing/templates/pos_receipt.dart';
 import '../../printing/kitchen_order_store.dart';
+import '../../notifications/recent_activity.dart';
 
 part 'draft_methods.dart';
 part 'stale_draft_methods.dart';
@@ -121,6 +122,7 @@ class SaleService extends GetxService {
 
   Future<void> _printRequested(Json? result, Json printContext) async {
     if (result == null) return;
+    final actorId = operator.value?.id;
     try {
       final snapshots = jsonRows(result['requested_bills']);
       if (snapshots.isEmpty) throw const FormatException('receipt_snapshot_unavailable');
@@ -128,6 +130,19 @@ class SaleService extends GetxService {
         for (final snapshot in snapshots)
           ReceiptData.requested(HeldBill.fromJson(snapshot), printContext, operatorName: operator.value?.displayName),
       ], jsonObject((printContext['profile'] as Map?)?['config']), ReceiptPrintEvent.requestBill);
+      for (final snapshot in snapshots) {
+        final bill = HeldBill.fromJson(snapshot);
+        final saved = jsonObjectFromString(bill.payload);
+        if (actorId != null) {
+          await register.recordRecentActivity(
+            RecentActivityType.requestBill,
+            operatorId: actorId,
+            saleId: bill.id,
+            saleNumber: saved['document_number'] as String?,
+            tableId: bill.tableId,
+          );
+        }
+      }
     } catch (error) {
       register.showError(error);
     }
