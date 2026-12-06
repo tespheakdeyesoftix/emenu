@@ -467,6 +467,34 @@ void main() {
       }
     },
   );
+  testWidgets('mobile table groups can be changed by horizontal swipe', (
+    tester,
+  ) async {
+    final changed = <String>[];
+    await pump(
+      tester,
+      GroupedTableCards(
+        tables: [
+          planTable('t1'),
+          {...planTable('t2'), 'group_id': 'empty', 'group_name': 'Empty group'},
+        ],
+        layoutGroups: const [],
+        totals: const {},
+        pendingBills: const {},
+        currency: 'USD',
+        configuredColors: const {},
+        tableStatus: (_) => 'vacant',
+        onGroupChanged: changed.add,
+      ),
+      size: const Size(390, 760),
+    );
+
+    await tester.drag(find.byType(TabBarView), const Offset(-300, 0));
+    await tester.pumpAndSettle();
+
+    expect(changed, ['empty']);
+    expect(find.text('T2'), findsOneWidget);
+  });
   testWidgets(
     'spatial placements and unplaced tray preserve table tap callbacks',
     (tester) async {

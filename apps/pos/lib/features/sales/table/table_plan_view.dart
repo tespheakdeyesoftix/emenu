@@ -159,33 +159,36 @@ class GroupedTableCards extends StatelessWidget {
           }
           final pages = TableElapsedClock(
             builder: (context, now) => TabBarView(
-              physics: const NeverScrollableScrollPhysics(),
               children: [
                 for (final id in groupIds)
                   _groupGrid(context, id, configured, now),
               ],
             ),
           );
-          return Padding(
-            padding: padding,
-            child: scrollHeader
-                ? NestedScrollView(
-                    headerSliverBuilder: (_, _) => [
-                      SliverPadding(
-                        padding: const EdgeInsets.only(top: 16, bottom: 14),
-                        sliver: SliverToBoxAdapter(child: header),
-                      ),
-                    ],
-                    body: pages,
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    spacing: 14,
-                    children: [
-                      header,
-                      Expanded(child: pages),
-                    ],
-                  ),
+          return _TableGroupTabSync(
+            groupIds: groupIds,
+            onGroupChanged: onGroupChanged,
+            child: Padding(
+              padding: padding,
+              child: scrollHeader
+                  ? NestedScrollView(
+                      headerSliverBuilder: (_, _) => [
+                        SliverPadding(
+                          padding: const EdgeInsets.only(top: 16, bottom: 14),
+                          sliver: SliverToBoxAdapter(child: header),
+                        ),
+                      ],
+                      body: pages,
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: 14,
+                      children: [
+                        header,
+                        Expanded(child: pages),
+                      ],
+                    ),
+            ),
           );
         },
       ),
@@ -199,7 +202,6 @@ class GroupedTableCards extends StatelessWidget {
   ) => TabBar(
     isScrollable: true,
     tabAlignment: TabAlignment.start,
-    onTap: (index) => onGroupChanged?.call(groupIds[index]),
     tabs: [
       for (final group in groups.entries)
         Tab(
@@ -321,21 +323,68 @@ class GroupedTableCards extends StatelessWidget {
       itemCount: visible.length,
       itemBuilder: (context, index) {
         final table = visible[index];
-        return Obx(
-          () => TableCard(
-            table: table,
-            totals:
-                totals[table['id']] ??
-                (guests: 0, amount: 0, pendingBills: 0, openedAt: null),
-            now: now,
-            currency: currency,
-            status: tableStatus(table),
-            configuredColors: configured,
-            selected: table['id'] == selectedTableId,
-            onTap: tap == null ? null : () => tap(context, table),
-          ),
+        return TableCard(
+          table: table,
+          totals:
+              totals[table['id']] ??
+              (guests: 0, amount: 0, pendingBills: 0, openedAt: null),
+          now: now,
+          currency: currency,
+          status: tableStatus(table),
+          configuredColors: configured,
+          selected: table['id'] == selectedTableId,
+          onTap: tap == null ? null : () => tap(context, table),
         );
       },
     );
   }
+}
+
+class _TableGroupTabSync extends StatefulWidget {
+  const _TableGroupTabSync({
+    required this.groupIds,
+    required this.onGroupChanged,
+    required this.child,
+  });
+
+  final List<String> groupIds;
+  final ValueChanged<String>? onGroupChanged;
+  final Widget child;
+
+  @override
+  State<_TableGroupTabSync> createState() => _TableGroupTabSyncState();
+}
+
+class _TableGroupTabSyncState extends State<_TableGroupTabSync> {
+  TabController? _controller;
+  late int _lastIndex;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final controller = DefaultTabController.of(context);
+    if (!identical(controller, _controller)) {
+      _controller?.removeListener(_handleTabChange);
+      _controller = controller;
+      _lastIndex = controller.index;
+      controller.addListener(_handleTabChange);
+    }
+  }
+
+  void _handleTabChange() {
+    final controller = _controller;
+    if (controller == null || controller.indexIsChanging) return;
+    if (controller.index == _lastIndex) return;
+    _lastIndex = controller.index;
+    widget.onGroupChanged?.call(widget.groupIds[controller.index]);
+  }
+
+  @override
+  void dispose() {
+    _controller?.removeListener(_handleTabChange);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
