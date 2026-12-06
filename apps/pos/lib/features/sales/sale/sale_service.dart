@@ -46,13 +46,20 @@ part 'bill_information_methods.dart';
 part '../table/table_methods.dart';
 
 class SaleService extends GetxService {
-  SaleService(this.register, {PrintReceipts? printReceipts, Future<bool> Function(Json)? openDrawer})
-      : _openDrawer = openDrawer ?? ReceiptPrinting.instance.openCashDrawer {
+  SaleService(
+    this.register, {
+    PrintReceipts? printReceipts,
+    Future<bool> Function(Json)? openDrawer,
+    SaleScreenDeviceSettings? deviceSettings,
+  }) : _openDrawer =
+           openDrawer ?? ReceiptPrinting.instance.openCashDrawer,
+       _deviceSettings = deviceSettings ?? const SaleScreenDeviceSettings() {
     this.printReceipts = printReceipts ?? _printReceipts;
   }
 
   late final PrintReceipts printReceipts;
   final Future<bool> Function(Json) _openDrawer;
+  final SaleScreenDeviceSettings _deviceSettings;
 
   Future<void> openCashDrawer() async {
     if (mobileOrderMode) throw const FormatException('device_mode_order_only');
@@ -639,7 +646,12 @@ class SaleService extends GetxService {
 
   Future<void> loadScreenSettings() async {
     final preferences = await database.readUiPreferences();
-    screenSettings.value = SaleScreenSettings.fromJson(preferences);
+    final confirmSubmitOrder =
+        await _deviceSettings.readConfirmSubmitOrder();
+    screenSettings.value = SaleScreenSettings.fromJson(
+      preferences,
+      confirmSubmitOrder: confirmSubmitOrder,
+    );
     final pins = preferences?['pinned_dock_actions'] as List? ?? const [];
     pinnedDockActions.assignAll(
       pins.whereType<String>().where((id) => id != 'receipt_printer').toSet().take(maxDockPins),
@@ -670,6 +682,9 @@ class SaleService extends GetxService {
         showSubmittedDeletions: settings.showSubmittedDeletions,
         productPriceSize: settings.productPriceSize,
         productNameSize: settings.productNameSize,
+      );
+      await _deviceSettings.saveConfirmSubmitOrder(
+        settings.confirmSubmitOrder,
       );
       screenSettings.value = settings;
       saved = true;

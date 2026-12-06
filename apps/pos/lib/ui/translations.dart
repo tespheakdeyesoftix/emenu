@@ -1541,6 +1541,14 @@ class PosTranslations extends Translations {
       'បង្ហាញមុខទំនិញដែលបានលុប ក្រោយពេលបញ្ជូន',
       'Show deleted items after submission',
     ),
+    'confirm_submit_order': (
+      'សួរបញ្ជាក់មុនពេលបញ្ជូនការបញ្ជាទិញ',
+      'Ask for confirmation when submitting an order',
+    ),
+    'confirm_submit_order_help': (
+      'បិទដើម្បីបញ្ជូនការបញ្ជាទិញដោយមិនសួរបញ្ជាក់។',
+      'Turn off to submit orders without a confirmation prompt.',
+    ),
     'menu_top': ('ម៉ឺនុយនៅខាងលើ', 'Menu top'),
     'menu_left': ('ម៉ឺនុយនៅខាងឆ្វេង', 'Menu left'),
     'browsable': ('រុករកតាមថត', 'Browsable'),

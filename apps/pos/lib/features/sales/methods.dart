@@ -348,7 +348,9 @@ extension SaleMethods on SaleController {
         await _promptOperatingSetup(context);
         return false;
       }
-      if (!alreadyRequested && !await app.onConfirm('cart_submit_confirm'.tr)) {
+      if (!alreadyRequested &&
+          service.screenSettings.value.confirmSubmitOrder &&
+          !await app.onConfirm('cart_submit_confirm'.tr)) {
         return false;
       }
       if (!context.mounted ||

@@ -44,6 +44,7 @@ class _SaleScreenSettingDialogWidgetState
   bool _saving = false;
   late bool _showSubmittedDeletions =
       widget.initialSettings.showSubmittedDeletions;
+  late bool _confirmSubmitOrder = widget.initialSettings.confirmSubmitOrder;
   late int _nameSize = widget.initialSettings.productNameSize;
   late int _priceSize = widget.initialSettings.productPriceSize;
   late String? _priceColor = widget.initialSettings.productPriceColor;
@@ -68,6 +69,7 @@ class _SaleScreenSettingDialogWidgetState
         productNameSize: _nameSize,
         productPriceSize: _priceSize,
         showSubmittedDeletions: _showSubmittedDeletions,
+        confirmSubmitOrder: _confirmSubmitOrder,
         productPriceColor: _priceColor,
         orderProductListWidth: int.parse(_width.text),
         catalogWidth: int.parse(_catalogWidth.text),
@@ -312,6 +314,7 @@ class _SaleScreenSettingDialogWidgetState
                 Icons.receipt_long_outlined,
                 [
                   SwitchListTile(
+                    key: const ValueKey('show-submitted-deletions-setting'),
                     contentPadding: EdgeInsets.zero,
                     title: Text('show_submitted_deletions'.tr),
                     value: _showSubmittedDeletions,
@@ -319,6 +322,17 @@ class _SaleScreenSettingDialogWidgetState
                         ? null
                         : (value) =>
                               setState(() => _showSubmittedDeletions = value),
+                  ),
+                  SwitchListTile(
+                    key: const ValueKey('confirm-submit-order-setting'),
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('confirm_submit_order'.tr),
+                    subtitle: Text('confirm_submit_order_help'.tr),
+                    value: _confirmSubmitOrder,
+                    onChanged: _saving
+                        ? null
+                        : (value) =>
+                              setState(() => _confirmSubmitOrder = value),
                   ),
                 ],
               ),

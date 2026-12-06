@@ -16,11 +16,15 @@ import 'package:emenu_pos/features/sales/sale/widgets/sale_screen_setting_dialog
 import 'package:emenu_pos/features/sales/sale_binding.dart';
 import 'package:emenu_pos/features/sales/sale_controller.dart';
 import 'package:emenu_pos/features/sales/sale_screen.dart';
+
+import 'support/receipt_register_fixture.dart';
+
 import 'package:emenu_pos/shared/app_theme.dart';
 import 'package:emenu_pos/shared/loading_dialog_widget.dart';
 import 'package:emenu_pos/shared/network_cached_image_widget.dart';
 import 'package:emenu_pos/ui/translations.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
@@ -40,8 +44,11 @@ Json catalogSnapshot({String mode = 'menu'}) => {
         'default_menu_id': mode == 'menu' ? 'root' : null,
       },
     },
-    'business': {'currency': 'USD', 'secondary_exchange_rate': '4000',
-      'timezone': 'Asia/Phnom_Penh'},
+    'business': {
+      'currency': 'USD',
+      'secondary_exchange_rate': '4000',
+      'timezone': 'Asia/Phnom_Penh',
+    },
   },
   'catalog': {
     'mode': mode,
@@ -99,11 +106,16 @@ void main() {
   late SaleService service;
 
   setUp(() {
+    FlutterSecureStorage.setMockInitialValues({});
     database = RegisterDatabase(NativeDatabase.memory());
     register = RegisterController(database)..snapshot.value = catalogSnapshot();
     register.operator.value = const RegisterOperator(
-      id: 'owner', email: 'owner@example.test', displayName: 'Owner',
-      role: 'owner', failedPins: 0, accessRevoked: false,
+      id: 'owner',
+      email: 'owner@example.test',
+      displayName: 'Owner',
+      role: 'owner',
+      failedPins: 0,
+      accessRevoked: false,
     );
     SaleBinding(register).dependencies();
     controller = Get.find<SaleController>();
@@ -456,25 +468,35 @@ void main() {
     },
   );
 
-  testWidgets('changing product language updates the catalog and existing cart line', (tester) async {
-    final snapshot = catalogSnapshot();
-    final bread = snapshot['catalog']['products'][0] as Json;
-    bread['name_en'] = 'Bread roll';
-    bread['name_km'] = 'នំប៉័ង';
-    register.snapshot.value = snapshot;
-    service.add(CartLine(bread));
-    await mount(tester);
-    for (final (language, name) in [
-      (SaleProductLanguage.km, 'នំប៉័ង'),
-      (SaleProductLanguage.en, 'Bread roll'),
-    ]) {
-      service.screenSettings.value = SaleScreenSettings(productLanguage: language);
-      await tester.pumpAndSettle();
-      expect(find.descendant(of: find.byKey(const ValueKey('catalog-product-bread')),
-        matching: find.textContaining(name)), findsOneWidget);
-      expect(find.text('B1 · $name'), findsWidgets);
-    }
-  });
+  testWidgets(
+    'changing product language updates the catalog and existing cart line',
+    (tester) async {
+      final snapshot = catalogSnapshot();
+      final bread = snapshot['catalog']['products'][0] as Json;
+      bread['name_en'] = 'Bread roll';
+      bread['name_km'] = 'នំប៉័ង';
+      register.snapshot.value = snapshot;
+      service.add(CartLine(bread));
+      await mount(tester);
+      for (final (language, name) in [
+        (SaleProductLanguage.km, 'នំប៉័ង'),
+        (SaleProductLanguage.en, 'Bread roll'),
+      ]) {
+        service.screenSettings.value = SaleScreenSettings(
+          productLanguage: language,
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('catalog-product-bread')),
+            matching: find.textContaining(name),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('B1 · $name'), findsWidgets);
+      }
+    },
+  );
 
   test('products assigned to several menus render once', () {
     final snapshot = catalogSnapshot();
@@ -488,51 +510,75 @@ void main() {
     );
   });
 
-  test('catalog sorting uses display labels, natural codes and stable group ties', () {
-    final snapshot = catalogSnapshot();
-    final rows = jsonRows(snapshot['catalog']['products']);
-    final codes = ['P10', 'p2', '', 'P1'];
-    final categories = ['Snacks', 'Cold', 'Cold', ''];
-    for (final (i, row) in rows.indexed) {
-      row['code'] = codes[i];
-      row['category_name'] = categories[i];
-    }
-    rows.first['name_en'] = 'Zebra';
-    snapshot['catalog']['products'] = rows;
-    register.snapshot.value = snapshot;
-    final expected = {
-      SaleProductSort.sortOrder: ['bread', 'tea', 'coffee', 'cake'],
-      SaleProductSort.category: ['tea', 'coffee', 'bread', 'cake'],
-      SaleProductSort.menu: ['cake', 'tea', 'bread', 'coffee'],
-      SaleProductSort.productCode: ['cake', 'tea', 'bread', 'coffee'],
-      SaleProductSort.productName: ['cake', 'coffee', 'tea', 'bread'],
-    };
-    for (final entry in expected.entries) {
-      service.screenSettings.value = SaleScreenSettings(
-        productSort: entry.key, productLanguage: SaleProductLanguage.en,
+  test(
+    'catalog sorting uses display labels, natural codes and stable group ties',
+    () {
+      final snapshot = catalogSnapshot();
+      final rows = jsonRows(snapshot['catalog']['products']);
+      final codes = ['P10', 'p2', '', 'P1'];
+      final categories = ['Snacks', 'Cold', 'Cold', ''];
+      for (final (i, row) in rows.indexed) {
+        row['code'] = codes[i];
+        row['category_name'] = categories[i];
+      }
+      rows.first['name_en'] = 'Zebra';
+      snapshot['catalog']['products'] = rows;
+      register.snapshot.value = snapshot;
+      final expected = {
+        SaleProductSort.sortOrder: ['bread', 'tea', 'coffee', 'cake'],
+        SaleProductSort.category: ['tea', 'coffee', 'bread', 'cake'],
+        SaleProductSort.menu: ['cake', 'tea', 'bread', 'coffee'],
+        SaleProductSort.productCode: ['cake', 'tea', 'bread', 'coffee'],
+        SaleProductSort.productName: ['cake', 'coffee', 'tea', 'bread'],
+      };
+      for (final entry in expected.entries) {
+        service.screenSettings.value = SaleScreenSettings(
+          productSort: entry.key,
+          productLanguage: SaleProductLanguage.en,
+        );
+        expect(
+          controller.visibleProducts.map((p) => p['id']),
+          entry.value,
+          reason: entry.key.name,
+        );
+      }
+      controller.openSection('drinks');
+      expect(controller.visibleProducts.map((p) => p['id']), ['coffee', 'tea']);
+      expect(rows.map((p) => p['id']), expected[SaleProductSort.sortOrder]);
+      expect(
+        SaleScreenSettings.fromJson({'product_sort': 'unknown'}).productSort,
+        SaleProductSort.sortOrder,
       );
-      expect(controller.visibleProducts.map((p) => p['id']), entry.value, reason: entry.key.name);
-    }
-    controller.openSection('drinks');
-    expect(controller.visibleProducts.map((p) => p['id']), ['coffee', 'tea']);
-    expect(rows.map((p) => p['id']), expected[SaleProductSort.sortOrder]);
-    expect(SaleScreenSettings.fromJson({'product_sort': 'unknown'}).productSort,
-        SaleProductSort.sortOrder);
-  });
+    },
+  );
 
-  test('category profiles use cached menu labels and put unassigned products last', () {
-    final snapshot = catalogSnapshot(mode: 'category');
-    final rows = jsonRows(snapshot['catalog']['products']);
-    rows[1]['menu_labels'] = [{'name_en': 'Lunch'}, {'name_en': 'Breakfast'}];
-    rows[2]['menu_labels'] = [{'name_en': 'Dinner'}];
-    snapshot['catalog']['products'] = rows;
-    register.snapshot.value = snapshot;
-    controller.openSection(null);
-    service.screenSettings.value = const SaleScreenSettings(
-      productSort: SaleProductSort.menu, productLanguage: SaleProductLanguage.en,
-    );
-    expect(controller.visibleProducts.map((p) => p['id']), ['tea', 'coffee', 'bread', 'cake']);
-  });
+  test(
+    'category profiles use cached menu labels and put unassigned products last',
+    () {
+      final snapshot = catalogSnapshot(mode: 'category');
+      final rows = jsonRows(snapshot['catalog']['products']);
+      rows[1]['menu_labels'] = [
+        {'name_en': 'Lunch'},
+        {'name_en': 'Breakfast'},
+      ];
+      rows[2]['menu_labels'] = [
+        {'name_en': 'Dinner'},
+      ];
+      snapshot['catalog']['products'] = rows;
+      register.snapshot.value = snapshot;
+      controller.openSection(null);
+      service.screenSettings.value = const SaleScreenSettings(
+        productSort: SaleProductSort.menu,
+        productLanguage: SaleProductLanguage.en,
+      );
+      expect(controller.visibleProducts.map((p) => p['id']), [
+        'tea',
+        'coffee',
+        'bread',
+        'cake',
+      ]);
+    },
+  );
 
   for (final (mode, sort) in [
     ('menu', SaleProductSort.category),
@@ -540,124 +586,177 @@ void main() {
     ('menu', SaleProductSort.menu),
     ('category', SaleProductSort.menu),
   ]) {
-    testWidgets('$mode catalog $sort keeps product cards in distinct groups after saving', (tester) async {
-      final snapshot = catalogSnapshot(mode: mode);
+    testWidgets(
+      '$mode catalog $sort keeps product cards in distinct groups after saving',
+      (tester) async {
+        final snapshot = catalogSnapshot(mode: mode);
+        final catalog = snapshot['catalog'] as Json;
+        // A common parent must not hide the more specific menu assignments.
+        // Separate categories/menus can also have the same display name.
+        catalog['nodes'] = [
+          {'id': 'root', 'name': 'All products'},
+          {'id': 'group-a', 'parent_id': 'root', 'name': 'Drinks'},
+          {'id': 'group-b', 'parent_id': 'root', 'name': 'Drinks'},
+        ];
+        final rows = jsonRows(catalog['products']);
+        for (final (index, row) in rows.indexed) {
+          final group = index.isEven ? 'group-a' : 'group-b';
+          row['category_id'] = group;
+          row['category_name'] = 'Drinks';
+          row['menu_ids'] = ['root', group];
+          row['menu_labels'] = [
+            {'id': 'root', 'name': 'All products', 'ancestor_ids': []},
+            {
+              'id': group,
+              'name': 'Drinks',
+              'ancestor_ids': ['root'],
+            },
+          ];
+        }
+        catalog['products'] = rows;
+        register.snapshot.value = snapshot;
+        await mount(tester, body: const Scaffold(body: CatalogProductGrid()));
+        List<String> cardIds() => tester
+            .widgetList<ProductCard>(find.byType(ProductCard))
+            .map((card) => (card.key! as ValueKey<String>).value)
+            .toList();
+        expect(cardIds(), [
+          'catalog-product-bread',
+          'catalog-product-tea',
+          'catalog-product-coffee',
+          'catalog-product-cake',
+        ]);
+        Get.dialog<void>(
+          SaleScreenSettingDialogWidget(
+            initialSettings: service.screenSettings.value,
+            save: service.saveScreenSettings,
+            message: register.message,
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(ExpansionTile, 'Catalog'));
+        await tester.pumpAndSettle();
+        final selector = find.byType(DropdownButtonFormField<SaleProductSort>);
+        await tester.ensureVisible(selector);
+        await tester.tap(selector);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('sell_sort_${sort.key}'.tr).last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+        await tester.pumpAndSettle();
+        expect(cardIds(), [
+          'catalog-product-bread',
+          'catalog-product-coffee',
+          'catalog-product-tea',
+          'catalog-product-cake',
+        ]);
+        expect(service.cart, isEmpty);
+        expect(rows.map((row) => row['id']), [
+          'bread',
+          'tea',
+          'coffee',
+          'cake',
+        ]);
+      },
+    );
+  }
+
+  test(
+    'menu sorting groups by child assignment and respects the opened section',
+    () {
+      final snapshot = catalogSnapshot();
       final catalog = snapshot['catalog'] as Json;
-      // A common parent must not hide the more specific menu assignments.
-      // Separate categories/menus can also have the same display name.
       catalog['nodes'] = [
         {'id': 'root', 'name': 'All products'},
-        {'id': 'group-a', 'parent_id': 'root', 'name': 'Drinks'},
-        {'id': 'group-b', 'parent_id': 'root', 'name': 'Drinks'},
+        {'id': 'breakfast', 'parent_id': 'root', 'name': 'Breakfast'},
+        {'id': 'dinner', 'parent_id': 'root', 'name': 'Dinner'},
+        {'id': 'drinks', 'parent_id': 'dinner', 'name': 'Drinks'},
+        {'id': 'food', 'parent_id': 'dinner', 'name': 'Food'},
       ];
       final rows = jsonRows(catalog['products']);
+      final assignments = [
+        ['root', 'food'],
+        ['root', 'breakfast', 'food'],
+        ['root', 'drinks'],
+        ['root', 'breakfast', 'drinks'],
+      ];
       for (final (index, row) in rows.indexed) {
-        final group = index.isEven ? 'group-a' : 'group-b';
-        row['category_id'] = group;
-        row['category_name'] = 'Drinks';
-        row['menu_ids'] = ['root', group];
-        row['menu_labels'] = [
-          {'id': 'root', 'name': 'All products', 'ancestor_ids': []},
-          {'id': group, 'name': 'Drinks', 'ancestor_ids': ['root']},
-        ];
+        row['menu_ids'] = assignments[index];
       }
       catalog['products'] = rows;
       register.snapshot.value = snapshot;
-      await mount(tester, body: const Scaffold(body: CatalogProductGrid()));
-      List<String> cardIds() => tester.widgetList<ProductCard>(find.byType(ProductCard))
-          .map((card) => (card.key! as ValueKey<String>).value).toList();
-      expect(cardIds(), [
-        'catalog-product-bread', 'catalog-product-tea',
-        'catalog-product-coffee', 'catalog-product-cake',
+      service.screenSettings.value = const SaleScreenSettings(
+        productSort: SaleProductSort.menu,
+      );
+      expect(controller.visibleProducts.map((row) => row['id']), [
+        'tea',
+        'cake',
+        'coffee',
+        'bread',
       ]);
-      Get.dialog<void>(SaleScreenSettingDialogWidget(
-        initialSettings: service.screenSettings.value,
-        save: service.saveScreenSettings,
-        message: register.message,
-      ));
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ExpansionTile, 'Catalog'));
-      await tester.pumpAndSettle();
-      final selector = find.byType(DropdownButtonFormField<SaleProductSort>);
-      await tester.ensureVisible(selector);
-      await tester.tap(selector);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('sell_sort_${sort.key}'.tr).last);
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
-      await tester.pumpAndSettle();
-      expect(cardIds(), [
-        'catalog-product-bread', 'catalog-product-coffee',
-        'catalog-product-tea', 'catalog-product-cake',
+      controller.openSection('dinner');
+      expect(controller.visibleProducts.map((row) => row['id']), [
+        'coffee',
+        'cake',
+        'bread',
+        'tea',
       ]);
-      expect(service.cart, isEmpty);
-      expect(rows.map((row) => row['id']), ['bread', 'tea', 'coffee', 'cake']);
-    });
-  }
+    },
+  );
 
-  test('menu sorting groups by child assignment and respects the opened section', () {
-    final snapshot = catalogSnapshot();
-    final catalog = snapshot['catalog'] as Json;
-    catalog['nodes'] = [
-      {'id': 'root', 'name': 'All products'},
-      {'id': 'breakfast', 'parent_id': 'root', 'name': 'Breakfast'},
-      {'id': 'dinner', 'parent_id': 'root', 'name': 'Dinner'},
-      {'id': 'drinks', 'parent_id': 'dinner', 'name': 'Drinks'},
-      {'id': 'food', 'parent_id': 'dinner', 'name': 'Food'},
-    ];
-    final rows = jsonRows(catalog['products']);
-    final assignments = [
-      ['root', 'food'],
-      ['root', 'breakfast', 'food'],
-      ['root', 'drinks'],
-      ['root', 'breakfast', 'drinks'],
-    ];
-    for (final (index, row) in rows.indexed) {
-      row['menu_ids'] = assignments[index];
-    }
-    catalog['products'] = rows;
-    register.snapshot.value = snapshot;
-    service.screenSettings.value = const SaleScreenSettings(productSort: SaleProductSort.menu);
-    expect(controller.visibleProducts.map((row) => row['id']), ['tea', 'cake', 'coffee', 'bread']);
-    controller.openSection('dinner');
-    expect(controller.visibleProducts.map((row) => row['id']), ['coffee', 'cake', 'bread', 'tea']);
-  });
-
-  testWidgets('changing sort restarts the paged catalog at the first group', (tester) async {
+  testWidgets('changing sort restarts the paged catalog at the first group', (
+    tester,
+  ) async {
     final snapshot = catalogSnapshot();
     final catalog = snapshot['catalog'] as Json;
     catalog['products'] = [
       for (var index = 0; index < 105; index++)
         {
-          'id': 'item-$index', 'name': 'Item $index', 'price_minor': 100,
+          'id': 'item-$index',
+          'name': 'Item $index',
+          'price_minor': 100,
           'menu_ids': ['hot'],
           'category_id': index.isEven ? 'z' : 'a',
           'category_name': index.isEven ? 'Z' : 'A',
         },
     ];
     register.snapshot.value = snapshot;
-    await mount(tester, size: const Size(900, 650),
-      body: const Scaffold(body: CatalogProductGrid()));
+    await mount(
+      tester,
+      size: const Size(900, 650),
+      body: const Scaffold(body: CatalogProductGrid()),
+    );
     for (var page = 0; page < 2; page++) {
-      controller.catalogScroll.jumpTo(controller.catalogScroll.position.maxScrollExtent);
+      controller.catalogScroll.jumpTo(
+        controller.catalogScroll.position.maxScrollExtent,
+      );
       await tester.pumpAndSettle();
     }
     expect(controller.catalogScroll.offset, greaterThan(0));
-    service.screenSettings.value = const SaleScreenSettings(productSort: SaleProductSort.category);
+    service.screenSettings.value = const SaleScreenSettings(
+      productSort: SaleProductSort.category,
+    );
     await tester.pumpAndSettle();
     expect(controller.catalogScroll.offset, 0);
-    expect(find.byKey(const ValueKey('catalog-product-item-1')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('catalog-product-item-1')),
+      findsOneWidget,
+    );
     final grid = tester.widget<SliverGrid>(find.byType(SliverGrid).last);
     expect(grid.delegate.estimatedChildCount, 50);
   });
 
-  testWidgets('cashier can select and save a product sort from Sell settings', (tester) async {
+  testWidgets('cashier can select and save a product sort from Sell settings', (
+    tester,
+  ) async {
     await mount(tester);
-    Get.dialog<void>(SaleScreenSettingDialogWidget(
-      initialSettings: service.screenSettings.value,
-      save: service.saveScreenSettings,
-      message: register.message,
-    ));
+    Get.dialog<void>(
+      SaleScreenSettingDialogWidget(
+        initialSettings: service.screenSettings.value,
+        save: service.saveScreenSettings,
+        message: register.message,
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ExpansionTile, 'Catalog'));
     await tester.pumpAndSettle();
@@ -671,22 +770,99 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(SaleScreenSettingDialogWidget), findsNothing);
     expect(controller.visibleProducts.first['id'], 'bread');
-    expect((await database.readUiPreferences())!['product_sort'], 'product_name');
-    expect(service.screenSettings.value.productSort, SaleProductSort.productName);
+    expect(
+      (await database.readUiPreferences())!['product_sort'],
+      'product_name',
+    );
+    expect(
+      service.screenSettings.value.productSort,
+      SaleProductSort.productName,
+    );
   });
 
-  test('dock pins persist in order, enforce the limit, and can be removed', () async {
-    for (var i = 0; i < 11; i++) {
-      await service.toggleDockPin('action_$i');
-    }
-    expect(service.pinnedDockActions, List.generate(10, (i) => 'action_$i'));
-    await service.toggleDockPin('action_0');
-    await service.toggleDockPin('action_10');
-    await service.saveScreenSettings(const SaleScreenSettings());
-    final restored = SaleService(RegisterController(database));
-    await restored.loadScreenSettings();
-    expect(restored.pinnedDockActions, List.generate(10, (i) => 'action_${i + 1}'));
+  testWidgets(
+    'submit confirmation is saved on device, not in register preferences',
+    (tester) async {
+      await service.loadScreenSettings();
+      expect(service.screenSettings.value.confirmSubmitOrder, isTrue);
+      await mount(tester);
+      Get.dialog<void>(
+        SaleScreenSettingDialogWidget(
+          initialSettings: service.screenSettings.value,
+          save: service.saveScreenSettings,
+          message: register.message,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ExpansionTile, 'Order items'));
+      await tester.pumpAndSettle();
+      final toggle = find.byKey(const ValueKey('confirm-submit-order-setting'));
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      expect(service.screenSettings.value.confirmSubmitOrder, isFalse);
+      expect(
+        await const FlutterSecureStorage().read(
+          key: SaleScreenDeviceSettings.confirmSubmitOrderKey,
+        ),
+        'false',
+      );
+      expect(
+        (await database.readUiPreferences())!.containsKey(
+          'confirm_submit_order',
+        ),
+        isFalse,
+      );
+
+      await service.loadScreenSettings();
+      expect(service.screenSettings.value.confirmSubmitOrder, isFalse);
+    },
+  );
+
+  testWidgets('submits immediately when submit confirmation is disabled', (
+    tester,
+  ) async {
+    final receiptRegister = await ReceiptTestRegister.create(
+      (_, _, _) async {},
+    );
+    addTearDown(receiptRegister.database.close);
+    receiptRegister.addSampleSale();
+    final submitController = SaleController(receiptRegister.sales);
+    addTearDown(submitController.onClose);
+    receiptRegister.sales.screenSettings.value = const SaleScreenSettings(
+      confirmSubmitOrder: false,
+    );
+    await tester.pumpWidget(const GetMaterialApp(home: Scaffold()));
+
+    final submitting = submitController.submitOrder(
+      tester.element(find.byType(Scaffold)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(await submitting, isTrue, reason: '${receiptRegister.errors}');
   });
+
+  test(
+    'dock pins persist in order, enforce the limit, and can be removed',
+    () async {
+      for (var i = 0; i < 11; i++) {
+        await service.toggleDockPin('action_$i');
+      }
+      expect(service.pinnedDockActions, List.generate(10, (i) => 'action_$i'));
+      await service.toggleDockPin('action_0');
+      await service.toggleDockPin('action_10');
+      await service.saveScreenSettings(const SaleScreenSettings());
+      final restored = SaleService(RegisterController(database));
+      await restored.loadScreenSettings();
+      expect(
+        restored.pinnedDockActions,
+        List.generate(10, (i) => 'action_${i + 1}'),
+      );
+    },
+  );
 
   test(
     'preferences survive a new service and invalid saved values use defaults',
@@ -701,7 +877,9 @@ void main() {
             catalogWidth: 280,
             productLanguage: SaleProductLanguage.en,
             productSort: SaleProductSort.productCode,
-            productNameSize: 20, productPriceSize: 22, productPriceColor: '#B3261E',
+            productNameSize: 20,
+            productPriceSize: 22,
+            productPriceColor: '#B3261E',
           ),
         ),
         isTrue,
@@ -712,7 +890,10 @@ void main() {
       expect(restored.screenSettings.value.orderProductListWidth, 500);
       expect(restored.screenSettings.value.catalogWidth, 280);
       expect(restored.screenSettings.value.languageCode('km'), 'en');
-      expect(restored.screenSettings.value.productSort, SaleProductSort.productCode);
+      expect(
+        restored.screenSettings.value.productSort,
+        SaleProductSort.productCode,
+      );
       expect(restored.screenSettings.value.productNameSize, 20);
       expect(restored.screenSettings.value.productPriceSize, 22);
       expect(restored.screenSettings.value.productPriceColor, '#B3261E');
@@ -735,7 +916,10 @@ void main() {
       await database.saveUiPreferences('unknown-layout', 12);
       await restored.loadScreenSettings();
       expect(restored.screenSettings.value.layout, SaleScreenLayout.menuTop);
-      expect(restored.screenSettings.value.cartPosition, SaleCartPosition.right);
+      expect(
+        restored.screenSettings.value.cartPosition,
+        SaleCartPosition.right,
+      );
       expect(restored.screenSettings.value.orderProductListWidth, 350);
       expect(restored.screenSettings.value.catalogWidth, 200);
       final incompatible = SaleScreenSettings.fromJson({
@@ -757,12 +941,26 @@ void main() {
       final file = File('${folder.path}/register.sqlite');
       final old = RegisterDatabase(NativeDatabase(file));
       await old.saveUiPreferences('menu_left', 480);
-      for (final column in ['product_name_size', 'product_price_size', 'product_price_color', 'show_submitted_deletions', 'pinned_dock_actions']) {
-        await old.customStatement('ALTER TABLE register_ui_preferences DROP COLUMN $column');
+      for (final column in [
+        'product_name_size',
+        'product_price_size',
+        'product_price_color',
+        'show_submitted_deletions',
+        'pinned_dock_actions',
+      ]) {
+        await old.customStatement(
+          'ALTER TABLE register_ui_preferences DROP COLUMN $column',
+        );
       }
-      await old.customStatement('ALTER TABLE register_ui_preferences DROP COLUMN product_language');
-      await old.customStatement('ALTER TABLE register_ui_preferences DROP COLUMN product_sort');
-      await old.customStatement('ALTER TABLE register_ui_preferences DROP COLUMN cart_position');
+      await old.customStatement(
+        'ALTER TABLE register_ui_preferences DROP COLUMN product_language',
+      );
+      await old.customStatement(
+        'ALTER TABLE register_ui_preferences DROP COLUMN product_sort',
+      );
+      await old.customStatement(
+        'ALTER TABLE register_ui_preferences DROP COLUMN cart_position',
+      );
       await old.customStatement(
         'ALTER TABLE register_ui_preferences DROP COLUMN catalog_width',
       );
@@ -779,7 +977,9 @@ void main() {
         'product_sort': 'sort_order',
         'show_submitted_deletions': true,
         'pinned_dock_actions': [],
-        'product_name_size': 14, 'product_price_size': 16, 'product_price_color': null,
+        'product_name_size': 14,
+        'product_price_size': 16,
+        'product_price_color': null,
       });
       await upgraded.saveUiPreferences('menu_left', 480, catalogWidth: 300);
       expect((await upgraded.readUiPreferences())!['catalog_width'], 300);
@@ -1041,9 +1241,8 @@ void main() {
     await tester.pumpAndSettle();
     final dialog = find.byType(SaleScreenSettingDialogWidget);
     final width = settingsField('order-product-list-width');
-    final orderItems = find.descendant(
-      of: dialog,
-      matching: find.byType(SwitchListTile),
+    final orderItems = find.byKey(
+      const ValueKey('show-submitted-deletions-setting'),
     );
     final priceColor = find.text('Product card price color');
     final save = find.widgetWithText(FilledButton, 'Save');
@@ -1136,7 +1335,10 @@ void main() {
     final cart = service.cart.single;
     final order = find.byKey(const ValueKey('sale-order-panel'));
     final catalog = find.byKey(const ValueKey('sale-catalog-panel'));
-    expect(tester.getRect(order).left, greaterThan(tester.getRect(catalog).right));
+    expect(
+      tester.getRect(order).left,
+      greaterThan(tester.getRect(catalog).right),
+    );
 
     final layout = find.byType(DropdownButtonFormField<SaleScreenLayout>);
     bool menuLeftEnabled() => tester
@@ -1160,7 +1362,9 @@ void main() {
     await tester.pumpAndSettle();
     await select<SaleCartPosition>('Left');
     expect(
-      tester.widget<DropdownButtonFormField<SaleScreenLayout>>(layout).initialValue,
+      tester
+          .widget<DropdownButtonFormField<SaleScreenLayout>>(layout)
+          .initialValue,
       SaleScreenLayout.menuTop,
     );
     expect(menuLeftEnabled(), isFalse);
@@ -1180,7 +1384,10 @@ void main() {
     await select<SaleScreenLayout>('Menu left');
     await tester.tap(find.widgetWithText(FilledButton, 'Save'));
     await tester.pumpAndSettle();
-    expect(tester.getRect(order).left, greaterThan(tester.getRect(catalog).right));
+    expect(
+      tester.getRect(order).left,
+      greaterThan(tester.getRect(catalog).right),
+    );
     expect(find.byType(CatalogTree), findsOneWidget);
     expect(service.cart.single, same(cart));
   });
