@@ -97,6 +97,13 @@ class DesktopSaleActionWidget extends GetView<SaleController> {
             : null,
       ),
       _Action(
+        'reprint_kot',
+        Icons.print_outlined,
+        service.canReprintSubmittedKOT
+            ? () => controller.reprintKOT(context)
+            : null,
+      ),
+      _Action(
         'sale_note',
         Icons.edit_note_rounded,
         service.cartEditable && service.supportsSaleNotes

@@ -66,6 +66,56 @@ class KitchenOrderStore {
         KitchenTemplate(scope: scope, settings: jsonEncode(settings.toJson())),
       );
 
+  Future<void> reprint({
+    required Json context,
+    required String billId,
+    required String? table,
+    String? saleNumber,
+    required String submitter,
+    required DateTime date,
+    required Map<String, List<CartLine>> routes,
+  }) async {
+    if (routes.isEmpty) return;
+    final setup = await db.installation();
+    if (setup == null) return;
+    final profile = jsonObject(context['profile']);
+    final scope = PrinterMappingStore.scope(
+      setup.apiOrigin,
+      setup.businessId,
+      profile['id'] as String,
+    );
+    final settings = await template(scope);
+    final printers = {
+      for (final p in jsonRows(context['printers'])) p['id']: p,
+    };
+    for (final entry in routes.entries) {
+      final printer = printers[entry.key];
+      if (printer == null || printer['printer_type'] != 'KOT Printer') continue;
+      await db
+          .into(db.kitchenPrintJobs)
+          .insert(
+            KitchenPrintJobsCompanion.insert(
+              scope: scope,
+              printerId: entry.key,
+              payload: jsonEncode({
+                'settings': settings.toJson(),
+                'profile': profile['name'],
+                'bill_id': billId,
+                'table': table,
+                'document_number': ?saleNumber,
+                'timezone': context['business']['timezone'],
+                'date': date.toUtc().toIso8601String(),
+                'submitter': submitter,
+                'station_name': context['station_name'],
+                'printer_name': printer['printer_name'],
+                'grouping': printer['group_item_by'] ?? 'Order',
+                'items': entry.value.map(settings.item).toList(),
+              }),
+            ),
+          );
+    }
+  }
+
   // Called inside the same transaction as the submitted bill and command ID.
   Future<void> enqueue({
     required Json context,

@@ -34,6 +34,7 @@ import '../../printing/receipt_printing.dart';
 import '../../printing/receipt_template.dart';
 import '../../printing/receipt_template_picker.dart';
 import '../../printing/templates/pos_receipt.dart';
+import '../../printing/kitchen_order_store.dart';
 
 part 'draft_methods.dart';
 part 'stale_draft_methods.dart';
@@ -830,6 +831,45 @@ class SaleService extends GetxService {
   }
 
   bool get billRequested => activeSaleStatus == "bill_requested";
+  bool get canReprintSubmittedKOT {
+    if (activeBillId == null) return false;
+    final kotIds = {
+      for (final printer in jsonRows(context['printers']))
+        if (printer['printer_type'] == 'KOT Printer') printer['id'] as String?,
+    };
+    return cart.any((line) =>
+        line.submitted &&
+        !line.voided &&
+        line.product['allow_send_to_kitchen'] == true &&
+        jsonRows(line.product['printers']).any(
+          (printer) => kotIds.contains(printer['id']),
+        ));
+  }
+
+  Future<bool> reprintSubmittedKOT(Map<String, List<CartLine>> routes) async {
+    if (routes.isEmpty || activeBillId == null || operator.value == null) return false;
+    final actor = operator.value!;
+    final billId = activeBillId!;
+    final bill = activeHeldBill;
+    if (bill == null) return false;
+    final payload = jsonObjectFromString(bill.payload);
+    final tableCode = payload['table_code'] as String? ?? tableId.value;
+    final tableName = payload['table_label'] as String?;
+    var sent = false;
+    await register.run(() async {
+      await KitchenOrderStore(database).reprint(
+        context: {...context, 'station_name': await database.stationName()},
+        billId: billId,
+        table: tableName ?? tableCode,
+        saleNumber: activeDocumentNumber,
+        submitter: actor.displayName,
+        date: DateTime.now(),
+        routes: routes,
+      );
+      sent = routes.isNotEmpty;
+    });
+    return sent;
+  }
   bool allowsAction(String key) => allowsUserAction(context, operator.value?.role ?? "", key);
   bool get canOpenSaleCommand =>
       !commandPending.value && !busy.value && (!billRequested || hasTableMove);

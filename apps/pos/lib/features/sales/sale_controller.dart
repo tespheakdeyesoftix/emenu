@@ -54,6 +54,7 @@ import 'sale/widgets/select_customer_dialog_widget.dart';
 import 'sale/widgets/scan_memeber_card_dialog_widget.dart';
 import 'sale/widgets/switch_menu_dialog_widget.dart';
 import 'sale/widgets/switch_price_list_dialog_widget.dart';
+import 'sale/widgets/reprint_kot_dialog.dart';
 import 'sale/widgets/select_table_number_widget.dart';
 import 'sales_register.dart';
 import 'table/widgets/table_bills_dialog.dart';
@@ -252,6 +253,11 @@ class SaleController extends GetxController {
       return;
     }
     service.selectPriceListRule(id.isEmpty ? null : id);
+  }
+
+  Future<void> reprintKOT(BuildContext context) async {
+    if (!service.canReprintSubmittedKOT) return;
+    await showReprintKOTDialog(context, service);
   }
 
   bool get showTablePlan =>
