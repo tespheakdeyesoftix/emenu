@@ -164,7 +164,7 @@ export function useSalesDashboard() {
   function openList(extra: Record<string, string>) { if (store.canAccessPage('salesList')) void router.push(salesRoute(extra)); }
   function exportCsv() { if (report.value) exportSalesDashboard(report.value, key => t('salesDashboard.' + key)); }
   const print = useOverviewPrint({
-    triggerId:'dashboard-print-button',available:()=>Boolean(report.value&&!loading.value&&!error.value),contextKey:()=>route.fullPath,timezone:()=>report.value?.meta.timezone||store.business.timezone||'Asia/Phnom_Penh',
+    triggerId:'dashboard-print-button',fallbackTriggerId:'dashboard-actions-button',available:()=>Boolean(report.value&&!loading.value&&!error.value),contextKey:()=>route.fullPath,timezone:()=>report.value?.meta.timezone||store.business.timezone||'Asia/Phnom_Penh',
     sections:()=>[{key:'header',label:t('overviewPrint.header')},{key:'filters',label:t('overviewPrint.filters')},...sectionKeys.map(key=>({key,label:t('salesDashboard.'+sectionLabels[key])})),...(report.value?.previous?[{key:'comparison',label:t('overviewPrint.comparison')}]:[]),{key:'footer',label:t('overviewPrint.footer')}],
     defaults:()=>({header:true,filters:true,footer:true,comparison:true,...sections.value}),
     async build(selected,signal,context){

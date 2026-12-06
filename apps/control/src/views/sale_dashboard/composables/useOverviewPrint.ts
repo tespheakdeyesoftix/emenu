@@ -15,6 +15,7 @@ import {
 
 export function useOverviewPrint(config: {
   triggerId: string;
+  fallbackTriggerId?: string;
   available: () => boolean;
   contextKey: () => string;
   timezone: () => string;
@@ -65,7 +66,11 @@ export function useOverviewPrint(config: {
   async function restoreFocus() {
     if (optionsOpen.value || previewOpen.value) return;
     await nextTick();
-    document.getElementById(config.triggerId)?.focus();
+    const trigger = document.getElementById(config.triggerId);
+    const fallback = config.fallbackTriggerId
+      ? document.getElementById(config.fallbackTriggerId)
+      : null;
+    (trigger?.getClientRects().length ? trigger : fallback)?.focus();
   }
   function closeOptions() {
     optionsOpen.value = false;

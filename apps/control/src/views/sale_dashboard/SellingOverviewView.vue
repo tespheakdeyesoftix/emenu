@@ -3,7 +3,7 @@
     <Button id="dashboard-print-button" variant="outline" size="lg" icon="lucide-printer" :aria-label="t('saleSummary.print.action')" :title="t('saleSummary.print.action')" aria-haspopup="dialog" :aria-expanded="print.optionsOpen||print.previewOpen" :disabled="!report||loading||!!error" @click="print.openOptions"  class="hidden md:inline-flex" />
     <Tooltip :text="report ? t('salesDashboard.updated', { time: time(report.meta.generated_at) }) + ' · ' + t('salesDashboard.autoRefresh') : t('salesDashboard.refresh')"><Button variant="ghost" size="lg" :loading="loading" :aria-label="t('salesDashboard.refresh')" @click="load"><template #prefix><RefreshCw :size="16" /></template></Button></Tooltip>
     <Button v-if="canViewSales" variant="solid" size="lg" :route="salesRoute()"  class="hidden md:inline-flex" ><template #prefix><ReceiptText :size="16" /></template>{{ t('nav.salesList') }}</Button>
-    <Dropdown :options="pageActions" align="end"><Button variant="ghost" size="lg" icon="lucide-ellipsis" :aria-label="t('common.moreActions')" /></Dropdown>
+    <Dropdown :options="headerActions" align="end"><Button id="dashboard-actions-button" variant="ghost" size="lg" icon="lucide-ellipsis" :aria-label="t('common.moreActions')" /></Dropdown>
   </PageHeader>
   
   <div class="space-y-5 pb-8">
@@ -104,7 +104,7 @@
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent } from 'vue';
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue';
 import { Alert, Badge, BottomSheet, Button, Checkbox, Dropdown, Select, Tooltip } from 'frappe-ui';
 import { Info, ReceiptText, RefreshCw, ShieldCheck } from 'lucide-vue-next';
 import PageHeader from '../../components/PageHeader.vue';
@@ -121,6 +121,9 @@ import { formatBusinessDate } from '../../utils/salesTable';
 import { useSalesDashboard } from './composables/useSalesDashboard';
 
 const LineChart = defineAsyncComponent(() => import('frappe-ui/charts').then(module => module.LineChart));
+const smallScreenMedia = window.matchMedia('(max-width: 767px)');
+const smallScreen = ref(smallScreenMedia.matches);
+const updateSmallScreen = (event: MediaQueryListEvent) => { smallScreen.value = event.matches; };
 const {
   t, print, report, error, validationError, loading, presets, reviewKinds, from, to, branch, profile, comparison,
   filterSheetOpen, sheetError, draft, presetOptions, advancedFilterCount, pageActions,
@@ -131,6 +134,17 @@ const {
   applyFilters, choosePreset, load, amount, time, metrics, change, changePercent, deltaClass, summaryRows,
   chartRows, chartSeries, chartValue, ageMinutes, age, salesRoute, openList, canViewSales, hasRankingSections
 } = useSalesDashboard();
+const headerActions = computed(() => [
+  ...(smallScreen.value ? [{
+    label: t('saleSummary.print.action'),
+    icon: 'lucide-printer',
+    disabled: !report.value || loading.value || !!error.value,
+    onClick: print.openOptions,
+  }] : []),
+  ...pageActions.value,
+]);
+onMounted(() => smallScreenMedia.addEventListener('change', updateSmallScreen));
+onBeforeUnmount(() => smallScreenMedia.removeEventListener('change', updateSmallScreen));
 </script>
 
 <style scoped>
