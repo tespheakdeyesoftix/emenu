@@ -138,10 +138,16 @@ var controlPages = {
   users: { path: "/users", label: "Users and Permissions" },
   employeeOverview: { path: "/employees", label: "Employee Overview" },
   employees: { path: "/employees/list", label: "Employee List" },
+  employeeAttendance: { path: "/employees/attendance", label: "Attendance Record" },
+  employeeShiftAssignments: { path: "/employees/attendance/shift-assignments", label: "Employee Shift Assignment" },
+  employeeLeaveRequests: { path: "/employees/attendance/leave", label: "Leave Requests" },
   employeePositions: { path: "/employees/settings/positions", label: "Position" },
   employeeDepartments: { path: "/employees/settings/departments", label: "Department" },
   employeeEmploymentTypes: { path: "/employees/settings/employment-types", label: "Employment Type" },
   employeeSeparationReasons: { path: "/employees/settings/separation-reasons", label: "Separation Reason" },
+  employeeShiftSettings: { path: "/employees/settings/shifts", label: "Shift Settings" },
+  employeeSpaCommissionRates: { path: "/employees/settings/spa-commission-rates", label: "Spa Commission Rates" },
+  employeeLeaveTypes: { path: "/employees/settings/leave-types", label: "Leave Types" },
   business: { path: "/business", label: "Business Information" },
   tags: { path: "/tags", label: "Tags" },
   branches: { path: "/business/branches", label: "Branches" },
@@ -186,9 +192,13 @@ var employeeSettingsControlPages = [
   "employeePositions",
   "employeeDepartments",
   "employeeEmploymentTypes",
-  "employeeSeparationReasons"
+  "employeeSeparationReasons",
+  "employeeShiftSettings",
+  "employeeSpaCommissionRates",
+  "employeeLeaveTypes"
 ];
-var employeeControlPages = ["employeeOverview", "employees", ...employeeSettingsControlPages];
+var employeeAttendanceControlPages = ["employeeAttendance", "employeeShiftAssignments", "employeeLeaveRequests"];
+var employeeControlPages = ["employeeOverview", "employees", ...employeeAttendanceControlPages, ...employeeSettingsControlPages];
 var sellingControlPages = [
   "workingDays",
   "cashierShifts",
@@ -697,9 +707,9 @@ function promoteProfile(context) {
   );
 }
 __name(promoteProfile, "promoteProfile");
-function jsonRow(alias, columns2, extra = {}) {
+function jsonRow(alias, columns3, extra = {}) {
   const entries = [
-    ...columns2.split(/\s+/).filter(Boolean).map((column) => [column, `${alias}.${column}`]),
+    ...columns3.split(/\s+/).filter(Boolean).map((column) => [column, `${alias}.${column}`]),
     ...Object.entries(extra)
   ];
   let expression = "'{}'";
@@ -997,6 +1007,7 @@ function storedBookingColors(json4) {
 __name(storedBookingColors, "storedBookingColors");
 
 // ../../shared/bookingQuote.ts
+var bookingMoneyFactor = /* @__PURE__ */ __name((currency) => currency === "KHR" ? 1 : 100, "bookingMoneyFactor");
 var priceScale = /* @__PURE__ */ __name((currency) => currency === "KHR" ? 100 : 1, "priceScale");
 var maxMinor = 1e11;
 function hasPrecision(value, scale) {
@@ -1063,9 +1074,13 @@ var branchTables = [
   "mini_app_launch_codes",
   "mini_app_sessions",
   "sales",
+  "sale_product_commission",
   "bookings",
   "user_branch_grants",
-  "employee_branches"
+  "employee_branches",
+  "attendance",
+  "employee_shift_assignment",
+  "leave_request_branches"
 ];
 var branchTablesWithoutBusiness = ["pos_document_ranges"];
 var branchChildTables = {
@@ -1083,7 +1098,9 @@ var branchChildTables = {
   booking_tables: ["booking_id", "bookings"],
   booking_history: ["booking_id", "bookings"],
   booking_shares: ["booking_id", "bookings"],
-  telegram_booking_deliveries: ["booking_id", "bookings"]
+  telegram_booking_deliveries: ["booking_id", "bookings"],
+  attendance_shift: ["attendance_id", "attendance"],
+  attendance_log: ["attendance_id", "attendance"]
 };
 var literal = /* @__PURE__ */ __name((value) => "'" + value.replaceAll("'", "''") + "'", "literal");
 function sqlWords(query) {
@@ -1168,7 +1185,7 @@ function restrictMutation(query, predicates) {
   if (!predicate) return query;
   const qualifier = match[2] || table;
   const condition = predicate.replace(
-    /\b(branch_id|business_id|id|sale_id|shift_id|booking_id|order_id)\b/,
+    /\b(branch_id|business_id|id|sale_id|shift_id|booking_id|order_id|attendance_id)\b/,
     `${qualifier}.$1`
   );
   const where = words.slice(mutation + 1).find((word) => word.value === "where");
@@ -1369,7 +1386,7 @@ function cachedSellingList(db, url, business2, load) {
     db,
     url,
     business2,
-    ["selling-list-v1", params.toString()],
+    ["selling-list-v2", params.toString()],
     load,
     () => sellingListRevision(db, business2, branch2, kind)
   );
@@ -1863,6 +1880,7 @@ function catalogProductQuery(businessId, config, menuId) {
       p.is_open_product AS isOpenProduct,p.allow_free AS allowFree,
       p.allow_append_quantity AS allowAppendQuantity,
       p.is_open_quantity AS isOpenQuantity,p.is_open_price AS isOpenPrice,
+      p.require_select_employee AS requireSelectEmployee,
       p.allow_send_to_kitchen AS allowSendToKitchen,
       ${isMenu ? `(SELECT json_group_array(mp.menu_id) ${assignment})` : "'[]'"} AS menuIds
     FROM products p WHERE p.business_id=?1 AND p.is_available=1
@@ -1979,7 +1997,7 @@ async function getCatalog(env, deps, context, url, ifNoneMatch = null) {
   const { limit, offset, page } = pagination(url);
   const { currency, catalog_version, business_id } = context.identity;
   const pricing = await catalogPricing(env, deps, context);
-  const revision5 = !productId && !query ? await catalogKey("pos-v2", [
+  const revision5 = !productId && !query ? await catalogKey("pos-v3", [
     business_id,
     catalog_version,
     context.profile.id,
@@ -2073,9 +2091,9 @@ async function getCatalog(env, deps, context, url, ifNoneMatch = null) {
   const categoryNames = new Map(nodeRows.map((node) => [node.id, node.name]));
   const menusByProduct = /* @__PURE__ */ new Map();
   for (const { product_id, ancestor_ids, ...labels } of menuLabels) {
-    const assigned = menusByProduct.get(product_id) ?? [];
-    assigned.push({ ...labels, ancestor_ids: JSON.parse(ancestor_ids), name: labels.name_km || labels.name_en || labels.name_zh });
-    menusByProduct.set(product_id, assigned);
+    const assigned2 = menusByProduct.get(product_id) ?? [];
+    assigned2.push({ ...labels, ancestor_ids: JSON.parse(ancestor_ids), name: labels.name_km || labels.name_en || labels.name_zh });
+    menusByProduct.set(product_id, assigned2);
   }
   const result = await priced(
     env,
@@ -2129,6 +2147,7 @@ async function getCatalog(env, deps, context, url, ifNoneMatch = null) {
       allow_append_quantity: Boolean(product.allowAppendQuantity),
       is_open_quantity: Boolean(product.isOpenQuantity),
       is_open_price: Boolean(product.isOpenPrice),
+      require_select_employee: Boolean(product.requireSelectEmployee),
       allow_send_to_kitchen: Boolean(product.allowSendToKitchen),
       label_printers: labelsByProduct.get(String(product.id)) ?? [],
       printers: product.allowSendToKitchen ? printersByProduct.get(String(product.id)) ?? [] : [],
@@ -4887,20 +4906,20 @@ __name(resources, "resources");
 async function overview(db, business2, branch2, today2, cache) {
   const scope2 = hostJoin + "WHERE b.business_id=?" + (branch2 ? " AND b.branch_id=?" : "");
   const args = branch2 ? [business2, branch2] : [business2];
-  const columns2 = "SELECT b.id,b.guest_name AS guestName,b.guest_phone AS guestPhone,b.arrival_date AS arrivalDate,b.arrival_time AS arrivalTime,b.pax,b.status,br.name AS branchName,b.created_at AS createdAt";
+  const columns3 = "SELECT b.id,b.guest_name AS guestName,b.guest_phone AS guestPhone,b.arrival_date AS arrivalDate,b.arrival_time AS arrivalTime,b.pax,b.status,br.name AS branchName,b.created_at AS createdAt";
   const now = (/* @__PURE__ */ new Date()).toISOString();
   const [summary, candidates] = await Promise.all([
     cachedBookingResult(cache, ["overview-summary", today2], async () => {
       const [counts, recent] = await db.batch([
         db.prepare("SELECT count(*) AS bookings,count(CASE WHEN b.status IN ('checked_in','checked_out') THEN 1 END) AS checkedIn,count(CASE WHEN b.status='no_show' THEN 1 END) AS noShows,count(CASE WHEN b.status='cancelled' THEN 1 END) AS cancelled" + scope2 + " AND b.arrival_date BETWEEN ? AND ?").bind(...args, today2.slice(0, 7) + "-01", today2),
-        db.prepare(columns2 + scope2 + " ORDER BY b.created_at DESC,b.rowid DESC LIMIT 8").bind(...args)
+        db.prepare(columns3 + scope2 + " ORDER BY b.created_at DESC,b.rowid DESC LIMIT 8").bind(...args)
       ]);
       return { month: counts.results[0], recent: recent.results };
     }),
     // Keep a few more arrivals than the eight displayed so most clock changes
     // can advance the list without reading bookings or recalculating totals.
     cachedBookingResult(cache, ["overview-upcoming"], async () => {
-      const { results } = await db.prepare(columns2 + ",b.arrival_at AS arrivalAt" + scope2 + " AND b.arrival_at>=? AND b.status IN ('requested','confirmed') ORDER BY b.arrival_at,b.id LIMIT 33").bind(...args, now).all();
+      const { results } = await db.prepare(columns3 + ",b.arrival_at AS arrivalAt" + scope2 + " AND b.arrival_at>=? AND b.status IN ('requested','confirmed') ORDER BY b.arrival_at,b.id LIMIT 33").bind(...args, now).all();
       return results;
     }, (rows) => rows.length < 33 ? Infinity : Date.parse(rows[25].arrivalAt) + 1)
   ]);
@@ -6557,7 +6576,7 @@ __name(bounds, "bounds");
 async function view(db, row, date2, previewCurrent) {
   const { floor, high } = row.table_name === "products" ? { floor: 0, high: row.current } : await bounds(db, row, date2);
   const categories = await sql(db, "SELECT count(*) AS count FROM categories WHERE business_id=? AND product_code_series_id=?", row.business_id, row.id).first("count");
-  const assigned = await sql(
+  const assigned2 = await sql(
     db,
     `SELECT count(*) AS count FROM pos_profiles p WHERE p.business_id=? AND EXISTS(
     SELECT 1 FROM json_each(json_array(p.config_json,p.pending_config_json)) config WHERE ? IN (
@@ -6571,7 +6590,7 @@ async function view(db, row, date2, previewCurrent) {
     minimum_current: 0,
     previous_highest: floor,
     next_number: row.table_name === "products" ? await nextProductCode(db, row, date2, previewCurrent) : high >= 999999999999 ? null : managedSeriesPreview(row, date2, high + 1),
-    assigned_profiles: assigned ?? 0,
+    assigned_profiles: assigned2 ?? 0,
     assigned_categories: categories ?? 0
   };
 }
@@ -6885,35 +6904,342 @@ async function reserveDocumentNumbers(ctx, request) {
   return respond({ range });
 }
 __name(reserveDocumentNumbers, "reserveDocumentNumbers");
-function issueDocuments(ctx, kind, date2, documents, event = "submit") {
-  if (kind === "sale" && (event === "submit" || event === "print_bill" && ctx.config.sale_document_number_on === "close_order"))
-    return sql(ctx.db, "SELECT 1");
+function shouldIssueDocument(ctx, kind, event) {
+  return kind !== "sale" || event === "close_order" || event === "print_bill" && ctx.config.sale_document_number_on !== "close_order";
+}
+__name(shouldIssueDocument, "shouldIssueDocument");
+function documentSeriesId(ctx, kind) {
   const seriesId = ctx.config[seriesConfigFields[kind]];
   if (!seriesId)
     conflict(
       "Select a document series in this POS profile first.",
       "DOCUMENT_SERIES_REQUIRED"
     );
-  const requests = documents.map(({ id: id2, claim }) => {
-    if (claim == null) return { id: id2 };
-    const data = object(claim), range = recordId(data.range_id, "document range");
-    if (!Number.isSafeInteger(data.ordinal) || Number(data.ordinal) < 1)
-      invalid("Invalid document ordinal");
-    return { id: id2, range, ordinal: data.ordinal };
-  });
+  return seriesId;
+}
+__name(documentSeriesId, "documentSeriesId");
+function documentRequest(id2, claim) {
+  if (claim == null) return { id: id2 };
+  const data = object(claim);
+  const range = recordId(data.range_id, "document range");
+  if (!Number.isSafeInteger(data.ordinal) || Number(data.ordinal) < 1)
+    invalid("Invalid document ordinal");
+  return { id: id2, range, ordinal: Number(data.ordinal) };
+}
+__name(documentRequest, "documentRequest");
+function insertDocumentRequests(ctx, kind, date2, seriesId, requests, recovery) {
+  const ordinal = "json_extract(request.value,'$.ordinal')";
+  const range = "json_extract(request.value,'$.range')";
+  const reservation = recovery ? `LEFT JOIN pos_document_ranges r ON r.id=${range}
+    AND r.branch_id=?1 AND r.profile_id=?2 AND r.kind=?3
+    AND ${ordinal} BETWEEN r.first_value AND r.last_value
+    AND r.period=substr(replace(?4,'-',''),1,length(r.period))` : "";
   return sql(
     ctx.db,
     `INSERT INTO pos_document_requests(resource_id,branch_id,profile_id,kind,business_date,range_id,ordinal,series_id)
-    SELECT json_extract(value,'$.id'),?,?,?,?,json_extract(value,'$.range'),json_extract(value,'$.ordinal'),? FROM json_each(?)`,
+    SELECT json_extract(request.value,'$.id'),?1,?2,?3,?4,
+      ${recovery ? "r.id" : range},${recovery ? `CASE WHEN r.id IS NOT NULL THEN ${ordinal} END` : ordinal},?5
+    FROM json_each(?6) request ${reservation} ${recovery?.where ?? ""}`,
     ctx.profile.branch_id,
     ctx.profile.id,
     kind,
     date2,
     seriesId,
-    JSON.stringify(requests)
+    JSON.stringify(requests),
+    ...recovery?.bindings ?? []
   );
 }
+__name(insertDocumentRequests, "insertDocumentRequests");
+function issueDocuments(ctx, kind, date2, documents, event = "submit") {
+  if (!shouldIssueDocument(ctx, kind, event)) return sql(ctx.db, "SELECT 1");
+  const seriesId = documentSeriesId(ctx, kind);
+  const requests = documents.map(({ id: id2, claim }) => documentRequest(id2, claim));
+  return insertDocumentRequests(ctx, kind, date2, seriesId, requests);
+}
 __name(issueDocuments, "issueDocuments");
+function savedOfflineDocumentNumber(value) {
+  return typeof value === "string" && value.trim() && value.length <= 120 && !/[\u0000-\u001f\u007f]/u.test(value) ? value : null;
+}
+__name(savedOfflineDocumentNumber, "savedOfflineDocumentNumber");
+function issueRegisterDocument(ctx, kind, date2, id2, body, event = "submit") {
+  const claim = body.document_claim;
+  if (!shouldIssueDocument(ctx, kind, event) || ctx.storeImport?.resourceId !== id2 || claim == null) {
+    return [issueDocuments(ctx, kind, date2, [{ id: id2, claim }], event)];
+  }
+  const seriesId = documentSeriesId(ctx, kind);
+  const request = documentRequest(id2, claim);
+  const number2 = savedOfflineDocumentNumber(body.document_number);
+  const ordinal = request.ordinal;
+  if (number2 === null || ordinal > 999999999999 || !number2.endsWith(String(ordinal))) {
+    return [insertDocumentRequests(ctx, kind, date2, seriesId, [request], {})];
+  }
+  const table = seriesTableByKind[kind];
+  const { db, identity, profile } = ctx;
+  const profileScope = kind === "working_day" ? "" : " AND profile_id=?";
+  const eligible = `id=? AND business_id=? AND branch_id=?${profileScope}
+    AND NOT EXISTS (SELECT 1 FROM pos_document_ranges WHERE id=?)
+    AND EXISTS (SELECT 1 FROM document_series
+      WHERE id=? AND business_id=? AND table_name=? AND allow_duplicate_numbers=1)`;
+  const bindings = [
+    id2,
+    identity.business_id,
+    profile.branch_id,
+    ...profileScope ? [profile.id] : [],
+    request.range,
+    seriesId,
+    identity.business_id,
+    table
+  ];
+  return [
+    sql(
+      db,
+      `UPDATE ${table} SET document_number=? WHERE ${eligible} AND document_number IS NULL`,
+      number2,
+      ...bindings
+    ),
+    insertDocumentRequests(ctx, kind, date2, seriesId, [request], {
+      where: `WHERE NOT EXISTS (SELECT 1 FROM ${table} WHERE ${eligible} AND document_number=? COLLATE BINARY)`,
+      bindings: [...bindings, number2]
+    })
+  ];
+}
+__name(issueRegisterDocument, "issueRegisterDocument");
+
+// worker/employeePhoto.ts
+var employeePhotoKey = /* @__PURE__ */ __name((businessId, employeeId, photoId) => `employee-photos/${businessId}/${employeeId}/${photoId}`, "employeePhotoKey");
+async function readEmployeePhoto(bucket2, businessId, employeeId, photoId) {
+  const image = photoId && await bucket2.get(employeePhotoKey(businessId, employeeId, photoId));
+  const headers = {
+    "cache-control": "private, no-store",
+    "x-content-type-options": "nosniff"
+  };
+  return image ? new Response(image.body, {
+    headers: {
+      ...headers,
+      "content-type": image.httpMetadata?.contentType ?? "application/octet-stream",
+      "content-length": String(image.size)
+    }
+  }) : new Response(null, { status: 204, headers });
+}
+__name(readEmployeePhoto, "readEmployeePhoto");
+
+// worker/saleCommissionStorage.ts
+var rateTypes = ["standard_rate", "ot_rate"];
+var posAssignableEmployeeSql = "e.status='active' AND e.allow_pos_assignment=1";
+var presentAtBranch = `EXISTS (
+  SELECT 1 FROM attendance a JOIN attendance_shift sh ON sh.business_id=a.business_id AND sh.attendance_id=a.id
+  WHERE a.business_id=e.business_id AND a.employee_id=e.id AND a.branch_id=eb.branch_id
+    AND a.work_date=? AND a.day_off=0 AND sh.is_recorded=1 AND sh.status='present'
+)`;
+var presentRoster = `FROM employee e
+  JOIN employee_branches eb ON eb.business_id=e.business_id AND eb.employee_id=e.id
+  WHERE e.business_id=? AND eb.branch_id=? AND ${posAssignableEmployeeSql} AND ${presentAtBranch}`;
+async function registerEmployeeAssignment(context, editing) {
+  const { db, identity, profile, localDate: localDate2 } = context;
+  const [branch2, employees] = await Promise.all([
+    sql(
+      db,
+      "SELECT spa_commission_settings_json AS settings FROM branches WHERE business_id=? AND id=?",
+      identity.business_id,
+      profile.branch_id
+    ).first(),
+    sql(
+      db,
+      `SELECT e.id,e.employee_name AS name,e.employee_code AS code,
+        (e.photo_id IS NOT NULL) AS has_photo,e.allow_pos_assignment,'present' AS attendance_status
+      ${presentRoster}
+      AND NOT EXISTS (
+        SELECT 1 FROM sale_product_commission commission
+        JOIN sale_products line ON line.id=commission.sale_product_id
+        JOIN sales sale ON sale.id=line.sale_id
+        WHERE commission.business_id=e.business_id AND commission.employee_id=e.id AND commission.branch_id=eb.branch_id
+          AND sale.status IN ('open','submitted','bill_requested') AND line.status<>'void'
+          AND NOT (sale.profile_id IS ? AND sale.id IS ? AND line.line_key IS ?)
+      )
+      ORDER BY e.employee_name COLLATE NOCASE,e.employee_code,e.id`,
+      identity.business_id,
+      profile.branch_id,
+      localDate2,
+      profile.id,
+      editing?.saleId ?? null,
+      editing?.lineKey ?? null
+    ).all()
+  ]);
+  if (!branch2) missing("Branch");
+  const settings = JSON.parse(branch2.settings);
+  return {
+    branch_id: profile.branch_id,
+    work_date: localDate2,
+    currency: settings.currency ?? identity.currency,
+    standard_rates: settings.standard_rates,
+    overtime_rates: settings.overtime_rates,
+    employees: employees.results.map((row) => ({ ...row, has_photo: row.has_photo === 1 }))
+  };
+}
+__name(registerEmployeeAssignment, "registerEmployeeAssignment");
+async function registerAssignmentEmployeePhoto(context, bucket2, employeeId) {
+  const employee = await sql(
+    context.db,
+    `SELECT e.photo_id AS photoId ${presentRoster} AND e.id=?`,
+    context.identity.business_id,
+    context.profile.branch_id,
+    context.localDate,
+    employeeId
+  ).first();
+  if (!employee) missing("Employee");
+  return readEmployeePhoto(bucket2, context.identity.business_id, employeeId, employee.photoId);
+}
+__name(registerAssignmentEmployeePhoto, "registerAssignmentEmployeePhoto");
+function commissionRateInMajor(rate, currency) {
+  return `((${rate}) / CASE WHEN ${currency}='USD' THEN 100.0 ELSE 1 END)`;
+}
+__name(commissionRateInMajor, "commissionRateInMajor");
+function commissionRateInMinor(rate, currency) {
+  return `CAST(ROUND((${rate}) * CASE WHEN ${currency}='USD' THEN 100 ELSE 1 END) AS INTEGER)`;
+}
+__name(commissionRateInMinor, "commissionRateInMinor");
+function saleProductCommissionsJson(line, includeName = false) {
+  return `(SELECT json_group_array(json_patch(json_object(
+    'employee_id',c.employee_id,'rate_type',c.rate_type,'rate',${commissionRateInMinor("c.rate", "cs.currency")},'note',c.note${includeName ? ",'employee_name',(SELECT employee_name FROM employee WHERE business_id=c.business_id AND id=c.employee_id)" : ""}
+  ),json_object('duration_min',c.duration_min)) ORDER BY c.employee_id,c.rate_type)
+  FROM sale_product_commission c
+  JOIN sale_products cl ON cl.id=c.sale_product_id
+  JOIN sales cs ON cs.id=cl.sale_id
+  WHERE c.sale_product_id=${line})`;
+}
+__name(saleProductCommissionsJson, "saleProductCommissionsJson");
+function readCommissions(value) {
+  const rows = list(value, "commissions", 100).map(
+    (raw) => {
+      const entry = object(raw);
+      return {
+        employee_id: recordId(entry.employee_id, "commission employee"),
+        rate_type: choice(entry.rate_type, "commission rate type", rateTypes),
+        rate: integer(entry.rate, "commission rate", 0),
+        duration_min: entry.duration_min == null ? null : integer(entry.duration_min, "commission duration", 1, Number.MAX_SAFE_INTEGER),
+        note: optionalText(entry.note, "commission note", 500)
+      };
+    }
+  );
+  if (new Set(rows.map((row) => `${row.employee_id}:${row.rate_type}`)).size !== rows.length)
+    invalid(
+      "Use each commission rate type once per employee on the sale product."
+    );
+  return rows;
+}
+__name(readCommissions, "readCommissions");
+function preserveCommissionDurations(rows, previous) {
+  return rows.map((row) => {
+    if (row.duration_min != null) return row;
+    const saved = previous.find((entry) => entry.employee_id === row.employee_id && entry.rate_type === row.rate_type && entry.rate === row.rate);
+    return saved?.duration_min == null ? row : { ...row, duration_min: saved.duration_min };
+  });
+}
+__name(preserveCommissionDurations, "preserveCommissionDurations");
+function saleCommissionFields(line) {
+  return {
+    require_select_employee: `(SELECT require_select_employee FROM products WHERE id=${line}.product_id)`,
+    commissions: `json(${saleProductCommissionsJson(line + ".id", true)})`
+  };
+}
+__name(saleCommissionFields, "saleCommissionFields");
+async function planSaleCommissions(context, guard, saleId, lines, checkout2) {
+  if (!lines.length || !checkout2 && lines.every((line) => line.commissions === void 0 && !line.replacedProduct)) return [];
+  const { db, identity, profile } = context;
+  const sourceIds = lines.flatMap((line) => line.sourceId ? [line.sourceId] : []);
+  const stored = sourceIds.length ? (await sql(
+    db,
+    `SELECT c.sale_product_id,c.employee_id,c.rate_type,${commissionRateInMinor("c.rate", "s.currency")} AS rate,
+      c.duration_min,c.note FROM sale_product_commission c
+      JOIN sale_products l ON l.id=c.sale_product_id
+      JOIN sales s ON s.id=l.sale_id
+      WHERE c.business_id=? AND c.branch_id=? AND c.sale_product_id IN (SELECT value FROM json_each(?))
+      ORDER BY c.employee_id,c.rate_type`,
+    identity.business_id,
+    profile.branch_id,
+    JSON.stringify(sourceIds)
+  ).all()).results : [];
+  const originals = /* @__PURE__ */ new Map();
+  for (const { sale_product_id, ...row } of stored) {
+    const rows = originals.get(sale_product_id) ?? [];
+    rows.push(row);
+    originals.set(sale_product_id, rows);
+  }
+  const changes = [];
+  const unassigned = [];
+  for (const line of lines) {
+    const original = originals.get(line.sourceId ?? "") ?? [];
+    const rows = line.commissions === void 0 ? original : preserveCommissionDurations(readCommissions(line.commissions), original);
+    if (!rows.length) unassigned.push(line.productId);
+    const same = /* @__PURE__ */ __name((a, b) => a.employee_id === b.employee_id && a.rate_type === b.rate_type && a.rate === b.rate && a.duration_min === b.duration_min && a.note === b.note, "same");
+    const added = rows.filter((row) => !original.some((previous) => same(row, previous)));
+    if (line.replacedProduct || added.length || rows.length !== original.length) changes.push({ key: line.key, rows, added });
+  }
+  if (checkout2 && unassigned.length) {
+    const requirement = "business_id=? AND require_select_employee=1 AND id IN (SELECT value FROM json_each(?))";
+    const params = [identity.business_id, JSON.stringify(unassigned)];
+    if (await sql(db, `SELECT 1 FROM products WHERE ${requirement} LIMIT 1`, ...params).first())
+      conflict("Assign an employee to each required service before closing the bill.", "EMPLOYEE_ASSIGNMENT_REQUIRED");
+    guard.query += ` AND NOT EXISTS (SELECT 1 FROM products WHERE ${requirement})`;
+    guard.params.push(...params);
+  }
+  if (!changes.length) return [];
+  const employeeIds = [...new Set(changes.flatMap((change) => change.added.map((row) => row.employee_id)))];
+  if (employeeIds.length) {
+    const eligible = `NOT EXISTS (SELECT 1 FROM json_each(?) selected WHERE NOT EXISTS (
+      SELECT 1 FROM employee e JOIN employee_branches eb ON eb.business_id=e.business_id AND eb.employee_id=e.id
+      WHERE e.business_id=? AND eb.branch_id=? AND e.id=selected.value AND ${posAssignableEmployeeSql}
+    ))`;
+    const params = [JSON.stringify(employeeIds), identity.business_id, profile.branch_id];
+    if (!await sql(db, `SELECT 1 WHERE ${eligible}`, ...params).first())
+      invalid("Choose active employees enabled for POS assignment at the sale's branch.");
+    guard.query += " AND " + eligible;
+    guard.params.push(...params);
+  }
+  const encoded = JSON.stringify(changes.map(({ key, rows }) => ({ key, rows })));
+  return [
+    sql(db, `DELETE FROM sale_product_commission WHERE business_id=? AND branch_id=? AND sale_product_id IN (
+      SELECT l.id FROM sale_products l JOIN json_each(?) changed ON l.line_key=changed.value->>'key'
+      WHERE l.sale_id=? AND l.status<>'void'
+    )`, identity.business_id, profile.branch_id, encoded, saleId),
+    sql(
+      db,
+      `INSERT INTO sale_product_commission(business_id,branch_id,sale_product_id,employee_id,rate_type,rate,duration_min,note)
+      SELECT ?,?,l.id,row.value->>'employee_id',row.value->>'rate_type',
+        ${commissionRateInMajor("row.value->>'rate'", "s.currency")},row.value->>'duration_min',row.value->>'note'
+      FROM sale_products l JOIN sales s ON s.id=l.sale_id
+      JOIN json_each(?) changed ON l.line_key=changed.value->>'key'
+      JOIN json_each(changed.value->'rows') row WHERE l.sale_id=? AND l.status<>'void'`,
+      identity.business_id,
+      profile.branch_id,
+      encoded,
+      saleId
+    )
+  ];
+}
+__name(planSaleCommissions, "planSaleCommissions");
+async function savedSaleCommissions(context, guard, saleId, input, checkout2) {
+  if (!checkout2 && input === void 0) return [];
+  const changes = /* @__PURE__ */ new Map();
+  for (const raw of list(input ?? [], "commission lines", 60)) {
+    const line = object(raw);
+    if (line.commissions === void 0) continue;
+    const key = recordId(line.line_key, "line key");
+    if (changes.has(key)) invalid("Duplicate commission line");
+    changes.set(key, line.commissions);
+  }
+  if (!checkout2 && !changes.size) return [];
+  const { results } = await sql(context.db, `SELECT id,line_key,product_id FROM sale_products
+    WHERE sale_id=? AND status<>'void'`, saleId).all();
+  const lines = results.map((row) => {
+    const commissions = changes.get(row.line_key);
+    changes.delete(row.line_key);
+    return { key: row.line_key, productId: row.product_id, sourceId: row.id, commissions };
+  });
+  if (changes.size) conflict("The sale item changed. Reload the bill.", "BILL_CHANGED");
+  return planSaleCommissions(context, guard, saleId, lines, checkout2);
+}
+__name(savedSaleCommissions, "savedSaleCommissions");
 
 // ../../shared/saleTypes.ts
 var defaultSaleTypes = [
@@ -7702,13 +8028,13 @@ async function readOperations(context, url, resource, id2, action) {
       ]);
       return respond({ ...data, registers: registers.results, operators: operators.results });
     }
-    const columns2 = (days ? dayColumns : shiftColumns).replaceAll(" ", ",");
+    const columns3 = (days ? dayColumns : shiftColumns).replaceAll(" ", ",");
     return respond(
       await pageOf(
         db,
         url,
         table,
-        `SELECT ${columns2} FROM ${table}
+        `SELECT ${columns3} FROM ${table}
       WHERE business_id=? AND ${days ? "branch_id" : "profile_id"}=? ORDER BY opened_at DESC,id DESC`,
         [identity.business_id, days ? profile.branch_id : profile.id]
       )
@@ -7846,7 +8172,7 @@ async function writeDay(context, command, id2) {
           actor,
           context.storeImport?.baseCurrency ?? identity.currency
         ),
-        issueDocuments(context, "working_day", context.localDate, [{ id: day2, claim: command.body.document_claim }])
+        ...issueRegisterDocument(context, "working_day", context.localDate, day2, command.body)
       ],
       dayResult(day2)
     );
@@ -8091,7 +8417,7 @@ async function writeShift(context, command, id2, action) {
     return command.commit(
       201,
       openGuard(day, null),
-      [...writes, issueDocuments(context, "cashier_shift", day?.business_date ?? context.localDate, [{ id: shift2, claim: command.body.document_claim }])],
+      [...writes, ...issueRegisterDocument(context, "cashier_shift", day?.business_date ?? context.localDate, shift2, command.body)],
       shiftResult(shift2)
     );
   }
@@ -8253,6 +8579,7 @@ var reversalId = "(SELECT r.id FROM sales r WHERE r.reverses_sale_id=s.id)";
 var orderColumns = "line_key order_session ordered_at ordered_by ordered_by_name";
 var lineJson = jsonRow("l", `${lineColumns} ${calculatedAmounts} status ${orderColumns} void_reason`, {
   sale_id: "l.sale_id",
+  ...saleCommissionFields("l"),
   category_id: "l.category_id",
   category_name: "l.category_name",
   modifiers: "json(l.modifiers_json)",
@@ -8476,7 +8803,7 @@ async function readBusinessSales(db, url, businessId) {
   if (from !== null && to !== null && from > to) invalid("The start date must be on or before the end date");
   for (const field3 of ["customer_id", "table_id", "branch_id", "profile_id"]) {
     const value = params.get(field3);
-    if (value !== null) {
+    if (value !== null && value !== "") {
       recordId(value, field3);
       filters.push(`s.${field3}=?`);
       values.push(value);
@@ -8491,7 +8818,8 @@ async function readBusinessSales(db, url, businessId) {
   const query = (params.get("query") ?? "").trim();
   if (query.length > 120) invalid("Search must be 120 characters or less");
   if (query) {
-    filters.push(`instr(lower(COALESCE(s.document_number,'')||' '||s.id||' '||s.customer_name||' '||
+    filters.push(`instr(lower(COALESCE(s.document_number,'')||' '||
+      COALESCE(json_extract(s.receipt_json,'$.offline_document_number'),'')||' '||s.id||' '||s.customer_name||' '||
       COALESCE(s.table_code,'')||' '||COALESCE(s.table_label,'')||' '||COALESCE(p.name,'')||' '||b.name),lower(?))>0`);
     values.push(query);
   }
@@ -8504,9 +8832,10 @@ async function readBusinessSales(db, url, businessId) {
   const scope2 = `FROM sales s ${pending ? "INDEXED BY idx_pos_open_bill_branch" : ""} ${query ? names : ""} WHERE ${filters.join(" AND ")}`;
   const order = `${businessSaleSorts[sort]} ${direction},s.id ${direction}`;
   const branch2 = params.get("branch_id") ?? "";
-  const onlyBranchAndScope = filters.length === 1 + Number(pending) + Number(Boolean(branch2));
+  const onlyBranchAndScope = !branchScopeKey(db) && filters.length === 1 + Number(pending) + Number(Boolean(branch2));
   const countKey2 = [businessId, branch2, pending ? "pending" : "sales"];
   const readCount = "SELECT total FROM selling_list_counts WHERE business_id=? AND branch_scope=? AND kind=?";
+  const directCount = sql(db, `SELECT COUNT(*) AS total ${scope2}`, ...values);
   const countQueries = onlyBranchAndScope ? [
     sql(
       db,
@@ -8521,9 +8850,8 @@ async function readBusinessSales(db, url, businessId) {
       branch2
     ),
     sql(db, readCount, ...countKey2)
-  ] : [sql(db, `SELECT COUNT(*) AS total ${scope2}`, ...values)];
-  const [rows, ...counts] = await db.batch([
-    sql(db, `WITH page_ids AS MATERIALIZED (SELECT s.id ${scope2} ORDER BY ${order} LIMIT ? OFFSET ?),
+  ] : [directCount];
+  const pageQuery = sql(db, `WITH page_ids AS MATERIALIZED (SELECT s.id ${scope2} ORDER BY ${order} LIMIT ? OFFSET ?),
       page AS MATERIALIZED (SELECT s.id,${salePaidMinorSql()} AS paid_minor FROM page_ids CROSS JOIN sales s ON s.id=page_ids.id)
       SELECT s.id,s.sale_type,s.delivery_company,${deliveryCompanyNameSql()} AS delivery_company_name,${saleTypeNameSql()} AS sale_type_name,
       s.document_number,s.business_date,s.created_at,s.updated_at,s.settled_at,s.customer_id,s.customer_name,s.table_id,s.table_code,s.table_label,s.status,s.origin,s.created_source,${salePaymentFieldsSql("s", "page.paid_minor")},
@@ -8535,9 +8863,11 @@ async function readBusinessSales(db, url, businessId) {
       COALESCE((SELECT u.display_name FROM users u JOIN memberships m ON m.user_id=u.id AND m.business_id=s.business_id WHERE u.id=s.settled_by),s.settled_by) AS settled_by_name,
       s.total_minor,s.total_amount,s.total_tax_amount,s.tip_minor,s.currency_rounding_minor,s.currency_rounding_rule,s.reverses_sale_id,${reversalId} AS reversed_by_sale_id,
       b.name AS branch_name,p.name AS profile_name FROM page CROSS JOIN sales s ON s.id=page.id ${names}
-      ORDER BY ${order}`, ...values, limit, offset),
-    ...countQueries
-  ]);
+      ORDER BY ${order}`, ...values, limit, offset);
+  const [rows, ...counts] = await db.batch([pageQuery, ...countQueries]).catch((error3) => {
+    if (!onlyBranchAndScope || !/no such table: (?:main\.)?selling_list_counts\b/i.test(String(error3))) throw error3;
+    return db.batch([pageQuery, directCount]);
+  });
   const total = Number(counts[counts.length - 1].results[0]?.total ?? 0);
   return respond({ sales: rows.results, page, page_size: limit, total, has_more: offset + rows.results.length < total });
 }
@@ -8712,13 +9042,13 @@ async function readSales(context, url, id2) {
     filters.push(`s.${field3}=?`);
     values.push(value);
   }
-  const columns2 = salesColumns.split(/\s+/).map((column) => "s." + column).join(",");
+  const columns3 = salesColumns.split(/\s+/).map((column) => "s." + column).join(",");
   return respond(
     await pageOf(
       db,
       url,
       "sales",
-      `SELECT ${columns2},${actorNameColumns},${deliveryCompanyNameSql()} AS delivery_company_name,${saleTypeNameSql()} AS sale_type_name,${reversalId} AS reversed_by_sale_id
+      `SELECT ${columns3},${actorNameColumns},${deliveryCompanyNameSql()} AS delivery_company_name,${saleTypeNameSql()} AS sale_type_name,${reversalId} AS reversed_by_sale_id
     FROM sales s WHERE ${filters.join(" AND ")} ORDER BY s.created_at DESC,s.id DESC`,
       values
     )
@@ -8735,7 +9065,7 @@ async function readActiveSales(context, url) {
   const activeScope = typeof scopeId === "string" && typeof start === "string" && (kind !== "shift" || (shift?.working_day_id ?? null) === (day?.id ?? null)) && (!config.working_day_enabled || day) ? { profile_id: profile.id, kind, id: scopeId, opened_at: start } : null;
   const paidScope = kind === "shift" ? "shift_id" : kind === "working_day" ? "working_day_id" : "business_date";
   const paidIndex = kind === "shift" ? "idx_pos_sale_shift" : kind === "working_day" ? "idx_register_paid_working_day" : "idx_pos_sale_history";
-  const columns2 = salesColumns.split(/\s+/).map((column) => "s." + column).join(",");
+  const columns3 = salesColumns.split(/\s+/).map((column) => "s." + column).join(",");
   const from = url.searchParams.get("history_from");
   const to = url.searchParams.get("history_to");
   const ranged = from !== null || to !== null;
@@ -8785,7 +9115,7 @@ async function readActiveSales(context, url) {
         WHERE t.id=s.table_id AND t.business_id=s.business_id) AS table_group_name,
       (SELECT json_group_array(DISTINCT p.payment_type_name) FROM active_sale_payments p WHERE p.sale_id=s.id AND p.entry_type<>'change') AS history_payment_names`;
   const page = await pageOf(db, url, "sales", `
-    SELECT ${columns2},${actorNameColumns},${historyFields},${reversalId} AS reversed_by_sale_id,
+    SELECT ${columns3},${actorNameColumns},${historyFields},${reversalId} AS reversed_by_sale_id,
       (SELECT COALESCE(SUM(l.quantity),0) FROM sale_products l WHERE l.sale_id=s.id AND l.status<>'void') AS item_quantity
     ${where}
     ORDER BY CASE s.status WHEN 'paid' THEN COALESCE(s.settled_at,s.created_at)
@@ -8895,6 +9225,8 @@ async function tableMerge(context, body, targetId, targetTable, workingDay) {
   if (!source || source.working_day_id !== workingDay || !["open", "submitted", "bill_requested"].includes(source.status)) {
     conflict("The original bill is no longer available to merge", "BILL_CHANGED");
   }
+  if (body.merge_source_revision !== void 0 && integer(body.merge_source_revision, "source revision", 1) !== source.revision)
+    conflict("The source bill changed on another register", "BILL_CHANGED");
   if (source.status === "bill_requested")
     requirePosPermission(context, "allow_cancel_print_bill");
   const keys = object(body.merge_line_keys ?? {});
@@ -9006,7 +9338,7 @@ async function appendOrderItems(env, deps, context, command, id2, edit = false) 
       id2,
       key
     )),
-    ...lines.length ? await writeOrderLines(context, id2, lines, { lines: inputs }, sale.tax_mode, sale.tax_rate_bps, rule, [], true) : [],
+    ...lines.length ? await writeOrderLines(context, guard, id2, lines, { lines: inputs }, sale.tax_mode, sale.tax_rate_bps, rule, [], true) : [],
     sql(
       context.db,
       `UPDATE sales SET status='submitted',revision=revision+1,updated_at=?,updated_by=?,receipt_json=json_set(receipt_json,'$.last_item_edit_id',?),
@@ -9044,6 +9376,12 @@ async function saveSale(env, deps, context, command, id2, submit = false, bookin
   const { db, identity, profile, config, now } = context;
   const actor = identity.user_id;
   const body = bookingDraft?.body ?? command.body;
+  const settlement = body.settlement === void 0 ? null : object(body.settlement);
+  if (settlement) {
+    if (!submit || bookingDraft || body.request_bill === true)
+      invalid("Submit the sale with its payment details");
+    requirePosPermission(context, "allow_process_payment");
+  }
   if (body.tip_minor != null && body.tip_minor !== 0) invalid("Enter the tip at checkout");
   if (body.currency_rounding_minor != null && body.currency_rounding_minor !== 0) invalid("Enter currency rounding at checkout");
   const additionalTableBill = boolean(body.additional_table_bill ?? false, "additional_table_bill");
@@ -9072,6 +9410,10 @@ async function saveSale(env, deps, context, command, id2, submit = false, bookin
   assertExpectedContext(body, operating);
   const { day, shift, businessDate } = operating;
   const receiptData = existing ? object(JSON.parse(existing.receipt_json)) : {};
+  if (body.price_list_rule_id !== void 0)
+    receiptData.price_list_rule_id = body.price_list_rule_id == null ? null : recordId(body.price_list_rule_id, "price list rule");
+  if (submit && body.request_bill === true)
+    receiptData.requested_template_name = optionalText(body.requested_template_name, "receipt template");
   const requestedPostingDate = body.posting_date === void 0 ? config.cashier_shift_enabled ? null : receiptData.posting_date : body.posting_date;
   const postingDate = billPostingDate(context, requestedPostingDate, businessDate);
   if (existing && (day?.id ?? null) !== existing.working_day_id)
@@ -9195,6 +9537,10 @@ async function saveSale(env, deps, context, command, id2, submit = false, bookin
     guard.params.push(...bookingDraft.guard.params);
   }
   const writes = [];
+  const rate = existing?.secondary_exchange_rate ?? posExchangeRateString(identity.secondary_exchange_rate);
+  if (body.expected_currency !== void 0 && body.expected_currency !== currency || body.expected_exchange_rate !== void 0 && body.expected_exchange_rate !== rate) {
+    conflict("Refresh the bill and review its currency and exchange rate", "PRICE_CHANGED");
+  }
   if (bookingDraft?.customer) writes.push(bookingDraft.customer.write);
   if (existing) {
     writes.push(
@@ -9230,6 +9576,7 @@ async function saveSale(env, deps, context, command, id2, submit = false, bookin
     );
   } else {
     const receipt = JSON.stringify({
+      ...receiptData,
       opening_shift_id: shift?.id ?? null,
       ...bookingDraft ? { booking_id: body.booking_id, booking_routing: bookingDraft.routing } : {},
       ...bookingDraft?.storeEpoch ? { store_booking_epoch: bookingDraft.storeEpoch } : {},
@@ -9280,27 +9627,70 @@ async function saveSale(env, deps, context, command, id2, submit = false, bookin
     );
   }
   if (lines) {
-    writes.push(...await writeOrderLines(context, sale, lines, body, taxMode, taxRate, taxRule, merged?.lines));
+    writes.push(...await writeOrderLines(context, guard, sale, lines, body, taxMode, taxRate, taxRule, merged?.lines, false, settlement != null));
+    if (!submit && body.hold_order === true && existing?.status === "submitted") {
+      const unsubmitted = list(body.lines, "lines", 60).map(object).filter((line) => line.status === "new" && line.line_key != null).map((line) => recordId(line.line_key, "line key"));
+      const submitted = savedLines.filter((line) => line.status === "submitted").map((line) => line.line_key);
+      writes.push(sql(
+        db,
+        `UPDATE sale_products SET status='new'
+        WHERE sale_id=? AND status='submitted' AND line_key IN (SELECT value FROM json_each(?))
+        AND line_key NOT IN (SELECT value FROM json_each(?))`,
+        sale,
+        JSON.stringify(unsubmitted),
+        JSON.stringify(submitted)
+      ));
+    }
   }
+  if (!lines && (replayedLines || settlement))
+    writes.push(...await savedSaleCommissions(context, guard, sale, replayedLines ? body.lines : void 0, settlement != null));
   if (submit && body.request_bill === true && !existing?.document_number)
     writes.push(issueDocuments(context, "sale", businessDate, [{ id: sale, claim: body.document_claim }], "print_bill"));
   if (merged) writes.push(voidMergedSource(context, guard, merged.source, sale));
   if (bookingDraft) writes.push(...bookingDraft.finish(sale));
+  if (settlement) {
+    const total = amounts2?.total_minor ?? existing.total_minor;
+    const tip = integer(settlement.tip_minor ?? 0, "tip_minor", 0, MAX_AMOUNT - total);
+    const adjustment = currencyRounding(settlement);
+    const types = await paymentTypes(context);
+    const entries = salePayments(settlement.payments, types, {
+      currency,
+      secondary_exchange_rate: rate,
+      total_minor: total
+    }, tip, adjustment, config.currency_rounding_enabled === true);
+    await requirePaymentCustomer(context, types, entries, customer2.id);
+    writes.push(
+      sql(db, `UPDATE sales SET status='paid',shift_id=?,tip_minor=?,settled_at=?,settled_by=?,
+        receipt_json=json_set(receipt_json,'$.closed_by_name',?)
+        WHERE id=?`, shift?.id ?? null, tip, now, actor, identity.display_name, sale),
+      issueDocuments(context, "sale", businessDate, [{ id: sale }], "close_order"),
+      sql(
+        db,
+        "UPDATE sales SET currency_rounding_minor=?,currency_rounding_rule=? WHERE id=?",
+        adjustment,
+        adjustment ? "cash_secondary_v1" : null,
+        sale
+      ),
+      insertSalePayments(db, sale, entries),
+      ...updateShiftActivity(context, shift),
+      promoteProfile(context)
+    );
+  }
   return command.commit(existing ? 200 : 201, guard, writes, resultOf(sale));
 }
 __name(saveSale, "saveSale");
-async function writeOrderLines(context, sale, lines, body, taxMode, taxRate, taxRule, mergedLines = [], append = false) {
+async function writeOrderLines(context, guard, sale, lines, body, taxMode, taxRate, taxRule, mergedLines = [], append = false, checkout2 = false) {
   const { db, identity, now } = context;
   const session = newId("order");
   const inputs = list(body.lines, "lines", 60);
-  const { results: prior } = await sql(db, `SELECT l.line_key,l.line_number,l.product_id,l.revenue_group,l.status,l.unit_price_minor
+  const { results: prior } = await sql(db, `SELECT l.id,l.line_key,l.line_number,l.product_id,l.revenue_group,l.status,l.unit_price_minor
     FROM sale_products l JOIN sales s ON s.id=l.sale_id
     WHERE s.id=? AND s.business_id=? AND s.profile_id=?`, sale, identity.business_id, context.profile.id).all();
   const priorKeys = new Map(prior.map((row) => [row.line_key, row]));
   const mergedKeys = new Map(mergedLines.map((row) => [row.line_key, row]));
   const keys = /* @__PURE__ */ new Set();
   const lastNumber = append ? prior.reduce((max, line) => Math.max(max, line.line_number), 0) : 0;
-  const serialized = JSON.stringify(lines.map((line, i) => {
+  const snapshots = lines.map((line, i) => {
     const input = object(inputs[i]);
     const legacyKey = `legacy_${i + 1}`;
     const samePosition = prior.find((row) => row.line_number === i + 1 && row.product_id === line.product_id);
@@ -9313,6 +9703,7 @@ async function writeOrderLines(context, sale, lines, body, taxMode, taxRate, tax
     if (!Number.isFinite(Date.parse(date2))) invalid("Invalid order date");
     return {
       ...line,
+      product_id: line.product_id,
       line_number: append ? lastNumber + i + 1 : line.line_number,
       revenue_group: priorKeys.get(key)?.revenue_group ?? merged?.revenue_group ?? null,
       category_id: merged?.category_id,
@@ -9323,14 +9714,27 @@ async function writeOrderLines(context, sale, lines, body, taxMode, taxRate, tax
       ordered_by: merged?.ordered_by ?? identity.user_id,
       ordered_by_name: merged?.ordered_by_name ?? identity.display_name
     };
-  }));
+  });
+  const commissionWrites = await planSaleCommissions(context, guard, sale, snapshots.map((line, index) => {
+    const prior2 = priorKeys.get(line.line_key);
+    const replacedProduct = prior2 != null && prior2.product_id !== line.product_id;
+    const source = prior2 && !replacedProduct ? prior2.id : mergedKeys.get(line.line_key)?.id;
+    return {
+      key: line.line_key,
+      productId: String(line.product_id),
+      sourceId: source,
+      commissions: object(inputs[index]).commissions,
+      replacedProduct
+    };
+  }), checkout2);
+  const serialized = JSON.stringify(snapshots);
   if (new TextEncoder().encode(serialized).length > 384e3) invalid("The bill contains too much product and modifier data");
-  const columns2 = savedLineColumns.trim().split(/\s+/);
-  const insert2 = [...columns2, ...orderColumns.split(" "), "category_id", "category_name"];
+  const columns3 = savedLineColumns.trim().split(/\s+/);
+  const insert2 = [...columns3, ...orderColumns.split(" "), "category_id", "category_name"];
   if (append) {
     return [sql(db, `INSERT INTO sale_products(sale_id,${insert2.join(",")},modifiers_json)
       SELECT ?,${insert2.map((c) => `json_extract(value,'$.${c}')`).join(",")},json_extract(value,'$.modifiers')
-      FROM json_each(?)`, sale, serialized)];
+      FROM json_each(?)`, sale, serialized), ...commissionWrites];
   }
   const voidWrites = [];
   const removedKeys = /* @__PURE__ */ new Set();
@@ -9380,6 +9784,7 @@ async function writeOrderLines(context, sale, lines, body, taxMode, taxRate, tax
       ));
     }
   }
+  const mergeSnapshots = mergedLines.filter((line) => keys.has(String(line.line_key)));
   return [
     sql(db, `DELETE FROM sale_products WHERE sale_id=? AND status='new'
       AND line_key NOT IN (SELECT value FROM json_each(?))`, sale, JSON.stringify([...keys])),
@@ -9392,10 +9797,25 @@ async function writeOrderLines(context, sale, lines, body, taxMode, taxRate, tax
       `INSERT INTO sale_products(sale_id,${insert2.join(",")},modifiers_json)
       SELECT ?,${insert2.map((c) => `json_extract(value,'$.${c}')`).join(",")},json_extract(value,'$.modifiers')
       FROM json_each(?) WHERE true ON CONFLICT(sale_id,line_key) DO UPDATE SET
-      ${columns2.filter((c) => c !== "id").map((c) => `${c}=excluded.${c}`).join(",")}, modifiers_json=excluded.modifiers_json`,
+      ${columns3.filter((c) => c !== "id").map((c) => `${c}=excluded.${c}`).join(",")}, modifiers_json=excluded.modifiers_json`,
       sale,
       serialized
-    )
+    ),
+    ...mergeSnapshots.length ? [sql(
+      db,
+      `INSERT INTO sale_product_commission(business_id,branch_id,sale_product_id,employee_id,rate_type,rate,duration_min,note)
+      SELECT c.business_id,c.branch_id,destination.id,c.employee_id,c.rate_type,c.rate,c.duration_min,c.note
+      FROM json_each(?) source
+      JOIN sale_product_commission c ON c.sale_product_id=source.value->>'id'
+      JOIN sale_products destination ON destination.sale_id=? AND destination.line_key=source.value->>'line_key'
+      WHERE c.business_id=? AND c.branch_id=?
+      ON CONFLICT(sale_product_id,employee_id,rate_type) DO NOTHING`,
+      JSON.stringify(mergeSnapshots.map(({ id: id2, line_key }) => ({ id: id2, line_key }))),
+      sale,
+      identity.business_id,
+      context.profile.branch_id
+    )] : [],
+    ...commissionWrites
   ];
 }
 __name(writeOrderLines, "writeOrderLines");
@@ -9541,6 +9961,7 @@ async function checkout(context, command, sale, revision5) {
   await requirePaymentCustomer(context, types, entries, customer2.id);
   const guard = openSaleGuard(openGuard(day, shift), sale, revision5);
   guardSaleTypes(guard, identity.business_id, saleType.json);
+  const commissions = await savedSaleCommissions(context, guard, sale.id, command.body.commission_lines, true);
   return command.commit(
     200,
     guard,
@@ -9571,6 +9992,7 @@ async function checkout(context, command, sale, revision5) {
         adjustment ? "cash_secondary_v1" : null,
         sale.id
       ),
+      ...commissions,
       insertSalePayments(db, sale.id, entries),
       ...updateShiftActivity(context, shift),
       promoteProfile(context)
@@ -9768,7 +10190,9 @@ async function importStoreSale(context, command, types, status = "paid") {
   const template = receipt.template === void 0 ? void 0 : object(receipt.template);
   const cancelPrintReason = priorReceipt?.cancel_print_reason;
   const actorName = await receiptActorName(context);
+  const offlineDocumentNumber = savedOfflineDocumentNumber(priorReceipt?.offline_document_number) ?? savedOfflineDocumentNumber(body.document_number);
   const savedReceipt = {
+    ...offlineDocumentNumber !== null ? { offline_document_number: offlineDocumentNumber } : {},
     ...!priorReceipt || takingStagedBill || Object.hasOwn(priorReceipt, "opening_shift_id") ? { opening_shift_id: !priorReceipt || takingStagedBill ? shift?.id ?? null : priorReceipt.opening_shift_id } : {},
     created_by_name: priorReceipt ? priorReceipt.created_by_name : actorName,
     ...priorReceipt?.booking_id ? { booking_id: priorReceipt.booking_id } : {},
@@ -9796,7 +10220,7 @@ async function importStoreSale(context, command, types, status = "paid") {
       }
       return false;
     }, "equal");
-    const columns2 = [
+    const columns3 = [
       "product_id",
       "product_name",
       "portion_id",
@@ -9816,7 +10240,7 @@ async function importStoreSale(context, command, types, status = "paid") {
     ];
     const unchanged = lines.length === savedLines.length && lines.every((line, i) => {
       const old = savedLines[i], next = line;
-      return columns2.every((key) => (next[key] ?? null) === (old[key] ?? null)) && Boolean(next.is_free) === Boolean(old.is_free) && equal(next.modifiers, old.modifiers) && object(body.lines[i]).line_key === old.line_key;
+      return columns3.every((key) => (next[key] ?? null) === (old[key] ?? null)) && Boolean(next.is_free) === Boolean(old.is_free) && equal(next.modifiers, old.modifiers) && object(body.lines[i]).line_key === old.line_key;
     });
     const voids = list(body.voided_lines ?? [], "voided_lines", 120).map(object);
     const oldVoids = (await sql(db, "SELECT * FROM sale_products WHERE sale_id=? AND status='void'", id2).all()).results;
@@ -9926,8 +10350,15 @@ async function importStoreSale(context, command, types, status = "paid") {
         adjustment ? "cash_secondary_v1" : null,
         id2
       ),
-      ...await writeOrderLines(context, id2, lines, body, taxMode, taxRate, taxRule, merged?.lines),
-      issueDocuments(context, "sale", businessDate, [{ id: id2, claim: body.document_claim }], status === "paid" ? "close_order" : status === "bill_requested" ? "print_bill" : "submit"),
+      ...await writeOrderLines(context, guard, id2, lines, body, taxMode, taxRate, taxRule, merged?.lines, false, status === "paid"),
+      ...issueRegisterDocument(
+        context,
+        "sale",
+        businessDate,
+        id2,
+        body,
+        status === "paid" ? "close_order" : status === "bill_requested" ? "print_bill" : "submit"
+      ),
       ...sourceVoid ? [sourceVoid] : [],
       ...status === "paid" ? [
         insertSalePayments(db, id2, entries),
@@ -10099,13 +10530,54 @@ async function reverse(context, command, original) {
         original.currency_rounding_rule,
         sale
       ),
-      issueDocuments(context, "sale", businessDate, [{ id: sale, claim: command.body.document_claim }], "close_order"),
+      ...issueRegisterDocument(context, "sale", businessDate, sale, command.body, "close_order"),
       ...updateShiftActivity(context, shift)
     ],
     resultOf(sale)
   );
 }
 __name(reverse, "reverse");
+async function requestTableBills(context, command, tableId) {
+  const bills = list(command.body.bills, "bills", 50).map((raw) => {
+    const row = object(raw);
+    return { id: recordId(row.id, "bill id"), revision: integer(row.revision, "revision", 1) };
+  });
+  const ids = bills.map((bill) => bill.id);
+  if (ids.length === 0 || new Set(ids).size !== ids.length) invalid("Choose distinct table bills");
+  const operating = await operatingContext(context);
+  assertExpectedContext(command.body, operating);
+  const guard = openGuard(operating.day, operating.shift);
+  guard.query += ` AND NOT EXISTS (
+    SELECT 1 FROM json_each(?) bill WHERE NOT EXISTS (
+      SELECT 1 FROM sales s WHERE s.id=json_extract(bill.value,'$.id')
+      AND s.revision=json_extract(bill.value,'$.revision') AND s.status='submitted'
+      AND s.business_id=? AND s.profile_id=? AND s.origin='pos'
+      AND s.table_id=? AND s.working_day_id IS ?
+      AND NOT EXISTS (SELECT 1 FROM sale_products l WHERE l.sale_id=s.id AND l.status='new')
+    )
+  )`;
+  guard.params.push(JSON.stringify(bills), context.identity.business_id, context.profile.id, tableId, operating.day?.id ?? null);
+  const template = optionalText(command.body.requested_template_name, "receipt template");
+  const idList = JSON.stringify(ids);
+  return command.commit(200, guard, [
+    sql(
+      context.db,
+      `UPDATE sales SET status='bill_requested',revision=revision+1,updated_at=?,updated_by=?,
+      receipt_json=json_set(receipt_json,'$.requested_template_name',?)
+      WHERE id IN (SELECT value FROM json_each(?))`,
+      context.now,
+      context.identity.user_id,
+      template,
+      idList
+    ),
+    issueDocuments(context, "sale", operating.businessDate, bills.map(({ id: id2 }) => ({ id: id2 })), "print_bill")
+  ], {
+    query: `SELECT json_object('bills',json_group_array(json(${saleJson}) ORDER BY picked.key)) AS value
+      FROM json_each(?) picked JOIN sales s ON s.id=picked.value`,
+    params: [idList]
+  });
+}
+__name(requestTableBills, "requestTableBills");
 async function saleAction(context, command, id2, action) {
   if (action === "cancel") requirePosPermission(context, "allow_void_bill");
   const sale = await findSale(context, id2);
@@ -10120,6 +10592,10 @@ async function saleAction(context, command, id2, action) {
       conflict("The bill status changed. Refresh the bill.", "BILL_CHANGED");
     const next = action === "request-bill" ? "bill_requested" : "submitted";
     const reason2 = action === "cancel-print-bill" ? optionalText(command.body.reason, "print cancellation reason") : null;
+    const receipt = object(JSON.parse(sale.receipt_json));
+    if (action === "request-bill")
+      receipt.requested_template_name = optionalText(command.body.requested_template_name, "receipt template");
+    if (reason2 != null) receipt.cancel_print_reason = reason2;
     return command.commit(200, {
       query: "EXISTS (SELECT 1 FROM sales WHERE id=? AND status=? AND revision=?)",
       params: [id2, sale.status, revision6]
@@ -10127,14 +10603,12 @@ async function saleAction(context, command, id2, action) {
       sql(
         context.db,
         `UPDATE sales SET status=?,revision=revision+1,updated_at=?,updated_by=?,
-         receipt_json=CASE WHEN ? IS NULL THEN receipt_json
-                           ELSE json_set(receipt_json,'$.cancel_print_reason',?) END
+         receipt_json=?
        WHERE id=?`,
         next,
         context.now,
         context.identity.user_id,
-        reason2,
-        reason2,
+        JSON.stringify(receipt),
         id2
       ),
       ...action === "request-bill" ? [issueDocuments(context, "sale", sale.business_date, [{ id: id2, claim: command.body.document_claim }], "print_bill")] : []
@@ -10582,6 +11056,7 @@ function orderMenuSections(rows) {
 __name(orderMenuSections, "orderMenuSections");
 
 // ../../shared/businessTypes.ts
+var spaMassageBusinessType = "Spa & Massage";
 var businessTypes = [
   { business_type_group: "food_beverage", business_type: "Restaurant" },
   { business_type_group: "food_beverage", business_type: "Caf\xE9 & Drinks" },
@@ -10602,7 +11077,7 @@ var businessTypes = [
     business_type_group: "health_beauty",
     business_type: "Pharmacy & Health Products"
   },
-  { business_type_group: "health_beauty", business_type: "Spa & Massage" },
+  { business_type_group: "health_beauty", business_type: spaMassageBusinessType },
   { business_type_group: "health_beauty", business_type: "Barber Shop" },
   { business_type_group: "health_beauty", business_type: "Hair Salon" },
   { business_type_group: "health_beauty", business_type: "Nail Salon" },
@@ -10685,6 +11160,25 @@ var hasBusinessClassificationFields = /* @__PURE__ */ __name((input) => [
   "business_type_group"
 ].some((field3) => Object.hasOwn(input, field3)), "hasBusinessClassificationFields");
 
+// ../../shared/posFeatureSetting.ts
+var posFeatureKeys = ["booking", "online_order", "customer_display", "manage"];
+function readPosFeatureSetting(json4) {
+  const saved = JSON.parse(json4);
+  return {
+    booking: saved.booking !== false,
+    online_order: saved.online_order !== false,
+    customer_display: saved.customer_display !== false,
+    manage: saved.manage !== false
+  };
+}
+__name(readPosFeatureSetting, "readPosFeatureSetting");
+function parsePosFeaturePatch(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const entries = Object.entries(input);
+  return entries.length && entries.every(([key, enabled]) => posFeatureKeys.some((feature) => feature === key) && typeof enabled === "boolean") ? Object.fromEntries(entries) : null;
+}
+__name(parsePosFeaturePatch, "parsePosFeaturePatch");
+
 // worker/branchTaxSettings.ts
 async function informationRow(db, businessId, branchId) {
   const row = await sql(
@@ -10714,12 +11208,21 @@ function informationRevision(row) {
   );
 }
 __name(informationRevision, "informationRevision");
-async function branchRecord(db, businessId, branchId) {
+async function branchRecord(db, businessId, branchId, includePosFeatures) {
   const branch2 = (await listBranches(db, businessId)).results.find(
     (branch3) => branch3.id === branchId
   );
   if (!branch2) missing("Branch");
-  const info = await informationRow(db, businessId, branchId);
+  const [info, tax_settings, posFeatures] = await Promise.all([
+    informationRow(db, businessId, branchId),
+    branchTaxSettings(db, businessId, branchId),
+    includePosFeatures ? sql(
+      db,
+      "SELECT pos_feature_setting FROM branches WHERE business_id=? AND id=?",
+      businessId,
+      branchId
+    ).first("pos_feature_setting") : null
+  ]);
   return {
     branch: {
       ...branch2,
@@ -10727,8 +11230,11 @@ async function branchRecord(db, businessId, branchId) {
       phone: info.is_default ? info.shared_phone : info.phone,
       address: info.is_default ? info.shared_address : info.address
     },
-    tax_settings: await branchTaxSettings(db, businessId, branchId),
-    information_revision: await informationRevision(info)
+    tax_settings,
+    information_revision: await informationRevision(info),
+    ...posFeatures !== null && {
+      pos_features: readPosFeatureSetting(posFeatures)
+    }
   };
 }
 __name(branchRecord, "branchRecord");
@@ -10744,16 +11250,22 @@ async function branchTaxSettings(db, businessId, branchId) {
   return { ...settings, revision: row.tax_settings_revision };
 }
 __name(branchTaxSettings, "branchTaxSettings");
-async function manageBranchSettings(request, db, businessId, branchId, taxOnly) {
+async function manageBranchSettings(request, db, businessId, branchId, taxOnly, includePosFeatures = false) {
   recordId(branchId, "branch ID");
   if (!taxOnly && request.method === "GET") {
-    return respond(await branchRecord(db, businessId, branchId));
+    return respond(
+      await branchRecord(db, businessId, branchId, includePosFeatures)
+    );
   }
   if (request.method !== "PATCH")
     return respond({ error: "Method not allowed" }, 405);
   const saved = await branchTaxSettings(db, businessId, branchId);
   const body = await bodyOf(request);
-  if (hasBusinessClassificationFields(body)) return respond({ error: "Business type can only be changed in Super Admin Control" }, 403);
+  if (hasBusinessClassificationFields(body))
+    return respond(
+      { error: "Business type can only be changed in Super Admin Control" },
+      403
+    );
   const revision5 = integer(
     body.revision,
     "revision",
@@ -10870,29 +11382,10 @@ async function manageBranchSettings(request, db, businessId, branchId, taxOnly) 
       conflict("Branch settings changed. Reopen the branch and try again.");
   }
   return respond(
-    taxOnly ? { tax_settings: { ...settings, revision: revision5 + 1 } } : await branchRecord(db, businessId, branchId)
+    taxOnly ? { tax_settings: { ...settings, revision: revision5 + 1 } } : await branchRecord(db, businessId, branchId, includePosFeatures)
   );
 }
 __name(manageBranchSettings, "manageBranchSettings");
-
-// ../../shared/posFeatureSetting.ts
-var posFeatureKeys = ["booking", "online_order", "customer_display", "manage"];
-function readPosFeatureSetting(json4) {
-  const saved = JSON.parse(json4);
-  return {
-    booking: saved.booking !== false,
-    online_order: saved.online_order !== false,
-    customer_display: saved.customer_display !== false,
-    manage: saved.manage !== false
-  };
-}
-__name(readPosFeatureSetting, "readPosFeatureSetting");
-function parsePosFeaturePatch(input) {
-  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
-  const entries = Object.entries(input);
-  return entries.length && entries.every(([key, enabled]) => posFeatureKeys.some((feature) => feature === key) && typeof enabled === "boolean") ? Object.fromEntries(entries) : null;
-}
-__name(parsePosFeaturePatch, "parsePosFeaturePatch");
 
 // ../../shared/controlNavigation.ts
 var controlModules = [
@@ -10935,7 +11428,11 @@ var controlModules = [
   {
     id: "employees",
     label: "Employee Management",
-    sections: [["employeeOverview", "employees"], ["employeePositions", "employeeDepartments", "employeeEmploymentTypes", "employeeSeparationReasons"]],
+    sections: [
+      ["employeeOverview", "employees"],
+      ["employeeAttendance", "employeeShiftAssignments", "employeeLeaveRequests"],
+      ["employeePositions", "employeeDepartments", "employeeEmploymentTypes", "employeeSeparationReasons", "employeeShiftSettings", "employeeSpaCommissionRates", "employeeLeaveTypes"]
+    ],
     additionalPages: []
   },
   {
@@ -11204,7 +11701,7 @@ async function adminUsers(request, url, db, auth, credential) {
     }
     if (request.method === "GET" && !suffix) {
       const { results } = await sql(db, `SELECT ${fields2} ${members}
-        ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END,u.display_name COLLATE NOCASE,u.id`, auth.businessId).all();
+        AND m.role<>'owner' ORDER BY u.display_name COLLATE NOCASE,u.id`, auth.businessId).all();
       return respond({ capacity: await userCapacity(db, auth.businessId), users: results.map((row) => ({
         ...row,
         permissions: userPermissions(row.permissions, row.role),
@@ -11380,7 +11877,8 @@ var employeeSettingCategories = {
   positions: "employeePositions",
   departments: "employeeDepartments",
   employmentTypes: "employeeEmploymentTypes",
-  separationReasons: "employeeSeparationReasons"
+  separationReasons: "employeeSeparationReasons",
+  leaveTypes: "employeeLeaveTypes"
 };
 var employeeSettingKeys = Object.keys(
   employeeSettingCategories
@@ -11393,6 +11891,133 @@ var employeeListSorts = [
   "joinOldest"
 ];
 var employeePhotoMaxBytes = 800 * 1024;
+
+// ../../shared/spaCommission.ts
+var spaCommissionPath = "/settings/spa-commission-rates";
+
+// worker/attendanceAccess.ts
+var dateValue = /* @__PURE__ */ __name((value, label2 = "work date") => {
+  if (typeof value !== "string" || !validBookingDate(value))
+    invalid(`Invalid ${label2}`);
+  return value;
+}, "dateValue");
+var timeValue = /* @__PURE__ */ __name((value) => {
+  if (typeof value !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value))
+    invalid("Invalid shift time");
+  return value;
+}, "timeValue");
+var nextDate = /* @__PURE__ */ __name((date2) => addBookingDays(date2, 1), "nextDate");
+var shiftsIn = /* @__PURE__ */ __name((encoded) => JSON.parse(encoded).shifts ?? [], "shiftsIn");
+async function attendanceBranches({ db, actor }) {
+  const { results } = await sql(
+    db,
+    `SELECT id,name,is_active AS isActive,attendance_settings_json AS encoded
+    FROM branches WHERE business_id=? ORDER BY is_active DESC,is_default DESC,name COLLATE NOCASE,id`,
+    actor.businessId
+  ).all();
+  return results;
+}
+__name(attendanceBranches, "attendanceBranches");
+async function attendanceOptions(context) {
+  const timezone = context.actor.timezone;
+  return {
+    timezone,
+    today: bookingDateAt(Date.now(), timezone),
+    branches: (await attendanceBranches(context)).map(
+      ({ encoded, ...branch2 }) => ({ ...branch2, shifts: shiftsIn(encoded) })
+    )
+  };
+}
+__name(attendanceOptions, "attendanceOptions");
+async function chooseAttendanceBranch(context, value, activeOnly = false) {
+  const branches = (await attendanceBranches(context)).filter(
+    (branch3) => !activeOnly || branch3.isActive
+  );
+  if ((value == null || value === "") && branches.length === 1)
+    return branches[0];
+  const id2 = recordId(value, "branch");
+  const branch2 = branches.find((item) => item.id === id2);
+  if (!branch2) missing("Branch");
+  return branch2;
+}
+__name(chooseAttendanceBranch, "chooseAttendanceBranch");
+function attendancePage(url) {
+  const { page, limit, offset } = pagination(url);
+  const query = (url.searchParams.get("q") ?? "").trim().slice(0, 120).replace(/[\\%_]/g, "\\$&");
+  return { page, limit, offset, search: `%${query}%` };
+}
+__name(attendancePage, "attendancePage");
+function attendanceRevision({ raw, actor }) {
+  return sql(
+    raw,
+    "SELECT attendance_revision FROM businesses WHERE id=?",
+    actor.businessId
+  ).first("attendance_revision");
+}
+__name(attendanceRevision, "attendanceRevision");
+var attendanceGrant = /* @__PURE__ */ __name((branch2) => `(m.role='owner' OR m.branch_access_restricted=0 OR EXISTS (
+  SELECT 1 FROM user_branch_grants g WHERE g.business_id=m.business_id AND g.user_id=m.user_id AND g.branch_id=${branch2}))`, "attendanceGrant");
+async function commitAttendance({ raw, actor }, revision5, branches, statements, extra = "1", bindings = []) {
+  if (!branches.length) invalid("A branch is required");
+  const guard = sql(
+    raw,
+    `UPDATE businesses SET attendance_revision=CASE WHEN attendance_revision=? AND EXISTS (
+    SELECT 1 FROM memberships m WHERE m.business_id=businesses.id AND m.user_id=? AND m.role IN ('owner','manager')
+      AND NOT EXISTS (SELECT 1 FROM json_each(?) scope WHERE NOT ${attendanceGrant("scope.value")})
+  ) AND (${extra}) THEN attendance_revision+1 ELSE NULL END WHERE id=?`,
+    revision5,
+    actor.userId,
+    JSON.stringify(branches),
+    ...bindings,
+    actor.businessId
+  );
+  try {
+    await raw.batch([guard, ...statements]);
+  } catch (error3) {
+    if (String(error3).includes("businesses.attendance_revision"))
+      conflict(
+        "Attendance, settings or your access changed. Refresh and try again."
+      );
+    throw error3;
+  }
+}
+__name(commitAttendance, "commitAttendance");
+function requireAttendanceOwner(actor) {
+  if (actor.role !== "owner")
+    throw new PosError(
+      403,
+      "FORBIDDEN",
+      "Only owners can manage shift settings"
+    );
+}
+__name(requireAttendanceOwner, "requireAttendanceOwner");
+
+// ../../shared/employeeAttendance.ts
+var attendanceMarks = ["present", "absent", "day_off"];
+var attendanceStatuses = [
+  ...attendanceMarks,
+  "on_leave",
+  "unmarked",
+  "not_scheduled"
+];
+var shiftWeekdays = [
+  "mon",
+  "tue",
+  "wed",
+  "thu",
+  "fri",
+  "sat",
+  "sun"
+];
+var maxBulkShiftEmployees = 100;
+var punchTypes = ["check_in", "check_out"];
+var leaveScopes = ["full_day", "shift"];
+var leaveStatuses = [
+  "pending",
+  "approved",
+  "rejected",
+  "cancelled"
+];
 
 // worker/employeeSettings.ts
 async function readEmployeeSettings(db, businessId) {
@@ -11457,11 +12082,1443 @@ async function manageEmployeeSettings(request, db, actor, category, id2) {
 }
 __name(manageEmployeeSettings, "manageEmployeeSettings");
 
+// worker/employeeLeave.ts
+var activeAssignments = `SELECT a.branch_id AS id FROM employee_branches a
+  JOIN branches b ON b.business_id=a.business_id AND b.id=a.branch_id AND b.is_active=1
+  JOIN employee e ON e.business_id=a.business_id AND e.id=a.employee_id AND e.status='active'
+  WHERE a.business_id=? AND a.employee_id=?`;
+async function leaveOptions(context) {
+  const [options, { settings }] = await Promise.all([
+    attendanceOptions(context),
+    readEmployeeSettings(context.db, context.actor.businessId)
+  ]);
+  return respond({
+    ...options,
+    leaveTypes: settings.leaveTypes
+  });
+}
+__name(leaveOptions, "leaveOptions");
+async function leavePeople(url, context, selectedScope) {
+  const { raw, actor } = context;
+  const scope2 = selectedScope ?? choice(url.searchParams.get("scope"), "leave scope", leaveScopes);
+  const { search, limit, offset } = attendancePage(url);
+  const allowed2 = scope2 === "shift" ? [
+    (await chooseAttendanceBranch(
+      context,
+      url.searchParams.get("branchId"),
+      true
+    )).id
+  ] : (await attendanceBranches(context)).filter((branch2) => branch2.isActive).map((branch2) => branch2.id);
+  const query = `SELECT e.id,e.employee_name AS name,e.employee_code AS code FROM employee e
+    WHERE e.business_id=? AND e.status='active' AND (e.employee_name LIKE ? ESCAPE '\\' OR e.employee_code LIKE ? ESCAPE '\\')
+    AND EXISTS (SELECT 1 FROM employee_branches eb WHERE eb.business_id=e.business_id AND eb.employee_id=e.id AND eb.branch_id IN (SELECT value FROM json_each(?)))
+    ${scope2 === "full_day" ? `AND NOT EXISTS (SELECT 1 FROM employee_branches eb JOIN branches b ON b.business_id=eb.business_id AND b.id=eb.branch_id
+      WHERE eb.business_id=e.business_id AND eb.employee_id=e.id AND b.is_active=1 AND eb.branch_id NOT IN (SELECT value FROM json_each(?)))` : ""}
+    ORDER BY e.employee_name COLLATE NOCASE,e.id LIMIT ? OFFSET ?`;
+  const branches = JSON.stringify(allowed2);
+  const { results } = await sql(
+    raw,
+    query,
+    actor.businessId,
+    search,
+    search,
+    branches,
+    ...scope2 === "full_day" ? [branches] : [],
+    limit + 1,
+    offset
+  ).all();
+  return respond({
+    employees: results.slice(0, limit),
+    hasMore: results.length > limit
+  });
+}
+__name(leavePeople, "leavePeople");
+var leaveColumns = `r.id,r.revision,r.scope,r.from_date AS fromDate,r.to_date AS toDate,r.shift_id AS shiftId,r.shift_name AS shiftName,
+  r.leave_type_id AS leaveTypeId,r.reason,r.status,r.requested_by_user_id AS requestedByUserId,
+  r.reviewed_by_user_id AS reviewedByUserId,r.reviewed_at AS reviewedAt,r.review_note AS reviewNote,
+  r.cancelled_by_user_id AS cancelledByUserId,r.cancelled_at AS cancelledAt,r.cancellation_note AS cancellationNote,r.created_at AS createdAt,
+  json_object('id',e.id,'name',e.employee_name,'code',e.employee_code) AS employeeJson,
+  (SELECT json_group_array(json_object('id',b.id,'name',b.name) ORDER BY b.name,b.id)
+    FROM leave_request_branches s JOIN branches b ON b.business_id=s.business_id AND b.id=s.branch_id
+    WHERE s.business_id=r.business_id AND s.leave_request_id=r.id) AS branchesJson`;
+var leaveAccess = `EXISTS (SELECT 1 FROM leave_request_branches s WHERE s.business_id=r.business_id AND s.leave_request_id=r.id)
+  AND NOT EXISTS (SELECT 1 FROM leave_request_branches s WHERE s.business_id=r.business_id AND s.leave_request_id=r.id
+    AND s.branch_id NOT IN (SELECT value FROM json_each(?)))`;
+function leaveView({
+  employeeJson,
+  branchesJson,
+  ...leave
+}) {
+  return {
+    ...leave,
+    employee: JSON.parse(employeeJson),
+    branches: JSON.parse(branchesJson)
+  };
+}
+__name(leaveView, "leaveView");
+async function listLeaveRequests(url, context) {
+  const { raw, actor } = context;
+  const { search, page, limit, offset } = attendancePage(url);
+  const status = url.searchParams.get("status");
+  if (status) choice(status, "leave status", leaveStatuses);
+  const allowed2 = (await attendanceBranches(context)).map(
+    (branch2) => branch2.id
+  );
+  const where = `FROM leave_request r JOIN employee e ON e.business_id=r.business_id AND e.id=r.employee_id
+    WHERE r.business_id=? AND ${leaveAccess} AND (? IS NULL OR r.status=?)
+    AND (e.employee_name LIKE ? ESCAPE '\\' OR e.employee_code LIKE ? ESCAPE '\\')`;
+  const bindings = [
+    actor.businessId,
+    JSON.stringify(allowed2),
+    status || null,
+    status || null,
+    search,
+    search
+  ];
+  const [listed, count] = await raw.batch([
+    sql(
+      raw,
+      `SELECT ${leaveColumns} ${where} ORDER BY r.created_at DESC,r.id DESC LIMIT ? OFFSET ?`,
+      ...bindings,
+      limit,
+      offset
+    ),
+    sql(raw, `SELECT count(*) AS total ${where}`, ...bindings)
+  ]);
+  const [{ total }] = count.results;
+  return respond({
+    requests: listed.results.map(leaveView),
+    page,
+    total
+  });
+}
+__name(listLeaveRequests, "listLeaveRequests");
+async function submitLeave(request, context) {
+  const { raw, actor } = context;
+  const body = await bodyOf(request);
+  const revision5 = await attendanceRevision(context);
+  const employeeId = recordId(body.employeeId, "employee");
+  const scope2 = choice(body.scope, "leave scope", leaveScopes);
+  const fromDate = dateValue(body.fromDate, "leave start date");
+  const toDate = scope2 === "shift" ? fromDate : dateValue(body.toDate, "leave end date");
+  if (toDate < fromDate || scope2 === "shift" && body.toDate && body.toDate !== fromDate)
+    invalid("Invalid leave date range.");
+  const reason = optionalText(body.reason, "leave reason");
+  const leaveTypeId = body.leaveTypeId ? recordId(body.leaveTypeId, "leave type") : null;
+  const [{ results: assignments }, { settings, encoded }, branches] = await Promise.all([
+    sql(raw, activeAssignments, actor.businessId, employeeId).all(),
+    readEmployeeSettings(raw, actor.businessId),
+    attendanceBranches(context)
+  ]);
+  if (leaveTypeId && !settings.leaveTypes.some(
+    (item) => item.id === leaveTypeId && item.isActive
+  ))
+    invalid("Select an active leave type.");
+  const eligible = branches.filter((branch2) => branch2.isActive);
+  const activeIds = assignments.map((assignment) => assignment.id);
+  let branchIds = activeIds;
+  let shiftId = null;
+  let shiftName = null;
+  let config = "employee_settings_json=?";
+  const configArgs = [encoded];
+  if (scope2 === "shift") {
+    const branch2 = await chooseAttendanceBranch(context, body.branchId, true);
+    if (!activeIds.includes(branch2.id))
+      missing("Employee assignment at this branch");
+    const template = shiftsIn(branch2.encoded).find(
+      (shift) => shift.isActive && shift.id === body.shiftId
+    );
+    if (!template) invalid("Select an active shift from this branch.");
+    branchIds = [branch2.id];
+    shiftId = template.id;
+    shiftName = template.name;
+    config += ` AND EXISTS (SELECT 1 FROM branches b WHERE b.business_id=businesses.id AND b.id=? AND b.attendance_settings_json=?)`;
+    configArgs.push(branch2.id, branch2.encoded);
+  } else {
+    if (!activeIds.some((id3) => eligible.some((branch2) => branch2.id === id3)))
+      missing("Employee");
+    if (activeIds.some((id3) => !eligible.some((branch2) => branch2.id === id3)))
+      throw new PosError(
+        403,
+        "FORBIDDEN",
+        "Full-day leave requires access to every affected branch."
+      );
+  }
+  const assignmentsJson = JSON.stringify(branchIds);
+  const id2 = newId("leave");
+  await commitAttendance(
+    context,
+    revision5,
+    branchIds,
+    [
+      sql(
+        raw,
+        `INSERT INTO leave_request(id,business_id,employee_id,scope,from_date,to_date,shift_id,shift_name,leave_type_id,reason,status,requested_by_user_id,revision)
+      VALUES (?,?,?,?,?,?,?,?,?,?,'pending',?,?)`,
+        id2,
+        actor.businessId,
+        employeeId,
+        scope2,
+        fromDate,
+        toDate,
+        shiftId,
+        shiftName,
+        leaveTypeId,
+        reason,
+        actor.userId,
+        newId("rev")
+      ),
+      sql(
+        raw,
+        `INSERT INTO leave_request_branches(business_id,leave_request_id,branch_id) SELECT ?,?,value FROM json_each(?)`,
+        actor.businessId,
+        id2,
+        assignmentsJson
+      )
+    ],
+    `${config} AND NOT EXISTS (SELECT value FROM json_each(?) EXCEPT ${activeAssignments})
+    ${scope2 === "full_day" ? `AND NOT EXISTS (${activeAssignments} EXCEPT SELECT value FROM json_each(?))` : ""}`,
+    [
+      ...configArgs,
+      assignmentsJson,
+      actor.businessId,
+      employeeId,
+      ...scope2 === "full_day" ? [actor.businessId, employeeId, assignmentsJson] : []
+    ]
+  );
+  return respond({ id: id2 }, 201);
+}
+__name(submitLeave, "submitLeave");
+async function reviewLeave(request, context, id2) {
+  const { raw, actor } = context;
+  const body = await bodyOf(request);
+  const attendanceVersion = await attendanceRevision(context);
+  const allowed2 = (await attendanceBranches(context)).map(
+    (branch2) => branch2.id
+  );
+  const stored = await sql(
+    raw,
+    `SELECT ${leaveColumns} FROM leave_request r JOIN employee e ON e.business_id=r.business_id AND e.id=r.employee_id
+    WHERE r.business_id=? AND r.id=? AND ${leaveAccess}`,
+    actor.businessId,
+    id2,
+    JSON.stringify(allowed2)
+  ).first();
+  if (!stored) missing("Leave request");
+  if (stored.revision !== body.revision)
+    conflict("This leave request changed. Refresh and try again.");
+  const leave = leaveView(stored);
+  const branchIds = leave.branches.map((branch2) => branch2.id);
+  const status = choice(body.status, "leave decision", [
+    "approved",
+    "rejected",
+    "cancelled"
+  ]);
+  const note = optionalText(body.note, "decision note");
+  if (leave.status !== "pending" && !(status === "cancelled" && leave.status === "approved"))
+    conflict("This leave request can no longer be changed.");
+  if (status === "approved") {
+    const ids = JSON.stringify(branchIds);
+    const [overlap2, marks] = await raw.batch([
+      sql(
+        raw,
+        `SELECT 1 FROM leave_request r JOIN leave_request_branches b ON b.business_id=r.business_id AND b.leave_request_id=r.id
+        WHERE r.business_id=? AND r.employee_id=? AND r.status='approved' AND r.from_date<=? AND r.to_date>=?
+        AND b.branch_id IN (SELECT value FROM json_each(?)) AND (? IS NULL OR r.shift_id IS NULL OR r.shift_id=?) LIMIT 1`,
+        actor.businessId,
+        leave.employee.id,
+        leave.toDate,
+        leave.fromDate,
+        ids,
+        leave.shiftId,
+        leave.shiftId
+      ),
+      sql(
+        raw,
+        `SELECT 1 FROM attendance a WHERE a.business_id=? AND a.employee_id=? AND a.work_date BETWEEN ? AND ?
+        AND a.branch_id IN (SELECT value FROM json_each(?)) AND (a.day_off=1 OR EXISTS (
+          SELECT 1 FROM attendance_shift s WHERE s.business_id=a.business_id AND s.attendance_id=a.id AND s.is_recorded=1
+          AND (s.status='present' OR s.day_off=1) AND (? IS NULL OR s.shift_id=?))) LIMIT 1`,
+        actor.businessId,
+        leave.employee.id,
+        leave.fromDate,
+        leave.toDate,
+        ids,
+        leave.shiftId,
+        leave.shiftId
+      )
+    ]);
+    if (overlap2.results.length)
+      conflict(
+        "An approved leave request already covers this assignment and date."
+      );
+    if (marks.results.length)
+      conflict(
+        "Resolve existing Present or Day Off marks before approving this leave request."
+      );
+  }
+  const audit2 = status === "cancelled" ? "cancelled_by_user_id=?,cancelled_at=CURRENT_TIMESTAMP,cancellation_note=?" : "reviewed_by_user_id=?,reviewed_at=CURRENT_TIMESTAMP,review_note=?";
+  await commitAttendance(context, attendanceVersion, branchIds, [
+    sql(
+      raw,
+      `UPDATE leave_request SET status=?,revision=?,${audit2} WHERE business_id=? AND id=?`,
+      status,
+      newId("rev"),
+      actor.userId,
+      note,
+      actor.businessId,
+      id2
+    )
+  ]);
+  return respond({ status });
+}
+__name(reviewLeave, "reviewLeave");
+
+// worker/employeeShiftAssignments.ts
+var activeShiftIds = /* @__PURE__ */ __name((branch2) => JSON.stringify(
+  shiftsIn(branch2.encoded).filter((shift) => shift.isActive).map((shift) => shift.id)
+), "activeShiftIds");
+function scheduledAssignments(workDate, shiftIds) {
+  return `s.effective_from<=${workDate} AND (s.effective_to IS NULL OR s.effective_to>=${workDate})
+    AND (s.retired_on IS NULL OR s.retired_on>${workDate})
+    AND (s.weekdays_mask & (1 << ((CAST(strftime('%w',${workDate}) AS INTEGER)+6)%7)))<>0
+    AND s.shift_id IN (SELECT value FROM json_each(${shiftIds}))
+    AND (s.retired_on IS NOT NULL OR EXISTS (
+      SELECT 1 FROM employee_branches eb JOIN employee e ON e.business_id=eb.business_id AND e.id=eb.employee_id
+      WHERE eb.business_id=s.business_id AND eb.branch_id=s.branch_id AND eb.employee_id=s.employee_id AND e.status='active'))`;
+}
+__name(scheduledAssignments, "scheduledAssignments");
+var columns = `s.id,s.employee_id AS employeeId,s.shift_id AS shiftId,s.shift_name AS shiftName,
+  s.weekdays_mask AS weekdaysMask,s.effective_from AS effectiveFrom,s.effective_to AS effectiveTo,s.retired_on AS retiredOn,s.revision`;
+var branchMembership = `NOT EXISTS (SELECT 1 FROM json_each(?) selected WHERE NOT EXISTS (
+  SELECT 1 FROM employee_branches eb JOIN employee e ON e.business_id=eb.business_id AND e.id=eb.employee_id
+  WHERE eb.business_id=? AND eb.branch_id=? AND eb.employee_id=selected.value AND e.status='active'))`;
+async function listShiftAssignments(url, context) {
+  const branch2 = await chooseAttendanceBranch(
+    context,
+    url.searchParams.get("branchId")
+  );
+  return assignmentPage(url, context, { branchId: branch2.id });
+}
+__name(listShiftAssignments, "listShiftAssignments");
+function listEmployeeShiftAssignments(url, context, employeeId) {
+  return assignmentPage(url, context, { employeeId });
+}
+__name(listEmployeeShiftAssignments, "listEmployeeShiftAssignments");
+async function assignmentPage(url, { db, raw, actor, readOnly }, scope2) {
+  const byBranch = "branchId" in scope2;
+  const database = byBranch ? raw : db;
+  const { page, limit, offset, search } = attendancePage(url);
+  const query = `FROM employee_shift_assignment s JOIN employee e ON e.business_id=s.business_id AND e.id=s.employee_id
+    JOIN branches b ON b.business_id=s.business_id AND b.id=s.branch_id
+    LEFT JOIN employee_branches eb ON eb.business_id=s.business_id AND eb.branch_id=s.branch_id AND eb.employee_id=s.employee_id
+    WHERE s.business_id=? AND ${byBranch ? "s.branch_id=? AND (e.employee_name LIKE ? ESCAPE '\\' OR e.employee_code LIKE ? ESCAPE '\\')" : "s.employee_id=?"}`;
+  const bindings = [
+    actor.businessId,
+    ...byBranch ? [scope2.branchId, search, search] : [scope2.employeeId]
+  ];
+  const now = bookingDateAt(Date.now(), actor.timezone);
+  const [listed, count] = await database.batch([
+    sql(
+      database,
+      `SELECT ${columns},e.employee_name AS name,e.employee_code AS code,b.id AS branchId,b.name AS branchName,
+      (SELECT template.value->>'name' FROM json_each(b.attendance_settings_json,'$.shifts') template WHERE template.value->>'id'=s.shift_id) AS templateName,
+      (b.is_active=1 AND e.status='active' AND eb.employee_id IS NOT NULL) AS eligible
+      ${query} ORDER BY (s.retired_on IS NOT NULL OR COALESCE(s.effective_to<?,0)),e.employee_name COLLATE NOCASE,s.effective_from DESC,s.shift_name COLLATE NOCASE,s.id LIMIT ? OFFSET ?`,
+      ...bindings,
+      now,
+      limit,
+      offset
+    ),
+    sql(database, `SELECT count(*) AS total ${query}`, ...bindings)
+  ]);
+  const assignments = listed.results.map(
+    ({
+      employeeId,
+      name,
+      code,
+      branchId,
+      branchName,
+      templateName,
+      eligible,
+      weekdaysMask,
+      ...row
+    }) => ({
+      ...row,
+      shiftName: templateName ?? row.shiftName,
+      employee: { id: employeeId, name, code },
+      branch: { id: branchId, name: branchName },
+      weekdays: shiftWeekdays.filter(
+        (_, index) => (weekdaysMask & 1 << index) !== 0
+      ),
+      canEdit: !readOnly && Boolean(eligible && !row.retiredOn)
+    })
+  );
+  return respond({
+    assignments,
+    page,
+    total: count.results[0].total
+  });
+}
+__name(assignmentPage, "assignmentPage");
+var dayMilliseconds = 864e5;
+var timestamp = /* @__PURE__ */ __name((date2) => Date.parse(`${date2}T00:00:00Z`), "timestamp");
+var inclusiveEnd = /* @__PURE__ */ __name((date2) => date2 ? timestamp(date2) + dayMilliseconds : Infinity, "inclusiveEnd");
+function includesWeekday(start, end, mask) {
+  for (let day = 0; day < 7 && start < end; day++, start += dayMilliseconds) {
+    const weekday = (new Date(start).getUTCDay() + 6) % 7;
+    if (mask & 1 << weekday) return true;
+  }
+  return false;
+}
+__name(includesWeekday, "includesWeekday");
+function scheduleInput(body) {
+  const effectiveFrom = dateValue(body.effectiveFrom, "start date");
+  const effectiveTo = body.effectiveTo ? dateValue(body.effectiveTo, "end date") : null;
+  if (effectiveTo && effectiveTo < effectiveFrom)
+    invalid("End date must be on or after the start date.");
+  const weekdays = new Set(
+    list(body.weekdays, "weekdays", 7).map(
+      (day) => choice(day, "weekday", shiftWeekdays)
+    )
+  );
+  if (!weekdays.size) invalid("Select at least one weekday.");
+  const weekdaysMask = shiftWeekdays.reduce(
+    (mask, day, index) => weekdays.has(day) ? mask | 1 << index : mask,
+    0
+  );
+  if (!includesWeekday(
+    timestamp(effectiveFrom),
+    inclusiveEnd(effectiveTo),
+    weekdaysMask
+  ))
+    invalid("Select a weekday that occurs within the effective dates.");
+  return { effectiveFrom, effectiveTo, weekdaysMask };
+}
+__name(scheduleInput, "scheduleInput");
+async function saveShiftAssignments(request, url, context, id2, bulk = false) {
+  const { raw, actor } = context;
+  const body = await bodyOf(request);
+  const branchId = url.searchParams.get("branchId");
+  const version = await attendanceRevision(context);
+  const branch2 = await chooseAttendanceBranch(context, branchId, true);
+  const prior = id2 ? await sql(
+    raw,
+    `SELECT ${columns} FROM employee_shift_assignment s WHERE s.business_id=? AND s.branch_id=? AND s.id=?`,
+    actor.businessId,
+    branch2.id,
+    id2
+  ).first() : null;
+  if (id2 && !prior) missing("Shift assignment");
+  if (prior && (prior.revision !== body.revision || prior.retiredOn))
+    conflict("This shift assignment changed. Refresh and try again.");
+  const allEmployees = bulk && body.allEmployees === true;
+  if (bulk && (allEmployees ? body.employeeIds !== void 0 : body.excludedEmployeeIds !== void 0 || body.allEmployees !== void 0 && body.allEmployees !== false))
+    invalid("Choose one way to select employees.");
+  let employeeIds;
+  if (allEmployees) {
+    const excluded = body.excludedEmployeeIds ?? [];
+    if (!Array.isArray(excluded)) invalid("Invalid excluded employees.");
+    const { results } = await sql(
+      raw,
+      `SELECT e.id FROM employee_branches eb
+        JOIN employee e ON e.business_id=eb.business_id AND e.id=eb.employee_id
+        WHERE eb.business_id=? AND eb.branch_id=? AND e.status='active'
+        AND e.id NOT IN (SELECT value FROM json_each(?))`,
+      actor.businessId,
+      branch2.id,
+      JSON.stringify(excluded.map((item) => recordId(item, "employee")))
+    ).all();
+    employeeIds = results.map(({ id: id3 }) => id3);
+  } else if (bulk) {
+    employeeIds = list(body.employeeIds, "employees", maxBulkShiftEmployees).map(
+      (item) => recordId(item, "employee")
+    );
+  } else {
+    employeeIds = [prior?.employeeId ?? recordId(body.employeeId, "employee")];
+  }
+  if (!employeeIds.length) invalid("Select at least one employee.");
+  if (new Set(employeeIds).size !== employeeIds.length)
+    invalid("Select distinct employees.");
+  const employeesJson = JSON.stringify(employeeIds);
+  const eligibleArgs = [employeesJson, actor.businessId, branch2.id];
+  if (!await sql(
+    raw,
+    `SELECT 1 WHERE ${branchMembership}`,
+    ...eligibleArgs
+  ).first())
+    missing("Active employee assigned to this branch");
+  const guard = `${branchMembership} AND EXISTS (SELECT 1 FROM branches b WHERE b.business_id=? AND b.id=? AND b.is_active=1 AND b.attendance_settings_json=?)`;
+  const guardArgs = [
+    ...eligibleArgs,
+    actor.businessId,
+    branch2.id,
+    branch2.encoded
+  ];
+  if (prior && body.action === "end") {
+    const today2 = bookingDateAt(Date.now(), actor.timezone);
+    if (prior.effectiveTo && prior.effectiveTo < today2)
+      conflict("This shift assignment has already ended.");
+    await commitAttendance(
+      context,
+      version,
+      [branch2.id],
+      [
+        sql(
+          raw,
+          `UPDATE employee_shift_assignment
+      SET retired_on=?,revision=?,updated_by_user_id=?,updated_at=CURRENT_TIMESTAMP WHERE business_id=? AND branch_id=? AND id=?`,
+          today2,
+          newId("rev"),
+          actor.userId,
+          actor.businessId,
+          branch2.id,
+          id2
+        )
+      ],
+      guard,
+      guardArgs
+    );
+    return respond({ saved: 1 });
+  }
+  const shiftIds = prior ? [prior.shiftId] : list(body.shiftIds, "shifts", 100).map(
+    (shift) => recordId(shift, "shift")
+  );
+  if (!shiftIds.length || new Set(shiftIds).size !== shiftIds.length)
+    invalid("Select distinct shifts.");
+  const templates = new Map(
+    shiftsIn(branch2.encoded).filter((shift) => shift.isActive).map((shift) => [shift.id, shift])
+  );
+  if (!prior && shiftIds.some((shift) => !templates.has(shift)))
+    invalid("Select active shifts from this branch.");
+  const schedule = scheduleInput(body);
+  const overlaps = await sql(
+    raw,
+    `SELECT ${columns} FROM employee_shift_assignment s
+    WHERE s.business_id=? AND s.branch_id=? AND s.employee_id IN (SELECT value FROM json_each(?))
+    AND s.id<>? AND s.shift_id IN (SELECT value FROM json_each(?))
+    AND (s.weekdays_mask & ?)<>0 AND (? IS NULL OR s.effective_from<=?)
+    AND (s.effective_to IS NULL OR s.effective_to>=?)
+    AND (s.retired_on IS NULL OR s.retired_on>?)`,
+    actor.businessId,
+    branch2.id,
+    employeesJson,
+    prior?.id ?? "",
+    JSON.stringify(shiftIds),
+    schedule.weekdaysMask,
+    schedule.effectiveTo,
+    schedule.effectiveTo,
+    schedule.effectiveFrom,
+    schedule.effectiveFrom
+  ).all();
+  const skippedShifts = /* @__PURE__ */ new Map();
+  for (const row of overlaps.results) {
+    if (!includesWeekday(
+      Math.max(
+        timestamp(schedule.effectiveFrom),
+        timestamp(row.effectiveFrom)
+      ),
+      Math.min(
+        inclusiveEnd(schedule.effectiveTo),
+        inclusiveEnd(row.effectiveTo),
+        row.retiredOn ? timestamp(row.retiredOn) : Infinity
+      ),
+      schedule.weekdaysMask & row.weekdaysMask
+    ))
+      continue;
+    if (!bulk)
+      conflict(
+        "A shift assignment already covers these weekdays and dates.",
+        "SHIFT_ASSIGNMENT_OVERLAP"
+      );
+    const skipped2 = skippedShifts.get(row.employeeId) ?? /* @__PURE__ */ new Set();
+    skipped2.add(row.shiftId);
+    skippedShifts.set(row.employeeId, skipped2);
+  }
+  const skipped = [...skippedShifts.values()].reduce(
+    (count, shifts) => count + shifts.size,
+    0
+  );
+  const saved = employeeIds.length * shiftIds.length - skipped;
+  if (!saved)
+    return respond({ saved, skipped });
+  const statement = prior ? sql(
+    raw,
+    `UPDATE employee_shift_assignment SET weekdays_mask=?,effective_from=?,effective_to=?,revision=?,
+    updated_by_user_id=?,updated_at=CURRENT_TIMESTAMP WHERE business_id=? AND branch_id=? AND id=?`,
+    schedule.weekdaysMask,
+    schedule.effectiveFrom,
+    schedule.effectiveTo,
+    newId("rev"),
+    actor.userId,
+    actor.businessId,
+    branch2.id,
+    prior.id
+  ) : sql(
+    raw,
+    `INSERT INTO employee_shift_assignment(id,business_id,branch_id,employee_id,shift_id,shift_name,weekdays_mask,effective_from,effective_to,revision,created_by_user_id,updated_by_user_id)
+      SELECT 'esa_' || lower(hex(randomblob(16))),?,?,employee.value->>'id',shift.value->>'id',shift.value->>'name',?,?,?,?,?,?
+      FROM json_each(?) employee CROSS JOIN json_each(?) shift
+      WHERE shift.value->>'id' NOT IN (SELECT value FROM json_each(employee.value,'$.skipped'))`,
+    actor.businessId,
+    branch2.id,
+    schedule.weekdaysMask,
+    schedule.effectiveFrom,
+    schedule.effectiveTo,
+    newId("rev"),
+    actor.userId,
+    actor.userId,
+    JSON.stringify(
+      employeeIds.map((id3) => ({
+        id: id3,
+        skipped: [...skippedShifts.get(id3) ?? []]
+      }))
+    ),
+    JSON.stringify(
+      shiftIds.map((shiftId) => ({
+        id: shiftId,
+        name: templates.get(shiftId).name
+      }))
+    )
+  );
+  await commitAttendance(
+    context,
+    version,
+    [branch2.id],
+    [statement],
+    guard,
+    guardArgs
+  );
+  return respond(
+    bulk ? { saved, skipped } : { saved },
+    prior ? 200 : 201
+  );
+}
+__name(saveShiftAssignments, "saveShiftAssignments");
+async function adminShiftAssignments(request, url, suffix, context) {
+  const tail = suffix.slice("/attendance/shift-assignments".length);
+  if (request.method === "GET") {
+    if (!tail) return listShiftAssignments(url, context);
+    if (tail === "/options") return respond(await attendanceOptions(context));
+    if (tail === "/people") return leavePeople(url, context, "shift");
+  }
+  if (!tail && request.method === "POST")
+    return saveShiftAssignments(request, url, context);
+  if (tail === "/bulk" && request.method === "POST")
+    return saveShiftAssignments(request, url, context, void 0, true);
+  if (/^\/[a-zA-Z0-9_-]{1,80}$/.test(tail) && request.method === "PATCH")
+    return saveShiftAssignments(request, url, context, tail.slice(1));
+  return respond({ error: "Method not allowed" }, 405);
+}
+__name(adminShiftAssignments, "adminShiftAssignments");
+
+// worker/attendanceDays.ts
+function groupBy(items, key) {
+  const grouped = /* @__PURE__ */ new Map();
+  for (const item of items) {
+    const id2 = key(item);
+    const group = grouped.get(id2);
+    if (group) group.push(item);
+    else grouped.set(id2, [item]);
+  }
+  return grouped;
+}
+__name(groupBy, "groupBy");
+function activePunches(logs) {
+  const corrected = new Set(logs.map((log) => log.correctionOfId));
+  return logs.flatMap(
+    ({ id: id2, type, occurredAt }) => type === "void" || !occurredAt || corrected.has(id2) ? [] : [{ id: id2, type, occurredAt }]
+  ).sort((left, right) => left.occurredAt.localeCompare(right.occurredAt));
+}
+__name(activePunches, "activePunches");
+function punchSummary(punches) {
+  let minutes = 0;
+  let checkIn;
+  let lastTime = "";
+  for (const punch of punches) {
+    if (punch.occurredAt <= lastTime || punch.type === "check_in" === Boolean(checkIn))
+      invalid(
+        "Punches must alternate check-in and check-out, with each time later than the previous one."
+      );
+    if (punch.type === "check_in") checkIn = punch.occurredAt;
+    else {
+      minutes += Math.floor(
+        (Date.parse(punch.occurredAt) - Date.parse(checkIn)) / 6e4
+      );
+      checkIn = void 0;
+    }
+    lastTime = punch.occurredAt;
+  }
+  return { workedMinutes: minutes, missingCheckout: Boolean(checkIn) };
+}
+__name(punchSummary, "punchSummary");
+async function readDayRecords({ raw, actor }, branchId, workDate, employeeIds, includeLogs = true) {
+  const dateBindings = [actor.businessId, branchId, workDate];
+  const ids = JSON.stringify(employeeIds);
+  const dayFilter = "a.business_id=? AND a.branch_id=? AND a.work_date=? AND a.employee_id IN (SELECT value FROM json_each(?))";
+  const [days, shifts, leave, logs] = await raw.batch([
+    sql(
+      raw,
+      `SELECT a.id,a.employee_id AS employeeId,a.revision,a.day_off AS dayOff,a.note,
+      a.check_in_time AS checkInTime,a.check_out_time AS checkOutTime,a.is_late_check_in AS isLateCheckIn,a.is_early_check_out AS isEarlyCheckOut
+      FROM attendance a WHERE ${dayFilter}`,
+      ...dateBindings,
+      ids
+    ),
+    sql(
+      raw,
+      `SELECT s.id,s.shift_id AS shiftId,s.shift_name AS name,s.scheduled_start_at AS scheduledStartAt,
+      s.scheduled_end_at AS scheduledEndAt,CASE WHEN s.day_off=1 THEN 'day_off' ELSE s.status END AS status,
+      s.note,s.attendance_id AS attendanceId,s.is_recorded AS isRecorded
+      FROM attendance_shift s JOIN attendance a ON a.business_id=s.business_id AND a.id=s.attendance_id
+      WHERE ${dayFilter} ORDER BY s.scheduled_start_at,s.shift_id`,
+      ...dateBindings,
+      ids
+    ),
+    sql(
+      raw,
+      `SELECT r.employee_id AS employeeId,r.shift_id AS shiftId,r.shift_name AS shiftName FROM leave_request r
+      JOIN leave_request_branches b ON b.business_id=r.business_id AND b.leave_request_id=r.id
+      WHERE r.business_id=? AND b.branch_id=? AND r.from_date<=? AND r.to_date>=? AND r.status='approved'
+      AND r.employee_id IN (SELECT value FROM json_each(?))`,
+      ...dateBindings,
+      workDate,
+      ids
+    ),
+    ...includeLogs ? [
+      sql(
+        raw,
+        `SELECT l.id,l.attendance_shift_id AS shiftId,l.event_type AS type,l.occurred_at AS occurredAt,
+      l.recorded_by_user_id AS recordedByUserId,l.created_at AS createdAt,l.correction_of_id AS correctionOfId,l.note,l.attendance_id AS attendanceId
+      FROM attendance_log l JOIN attendance a ON a.business_id=l.business_id AND a.id=l.attendance_id
+      WHERE ${dayFilter} ORDER BY l.created_at,l.rowid`,
+        ...dateBindings,
+        ids
+      )
+    ] : []
+  ]);
+  return {
+    days: new Map(
+      days.results.map((day) => [day.employeeId, day])
+    ),
+    shifts: groupBy(
+      shifts.results,
+      (shift) => shift.attendanceId
+    ),
+    logs: groupBy(
+      logs?.results ?? [],
+      (log) => log.attendanceId
+    ),
+    leave: groupBy(leave.results, (item) => item.employeeId)
+  };
+}
+__name(readDayRecords, "readDayRecords");
+function coverageOf(items = []) {
+  return {
+    allDay: items.some((item) => item.shiftId === null),
+    shifts: items.flatMap(
+      (item) => item.shiftId && item.shiftName ? [{ id: item.shiftId, name: item.shiftName }] : []
+    )
+  };
+}
+__name(coverageOf, "coverageOf");
+var assigned = `EXISTS (SELECT 1 FROM employee_branches eb WHERE eb.business_id=e.business_id AND eb.employee_id=e.id AND eb.branch_id=?)`;
+var isPastWorkDate = /* @__PURE__ */ __name((workDate, timezone) => workDate < bookingDateAt(Date.now(), timezone), "isPastWorkDate");
+var approvedLeave = `WITH approved_leave AS (
+    SELECT r.employee_id,r.shift_id,r.shift_name FROM leave_request r
+    JOIN leave_request_branches b ON b.business_id=r.business_id AND b.leave_request_id=r.id
+    WHERE r.business_id=?1 AND b.branch_id=?2 AND r.from_date<=?3 AND r.to_date>=?3 AND r.status='approved'
+  )`;
+function attendanceStatusQuery(oneEmployee = false) {
+  return `${approvedLeave}, scheduled_shifts AS (
+    SELECT DISTINCT s.employee_id,s.shift_id FROM employee_shift_assignment s
+    WHERE s.business_id=?1 AND s.branch_id=?2 AND ${scheduledAssignments("?3", "?4")}${oneEmployee ? " AND s.employee_id=?5" : ""}
+  ), attendance_status AS (
+    SELECT e.id,e.employee_name AS name,e.employee_code AS code,
+      (e.status='active' AND assignment.employee_id IS NOT NULL) AS activeAssignment,
+      (SELECT json_group_array(q.shift_id ORDER BY q.shift_id) FROM scheduled_shifts q WHERE q.employee_id=e.id) AS schedule,
+      CASE
+        WHEN a.day_off=1 THEN 'day_off'
+        WHEN EXISTS (SELECT 1 FROM attendance_shift s WHERE s.business_id=e.business_id AND s.attendance_id=a.id AND s.is_recorded=1 AND s.status='present') THEN 'present'
+        WHEN EXISTS (SELECT 1 FROM approved_leave l WHERE l.employee_id=e.id AND l.shift_id IS NULL)
+          AND (a.id IS NOT NULL OR EXISTS (SELECT 1 FROM scheduled_shifts q WHERE q.employee_id=e.id)) THEN 'on_leave'
+        WHEN EXISTS (SELECT 1 FROM attendance_shift s WHERE s.business_id=e.business_id AND s.attendance_id=a.id AND s.is_recorded=1 AND s.day_off=0
+          AND NOT EXISTS (SELECT 1 FROM approved_leave l WHERE l.employee_id=e.id AND l.shift_id=s.shift_id)) THEN 'absent'
+        WHEN EXISTS (SELECT 1 FROM approved_leave l WHERE l.employee_id=e.id AND (
+          EXISTS (SELECT 1 FROM scheduled_shifts q WHERE q.employee_id=e.id AND q.shift_id=l.shift_id)
+          OR EXISTS (SELECT 1 FROM attendance_shift s WHERE s.business_id=e.business_id AND s.attendance_id=a.id AND s.is_recorded=1 AND s.shift_id=l.shift_id))) THEN 'on_leave'
+        WHEN EXISTS (SELECT 1 FROM attendance_shift s WHERE s.business_id=e.business_id AND s.attendance_id=a.id AND s.is_recorded=1 AND s.day_off=1) THEN 'day_off'
+        WHEN EXISTS (SELECT 1 FROM scheduled_shifts q WHERE q.employee_id=e.id) THEN 'unmarked'
+        ELSE 'not_scheduled'
+      END AS status
+    FROM employee e
+    LEFT JOIN employee_branches assignment ON assignment.business_id=e.business_id AND assignment.employee_id=e.id AND assignment.branch_id=?2
+    LEFT JOIN attendance a ON a.business_id=e.business_id AND a.employee_id=e.id AND a.branch_id=?2 AND a.work_date=?3
+    WHERE e.business_id=?1
+      AND ${oneEmployee ? "e.id=?5" : `((e.status='active' AND assignment.employee_id IS NOT NULL) OR a.id IS NOT NULL
+        OR EXISTS (SELECT 1 FROM scheduled_shifts q WHERE q.employee_id=e.id)
+        OR EXISTS (SELECT 1 FROM approved_leave l WHERE l.employee_id=e.id))`}
+  )`;
+}
+__name(attendanceStatusQuery, "attendanceStatusQuery");
+async function employeeTodayAttendance(url, context, employee) {
+  const { raw, actor } = context;
+  const assignedIds = new Set(JSON.parse(employee.branchIdsJson));
+  const visible = (await attendanceBranches(context)).filter(
+    (branch3) => assignedIds.has(branch3.id)
+  );
+  const preferred = url.searchParams.get("branchId");
+  const branch2 = visible.find((item) => item.id === preferred) ?? visible.find((item) => item.id === employee.primaryBranchId) ?? visible[0];
+  if (!branch2) return respond(null);
+  const workDate = bookingDateAt(Date.now(), actor.timezone);
+  const status = await sql(
+    raw,
+    `${attendanceStatusQuery(true)} SELECT status FROM attendance_status`,
+    actor.businessId,
+    branch2.id,
+    workDate,
+    activeShiftIds(branch2),
+    employee.id
+  ).first("status");
+  return respond({
+    workDate,
+    branch: { id: branch2.id, name: branch2.name },
+    status: status ?? "not_scheduled"
+  });
+}
+__name(employeeTodayAttendance, "employeeTodayAttendance");
+async function listAttendanceDays(url, context) {
+  const { raw, actor, readOnly } = context;
+  const branch2 = await chooseAttendanceBranch(
+    context,
+    url.searchParams.get("branchId")
+  );
+  const workDate = dateValue(url.searchParams.get("workDate"));
+  const templates = shiftsIn(branch2.encoded);
+  const includePunches = url.searchParams.get("punches") !== "0";
+  const { page, limit, offset, search } = attendancePage(url);
+  const statuses = url.searchParams.getAll("status").filter(Boolean);
+  if (statuses.length > attendanceStatuses.length)
+    invalid("Too many attendance status filters.");
+  const statusFilter = statuses.length ? JSON.stringify(
+    statuses.map(
+      (status) => choice(status, "attendance status", attendanceStatuses)
+    )
+  ) : null;
+  const matches = attendanceStatusQuery();
+  const filter2 = `(?6 IS NULL OR status IN (SELECT value FROM json_each(?6))) AND (name LIKE ?5 ESCAPE '\\' OR code LIKE ?5 ESCAPE '\\')`;
+  const dateBindings = [actor.businessId, branch2.id, workDate];
+  const bindings = [
+    ...dateBindings,
+    activeShiftIds(branch2),
+    search,
+    statusFilter
+  ];
+  const [employees, summary, history] = await raw.batch([
+    sql(
+      raw,
+      `${matches} SELECT * FROM attendance_status WHERE ${filter2} ORDER BY name COLLATE NOCASE,id LIMIT ?7 OFFSET ?8`,
+      ...bindings,
+      limit,
+      offset
+    ),
+    sql(
+      raw,
+      `${matches} SELECT status,count(*) AS count,SUM(CASE WHEN ${filter2} THEN 1 ELSE 0 END) AS matched
+      FROM attendance_status GROUP BY status`,
+      ...bindings
+    ),
+    sql(
+      raw,
+      `${approvedLeave} SELECT id,MIN(name) AS name FROM (
+      SELECT s.shift_id AS id,s.shift_name AS name FROM attendance_shift s
+      JOIN attendance a ON a.business_id=s.business_id AND a.id=s.attendance_id
+      WHERE a.business_id=?1 AND a.branch_id=?2 AND a.work_date=?3 AND s.is_recorded=1
+      UNION ALL SELECT shift_id,shift_name FROM approved_leave WHERE shift_id IS NOT NULL
+    ) GROUP BY id ORDER BY name COLLATE NOCASE,id`,
+      ...dateBindings
+    )
+  ]);
+  const entries = employees.results;
+  const employeeIds = entries.map((row) => row.id);
+  const [records2, photoRows] = await Promise.all([
+    readDayRecords(context, branch2.id, workDate, employeeIds, includePunches),
+    sql(
+      context.db,
+      `SELECT id FROM employee WHERE business_id=? AND photo_id IS NOT NULL
+      AND id IN (SELECT value FROM json_each(?))`,
+      actor.businessId,
+      JSON.stringify(employeeIds)
+    ).all()
+  ]);
+  const photoIds = new Set(photoRows.results.map((row) => row.id));
+  const canBackfillBranch = !readOnly && Boolean(branch2.isActive) && isPastWorkDate(workDate, actor.timezone) && templates.some((shift) => shift.isActive);
+  const rows = entries.map(
+    ({ schedule, status, activeAssignment, ...employee }) => {
+      const day = records2.days.get(employee.id);
+      const { allDay, shifts: onLeaveShifts } = coverageOf(
+        records2.leave.get(employee.id)
+      );
+      const history2 = records2.logs.get(day?.id ?? "") ?? [];
+      const byShift = groupBy(history2, (log) => log.shiftId);
+      const shifts = (records2.shifts.get(day?.id ?? "") ?? []).filter((shift) => shift.isRecorded).map(({ isRecorded, attendanceId, ...shift }) => {
+        const punches = activePunches(byShift.get(shift.id) ?? []);
+        return { ...shift, punches, ...punchSummary(punches) };
+      });
+      const scheduledShiftIds = JSON.parse(schedule);
+      const canBackfill = canBackfillBranch && Boolean(activeAssignment);
+      return {
+        employee: { ...employee, hasPhoto: photoIds.has(employee.id) },
+        revision: day?.revision ?? null,
+        canEdit: !readOnly && Boolean(
+          day || scheduledShiftIds.length && branch2.isActive || canBackfill
+        ),
+        canBackfill,
+        status,
+        dayOff: Boolean(day?.dayOff),
+        note: day?.note ?? null,
+        shifts,
+        scheduledShiftIds,
+        onLeaveAllDay: allDay,
+        onLeaveShifts,
+        checkInTime: includePunches ? day?.checkInTime ?? null : null,
+        checkOutTime: includePunches ? day?.checkOutTime ?? null : null,
+        isLateCheckIn: !includePunches || day?.isLateCheckIn == null ? null : Boolean(day.isLateCheckIn),
+        isEarlyCheckOut: !includePunches || day?.isEarlyCheckOut == null ? null : Boolean(day.isEarlyCheckOut),
+        history: history2.map(({ attendanceId, ...item }) => item)
+      };
+    }
+  );
+  const counts = {
+    present: 0,
+    absent: 0,
+    day_off: 0,
+    on_leave: 0,
+    unmarked: 0,
+    not_scheduled: 0,
+    total: 0
+  };
+  let total = 0;
+  for (const group of summary.results) {
+    counts[group.status] = group.count;
+    counts.total += group.count;
+    total += group.matched;
+  }
+  const historicNames = new Map(
+    history.results.map((shift) => [
+      shift.id,
+      shift.name
+    ])
+  );
+  const shiftColumns2 = [];
+  for (const template of templates) {
+    if (!template.isActive && !historicNames.has(template.id)) continue;
+    shiftColumns2.push({
+      id: template.id,
+      name: historicNames.get(template.id) ?? template.name,
+      isActive: Boolean(branch2.isActive && template.isActive)
+    });
+    historicNames.delete(template.id);
+  }
+  for (const [id2, name] of historicNames)
+    shiftColumns2.push({ id: id2, name, isActive: false });
+  return respond({
+    branchId: branch2.id,
+    rows,
+    page,
+    total,
+    counts,
+    shiftColumns: shiftColumns2
+  });
+}
+__name(listAttendanceDays, "listAttendanceDays");
+function readShifts(input, marksOnly) {
+  const shifts = list(input, "shifts", 100).map((value) => {
+    const row = object(value);
+    return {
+      shiftId: recordId(row.shiftId, "shift"),
+      status: choice(row.status, "shift status", attendanceMarks),
+      note: optionalText(row.note, "shift note"),
+      punches: marksOnly ? void 0 : list(row.punches, "punches", 60)
+    };
+  });
+  if (new Set(shifts.map((shift) => shift.shiftId)).size !== shifts.length)
+    invalid("Select each shift only once.");
+  return shifts;
+}
+__name(readShifts, "readShifts");
+function readBulkMarks(body) {
+  if (body.shiftMarks === void 0) {
+    const status = choice(body.mark, "mark", attendanceMarks);
+    if (status === "day_off") return { wholeDayOff: true, marks: [] };
+    const marks2 = list(body.shiftIds, "shifts", 100).map((id2) => ({
+      shiftId: recordId(id2, "shift"),
+      status
+    }));
+    if (!marks2.length || new Set(marks2.map((mark) => mark.shiftId)).size !== marks2.length)
+      invalid("Select distinct shifts.");
+    return { wholeDayOff: false, marks: marks2 };
+  }
+  const marks = list(body.shiftMarks, "shift marks", 100).map((value) => {
+    const item = object(value);
+    return {
+      shiftId: recordId(item.shiftId, "shift"),
+      status: choice(item.status, "shift status", attendanceMarks)
+    };
+  });
+  if (!marks.length || new Set(marks.map((mark) => mark.shiftId)).size !== marks.length)
+    invalid("Select distinct shifts.");
+  return { wholeDayOff: false, marks };
+}
+__name(readBulkMarks, "readBulkMarks");
+function editPunches(drafts, existing, shift, timezone, correction) {
+  if (!drafts) return { punches: existing, changes: [] };
+  const byId = new Map(existing.map((event) => [event.id, event]));
+  const changes = [];
+  const punches = drafts.map((value) => {
+    const row = object(value);
+    const id2 = row.id ? recordId(row.id, "punch") : null;
+    const previous = id2 ? byId.get(id2) : void 0;
+    if (id2 && !previous)
+      invalid(
+        "This punch does not belong to this shift or has already been corrected."
+      );
+    if (id2) byId.delete(id2);
+    const type = choice(row.type, "punch type", punchTypes);
+    const local2 = typeof row.localTime === "string" ? row.localTime : "";
+    const [date2, time] = local2.split("T");
+    const occurredAt = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(local2) ? localInstant(date2, time, timezone) : null;
+    if (!occurredAt) invalid("Enter a valid local punch date and time.");
+    if (previous?.type === type && previous.occurredAt === occurredAt)
+      return previous;
+    if (previous && !correction)
+      invalid("Enter a reason for correcting punches.");
+    const punch = { id: newId("punch"), type, occurredAt };
+    changes.push({
+      ...punch,
+      shiftId: shift.id,
+      correctionOfId: id2,
+      note: id2 ? correction : null
+    });
+    return punch;
+  });
+  for (const id2 of byId.keys()) {
+    if (!correction) invalid("Enter a reason for correcting punches.");
+    changes.push({
+      id: newId("punch"),
+      type: "void",
+      occurredAt: null,
+      shiftId: shift.id,
+      correctionOfId: id2,
+      note: correction
+    });
+  }
+  punches.sort(
+    (left, right) => left.occurredAt.localeCompare(right.occurredAt)
+  );
+  punchSummary(punches);
+  return { punches, changes };
+}
+__name(editPunches, "editPunches");
+function plannedShift(branch2, shiftId, date2, timezone, attendanceId) {
+  const template = shiftsIn(branch2.encoded).find(
+    (shift) => shift.id === shiftId && shift.isActive
+  );
+  if (!template || !branch2.isActive)
+    invalid("Select an active shift from this branch.");
+  const scheduledStartAt = localInstant(date2, template.startTime, timezone);
+  const scheduledEndAt = localInstant(
+    template.endsNextDay ? nextDate(date2) : date2,
+    template.endTime,
+    timezone
+  );
+  if (!scheduledStartAt || !scheduledEndAt || scheduledEndAt <= scheduledStartAt)
+    invalid("This shift has an invalid schedule for the work date.");
+  return {
+    id: newId("ashift"),
+    shiftId,
+    attendanceId,
+    name: template.name,
+    scheduledStartAt,
+    scheduledEndAt
+  };
+}
+__name(plannedShift, "plannedShift");
+function dailyPunches(shifts) {
+  const ordered = shifts.filter((shift) => shift.isRecorded).sort(
+    (a, b) => a.scheduledStartAt.localeCompare(b.scheduledStartAt) || a.shiftId.localeCompare(b.shiftId)
+  );
+  const punches = ordered.flatMap((shift) => shift.punches).sort((a, b) => a.occurredAt.localeCompare(b.occurredAt));
+  const first = ordered[0];
+  const last = ordered.at(-1);
+  const firstIn = first?.punches[0];
+  const lastOut = last?.punches.at(-1);
+  return {
+    checkInTime: punches.find((punch) => punch.type === "check_in")?.occurredAt ?? null,
+    checkOutTime: punches.filter((punch) => punch.type === "check_out").at(-1)?.occurredAt ?? null,
+    isLateCheckIn: firstIn && first ? firstIn.occurredAt > first.scheduledStartAt : null,
+    isEarlyCheckOut: lastOut?.type === "check_out" && last ? lastOut.occurredAt < last.scheduledEndAt : null
+  };
+}
+__name(dailyPunches, "dailyPunches");
+async function saveAttendanceDays(request, context, bulk) {
+  const { raw, actor } = context;
+  const body = await bodyOf(request);
+  const version = await attendanceRevision(context);
+  const branch2 = await chooseAttendanceBranch(
+    context,
+    body.branchId,
+    !body.branchId
+  );
+  const workDate = dateValue(body.workDate);
+  const perEmployee = bulk && body.shiftMarks === void 0 && body.mark === void 0;
+  const marksOnly = perEmployee || body.shiftMarks !== void 0 || body.marksOnly === true;
+  const allowBackfill = body.backfill === true && marksOnly && branch2.isActive && isPastWorkDate(workDate, actor.timezone);
+  const commonMarks = bulk && !perEmployee ? readBulkMarks(body) : null;
+  const inputs = (bulk ? list(body.records, "employees", 100).map(object) : [body]).map((input) => ({
+    employeeId: recordId(input.employeeId, "employee"),
+    revision: input.revision ?? null,
+    bulkUpdate: perEmployee ? readBulkMarks({
+      shiftMarks: list(input.shiftMarks, "shift marks", 100)
+    }) : commonMarks
+  }));
+  const employeeIds = inputs.map((input) => input.employeeId);
+  if (!inputs.length || new Set(employeeIds).size !== inputs.length)
+    invalid("Select distinct employees.");
+  const [records2, schedules] = await Promise.all([
+    readDayRecords(context, branch2.id, workDate, employeeIds),
+    sql(
+      raw,
+      `SELECT DISTINCT s.employee_id AS employeeId,s.shift_id AS shiftId FROM employee_shift_assignment s
+      WHERE s.business_id=?1 AND s.branch_id=?2 AND s.employee_id IN (SELECT value FROM json_each(?4))
+        AND ${scheduledAssignments("?3", "?5")}`,
+      actor.businessId,
+      branch2.id,
+      workDate,
+      JSON.stringify(employeeIds),
+      activeShiftIds(branch2)
+    ).all()
+  ]);
+  const scheduleByEmployee = groupBy(
+    schedules.results,
+    (row) => row.employeeId
+  );
+  const newRecords = employeeIds.filter((id2) => !records2.days.has(id2));
+  if (newRecords.length && !branch2.isActive)
+    missing("Employee assignment at this active branch");
+  const needsAssignment = newRecords.filter(
+    (id2) => !scheduleByEmployee.has(id2)
+  );
+  const checkAssignments = allowBackfill ? employeeIds : needsAssignment;
+  const activeAssignments2 = new Set(
+    checkAssignments.length ? (await sql(
+      raw,
+      `SELECT e.id FROM employee e WHERE e.business_id=? AND e.status='active'
+          AND e.id IN (SELECT value FROM json_each(?)) AND ${assigned}`,
+      actor.businessId,
+      JSON.stringify(checkAssignments),
+      branch2.id
+    ).all()).results.map(({ id: id2 }) => id2) : []
+  );
+  if (needsAssignment.some((id2) => !activeAssignments2.has(id2)))
+    missing("Employee assignment at this active branch");
+  const requiredAssignments = new Set(needsAssignment);
+  const individualShifts = bulk ? [] : readShifts(body.shifts, marksOnly);
+  const correction = bulk || marksOnly ? null : optionalText(body.correctionNote, "correction reason");
+  const allLogs = [];
+  const allShifts = [];
+  const days = inputs.map((input) => {
+    const { bulkUpdate } = input;
+    const day = records2.days.get(input.employeeId);
+    if ((day?.revision ?? null) !== input.revision)
+      conflict("Attendance changed. Refresh and try again.");
+    const id2 = day?.id ?? newId("att");
+    const previous = records2.shifts.get(id2) ?? [];
+    const scheduled = new Set(
+      scheduleByEmployee.get(input.employeeId)?.map((shift) => shift.shiftId)
+    );
+    const wasRecorded = /* @__PURE__ */ __name((shiftId) => previous.some((shift) => shift.shiftId === shiftId && shift.isRecorded), "wasRecorded");
+    const byShift = groupBy(records2.logs.get(id2) ?? [], (log) => log.shiftId);
+    const snapshot = new Map(previous.map((shift) => [shift.shiftId, shift]));
+    const dayOff = bulkUpdate?.wholeDayOff ?? boolean(body.dayOff, "day off");
+    const coverage = coverageOf(records2.leave.get(input.employeeId));
+    if (dayOff && !scheduled.size && !day?.dayOff && !previous.some((shift) => shift.isRecorded))
+      conflict(
+        "This employee has no scheduled shifts on the work date.",
+        "EMPLOYEE_SHIFT_NOT_SCHEDULED"
+      );
+    if (dayOff && (coverage.allDay || coverage.shifts.some(
+      (shift) => scheduled.has(shift.id) || wasRecorded(shift.id)
+    )))
+      conflict("Cancel the approved leave before marking a day off.");
+    const drafts = /* @__PURE__ */ new Map();
+    if (bulkUpdate?.marks.length) {
+      for (const shift of previous.filter((item) => item.isRecorded))
+        drafts.set(shift.shiftId, shift);
+      if (day?.dayOff && (perEmployee || body.shiftMarks !== void 0)) {
+        for (const shiftId of scheduled) {
+          drafts.set(shiftId, {
+            shiftId,
+            status: "day_off",
+            note: null
+          });
+        }
+      }
+      for (const { shiftId, status } of bulkUpdate.marks)
+        drafts.set(shiftId, {
+          shiftId,
+          status,
+          note: snapshot.get(shiftId)?.note ?? null
+        });
+    } else if (!bulk) {
+      for (const shift of individualShifts) drafts.set(shift.shiftId, shift);
+    }
+    if (dayOff && drafts.size)
+      invalid("Clear the shift marks before marking a day off.");
+    if (!dayOff && !drafts.size && !day)
+      invalid("Select a shift or mark a day off.");
+    const edited = [];
+    for (const old of previous) {
+      if (drafts.has(old.shiftId)) continue;
+      if (!marksOnly && activePunches(byShift.get(old.id) ?? []).length)
+        conflict("Correct existing punches before clearing a shift.");
+      edited.push({ ...old, isRecorded: 0, punches: [] });
+    }
+    for (const draft of drafts.values()) {
+      const old = snapshot.get(draft.shiftId);
+      const backfill = !old?.isRecorded && !scheduled.has(draft.shiftId);
+      if (backfill) {
+        if (!allowBackfill || !activeAssignments2.has(input.employeeId))
+          conflict(
+            "This employee is not scheduled for the selected shift and work date.",
+            "EMPLOYEE_SHIFT_NOT_SCHEDULED"
+          );
+        requiredAssignments.add(input.employeeId);
+      }
+      if ((coverage.allDay || coverage.shifts.some((shift2) => shift2.id === draft.shiftId)) && (backfill || draft.status !== "absent"))
+        conflict(
+          backfill ? "Cancel the approved leave before backdating attendance for this shift." : "Cancel the approved leave before marking this shift present or Day Off."
+        );
+      const planned = old?.isRecorded ? old : plannedShift(branch2, draft.shiftId, workDate, actor.timezone, id2);
+      const template = old ?? planned;
+      const shift = {
+        ...template,
+        status: draft.status,
+        note: draft.note,
+        isRecorded: 1
+      };
+      const existingPunches = activePunches(byShift.get(shift.id) ?? []);
+      if (marksOnly) {
+        edited.push({
+          ...shift,
+          punches: draft.status === "present" ? existingPunches : []
+        });
+        continue;
+      }
+      const { punches, changes } = editPunches(
+        draft.punches,
+        existingPunches,
+        shift,
+        actor.timezone,
+        correction
+      );
+      if (draft.status !== "present" && punches.length)
+        conflict(
+          "Correct existing punches before marking a shift absent or Day Off."
+        );
+      allLogs.push(...changes);
+      edited.push({ ...shift, punches });
+    }
+    allShifts.push(...edited);
+    return {
+      id: id2,
+      employeeId: input.employeeId,
+      revision: newId("rev"),
+      dayOff,
+      note: bulk ? day?.note ?? null : optionalText(body.note, "attendance note"),
+      ...dailyPunches(edited)
+    };
+  });
+  await commitAttendance(
+    context,
+    version,
+    [branch2.id],
+    [
+      sql(
+        raw,
+        `INSERT INTO attendance(id,business_id,employee_id,branch_id,work_date,day_off,check_in_time,check_out_time,
+      is_late_check_in,is_early_check_out,note,revision,created_by_user_id,updated_by_user_id)
+      SELECT value->>'id',?,value->>'employeeId',?,?,value->>'dayOff',value->>'checkInTime',value->>'checkOutTime',
+        value->>'isLateCheckIn',value->>'isEarlyCheckOut',value->>'note',value->>'revision',?,? FROM json_each(?) WHERE true
+      ON CONFLICT(id) DO UPDATE SET day_off=excluded.day_off,check_in_time=excluded.check_in_time,check_out_time=excluded.check_out_time,
+        is_late_check_in=excluded.is_late_check_in,is_early_check_out=excluded.is_early_check_out,note=excluded.note,
+        revision=excluded.revision,updated_by_user_id=excluded.updated_by_user_id,updated_at=CURRENT_TIMESTAMP`,
+        actor.businessId,
+        branch2.id,
+        workDate,
+        actor.userId,
+        actor.userId,
+        JSON.stringify(days)
+      ),
+      sql(
+        raw,
+        `INSERT INTO attendance_shift(id,business_id,attendance_id,shift_id,shift_name,scheduled_start_at,scheduled_end_at,status,note,is_recorded,day_off)
+      SELECT value->>'id',?,value->>'attendanceId',value->>'shiftId',value->>'name',value->>'scheduledStartAt',value->>'scheduledEndAt',
+        CASE WHEN value->>'status'='day_off' THEN 'absent' ELSE value->>'status' END,
+        value->>'note',value->>'isRecorded',value->>'status'='day_off' FROM json_each(?) WHERE true
+      ON CONFLICT(attendance_id,shift_id) DO UPDATE SET status=excluded.status,note=excluded.note,is_recorded=excluded.is_recorded,day_off=excluded.day_off`,
+        actor.businessId,
+        JSON.stringify(allShifts.map(({ punches, ...shift }) => shift))
+      ),
+      ...allLogs.length ? [
+        sql(
+          raw,
+          `INSERT INTO attendance_log(id,business_id,attendance_id,attendance_shift_id,event_type,occurred_at,recorded_by_user_id,correction_of_id,note)
+      SELECT j.value->>'id',s.business_id,s.attendance_id,s.id,j.value->>'type',j.value->>'occurredAt',?,j.value->>'correctionOfId',j.value->>'note'
+      FROM json_each(?) j JOIN attendance_shift s ON s.id=j.value->>'shiftId' AND s.business_id=?`,
+          actor.userId,
+          JSON.stringify(allLogs),
+          actor.businessId
+        )
+      ] : []
+    ],
+    `EXISTS (SELECT 1 FROM branches b WHERE b.business_id=businesses.id AND b.id=? AND b.attendance_settings_json=? AND b.is_active=?)
+      AND NOT EXISTS (SELECT 1 FROM json_each(?) required WHERE NOT EXISTS (
+        SELECT 1 FROM employee e WHERE e.business_id=businesses.id AND e.id=required.value AND e.status='active' AND ${assigned}))`,
+    [
+      branch2.id,
+      branch2.encoded,
+      branch2.isActive,
+      JSON.stringify([...requiredAssignments]),
+      branch2.id
+    ]
+  );
+  return respond({ saved: days.length });
+}
+__name(saveAttendanceDays, "saveAttendanceDays");
+
+// worker/attendanceShiftSettings.ts
+async function manageAttendanceShifts(request, url, context, id2) {
+  const { actor, raw } = context;
+  requireAttendanceOwner(actor);
+  const branch2 = await chooseAttendanceBranch(
+    context,
+    url.searchParams.get("branchId")
+  );
+  const items = shiftsIn(branch2.encoded);
+  const revision5 = await digest(branch2.encoded);
+  if (request.method === "GET" && !id2) return respond({ items, revision: revision5 });
+  if (request.method !== (id2 ? "PATCH" : "POST"))
+    return respond({ error: "Method not allowed" }, 405);
+  const body = await bodyOf(request);
+  if (body.revision !== revision5)
+    conflict("Shift settings changed. Refresh and try again.");
+  const existing = items.find((item) => item.id === id2);
+  if (id2 && !existing) missing("Shift");
+  const shift = {
+    id: id2 ?? newId("ash"),
+    name: string(body.name, "shift name"),
+    startTime: timeValue(body.startTime),
+    endTime: timeValue(body.endTime),
+    endsNextDay: boolean(body.endsNextDay, "next-day flag"),
+    isActive: boolean(body.isActive, "active flag")
+  };
+  if (shift.endsNextDay ? shift.endTime > shift.startTime : shift.endTime <= shift.startTime)
+    invalid("Shift duration must be between one minute and 24 hours.");
+  if (!existing && items.length >= 100)
+    invalid("A branch can have up to 100 shift templates.");
+  if (items.some(
+    (item) => item.id !== id2 && item.name.toLowerCase() === shift.name.toLowerCase()
+  ))
+    conflict("A shift with this name already exists at this branch.");
+  const updated = items.map((item) => item.id === id2 ? shift : item);
+  if (!existing) updated.push(shift);
+  const encoded = JSON.stringify({
+    ...JSON.parse(branch2.encoded),
+    shifts: updated
+  });
+  const result = await sql(
+    raw,
+    `UPDATE branches SET attendance_settings_json=?
+    WHERE business_id=? AND id=? AND attendance_settings_json=? AND EXISTS (
+      SELECT 1 FROM memberships WHERE business_id=? AND user_id=? AND role='owner')`,
+    encoded,
+    actor.businessId,
+    branch2.id,
+    branch2.encoded,
+    actor.businessId,
+    actor.userId
+  ).run();
+  if (!result.meta.changes)
+    conflict("Shift settings or your access changed. Refresh and try again.");
+  return respond(
+    { items: updated, revision: await digest(encoded) },
+    id2 ? 200 : 201
+  );
+}
+__name(manageAttendanceShifts, "manageAttendanceShifts");
+
+// worker/adminAttendance.ts
+var shiftsRoute = /^\/settings\/shifts(?:\/([a-zA-Z0-9_-]{1,80}))?$/;
+var leaveDetail = /^\/leave\/([a-zA-Z0-9_-]{1,80})$/;
+var assignmentRoot = "/attendance/shift-assignments";
+function attendanceResourcePage(suffix) {
+  if (suffix === assignmentRoot || suffix.startsWith(`${assignmentRoot}/`))
+    return "employeeShiftAssignments";
+  if (suffix === "/attendance" || suffix.startsWith("/attendance/"))
+    return "employeeAttendance";
+  if (suffix === "/leave" || suffix.startsWith("/leave/"))
+    return "employeeLeaveRequests";
+  if (shiftsRoute.test(suffix) || suffix === "/settings/shift-branches")
+    return "employeeShiftSettings";
+}
+__name(attendanceResourcePage, "attendanceResourcePage");
+async function adminAttendance(request, url, suffix, context) {
+  requireManager(context.actor.role);
+  const method = request.method;
+  if (suffix === assignmentRoot || suffix.startsWith(`${assignmentRoot}/`))
+    return adminShiftAssignments(request, url, suffix, context);
+  if ((suffix === "/attendance/options" || suffix === "/settings/shift-branches") && method === "GET")
+    return respond(await attendanceOptions(context));
+  if (suffix === "/attendance" && method === "GET")
+    return listAttendanceDays(url, context);
+  if (suffix === "/attendance" && method === "PUT")
+    return saveAttendanceDays(request, context, false);
+  if (suffix === "/attendance/bulk" && method === "POST")
+    return saveAttendanceDays(request, context, true);
+  if (suffix === "/leave/options" && method === "GET")
+    return leaveOptions(context);
+  if (suffix === "/leave/people" && method === "GET")
+    return leavePeople(url, context);
+  if (suffix === "/leave" && method === "GET")
+    return listLeaveRequests(url, context);
+  if (suffix === "/leave" && method === "POST")
+    return submitLeave(request, context);
+  const leave = suffix.match(leaveDetail);
+  if (leave && method === "PATCH")
+    return reviewLeave(request, context, leave[1]);
+  const shifts = suffix.match(shiftsRoute);
+  if (shifts) return manageAttendanceShifts(request, url, context, shifts[1]);
+  if ([
+    "/attendance",
+    "/attendance/bulk",
+    "/attendance/options",
+    "/leave",
+    "/leave/options",
+    "/leave/people",
+    "/settings/shift-branches"
+  ].includes(suffix) || leave)
+    return respond({ error: "Method not allowed" }, 405);
+  missing("Attendance resource");
+}
+__name(adminAttendance, "adminAttendance");
+
 // worker/employeeRecords.ts
 var directoryColumns = `e.id,e.employee_code AS employeeCode,e.employee_name AS employeeName,
   (SELECT json_group_array(a.branch_id ORDER BY a.branch_id) FROM employee_branches a WHERE a.business_id=e.business_id AND a.employee_id=e.id) AS branchIdsJson,
   (SELECT a.branch_id FROM employee_branches a WHERE a.business_id=e.business_id AND a.employee_id=e.id AND a.branch_id=e.primary_branch_id) AS primaryBranchId,
-  e.department_id AS departmentId,e.position_id AS positionId,e.employment_type_id AS employmentTypeId,e.status,e.join_date AS joinDate`;
+  e.department_id AS departmentId,e.position_id AS positionId,e.employment_type_id AS employmentTypeId,e.status,e.join_date AS joinDate,
+  e.allow_pos_assignment AS allowPosAssignment`;
 var recordColumns = {
   employeeCode: "employee_code",
   employeeName: "employee_name",
@@ -11477,6 +13534,7 @@ var recordColumns = {
   reportsToEmployeeId: "reports_to_employee_id",
   joinDate: "join_date",
   status: "status",
+  allowPosAssignment: "allow_pos_assignment",
   separationDate: "separation_date",
   separationReasonId: "separation_reason_id",
   separationNote: "separation_note",
@@ -11484,14 +13542,12 @@ var recordColumns = {
   note: "note"
 };
 var recordKeys = Object.keys(recordColumns);
-function directoryRow({
-  branchIdsJson,
-  hasPhoto,
-  ...row
-}) {
+function directoryRow({ branchIdsJson, hasPhoto, allowPosAssignment, ...row }, canEdit) {
   return {
     ...row,
     hasPhoto: Boolean(hasPhoto),
+    allowPosAssignment: Boolean(allowPosAssignment),
+    canEdit,
     branchIds: JSON.parse(branchIdsJson)
   };
 }
@@ -11515,6 +13571,7 @@ async function readEmployee(db, businessId, id2) {
       "positionId",
       "employmentTypeId",
       "status",
+      "allowPosAssignment",
       "joinDate"
     ].includes(key)
   );
@@ -11530,24 +13587,24 @@ async function readEmployee(db, businessId, id2) {
   return employee;
 }
 __name(readEmployee, "readEmployee");
-var employeeWriteAccess = `EXISTS (
+var employeeWriteAccess = /* @__PURE__ */ __name((employeeId = "?") => `EXISTS (
   SELECT 1 FROM memberships m WHERE m.business_id=? AND m.user_id=? AND (
     m.role='owner' OR (m.role='manager' AND (m.branch_access_restricted=0 OR NOT EXISTS (
       SELECT 1 FROM (
-        SELECT branch_id FROM employee_branches WHERE business_id=m.business_id AND employee_id=?
+        SELECT branch_id FROM employee_branches WHERE business_id=m.business_id AND employee_id=${employeeId}
         UNION ALL SELECT value FROM json_each(?)
       ) AS assigned WHERE NOT EXISTS (
         SELECT 1 FROM user_branch_grants g WHERE g.business_id=m.business_id AND g.user_id=m.user_id AND g.branch_id=assigned.branch_id
       )
     )))
   )
-)`;
+)`, "employeeWriteAccess");
 var accessBindings = /* @__PURE__ */ __name((actor, id2, branches = []) => [actor.businessId, actor.userId, id2, JSON.stringify(branches)], "accessBindings");
 async function canEditEmployee(db, actor, id2) {
   return Boolean(
     await sql(
       db,
-      `SELECT ${employeeWriteAccess} AS allowed`,
+      `SELECT ${employeeWriteAccess()} AS allowed`,
       ...accessBindings(actor, id2)
     ).first("allowed")
   );
@@ -11584,6 +13641,7 @@ async function employeeProfile(db, rawDb, actor, employee) {
     employeeCode: fields5.employeeCode,
     employeeName: fields5.employeeName,
     status: fields5.status,
+    allowPosAssignment: Boolean(fields5.allowPosAssignment),
     branchIds: JSON.parse(branchIdsJson),
     canEdit,
     reportsTo,
@@ -11621,7 +13679,7 @@ async function branchFilter(db, businessId, url) {
   return id2;
 }
 __name(branchFilter, "branchFilter");
-async function employeeDirectory(db, actor, url) {
+async function employeeDirectory(db, rawDb, actor, url, readOnly) {
   const branch2 = await branchFilter(db, actor.businessId, url);
   const query = searchTerm(url);
   const { limit, offset, page } = pagination(url);
@@ -11683,9 +13741,22 @@ async function employeeDirectory(db, actor, url) {
     ),
     sql(db, `SELECT COUNT(*) AS total ${where}`, ...params)
   ]);
+  const entries = rows.results;
+  const editableIds = /* @__PURE__ */ new Set();
+  if (!readOnly && entries.length) {
+    const { results } = await sql(
+      rawDb,
+      `SELECT entry.value AS id FROM json_each(?) entry WHERE ${employeeWriteAccess("entry.value")}`,
+      JSON.stringify(entries.map((row) => row.id)),
+      actor.businessId,
+      actor.userId,
+      "[]"
+    ).all();
+    for (const { id: id2 } of results) editableIds.add(id2);
+  }
   const total = count.results[0]?.total ?? 0;
   return respond({
-    employees: rows.results.map(directoryRow),
+    employees: entries.map((row) => directoryRow(row, editableIds.has(row.id))),
     page,
     total,
     hasMore: offset + limit < total
@@ -11783,6 +13854,7 @@ function employeeValues(body, prior, settings) {
   );
   const joinDate = date(value("joinDate"), "join date");
   const gender = optionalText(value("gender"), "gender", 80);
+  const allowPosAssignment = Object.hasOwn(body, "allowPosAssignment") ? boolean(body.allowPosAssignment, "allow POS assignment") : prior?.allowPosAssignment === 1;
   const separationDate = status === "separated" ? date(value("separationDate"), "separation date") : null;
   if (status === "separated" && (!separationDate || joinDate && separationDate < joinDate))
     invalid("Enter a separation date on or after the join date.");
@@ -11804,6 +13876,7 @@ function employeeValues(body, prior, settings) {
     ),
     joinDate,
     status,
+    allowPosAssignment: allowPosAssignment ? 1 : 0,
     separationDate,
     separationReasonId: status === "separated" ? option("separationReasonId", "separationReasons") : null,
     separationNote: status === "separated" ? optionalText(value("separationNote"), "separation note", 2e3) : null,
@@ -11841,17 +13914,38 @@ async function saveEmployee(request, db, rawDb, actor, prior) {
   const body = await bodyOf(request);
   const id2 = prior?.id ?? newId("emp");
   if (Object.keys(body).some(
-    (key) => !Object.hasOwn(recordColumns, key) && !["branchIds", "primaryBranchId", "revision"].includes(key)
+    (key) => !Object.hasOwn(recordColumns, key) && !["branchIds", "primaryBranchId", "revision"].includes(key) && !(prior === null && ["basicSalary", "basicSalaryCurrency"].includes(key))
   ))
     invalid("The employee record contains unsupported fields.");
   if (prior && !await canEditEmployee(rawDb, actor, id2))
     employeeEditRequired();
   if (prior && body.revision !== prior.revision)
     conflict("This employee has changed. Reload and try again.");
-  const [{ settings, encoded }, branches] = await Promise.all([
-    readEmployeeSettings(db, actor.businessId),
-    employeeBranches(db, actor.businessId)
-  ]);
+  const hasSalary = !prior && body.basicSalary != null;
+  const [{ settings, encoded }, branches, businessCurrency] = await Promise.all(
+    [
+      readEmployeeSettings(db, actor.businessId),
+      employeeBranches(db, actor.businessId),
+      hasSalary ? sql(
+        rawDb,
+        "SELECT currency FROM businesses WHERE id=?",
+        actor.businessId
+      ).first("currency") : null
+    ]
+  );
+  const salaryCurrency = hasSalary ? currencyOf(businessCurrency) : null;
+  let basicSalary = null;
+  if (salaryCurrency) {
+    if (body.basicSalaryCurrency != null && body.basicSalaryCurrency !== salaryCurrency)
+      conflict(
+        "The business currency changed. Reload before entering basic salary."
+      );
+    const factor = bookingMoneyFactor(salaryCurrency);
+    const amount = body.basicSalary;
+    if (typeof amount !== "number" || amount < 0 || !hasPrecision(amount, factor))
+      invalid("Invalid basic salary.");
+    basicSalary = integer(Math.round(amount * factor), "basic salary", 0);
+  }
   const { next, primary, added } = resolveAssignments(body, prior, branches);
   const values = employeeValues(body, prior, settings);
   const reportsTo = values.reportsToEmployeeId;
@@ -11872,8 +13966,8 @@ async function saveEmployee(request, db, rawDb, actor, prior) {
   ).first("valid"))
     invalid("This reporting manager would create a reporting cycle.");
   const revision5 = newId("rev");
-  const guard = `${employeeWriteAccess}
-    AND EXISTS (SELECT 1 FROM businesses WHERE id=? AND employee_settings_json=?)
+  const guard = `${employeeWriteAccess()}
+    AND EXISTS (SELECT 1 FROM businesses WHERE id=? AND employee_settings_json=? AND (? IS NULL OR currency=?))
     AND NOT EXISTS (SELECT 1 FROM json_each(?) AS requested WHERE NOT EXISTS (
       SELECT 1 FROM branches WHERE business_id=? AND id=requested.value AND is_active=1
     )) AND ${noReportingCycle}`;
@@ -11881,6 +13975,8 @@ async function saveEmployee(request, db, rawDb, actor, prior) {
     ...accessBindings(actor, id2, next),
     actor.businessId,
     encoded,
+    salaryCurrency,
+    salaryCurrency,
     JSON.stringify(added),
     actor.businessId,
     reportsTo,
@@ -11888,6 +13984,24 @@ async function saveEmployee(request, db, rawDb, actor, prior) {
     id2
   ];
   const bindings = recordKeys.map((key) => values[key]);
+  const insertColumns = [
+    "id",
+    "business_id",
+    "primary_branch_id",
+    "revision",
+    ...Object.values(recordColumns)
+  ];
+  const insertBindings = [
+    id2,
+    actor.businessId,
+    primary,
+    revision5,
+    ...bindings
+  ];
+  if (salaryCurrency) {
+    insertColumns.push("basic_salary", "basic_salary_currency");
+    insertBindings.push(basicSalary, salaryCurrency);
+  }
   const save = prior ? sql(
     rawDb,
     `UPDATE employee SET primary_branch_id=?,revision=?,${recordKeys.map((key) => `${recordColumns[key]}=?`).join(",")},updated_at=CURRENT_TIMESTAMP
@@ -11901,18 +14015,18 @@ async function saveEmployee(request, db, rawDb, actor, prior) {
     ...checks
   ) : sql(
     rawDb,
-    `INSERT INTO employee (id,business_id,primary_branch_id,revision,${Object.values(recordColumns).join(",")})
-        SELECT ?,?,?,?,${recordKeys.map(() => "?").join(",")} WHERE ${guard}`,
-    id2,
-    actor.businessId,
-    primary,
-    revision5,
-    ...bindings,
+    `INSERT INTO employee (${insertColumns.join(",")})
+        SELECT ${insertBindings.map(() => "?").join(",")} WHERE ${guard}`,
+    ...insertBindings,
     ...checks
   );
   const changed = `EXISTS (SELECT 1 FROM employee WHERE business_id=? AND id=? AND revision=?)`;
   const version = [actor.businessId, id2, revision5];
   const selected = JSON.stringify(next);
+  const retiring = prior && JSON.parse(prior.branchIdsJson).some(
+    (branch2) => !next.includes(branch2)
+  );
+  const availabilityChanged = retiring || prior && prior.status !== values.status;
   try {
     const [saved] = await rawDb.batch([
       save,
@@ -11932,12 +14046,34 @@ async function saveEmployee(request, db, rawDb, actor, prior) {
         id2,
         selected,
         ...version
-      )
+      ),
+      ...retiring ? [
+        sql(
+          rawDb,
+          `UPDATE employee_shift_assignment SET retired_on=?,revision=?,updated_by_user_id=?,updated_at=CURRENT_TIMESTAMP
+        WHERE business_id=? AND employee_id=? AND retired_on IS NULL AND branch_id NOT IN (SELECT value FROM json_each(?)) AND ${changed}`,
+          bookingDateAt(Date.now(), actor.timezone),
+          newId("rev"),
+          actor.userId,
+          actor.businessId,
+          id2,
+          selected,
+          ...version
+        )
+      ] : [],
+      ...availabilityChanged ? [
+        sql(
+          rawDb,
+          `UPDATE businesses SET attendance_revision=attendance_revision+1 WHERE id=? AND ${changed}`,
+          actor.businessId,
+          ...version
+        )
+      ] : []
     ]);
     if (!saved.meta.changes) {
       if (!await sql(
         rawDb,
-        `SELECT ${employeeWriteAccess} AS allowed`,
+        `SELECT ${employeeWriteAccess()} AS allowed`,
         ...accessBindings(actor, id2, next)
       ).first("allowed"))
         employeeEditRequired();
@@ -11946,7 +14082,16 @@ async function saveEmployee(request, db, rawDb, actor, prior) {
       );
     }
   } catch (error3) {
-    if (String(error3).includes(
+    const message = String(error3);
+    if (salaryCurrency && message.includes(
+      "table employee has no column named basic_salary_currency"
+    ))
+      throw new PosError(
+        503,
+        "EMPLOYEE_SALARY_UNAVAILABLE",
+        "Saving basic salary requires a database update. Clear the Basic Salary field to save the employee now."
+      );
+    if (message.includes(
       "UNIQUE constraint failed: employee.business_id, employee.employee_code"
     ))
       conflict("An employee already uses this code.", "EMPLOYEE_CODE_EXISTS");
@@ -11960,7 +14105,7 @@ async function updateEmployeePhoto(db, actor, employee, photoId) {
   const result = await sql(
     db,
     `UPDATE employee SET photo_id=?,revision=?,updated_at=CURRENT_TIMESTAMP
-    WHERE business_id=? AND id=? AND revision=? AND ${employeeWriteAccess}`,
+    WHERE business_id=? AND id=? AND revision=? AND ${employeeWriteAccess()}`,
     photoId,
     revision5,
     actor.businessId,
@@ -11978,19 +14123,34 @@ async function deleteEmployee(db, actor, employee, expectedRevision) {
   if (expectedRevision !== employee.revision)
     conflict("This employee has changed. Reload and try again.");
   const reports = "SELECT 1 FROM employee WHERE business_id=? AND reports_to_employee_id=?";
+  const commissions = "SELECT 1 FROM sale_product_commission WHERE business_id=? AND employee_id=?";
+  const history = `SELECT 1 FROM attendance WHERE business_id=?1 AND employee_id=?2
+    UNION ALL SELECT 1 FROM leave_request WHERE business_id=?1 AND employee_id=?2 LIMIT 1`;
+  if (await sql(db, history, actor.businessId, employee.id).first())
+    conflict(
+      "Employees with attendance or leave history can be marked inactive or separated.",
+      "EMPLOYEE_HAS_ATTENDANCE"
+    );
   const removed = await sql(
     db,
     `DELETE FROM employee WHERE business_id=? AND id=? AND revision=?
-      AND ${employeeWriteAccess} AND NOT EXISTS (${reports})`,
+      AND ${employeeWriteAccess()} AND NOT EXISTS (${reports}) AND NOT EXISTS (${commissions})`,
     actor.businessId,
     employee.id,
     expectedRevision,
     ...accessBindings(actor, employee.id),
     actor.businessId,
+    employee.id,
+    actor.businessId,
     employee.id
   ).run();
   if (removed.meta.changes) return;
   if (!await canEditEmployee(db, actor, employee.id)) employeeEditRequired();
+  if (await sql(db, commissions, actor.businessId, employee.id).first())
+    conflict(
+      "Employees with recorded commissions can be marked inactive or separated.",
+      "EMPLOYEE_HAS_COMMISSIONS"
+    );
   if (await sql(db, reports, actor.businessId, employee.id).first())
     conflict(
       "Reassign employees who report to this employee before deleting.",
@@ -12000,11 +14160,192 @@ async function deleteEmployee(db, actor, employee, expectedRevision) {
 }
 __name(deleteEmployee, "deleteEmployee");
 
+// worker/employeeSalary.ts
+var salaryLog = "$.basicSalaryChanges";
+async function manageEmployeeSalary(request, db, actor, employeeId, readOnly) {
+  if (actor.role !== "owner")
+    throw new PosError(
+      403,
+      "FORBIDDEN",
+      "Business owner access is required to manage basic salary."
+    );
+  if (request.method !== "GET" && request.method !== "PATCH")
+    return respond({ error: "Method not allowed" }, 405);
+  if (request.method === "PATCH" && readOnly)
+    throw new PosError(
+      402,
+      "SUBSCRIPTION_EXPIRED",
+      "The subscription allows salary history reads only."
+    );
+  const row = await sql(
+    db,
+    `SELECT e.basic_salary AS amountMinor,coalesce(e.basic_salary_currency,b.currency) AS currency,
+      json_extract(e.employee_log_json,'${salaryLog}') AS changesJson,u.display_name AS changedByName
+    FROM employee e JOIN businesses b ON b.id=e.business_id
+    JOIN memberships m ON m.business_id=e.business_id AND m.user_id=? AND m.role='owner'
+    JOIN users u ON u.id=m.user_id WHERE e.business_id=? AND e.id=?`,
+    actor.userId,
+    actor.businessId,
+    employeeId
+  ).first();
+  if (!row) missing("Employee");
+  const changes = JSON.parse(row.changesJson).reverse();
+  const salary = {
+    amountMinor: row.amountMinor,
+    currency: currencyOf(row.currency),
+    revision: changes.length,
+    changes
+  };
+  if (request.method === "GET") return respond(salary);
+  const body = await bodyOf(request);
+  if (integer(body.revision, "salary revision", 0) !== salary.revision || body.currency !== salary.currency)
+    conflict("Basic salary or currency changed. Reload before saving.");
+  const factor = bookingMoneyFactor(salary.currency);
+  const amount = body.basicSalary;
+  if (typeof amount !== "number" || amount < 0 || !hasPrecision(amount, factor))
+    invalid("Invalid basic salary.");
+  const amountMinor = integer(Math.round(amount * factor), "basic salary", 0);
+  if (amountMinor === salary.amountMinor)
+    invalid("Enter a different basic salary.");
+  const change = {
+    previousAmountMinor: salary.amountMinor,
+    amountMinor,
+    currency: salary.currency,
+    changedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    changedByUserId: actor.userId,
+    changedByName: row.changedByName,
+    note: optionalText(body.note, "salary change note", 500)
+  };
+  const saved = await sql(
+    db,
+    `UPDATE employee SET basic_salary=?,basic_salary_currency=?,
+      employee_log_json=json_insert(employee_log_json,'${salaryLog}[#]',json(?)),updated_at=CURRENT_TIMESTAMP
+    WHERE business_id=? AND id=? AND json_array_length(employee_log_json,'${salaryLog}')=?
+      AND coalesce(basic_salary_currency,(SELECT currency FROM businesses WHERE id=employee.business_id))=?
+      AND EXISTS (SELECT 1 FROM memberships WHERE business_id=employee.business_id AND user_id=? AND role='owner')`,
+    amountMinor,
+    salary.currency,
+    JSON.stringify(change),
+    actor.businessId,
+    employeeId,
+    salary.revision,
+    salary.currency,
+    actor.userId
+  ).run();
+  if (!saved.meta.changes)
+    conflict("Basic salary or access changed. Reload before saving.");
+  return respond({
+    ...salary,
+    amountMinor,
+    revision: salary.revision + 1,
+    changes: [change, ...changes]
+  });
+}
+__name(manageEmployeeSalary, "manageEmployeeSalary");
+
+// worker/spaCommissionRates.ts
+function ratesFrom(input) {
+  if (!Array.isArray(input)) invalid("Provide a list of spa commission rates.");
+  return input.map((entry) => {
+    const row = object(entry);
+    return {
+      label: string(row.label, "commission label"),
+      duration_min: integer(
+        row.duration_min,
+        "commission duration",
+        1,
+        Number.MAX_SAFE_INTEGER
+      ),
+      rate_minor: integer(row.rate_minor, "commission rate", 0)
+    };
+  });
+}
+__name(ratesFrom, "ratesFrom");
+async function manageSpaCommissionRates(request, url, db, actor) {
+  if (actor.role !== "owner")
+    throw new PosError(
+      403,
+      "FORBIDDEN",
+      "Only owners can manage spa commission rates."
+    );
+  if (request.method !== "GET" && request.method !== "PUT")
+    return new Response(null, { status: 405, headers: { Allow: "GET, PUT" } });
+  let branchId = url.searchParams.get("branchId");
+  if (!branchId) {
+    const { branches } = await readWorkspaceBranch(db, actor);
+    if (branches.length === 0) missing("Active branch");
+    if (branches.length !== 1)
+      invalid("Choose an active branch for spa commission rates.");
+    branchId = branches[0].id;
+  }
+  recordId(branchId, "branch");
+  const branch2 = await sql(
+    db,
+    `SELECT branch.spa_commission_settings_json AS encoded,business.currency
+    FROM branches branch JOIN businesses business ON business.id=branch.business_id
+    WHERE branch.business_id=? AND branch.id=? AND branch.is_active=1 AND business.business_type=?`,
+    actor.businessId,
+    branchId,
+    spaMassageBusinessType
+  ).first();
+  if (!branch2) missing("Active branch");
+  const stored = JSON.parse(branch2.encoded);
+  const businessCurrency = currencyOf(branch2.currency);
+  const currency = stored.currency ?? businessCurrency;
+  const revisionFor = /* @__PURE__ */ __name((encoded2, rateCurrency) => digest(JSON.stringify([branchId, encoded2, rateCurrency])), "revisionFor");
+  const revision5 = await revisionFor(branch2.encoded, currency);
+  const view3 = /* @__PURE__ */ __name((rates, rateCurrency, version) => ({
+    branchId,
+    currency: rateCurrency,
+    revision: version,
+    standard_rates: rates.standard_rates,
+    overtime_rates: rates.overtime_rates
+  }), "view");
+  if (request.method === "GET")
+    return respond(view3(stored, currency, revision5));
+  const changed = /* @__PURE__ */ __name(() => conflict(
+    "Spa commission rates or branch access changed. Refresh and try again.",
+    "SPA_COMMISSION_CHANGED"
+  ), "changed");
+  const body = await bodyOf(request);
+  if (body.revision !== revision5 || body.currency !== currency) changed();
+  const standard_rates = ratesFrom(body.standard_rates);
+  const overtime_rates = ratesFrom(body.overtime_rates);
+  const settings = {
+    currency: standard_rates.length || overtime_rates.length ? currency : null,
+    standard_rates,
+    overtime_rates
+  };
+  const encoded = JSON.stringify(settings);
+  const result = await sql(
+    db,
+    `UPDATE branches SET spa_commission_settings_json=?
+    WHERE business_id=? AND id=? AND is_active=1 AND spa_commission_settings_json=?
+      AND EXISTS (SELECT 1 FROM memberships WHERE business_id=? AND user_id=? AND role='owner')
+      AND EXISTS (SELECT 1 FROM businesses WHERE id=? AND currency=? AND business_type=? AND is_active=1)`,
+    encoded,
+    actor.businessId,
+    branchId,
+    branch2.encoded,
+    actor.businessId,
+    actor.userId,
+    actor.businessId,
+    businessCurrency,
+    spaMassageBusinessType
+  ).run();
+  if (result.meta.changes !== 1) changed();
+  const nextCurrency = settings.currency ?? businessCurrency;
+  return respond(
+    view3(settings, nextCurrency, await revisionFor(encoded, nextCurrency))
+  );
+}
+__name(manageSpaCommissionRates, "manageSpaCommissionRates");
+
 // worker/adminEmployees.ts
 var root = "/api/admin/employees";
 var settingsRoute = /^\/settings\/([a-zA-Z]+)(?:\/([a-zA-Z0-9_-]{1,80}))?$/;
-var recordRoute = /^\/([a-zA-Z0-9_-]{1,80})(\/photo)?$/;
-var employeePhotoKey = /* @__PURE__ */ __name((businessId, employeeId, photoId) => `employee-photos/${businessId}/${employeeId}/${photoId}`, "employeePhotoKey");
+var recordRoute = /^\/([a-zA-Z0-9_-]{1,80})(?:\/(photo|basic-salary))?$/;
+var profileAttendanceRoute = /^\/([a-zA-Z0-9_-]{1,80})\/(shift-assignments|today-attendance)$/;
 function categoryFor(value) {
   return value && Object.hasOwn(employeeSettingCategories, value) ? value : void 0;
 }
@@ -12012,6 +14353,9 @@ __name(categoryFor, "categoryFor");
 function employeeResourcePage(path) {
   if (path !== root && !path.startsWith(`${root}/`)) return void 0;
   const suffix = path.slice(root.length);
+  if (suffix === spaCommissionPath) return "employeeSpaCommissionRates";
+  const attendance = attendanceResourcePage(suffix);
+  if (attendance) return attendance;
   if (suffix === "/overview" || suffix === "/overview/options")
     return "employeeOverview";
   const category = categoryFor(suffix.match(settingsRoute)?.[1]);
@@ -12021,19 +14365,8 @@ __name(employeeResourcePage, "employeeResourcePage");
 async function photo(request, url, env, rawDb, actor, employee) {
   const bucket2 = env.SALE_ATTACHMENTS;
   const key = /* @__PURE__ */ __name((id2) => employeePhotoKey(actor.businessId, employee.id, id2), "key");
-  const privateHeaders = {
-    "cache-control": "private, no-store",
-    "x-content-type-options": "nosniff"
-  };
   if (request.method === "GET") {
-    const image = employee.photoId && await bucket2.get(key(employee.photoId));
-    return image ? new Response(image.body, {
-      headers: {
-        ...privateHeaders,
-        "content-type": image.httpMetadata?.contentType ?? "application/octet-stream",
-        "content-length": String(image.size)
-      }
-    }) : new Response(null, { status: 204, headers: privateHeaders });
+    return readEmployeePhoto(bucket2, actor.businessId, employee.id, employee.photoId);
   }
   if (request.method !== "PUT" && request.method !== "DELETE")
     return respond({ error: "Method not allowed" }, 405);
@@ -12085,6 +14418,15 @@ async function adminEmployees(request, url, env, rawDb, actor, readOnly) {
   const db = env.DB;
   const suffix = url.pathname.slice(root.length);
   try {
+    if (suffix === spaCommissionPath)
+      return await manageSpaCommissionRates(request, url, db, actor);
+    if (attendanceResourcePage(suffix))
+      return await adminAttendance(request, url, suffix, {
+        db,
+        raw: rawDb,
+        actor,
+        readOnly
+      });
     const setting = suffix.match(settingsRoute);
     const category = categoryFor(setting?.[1]);
     if (category)
@@ -12096,7 +14438,8 @@ async function adminEmployees(request, url, env, rawDb, actor, readOnly) {
         setting?.[2]
       );
     if (request.method === "GET") {
-      if (suffix === "") return await employeeDirectory(db, actor, url);
+      if (suffix === "")
+        return await employeeDirectory(db, rawDb, actor, url, readOnly);
       if (suffix === "/overview") return await employeeOverview(db, actor, url);
       if (suffix === "/reporting-managers")
         return await employeeReferences(db, actor, url);
@@ -12110,10 +14453,33 @@ async function adminEmployees(request, url, env, rawDb, actor, readOnly) {
     }
     if (request.method === "POST" && suffix === "")
       return await saveEmployee(request, db, rawDb, actor, null);
+    const profileAttendance = suffix.match(profileAttendanceRoute);
+    if (profileAttendance) {
+      if (request.method !== "GET")
+        return respond({ error: "Method not allowed" }, 405);
+      const employee2 = await readEmployee(
+        db,
+        actor.businessId,
+        profileAttendance[1]
+      );
+      if (profileAttendance[2] === "today-attendance")
+        return await employeeTodayAttendance(
+          url,
+          { db, raw: rawDb, actor, readOnly },
+          employee2
+        );
+      return await listEmployeeShiftAssignments(
+        url,
+        { db, raw: rawDb, actor, readOnly },
+        employee2.id
+      );
+    }
     const match = suffix.match(recordRoute);
     if (!match) missing("Employee resource");
+    if (match[2] === "basic-salary")
+      return await manageEmployeeSalary(request, rawDb, actor, match[1], readOnly);
     const employee = await readEmployee(db, actor.businessId, match[1]);
-    if (match[2]) return await photo(request, url, env, rawDb, actor, employee);
+    if (match[2] === "photo") return await photo(request, url, env, rawDb, actor, employee);
     if (request.method === "PATCH")
       return await saveEmployee(request, db, rawDb, actor, employee);
     if (request.method === "DELETE") {
@@ -12278,7 +14644,24 @@ function layoutConfig(value) {
   const height = dimension(canvas.height, "canvas.height", 1);
   const image = canvas.image === void 0 ? void 0 : imageReference(canvas.image);
   const background = canvas.background;
-  if (background !== void 0 && (typeof background !== "string" || !["plain", "wood", "tile", "brick", "concrete", "terrazzo", "garden"].includes(background)))
+  if (background !== void 0 && (typeof background !== "string" || ![
+    "plain",
+    "wood",
+    "tile",
+    "brick",
+    "concrete",
+    "terrazzo",
+    "garden",
+    "krama",
+    "lotus",
+    "hol",
+    "terracotta",
+    "cobalt",
+    "emerald",
+    "plum",
+    "amber",
+    "ruby"
+  ].includes(background)))
     invalid("Unsupported table plan background");
   if (!Array.isArray(config.tables) || config.tables.length > 500)
     invalid("Send up to 500 table placements");
@@ -12319,7 +14702,7 @@ function layoutConfig(value) {
   }, tables: tables2 };
 }
 __name(layoutConfig, "layoutConfig");
-var columns = "g.id,g.name,g.branch_id,g.table_layout_config,g.table_layout_revision";
+var columns2 = "g.id,g.name,g.branch_id,g.table_layout_config,g.table_layout_revision";
 function posTableGroupScope(context) {
   return {
     query: `g.business_id=? AND g.branch_id=? AND g.is_active=1
@@ -12347,7 +14730,7 @@ async function readTableGroups(context, url) {
     context.db,
     url,
     "table_groups",
-    `SELECT ${columns} FROM table_groups g WHERE ${filter2.query}
+    `SELECT ${columns2} FROM table_groups g WHERE ${filter2.query}
       ORDER BY (SELECT key FROM json_each(?) WHERE value=g.id),g.sort_order,g.name,g.id`,
     [...filter2.params, filter2.params[2]]
   );
@@ -12521,7 +14904,7 @@ async function tableGroupLayout(context, request, id2, readOnly, env) {
   if (context.config.table_mode === "disabled") missing("Table group");
   const { db } = context;
   const filter2 = posTableGroupScope(context);
-  const query = `SELECT ${columns} FROM table_groups g WHERE ${filter2.query} AND g.id=?`;
+  const query = `SELECT ${columns2} FROM table_groups g WHERE ${filter2.query} AND g.id=?`;
   const params = [...filter2.params, id2];
   const group = await sql(db, query, ...params).first();
   if (!group) missing("Table group");
@@ -12661,6 +15044,8 @@ __name(imageEncryptionKey, "imageEncryptionKey");
 // worker/posTableManagement.ts
 var groupJson = jsonRow("g", "id name branch_id table_layout_revision", { table_layout_config: "json(g.table_layout_config)" });
 var tableJson = jsonRow("t", "id code label group_id is_active", { group_name: "g.name", layout_appearance: "json(t.layout_appearance)" });
+var tableGroupJoin = `FROM restaurant_tables t JOIN table_groups g ON g.id=t.group_id
+  AND g.business_id=t.business_id AND g.branch_id=t.branch_id`;
 function placementChange(table, id2, appearance) {
   if (table.table_layout_config === null) return null;
   const layout = JSON.parse(table.table_layout_config);
@@ -12705,15 +15090,70 @@ async function assertRemovalMode(db, check, mode) {
     conflict("Table references changed. Review the removal again.", "TABLE_REMOVAL_CHANGED");
 }
 __name(assertRemovalMode, "assertRemovalMode");
+async function readDisabledRegisterTables(context, url) {
+  requireManager(context.identity.role);
+  if (context.config.table_mode === "disabled") missing("Table");
+  const scope2 = posTableGroupScope(context);
+  const result = await pageOf(
+    context.db,
+    url,
+    "tables",
+    `SELECT ${tableJson} AS detail ${tableGroupJoin}
+      WHERE ${scope2.query} AND t.is_active=0
+      ORDER BY g.sort_order,g.name,g.id,t.sort_order,t.id`,
+    scope2.params
+  );
+  return respond({
+    ...result,
+    tables: result.tables.map((row) => JSON.parse(row.detail))
+  });
+}
+__name(readDisabledRegisterTables, "readDisabledRegisterTables");
+async function enableRegisterTable(context, request, id2, readOnly) {
+  requireManager(context.identity.role);
+  if (context.config.table_mode === "disabled") missing("Table");
+  if (readOnly) throw new PosError(402, "READ_ONLY", "The profile is read only.");
+  const command = await Command.read(request, context);
+  if (command instanceof Response) return command;
+  const { db, identity, profile, now } = context;
+  const scope2 = posTableGroupScope(context);
+  const scoped = `${tableGroupJoin} WHERE ${scope2.query} AND t.id=?`;
+  const params = [...scope2.params, id2];
+  if (!await sql(db, `SELECT t.id ${scoped}`, ...params).first()) missing("Table");
+  try {
+    return await command.commit(200, {
+      query: `EXISTS (SELECT 1 ${scoped})`,
+      params,
+      manager: true,
+      allowStoreAuthority: true
+    }, [
+      sql(
+        db,
+        `UPDATE restaurant_tables SET is_active=1,updated_at=?
+        WHERE business_id=? AND branch_id=? AND id=? AND is_active=0`,
+        now,
+        identity.business_id,
+        profile.branch_id,
+        id2
+      )
+    ], {
+      query: `SELECT ${tableJson} ${scoped}`,
+      params
+    });
+  } catch (error3) {
+    const replay = await command.replay();
+    if (replay) return replay;
+    throw error3;
+  }
+}
+__name(enableRegisterTable, "enableRegisterTable");
 async function manageRegisterTable(context, request, id2, readOnly) {
   requireManager(context.identity.role);
   if (context.config.table_mode === "disabled") missing("Table");
   const { db, identity, profile } = context;
   const business2 = identity.business_id, branch2 = profile.branch_id;
   const filter2 = posTableGroupScope(context);
-  const scoped = `FROM restaurant_tables t JOIN table_groups g ON g.id=t.group_id
-    AND g.business_id=t.business_id AND g.branch_id=t.branch_id
-    WHERE ${filter2.query} AND t.id=? AND t.is_active=1`;
+  const scoped = `${tableGroupJoin} WHERE ${filter2.query} AND t.id=? AND t.is_active=1`;
   const scopedParams = [...filter2.params, id2];
   const preview = request.method === "GET";
   if (readOnly && !preview) throw new PosError(402, "READ_ONLY", "The profile is read only.");
@@ -13385,21 +15825,21 @@ function groupCondition(businessId, group) {
 }
 __name(groupCondition, "groupCondition");
 function customerWrite(db, businessId, record, creating, fields5) {
-  const columns2 = Object.keys(fields5);
-  if (!columns2.length) return null;
+  const columns3 = Object.keys(fields5);
+  if (!columns3.length) return null;
   const values = Object.values(fields5);
   const group = groupCondition(businessId, fields5.customer_group_id);
   return creating ? sql(
     db,
-    `INSERT INTO pos_customers (id,business_id,${columns2.join(",")})
-        SELECT ?,?,${columns2.map(() => "?").join(",")} WHERE ${group.query}`,
+    `INSERT INTO pos_customers (id,business_id,${columns3.join(",")})
+        SELECT ?,?,${columns3.map(() => "?").join(",")} WHERE ${group.query}`,
     record,
     businessId,
     ...values,
     ...group.params
   ) : sql(
     db,
-    `UPDATE pos_customers SET ${columns2.map((field3) => field3 + "=?").join(",")}
+    `UPDATE pos_customers SET ${columns3.map((field3) => field3 + "=?").join(",")}
         WHERE business_id=? AND id=? AND ${group.query}`,
     ...values,
     businessId,
@@ -13805,8 +16245,23 @@ function updateRoot(context, id2, original, group) {
 }
 __name(updateRoot, "updateRoot");
 function insertLines(context, lines) {
-  return sql(context.db, `INSERT INTO sale_products(${lineColumns2.join(",")})
-    SELECT ${lineColumns2.map((key) => key === "allow_discount" ? `COALESCE(${valueOf(key)},(SELECT p.allow_discount FROM products p WHERE p.id=${valueOf("product_id")}),0)` : valueOf(key)).join(",")} FROM json_each(?)`, JSON.stringify(lines));
+  const serialized = JSON.stringify(lines.map(({ commissions_json, ...line }) => line));
+  const writes = [sql(context.db, `INSERT INTO sale_products(${lineColumns2.join(",")})
+    SELECT ${lineColumns2.map((key) => key === "allow_discount" ? `COALESCE(${valueOf(key)},(SELECT p.allow_discount FROM products p WHERE p.id=${valueOf("product_id")}),0)` : valueOf(key)).join(",")} FROM json_each(?)`, serialized)];
+  const snapshots = lines.filter((line) => line.commissions_json && line.commissions_json !== "[]");
+  if (snapshots.length)
+    writes.push(sql(
+      context.db,
+      `INSERT INTO sale_product_commission(business_id,branch_id,sale_product_id,employee_id,rate_type,rate,duration_min,note)
+      SELECT ?,?,l.id,c.value->>'employee_id',c.value->>'rate_type',
+        ${commissionRateInMajor("c.value->>'rate'", "s.currency")},c.value->>'duration_min',c.value->>'note'
+      FROM json_each(?) line JOIN json_each(line.value->>'commissions_json') c
+      JOIN sale_products l ON l.id=line.value->>'id' JOIN sales s ON s.id=l.sale_id`,
+      context.identity.business_id,
+      context.profile.branch_id,
+      JSON.stringify(snapshots.map(({ id: id2, commissions_json }) => ({ id: id2, commissions_json })))
+    ));
+  return writes;
 }
 __name(insertLines, "insertLines");
 function reply2(id2, ids) {
@@ -13859,7 +16314,8 @@ function combineParts(id2, sale, portions2) {
 __name(combineParts, "combineParts");
 var submittedLines = /* @__PURE__ */ __name((context, id2) => sql(
   context.db,
-  "SELECT * FROM sale_products WHERE sale_id=? AND status='submitted' ORDER BY line_number",
+  `SELECT l.*,${saleProductCommissionsJson("l.id")} AS commissions_json
+   FROM sale_products l WHERE l.sale_id=? AND l.status='submitted' ORDER BY l.line_number`,
   id2
 ).all().then((result) => result.results), "submittedLines");
 function numberSplitBills(context, command, date2, added) {
@@ -13879,7 +16335,7 @@ async function saveTableSplit(context, command, current, guard, date2) {
   const sameTax = /* @__PURE__ */ __name((bill) => bill.currency === current.currency && (current.tax_rule_json != null ? bill.tax_rule_json === current.tax_rule_json : bill.tax_rule_json == null && bill.tax_mode === current.tax_mode && bill.tax_rate_bps === current.tax_rate_bps), "sameTax");
   const sources = await Promise.all(references.map(async (reference2, index) => {
     const bill = index === 0 ? current : await findSale(context, ids[index]);
-    if (!bill || bill.table_id !== current.table_id || bill.working_day_id !== current.working_day_id || bill.status !== "submitted" || bill.total_minor !== reference2.total_minor) {
+    if (!bill || bill.table_id !== current.table_id || bill.working_day_id !== current.working_day_id || bill.status !== "submitted" || bill.total_minor !== reference2.total_minor || reference2.revision !== void 0 && integer(reference2.revision, "revision", 1) !== bill.revision) {
       conflict("A table bill changed", "BILL_CHANGED");
     }
     if (!sameTax(bill)) conflict("Table bills must use the same currency and tax rule", "SPLIT_TAX_MISMATCH");
@@ -13890,13 +16346,13 @@ async function saveTableSplit(context, command, current, guard, date2) {
     }
     return { bill, lines };
   }));
-  const columns2 = sum(sources.map((source) => source.lines.length));
+  const columns3 = sum(sources.map((source) => source.lines.length));
   const parts = list(layout.parts, "table bills", 50).map((raw) => {
     const part = object(raw);
-    const quantities = Array(columns2).fill(0);
+    const quantities = Array(columns3).fill(0);
     for (const item of list(part.items, "bill items", 60)) {
       const pair = list(item, "item quantity", 2);
-      const column = integer(pair[0], "source item", 0, columns2 - 1);
+      const column = integer(pair[0], "source item", 0, columns3 - 1);
       if (pair.length !== 2 || quantities[column] !== 0) invalid("Choose each source item once");
       quantities[column] = integer(pair[1], "quantity in thousandths", 1, 999e3);
     }
@@ -13966,7 +16422,7 @@ async function saveTableSplit(context, command, current, guard, date2) {
     )),
     insertSplitBills(context, current.id, null, added),
     numberSplitBills(context, command, date2, added),
-    insertLines(context, [...kept, ...added].flatMap((part) => part.lines)),
+    ...insertLines(context, [...kept, ...added].flatMap((part) => part.lines)),
     sql(
       context.db,
       `UPDATE sales SET status='cancelled',reason='Merged in table split',
@@ -14004,7 +16460,7 @@ async function restoreSplit(context, command, sale, guard) {
   return command.commit(200, guard, [
     sql(context.db, "DELETE FROM sale_products WHERE sale_id=? AND status='submitted'", sale.id),
     updateRoot(context, sale.id, original, null),
-    insertLines(context, original.lines),
+    ...insertLines(context, original.lines),
     sql(
       context.db,
       `UPDATE sales SET status='cancelled',reason=?,revision=revision+1,updated_at=?,updated_by=?
@@ -14022,6 +16478,8 @@ async function splitSale(context, command, id2) {
   const sale = await findSale(context, id2);
   if (!sale) missing("Sale");
   if (sale.status !== "submitted") conflict("Submit the order before splitting", "SPLIT_SUBMIT_REQUIRED");
+  if (command.body.revision !== void 0 && integer(command.body.revision, "revision", 1) !== sale.revision)
+    conflict("The bill changed on another register", "BILL_CHANGED");
   const operating = await operatingContext(context);
   if (command.body.document_claims != null) useSubmittedBusinessDate(command.body, operating);
   assertExpectedContext(command.body, operating);
@@ -14096,7 +16554,7 @@ async function splitSale(context, command, id2) {
     updateRoot(context, id2, priced2[0], groupId),
     insertSplitBills(context, id2, groupId, priced2.slice(1)),
     numberSplitBills(context, command, operating.businessDate, priced2.slice(1)),
-    insertLines(context, priced2.flatMap((part) => part.lines))
+    ...insertLines(context, priced2.flatMap((part) => part.lines))
   ], reply2(id2, ids));
 }
 __name(splitSale, "splitSale");
@@ -16473,11 +18931,11 @@ async function readSaleSummary(db, url, businessId, kind = "sale-summary") {
   const topLimit = kind === "top-sale" && view3 !== "no_sales" ? Number(p.get("top_limit") || 10) : void 0;
   if (topLimit !== void 0 && !topSaleLimits.includes(topLimit))
     invalid("Choose a Top Sale limit of 10, 20, 50 or 100");
-  const columns2 = saleReportColumns(kind, group, view3);
+  const columns3 = saleReportColumns(kind, group, view3);
   const sortBy = choice(
     p.get("sort_by") || saleReportDefinitions[kind].sort,
     "sort_by",
-    columns2.filter((column) => column.sortable).map((column) => column.key)
+    columns3.filter((column) => column.sortable).map((column) => column.key)
   );
   const sortDir = choice(
     p.get("sort_dir") || (kind === "hourly-sale-summary" || view3 === "low" || view3 === "no_sales" ? "asc" : "desc"),
@@ -16591,7 +19049,7 @@ async function readSaleSummary(db, url, businessId, kind = "sale-summary") {
       ...topLimit !== void 0 ? { top_limit: topLimit } : {},
       ...view3 ? { view: view3 } : {}
     },
-    columns: columns2,
+    columns: columns3,
     chart_rows: chartRows?.map((row) => ({
       ...row,
       period: row.label,
@@ -16668,8 +19126,8 @@ function validatePivotLayout(value) {
       throw Error("Place calendar levels in Year, Quarter, Month, Date order.");
     return [...values];
   }, "axis");
-  const rows = axis(raw.rows), columns2 = axis(raw.columns);
-  if ((/* @__PURE__ */ new Set([...rows, ...columns2])).size !== rows.length + columns2.length)
+  const rows = axis(raw.rows), columns3 = axis(raw.columns);
+  if ((/* @__PURE__ */ new Set([...rows, ...columns3])).size !== rows.length + columns3.length)
     throw Error("Use each dimension once across the two axes.");
   if (raw.mode !== "subcolumns" && raw.mode !== "stacked")
     throw Error("Choose Subcolumns or Stacked cells.");
@@ -16681,7 +19139,7 @@ function validatePivotLayout(value) {
     );
   return {
     rows,
-    columns: columns2,
+    columns: columns3,
     mode: raw.mode,
     measures: pivotMeasures.filter((v) => raw.measures.includes(v)),
     rowTotals: raw.rowTotals !== false,
@@ -18171,6 +20629,215 @@ async function handleAdminSaleForm(request, url, env, auth, path, deps) {
 }
 __name(handleAdminSaleForm, "handleAdminSaleForm");
 
+// worker/saleProductCommissions.ts
+var saleProductCommissionRoute = /^\/sales\/([a-zA-Z0-9_-]{1,80})\/products\/([a-zA-Z0-9_-]{1,80})\/commissions$/;
+function lineQuery(scope2, saleId, productId) {
+  return {
+    query: `SELECT s.id AS sale_id,l.id AS sale_product_id,s.business_id,s.branch_id,b.business_type,
+      s.currency,s.revision,s.status AS sale_status,l.status AS line_status,s.reverses_sale_id,
+      ${saleProductCommissionsJson("l.id")} AS commissions_json
+    FROM sale_products l
+    JOIN sales s ON s.id=l.sale_id
+    JOIN businesses b ON b.id=s.business_id
+    WHERE s.business_id=? AND s.id=? AND l.id=?
+    ${scope2.profileId ? "AND s.profile_id=? AND s.branch_id=? AND s.origin='pos'" : ""}`,
+    params: [
+      scope2.businessId,
+      saleId,
+      productId,
+      ...scope2.profileId ? [scope2.profileId, scope2.branchId] : []
+    ]
+  };
+}
+__name(lineQuery, "lineQuery");
+async function readLine(db, lookup) {
+  const line = await sql(
+    db,
+    lookup.query,
+    ...lookup.params
+  ).first();
+  if (!line) missing("Sale product");
+  if (line.business_type !== spaMassageBusinessType)
+    throw new PosError(
+      403,
+      "FORBIDDEN",
+      "Sale product commissions are available for Spa & Massage businesses."
+    );
+  return line;
+}
+__name(readLine, "readLine");
+function responseOf(line) {
+  return respond({
+    sale_id: line.sale_id,
+    sale_product_id: line.sale_product_id,
+    branch_id: line.branch_id,
+    currency: line.currency,
+    revision: line.revision,
+    commissions: JSON.parse(line.commissions_json)
+  });
+}
+__name(responseOf, "responseOf");
+var readyLine = `s.status NOT IN ('cancelled','reversed') AND s.reverses_sale_id IS NULL
+  AND l.status NOT IN ('void','cancelled','reversed')`;
+var eligibleEmployees = `NOT EXISTS (SELECT 1 FROM json_each(?) selected
+  WHERE NOT EXISTS (
+    SELECT 1 FROM employee e JOIN employee_branches eb ON eb.business_id=e.business_id AND eb.employee_id=e.id
+    WHERE e.business_id=? AND eb.branch_id=? AND e.id=selected.value->>'employee_id' AND ${posAssignableEmployeeSql}
+  ) AND NOT EXISTS (
+    SELECT 1 FROM sale_product_commission saved WHERE saved.sale_product_id=?
+    AND saved.employee_id=selected.value->>'employee_id' AND saved.rate_type=selected.value->>'rate_type'
+    AND ${commissionRateInMinor("saved.rate", "?")}=selected.value->>'rate'
+    AND saved.duration_min IS selected.value->>'duration_min' AND saved.note IS selected.value->>'note'
+  ))`;
+async function commissionUpdate(context, line, body, admin = false) {
+  const { db, identity, now } = context;
+  if (integer(body.revision, "sale revision", 1) !== line.revision)
+    conflict(
+      "This sale changed. Refresh before saving commissions.",
+      "BILL_CHANGED"
+    );
+  if (["cancelled", "reversed"].includes(line.sale_status) || line.reverses_sale_id || ["void", "cancelled", "reversed"].includes(line.line_status))
+    conflict(
+      "Commissions can only be changed on a current sale product.",
+      "SALE_COMMISSION_UNAVAILABLE"
+    );
+  const rows = preserveCommissionDurations(
+    readCommissions(body.commissions),
+    readCommissions(JSON.parse(line.commissions_json))
+  );
+  const encoded = JSON.stringify(rows);
+  const eligibleArgs = [
+    encoded,
+    line.business_id,
+    line.branch_id,
+    line.sale_product_id,
+    line.currency
+  ];
+  if (!await sql(
+    db,
+    `SELECT 1 WHERE ${eligibleEmployees}`,
+    ...eligibleArgs
+  ).first())
+    invalid("Choose active employees enabled for POS assignment at the sale's branch.");
+  const guard = {
+    query: `EXISTS (
+      SELECT 1 FROM sale_products l JOIN sales s ON s.id=l.sale_id
+      JOIN businesses b ON b.id=s.business_id
+      WHERE l.id=? AND s.id=? AND s.business_id=? AND s.branch_id=? AND s.revision=?
+        AND b.business_type=? AND ${readyLine}${admin ? `
+        AND EXISTS (SELECT 1 FROM memberships m WHERE m.business_id=s.business_id
+          AND m.user_id=? AND ${attendanceGrant("s.branch_id")})` : ""}
+    ) AND ${eligibleEmployees}`,
+    params: [
+      line.sale_product_id,
+      line.sale_id,
+      line.business_id,
+      line.branch_id,
+      line.revision,
+      spaMassageBusinessType,
+      ...admin ? [identity.user_id] : [],
+      ...eligibleArgs
+    ]
+  };
+  const writes = [
+    sql(
+      db,
+      `DELETE FROM sale_product_commission WHERE business_id=? AND branch_id=? AND sale_product_id=?`,
+      line.business_id,
+      line.branch_id,
+      line.sale_product_id
+    ),
+    sql(
+      db,
+      `INSERT INTO sale_product_commission(business_id,branch_id,sale_product_id,employee_id,rate_type,rate,duration_min,note)
+      SELECT ?,?,?,value->>'employee_id',value->>'rate_type',${commissionRateInMajor("value->>'rate'", "?")},
+        value->>'duration_min',value->>'note' FROM json_each(?)`,
+      line.business_id,
+      line.branch_id,
+      line.sale_product_id,
+      line.currency,
+      encoded
+    ),
+    sql(
+      db,
+      `UPDATE sales SET revision=revision+1,updated_at=?,updated_by=? WHERE business_id=? AND id=?`,
+      now,
+      identity.user_id,
+      line.business_id,
+      line.sale_id
+    )
+  ];
+  return { guard, writes };
+}
+__name(commissionUpdate, "commissionUpdate");
+function isMethodSupported(request) {
+  return request.method === "GET" || request.method === "PUT";
+}
+__name(isMethodSupported, "isMethodSupported");
+async function manageAdminSaleProductCommissions(request, env, auth, deps, saleId, productId) {
+  if (!isMethodSupported(request))
+    return respond({ error: "Method not allowed" }, 405);
+  const lookup = lineQuery(auth, saleId, productId);
+  const line = await readLine(env.DB, lookup);
+  if (request.method === "GET") return responseOf(line);
+  const { context } = await adminSaleContext(
+    request,
+    env,
+    auth,
+    deps,
+    line.branch_id
+  );
+  const body = await bodyOf(request);
+  const command = await AdminSaleCommand.read(request, context, body);
+  if (!await command.replay()) {
+    const { guard, writes } = await commissionUpdate(context, line, body, true);
+    await command.commit(200, guard, writes, saleId);
+  }
+  return responseOf(await readLine(env.DB, lookup));
+}
+__name(manageAdminSaleProductCommissions, "manageAdminSaleProductCommissions");
+async function manageRegisterSaleProductCommissions(request, context, saleId, productId) {
+  if (!isMethodSupported(request))
+    return respond({ error: "Method not allowed" }, 405);
+  const lookup = lineQuery(
+    {
+      businessId: context.identity.business_id,
+      branchId: context.profile.branch_id,
+      profileId: context.profile.id
+    },
+    saleId,
+    productId
+  );
+  const line = await readLine(context.db, lookup);
+  if (request.method === "GET") return responseOf(line);
+  const command = await Command.read(request, context);
+  if (command instanceof Response) return command;
+  try {
+    const { guard, writes } = await commissionUpdate(
+      context,
+      line,
+      command.body
+    );
+    return await command.commit(200, guard, writes, {
+      query: `SELECT json_object('sale_id',?,'sale_product_id',?,'branch_id',?,'currency',?,
+        'revision',?,'commissions',json(${saleProductCommissionsJson("?")})) AS value`,
+      params: [
+        saleId,
+        productId,
+        line.branch_id,
+        line.currency,
+        line.revision + 1,
+        productId
+      ]
+    });
+  } catch (error3) {
+    const replay = await command.replay();
+    if (replay) return replay;
+    throw error3;
+  }
+}
+__name(manageRegisterSaleProductCommissions, "manageRegisterSaleProductCommissions");
+
 // worker/posApiSetup.ts
 async function findProfile(db, businessId, profileId) {
   return sql(
@@ -18804,6 +21471,9 @@ async function handlePosSetup(request, url, db, auth, path, businessDate, env, s
       if (request.method === "GET" && !path.endsWith("/summary-report")) return await cachedOverview(load);
       return await load();
     }
+    const commission = path.match(saleProductCommissionRoute);
+    if (commission && saleDependencies)
+      return await manageAdminSaleProductCommissions(request, env, auth, saleDependencies, commission[1], commission[2]);
     if (saleDependencies && (["/sales/form-options", "/sales/form-context", "/sales/products", "/sales/quote", "/sales/document-number-matches"].includes(path) || /^\/sales\/[a-zA-Z0-9_-]{1,80}\/(form|cancel)$/.test(path) || /^\/sales\/attachments(?:\/[a-zA-Z0-9_-]{1,80})?$/.test(path) || path === "/sales" && request.method !== "GET")) return await handleAdminSaleForm(request, url, env, auth, path, saleDependencies);
     const receiptMigration = path.match(/^\/profiles\/([a-zA-Z0-9_-]{1,80})\/receipt-images\/migrate$/);
     if (receiptMigration) {
@@ -19179,9 +21849,9 @@ async function importOperation(context, request, deps, readOnly, raw, recovery) 
   const epoch = recordId(raw.epoch, "epoch");
   const sequence = integer(raw.sequence, "sequence", 1);
   const resourceId = recordId(raw.resource_id, "resource_id");
-  const timestamp2 = string(raw.occurred_at, "occurred_at", 32);
-  const occurredAt = new Date(timestamp2);
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3,6})?Z$/.test(timestamp2) || !Number.isFinite(occurredAt.valueOf()) || occurredAt.valueOf() > Date.now() + 3e5) {
+  const timestamp3 = string(raw.occurred_at, "occurred_at", 32);
+  const occurredAt = new Date(timestamp3);
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3,6})?Z$/.test(timestamp3) || !Number.isFinite(occurredAt.valueOf()) || occurredAt.valueOf() > Date.now() + 3e5) {
     invalid("Use an occurred_at timestamp from the register clock");
   }
   const body = object(raw.payload);
@@ -19906,7 +22576,7 @@ async function posBookings(request, env, deps, ctx, path, readOnly, execution) {
 __name(posBookings, "posBookings");
 
 // worker/posProductDetail.ts
-var flags = ["allow_discount", "allow_change_price", "is_open_product", "allow_free", "allow_append_quantity", "is_open_quantity", "is_open_price"];
+var flags = ["allow_discount", "allow_change_price", "is_open_product", "allow_free", "allow_append_quantity", "is_open_quantity", "is_open_price", "require_select_employee"];
 var revisionFields = [
   "updated_at",
   "code",
@@ -20089,7 +22759,10 @@ async function productDetail(request, env, ctx, id2, readOnly, catalog2) {
       break;
     }
     case "pos":
-      for (const key of flags) updates[key] = flag(draft[key]);
+      for (const key of flags) {
+        if (key === "require_select_employee" && !Object.hasOwn(draft, key)) continue;
+        updates[key] = flag(draft[key]);
+      }
       break;
     case "printers": {
       updates.allow_send_to_kitchen = flag(draft.allow_send_to_kitchen);
@@ -20629,7 +23302,7 @@ function reference(value, field3) {
   return UUID.test(value) ? value.toLowerCase() : value;
 }
 __name(reference, "reference");
-function timestamp(value, field3) {
+function timestamp2(value, field3) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(
     value
   ) || !Number.isFinite(Date.parse(value)))
@@ -20640,7 +23313,7 @@ function timestamp(value, field3) {
     invalid3(field3, "contains an invalid calendar date");
   return new Date(value).toISOString();
 }
-__name(timestamp, "timestamp");
+__name(timestamp2, "timestamp");
 function imageUrl(value, field3) {
   if (value === null || value === "") return null;
   if (typeof value !== "string") invalid3(field3, "must be a string");
@@ -21022,7 +23695,7 @@ function categoriesForSync(input, existing, media, env) {
       image_media_id: image.mediaId,
       sort_order: has(row, "sortOrder") ? sortOrder(row.sortOrder) : old.sort_order ?? 0,
       is_active: has(row, "isActive") ? flag2(row.isActive, `${field3}.isActive`) : old.is_active ?? 1,
-      created_at: has(row, "createdAt") ? timestamp(row.createdAt, `${field3}.createdAt`) : old.created_at ?? null
+      created_at: has(row, "createdAt") ? timestamp2(row.createdAt, `${field3}.createdAt`) : old.created_at ?? null
     };
   });
 }
@@ -21164,7 +23837,7 @@ function productsForSync(input, existing, gallery, media, priceLists, normalId, 
       is_featured: has(row, "isFeatured") ? flag2(row.isFeatured, `${field3}.isFeatured`) : old.is_featured ?? 0,
       is_available: has(row, "isAvailable") ? flag2(row.isAvailable, `${field3}.isAvailable`) : old.is_available ?? 1,
       sort_order: has(row, "sortOrder") ? sortOrder(row.sortOrder) : old.sort_order ?? 0,
-      created_at: has(row, "createdAt") ? timestamp(row.createdAt, `${field3}.createdAt`) : old.created_at ?? null,
+      created_at: has(row, "createdAt") ? timestamp2(row.createdAt, `${field3}.createdAt`) : old.created_at ?? null,
       pos_source_updated_at: sourceTimestamp ?? old.pos_source_updated_at ?? null,
       portions: productPortions,
       mediaIds,
@@ -21252,9 +23925,9 @@ function rowChunks(rows) {
   return chunks;
 }
 __name(rowChunks, "rowChunks");
-function upsertRows(env, table, rows, businessId, columns2) {
+function upsertRows(env, table, rows, businessId, columns3) {
   const storedRows = rows.map(
-    (row) => Object.fromEntries(columns2.map((column) => [column, row[column]]))
+    (row) => Object.fromEntries(columns3.map((column) => [column, row[column]]))
   );
   const revenueColumn = table === "products" ? ",revenue_group" : "";
   const revenueValue = table === "products" ? `,(SELECT json_extract(g.value,'$.id')
@@ -21264,13 +23937,13 @@ function upsertRows(env, table, rows, businessId, columns2) {
     LIMIT 1)` : "";
   return rowChunks(storedRows).map(
     (chunk) => env.DB.prepare(
-      `INSERT INTO ${table} (business_id,${columns2.join(",")}${revenueColumn})
-     SELECT ?,${columns2.map(
+      `INSERT INTO ${table} (business_id,${columns3.join(",")}${revenueColumn})
+     SELECT ?,${columns3.map(
         (column) => column === "created_at" ? "COALESCE(json_extract(value,'$.created_at'),CURRENT_TIMESTAMP)" : `json_extract(value,'$.${column}')`
       ).join(",")}${revenueValue}
      FROM json_each(?) WHERE 1
      ON CONFLICT(id) DO UPDATE SET business_id=excluded.business_id,
-     ${columns2.filter(
+     ${columns3.filter(
         (column) => !["id", "created_at", "public_token"].includes(column)
       ).map((column) => `${column}=excluded.${column}`).join(",")}
      ${table === "categories" || table === "menus" ? "" : ",updated_at=CURRENT_TIMESTAMP"}`
@@ -21811,7 +24484,7 @@ async function handlePosSync(request, env, subscriptionFor, scope2) {
     );
     const syncId = has(body, "syncId") ? uuid(body.syncId, "syncId") : crypto.randomUUID();
     const previousSourceTime = singleProduct ? NaN : Date.parse(identity.lastSourceUpdatedAt || "");
-    const sourceTimestamp = has(body, "sourceUpdatedAt") ? timestamp(body.sourceUpdatedAt, "sourceUpdatedAt") : null;
+    const sourceTimestamp = has(body, "sourceUpdatedAt") ? timestamp2(body.sourceUpdatedAt, "sourceUpdatedAt") : null;
     const sourceUpdatedAt = sourceTimestamp ?? new Date(
       Math.max(
         Date.now(),
@@ -23376,6 +26049,40 @@ async function uploadCustomerDisplayMedia(request, env, context, readOnly) {
 }
 __name(uploadCustomerDisplayMedia, "uploadCustomerDisplayMedia");
 
+// worker/posAppReleases.ts
+var platforms = ["windows", "android", "ios"];
+async function readPosAppRelease(kv, search) {
+  const platform = choice(search.get("platform"), "platform", platforms);
+  const stored = await kv.get(`pos:app-release:v1:${platform}`);
+  if (stored === null) return respond({ platform, release: null });
+  try {
+    const { version, build_number, download_url, published_on, release_notes } = object(JSON.parse(stored));
+    if (typeof version !== "string" || !/^(?:0|[1-9]\d{0,5})(?:\.(?:0|[1-9]\d{0,5})){2}$/.test(version) || typeof build_number !== "number" || !Number.isSafeInteger(build_number) || build_number < 1 || typeof download_url !== "string" || download_url.length > 2048) {
+      throw new Error("Invalid release fields");
+    }
+    const url = new URL(download_url);
+    if (url.protocol !== "https:" || !url.hostname || url.username || url.password) {
+      throw new Error("Invalid download URL");
+    }
+    if (published_on !== void 0) {
+      if (typeof published_on !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(published_on)) {
+        throw new Error("Invalid release date");
+      }
+      const date2 = /* @__PURE__ */ new Date(published_on + "T00:00:00Z");
+      if (!Number.isFinite(date2.getTime()) || date2.toISOString().slice(0, 10) !== published_on) {
+        throw new Error("Invalid release date");
+      }
+    }
+    if (release_notes !== void 0 && (typeof release_notes !== "string" || release_notes.length > 2e3)) {
+      throw new Error("Invalid release notes");
+    }
+    return respond({ platform, release: { version, build_number, download_url: url.href, published_on, release_notes } });
+  } catch {
+    throw new PosError(503, "APP_RELEASE_UNAVAILABLE", "The app release is unavailable.");
+  }
+}
+__name(readPosAppRelease, "readPosAppRelease");
+
 // worker/bookings.ts
 var json2 = /* @__PURE__ */ __name((body, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } }), "json");
 var error2 = /* @__PURE__ */ __name((status, message, code) => json2({ error: message, code }, status), "error");
@@ -23705,7 +26412,7 @@ async function assignBookingTable(db, businessId, id2, body, scope2, actor = "se
   const expected = body?.expectedTableId;
   const valid = /* @__PURE__ */ __name((value) => value === null || typeof value === "string" && value.length > 0 && value.length <= 250, "valid");
   if (!valid(tableId) || !valid(expected)) return error2(400, "Invalid booking table");
-  const assigned = await db.prepare(
+  const assigned2 = await db.prepare(
     `UPDATE bookings AS bk SET table_id=?1,editor=?6,revision=revision+1,updated_at=CURRENT_TIMESTAMP
     WHERE bk.business_id=?2 AND bk.id=?3 AND (?5 IS NULL OR bk.branch_id=?5) AND (${scope2?.guard ?? "1"}) AND bk.status='confirmed' AND bk.checkin_key IS NULL AND bk.extra_tables_json='[]' AND bk.table_id IS ?4
       AND EXISTS (
@@ -23722,7 +26429,7 @@ async function assignBookingTable(db, businessId, id2, body, scope2, actor = "se
       ))
     RETURNING table_id AS tableId`
   ).bind(tableId, businessId, id2, expected, scope2?.branchId ?? null, actor).first();
-  return assigned ? json2(assigned) : error2(409, "The table is unavailable or the booking changed");
+  return assigned2 ? json2(assigned2) : error2(409, "The table is unavailable or the booking changed");
 }
 __name(assignBookingTable, "assignBookingTable");
 async function adminBookings(request, url, env, path, businessId, access, execution, scope2, actor = "service") {
@@ -25024,6 +27731,8 @@ async function handlePosApi(request, env, deps, catalogManagement, execution) {
   try {
     const url = new URL(request.url);
     const path = url.pathname.slice(posApiPath.length);
+    if (path === "/app-release")
+      return request.method === "GET" ? await readPosAppRelease(env.CATALOG_CACHE, url.searchParams) : methodNotAllowed();
     if (path === "/auth/login" || path === "/auth/activate")
       return request.method === "POST" ? await login(request, env, deps, path === "/auth/activate") : methodNotAllowed();
     let db = env.DB;
@@ -25271,16 +27980,18 @@ async function handlePosApi(request, env, deps, catalogManagement, execution) {
     if (path === "/context") {
       if (request.method !== "GET") return methodNotAllowed();
       const settings = posProfileView(profile, url.origin);
-      const [current, accepted, authority, numbering, printers, saleTypes, deliveryCompanies] = await Promise.all([
+      const [current, accepted, authority, numbering, printers, saleTypes, deliveryCompanies, employeeAssignment] = await Promise.all([
         currentOperations(context),
         paymentTypes(context),
         storeAuthority(context),
         profileNumbering(context),
         registerPrinters(env, identity.business_id, identity.catalog_version),
         businessSaleTypes(db, identity.business_id),
-        businessDeliveryCompanies(db, identity.business_id, url.origin)
+        businessDeliveryCompanies(db, identity.business_id, url.origin),
+        registerEmployeeAssignment(context)
       ]);
       return respond({
+        employee_assignment: employeeAssignment,
         profile: {
           ...settings,
           config: {
@@ -25343,7 +28054,9 @@ async function handlePosApi(request, env, deps, catalogManagement, execution) {
           table_creation: true,
           table_group_management: true,
           table_management: true,
+          table_reactivation: true,
           table_bill_changes: true,
+          direct_sale_checkout: true,
           split_bill: true,
           repeat_bill_split: true,
           table_bill_split: true,
@@ -25408,9 +28121,24 @@ async function handlePosApi(request, env, deps, catalogManagement, execution) {
       if (request.method === "POST") return await createRegisterTable(context, request, readOnly);
       return methodNotAllowed();
     }
-    const tableManagement = path.match(/^\/tables\/([a-zA-Z0-9_-]{1,80})(\/removal)?$/);
+    if (path === "/tables/disabled" && request.method === "GET")
+      return await readDisabledRegisterTables(context, url);
+    const tableManagement = path.match(/^\/tables\/([a-zA-Z0-9_-]{1,80})(?:\/(removal|enable))?$/);
+    if (tableManagement?.[2] === "enable")
+      return request.method === "POST" ? await enableRegisterTable(context, request, tableManagement[1], readOnly) : methodNotAllowed();
     if (tableManagement)
       return (tableManagement[2] ? request.method === "GET" : ["PUT", "DELETE"].includes(request.method)) ? await manageRegisterTable(context, request, tableManagement[1], readOnly) : methodNotAllowed();
+    if (path === "/employee-assignments") {
+      if (request.method !== "GET") return methodNotAllowed();
+      const saleId = url.searchParams.get("sale_id");
+      const lineKey = url.searchParams.get("line_key");
+      const editing = saleId !== null || lineKey !== null ? { saleId: recordId(saleId, "sale"), lineKey: recordId(lineKey, "sale line") } : void 0;
+      return respond(await registerEmployeeAssignment(context, editing));
+    }
+    const employeePhoto = path.match(/^\/employee-assignments\/([a-zA-Z0-9_-]{1,80})\/photo$/);
+    if (employeePhoto) {
+      return request.method === "GET" ? await registerAssignmentEmployeePhoto(context, env.SALE_ATTACHMENTS, employeePhoto[1]) : methodNotAllowed();
+    }
     const customerPhoto2 = path.match(/^\/customers\/([a-zA-Z0-9_-]{1,80})\/photo$/);
     if (customerPhoto2)
       return request.method === "GET" ? await readRegisterCustomerPhoto(context, customerPhoto2[1]) : methodNotAllowed();
@@ -25424,13 +28152,21 @@ async function handlePosApi(request, env, deps, catalogManagement, execution) {
         customer2?.[1],
         readOnly
       );
+    const commission = path.match(saleProductCommissionRoute);
+    if (commission) {
+      if (request.method === "PUT") {
+        if (readOnly) throw new PosError(402, "SUBSCRIPTION_EXPIRED", "The subscription allows reads and closing existing activity");
+        if (await storeAuthority(context)) conflict("Use the designated store register for this branch", "STORE_REGISTER_REQUIRED");
+      }
+      return await manageRegisterSaleProductCommissions(request, context, commission[1], commission[2]);
+    }
     const match = path.match(
       /^\/(working-days|cashier-shifts|sales)(?:\/([a-zA-Z0-9_-]{1,80})(?:\/([a-z-]+))?)?$/
     );
     if (!match) missing("Endpoint");
     const [, resource, id2, action] = match;
     if (resource === "sales") {
-      if (action && !["checkout", "cancel", "reverse", "reopen", "submit", "append-items", "edit-items", "request-bill", "cancel-print-bill", "split"].includes(action))
+      if (action && !["checkout", "cancel", "reverse", "reopen", "submit", "append-items", "edit-items", "request-bill", "request-table-bills", "cancel-print-bill", "split"].includes(action))
         missing("Endpoint");
       if (request.method === "GET" && !action) {
         if (!id2 && url.searchParams.get("history") === "active" && !context.config.cashier_shift_enabled && !context.config.working_day_enabled) {
@@ -25471,11 +28207,18 @@ async function handlePosApi(request, env, deps, catalogManagement, execution) {
         return await writeDay(context, command, id2);
       if (resource === "cashier-shifts")
         return await writeShift(context, command, id2, action);
-      if (action === "append-items" || action === "edit-items") return await appendOrderItems(env, deps, context, command, id2, action === "edit-items");
-      if (action === "submit") return await saveSale(env, deps, context, command, id2, true);
-      if (action === "split") return await splitSale(context, command, id2);
-      if (action) return await saleAction(context, command, id2, action);
-      return await saveSale(env, deps, context, command, id2);
+      const result = action === "append-items" || action === "edit-items" ? await appendOrderItems(env, deps, context, command, id2, action === "edit-items") : action === "submit" ? await saveSale(env, deps, context, command, id2, true) : action === "split" ? await splitSale(context, command, id2) : action === "request-table-bills" ? await requestTableBills(context, command, id2) : action ? await saleAction(context, command, id2, action) : await saveSale(env, deps, context, command, id2);
+      const channel = env.ORDER_EVENTS?.getByName(identity.business_id);
+      if (result.ok && channel) {
+        const notify = channel.broadcast(identity.business_id, {
+          type: "sale.changed",
+          profile_id: profile.id,
+          branch_id: profile.branch_id
+        }).catch((error3) => console.error("POS sale notification failed", error3));
+        if (execution) execution.waitUntil(notify);
+        else await notify;
+      }
+      return result;
     } catch (error3) {
       const replay = await command.replay();
       if (replay) return replay;
@@ -25581,12 +28324,12 @@ var OrderEvents = class extends DurableObject {
           const profile = await activeProfile(this.env.DB, identity);
           if (identity.business_id !== businessId || profile.branch_id !== native.branchId) {
             socket.close(4401, "POS session scope changed");
-          } else if (event.type === "exchange_rate.changed" || native.branchId === event.order.branch_id && readPosFeatureSetting(profile.pos_feature_setting).online_order) {
+          } else if (event.type === "exchange_rate.changed" || (event.type === "sale.changed" ? native.branchId === event.branch_id && profile.id === event.profile_id : native.branchId === event.order.branch_id && readPosFeatureSetting(profile.pos_feature_setting).online_order)) {
             socket.send(message);
           }
           continue;
         }
-        if (event.type === "exchange_rate.changed") continue;
+        if (event.type !== "order.submitted") continue;
         if (tokenHash && this.ctx.getTags(socket).includes(tokenHash))
           socket.send(message);
         else socket.close(4401, "POS key is no longer valid");
@@ -26204,11 +28947,11 @@ function rowidLiteral(value) {
   return value;
 }
 __name(rowidLiteral, "rowidLiteral");
-function snapshotQuery2(target, columns2, after, through, limit = maxTableRows + 1) {
+function snapshotQuery2(target, columns3, after, through, limit = maxTableRows + 1) {
   const groups = [];
-  for (let offset = 0; offset < columns2.length; offset += 32)
-    groups.push(`json_array(${columns2.slice(offset, offset + 32).map(quote).join(",")})`);
-  const rawBytes = columns2.map((column) => `COALESCE(length(CAST(${quote(column)} AS BLOB)),0)`).join("+");
+  for (let offset = 0; offset < columns3.length; offset += 32)
+    groups.push(`json_array(${columns3.slice(offset, offset + 32).map(quote).join(",")})`);
+  const rawBytes = columns3.map((column) => `COALESCE(length(CAST(${quote(column)} AS BLOB)),0)`).join("+");
   return `WITH reset_rows AS MATERIALIZED (
     SELECT rowid AS position, CASE WHEN (${rawBytes})<=${maxRawRowBytes}
       THEN json_array(${groups.join(",")}) END AS value
@@ -26229,10 +28972,10 @@ async function readSnapshot(db, targets2, businessId, branchId, profileId) {
     targets2.map(({ name }) => db.prepare(`PRAGMA table_info(${name})`))
   );
   const tables2 = targets2.map((target, index) => {
-    const columns2 = schemas[index].results.map(({ name }) => name);
+    const columns3 = schemas[index].results.map(({ name }) => name);
     return {
       ...target,
-      columns: columns2,
+      columns: columns3,
       chunks: [],
       count: 0,
       after: void 0,
@@ -26282,13 +29025,13 @@ __name(scopeBindings, "scopeBindings");
 async function snapshotSignature(secret3, metadata, snapshots, signature2) {
   const key = await crypto.subtle.importKey("raw", encoder5.encode(secret3), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
   const manifests = [];
-  for (const { name, columns: columns2, chunks, tail, backupOnly } of snapshots) {
+  for (const { name, columns: columns3, chunks, tail, backupOnly } of snapshots) {
     const hashes = [];
     for (const { query, content: content2 } of chunks) {
       const hash2 = await crypto.subtle.digest("SHA-256", encoder5.encode(content2));
       hashes.push([query, Array.from(new Uint8Array(hash2), (byte) => byte.toString(16).padStart(2, "0")).join("")]);
     }
-    manifests.push([name, columns2, tail, hashes, Boolean(backupOnly)]);
+    manifests.push([name, columns3, tail, hashes, Boolean(backupOnly)]);
   }
   const content = encoder5.encode(JSON.stringify([
     "business-data-reset-v4",
@@ -26440,9 +29183,9 @@ async function resetBusinessData(env, actor, businessId, action, input) {
       expiresAt,
       blockers,
       token: hasRows && !blockers.length ? `${expiresAt}.${await snapshotSignature(env.AUTH_PEPPER, metadata, snapshots)}` : null,
-      tables: snapshots.map(({ name, columns: columns2, chunks, backupOnly }) => ({
+      tables: snapshots.map(({ name, columns: columns3, chunks, backupOnly }) => ({
         name,
-        columns: columns2,
+        columns: columns3,
         ...backupOnly ? { backupOnly: true } : {},
         rows: chunks.flatMap(({ content }) => JSON.parse(content).map((row) => row.flat()))
       }))
@@ -26491,10 +29234,10 @@ async function resetBusinessData(env, actor, businessId, action, input) {
         WHERE business_id=?1 AND closed_at IS NULL AND id IN (
           SELECT shift_id FROM sales WHERE ${sales.where}
         ) AND ${guarded}`).bind(businessId, branchId, profileId, auditId)] : [],
-      ...snapshots.filter(({ name, backupOnly }) => name !== "pos_profiles" && !backupOnly).map(({ name, where, chunks, columns: columns2 }) => {
+      ...snapshots.filter(({ name, backupOnly }) => name !== "pos_profiles" && !backupOnly).map(({ name, where, chunks, columns: columns3 }) => {
         const statement = name === "pos_commands" ? `UPDATE pos_commands SET response_status=410,response_json='${commandReset}'` : name === "document_series" ? "UPDATE document_series SET current=0,current_period='',counter_epoch=counter_epoch+1,revision=revision+1,allow_duplicate_numbers=1,updated_at=CURRENT_TIMESTAMP" : `DELETE FROM ${name}`;
         if (name === "working_days" && profileId || name === "document_series") {
-          const ids = chunks.flatMap(({ content }) => JSON.parse(content).map((row) => row.flat()[columns2.indexOf("id")]));
+          const ids = chunks.flatMap(({ content }) => JSON.parse(content).map((row) => row.flat()[columns3.indexOf("id")]));
           return db.prepare(`${statement} WHERE ${own} AND id IN (SELECT value FROM json_each(?5)) AND ${guarded}`).bind(businessId, branchId, profileId, auditId, JSON.stringify(ids));
         }
         return db.prepare(`${statement} WHERE (${where}) AND ${guarded}`).bind(businessId, branchId, profileId, auditId);
@@ -27561,12 +30304,12 @@ function csvCell(value) {
 }
 __name(csvCell, "csvCell");
 function csvResponse(rows, filename) {
-  const columns2 = rows.length ? Object.keys(rows[0]) : ["message"];
+  const columns3 = rows.length ? Object.keys(rows[0]) : ["message"];
   const data = rows.length ? rows : [{ message: "No data for the selected period" }];
   const csv = [
-    columns2.map(csvCell).join(","),
+    columns3.map(csvCell).join(","),
     ...data.map(
-      (row) => columns2.map((column) => csvCell(row[column])).join(",")
+      (row) => columns3.map((column) => csvCell(row[column])).join(",")
     )
   ].join("\r\n");
   return new Response(`\uFEFF${csv}`, {
@@ -28045,7 +30788,7 @@ function parseSortOrder(value) {
 }
 __name(parseSortOrder, "parseSortOrder");
 async function productOptions(body, db, businessId) {
-  const posFields = ["allowDiscount", "allowChangePrice", "isOpenProduct", "allowFree", "allowAppendQuantity", "isOpenQuantity", "isOpenPrice", "allowSendToKitchen"];
+  const posFields = ["allowDiscount", "allowChangePrice", "isOpenProduct", "allowFree", "allowAppendQuantity", "isOpenQuantity", "isOpenPrice", "allowSendToKitchen", "requireSelectEmployee"];
   for (const field3 of posFields) {
     const value = body[field3];
     if (value !== void 0 && typeof value !== "boolean" && value !== 0 && value !== 1)
@@ -28150,7 +30893,7 @@ async function sessionFrom(request, env) {
     `
     SELECT s.user_id AS userId, m.business_id AS businessId, m.role AS role, b.menu_cache_version AS catalogVersion,
       s.session_type AS sessionType, s.actor_email AS actorEmail,
-      s.expires_at AS expiresAt, b.timezone,
+      s.expires_at AS expiresAt, b.timezone, b.business_type AS businessType,
       b.disabled_control_pages_json AS disabledControlPagesJson, b.disabled_control_modules_json AS disabledControlModulesJson, m.can_view_bookings AS canViewBookings,m.can_manage_bookings AS canManageBookings,
       sp.features_json AS subscriptionFeaturesJson,
       COALESCE(sp.pos_enabled,1) AS posEnabled,
@@ -30043,7 +32786,7 @@ async function handle(request, env, execution) {
   const telegramAccess = !hiddenControlPages.has("telegramNotifications") && (telegramPath || workspaceAccessPath) && await canManageTelegramNotifications(env.DB, auth);
   if (telegramPath) return telegramAccess ? adminTelegramNotifications(request, env, path, auth.businessId) : json3({ error: "Telegram notifications are unavailable for this account or plan" }, 403);
   const accessibleControlPages = controlPageIds.filter(
-    (page) => page === "users" ? !hiddenControlPages.has(page) && auth.role === "owner" && customerSession : employeeControlPages.includes(page) ? !disabledControlPages.has(page) && canAccessEmployees && (!employeeSettingsControlPages.includes(page) || auth.role === "owner") : page === "tags" || page === "branches" ? !disabledControlPages.has(page) && canManageBusiness : page === "bookings" ? !hiddenControlPages.has(page) && bookingAccess.visible : page === "telegramNotifications" ? telegramAccess : sellingControlPages.includes(page) ? canAccessSelling && !disabledControlPages.has(page) && (page !== "pendingSales" || !disabledControlPages.has("salesList")) : !disabledControlPages.has(page) && (page !== "orders" && page !== "reports" || canViewBusinessActivity)
+    (page) => page === "users" ? !hiddenControlPages.has(page) && auth.role === "owner" && customerSession : employeeControlPages.includes(page) ? !disabledControlPages.has(page) && canAccessEmployees && (!employeeSettingsControlPages.includes(page) || auth.role === "owner") && (page !== "employeeSpaCommissionRates" || auth.businessType === spaMassageBusinessType) : page === "tags" || page === "branches" ? !disabledControlPages.has(page) && canManageBusiness : page === "bookings" ? !hiddenControlPages.has(page) && bookingAccess.visible : page === "telegramNotifications" ? telegramAccess : sellingControlPages.includes(page) ? canAccessSelling && !disabledControlPages.has(page) && (page !== "pendingSales" || !disabledControlPages.has("salesList")) : !disabledControlPages.has(page) && (page !== "orders" && page !== "reports" || canViewBusinessActivity)
   );
   if (request.method === "GET" && path === "/api/admin/workspace-access")
     return json3({ accessibleControlPages, capabilities: { canManageBookings: bookingAccess.canManage }, branchSelection: await readWorkspaceBranch(env.DB, auth) });
@@ -30130,7 +32873,7 @@ async function handle(request, env, execution) {
   if (branchSettingsMatch) {
     if (!canManageBusiness)
       return json3({ error: "Branch settings require an owner or manager account" }, 403);
-    return manageBranchSettings(request, env.DB, auth.businessId, branchSettingsMatch[1], Boolean(branchSettingsMatch[2]));
+    return manageBranchSettings(request, env.DB, auth.businessId, branchSettingsMatch[1], Boolean(branchSettingsMatch[2]), accessibleControlPages.includes("posProfiles"));
   }
   if (request.method === "GET" && path === "/api/admin/branches") {
     const key = await catalogKey("branches-v1", [auth.businessId, auth.catalogVersion]);
@@ -30178,7 +32921,7 @@ async function handle(request, env, execution) {
     const ids = [...new Set(menuIds)];
     const businessId = auth.businessId;
     const encoded = JSON.stringify(ids);
-    const [, , assigned] = await env.DB.batch([
+    const [, , assigned2] = await env.DB.batch([
       env.DB.prepare(`WITH targets AS (
         SELECT id FROM menus
         WHERE business_id=?1 AND source='local' AND parent_id IS NOT NULL
@@ -30196,7 +32939,7 @@ async function handle(request, env, execution) {
           AND menu.source='local' AND menu.parent_id IS NOT NULL
           AND menu.id IN (SELECT value FROM json_each(?))`).bind(businessId, productId, encoded)
     ]);
-    if (assigned.results[0]?.total !== ids.length)
+    if (assigned2.results[0]?.total !== ids.length)
       return json3({ error: "Choose an existing product and local submenus from this business" }, 400);
     return json3({ ok: true });
   }
@@ -31659,6 +34402,7 @@ async function handle(request, env, execution) {
               product.is_open_product AS isOpenProduct, product.allow_free AS allowFree,
               product.allow_append_quantity AS allowAppendQuantity,
               product.is_open_quantity AS isOpenQuantity, product.is_open_price AS isOpenPrice,
+              product.require_select_employee AS requireSelectEmployee,
               product.allow_send_to_kitchen AS allowSendToKitchen,
                product.is_available AS isAvailable, product.sort_order AS sortOrder,
                product.created_at AS createdAt, product.updated_at AS updatedAt
@@ -32191,6 +34935,7 @@ async function handle(request, env, execution) {
          allow_append_quantity=COALESCE(?,allow_append_quantity),
          is_open_quantity=COALESCE(?,is_open_quantity), is_open_price=COALESCE(?,is_open_price),
          allow_send_to_kitchen=COALESCE(?,allow_send_to_kitchen),
+         require_select_employee=COALESCE(?,require_select_employee),
          updated_at=CURRENT_TIMESTAMP
          WHERE id=? AND business_id=?`
       ).bind(
@@ -32226,6 +34971,7 @@ async function handle(request, env, execution) {
         options.posOptions.isOpenQuantity,
         options.posOptions.isOpenPrice,
         options.posOptions.allowSendToKitchen,
+        options.posOptions.requireSelectEmployee,
         productId,
         auth.businessId
       ),
@@ -32488,8 +35234,8 @@ async function createCatalogProduct(env, businessId, body, menusDisabled, commit
          (id,business_id,category_id,revenue_group,code,rating,name,name_km,name_en,name_zh,slug,description,
           price_cents,max_price,unit,portions_json,modifier_groups_json,image_url,primary_media_id,
           is_featured,is_available,sort_order,allow_discount,allow_change_price,is_open_product,allow_free,
-          allow_append_quantity,is_open_quantity,is_open_price,allow_send_to_kitchen)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+          allow_append_quantity,is_open_quantity,is_open_price,allow_send_to_kitchen,require_select_employee)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
     ).bind(
       productId,
       businessId,
@@ -32524,7 +35270,8 @@ async function createCatalogProduct(env, businessId, body, menusDisabled, commit
       options.posOptions.allowAppendQuantity ?? 1,
       options.posOptions.isOpenQuantity ?? 0,
       options.posOptions.isOpenPrice ?? 0,
-      options.posOptions.allowSendToKitchen ?? 0
+      options.posOptions.allowSendToKitchen ?? 0,
+      options.posOptions.requireSelectEmployee ?? 0
     ),
     ...codeStatements,
     ...mediaIds.map(
@@ -33141,7 +35888,7 @@ async function executeBusinessClone(env, context, actorEmail) {
         image_url,calories,prep_minutes,is_featured,is_available,sort_order,
         name_km,name_en,name_zh,primary_media_id,code,unit,portions_json,
         modifier_groups_json,rating,allow_discount,allow_change_price,is_open_product,allow_free,
-        allow_append_quantity,is_open_quantity,is_open_price)
+        allow_append_quantity,is_open_quantity,is_open_price,require_select_employee)
        SELECT json_extract(value,'$.id'),?,json_extract(value,'$.category_id'),
         json_extract(value,'$.name'),json_extract(value,'$.slug'),
         json_extract(value,'$.description'),json_extract(value,'$.price_cents'),
@@ -33159,7 +35906,8 @@ async function executeBusinessClone(env, context, actorEmail) {
         COALESCE(json_extract(value,'$.allow_free'),1),
         COALESCE(json_extract(value,'$.allow_append_quantity'),1),
         COALESCE(json_extract(value,'$.is_open_quantity'),0),
-        COALESCE(json_extract(value,'$.is_open_price'),0)
+        COALESCE(json_extract(value,'$.is_open_price'),0),
+        COALESCE(json_extract(value,'$.require_select_employee'),0)
        FROM json_each(?)`,
       targetId
     )

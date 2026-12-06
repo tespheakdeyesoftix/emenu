@@ -199,12 +199,15 @@ class CustomerDisplayController extends GetxController {
   }
 
   void _showCompleted(CustomerCheckoutCompleted event) {
-    final sale = LocalSale.fromJson(event.sale);
-    if (sale.profileId != register.installation.value?.profileId) return;
-    final request = jsonObjectFromString(sale.request);
-    final settlement = sale.settlement == null
+    final hosted = event.sale['status'] == 'paid';
+    final sale = hosted ? null : LocalSale.fromJson(event.sale);
+    if ((hosted ? event.sale['profile_id'] : sale?.profileId) != register.installation.value?.profileId) return;
+    final request = hosted ? event.sale : jsonObjectFromString(sale!.request);
+    final settlement = sale?.settlement == null
         ? null
-        : jsonObjectFromString(sale.settlement!);
+        : jsonObjectFromString(sale!.settlement!);
+    final currency = sale?.currency ?? request['currency'] as String;
+    final total = sale?.total ?? request['total_minor'] as int;
     final tip = (request['tip_minor'] as num? ?? 0).toInt();
     final rounding =
         (settlement?['currency_rounding_minor'] as num? ??
@@ -214,13 +217,13 @@ class CustomerDisplayController extends GetxController {
     final tender = <String, int>{}, change = <String, int>{};
     for (final row in jsonRows(request['payments'])) {
       final target = row['entry_type'] == 'change' ? change : tender;
-      final currency = row['currency'] as String? ?? sale.currency;
-      target[currency] =
-          (target[currency] ?? 0) + (row['amount_minor'] as num).toInt();
+      final paymentCurrency = row['currency'] as String? ?? currency;
+      target[paymentCurrency] =
+          (target[paymentCurrency] ?? 0) + (row['amount_minor'] as num).toInt().abs();
     }
     _success = {
-      'total': sale.total + tip + rounding,
-      'currency': sale.currency,
+      'total': total + tip + rounding,
+      'currency': currency,
       'received': tender,
       'change': change,
     };

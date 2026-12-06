@@ -4,6 +4,7 @@ import {
   shiftWeekdays,
   type EmployeeShiftAssignment,
   type EmployeeShiftAssignmentPage,
+  type EmployeeShiftBulkResult,
 } from "../../../shared/employeeAttendance";
 import {
   attendanceOptions,
@@ -211,12 +212,39 @@ async function saveShiftAssignments(
   if (id && !prior) missing("Shift assignment");
   if (prior && (prior.revision !== body.revision || prior.retiredOn))
     conflict("This shift assignment changed. Refresh and try again.");
-  const employeeIds = bulk
-    ? list(body.employeeIds, "employees", maxBulkShiftEmployees).map(
-        (employeeId) => recordId(employeeId, "employee"),
-      )
-    : [prior?.employeeId ?? recordId(body.employeeId, "employee")];
-  if (!employeeIds.length || new Set(employeeIds).size !== employeeIds.length)
+  const allEmployees = bulk && body.allEmployees === true;
+  if (
+    bulk &&
+    (allEmployees
+      ? body.employeeIds !== undefined
+      : body.excludedEmployeeIds !== undefined ||
+        (body.allEmployees !== undefined && body.allEmployees !== false))
+  )
+    invalid("Choose one way to select employees.");
+  let employeeIds: string[];
+  if (allEmployees) {
+    const excluded = body.excludedEmployeeIds ?? [];
+    if (!Array.isArray(excluded)) invalid("Invalid excluded employees.");
+    const { results } = await sql(
+      raw,
+      `SELECT e.id FROM employee_branches eb
+        JOIN employee e ON e.business_id=eb.business_id AND e.id=eb.employee_id
+        WHERE eb.business_id=? AND eb.branch_id=? AND e.status='active'
+        AND e.id NOT IN (SELECT value FROM json_each(?))`,
+      actor.businessId,
+      branch.id,
+      JSON.stringify(excluded.map((item) => recordId(item, "employee"))),
+    ).all<{ id: string }>();
+    employeeIds = results.map(({ id }) => id);
+  } else if (bulk) {
+    employeeIds = list(body.employeeIds, "employees", maxBulkShiftEmployees).map(
+      (item) => recordId(item, "employee"),
+    );
+  } else {
+    employeeIds = [prior?.employeeId ?? recordId(body.employeeId, "employee")];
+  }
+  if (!employeeIds.length) invalid("Select at least one employee.");
+  if (new Set(employeeIds).size !== employeeIds.length)
     invalid("Select distinct employees.");
   const employeesJson = JSON.stringify(employeeIds);
   const eligibleArgs = [employeesJson, actor.businessId, branch.id];
@@ -279,36 +307,56 @@ async function saveShiftAssignments(
   const schedule = scheduleInput(body);
   const overlaps = await sql(
     raw,
-    `SELECT ${columns},e.employee_code AS employeeCode FROM employee_shift_assignment s
-    JOIN employee e ON e.business_id=s.business_id AND e.id=s.employee_id
+    `SELECT ${columns} FROM employee_shift_assignment s
     WHERE s.business_id=? AND s.branch_id=? AND s.employee_id IN (SELECT value FROM json_each(?))
-    AND s.id<>? AND s.shift_id IN (SELECT value FROM json_each(?)) ORDER BY e.employee_code,s.shift_name,s.id`,
+    AND s.id<>? AND s.shift_id IN (SELECT value FROM json_each(?))
+    AND (s.weekdays_mask & ?)<>0 AND (? IS NULL OR s.effective_from<=?)
+    AND (s.effective_to IS NULL OR s.effective_to>=?)
+    AND (s.retired_on IS NULL OR s.retired_on>?)`,
     actor.businessId,
     branch.id,
     employeesJson,
     prior?.id ?? "",
     JSON.stringify(shiftIds),
-  ).all<AssignmentRow & { employeeCode: string }>();
-  const overlapping = overlaps.results.find((row) =>
-    includesWeekday(
-      Math.max(timestamp(schedule.effectiveFrom), timestamp(row.effectiveFrom)),
-      Math.min(
-        inclusiveEnd(schedule.effectiveTo),
-        inclusiveEnd(row.effectiveTo),
-        row.retiredOn ? timestamp(row.retiredOn) : Infinity,
-      ),
-      schedule.weekdaysMask & row.weekdaysMask,
-    ),
-  );
-  if (overlapping) {
-    const message =
-      "A shift assignment already covers these weekdays and dates.";
-    const assignment = `${overlapping.employeeCode} · ${templates.get(overlapping.shiftId)?.name ?? overlapping.shiftName}`;
-    conflict(
-      bulk ? `${message} ${assignment}` : message,
-      "SHIFT_ASSIGNMENT_OVERLAP",
-    );
+    schedule.weekdaysMask,
+    schedule.effectiveTo,
+    schedule.effectiveTo,
+    schedule.effectiveFrom,
+    schedule.effectiveFrom,
+  ).all<AssignmentRow>();
+  const skippedShifts = new Map<string, Set<string>>();
+  for (const row of overlaps.results) {
+    if (
+      !includesWeekday(
+        Math.max(
+          timestamp(schedule.effectiveFrom),
+          timestamp(row.effectiveFrom),
+        ),
+        Math.min(
+          inclusiveEnd(schedule.effectiveTo),
+          inclusiveEnd(row.effectiveTo),
+          row.retiredOn ? timestamp(row.retiredOn) : Infinity,
+        ),
+        schedule.weekdaysMask & row.weekdaysMask,
+      )
+    )
+      continue;
+    if (!bulk)
+      conflict(
+        "A shift assignment already covers these weekdays and dates.",
+        "SHIFT_ASSIGNMENT_OVERLAP",
+      );
+    const skipped = skippedShifts.get(row.employeeId) ?? new Set<string>();
+    skipped.add(row.shiftId);
+    skippedShifts.set(row.employeeId, skipped);
   }
+  const skipped = [...skippedShifts.values()].reduce(
+    (count, shifts) => count + shifts.size,
+    0,
+  );
+  const saved = employeeIds.length * shiftIds.length - skipped;
+  if (!saved)
+    return respond({ saved, skipped } satisfies EmployeeShiftBulkResult);
 
   const statement = prior
     ? sql(
@@ -327,8 +375,9 @@ async function saveShiftAssignments(
     : sql(
         raw,
         `INSERT INTO employee_shift_assignment(id,business_id,branch_id,employee_id,shift_id,shift_name,weekdays_mask,effective_from,effective_to,revision,created_by_user_id,updated_by_user_id)
-      SELECT 'esa_' || lower(hex(randomblob(16))),?,?,employee.value,shift.value->>'id',shift.value->>'name',?,?,?,?,?,?
-      FROM json_each(?) employee CROSS JOIN json_each(?) shift`,
+      SELECT 'esa_' || lower(hex(randomblob(16))),?,?,employee.value->>'id',shift.value->>'id',shift.value->>'name',?,?,?,?,?,?
+      FROM json_each(?) employee CROSS JOIN json_each(?) shift
+      WHERE shift.value->>'id' NOT IN (SELECT value FROM json_each(employee.value,'$.skipped'))`,
         actor.businessId,
         branch.id,
         schedule.weekdaysMask,
@@ -337,7 +386,12 @@ async function saveShiftAssignments(
         newId("rev"),
         actor.userId,
         actor.userId,
-        employeesJson,
+        JSON.stringify(
+          employeeIds.map((id) => ({
+            id,
+            skipped: [...(skippedShifts.get(id) ?? [])],
+          })),
+        ),
         JSON.stringify(
           shiftIds.map((shiftId) => ({
             id: shiftId,
@@ -354,7 +408,7 @@ async function saveShiftAssignments(
     guardArgs,
   );
   return respond(
-    { saved: shiftIds.length * employeeIds.length },
+    bulk ? ({ saved, skipped } satisfies EmployeeShiftBulkResult) : { saved },
     prior ? 200 : 201,
   );
 }

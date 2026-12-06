@@ -3,11 +3,19 @@
     class="rounded-xl border border-outline-gray-1 p-4"
     :aria-busy="loading"
   >
-    <div class="mb-4 flex items-center justify-between gap-2">
-      <h3 class="m-0 text-base-semibold text-ink-gray-9">
-        {{ t("attendance.employeeShiftAssignmentsTitle") }}
-      </h3>
+    <div
+      v-if="data?.total || (canAssign && assignmentDialog?.canCreate)"
+      class="mb-4 flex flex-wrap items-center justify-end gap-2"
+    >
       <Badge v-if="data?.total" :label="String(data.total)" />
+      <Button
+        v-if="canAssign && assignmentDialog?.canCreate"
+        variant="subtle"
+        icon-left="lucide-plus"
+        :label="t('attendance.assignShifts')"
+        :disabled="disabled"
+        @click="assignmentDialog.open()"
+      />
     </div>
     <Alert
       v-if="error"
@@ -82,26 +90,70 @@
       />
     </div>
   </section>
+  <EmployeeShiftAssignmentDialog
+    v-if="canAssign"
+    ref="assignmentDialog"
+    :options="options"
+    :branch-id="branchId"
+    :employee="employee"
+    @saved="load"
+  />
 </template>
 
 <script setup lang="ts">
 import { Alert, Badge, Button, LoadingText } from "frappe-ui";
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import type { EmployeeShiftAssignmentPage } from "../../../../../shared/employeeAttendance";
+import type {
+  AttendanceOptions,
+  EmployeeShiftAssignmentPage,
+} from "../../../../../shared/employeeAttendance";
+import type { EmployeeProfile } from "../../../../../shared/employees";
+import { useAdminStore } from "../../stores/admin";
 import EmployeeDetailFields from "./EmployeeDetailFields.vue";
+import EmployeeShiftAssignmentDialog from "./EmployeeShiftAssignmentDialog.vue";
 import {
   attendanceDate,
   attendancePath,
   useAttendanceQuery,
 } from "./useAttendance";
+import { shiftAssignmentsPath } from "./useEmployeeShiftAssignments";
 
-const props = defineProps<{ employeeId: string }>();
+const props = defineProps<{
+  profile: EmployeeProfile;
+  preferredBranchId?: string;
+  disabled: boolean;
+}>();
 const { t } = useI18n();
+const store = useAdminStore();
+const canAssign = computed(
+  () =>
+    store.canAccessPage("employeeShiftAssignments") &&
+    !store.isReadOnly &&
+    props.profile.status === "active" &&
+    props.profile.branchIds.length > 0,
+);
+const employee = computed(() => ({
+  id: props.profile.id,
+  name: props.profile.employeeName,
+  code: props.profile.employeeCode,
+  branchIds: props.profile.branchIds,
+}));
+const branchId = computed(() =>
+  props.preferredBranchId &&
+  employee.value.branchIds.includes(props.preferredBranchId)
+    ? props.preferredBranchId
+    : (props.profile.primaryBranchId ?? ""),
+);
+const { data: options } = useAttendanceQuery<AttendanceOptions>(() =>
+  canAssign.value ? attendancePath(`${shiftAssignmentsPath}/options`) : "",
+);
+const assignmentDialog =
+  ref<InstanceType<typeof EmployeeShiftAssignmentDialog>>();
 const page = ref(1);
 const pageSize = 6;
 watch(
-  () => props.employeeId,
+  () => props.profile.id,
   () => {
     page.value = 1;
   },
@@ -110,7 +162,7 @@ watch(
 const { data, loading, error, load } =
   useAttendanceQuery<EmployeeShiftAssignmentPage>(() =>
     attendancePath(
-      `/${encodeURIComponent(props.employeeId)}/shift-assignments`,
+      `/${encodeURIComponent(props.profile.id)}/shift-assignments`,
       { page: String(page.value), page_size: String(pageSize) },
     ),
   );

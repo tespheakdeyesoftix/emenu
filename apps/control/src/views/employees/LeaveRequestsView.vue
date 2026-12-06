@@ -1,11 +1,8 @@
 <template>
   <PageHeader :title="t('nav.employeeLeaveRequests')">
-    <Button
+    <PageCreateActions
       v-if="!store.isReadOnly && activeBranches.length"
-      icon-left="lucide-plus"
-      variant="solid"
-      :label="t('attendance.requestLeave')"
-      @click="openNew"
+      :actions="[{ label: t('attendance.requestLeave'), size: 'md', onClick: openNew }]"
     />
   </PageHeader>
   <div class="mb-4 grid items-end gap-3 sm:grid-cols-2">
@@ -308,6 +305,7 @@ import { useI18n } from "vue-i18n";
 import DateFilter from "../../components/DateFilter.vue";
 import ModalPanel from "../../components/ModalPanel.vue";
 import PageHeader from "../../components/PageHeader.vue";
+import PageCreateActions from "../../components/PageCreateActions.vue";
 import { attendanceTime } from "./useAttendance";
 import { useLeaveRequests } from "./useLeaveRequests";
 

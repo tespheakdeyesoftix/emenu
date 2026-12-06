@@ -8,21 +8,17 @@
       :loading="loading || optionsLoading"
       @click="refresh"
     />
-    <ResponsiveActionButton
+    <PageCreateActions
       v-if="canCreate"
-      icon="lucide-plus"
-      variant="solid"
-      size="lg"
-      :label="t('attendance.addAssignment')"
-      @click="open()"
-    />
-    <ResponsiveActionButton
-      v-if="canCreate"
-      icon="lucide-list-checks"
-      variant="subtle"
-      size="lg"
-      :label="t('attendance.bulkAssignShifts')"
-      @click="openBulk"
+      :actions="[
+        { label: t('attendance.addAssignment'), onClick: () => assignmentDialog?.open() },
+        {
+          label: t('attendance.bulkAssignShifts'),
+          icon: 'lucide-list-checks',
+          variant: 'subtle',
+          onClick: () => assignmentDialog?.openBulk(),
+        },
+      ]"
     />
   </PageHeader>
 
@@ -148,253 +144,96 @@
     </div>
   </section>
 
-  <ModalPanel
-    :open="Boolean(draft)"
-    :title="
-      t(
-        ending
-          ? 'attendance.endAssignment'
-          : draft?.existing
-            ? canEdit
-              ? 'attendance.editAssignment'
-              : 'attendance.assignmentDetails'
-            : bulk
-              ? 'attendance.bulkAssignShifts'
-              : 'attendance.addAssignment',
-      )
-    "
-    :size="bulk ? 'large' : 'default'"
-    :close-on-backdrop="!saving"
-    @close="close"
-  >
-    <form
-      v-if="draft"
-      id="employee-shift-assignment-form"
-      class="space-y-4"
-      @submit.prevent="submit"
-    >
-      <template v-if="ending">
-        <p class="m-0 text-sm">
-          {{
-            t("attendance.endAssignmentConfirm", {
-              date: attendanceDate(today),
-            })
-          }}
-        </p>
-      </template>
-      <template v-else>
-        <Select
-          v-if="!draft.existing && selectableBranches.length > 1"
-          :model-value="draft.branchId"
-          :options="selectableBranches"
-          :label="t('employee.branch')"
-          :disabled="saving"
-          @update:model-value="setBranch"
-        />
-        <div v-if="draft.existing" class="border-b border-outline-gray-1 pb-3">
-          <p class="m-0 font-medium">{{ draft.existing.employee.name }}</p>
-          <p class="m-0 mt-1 text-sm text-ink-gray-6">
-            {{ draft.existing.shiftName }}
-          </p>
-        </div>
-        <template v-else>
-          <ShiftAssignmentEmployeePicker
-            v-if="bulk"
-            v-model:query="employeeQuery"
-            v-model:page="peoplePage"
-            :people="peopleData?.employees ?? []"
-            :selected="selectedEmployees"
-            :has-more="Boolean(peopleData?.hasMore)"
-            :loading="peopleLoading"
-            :error="peopleError"
-            :disabled="saving"
-            @toggle="toggleBulkEmployee"
-          />
-          <Combobox
-            v-else
-            v-model:query="employeeQuery"
-            :model-value="draft.employeeId"
-            :options="employeeOptions"
-            :filter="false"
-            :loading="peopleLoading"
-            :label="t('employee.name')"
-            :disabled="saving"
-            @update:model-value="pickEmployee"
-          />
-          <Alert
-            v-if="peopleError"
-            theme="red"
-            :title="peopleError"
-            :primary-action="{
-              label: t('common.tryAgain'),
-              onClick: loadPeople,
-            }"
-          />
-          <fieldset class="space-y-2" :disabled="saving">
-            <legend class="mb-2 text-sm font-medium">
-              {{ t("attendance.shifts") }}
-            </legend>
-            <p v-if="!shiftOptions.length" class="m-0 text-sm text-ink-gray-6">
-              {{ t("attendance.noShifts") }}
-            </p>
-            <Checkbox
-              v-for="shift in shiftOptions"
-              :key="shift.id"
-              :model-value="draft.shiftIds.includes(shift.id)"
-              :label="shift.name"
-              @update:model-value="
-                draft.shiftIds = $event
-                  ? [...draft.shiftIds, shift.id]
-                  : draft.shiftIds.filter((id) => id !== shift.id)
-              "
-            />
-          </fieldset>
-        </template>
-        <fieldset
-          class="grid grid-cols-3 gap-3 sm:grid-cols-4"
-          :disabled="saving || !canEdit"
-        >
-          <legend class="mb-2 text-sm font-medium">
-            {{ t("attendance.assignmentWeekdays") }}
-          </legend>
-          <Checkbox
-            v-for="day in shiftWeekdays"
-            :key="day"
-            :model-value="draft.weekdays.includes(day)"
-            :label="t(`attendance.weekdays.${day}`)"
-            :disabled="saving || !canEdit"
-            @update:model-value="
-              draft.weekdays = $event
-                ? [...draft.weekdays, day]
-                : draft.weekdays.filter((value) => value !== day)
-            "
-          />
-        </fieldset>
-        <div class="grid gap-3 sm:grid-cols-2">
-          <DateFilter
-            v-model="draft.effectiveFrom"
-            :label="t('attendance.effectiveFrom')"
-            :disabled="saving || !canEdit"
-          />
-          <DateFilter
-            v-model="draft.effectiveTo"
-            :label="t('attendance.effectiveTo')"
-            :disabled="saving || !canEdit"
-          />
-        </div>
-        <p v-if="draft.existing?.retiredOn" class="m-0 text-sm text-ink-gray-6">
-          {{
-            t("attendance.endedFrom", {
-              date: attendanceDate(draft.existing.retiredOn),
-            })
-          }}
-        </p>
-      </template>
-      <Alert v-if="saveError" theme="red" :title="saveError" />
-    </form>
-    <template #footer>
-      <div class="flex flex-wrap justify-end gap-2">
-        <Button
-          v-if="canEnd && !ending"
-          theme="red"
-          variant="ghost"
-          class="me-auto"
-          :label="t('attendance.endAssignment')"
-          :disabled="saving"
-          @click="
-            ending = true;
-            saveError = '';
-          "
-        />
-        <Button
-          :label="t(ending ? 'common.cancel' : 'attendance.close')"
-          :disabled="saving"
-          @click="ending ? (ending = false) : close()"
-        />
-        <Button
-          v-if="canEdit"
-          form="employee-shift-assignment-form"
-          type="submit"
-          variant="solid"
-          :theme="ending ? 'red' : 'gray'"
-          :label="t(ending ? 'attendance.endAssignment' : 'common.save')"
-          :loading="saving"
-          :disabled="ending ? !canEnd : !canSubmit"
-        />
-      </div>
-    </template>
-  </ModalPanel>
+  <EmployeeShiftAssignmentDialog
+    ref="assignmentDialog"
+    :options="options"
+    :branch-id="branchId"
+    @saved="afterSave"
+  />
 </template>
 
 <script setup lang="ts">
-import {
-  Alert,
-  Button,
-  Checkbox,
-  Combobox,
-  LoadingText,
-  Select,
-  TextInput,
-} from "frappe-ui";
+import { Alert, Button, LoadingText, Select, TextInput } from "frappe-ui";
 import { CalendarDays, Search } from "lucide-vue-next";
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { shiftWeekdays } from "../../../../../shared/employeeAttendance";
-import DateFilter from "../../components/DateFilter.vue";
-import ModalPanel from "../../components/ModalPanel.vue";
+import type {
+  AttendanceOptions,
+  EmployeeShiftAssignment,
+  EmployeeShiftAssignmentPage,
+} from "../../../../../shared/employeeAttendance";
 import PageHeader from "../../components/PageHeader.vue";
+import PageCreateActions from "../../components/PageCreateActions.vue";
 import ResponsiveActionButton from "../../components/ResponsiveActionButton.vue";
 import ResponsiveListView from "../../components/ResponsiveListView.vue";
-import { attendanceDate } from "./useAttendance";
-import ShiftAssignmentEmployeePicker from "./ShiftAssignmentEmployeePicker.vue";
-import { useEmployeeShiftAssignments } from "./useEmployeeShiftAssignments";
+import { useAdminStore } from "../../stores/admin";
+import EmployeeShiftAssignmentDialog from "./EmployeeShiftAssignmentDialog.vue";
+import {
+  attendanceBranchChoices,
+  attendanceDate,
+  attendancePath,
+  useAttendanceQuery,
+} from "./useAttendance";
+import { shiftAssignmentsPath } from "./useEmployeeShiftAssignments";
 
 const { t } = useI18n();
+const store = useAdminStore();
+const assignmentDialog =
+  ref<InstanceType<typeof EmployeeShiftAssignmentDialog>>();
 const {
-  options,
-  branches,
-  branchId,
-  today,
-  search,
-  page,
-  pageSize,
-  rows,
-  total,
-  directory,
-  draft,
-  ending,
-  bulk,
-  selectedEmployees,
-  employeeQuery,
-  peoplePage,
-  selectableBranches,
-  shiftOptions,
-  people,
-  employeeOptions,
-  canCreate,
-  canEdit,
-  canSubmit,
-  canEnd,
-  saving,
-  saveError,
-  open,
-  openBulk,
-  setBranch,
-  pickEmployee,
-  toggleBulkEmployee,
-  close,
-  submit,
-} = useEmployeeShiftAssignments();
-const { loading, error, load } = directory;
-const { loading: optionsLoading, error: optionsError } = options;
-const {
-  data: peopleData,
-  loading: peopleLoading,
-  error: peopleError,
-  load: loadPeople,
-} = people;
-const refresh = () => (optionsError.value ? options.load() : load());
-const rowOptions = { selectable: false, rowHeight: 64, onRowClick: open };
+  data: options,
+  loading: optionsLoading,
+  error: optionsError,
+  load: loadOptions,
+} = useAttendanceQuery<AttendanceOptions>(() =>
+  attendancePath(`${shiftAssignmentsPath}/options`),
+);
+const branches = computed(() => attendanceBranchChoices(options.value));
+const branchId = ref("");
+const search = ref("");
+const page = ref(1);
+const pageSize = 25;
+watch(options, (value) => {
+  if (!value?.branches.some((branch) => branch.id === branchId.value))
+    branchId.value = store.preferredBranchId(value?.branches ?? []);
+});
+watch(
+  [branchId, search],
+  () => {
+    page.value = 1;
+  },
+  { flush: "sync" },
+);
+const { data, loading, error, load } =
+  useAttendanceQuery<EmployeeShiftAssignmentPage>(() =>
+    branchId.value
+      ? attendancePath(shiftAssignmentsPath, {
+          branchId: branchId.value,
+          q: search.value,
+          page: String(page.value),
+          page_size: String(pageSize),
+        })
+      : "",
+  );
+const rows = computed(() => data.value?.assignments ?? []);
+const total = computed(() => data.value?.total ?? 0);
+const canCreate = computed(() => Boolean(assignmentDialog.value?.canCreate));
+async function refresh() {
+  const currentBranch = branchId.value;
+  await loadOptions();
+  if (!optionsError.value && branchId.value === currentBranch) await load();
+}
+
+function afterSave(target: string) {
+  if (branchId.value !== target) branchId.value = target;
+  else void load();
+}
+const rowOptions = {
+  selectable: false,
+  rowHeight: 64,
+  onRowClick: (assignment: EmployeeShiftAssignment) =>
+    assignmentDialog.value?.open(assignment),
+};
 const columns = computed(() => [
   { key: "employee", label: t("employee.name"), width: "minmax(160px, 1fr)" },
   {

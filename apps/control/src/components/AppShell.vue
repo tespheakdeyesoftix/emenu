@@ -7,65 +7,68 @@
       style="--workspace-header-height: 0px"
     />
     <template #nav>
-      <MobileNav :aria-label="t('shell.workspace')">
-        <MobileNavItem
-          :route="{ name: mobileWorkspaceRoutes.home }"
-          :label="t('mobileWorkspace.home')"
-          icon="lucide-house"
-        />
-        <MobileNavItem
-          id="mobile-manage-trigger"
-          :route="
-            onHome
-              ? {
-                  name: mobileWorkspaceRoutes.manage,
-                  params: { module: manageModule || '' },
-                }
-              : undefined
-          "
-          :active="
-            Boolean(currentPage) || route.name === mobileWorkspaceRoutes.manage
-          "
-          :aria-current="
-            currentPage || route.name === mobileWorkspaceRoutes.manage
-              ? 'page'
-              : undefined
-          "
-          :label="t('mobileWorkspace.manage')"
-          :aria-haspopup="onHome ? undefined : 'dialog'"
-          :aria-expanded="onHome ? undefined : manageSheetOpen"
-          :aria-controls="manageSheetOpen ? 'mobile-manage-sheet' : undefined"
-          icon="lucide-layout-grid"
-          @click="openManageSheet"
-        />
-        <MobileNavItem
-          :route="{ name: mobileWorkspaceRoutes.search }"
-          :label="t('mobileWorkspace.search')"
-          icon="lucide-search"
-        />
-        <MobileNavItem
-          :route="{ name: mobileWorkspaceRoutes.notifications }"
-          :label="t('mobileWorkspace.notifications')"
-          :aria-label="notificationTotal ? t('mobileWorkspace.notificationsWithCount', { count: notificationTotal }) : t('mobileWorkspace.notifications')"
-          class="min-w-0 [&>span]:text-[11px] max-[359px]:[&>span]:text-[10px]"
-        >
-          <template #default="{ active }">
-            <span class="relative flex h-6 items-center">
-              <Bell :size="23" aria-hidden="true" :class="active ? 'text-ink-gray-8' : 'text-ink-gray-5'" />
-              <span
-                v-if="notificationTotal"
-                aria-hidden="true"
-                class="absolute -right-3 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-red-700 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-white"
-              >{{ notificationTotal > 99 ? '99+' : notificationTotal }}</span>
-            </span>
-          </template>
-        </MobileNavItem>
-        <MobileNavItem
-          :route="{ name: mobileWorkspaceRoutes.account }"
-          :label="t('mobileWorkspace.account')"
-          icon="lucide-circle-user-round"
-        />
-      </MobileNav>
+      <div class="relative z-20 shrink-0">
+        <div id="control-mobile-create-actions" class="absolute bottom-full end-4 mb-4" />
+        <MobileNav :aria-label="t('shell.workspace')">
+          <MobileNavItem
+            :route="{ name: mobileWorkspaceRoutes.home }"
+            :label="t('mobileWorkspace.home')"
+            icon="lucide-house"
+          />
+          <MobileNavItem
+            id="mobile-manage-trigger"
+            :route="
+              onHome
+                ? {
+                    name: mobileWorkspaceRoutes.manage,
+                    params: { module: manageModule || '' },
+                  }
+                : undefined
+            "
+            :active="
+              Boolean(currentPage) || route.name === mobileWorkspaceRoutes.manage
+            "
+            :aria-current="
+              currentPage || route.name === mobileWorkspaceRoutes.manage
+                ? 'page'
+                : undefined
+            "
+            :label="t('mobileWorkspace.manage')"
+            :aria-haspopup="onHome ? undefined : 'dialog'"
+            :aria-expanded="onHome ? undefined : manageSheetOpen"
+            :aria-controls="manageSheetOpen ? 'mobile-manage-sheet' : undefined"
+            icon="lucide-layout-grid"
+            @click="openManageSheet"
+          />
+          <MobileNavItem
+            :route="{ name: mobileWorkspaceRoutes.search }"
+            :label="t('mobileWorkspace.search')"
+            icon="lucide-search"
+          />
+          <MobileNavItem
+            :route="{ name: mobileWorkspaceRoutes.notifications }"
+            :label="t('mobileWorkspace.notifications')"
+            :aria-label="notificationTotal ? t('mobileWorkspace.notificationsWithCount', { count: notificationTotal }) : t('mobileWorkspace.notifications')"
+            class="min-w-0 [&>span]:text-[11px] max-[359px]:[&>span]:text-[10px]"
+          >
+            <template #default="{ active }">
+              <span class="relative flex h-6 items-center">
+                <Bell :size="23" aria-hidden="true" :class="active ? 'text-ink-gray-8' : 'text-ink-gray-5'" />
+                <span
+                  v-if="notificationTotal"
+                  aria-hidden="true"
+                  class="absolute -right-3 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-red-700 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-white"
+                >{{ notificationTotal > 99 ? '99+' : notificationTotal }}</span>
+              </span>
+            </template>
+          </MobileNavItem>
+          <MobileNavItem
+            :route="{ name: mobileWorkspaceRoutes.account }"
+            :label="t('mobileWorkspace.account')"
+            icon="lucide-circle-user-round"
+          />
+        </MobileNav>
+      </div>
     </template>
   </MobileShell>
   <div v-else class="min-h-screen lg:flex">
@@ -530,6 +533,10 @@ onUnmounted(() => {
 </script>
 
 <style>
+.workspace-mobile-shell:has([data-mobile-page-create]) #control-mobile-content {
+  padding-bottom: 4.5rem;
+}
+
 .workspace-mobile-shell
   > div:first-child
   > header:not(.workspace-mobile-section-header) {

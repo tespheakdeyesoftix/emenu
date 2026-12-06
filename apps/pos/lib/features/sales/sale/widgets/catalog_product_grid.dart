@@ -41,14 +41,19 @@ class CatalogProductGrid extends GetView<SaleController> {
   Widget build(BuildContext context) => Obx(() {
     final favoritesOnly = controller.favoritesOnly.value;
     final settings = controller.screenSettings;
+    final section = controller.section.value;
     final scope = (
-      controller.section.value,
+      section,
       controller.term.value,
       favoritesOnly,
       settings.productSort,
       settings.languageCode(Get.locale?.languageCode ?? 'km'),
     );
-    final folders = controller.visibleFolders;
+    final folders =
+        settings.layout == SaleScreenLayout.menuTop &&
+            section == controller.defaultSection
+        ? const <Json>[]
+        : controller.visibleFolders;
     final products = controller.visibleProducts;
     final noMatches = products.isEmpty && controller.term.value.isNotEmpty;
     final emptyProducts = noMatches

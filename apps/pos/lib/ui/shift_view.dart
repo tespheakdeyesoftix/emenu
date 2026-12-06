@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../features/shifts/widgets/bill_sync_review_dialog.dart';
 import 'package:get/get.dart';
 import 'package:timezone/timezone.dart' as tz;
@@ -334,11 +335,12 @@ class _ShiftViewState extends State<ShiftView> {
   ];
 
   Future<void> _cashMovement(String id, String kind) async {
-    final input = await showResponsiveDialog<Json>(
+    final input = await showResponsiveForm<Json>(
       context: context,
-      builder: (_) => _CashMovementDialog(kind, floatTypes),
+      builder: (_, bottomSheet) =>
+          _CashMovementDialog(kind, floatTypes, bottomSheet: bottomSheet),
     );
-    if (input != null) {
+    if (input != null && mounted) {
       final saved = await controller.operation(
         ApiEndpoint.cashierShiftCashFloatsFor(id),
         input,
@@ -821,6 +823,27 @@ class _ShiftViewState extends State<ShiftView> {
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                   if (error != null) Text(error.tr),
+                  if (error == 'INVALID_DOCUMENT_RANGE') ...[
+                    Text('shift_sync_document_range_help'.tr),
+                    if (head != null)
+                      TextButton.icon(
+                        icon: const Icon(Icons.copy_outlined, size: 16),
+                        label: Text('sync_review_copy'.tr),
+                        onPressed: () async {
+                          await Clipboard.setData(ClipboardData(text: [
+                            error,
+                            head.kind,
+                            head.resourceId,
+                            head.commandId,
+                          ].join('\n')));
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('sync_review_copied'.tr)),
+                            );
+                          }
+                        },
+                      ),
+                  ],
                   if (const {'WORKING_DAY_REQUIRED', 'CASHIER_SHIFT_REQUIRED', 'SALE_CONTEXT_CHANGED',
                     'POS_DATA_RESET', 'SALE_RESET'}.contains(error)) ...[
                     Text('local_reset_sync_help'.tr),
@@ -834,7 +857,8 @@ class _ShiftViewState extends State<ShiftView> {
                       spacing: 8,
                       children: [
                         TextButton(
-                          onPressed: controller.busy.value
+                          onPressed: controller.busy.value ||
+                                  controller.workingDayAndShiftSyncing.value
                               ? null
                               : conflict == null ? controller.retryStoreSync :
                                 () => showBillSyncReview(context, controller, conflict),
@@ -842,7 +866,8 @@ class _ShiftViewState extends State<ShiftView> {
                         ),
                         if (controller.canApproveStoreSync(head))
                           OutlinedButton(
-                            onPressed: controller.busy.value
+                            onPressed: controller.busy.value ||
+                                    controller.workingDayAndShiftSyncing.value
                                 ? null
                                 : () => _recover(head),
                             child: Text('approve_store_sync'.tr),
@@ -862,6 +887,8 @@ class _ShiftViewState extends State<ShiftView> {
     if (controller.mobileOrderMode) {
       return Center(child: Text('device_mode_order_only'.tr));
     }
+    final compact = MediaQuery.sizeOf(context).width < 600;
+    final colors = Theme.of(context).colorScheme;
     final settings = controller.context;
     final day = settings['working_day'] as Json?;
     final shift = settings['cashier_shift'] as Json?;
@@ -933,8 +960,58 @@ class _ShiftViewState extends State<ShiftView> {
         ? _ShiftTab.current
         : tab;
     final reportTab = activeTab == _ShiftTab.reports;
+    final syncingDayAndShift = controller.workingDayAndShiftSyncing.value;
+    final showDayAndShiftSync =
+        activeTab == _ShiftTab.current &&
+        store &&
+        !paired &&
+        (head != null || syncingDayAndShift);
     String stamp(Object? value) =>
         shiftTimestamp(context, value, zone, businessDate: date);
+    String openingDetail(String key, String value) =>
+        compact ? value : '${key.tr} $value';
+
+    final tabs = <ButtonSegment<_ShiftTab>>[
+      ButtonSegment(
+        value: _ShiftTab.current,
+        label: Text((compact ? 'shift_current_short' : 'shift_current').tr),
+        icon: const Icon(Icons.schedule),
+      ),
+      ButtonSegment(
+        value: _ShiftTab.pending,
+        label: Text(
+          (compact ? 'shift_pending_short' : 'shift_pending_bills').tr,
+        ),
+        icon: Badge.count(
+          count: billCount ?? 0,
+          isLabelVisible: (billCount ?? 0) > 0,
+          child: const Icon(Icons.outbox_outlined),
+        ),
+      ),
+      if (detailsEnabled)
+        ButtonSegment(
+          value: _ShiftTab.reports,
+          label: Text('shift_reports'.tr),
+          icon: const Icon(Icons.bar_chart_rounded),
+        ),
+    ];
+    void selectTab(_ShiftTab next) {
+      if (next == _ShiftTab.pending) {
+        _openQueue(all: (shiftCount ?? 0) == 0);
+      } else {
+        setState(() => tab = next);
+      }
+    }
+    final viewShiftReport = shiftId == null || activeReport == null
+        ? null
+        : () => showResponsiveDialog<void>(
+            context: context,
+            builder: (_) => ShiftReportDialog(
+              controller,
+              shiftId,
+              initialReport: activeReport,
+            ),
+          );
 
     final sessions = [
       if (hasDay)
@@ -943,15 +1020,23 @@ class _ShiftViewState extends State<ShiftView> {
           value: shiftBusinessDate(context, date),
           icon: Icons.calendar_today_outlined,
           open: day != null,
+          compact: compact,
+          inlineAction: dayId != null && manager && !showCloseDay,
           actionWidthFraction: .5,
           details: [
             if (day != null) ...[
               if (day['document_number'] case final String number) number,
-              "${'shift_opened_by'.tr} ${shiftPerson(day, 'opened_by')}",
-              "${'shift_opened_at'.tr} ${stamp(day['opened_at'])}",
+              if (!compact) ...[
+                "${'shift_opened_by'.tr} ${shiftPerson(day, 'opened_by')}",
+                "${'shift_opened_at'.tr} ${stamp(day['opened_at'])}",
+              ],
             ] else if (!canStartDay)
               'shift_wait_for_day_operator'.tr,
           ],
+          detailTooltip: compact && day != null
+              ? "${'shift_opened_by'.tr} ${shiftPerson(day, 'opened_by')} · "
+                    "${'shift_opened_at'.tr} ${stamp(day['opened_at'])}"
+              : null,
           action: dayId == null && canStartDay
               ? RegisterButton(
                   'open_day',
@@ -968,10 +1053,18 @@ class _ShiftViewState extends State<ShiftView> {
                   runSpacing: 8,
                   children: [
                     if (manager)
-                      TextButton(
-                        onPressed: () => _reviewDay(dayId),
-                        child: Text('report'.tr),
-                      ),
+                      if (compact)
+                        IconButton(
+                          onPressed: () => _reviewDay(dayId),
+                          tooltip: 'shift_day_report'.tr,
+                          icon: const Icon(Icons.receipt_long_outlined),
+                          color: colors.primary,
+                        )
+                      else
+                        TextButton(
+                          onPressed: () => _reviewDay(dayId),
+                          child: Text('report'.tr),
+                        ),
                     if (showCloseDay)
                       RegisterButton(
                         'close_working_day',
@@ -991,17 +1084,21 @@ class _ShiftViewState extends State<ShiftView> {
           value: register,
           icon: Icons.point_of_sale_outlined,
           open: shift != null,
+          compact: compact,
           details: [
             if (shift != null) ...[
               if (shift['document_number'] case final String number) number,
-              "${'shift_opened_by'.tr} ${shiftPerson({...shift, ...?summary}, 'opened_by')}",
-              "${'shift_opened_at'.tr} ${stamp(shift['opened_at'])}",
+              openingDetail(
+                'shift_opened_by',
+                shiftPerson({...shift, ...?summary}, 'opened_by'),
+              ),
+              openingDetail('shift_opened_at', stamp(shift['opened_at'])),
               if (operator != null && operator.id != shift['opened_by'])
                 "${'shift_signed_in'.tr} ${operator.displayName}",
               if (shift['note'] case final String note
                   when note.trim().isNotEmpty)
                 "${'cart_note'.tr} · $note",
-            ] else if (shiftOpeningWarning == null)
+            ] else if (!compact && shiftOpeningWarning == null)
               'shift_start_hint'.tr,
           ],
           warning: unsent ? 'UNSYNCED_SHIFT_SALES'.tr : shiftOpeningWarning?.tr,
@@ -1019,24 +1116,32 @@ class _ShiftViewState extends State<ShiftView> {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    if (summary != null && totals != null)
-                      TextButton.icon(
-                        onPressed: () => showResponsiveDialog<void>(
-                          context: context,
-                          builder: (_) => ShiftReportDialog(
-                            controller,
-                            shiftId,
-                            initialReport: activeReport,
+                    if (viewShiftReport != null)
+                      if (compact)
+                        IconButton(
+                          onPressed: viewShiftReport,
+                          tooltip: 'shift_view_report'.tr,
+                          icon: const Icon(Icons.receipt_long_outlined),
+                          color: colors.primary,
+                        )
+                      else
+                        TextButton.icon(
+                          onPressed: viewShiftReport,
+                          icon: const Icon(
+                            Icons.receipt_long_outlined,
+                            size: 17,
                           ),
+                          label: Text('shift_view_report'.tr),
                         ),
-                        icon: const Icon(Icons.receipt_long_outlined, size: 17),
-                        label: Text('shift_view_report'.tr),
-                      ),
                     if (controller.allowsAction('allow_close_cashier_shift'))
                       FilledButton.icon(
                         style: FilledButton.styleFrom(
-                          backgroundColor: Colors.amber.shade700,
-                          foregroundColor: const Color(0xFF332600),
+                          backgroundColor: compact
+                              ? Colors.amber.withValues(alpha: .18)
+                              : Colors.amber.shade700,
+                          foregroundColor: compact
+                              ? colors.onSurface
+                              : const Color(0xFF332600),
                         ),
                         onPressed: connected && !unsent
                             ? () => _closeShift(shiftId)
@@ -1075,25 +1180,39 @@ class _ShiftViewState extends State<ShiftView> {
           ),
     ];
 
+    final refreshAction = loading || controller.busy.value ? null : _refresh;
+    final connectionLabel =
+        (online
+                ? (paired ? 'shift_store_connected' : 'shift_online')
+                : (paired ? 'shift_store_disconnected' : 'shift_cloud_offline'))
+            .tr;
+    final connection = ShiftStatusPill(
+      compact ? (online ? 'shift_online' : 'offline').tr : connectionLabel,
+      online ? Icons.wifi : Icons.wifi_off,
+      tone: online ? ShiftStatusTone.positive : ShiftStatusTone.warning,
+    );
     final appBarActions = Wrap(
-      spacing: 8,
+      spacing: compact ? 4 : 8,
       alignment: WrapAlignment.end,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        ShiftStatusPill(
-          (online
-                  ? (paired ? 'shift_store_connected' : 'online')
-                  : (paired ? 'shift_store_disconnected' : 'shift_cloud_offline'))
-              .tr,
-          online ? Icons.wifi : Icons.wifi_off,
-          tone: online ? ShiftStatusTone.positive : ShiftStatusTone.warning,
-        ),
+        if (compact && (paired || !online))
+          Tooltip(message: connectionLabel, child: connection)
+        else
+          connection,
         if (!reportTab)
-          IconButton.outlined(
-            onPressed: loading || controller.busy.value ? null : _refresh,
-            tooltip: 'refresh'.tr,
-            icon: const Icon(Icons.refresh),
-          ),
+          if (compact)
+            IconButton(
+              onPressed: refreshAction,
+              tooltip: 'refresh'.tr,
+              icon: const Icon(Icons.refresh),
+            )
+          else
+            IconButton.outlined(
+              onPressed: refreshAction,
+              tooltip: 'refresh'.tr,
+              icon: const Icon(Icons.refresh),
+            ),
       ],
     );
     final body = Align(
@@ -1104,54 +1223,49 @@ class _ShiftViewState extends State<ShiftView> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
+              padding: compact
+                  ? const EdgeInsets.fromLTRB(14, 8, 14, 4)
+                  : const EdgeInsets.fromLTRB(20, 14, 20, 10),
               child: Wrap(
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 spacing: 16,
                 runSpacing: 10,
                 children: [
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: SegmentedButton<_ShiftTab>(
-                      showSelectedIcon: false,
-                      segments: [
-                        ButtonSegment(
-                          value: _ShiftTab.current,
-                          label: Text('shift_current'.tr),
-                          icon: const Icon(Icons.schedule),
-                        ),
-                        ButtonSegment(
-                          value: _ShiftTab.pending,
-                          label: Text('shift_pending_bills'.tr),
-                          icon: Badge.count(
-                            count: billCount ?? 0,
-                            isLabelVisible: (billCount ?? 0) > 0,
-                            child: const Icon(Icons.outbox_outlined),
-                          ),
-                        ),
-                        if (detailsEnabled)
-                          ButtonSegment(
-                            value: _ShiftTab.reports,
-                            label: Text('shift_reports'.tr),
-                            icon: const Icon(Icons.bar_chart_rounded),
-                          ),
-                      ],
-                      selected: {activeTab},
-                      onSelectionChanged: (value) {
-                        if (value.single == _ShiftTab.pending) {
-                          _openQueue(all: (shiftCount ?? 0) == 0);
-                        } else {
-                          setState(() => tab = value.single);
-                        }
-                      },
+                  if (compact)
+                    _MobileShiftTabs(
+                      tabs: tabs,
+                      selected: activeTab,
+                      onSelected: selectTab,
+                    )
+                  else
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: SegmentedButton<_ShiftTab>(
+                        showSelectedIcon: false,
+                        segments: tabs,
+                        selected: {activeTab},
+                        onSelectionChanged: (value) => selectTab(value.single),
+                      ),
                     ),
-                  ),
-                  if (showSyncStatus || commandPending) Wrap(
+                  if (showSyncStatus || commandPending || showDayAndShiftSync) Wrap(
                     spacing: 8,
                     runSpacing: 6,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
+                      if (showDayAndShiftSync)
+                        OutlinedButton.icon(
+                          onPressed: syncingDayAndShift || controller.busy.value
+                              ? null
+                              : controller.syncWorkingDayAndShift,
+                          icon: const Icon(Icons.cloud_upload_outlined),
+                          label: Text(
+                            (syncingDayAndShift
+                                    ? 'shift_day_syncing'
+                                    : 'shift_day_sync_now')
+                                .tr,
+                          ),
+                        ),
                       if (showSyncStatus)
                         InkWell(
                           borderRadius: BorderRadius.circular(9),
@@ -1179,7 +1293,7 @@ class _ShiftViewState extends State<ShiftView> {
                 ],
               ),
             ),
-            const Divider(height: 1),
+            if (!compact) const Divider(height: 1),
             if (!reportTab && loading)
               const LinearProgressIndicator(minHeight: 2),
             Expanded(
@@ -1226,7 +1340,9 @@ class _ShiftViewState extends State<ShiftView> {
                   : MobilePullToRefresh(
                       onRefresh: _refresh,
                       child: ListView(
-                        padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+                        padding: compact
+                            ? const EdgeInsets.fromLTRB(14, 8, 14, 20)
+                            : const EdgeInsets.fromLTRB(20, 16, 20, 28),
                         children: [
                           if (paired && !store)
                             const RegisterNotice('USE_STORE_REGISTER'),
@@ -1241,9 +1357,10 @@ class _ShiftViewState extends State<ShiftView> {
                           else
                             _sessionOverview(sessions),
                           if (summary != null && totals != null) ...[
-                            const SizedBox(height: 16),
+                            SizedBox(height: compact ? 12 : 16),
                             _PerformanceSummary(
                               totals: totals,
+                              compact: compact,
                               updated: updatedAt == null
                                   ? null
                                   : stamp(updatedAt),
@@ -1251,7 +1368,7 @@ class _ShiftViewState extends State<ShiftView> {
                             ),
                           ],
                           if (shiftId != null) ...[
-                            const SizedBox(height: 16),
+                            SizedBox(height: compact ? 12 : 16),
                             if (unavailable && summary == null)
                               const RegisterNotice('SHIFT_DETAILS_UNAVAILABLE'),
                             shiftPanels([
@@ -1282,23 +1399,100 @@ class _ShiftViewState extends State<ShiftView> {
   });
 }
 
+class _MobileShiftTabs extends StatelessWidget {
+  const _MobileShiftTabs({
+    required this.tabs,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final List<ButtonSegment<_ShiftTab>> tabs;
+  final _ShiftTab selected;
+  final ValueChanged<_ShiftTab> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: IntrinsicHeight(
+          child: Row(
+            spacing: 4,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final tab in tabs)
+                Expanded(
+                  child: Semantics(
+                    selected: tab.value == selected,
+                    child: TextButton(
+                      onPressed: () => onSelected(tab.value),
+                      style: TextButton.styleFrom(
+                        foregroundColor: tab.value == selected
+                            ? colors.onPrimaryContainer
+                            : colors.onSurfaceVariant,
+                        backgroundColor: tab.value == selected
+                            ? colors.primaryContainer
+                            : null,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 6,
+                        ),
+                        minimumSize: const Size(0, 48),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        spacing: 2,
+                        children: [
+                          IconTheme.merge(
+                            data: const IconThemeData(size: 18),
+                            child: tab.icon!,
+                          ),
+                          DefaultTextStyle.merge(
+                            textAlign: TextAlign.center,
+                            child: tab.label!,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _SessionPane extends StatelessWidget {
   const _SessionPane({
     required this.label,
     required this.value,
     required this.icon,
     required this.open,
+    required this.compact,
     required this.details,
+    this.detailTooltip,
     this.warning,
     this.onWarning,
     this.action,
+    this.inlineAction = false,
     this.actionWidthFraction = .38,
   });
 
   final String label, value;
   final IconData icon;
-  final bool open;
+  final bool open, compact, inlineAction;
   final List<String> details;
+  final String? detailTooltip;
   final String? warning;
   final VoidCallback? onWarning;
   final Widget? action;
@@ -1307,25 +1501,47 @@ class _SessionPane extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final info = Column(
+    final glyph = Icon(
+      icon,
+      size: 17,
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    final title = Text(label.tr, style: theme.textTheme.labelLarge);
+    final status = ShiftStatusPill(
+      (open ? 'open' : 'closed').tr,
+      open ? Icons.check_circle_outline : Icons.lock_outline,
+      tone: open ? ShiftStatusTone.positive : ShiftStatusTone.neutral,
+    );
+    final heading = Wrap(
+      alignment: compact ? WrapAlignment.spaceBetween : WrapAlignment.start,
+      spacing: 8,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (compact)
+          Wrap(
+            spacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [glyph, title],
+          )
+        else ...[glyph, title],
+        status,
+      ],
+    );
+    Widget info = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: 4,
       children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Icon(icon, size: 17, color: theme.colorScheme.onSurfaceVariant),
-            Text(label.tr, style: theme.textTheme.labelLarge),
-            ShiftStatusPill(
-              (open ? 'open' : 'closed').tr,
-              open ? Icons.check_circle_outline : Icons.lock_outline,
-              tone: open ? ShiftStatusTone.positive : ShiftStatusTone.neutral,
-            ),
-          ],
+        if (compact)
+          SizedBox(width: double.infinity, child: heading)
+        else
+          heading,
+        Text(
+          value,
+          style: compact
+              ? theme.textTheme.titleMedium
+              : theme.textTheme.titleLarge,
         ),
-        Text(value, style: theme.textTheme.titleLarge),
         if (details.isNotEmpty)
           Text(
             details.join('  ·  '),
@@ -1351,16 +1567,34 @@ class _SessionPane extends StatelessWidget {
           ),
       ],
     );
+    if (detailTooltip != null) {
+      info = Tooltip(message: detailTooltip, child: info);
+    }
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+      padding: compact
+          ? const EdgeInsets.symmetric(horizontal: 14, vertical: 10)
+          : const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
       child: LayoutBuilder(
         builder: (_, constraints) {
           if (action == null) return info;
-          if (constraints.maxWidth < 390) {
+          if (compact
+              ? !inlineAction || constraints.maxWidth < 240
+              : constraints.maxWidth < 390) {
             return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 8,
-              children: [info, action!],
+              crossAxisAlignment: compact
+                  ? CrossAxisAlignment.stretch
+                  : CrossAxisAlignment.start,
+              spacing: compact ? 4 : 8,
+              children: [
+                info,
+                if (compact)
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: action!,
+                  )
+                else
+                  action!,
+              ],
             );
           }
           return Row(
@@ -1369,7 +1603,8 @@ class _SessionPane extends StatelessWidget {
               Expanded(child: info),
               ConstrainedBox(
                 constraints: BoxConstraints(
-                  maxWidth: constraints.maxWidth * actionWidthFraction,
+                  maxWidth: constraints.maxWidth *
+                      (compact ? .34 : actionWidthFraction),
                 ),
                 child: action!,
               ),
@@ -1384,17 +1619,22 @@ class _SessionPane extends StatelessWidget {
 class _PerformanceSummary extends StatelessWidget {
   const _PerformanceSummary({
     required this.totals,
+    required this.compact,
     required this.updated,
     required this.notes,
   });
 
   final ShiftTotals totals;
+  final bool compact;
   final String? updated;
   final List<String> notes;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final metricWidth = compact
+        ? 128 * MediaQuery.textScalerOf(context).scale(24) / 24
+        : 160.0;
     final metrics = [
       (
         'shift_net_sales',
@@ -1407,43 +1647,42 @@ class _PerformanceSummary extends StatelessWidget {
         Icons.receipt_long_outlined,
       ),
       (
-        'shift_average_bill',
+        compact ? 'shift_average_bill_short' : 'shift_average_bill',
         totals.amount(totals.averageBill),
         Icons.calculate_outlined,
       ),
       if (totals.refunds != null)
         ('shift_refunds', totals.amount(totals.refunds), Icons.undo_rounded),
     ];
+    final heading = Text(
+      (compact ? 'shift_summary' : 'shift_performance').tr,
+      style: theme.textTheme.titleMedium,
+    );
+    final updatedLabel = updated == null
+        ? null
+        : "${'shift_updated'.tr} $updated · ${totals.currency}";
     return SurfaceCard(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.all(compact ? 12 : 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 10,
         children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 10,
-            runSpacing: 4,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
+          if (compact && updatedLabel != null)
+            Tooltip(message: updatedLabel, child: heading)
+          else
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                heading,
+                if (updatedLabel != null)
                   Text(
-                    'shift_performance'.tr,
-                    style: theme.textTheme.titleMedium,
-                  ),
-                  if (updated != null)
-                    Text(
-                      "${'shift_updated'.tr} $updated · ${totals.currency}",
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
+                    updatedLabel,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
                     ),
-                ],
-              ),
-            ],
-          ),
+                  ),
+              ],
+            ),
           if (notes.isNotEmpty)
             Wrap(
               spacing: 6,
@@ -1462,11 +1701,12 @@ class _PerformanceSummary extends StatelessWidget {
               ShiftMetric(
                 label,
                 amount,
-                icon: icon,
+                icon: compact && label != 'shift_net_sales' ? null : icon,
                 emphasized: label == 'shift_net_sales',
                 embedded: true,
+                compact: compact,
               ),
-          ], minWidth: 160),
+          ], minWidth: metricWidth),
         ],
       ),
     );
@@ -1474,10 +1714,15 @@ class _PerformanceSummary extends StatelessWidget {
 }
 
 class _CashMovementDialog extends StatefulWidget {
-  const _CashMovementDialog(this.kind, this.options);
+  const _CashMovementDialog(
+    this.kind,
+    this.options, {
+    required this.bottomSheet,
+  });
 
   final String kind;
   final List<_CountRow> options;
+  final bool bottomSheet;
 
   @override
   State<_CashMovementDialog> createState() => _CashMovementDialogState();
@@ -1530,71 +1775,66 @@ class _CashMovementDialogState extends State<_CashMovementDialog> {
   @override
   Widget build(BuildContext context) => ResponsiveFormDialog(
     title: Text(widget.kind.tr),
+    fullScreen: false,
+    bottomSheet: widget.bottomSheet,
+    scrollable: true,
     content: SizedBox(
       width: 390,
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 10,
-          children: [
-            RegisterNotice(error),
-            AppSelectionField<int>(
-              initialValue: selected,
-              decoration: InputDecoration(labelText: 'payment_type'.tr),
-              items: [
-                for (final (index, row) in widget.options.indexed)
-                  DropdownMenuItem(
-                    value: index,
-                    child: Text('${row.name} · ${row.currency}'),
-                  ),
-              ],
-              onChanged: (value) => setState(() => selected = value!),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 10,
+        children: [
+          RegisterNotice(error),
+          AppSelectionField<int>(
+            initialValue: selected,
+            decoration: InputDecoration(labelText: 'payment_type'.tr),
+            items: [
+              for (final (index, row) in widget.options.indexed)
+                DropdownMenuItem(
+                  value: index,
+                  child: Text('${row.name} · ${row.currency}'),
+                ),
+            ],
+            onChanged: (value) => setState(() => selected = value!),
+          ),
+          AppTextField(
+            controller: amount,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(labelText: 'amount'.tr),
+          ),
+          AppSelectionField<String>(
+            initialValue: reasonCode,
+            decoration: InputDecoration(labelText: 'reason'.tr),
+            items: [
+              for (final code in reasons)
+                DropdownMenuItem(
+                  value: code,
+                  child: Text('shift_reason_$code'.tr),
+                ),
+            ],
+            onChanged: (value) => setState(() => reasonCode = value),
+          ),
+          AppTextField(
+            controller: reason,
+            maxLength: 500,
+            decoration: InputDecoration(
+              labelText:
+                  (reasonCode == 'other'
+                          ? 'shift_required_note'
+                          : 'shift_optional_note')
+                      .tr,
             ),
-            AppTextField(
-              controller: amount,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: InputDecoration(labelText: 'amount'.tr),
-            ),
-            AppSelectionField<String>(
-              initialValue: reasonCode,
-              decoration: InputDecoration(labelText: 'reason'.tr),
-              items: [
-                for (final code in reasons)
-                  DropdownMenuItem(
-                    value: code,
-                    child: Text('shift_reason_$code'.tr),
-                  ),
-              ],
-              onChanged: (value) => setState(() => reasonCode = value),
-            ),
-            AppTextField(
-              controller: reason,
-              maxLength: 500,
-              decoration: InputDecoration(
-                labelText:
-                    (reasonCode == 'other'
-                            ? 'shift_required_note'
-                            : 'shift_optional_note')
-                        .tr,
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     ),
     actions: [
-      if (!usesFullScreenDetail(context))
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text('back'.tr),
-        ),
-      SizedBox(
-        width: usesFullScreenDetail(context) ? double.infinity : null,
-        child: RegisterButton('save', onPressed: _save),
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: Text('back'.tr),
       ),
+      RegisterButton('save', onPressed: _save),
     ],
   );
 }

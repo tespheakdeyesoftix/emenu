@@ -8,6 +8,8 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:get/get.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../core/pos_api.dart';
+
 enum AdminCatalogPage {
   posMenus('/menus', 'manage_pos_menus');
 
@@ -21,14 +23,14 @@ class AdminControlView extends StatefulWidget {
     required this.onClose,
     this.openPosProfiles = false,
     this.setupCode,
-    this.onRetry,
+    this.requestCode,
     this.catalogPage,
   });
 
   final VoidCallback onClose;
   final bool openPosProfiles;
   final String? setupCode;
-  final VoidCallback? onRetry;
+  final Future<String> Function()? requestCode;
   final AdminCatalogPage? catalogPage;
 
   static Future<void> openSetup(BuildContext context, {String? setupCode}) =>
@@ -69,45 +71,87 @@ class AdminControlView extends StatefulWidget {
 class _AdminControlViewState extends State<AdminControlView> {
   late final _url = AdminControlView.configuredUrl();
   WebViewEnvironment? _environment;
+  Future<void>? _preparingEnvironment;
   InAppWebViewController? _web;
   Timer? _deadline;
+  String? _code, _error;
   bool _preparing = true;
   bool _androidBootstrap = false;
+  bool _bootstrapPending = false;
   bool _ready = false;
-  late bool _login = widget.setupCode == null;
-  bool _failed = false;
-  bool _openCatalogAfterLogin = false;
+  bool _checkingPage = false;
+  late bool _login = widget.setupCode == null && !_operatorSession;
+  bool get _operatorSession => widget.requestCode != null;
+  int _attempt = 0;
   int _progress = 0;
 
   @override
   void initState() {
     super.initState();
-    _openCatalogAfterLogin = _login && widget.catalogPage != null;
     if (_url != null) _start();
   }
 
-  Future<void> _start() async {
-    _androidBootstrap = Platform.isAndroid;
+  Future<void> _prepareWindowsEnvironment() async {
+    if (!Platform.isWindows || _environment != null) return;
+    await (_preparingEnvironment ??= _createWindowsEnvironment().whenComplete(
+      () => _preparingEnvironment = null,
+    )).timeout(const Duration(seconds: 30));
+  }
+
+  Future<void> _createWindowsEnvironment() async {
+    // Installed executables may live in a read-only directory.
+    final root = await getApplicationSupportDirectory();
+    final directory = await Directory('${root.path}/AdminControlWebView')
+        .create(recursive: true);
+    final environment = await WebViewEnvironment.create(
+      settings: WebViewEnvironmentSettings(userDataFolder: directory.path),
+    );
+    if (mounted) {
+      _environment = environment;
+    } else {
+      await environment.dispose();
+    }
+  }
+
+  Future<bool> _needsAndroidBootstrap() async {
+    if (!Platform.isAndroid) return false;
     try {
-      if (Platform.isWindows && _environment == null) {
-        // The installed EXE may be read-only. WebView2 needs a writable profile.
-        final root = await getApplicationSupportDirectory();
-        final directory = await Directory('${root.path}/AdminControlWebView')
-            .create(recursive: true);
-        final environment = await WebViewEnvironment.create(
-          settings: WebViewEnvironmentSettings(userDataFolder: directory.path),
-        ).timeout(const Duration(seconds: 30));
-        if (!mounted) {
-          await environment.dispose();
-          return;
-        }
-        _environment = environment;
-      }
-      if (!mounted) return;
-      setState(() => _preparing = false);
-      _deadline = Timer(const Duration(seconds: 35), _startupFailed);
+      return !await WebViewFeature.isFeatureSupported(
+        WebViewFeature.DOCUMENT_START_SCRIPT,
+      );
     } catch (_) {
-      _loadFailed();
+      return true;
+    }
+  }
+
+  Future<void> _start() async {
+    final attempt = ++_attempt;
+    var code = _login ? null : widget.setupCode;
+    var bootstrap = false;
+    final requestCode = widget.requestCode;
+    try {
+      await Future.wait<void>([
+        _prepareWindowsEnvironment(),
+        _needsAndroidBootstrap().then((needed) => bootstrap = needed),
+        if (requestCode != null) requestCode().then((issued) => code = issued),
+      ], eagerError: true);
+      if (!mounted || attempt != _attempt) return;
+      setState(() {
+        _code = code;
+        _androidBootstrap = bootstrap;
+        _bootstrapPending = bootstrap;
+        _preparing = false;
+      });
+      _deadline = Timer(const Duration(seconds: 35), _startupFailed);
+    } catch (error) {
+      if (!mounted || attempt != _attempt) return;
+      _loadFailed(switch (error) {
+        FormatException(:final message) => message,
+        PosApiError(code: 'ADMIN_ORIGIN_MISMATCH') =>
+          'admin_control_unconfigured',
+        PosApiError(status: 403) => 'PERMISSION_DENIED',
+        _ => 'admin_control_load_failed',
+      });
     }
   }
 
@@ -117,17 +161,18 @@ class _AdminControlViewState extends State<AdminControlView> {
       _login = login;
       _web = null;
       _ready = false;
-      _failed = false;
+      _error = null;
+      _code = null;
+      _checkingPage = false;
       _preparing = true;
       _progress = 0;
-      _openCatalogAfterLogin = login && widget.catalogPage != null;
     });
     _start();
   }
 
   void _startupFailed() {
-    if (!mounted || _ready || _failed) return;
-    if (!_login && _web != null) {
+    if (!mounted || _ready || _error != null) return;
+    if (!_operatorSession && !_login && _web != null) {
       _restart(login: true);
     } else {
       _loadFailed();
@@ -143,18 +188,19 @@ class _AdminControlViewState extends State<AdminControlView> {
 
   Future<void> _back() async {
     final web = _web;
-    if (!_failed && web != null && await web.canGoBack()) {
-      if (mounted) await web.goBack();
+    if (_ready && web != null && await web.canGoBack()) {
+      if (_isCurrent(web)) await web.goBack();
     } else if (mounted) {
       widget.onClose();
     }
   }
 
-  void _loadFailed() {
+  void _loadFailed([String error = 'admin_control_load_failed']) {
     if (!mounted) return;
     _deadline?.cancel();
     setState(() {
-      _failed = true;
+      _error = error;
+      _ready = false;
       _web = null;
     });
   }
@@ -162,8 +208,66 @@ class _AdminControlViewState extends State<AdminControlView> {
   bool _isCurrent(InAppWebViewController web) =>
       mounted && identical(_web?.platform, web.platform);
 
+  bool _isAdminOrigin(Uri? url, Uri admin) =>
+      url != null &&
+      url.scheme == admin.scheme &&
+      url.host == admin.host &&
+      url.port == admin.port;
+
+  Future<void> _checkPage(InAppWebViewController web) async {
+    if (!_isCurrent(web) || _ready || _checkingPage || _bootstrapPending) {
+      return;
+    }
+    _checkingPage = true;
+    try {
+      while (_isCurrent(web) && !_ready) {
+        try {
+          final state = await web.evaluateJavascript(
+            source:
+                '''
+              (() => {
+                if (location.origin !== ${jsonEncode(_url!.origin)}) return "loading";
+                if ($_operatorSession && location.pathname === "/login") return "rejected";
+                const content = location.pathname === "/login"
+                  ? document.querySelector("form input[type=password]")
+                  : document.querySelector("#app > *");
+                if (content && content.getClientRects().length) {
+                  if ($_operatorSession && (sessionStorage.getItem("pos_setup_view") !== "1" ||
+                      !sessionStorage.getItem("mf_token"))) return "rejected";
+                  return "ready";
+                }
+                return document.body?.childElementCount === 0 && document.body.innerText.trim()
+                  ? "rejected" : "loading";
+              })()
+            ''',
+          );
+          if (!_isCurrent(web)) return;
+          if (state == 'ready') {
+            _deadline?.cancel();
+            setState(() => _ready = true);
+            return;
+          }
+          if (state == 'rejected') {
+            if (_operatorSession) {
+              _loadFailed('admin_control_handoff_failed');
+            } else {
+              _startupFailed();
+            }
+            return;
+          }
+        } catch (_) {
+          // The browser can replace the document during navigation.
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+    } finally {
+      if (_isCurrent(web)) _checkingPage = false;
+    }
+  }
+
   Widget _browser(Uri origin) {
-    final code = _login ? null : widget.setupCode;
+    final attempt = _attempt;
+    final code = _code;
     final marker = widget.openPosProfiles ? 'pos_setup' : 'pos_control';
     final catalog = widget.catalogPage;
     final destination = catalog == null ? origin : origin.resolve(catalog.path);
@@ -177,18 +281,25 @@ class _AdminControlViewState extends State<AdminControlView> {
     final entry = WebUri(
       (code == null ? url : url.replace(fragment: marker)).toString(),
     );
-    // Android shares local storage across WebViews. Prepare this tab before
-    // the Control router reads credentials, even on older Android WebViews.
-    final androidStart = Platform.isAndroid
+    // Older Android WebViews need a same-origin document to initialize the tab
+    // before the Control router reads sessionStorage.
+    final androidStart = _androidBootstrap
         ? InAppWebViewInitialData(
             baseUrl: WebUri('${url.origin}/'),
             data: '<!doctype html><html><body></body></html>',
           )
         : null;
+    final prepareSession =
+        '''
+      sessionStorage.setItem("pos_setup_view", "1");
+      sessionStorage.removeItem("mf_token");
+      sessionStorage.removeItem("pos_setup_code");
+      ${code == null ? '' : 'sessionStorage.setItem("pos_setup_code", ${jsonEncode(code)});'}
+    ''';
     return InAppWebView(
-      key: ValueKey(_login),
+      key: ValueKey(_attempt),
       webViewEnvironment: _environment,
-      initialUserScripts: Platform.isAndroid
+      initialUserScripts: androidStart != null
           ? null
           : UnmodifiableListView([
               UserScript(
@@ -200,7 +311,7 @@ class _AdminControlViewState extends State<AdminControlView> {
             if (window === window.top && location.origin === ${jsonEncode(url.origin)}
                 && location.pathname === ${jsonEncode(url.path.isEmpty ? '/' : url.path)}
                 && location.hash === ${jsonEncode(code == null ? '' : '#$marker')}) {
-              ${code == null ? 'sessionStorage.setItem("pos_setup_view", "1"); sessionStorage.removeItem("mf_token");' : 'sessionStorage.setItem("pos_setup_code", ${jsonEncode(code)});'}
+              $prepareSession
             }
           ''',
               ),
@@ -208,7 +319,9 @@ class _AdminControlViewState extends State<AdminControlView> {
       initialData: androidStart,
       initialUrlRequest: androidStart == null ? URLRequest(url: entry) : null,
       initialSettings: InAppWebViewSettings(
-        incognito: Platform.isWindows,
+        // Keep Windows asset caches for authenticated POS opens. Admin's
+        // embedded session stays in sessionStorage for this WebView only.
+        incognito: Platform.isWindows && !_operatorSession,
         javaScriptBridgeEnabled: false,
         domStorageEnabled: true,
         allowContentAccess: false,
@@ -216,94 +329,59 @@ class _AdminControlViewState extends State<AdminControlView> {
         useShouldOverrideUrlLoading: true,
         isInspectable: false,
       ),
-      onWebViewCreated: (web) => _web = web,
-      onUpdateVisitedHistory: (web, next, _) async {
-        if (!_isCurrent(web) ||
-            !_openCatalogAfterLogin ||
-            next == null ||
-            next.scheme != origin.scheme ||
-            next.host != origin.host ||
-            next.port != origin.port ||
-            const {'/login', '/workspace-unavailable'}.contains(next.path) ||
-            (Platform.isAndroid && _androidBootstrap)) {
-          return;
-        }
-        _openCatalogAfterLogin = false;
-        if (next.path != destination.path) {
-          try {
-            await web.loadUrl(
-              urlRequest: URLRequest(url: WebUri(destination.toString())),
-            );
-          } catch (_) {
-            if (_isCurrent(web)) _loadFailed();
-          }
+      onWebViewCreated: (web) {
+        if (mounted && attempt == _attempt && _error == null) _web = web;
+      },
+      onUpdateVisitedHistory: (web, next, _) {
+        if (_isCurrent(web) &&
+            _operatorSession &&
+            next?.path == '/login' &&
+            _isAdminOrigin(next, origin)) {
+          _loadFailed('admin_control_handoff_failed');
         }
       },
-      onLoadStop: (web, _) async {
-        if (!_isCurrent(web) || _ready) return;
-        if (_androidBootstrap) {
-          _androidBootstrap = false;
-          try {
-            await web.evaluateJavascript(
-              source:
-                  '''
-              localStorage.removeItem("mf_token");
-              sessionStorage.setItem("pos_setup_view", "1");
-              sessionStorage.removeItem("mf_token");
-              ${code == null ? '' : 'sessionStorage.setItem("pos_setup_code", ${jsonEncode(code)});'}
-              location.replace(${jsonEncode(entry.toString())});
-            ''',
-            );
-          } catch (_) {
-            if (_isCurrent(web)) _loadFailed();
-          }
+      onPageCommitVisible: (web, _) => unawaited(_checkPage(web)),
+      onLoadStop: (web, next) async {
+        if (!_isCurrent(web)) return;
+        if (_operatorSession &&
+            next?.path == '/login' &&
+            _isAdminOrigin(next, origin)) {
+          _loadFailed('admin_control_handoff_failed');
           return;
         }
-        // The document can finish loading before Vue mounts or redeems the
-        // grant. A completed navigation alone can still be a blank screen.
-        while (_isCurrent(web) && !_ready) {
+        if (_ready) return;
+        if (_bootstrapPending) {
+          _bootstrapPending = false;
           try {
-            final state = await web.evaluateJavascript(
-              source: '''
+            final started = await web.evaluateJavascript(
+              source:
+                  '''
               (() => {
-                const content = location.pathname === "/login"
-                  ? document.querySelector("form input[type=password]")
-                  : document.querySelector("#app > *");
-                if (content && content.getClientRects().length) return "ready";
-                return document.body?.childElementCount === 0 && document.body.innerText.trim()
-                  ? "rejected" : "loading";
+                if (window !== window.top || location.origin !== ${jsonEncode(url.origin)}) return false;
+                $prepareSession
+                location.replace(${jsonEncode(entry.toString())});
+                return true;
               })()
             ''',
             );
-            if (!_isCurrent(web)) return;
-            if (state == 'ready') {
-              _deadline?.cancel();
-              setState(() => _ready = true);
-              return;
-            }
-            if (state == 'rejected') {
-              _startupFailed();
-              return;
-            }
+            if (started == false && _isCurrent(web)) _loadFailed();
           } catch (_) {
-            // A redirect can replace the document during evaluation.
+            if (_isCurrent(web)) _loadFailed();
           }
-          await Future<void>.delayed(const Duration(milliseconds: 500));
+          return;
         }
+        await _checkPage(web);
       },
       shouldOverrideUrlLoading: (_, action) async {
-        final next = action.request.url;
-        if (!action.isForMainFrame ||
-            (next != null &&
-                next.scheme == url.scheme &&
-                next.host == url.host &&
-                next.port == url.port)) {
+        if (!action.isForMainFrame || _isAdminOrigin(action.request.url, url)) {
           return NavigationActionPolicy.ALLOW;
         }
         return NavigationActionPolicy.CANCEL;
       },
-      onProgressChanged: (_, value) {
-        if (mounted && value != _progress) setState(() => _progress = value);
+      onProgressChanged: (web, value) {
+        if (_isCurrent(web) && !_ready && value != _progress) {
+          setState(() => _progress = value);
+        }
       },
       onReceivedError: (web, request, error) {
         if (_isCurrent(web) &&
@@ -343,7 +421,7 @@ class _AdminControlViewState extends State<AdminControlView> {
             onPressed: widget.onClose,
           ),
         ),
-        if (_url != null && !_failed && !_ready)
+        if (_url != null && _error == null && !_ready)
           LinearProgressIndicator(
             value: _progress == 0 || _progress == 100 ? null : _progress / 100,
           ),
@@ -355,29 +433,33 @@ class _AdminControlViewState extends State<AdminControlView> {
                     textAlign: TextAlign.center,
                   ),
                 )
-              : _failed
+              : _error != null
               ? Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        'admin_control_load_failed'.tr,
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 12),
-                      OutlinedButton.icon(
-                        onPressed: !_login && widget.onRetry != null
-                            ? widget.onRetry
-                            : () => _restart(login: _login),
-                        icon: const Icon(Icons.refresh),
-                        label: Text('retry'.tr),
-                      ),
+                      Text(_error!.tr, textAlign: TextAlign.center),
+                      if (_error != 'admin_control_sign_in') ...[
+                        const SizedBox(height: 12),
+                        OutlinedButton.icon(
+                          onPressed: () => _restart(login: _login),
+                          icon: const Icon(Icons.refresh),
+                          label: Text('retry'.tr),
+                        ),
+                      ],
                     ],
                   ),
                 )
               : _preparing
               ? const SizedBox.shrink()
-              : _browser(_url),
+              : Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    _browser(_url),
+                    if (_operatorSession && !_ready)
+                      ColoredBox(color: Theme.of(context).colorScheme.surface),
+                  ],
+                ),
         ),
       ],
     ),

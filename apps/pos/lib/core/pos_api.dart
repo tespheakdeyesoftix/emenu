@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:http/http.dart' as http;
@@ -40,12 +41,19 @@ bool allowsCashFloat(Json paymentType) =>
     (paymentType['allow_cash_float'] as bool?) ?? paymentType['kind'] == 'cash';
 
 class PosApiError implements Exception {
-  const PosApiError(this.status, this.code, this.message, {this.retryAfter});
+  const PosApiError(
+    this.status,
+    this.code,
+    this.message, {
+    this.retryAfter,
+    this.requestId,
+  });
 
   final int status;
   final String code;
   final String message;
   final Duration? retryAfter;
+  final String? requestId;
 
   bool get transient =>
       status == 0 ||
@@ -305,6 +313,22 @@ class PosApi {
     return _send(request, expectedStatus: 201);
   }
 
+  Future<Uint8List?> assignmentEmployeePhoto(String token, String id) async {
+    final path = ApiEndpoint.assignmentEmployeePhotoFor(id);
+    final request = http.Request('GET', origin.replace(path: '${ApiEndpoint.prefix}$path'))
+      ..followRedirects = false
+      ..headers['Authorization'] = 'Bearer $token'
+      ..headers['Accept'] = 'image/*';
+    final response = await _sendResponse(request);
+    if (response.statusCode == 204) return null;
+    if (response.statusCode == 200 &&
+        response.headers['content-type']?.startsWith('image/') == true) {
+      return response.bodyBytes;
+    }
+    _decodeResponse(response, expectedStatus: 200);
+    return null;
+  }
+
   Future<Json> uploadCustomerDisplayMedia(String token, String filename, String mime, List<int> bytes) {
     return _uploadFile(ApiEndpoint.customerDisplayMedia, token, filename, mime, bytes);
   }
@@ -355,12 +379,14 @@ class PosApi {
       return data;
     }
     final retrySeconds = int.tryParse(response.headers['retry-after'] ?? '');
+    final requestId = data?['request_id'];
     throw PosApiError(
       response.statusCode,
       data?['code'] as String? ?? 'UNEXPECTED_RESPONSE',
       data?['error'] as String? ??
           'The server returned an unexpected response.',
       retryAfter: retrySeconds == null ? null : Duration(seconds: retrySeconds),
+      requestId: requestId is String ? requestId : null,
     );
   }
 

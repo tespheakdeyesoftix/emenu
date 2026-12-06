@@ -5,18 +5,18 @@ import {
   maxBulkShiftEmployees,
   type AttendanceOptions,
   type EmployeeShiftAssignment,
-  type EmployeeShiftAssignmentPage,
+  type EmployeeShiftBulkResult,
   type ShiftWeekday,
 } from "../../../../../shared/employeeAttendance";
 import type { EmployeeReference } from "../../../../../shared/employees";
 import {
-  attendanceBranchChoices,
   attendancePath,
   useAttendanceQuery,
   useAttendanceSave,
 } from "./useAttendance";
 
-const root = "/attendance/shift-assignments";
+export const shiftAssignmentsPath = "/attendance/shift-assignments";
+type AssignedEmployee = EmployeeReference & { branchIds: string[] };
 type Draft = {
   branchId: string;
   employeeId: string;
@@ -27,50 +27,43 @@ type Draft = {
   existing?: EmployeeShiftAssignment;
 };
 
-export function useEmployeeShiftAssignments() {
+export function useEmployeeShiftAssignments({
+  options,
+  branchId,
+  employee,
+  onSaved,
+}: {
+  options: () => AttendanceOptions | undefined;
+  branchId: () => string;
+  employee: () => AssignedEmployee | undefined;
+  onSaved: (branch: string) => void;
+}) {
   const { t } = useI18n();
   const { store, saving, saveError, save } = useAttendanceSave();
-  const options = useAttendanceQuery<AttendanceOptions>(() =>
-    attendancePath(`${root}/options`),
-  );
-  const branches = computed(() => attendanceBranchChoices(options.data.value));
-  const activeBranches = computed(
-    () =>
-      options.data.value?.branches.filter((branch) => branch.isActive) ?? [],
-  );
-  const branchId = ref("");
-  const search = ref("");
-  const page = ref(1);
-  const pageSize = 25;
-  const today = computed(() => options.data.value?.today ?? "");
-  watch(options.data, (value) => {
-    if (!value?.branches.some((branch) => branch.id === branchId.value))
-      branchId.value = store.preferredBranchId(value?.branches ?? []);
+  const activeBranches = computed(() => {
+    const assigned = employee();
+    return (
+      options()?.branches.filter(
+        (branch) =>
+          branch.isActive &&
+          (!assigned || assigned.branchIds.includes(branch.id)),
+      ) ?? []
+    );
   });
-  watch(
-    [branchId, search],
-    () => {
-      page.value = 1;
-    },
-    { flush: "sync" },
+  const assignmentBranches = computed(() =>
+    activeBranches.value.filter((branch) =>
+      branch.shifts.some((shift) => shift.isActive),
+    ),
   );
-  const directory = useAttendanceQuery<EmployeeShiftAssignmentPage>(() =>
-    branchId.value
-      ? attendancePath(root, {
-          branchId: branchId.value,
-          q: search.value,
-          page: String(page.value),
-          page_size: String(pageSize),
-        })
-      : "",
-  );
-  const rows = computed(() => directory.data.value?.assignments ?? []);
-  const total = computed(() => directory.data.value?.total ?? 0);
+  const today = computed(() => options()?.today ?? "");
 
   const draft = ref<Draft | null>(null);
   const ending = ref(false);
   const bulk = ref(false);
+  const allEmployees = ref(false);
   const selectedEmployees = ref<EmployeeReference[]>([]);
+  const excludedEmployeeIds = ref<string[]>([]);
+  const bulkNotice = ref("");
   const employeeQuery = ref("");
   const peoplePage = ref(1);
   watch(
@@ -82,23 +75,39 @@ export function useEmployeeShiftAssignments() {
   );
   const pickedEmployee = ref<EmployeeReference>();
   const selectableBranches = computed(() =>
-    activeBranches.value.map((branch) => ({
+    assignmentBranches.value.map((branch) => ({
       value: branch.id,
       label: branch.name,
     })),
   );
-  const shiftOptions = computed(
-    () =>
-      activeBranches.value
-        .find((branch) => branch.id === draft.value?.branchId)
-        ?.shifts.filter((shift) => shift.isActive) ?? [],
+  const selectedBranch = computed(() =>
+    activeBranches.value.find((branch) => branch.id === draft.value?.branchId),
   );
+  const shiftOptions = computed(
+    () => selectedBranch.value?.shifts.filter((shift) => shift.isActive) ?? [],
+  );
+  const branchWithoutShifts = computed(() => {
+    if (!draft.value || draft.value.existing) return;
+    const requested = activeBranches.value.find(
+      (branch) => branch.id === branchId(),
+    );
+    if (
+      requested &&
+      !assignmentBranches.value.some((branch) => branch.id === requested.id)
+    )
+      return requested;
+    if (!shiftOptions.value.length) return selectedBranch.value;
+  });
   const people = useAttendanceQuery<{
     employees: EmployeeReference[];
     hasMore: boolean;
   }>(() =>
-    draft.value && !draft.value.existing && draft.value.branchId
-      ? attendancePath(`${root}/people`, {
+    draft.value &&
+    !draft.value.existing &&
+    !employee() &&
+    draft.value.branchId &&
+    shiftOptions.value.length
+      ? attendancePath(`${shiftAssignmentsPath}/people`, {
           branchId: draft.value.branchId,
           q: employeeQuery.value,
           ...(bulk.value
@@ -127,18 +136,33 @@ export function useEmployeeShiftAssignments() {
       !store.isReadOnly &&
       Boolean(draft.value && (draft.value.existing?.canEdit ?? true)),
   );
-  const canSubmit = computed(() => {
+  const submitHint = computed(() => {
     const form = draft.value;
-    return Boolean(
-      canEdit.value &&
-      form?.branchId &&
-      (bulk.value ? selectedEmployees.value.length : form.employeeId) &&
-      form.shiftIds.length &&
-      form.weekdays.length &&
-      form.effectiveFrom &&
-      (!form.effectiveTo || form.effectiveFrom <= form.effectiveTo),
-    );
+    if (!form || !canEdit.value || ending.value) return "";
+    if (!form.branchId) return t("employee.chooseBranch");
+    if (
+      !(bulk.value
+        ? allEmployees.value || selectedEmployees.value.length
+        : form.employeeId)
+    )
+      return t("attendance.assignmentChooseEmployee");
+    if (
+      !form.shiftIds.length ||
+      (!form.existing &&
+        !form.shiftIds.every((id) =>
+          shiftOptions.value.some((shift) => shift.id === id),
+        ))
+    )
+      return t("attendance.selectShift");
+    if (!form.weekdays.length) return t("attendance.assignmentChooseWeekday");
+    if (!form.effectiveFrom) return t("attendance.assignmentChooseStart");
+    if (form.effectiveTo && form.effectiveTo < form.effectiveFrom)
+      return t("attendance.assignmentDateOrder");
+    return "";
   });
+  const canSubmit = computed(
+    () => canEdit.value && !ending.value && !submitHint.value,
+  );
   const canEnd = computed(
     () =>
       canEdit.value &&
@@ -151,21 +175,23 @@ export function useEmployeeShiftAssignments() {
 
   function open(existing?: EmployeeShiftAssignment) {
     if (!existing && !canCreate.value) return;
-    const currentBranch = activeBranches.value.some(
-      (branch) => branch.id === branchId.value,
-    )
-      ? branchId.value
-      : store.preferredBranchId(activeBranches.value);
+    const branches = assignmentBranches.value.length
+      ? assignmentBranches.value
+      : activeBranches.value;
+    const currentBranch = branches.some((branch) => branch.id === branchId())
+      ? branchId()
+      : store.preferredBranchId(branches);
     saveError.value = "";
+    bulkNotice.value = "";
     ending.value = false;
     bulk.value = false;
-    selectedEmployees.value = [];
+    clearEmployeeSelection();
     peoplePage.value = 1;
     employeeQuery.value = "";
-    pickedEmployee.value = existing?.employee;
+    pickedEmployee.value = existing?.employee ?? employee();
     draft.value = {
-      branchId: existing ? branchId.value : currentBranch,
-      employeeId: existing?.employee.id ?? "",
+      branchId: existing?.branch.id ?? currentBranch,
+      employeeId: pickedEmployee.value?.id ?? "",
       shiftIds: existing ? [existing.shiftId] : [],
       weekdays: existing ? [...existing.weekdays] : [],
       effectiveFrom: existing?.effectiveFrom ?? today.value,
@@ -183,18 +209,41 @@ export function useEmployeeShiftAssignments() {
       !draft.value ||
       draft.value.existing ||
       typeof branch !== "string" ||
+      !assignmentBranches.value.some((option) => option.id === branch) ||
       branch === draft.value.branchId
     )
       return;
     draft.value.branchId = branch;
-    draft.value.employeeId = "";
+    draft.value.employeeId = employee()?.id ?? "";
     draft.value.shiftIds = [];
+    saveError.value = "";
+    bulkNotice.value = "";
     pickedEmployee.value = undefined;
-    selectedEmployees.value = [];
+    clearEmployeeSelection();
     peoplePage.value = 1;
     employeeQuery.value = "";
   }
+  function clearEmployeeSelection() {
+    allEmployees.value = false;
+    selectedEmployees.value = [];
+    excludedEmployeeIds.value = [];
+  }
+  function selectAllEmployees() {
+    if (allEmployees.value) {
+      clearEmployeeSelection();
+    } else {
+      selectedEmployees.value = [];
+      allEmployees.value = true;
+    }
+  }
   function toggleBulkEmployee(employee: EmployeeReference, selected: boolean) {
+    if (allEmployees.value) {
+      const exclusions = new Set(excludedEmployeeIds.value);
+      if (selected) exclusions.delete(employee.id);
+      else exclusions.add(employee.id);
+      excludedEmployeeIds.value = [...exclusions];
+      return;
+    }
     if (!selected)
       selectedEmployees.value = selectedEmployees.value.filter(
         (item) => item.id !== employee.id,
@@ -216,8 +265,13 @@ export function useEmployeeShiftAssignments() {
     if (!saving.value) draft.value = null;
   }
   async function submit() {
-    if (!draft.value || (ending.value ? !canEnd.value : !canSubmit.value))
+    if (
+      saving.value ||
+      !draft.value ||
+      (ending.value ? !canEnd.value : !canSubmit.value)
+    )
       return;
+    bulkNotice.value = "";
     const {
       branchId: target,
       employeeId,
@@ -225,11 +279,16 @@ export function useEmployeeShiftAssignments() {
       effectiveTo,
       ...schedule
     } = draft.value;
-    const bulkEmployeeIds = bulk.value
-      ? selectedEmployees.value.map((employee) => employee.id)
-      : null;
+    const isBulk = bulk.value;
+    const employeeSelection = !isBulk
+      ? { employeeId }
+      : allEmployees.value
+        ? { allEmployees: true, excludedEmployeeIds: excludedEmployeeIds.value }
+        : {
+            employeeIds: selectedEmployees.value.map((employee) => employee.id),
+          };
     const path = attendancePath(
-      `${root}${existing ? `/${existing.id}` : bulkEmployeeIds ? "/bulk" : ""}`,
+      `${shiftAssignmentsPath}${existing ? `/${existing.id}` : isBulk ? "/bulk" : ""}`,
       {
         branchId: target,
       },
@@ -238,46 +297,53 @@ export function useEmployeeShiftAssignments() {
       ? { action: "end", revision: existing?.revision }
       : {
           ...schedule,
-          ...(bulkEmployeeIds
-            ? { employeeIds: bulkEmployeeIds }
-            : { employeeId }),
+          ...employeeSelection,
           effectiveTo: effectiveTo || null,
           revision: existing?.revision,
         };
-    if (await save(path, existing ? "PATCH" : "POST", input)) {
-      if (bulkEmployeeIds)
-        toast.success(
-          t("attendance.bulkShiftSaved", { count: bulkEmployeeIds.length }),
+    const result = await save<EmployeeShiftBulkResult>(
+      path,
+      existing ? "PATCH" : "POST",
+      input,
+    );
+    if (!result) return;
+    if (isBulk) {
+      const { saved, skipped } = result;
+      if (!saved) {
+        bulkNotice.value = t("attendance.bulkShiftsAllSkipped");
+        return;
+      }
+      if (skipped)
+        toast.warning(
+          t("attendance.bulkShiftsPartiallySaved", { saved, skipped }),
         );
-      draft.value = null;
-      if (branchId.value !== target) branchId.value = target;
-      else await directory.load();
+      else toast.success(t("attendance.bulkShiftSaved", { count: saved }));
     }
+    draft.value = null;
+    onSaved(target);
   }
   return {
-    options,
-    branches,
-    branchId,
+    store,
     today,
-    search,
-    page,
-    pageSize,
-    rows,
-    total,
-    directory,
     draft,
     ending,
     bulk,
+    allEmployees,
     selectedEmployees,
+    excludedEmployeeIds,
+    bulkNotice,
     employeeQuery,
     peoplePage,
     selectableBranches,
+    selectedBranch,
+    branchWithoutShifts,
     shiftOptions,
     people,
     employeeOptions,
     canCreate,
     canEdit,
     canSubmit,
+    submitHint,
     canEnd,
     saving,
     saveError,
@@ -285,6 +351,7 @@ export function useEmployeeShiftAssignments() {
     openBulk,
     setBranch,
     pickEmployee,
+    selectAllEmployees,
     toggleBulkEmployee,
     close,
     submit,

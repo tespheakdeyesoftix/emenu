@@ -1,12 +1,7 @@
 <template>
   <PageHeader :title="t('nav.printers')">
-    <ResponsiveActionButton
-      icon="lucide-plus"
-      :label="t('printers.add')"
-      variant="solid"
-      size="lg"
-      :disabled="store.isReadOnly"
-      @click="edit()"
+    <PageCreateActions
+      :actions="[{ label: t('printers.add'), disabled: store.isReadOnly, onClick: () => edit() }]"
     />
   </PageHeader>
 
@@ -102,6 +97,7 @@ import ConfirmDialog from "../components/ConfirmDialog.vue";
 import ModalPanel from "../components/ModalPanel.vue";
 import PrinterProductAssignmentDialog from "../components/PrinterProductAssignmentDialog.vue";
 import PageHeader from "../components/PageHeader.vue";
+import PageCreateActions from "../components/PageCreateActions.vue";
 import { ControlRequestError, useAdminStore } from "../stores/admin";
 
 const { t, locale } = useI18n();

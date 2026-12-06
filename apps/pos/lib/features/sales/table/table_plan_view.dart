@@ -117,61 +117,77 @@ class GroupedTableCards extends StatelessWidget {
       key: ValueKey(groups.keys.join('|')),
       initialIndex: initialIndex < 0 ? 0 : initialIndex,
       length: groups.length,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          24,
-          16,
-          24,
-          !showAllTables && layoutGroups.any((g) => g.layout != null) ? 0 : 24,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 14,
-          children: [
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final tabs = DefaultTabController.of(context);
-                final summary = AnimatedBuilder(
-                  animation: tabs,
-                  builder: (context, _) =>
-                      _statusSummary(groupIds[tabs.index], configured),
-                );
-                if (groups.length == 1) return summary;
-                final groupTabs = _groupTabs(context, groups, groupIds);
-                if (constraints.maxWidth < tablePlanBreakpoint) {
-                  return Column(
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final scrollHeader = box.maxWidth < 600;
+          final padding = EdgeInsets.fromLTRB(
+            24,
+            scrollHeader ? 0 : 16,
+            24,
+            !showAllTables && layoutGroups.any((g) => g.layout != null)
+                ? 0
+                : 24,
+          );
+          final headerWidth = box.deflate(padding).maxWidth;
+          final tabs = DefaultTabController.of(context);
+          final summary = AnimatedBuilder(
+            animation: tabs,
+            builder: (context, _) =>
+                _statusSummary(groupIds[tabs.index], configured),
+          );
+          final Widget header;
+          if (groups.length == 1) {
+            header = summary;
+          } else {
+            final groupTabs = _groupTabs(context, groups, groupIds);
+            header = headerWidth < tablePlanBreakpoint
+                ? Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     spacing: 14,
                     children: [groupTabs, summary],
-                  );
-                }
-                return Row(
-                  spacing: 16,
-                  children: [
-                    Expanded(child: groupTabs),
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: constraints.maxWidth * .7,
+                  )
+                : Row(
+                    spacing: 16,
+                    children: [
+                      Expanded(child: groupTabs),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: headerWidth * .7),
+                        child: summary,
                       ),
-                      child: summary,
-                    ),
-                  ],
-                );
-              },
+                    ],
+                  );
+          }
+          final pages = TableElapsedClock(
+            builder: (context, now) => TabBarView(
+              physics: const NeverScrollableScrollPhysics(),
+              children: [
+                for (final id in groupIds)
+                  _groupGrid(context, id, configured, now),
+              ],
             ),
-            Expanded(
-              child: TableElapsedClock(
-                builder: (context, now) => TabBarView(
-                  physics: const NeverScrollableScrollPhysics(),
-                  children: [
-                    for (final id in groupIds)
-                      _groupGrid(context, id, configured, now),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
+          );
+          return Padding(
+            padding: padding,
+            child: scrollHeader
+                ? NestedScrollView(
+                    headerSliverBuilder: (_, _) => [
+                      SliverPadding(
+                        padding: const EdgeInsets.only(top: 16, bottom: 14),
+                        sliver: SliverToBoxAdapter(child: header),
+                      ),
+                    ],
+                    body: pages,
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 14,
+                    children: [
+                      header,
+                      Expanded(child: pages),
+                    ],
+                  ),
+          );
+        },
       ),
     );
   }

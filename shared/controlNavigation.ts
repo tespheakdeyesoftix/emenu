@@ -43,7 +43,7 @@ export const controlModules = [
     sections: [
       ["employeeOverview", "employees"],
       ["employeeAttendance", "employeeShiftAssignments", "employeeLeaveRequests"],
-      ["employeePositions", "employeeDepartments", "employeeEmploymentTypes", "employeeSeparationReasons", "employeeShiftSettings", "employeeLeaveTypes"],
+      ["employeePositions", "employeeDepartments", "employeeEmploymentTypes", "employeeSeparationReasons", "employeeShiftSettings", "employeeSpaCommissionRates", "employeeLeaveTypes"],
     ],
     additionalPages: [],
   },

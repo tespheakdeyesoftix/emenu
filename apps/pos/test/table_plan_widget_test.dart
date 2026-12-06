@@ -938,13 +938,19 @@ void main() {
     );
     await tester.tap(appearance);
     await tester.pumpAndSettle();
+    expect(find.text('Khmer patterns'), findsOneWidget);
+    expect(find.text('Bold patterns'), findsOneWidget);
     for (final preset in TablePlanBackground.values) {
-      await tester.tap(find.byKey(ValueKey('background-${preset.name}')));
+      final option = find.byKey(ValueKey('background-${preset.name}'));
+      await tester.ensureVisible(option);
+      await tester.tap(option);
       await tester.pumpAndSettle();
       expect(plan.draft.value!.background, preset);
       expect(tester.takeException(), isNull);
     }
-    await tester.tap(find.byKey(const ValueKey('background-wood')));
+    final hol = find.byKey(const ValueKey('background-hol'));
+    await tester.ensureVisible(hol);
+    await tester.tap(hol);
     final input = find.byKey(const ValueKey('table-plan-color-hex'));
     await tester.ensureVisible(input);
     await tester.enterText(input, '#bad');
@@ -966,7 +972,7 @@ void main() {
                 )
                 .painter
             as TablePlanBackgroundPainter;
-    expect(background.background, TablePlanBackground.wood);
+    expect(background.background, TablePlanBackground.hol);
     final material = tester.widget<Material>(
       find
           .descendant(
@@ -978,7 +984,7 @@ void main() {
     expect(material.color, const Color(0xffd9b99b));
     await tester.tap(find.byKey(const ValueKey('table-plan-save')));
     await tester.pumpAndSettle();
-    expect(plan.selected.value!.layout!.background, TablePlanBackground.wood);
+    expect(plan.selected.value!.layout!.background, TablePlanBackground.hol);
     expect(
       plan.selected.value!.layout!.tables.single.backgroundColor,
       '#D9B99B',
@@ -1267,7 +1273,10 @@ void main() {
     });
     await tester.tap(find.byKey(const ValueKey('table-plan-appearance')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('background-wood')));
+    final lotus = find.byKey(const ValueKey('background-lotus'));
+    await tester.ensureVisible(lotus);
+    await tester.tap(lotus);
+    await tester.ensureVisible(find.text('table_plan_khmer_patterns'.tr));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     await tester.runAsync(() async {

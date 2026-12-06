@@ -37,6 +37,7 @@
             <ResponsiveActionButton
               icon="lucide-folder-plus"
               :label="t('pages.catalog.categoryManager.add')"
+              class="hidden lg:inline-flex"
               variant="ghost"
               type="button"
               @click="close(); openNewCategory()"
@@ -55,14 +56,12 @@
             </Button>
           </template>
         </MenuActionPopover>
-        <ResponsiveActionButton
-          icon="lucide-plus"
-          :label="t('menus.addProduct')"
-          variant="solid"
-          size="lg"
+        <PageCreateActions
           v-if="!store.isReadOnly"
-          type="button"
-          @click="openNewProduct"
+          :actions="[
+            { label: t('menus.addProduct'), onClick: openNewProduct },
+            { label: t('pages.catalog.categoryManager.add'), icon: 'lucide-folder-plus', mobileOnly: true, onClick: () => openNewCategory() },
+          ]"
         />
       </div>
     </PageHeader>
@@ -678,6 +677,7 @@
 import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import PageHeader from "../components/PageHeader.vue";
+import PageCreateActions from "../components/PageCreateActions.vue";
 import { setIdSelected } from "../utils/selection";
 import { Divider, Alert, Badge, Button, Checkbox, Select, TextInput, Spinner } from "frappe-ui";
 import {

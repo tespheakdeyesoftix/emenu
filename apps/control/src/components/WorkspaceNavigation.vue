@@ -43,7 +43,7 @@
           :key="group.id"
           :label="t(`nav.groups.${group.id}`)"
           variant="ghost"
-          :active="activeRailItem === group.id"
+          :active="activeGroupId === group.id"
           class="!h-12 !w-full flex-col gap-1"
           :aria-expanded="openGroupId === group.id"
           :aria-controls="
@@ -189,29 +189,26 @@ const defaultGroupId = computed(
   () => activeGroupId.value ?? visibleGroups.value[0]?.id ?? null,
 );
 const groupStorageKey = "angkor_emenu_control_submenu_group";
-const openGroupId = ref<ControlModule | null>(null);
+const submenuExpanded = ref(false);
+const browsingGroupId = ref<ControlModule | null>(null);
 try {
   const savedValue = localStorage.getItem(groupStorageKey);
-  const savedGroup = savedValue === "design" ? "menu" : savedValue;
-  if (savedGroup && savedGroup !== "collapsed") {
-    openGroupId.value =
-      visibleGroups.value.find((group) => group.id === savedGroup)?.id ??
-      defaultGroupId.value;
-  }
+  submenuExpanded.value = Boolean(savedValue && savedValue !== "collapsed");
 } catch {
   // Navigation preferences still work for this session.
 }
+const openGroupId = computed(() =>
+  submenuExpanded.value
+    ? (visibleGroups.value.find((group) => group.id === browsingGroupId.value)?.id ?? defaultGroupId.value)
+    : null,
+);
 const openGroup = computed(() =>
   visibleGroups.value.find((group) => group.id === openGroupId.value),
 );
-// Opening a group and visiting a page share one rail selection.
-const activeRailItem = computed(() => {
-  if (openGroup.value) return openGroup.value.id;
-  return activeGroupId.value;
-});
 const submenu = ref<HTMLElement>();
 
 watch(openGroupId, (groupId) => {
+  if (!groupId && submenuExpanded.value) return;
   try {
     localStorage.setItem(groupStorageKey, groupId ?? "collapsed");
   } catch {
@@ -220,19 +217,25 @@ watch(openGroupId, (groupId) => {
 });
 
 watch(
-  () => route.name,
+  [() => route.path, activeGroupId],
   () => {
-    if (openGroupId.value && openGroupId.value !== activeGroupId.value)
-      closeGroup();
+    const focusWasInSubmenu = submenu.value?.contains(document.activeElement);
+    browsingGroupId.value = null;
+    if (focusWasInSubmenu) void focusSubmenuLink();
   },
 );
 
-async function toggleGroup(id: ControlModule) {
+function toggleGroup(id: ControlModule) {
   if (openGroupId.value === id) {
     closeGroup();
     return;
   }
-  openGroupId.value = id;
+  browsingGroupId.value = id;
+  submenuExpanded.value = true;
+  void focusSubmenuLink();
+}
+
+async function focusSubmenuLink() {
   await nextTick();
   const link =
     submenu.value?.querySelector<HTMLAnchorElement>("a[aria-current=page]") ??
@@ -242,7 +245,7 @@ async function toggleGroup(id: ControlModule) {
 
 function reopenSubmenu() {
   const id = defaultGroupId.value;
-  if (id) void toggleGroup(id);
+  if (id) toggleGroup(id);
 }
 
 function closeGroup() {
@@ -250,7 +253,8 @@ function closeGroup() {
   if (id && submenu.value?.contains(document.activeElement)) {
     document.getElementById(`workspace-group-${id}`)?.focus();
   }
-  openGroupId.value = null;
+  submenuExpanded.value = false;
+  browsingGroupId.value = null;
 }
 
 </script>

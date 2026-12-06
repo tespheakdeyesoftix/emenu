@@ -197,6 +197,7 @@ export function employeeShiftAssignmentCases({
     };
     assert.deepEqual(await send(specific("/bulk"), "POST", bulkSchedule, 201), {
       saved: 4,
+      skipped: 0,
     });
     for (const employee of [first, other]) {
       const result = await send(`/${employee.id}/shift-assignments`);
@@ -224,19 +225,84 @@ export function employeeShiftAssignmentCases({
     }
     const profilePath = `/${other.id}/shift-assignments`;
     const beforeConflict = (await send(profilePath)).total;
-    const duplicate = await send(
-      specific("/bulk"),
+    const beforeFirst = (await send(`/${first.id}/shift-assignments`)).total;
+    const overlappingBulk = {
+      employeeIds: [first.id, other.id],
+      shiftIds: [morning],
+      weekdays: ["mon", "tue"],
+      effectiveFrom: monday,
+      effectiveTo: nextMonday,
+    };
+    assert.deepEqual(
+      await send(specific("/bulk"), "POST", overlappingBulk, 201),
+      { saved: 1, skipped: 1 },
+    );
+    assert.equal((await send(profilePath)).total, beforeConflict + 1);
+    assert.equal(
+      (await send(`/${first.id}/shift-assignments`)).total,
+      beforeFirst,
+    );
+    assert.deepEqual(await send(specific("/bulk"), "POST", overlappingBulk), {
+      saved: 0,
+      skipped: 2,
+    });
+    const allSchedule = {
+      allEmployees: true,
+      shiftIds: [morning, evening],
+      weekdays: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+      effectiveFrom: "2030-01-07",
+      effectiveTo: "2030-01-07",
+    };
+    await send(
+      specific(),
       "POST",
       {
-        ...firstSchedule,
-        employeeIds: [first.id, other.id],
+        ...overlappingBulk,
+        employeeId: first.id,
         shiftIds: [morning],
+        weekdays: ["mon"],
+        effectiveFrom: allSchedule.effectiveFrom,
+        effectiveTo: allSchedule.effectiveTo,
       },
-      409,
+      201,
     );
-    assert.equal(duplicate.code, "SHIFT_ASSIGNMENT_OVERLAP");
-    assert.match(duplicate.error, /A1.*Morning/);
-    assert.equal((await send(profilePath)).total, beforeConflict);
+    assert.deepEqual(await send(specific("/bulk"), "POST", allSchedule, 201), {
+      saved: 2,
+      skipped: 2,
+    });
+    assert.equal(
+      (await send(`/${first.id}/shift-assignments`)).assignments.find(
+        (item) =>
+          item.effectiveFrom === allSchedule.effectiveFrom &&
+          item.shiftId === evening,
+      ).weekdays.length,
+      7,
+    );
+    assert.deepEqual(
+      await send(
+        specific("/bulk"),
+        "POST",
+        {
+          ...allSchedule,
+          effectiveFrom: "2030-02-02",
+          effectiveTo: "2030-02-02",
+          excludedEmployeeIds: [other.id],
+        },
+        201,
+      ),
+      { saved: 2, skipped: 0 },
+    );
+    assert.ok(
+      !(await send(profilePath)).assignments.some(
+        (item) => item.effectiveFrom === "2030-02-02",
+      ),
+    );
+    await send(
+      specific("/bulk"),
+      "POST",
+      { ...allSchedule, employeeIds: [first.id] },
+      400,
+    );
     await send(
       specific("/bulk"),
       "POST",
@@ -260,6 +326,7 @@ export function employeeShiftAssignmentCases({
       (item) =>
         item.employee.id === first.id &&
         item.shiftId === morning &&
+        item.effectiveFrom === monday &&
         item.weekdays.includes("mon"),
     );
     const update = {
@@ -380,7 +447,14 @@ export function employeeShiftAssignmentCases({
     await send(
       specific("/bulk", second),
       "POST",
-      { ...bulkSchedule, shiftIds: [secondShift] },
+      { ...allSchedule, shiftIds: [secondShift] },
+      404,
+      managerToken,
+    );
+    await send(
+      specific("/bulk", second),
+      "POST",
+      { ...allSchedule, shiftIds: [secondShift] },
       404,
       managerToken,
     );
@@ -402,6 +476,28 @@ export function employeeShiftAssignmentCases({
       404,
     );
     assert.equal((await send(profilePath)).total, beforeWrongBranch);
+    const branchWideDate = "2033-04-02";
+    assert.deepEqual(
+      await send(
+        specific("/bulk"),
+        "POST",
+        {
+          ...allSchedule,
+          effectiveFrom: branchWideDate,
+          effectiveTo: branchWideDate,
+        },
+        201,
+        managerToken,
+      ),
+      { saved: 2, skipped: 0 },
+    );
+    const branchWideEmployees = await prepare(
+      `SELECT DISTINCT employee_id FROM employee_shift_assignment
+       WHERE business_id=? AND effective_from=?`,
+      business,
+      branchWideDate,
+    ).all();
+    assert.deepEqual(branchWideEmployees.results, [{ employee_id: other.id }]);
     const historicalRead = await send(
       `/attendance?${new URLSearchParams({ workDate: monday, branchId: primary, punches: "0" })}`,
       "GET",

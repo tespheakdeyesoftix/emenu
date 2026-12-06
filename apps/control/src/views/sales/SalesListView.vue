@@ -8,12 +8,8 @@
       :loading="loading"
       @click="refresh"
     />
-    <ResponsiveActionButton
-      icon="lucide-plus"
-      :label="t('sales.addNew')"
-      variant="solid"
-      size="lg"
-      @click="openNewSale"
+    <PageCreateActions
+      :actions="[{ label: t('sales.addNew'), onClick: openNewSale }]"
     />
     <Dropdown :options="pageActions" align="end">
       <template #trigger>
@@ -465,6 +461,7 @@ import { Download, ReceiptText, RotateCcw, Search, SlidersHorizontal } from "luc
 import { useI18n } from "vue-i18n";
 import ModalPanel from "../../components/ModalPanel.vue";
 import PageHeader from "../../components/PageHeader.vue";
+import PageCreateActions from "../../components/PageCreateActions.vue";
 import ComSaleDetail from "./component/ComSaleDetail.vue";
 import ComSaleForm from "./component/ComSaleForm.vue";
 import SalesColumnPicker from "./component/SalesColumnPicker.vue";

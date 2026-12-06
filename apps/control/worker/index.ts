@@ -39,7 +39,7 @@ import {
   maxQrTablePrefixLength,
 } from "../../../shared/qrDesign";
 import { MAX_DAILY_ORDERS, type ManagedPlan } from "../../../shared/subscriptionPlans";
-import { defaultBusinessClassification, businessClassification, hasBusinessClassificationFields, parseBusinessClassification, type BusinessClassification } from "../../../shared/businessTypes";
+import { defaultBusinessClassification, businessClassification, hasBusinessClassificationFields, parseBusinessClassification, spaMassageBusinessType, type BusinessClassification } from "../../../shared/businessTypes";
 import {
   branchOrderColumns, branchOrderOverrides, branchOrderPolicy, findBranch, findMenuRoot, firstActiveMenuRoot, publicMenuBranch, listBranches, orderMenuSections, ownsPortionBranches,
   visibleMenuAssignments, visibleMenuIds, type Branch, type MenuRoot,
@@ -99,6 +99,7 @@ type Json = Record<string, unknown>;
 type SessionContext = {
   userId: string;
   businessId: string;
+  businessType: string;
   catalogVersion: number;
   role: string;
   sessionType: string;
@@ -1716,7 +1717,7 @@ function parseSortOrder(value: unknown) {
 }
 
 async function productOptions(body: Json, db: D1Database, businessId: string) {
-  const posFields = ["allowDiscount", "allowChangePrice", "isOpenProduct", "allowFree", "allowAppendQuantity", "isOpenQuantity", "isOpenPrice", "allowSendToKitchen"] as const;
+  const posFields = ["allowDiscount", "allowChangePrice", "isOpenProduct", "allowFree", "allowAppendQuantity", "isOpenQuantity", "isOpenPrice", "allowSendToKitchen", "requireSelectEmployee"] as const;
   for (const field of posFields) {
     const value = body[field];
     if (value !== undefined && typeof value !== "boolean" && value !== 0 && value !== 1)
@@ -1859,7 +1860,7 @@ async function sessionFrom(
     `
     SELECT s.user_id AS userId, m.business_id AS businessId, m.role AS role, b.menu_cache_version AS catalogVersion,
       s.session_type AS sessionType, s.actor_email AS actorEmail,
-      s.expires_at AS expiresAt, b.timezone,
+      s.expires_at AS expiresAt, b.timezone, b.business_type AS businessType,
       b.disabled_control_pages_json AS disabledControlPagesJson, b.disabled_control_modules_json AS disabledControlModulesJson, m.can_view_bookings AS canViewBookings,m.can_manage_bookings AS canManageBookings,
       sp.features_json AS subscriptionFeaturesJson,
       COALESCE(sp.pos_enabled,1) AS posEnabled,
@@ -4144,7 +4145,8 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     (page) =>
       page === "users" ? !hiddenControlPages.has(page) && auth.role === "owner" && customerSession :
       employeeControlPages.includes(page) ? !disabledControlPages.has(page) && canAccessEmployees &&
-        (!employeeSettingsControlPages.includes(page) || auth.role === "owner") :
+        (!employeeSettingsControlPages.includes(page) || auth.role === "owner") &&
+        (page !== "employeeSpaCommissionRates" || auth.businessType === spaMassageBusinessType) :
       page === "tags" || page === "branches" ? !disabledControlPages.has(page) && canManageBusiness :
       page === "bookings" ? !hiddenControlPages.has(page) && bookingAccess.visible :
         page === "telegramNotifications" ? telegramAccess :
@@ -4243,7 +4245,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   if (branchSettingsMatch) {
     if (!canManageBusiness)
       return json({ error: "Branch settings require an owner or manager account" }, 403);
-    return manageBranchSettings(request, env.DB, auth.businessId, branchSettingsMatch[1], Boolean(branchSettingsMatch[2]));
+    return manageBranchSettings(request, env.DB, auth.businessId, branchSettingsMatch[1], Boolean(branchSettingsMatch[2]), accessibleControlPages.includes("posProfiles"));
   }
 
   if (request.method === "GET" && path === "/api/admin/branches") {
@@ -6028,6 +6030,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
               product.is_open_product AS isOpenProduct, product.allow_free AS allowFree,
               product.allow_append_quantity AS allowAppendQuantity,
               product.is_open_quantity AS isOpenQuantity, product.is_open_price AS isOpenPrice,
+              product.require_select_employee AS requireSelectEmployee,
               product.allow_send_to_kitchen AS allowSendToKitchen,
                product.is_available AS isAvailable, product.sort_order AS sortOrder,
                product.created_at AS createdAt, product.updated_at AS updatedAt
@@ -6623,6 +6626,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
          allow_append_quantity=COALESCE(?,allow_append_quantity),
          is_open_quantity=COALESCE(?,is_open_quantity), is_open_price=COALESCE(?,is_open_price),
          allow_send_to_kitchen=COALESCE(?,allow_send_to_kitchen),
+         require_select_employee=COALESCE(?,require_select_employee),
          updated_at=CURRENT_TIMESTAMP
          WHERE id=? AND business_id=?`,
       ).bind(
@@ -6658,6 +6662,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         options.posOptions.isOpenQuantity,
         options.posOptions.isOpenPrice,
         options.posOptions.allowSendToKitchen,
+        options.posOptions.requireSelectEmployee,
         productId,
         auth.businessId,
       ),
@@ -6948,8 +6953,8 @@ async function createCatalogProduct(
          (id,business_id,category_id,revenue_group,code,rating,name,name_km,name_en,name_zh,slug,description,
           price_cents,max_price,unit,portions_json,modifier_groups_json,image_url,primary_media_id,
           is_featured,is_available,sort_order,allow_discount,allow_change_price,is_open_product,allow_free,
-          allow_append_quantity,is_open_quantity,is_open_price,allow_send_to_kitchen)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          allow_append_quantity,is_open_quantity,is_open_price,allow_send_to_kitchen,require_select_employee)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       ).bind(
         productId,
         businessId,
@@ -6985,6 +6990,7 @@ async function createCatalogProduct(
         options.posOptions.isOpenQuantity ?? 0,
         options.posOptions.isOpenPrice ?? 0,
         options.posOptions.allowSendToKitchen ?? 0,
+        options.posOptions.requireSelectEmployee ?? 0,
       ),
       ...codeStatements,
       ...mediaIds.map((mediaId, index) =>
@@ -7746,7 +7752,7 @@ async function executeBusinessClone(
         image_url,calories,prep_minutes,is_featured,is_available,sort_order,
         name_km,name_en,name_zh,primary_media_id,code,unit,portions_json,
         modifier_groups_json,rating,allow_discount,allow_change_price,is_open_product,allow_free,
-        allow_append_quantity,is_open_quantity,is_open_price)
+        allow_append_quantity,is_open_quantity,is_open_price,require_select_employee)
        SELECT json_extract(value,'$.id'),?,json_extract(value,'$.category_id'),
         json_extract(value,'$.name'),json_extract(value,'$.slug'),
         json_extract(value,'$.description'),json_extract(value,'$.price_cents'),
@@ -7764,7 +7770,8 @@ async function executeBusinessClone(
         COALESCE(json_extract(value,'$.allow_free'),1),
         COALESCE(json_extract(value,'$.allow_append_quantity'),1),
         COALESCE(json_extract(value,'$.is_open_quantity'),0),
-        COALESCE(json_extract(value,'$.is_open_price'),0)
+        COALESCE(json_extract(value,'$.is_open_price'),0),
+        COALESCE(json_extract(value,'$.require_select_employee'),0)
        FROM json_each(?)`,
       targetId,
     ),

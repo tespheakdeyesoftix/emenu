@@ -1,14 +1,8 @@
 <template>
   <PageHeader :title="t('nav.posProfiles')">
-    <ResponsiveActionButton
-      icon="lucide-plus"
-      :label="t('selling.newProfile')"
-      variant="solid"
-      size="lg"
+    <PageCreateActions
       v-if="options"
-      type="button"
-      :disabled="store.isReadOnly || loading || checkingQuota || !options.branches.length || quotaReached"
-      @click="openNewProfile"
+      :actions="[{ label: t('selling.newProfile'), disabled: store.isReadOnly || loading || checkingQuota || !options.branches.length || quotaReached, onClick: openNewProfile }]"
     />
   </PageHeader>
   <section v-if="profileQuota" class="card mb-4 flex flex-wrap items-center justify-between gap-3 p-4" role="status">
@@ -102,7 +96,6 @@
 </template>
 
 <script setup lang="ts">
-import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import { List, ListRow } from "frappe-ui/list";
 import { LoadingText, Alert, Button, Select, toast } from "frappe-ui";
@@ -110,6 +103,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useDefaultBranchFilter } from "../composables/useDefaultBranchFilter";
 import { useI18n } from "vue-i18n";
 import PageHeader from "../components/PageHeader.vue";
+import PageCreateActions from "../components/PageCreateActions.vue";
 import PosProfileEditor from "../components/PosProfileEditor.vue";
 import { useAdminStore } from "../stores/admin";
 import type { PosProfile, PosProfileOptions } from "../types/posProfile";

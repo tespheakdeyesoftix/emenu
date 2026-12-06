@@ -9,7 +9,14 @@ import '../register/register_controller.dart';
 import '../sales/sale/editable_bill_snapshot.dart';
 import '../sales/sale/sale_service.dart' show HeldBillMethods;
 
-enum BillRecoveryAction { retry, separate, reload, payment, archiveDuplicate }
+enum BillRecoveryAction {
+  retry,
+  retryOriginal,
+  separate,
+  reload,
+  payment,
+  archiveDuplicate,
+}
 
 class BillSyncReview {
   const BillSyncReview(
@@ -21,6 +28,8 @@ class BillSyncReview {
     this.tableBills = const [],
     this.localVersion,
     this.canArchiveDuplicate = false,
+    this.lookupError,
+    this.closedStoreBill = false,
   });
   final Json job, local;
   final Json? server;
@@ -29,6 +38,8 @@ class BillSyncReview {
   final BillRecoveryAction? action;
   final bool canArchiveDuplicate;
   final Object? localVersion;
+  final PosApiError? lookupError;
+  final bool closedStoreBill;
 }
 
 typedef _LocalState = ({
@@ -37,6 +48,7 @@ typedef _LocalState = ({
   SubmittedOrderJob? order,
   LocalSale? sale,
   SaleOutboxData? outbox,
+  StoreOperatingEvent? event,
   bool inCart,
 });
 
@@ -78,8 +90,15 @@ class BillSyncRecovery {
         current['actionable'] != 1) {
       throw changed;
     }
+    final event = current['source'] == 'store'
+        ? await db.nextStoreEvent()
+        : null;
+    if (current['source'] == 'store' && event?.commandId != current['job_id']) {
+      throw changed;
+    }
     return (
       jobs: jobs,
+      event: event,
       order: current['source'] == 'order'
           ? await (db.select(db.submittedOrderJobs)..where(
                   (r) => r.commandId.equals(current['job_id'] as String),
@@ -115,6 +134,7 @@ class BillSyncRecovery {
     s.order?.toJson(),
     s.sale?.toJson(),
     s.outbox?.toJson(),
+    s.event?.toJson(),
     s.inCart,
   ];
 
@@ -128,6 +148,31 @@ class BillSyncRecovery {
       throw changed;
     }
     return bill;
+  }
+
+  Future<bool> _absentFromActiveSales(String billId) async {
+    final reply = await register.readFilteredSalesHistory(
+      actor,
+      null,
+      serverPage: 1,
+      ids: [billId],
+    );
+    final scope = reply['history_scope'];
+    final sales = reply['sales'];
+    // This lookup includes all open bills in the profile. The store importer
+    // also rejects overwriting a finalized bill outside the active period.
+    return scope is Map &&
+        scope['profile_id'] == setup.profileId &&
+        const {
+          'shift',
+          'working_day',
+          'business_date',
+        }.contains(scope['kind']) &&
+        scope['id'] is String &&
+        equal.equals(reply['history_ids'], [billId]) &&
+        reply['has_more'] == false &&
+        sales is List &&
+        sales.isEmpty;
   }
 
   Future<BillSyncReview> inspect() async {
@@ -169,39 +214,99 @@ class BillSyncRecovery {
         ) &&
         job['kind'] == 'submit_sale' &&
         _sameFinalDraft(payload, request);
-    final event = job['source'] == 'store' ? await db.nextStoreEvent() : null;
-    if (job['source'] == 'store' && event?.commandId != job['job_id']) {
-      throw changed;
-    }
+    final event = s.event;
     final eventData = event == null
         ? null
         : jsonObjectFromString(event.envelope)['payload'] as Map?;
+    final closedStoreBill =
+        event != null &&
+        s.sale != null &&
+        s.sale!.reversesSaleId == null &&
+        s.sale!.settlement == null &&
+        request?['register_command_id'] is String &&
+        s.jobs.any(
+          (entry) =>
+              entry['source'] == 'store' &&
+              entry['kind'] == 'checkout' &&
+              entry['job_id'] == request!['register_command_id'],
+        );
     final local = {
       ...summary,
-      'lines':
-          eventData?['lines'] ??
-          (isPayment || orderBeforePayment
-              ? (request?['quote'])
-              : (held?['print_lines'] ?? held?['lines'] ?? payload?['lines'])),
-      if (isPayment || orderBeforePayment) 'payments': request?['payments'],
+      if (closedStoreBill) ...{
+        'status': 'paid',
+        'total_minor': s.sale!.total,
+        'currency': s.sale!.currency,
+      },
+      'lines': closedStoreBill
+          ? (request?['quote'] ?? eventData?['lines'])
+          : (eventData?['lines'] ??
+                (isPayment || orderBeforePayment
+                    ? (request?['quote'])
+                    : (held?['print_lines'] ??
+                          held?['lines'] ??
+                          payload?['lines']))),
       if (eventData?['payments'] != null) 'payments': eventData?['payments'],
+      if (isPayment || orderBeforePayment || closedStoreBill)
+        'payments': request?['payments'],
     };
     final savedDraft = s.outbox?.serverDraft;
     final remoteId = isPayment && savedDraft != null
         ? jsonObjectFromString(savedDraft)['id'] as String
         : id;
-    Json? server;
-    try {
-      server = await _readBill(remoteId);
-    } on PosApiError catch (e) {
-      if (e.status != 404 || e.code != 'NOT_FOUND') rethrow;
-    }
     _checkSession();
     final canAct =
         register.context['read_only'] != true && !register.mobileOrderMode;
     final ownOrManager =
         job['operator_id'] == actor ||
         const {'manager', 'owner'}.contains(register.operator.value?.role);
+    Json? server;
+    BillSyncReview result(
+      String hint, {
+      BillRecoveryAction? action,
+      List<Json> tableBills = const [],
+      bool canArchiveDuplicate = false,
+      PosApiError? lookupError,
+    }) => BillSyncReview(
+      job,
+      local,
+      server,
+      hint,
+      action: action,
+      tableBills: tableBills,
+      localVersion: _version(s),
+      canArchiveDuplicate: canArchiveDuplicate,
+      lookupError: lookupError,
+      closedStoreBill: closedStoreBill,
+    );
+    BillSyncReview lookupFailed(
+      PosApiError error, {
+      List<Json> bills = const [],
+    }) {
+      _checkSession();
+      return result(
+        'sync_review_lookup_unavailable',
+        action: canAct && ownOrManager
+            ? BillRecoveryAction.retryOriginal
+            : null,
+        tableBills: bills,
+        lookupError: error,
+      );
+    }
+
+    PosApiError? billLookupError;
+    try {
+      server = await _readBill(remoteId);
+    } on PosApiError catch (e) {
+      if (e.transient) {
+        billLookupError = e;
+      } else if (e.status != 404 || e.code != 'NOT_FOUND') {
+        rethrow;
+      }
+    }
+    _checkSession();
+    if (billLookupError != null && job['last_error'] != 'TABLE_OCCUPIED') {
+      return lookupFailed(billLookupError);
+    }
     final simpleOrder =
         canAct &&
         ownOrManager &&
@@ -217,44 +322,95 @@ class BillSyncRecovery {
         payload['split_root_id'] == null &&
         held['split_root_id'] == null &&
         const {'submitted', 'bill_requested'}.contains(held['status']);
-    BillSyncReview result(
-      String hint, {
-      BillRecoveryAction? action,
-      List<Json> tableBills = const [],
-      bool canArchiveDuplicate = false,
-    }) => BillSyncReview(
-      job,
-      local,
-      server,
-      hint,
-      action: action,
-      tableBills: tableBills,
-      localVersion: _version(s),
-      canArchiveDuplicate: canArchiveDuplicate,
-    );
-    if (server != null &&
-        const {'paid', 'cancelled'}.contains(server['status'])) {
+    if (const {'paid', 'cancelled'}.contains(server?['status'])) {
       return result('sync_review_closed');
     }
     if (job['last_error'] == 'TABLE_OCCUPIED') {
       final tableId = job['table_id'];
-      if (tableId == null) return result('sync_review_table_unknown');
-      final tables = await register.readTablesForSyncReview(
-        actor,
-        setup.profileId,
-      );
+      if (tableId == null) {
+        return billLookupError == null
+            ? result('sync_review_table_unknown')
+            : lookupFailed(billLookupError);
+      }
+      final List<Json> tables;
+      try {
+        tables = await register.readTablesForSyncReview(actor, setup.profileId);
+      } on PosApiError catch (e) {
+        if (e.transient) return lookupFailed(billLookupError ?? e);
+        rethrow;
+      }
       _checkSession();
       final table = tables.where((t) => t['id'] == tableId).firstOrNull;
-      if (table == null) return result('sync_review_table_unknown');
+      if (table == null) {
+        return billLookupError == null
+            ? result('sync_review_table_unknown')
+            : lookupFailed(billLookupError);
+      }
+      final summaries = {
+        for (final row in jsonRows(table['pending_sales']))
+          row['id'] as String: {...row, 'table_id': tableId},
+      };
       final ids = {
         if (table['open_sale_id'] case final String id) id,
-        for (final row in jsonRows(table['pending_sales'])) row['id'] as String,
+        ...summaries.keys,
       };
+      final separateStoreBill =
+          canAct &&
+          ownOrManager &&
+          !s.inCart &&
+          event != null &&
+          eventData != null &&
+          event.acknowledgment == null &&
+          eventData['table_id'] == tableId &&
+          eventData['move_table'] != true &&
+          eventData['merge_bill'] != true &&
+          eventData['split_root_id'] == null &&
+          eventData['reopened_paid_revision'] == null &&
+          eventData['additional_table_bill'] != true &&
+          (event.kind == 'submit_sale' ||
+              (event.kind == 'checkout' &&
+                  closedStoreBill &&
+                  request?['register_command_id'] == event.commandId &&
+                  request?['reopened_paid_revision'] == null &&
+                  register.allowsAction('allow_process_payment')));
+      final separateTableBill =
+          ids.isNotEmpty &&
+          !ids.contains(remoteId) &&
+          register.context['capabilities']?['additional_table_bills'] == true;
+      if (billLookupError != null) {
+        final tableBills = summaries.values.toList();
+        if (closedStoreBill && separateStoreBill && separateTableBill) {
+          try {
+            if (await _absentFromActiveSales(remoteId)) {
+              _checkSession();
+              return result(
+                'sync_review_separate_paid_hint',
+                action: BillRecoveryAction.separate,
+                tableBills: tableBills,
+                lookupError: billLookupError,
+              );
+            }
+          } on PosApiError {
+            // Keep the original retry available when the lighter lookup fails.
+          }
+        }
+        return lookupFailed(billLookupError, bills: tableBills);
+      }
       final bills = <Json>[];
+      PosApiError? lookupError;
       for (final billId in ids) {
-        final bill = server != null && billId == remoteId
-            ? server
-            : await _readBill(billId);
+        Json bill;
+        try {
+          bill = server != null && billId == remoteId
+              ? server
+              : await _readBill(billId);
+        } on PosApiError catch (e) {
+          if (!e.transient) rethrow;
+          final summary = summaries[billId];
+          if (summary == null) return lookupFailed(e);
+          lookupError ??= e;
+          bill = summary;
+        }
         if (bill['table_id'] != tableId ||
             !const {
               'open',
@@ -275,14 +431,15 @@ class BillSyncRecovery {
         );
       }
       final separate =
-          simpleOrder &&
+          (separateStoreBill ||
+              (simpleOrder &&
+                  payload['hosted_revision'] == null &&
+                  payload['additional_table_bill'] != true)) &&
           server == null &&
-          bills.isNotEmpty &&
-          payload['hosted_revision'] == null &&
-          payload['additional_table_bill'] != true &&
-          register.context['capabilities']?['additional_table_bills'] == true;
+          separateTableBill;
       final duplicate =
           simpleOrder &&
+          lookupError == null &&
           server == null &&
           bills.length == 1 &&
           held['status'] == 'submitted' &&
@@ -302,7 +459,9 @@ class BillSyncRecovery {
         duplicate
             ? 'sync_review_duplicate_hint'
             : separate
-            ? 'sync_review_separate_hint'
+            ? (closedStoreBill
+                  ? 'sync_review_separate_paid_hint'
+                  : 'sync_review_separate_hint')
             : 'sync_review_occupied_hint',
         action: separate
             ? BillRecoveryAction.separate
@@ -311,13 +470,15 @@ class BillSyncRecovery {
             : null,
         tableBills: bills,
         canArchiveDuplicate: duplicate,
+        lookupError: lookupError,
       );
     }
     if (server == null) return result('sync_review_missing');
     if (s.inCart && !isPayment) return result('sync_review_cart');
     if (simpleOrder &&
         register.allowsAction('allow_void_bill') &&
-        (held['status'] != 'bill_requested' || server['status'] == 'bill_requested' ||
+        (held['status'] != 'bill_requested' ||
+            server['status'] == 'bill_requested' ||
             register.allowsAction('allow_cancel_print_bill')) &&
         const {'submitted', 'bill_requested'}.contains(server['status']) &&
         (held['document_number'] == null ||
@@ -358,7 +519,10 @@ class BillSyncRecovery {
   }
 
   Future<void> apply(BillSyncReview reviewed, BillRecoveryAction action) async {
-    final current = await inspect();
+    // A retry after an unavailable lookup resends the original operation.
+    final current = action == BillRecoveryAction.retryOriginal
+        ? reviewed
+        : await inspect();
     if ((action == BillRecoveryAction.archiveDuplicate
             ? !reviewed.canArchiveDuplicate || !current.canArchiveDuplicate
             : reviewed.action != action || current.action != action) ||
@@ -367,16 +531,19 @@ class BillSyncRecovery {
         !equal.equals(current.localVersion, reviewed.localVersion)) {
       throw changed;
     }
-    await db.transaction(() async {
+    Future<void> updateQueue() => db.transaction(() async {
       final s = await _state();
       _checkSession();
       if (register.network.isTill ||
           !register.online.value ||
           register.context['read_only'] == true ||
+          register.mobileOrderMode ||
           !equal.equals(_version(s), current.localVersion)) {
         throw changed;
       }
-      if (action == BillRecoveryAction.reload ||
+      if (action == BillRecoveryAction.separate && s.event != null) {
+        await _saveSeparateStoreBill(s, current);
+      } else if (action == BillRecoveryAction.reload ||
           action == BillRecoveryAction.separate ||
           action == BillRecoveryAction.archiveDuplicate) {
         final held = s.held!;
@@ -394,7 +561,7 @@ class BillSyncRecovery {
         // Keep the original local bill and command together with the reviewed evidence.
         await db.customStatement(
           '''INSERT INTO order_sync_reconciliations
-          (command_id,bill_id,target_bill_id,profile_id,reconciled_at,evidence) VALUES(?,?,?,?,?,?)''',
+        (command_id,bill_id,target_bill_id,profile_id,reconciled_at,evidence) VALUES(?,?,?,?,?,?)''',
           [
             '${s.order!.commandId}/${action.name}/${held.revision}',
             id,
@@ -466,8 +633,8 @@ class BillSyncRecovery {
         if (s.order case final order?) {
           await db.customStatement(
             '''INSERT INTO order_sync_reconciliations
-            (command_id,bill_id,target_bill_id,profile_id,reconciled_at,evidence)
-            VALUES(?,?,?,?,?,?)''',
+          (command_id,bill_id,target_bill_id,profile_id,reconciled_at,evidence)
+          VALUES(?,?,?,?,?,?)''',
             [
               order.commandId,
               id,
@@ -504,7 +671,61 @@ class BillSyncRecovery {
         reviewedSource: job['source'] as String,
       );
     });
+    await register.authority.serialize(updateQueue);
     register.wakeSaleSync();
+  }
+
+  Future<void> _saveSeparateStoreBill(
+    _LocalState state,
+    BillSyncReview review,
+  ) async {
+    final event = state.event!;
+    final envelope = jsonObjectFromString(event.envelope);
+    final payload = jsonObject(envelope['payload']);
+    await db.customStatement(
+      '''INSERT INTO order_sync_reconciliations
+      (command_id,bill_id,target_bill_id,profile_id,reconciled_at,evidence) VALUES(?,?,?,?,?,?)''',
+      [
+        '${event.commandId}/separate/${event.attempts}',
+        id,
+        id,
+        setup.profileId,
+        DateTime.now().toUtc().toIso8601String(),
+        jsonEncode({
+          'action': BillRecoveryAction.separate.name,
+          'operator_id': actor,
+          'event': event.toJson(),
+          'table_bills': review.tableBills,
+        }),
+      ],
+    );
+    if (state.held case final held? when held.tableId == payload['table_id']) {
+      await (db.update(db.heldBills)..where(
+            (row) => row.profileId.equals(setup.profileId) & row.id.equals(id),
+          ))
+          .write(
+            HeldBillsCompanion(
+              payload: Value(
+                jsonEncode({
+                  ...jsonObjectFromString(held.payload),
+                  'additional_table_bill': true,
+                }),
+              ),
+            ),
+          );
+    }
+    await (db.update(
+      db.storeOperatingEvents,
+    )..where((row) => row.commandId.equals(event.commandId))).write(
+      StoreOperatingEventsCompanion(
+        envelope: Value(
+          jsonEncode({
+            ...envelope,
+            'payload': {...payload, 'additional_table_bill': true},
+          }),
+        ),
+      ),
+    );
   }
 }
 

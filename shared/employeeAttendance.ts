@@ -86,6 +86,7 @@ export type AttendanceDay = {
   employee: EmployeeReference & { hasPhoto: boolean };
   revision: string | null;
   canEdit: boolean;
+  canBackfill: boolean;
   status: AttendanceStatus;
   dayOff: boolean;
   note: string | null;
@@ -119,6 +120,8 @@ export type EmployeeShiftAssignmentPage = {
   page: number;
   total: number;
 };
+
+export type EmployeeShiftBulkResult = { saved: number; skipped: number };
 
 export type AttendanceDayPage = {
   branchId: string;

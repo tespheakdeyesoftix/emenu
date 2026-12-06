@@ -1,12 +1,7 @@
 <template>
   <PageHeader :title="t('tags.title')">
-    <ResponsiveActionButton
-      icon="lucide-plus"
-      :label="t('tags.add')"
-      variant="solid"
-      size="lg"
-      :disabled="loading || store.isReadOnly"
-      @click="edit()"
+    <PageCreateActions
+      :actions="[{ label: t('tags.add'), disabled: loading || store.isReadOnly, onClick: () => edit() }]"
     />
   </PageHeader>
   <section class="card overflow-hidden" :aria-busy="loading">
@@ -119,7 +114,6 @@
   />
 </template>
 <script setup lang="ts">
-import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
@@ -133,6 +127,7 @@ import {
 } from "frappe-ui";
 import ResponsiveListView from "../components/ResponsiveListView.vue";
 import PageHeader from "../components/PageHeader.vue";
+import PageCreateActions from "../components/PageCreateActions.vue";
 import ModalPanel from "../components/ModalPanel.vue";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
 import ColorField from "../components/ColorField.vue";

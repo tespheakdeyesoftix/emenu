@@ -247,6 +247,7 @@ export function catalogProductQuery(
       p.is_open_product AS isOpenProduct,p.allow_free AS allowFree,
       p.allow_append_quantity AS allowAppendQuantity,
       p.is_open_quantity AS isOpenQuantity,p.is_open_price AS isOpenPrice,
+      p.require_select_employee AS requireSelectEmployee,
       p.allow_send_to_kitchen AS allowSendToKitchen,
       ${isMenu ? `(SELECT json_group_array(mp.menu_id) ${assignment})` : "'[]'"} AS menuIds
     FROM products p WHERE p.business_id=?1 AND p.is_available=1
@@ -388,7 +389,7 @@ export async function getCatalog(
   const pricing = await catalogPricing(env, deps, context);
   // Browse pages are shared across authorized operators. Free-text searches
   // and individual product reads can have unbounded cardinality.
-  const revision = !productId && !query ? await catalogKey("pos-v2", [
+  const revision = !productId && !query ? await catalogKey("pos-v3", [
     business_id, catalog_version, context.profile.id, context.profile.version, context.profile.branch_id,
     context.config.catalog_mode, context.config.selected_ids, context.config.default_menu_id, menuId,
     pricing.normalId, pricing.activeId, currency, env.PUBLIC_ASSET_BASE, env.PUBLIC_MEDIA_BASE,
@@ -519,6 +520,7 @@ export async function getCatalog(
       allow_append_quantity: Boolean(product.allowAppendQuantity),
       is_open_quantity: Boolean(product.isOpenQuantity),
       is_open_price: Boolean(product.isOpenPrice),
+      require_select_employee: Boolean(product.requireSelectEmployee),
       allow_send_to_kitchen: Boolean(product.allowSendToKitchen),
       label_printers: labelsByProduct.get(String(product.id)) ?? [],
       printers: product.allowSendToKitchen ? printersByProduct.get(String(product.id)) ?? [] : [],

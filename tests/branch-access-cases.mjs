@@ -116,6 +116,7 @@ export function branchAccessCases({
     await get(setup + "/table-plan", 200, f.token);
     const ownerRows = await get(setup + "/sales", 200, f.token);
     assert.ok(ownerRows.sales.some((row) => row.id === saleB.id));
+    assert.equal((await get(setup + "/sales?branch_id=" + branchB, 200, f.token)).total, 1);
     const branchSelection = await get("/api/admin/workspace-branch");
     assert.deepEqual(
       branchSelection.branches.map((branch) => branch.id),
@@ -139,14 +140,17 @@ export function branchAccessCases({
       200,
     );
     const rows = await get(setup + "/sales");
+    const allBranches = await get(setup + "/sales?branch_id=");
+    assert.deepEqual(allBranches.sales.map(row => row.id), [saleA.id]);
+    assert.equal(allBranches.total, 1);
+    assert.equal(rows.total, 1);
     assert.deepEqual(
       rows.sales.map((row) => row.id),
       [saleA.id],
     );
-    assert.deepEqual(
-      (await get(setup + "/sales?branch_id=" + branchB)).sales,
-      [],
-    );
+    const inaccessibleBranch = await get(setup + "/sales?branch_id=" + branchB);
+    assert.deepEqual(inaccessibleBranch.sales, []);
+    assert.equal(inaccessibleBranch.total, 0);
     await get(setup + "/sales/" + saleB.id, 404);
     await get(setup + "/sales/" + saleB.id + "/form", 404);
     await status(await request(setup + "/sales/" + saleB.id + "/cancel", admin, "POST", { revision: saleB.revision }, randomUUID()), 404);

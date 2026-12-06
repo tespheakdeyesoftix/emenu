@@ -1,13 +1,9 @@
 <template>
   <div>
     <PageHeader :title="t('pages.overview.title')">
-      <ResponsiveActionButton
-        icon="lucide-plus"
-        :label="t('pages.overview.addDish')"
-        variant="solid"
-        size="lg"
+      <PageCreateActions
         v-if="store.canAccessPage('catalog')"
-        @click="$router.push('/catalog')"
+        :actions="[{ label: t('pages.overview.addDish'), onClick: () => $router.push('/catalog') }]"
       />
     </PageHeader>
     <section class="grid gap-4 md:grid-cols-3">
@@ -150,12 +146,12 @@
   </div>
 </template>
 <script setup lang="ts">
-import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { Badge, Button, Progress } from "frappe-ui";
 import { computed, onMounted } from "vue";
 import { useI18n } from "vue-i18n";
 import { ArrowRight, ChevronRight, ExternalLink, PackageOpen, ListTree, Images, Check } from "lucide-vue-next";
 import PageHeader from "../components/PageHeader.vue";
+import PageCreateActions from "../components/PageCreateActions.vue";
 import MenuProductThumbnail from "../components/MenuProductThumbnail.vue";
 import MenuQrPanel from "../components/MenuQrPanel.vue";
 import { useAdminStore, type Product } from "../stores/admin";

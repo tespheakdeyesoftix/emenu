@@ -31,6 +31,7 @@ class ShiftMetric extends StatelessWidget {
     this.icon,
     this.emphasized = false,
     this.embedded = false,
+    this.compact = false,
     super.key,
   });
 
@@ -39,6 +40,7 @@ class ShiftMetric extends StatelessWidget {
   final IconData? icon;
   final bool emphasized;
   final bool embedded;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -47,7 +49,7 @@ class ShiftMetric extends StatelessWidget {
     final foreground = emphasized ? colors.onPrimary : colors.onSurface;
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 7,
+      spacing: compact ? 4 : 7,
       children: [
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -74,7 +76,9 @@ class ShiftMetric extends StatelessWidget {
         ),
       ],
     );
-    const padding = EdgeInsets.fromLTRB(16, 12, 16, 14);
+    final padding = compact
+        ? const EdgeInsets.fromLTRB(12, 9, 12, 10)
+        : const EdgeInsets.fromLTRB(16, 12, 16, 14);
     if (embedded) {
       return Container(
         padding: padding,
@@ -272,11 +276,7 @@ class ShiftDayReview extends StatelessWidget {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
-                  formatReportDate(
-                    MaterialLocalizations.of(context),
-                    date,
-                    full: true,
-                  ),
+                  shiftBusinessDate(context, date),
                   style: theme.textTheme.titleMedium,
                 ),
                 if (details['document_number'] case final String number)

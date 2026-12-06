@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -20,6 +21,7 @@ import 'package:emenu_pos/features/online_orders/online_order_screen.dart';
 import 'package:emenu_pos/features/online_orders/widgets/online_order_app_bar.dart';
 import 'package:emenu_pos/features/online_orders/widgets/online_order_detail_dialog_widget.dart';
 import 'package:emenu_pos/features/sales/sale/sale_service.dart';
+import 'package:emenu_pos/features/sales/sale/sell_view.dart';
 import 'package:emenu_pos/features/sales/table/widgets/table_bills_dialog.dart';
 import 'package:emenu_pos/global.dart';
 import 'package:emenu_pos/shared/app_theme.dart';
@@ -45,9 +47,11 @@ class PreviewService extends OnlineOrderService {
   int cancelled = 0;
   OnlineOrder? detailOrder;
   String? requestedDetailId;
+  Future<void> Function()? beforeDetail;
   @override
   Future<OnlineOrder> detail(String id) async {
     requestedDetailId = id;
+    if (beforeDetail case final check?) await check();
     return detailOrder ?? online.order();
   }
 
@@ -65,6 +69,7 @@ void main() {
   late RegisterDatabase db;
   late RegisterController register;
   late PreviewService service;
+  late DateTime now;
   final boundaryKey = GlobalKey();
   const previews = bool.fromEnvironment('ONLINE_ORDER_PREVIEWS');
   setUpAll(() async {
@@ -90,7 +95,8 @@ void main() {
     };
     data['context']['capabilities']['additional_table_bills'] = true;
     data['catalog']['products'] = [online.product];
-    register = RegisterController(db)
+    now = DateTime.utc(2026, 11, 11, 16, 59, 50);
+    register = RegisterController(db, now: () => now)
       ..installation.value = await db.installation()
       ..operator.value = await db.operatorById('owner')
       ..snapshot.value = data
@@ -122,6 +128,7 @@ void main() {
     WidgetTester tester,
     Size size, {
     bool shell = false,
+    bool feedback = false,
     Locale locale = const Locale('en'),
     bool settle = true,
   }) async {
@@ -136,7 +143,12 @@ void main() {
         translations: PosTranslations(),
         supportedLocales: const [Locale('en'), Locale('km')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        builder: (_, child) => RepaintBoundary(key: boundaryKey, child: child!),
+        builder: (_, child) => RepaintBoundary(
+          key: boundaryKey,
+          child: feedback
+              ? RegisterFeedbackLayer(controller: register, child: child!)
+              : child!,
+        ),
         home: shell
             ? RegisterShell(register)
             : Scaffold(
@@ -409,6 +421,53 @@ void main() {
     await db.saveSettlement('notify_sale', {'id': 'paid'});
     await waitForCount(0);
     expect(notifications.count, 2);
+  });
+
+  testWidgets('online-order notifications expire at store-local midnight', (
+    tester,
+  ) async {
+    service.orders.addAll([
+      OnlineOrder({
+        ...online.order().data,
+        'id': 'yesterday',
+        'order_number': 'PAST',
+        'submitted_at': '2026-11-10T16:30:00Z',
+      }),
+      OnlineOrder({
+        ...online.order().data,
+        'id': 'next_day',
+        'order_number': 'NEXT',
+        'posting_date': '2026-11-12',
+        'submitted_at': '2026-11-11T17:00:00Z',
+      }),
+    ]);
+    await mount(tester, const Size(390, 844), shell: true);
+    final menu = find.byTooltip('Open navigation menu');
+    expect(find.descendant(of: menu, matching: find.text('3')), findsOneWidget);
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('notification-drawer-entry')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Notifications (3)'), findsOneWidget);
+    expect(find.text('Online orders (3)'), findsOneWidget);
+    expect(find.textContaining('#PAST'), findsNothing);
+    expect(find.textContaining('#NEXT'), findsOneWidget);
+
+    now = DateTime.utc(2026, 11, 11, 17);
+    await tester.pump(const Duration(seconds: 15));
+    await tester.pumpAndSettle();
+    expect(find.text('Notifications (1)'), findsOneWidget);
+    expect(find.text('Online orders (1)'), findsOneWidget);
+    expect(find.textContaining('#261111'), findsNothing);
+    expect(find.textContaining('#NEXT'), findsOneWidget);
+    expect(service.awaitingReview, hasLength(4));
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: menu, matching: find.text('1')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
   });
 
   for (final mobile in [false, true]) {
@@ -746,34 +805,148 @@ void main() {
       },
     );
   }
-  for (final mobileOrderMode in [false, true]) testWidgets(
-    'mobile details select items and stage POS without accepting remotely (order mode=$mobileOrderMode)',
-    (tester) async {
-      register.deviceMode.value = mobileOrderMode ? DeviceMode.mobileOrder : DeviceMode.pos;
-      await mount(tester, const Size(390, 844));
-      await tester.tap(find.text('#261111-001'));
-      await tester.pumpAndSettle();
-      expect(find.byType(OnlineOrderDetailDialogWidget), findsOneWidget);
-      expect(tester.takeException(), isNull);
-      await capture(tester, 'mobile-detail');
-      await tester.tap(find.byType(Checkbox).last);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Accept & review in POS (1)'));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-      expect(register.sales.cart.length, 1);
-      expect(
-        register.sales.cart.single.order['online_order_product_id'],
-        'line_1',
-      );
-      expect(register.sales.cart.single.submitted, isFalse);
-      expect(register.tab.value, RegisterController.sellTab);
-      expect(await service.store.records('store'), isEmpty);
-      expect(register.sales.paymentBlocker,
-          mobileOrderMode ? 'device_mode_order_only' : 'online_submit_first');
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
+  for (final mobileOrderMode in [false, true]) {
+    testWidgets(
+      'mobile details select items and stage POS without accepting remotely (order mode=$mobileOrderMode)',
+      (tester) async {
+        register.deviceMode.value = mobileOrderMode
+            ? DeviceMode.mobileOrder
+            : DeviceMode.pos;
+        await mount(tester, const Size(390, 844));
+        await tester.tap(find.text('#261111-001'));
+        await tester.pumpAndSettle();
+        expect(find.byType(OnlineOrderDetailDialogWidget), findsOneWidget);
+        final sheet = find.byType(BottomSheet);
+        expect(sheet, findsOneWidget);
+        expect(find.byType(Dialog), findsNothing);
+        expect(tester.getRect(sheet).bottom, closeTo(844, 1));
+        expect(tester.getSize(sheet).height, lessThan(600));
+        final productCard = find.ancestor(
+          of: find.text('COF · Large').first,
+          matching: find.byType(Card),
+        );
+        expect(tester.getSize(productCard).height, lessThan(112));
+        expect(tester.takeException(), isNull);
+        await capture(tester, 'mobile-detail');
+        await tester.tap(find.byType(Checkbox).last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Accept & review in POS (1)'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(register.sales.cart.length, 1);
+        expect(
+          register.sales.cart.single.order['online_order_product_id'],
+          'line_1',
+        );
+        expect(register.sales.cart.single.submitted, isFalse);
+        expect(register.tab.value, RegisterController.sellTab);
+        expect(await service.store.records('store'), isEmpty);
+        expect(
+          register.sales.paymentBlocker,
+          mobileOrderMode ? 'device_mode_order_only' : 'online_submit_first',
+        );
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
+  for (final existingBill in [false, true]) {
+    testWidgets(
+      'online order review closes before opening Sell (existing bill=$existingBill)',
+      (tester) async {
+        if (existingBill) {
+          await tester.runAsync(() async {
+            await db.saveSnapshot(
+              fixture.profileId,
+              fixture.snapshot('morning'),
+            );
+            await register.authority.execute(
+              commandId: 'existing',
+              operatorId: 'owner',
+              action: RegisterAction.hold,
+              body: fixture.order(),
+            );
+            register.heldBills.assignAll(
+              await db.watchHeldBills(profileId: fixture.profileId).first,
+            );
+          });
+        }
+        final rechecking = Completer<void>();
+        final checked = Completer<void>();
+        var reads = 0;
+        service.beforeDetail = () async {
+          if (++reads == 3) {
+            rechecking.complete();
+            await checked.future;
+          }
+        };
+        register.stage.value = RegisterStage.ready;
+        await mount(
+          tester,
+          existingBill ? const Size(390, 844) : const Size(1055, 610),
+          shell: true,
+          feedback: true,
+        );
+        await tester.tap(find.text('#261111-001'));
+        await tester.pumpAndSettle();
+        final detail = find.byType(OnlineOrderDetailDialogWidget);
+        expect(detail, findsOneWidget);
+        final route = ModalRoute.of(tester.element(detail))!;
+        var detailClosed = false;
+        unawaited(
+          route.completed.then<void>((_) {
+            detailClosed = true;
+          }),
+        );
+        bool? closedBeforeSell;
+        final navigation = ever(register.tab, (tab) {
+          if (tab == RegisterController.sellTab)
+            closedBeforeSell = detailClosed;
+        });
+        addTearDown(navigation.dispose);
+
+        await tester.tap(find.text('Accept & review in POS (2)'));
+        try {
+          if (existingBill) {
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 350));
+            await tester.tap(find.text('#EXISTING'));
+          }
+          for (var frame = 0; frame < 50 && !rechecking.isCompleted; frame++) {
+            await tester.pump(const Duration(milliseconds: 20));
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 10)),
+            );
+          }
+          expect(rechecking.isCompleted, isTrue);
+          await tester.pump();
+          expect(register.tab.value, RegisterController.onlineOrdersTab);
+          expect(route.isCurrent, isTrue);
+        } finally {
+          checked.complete();
+        }
+        final itemCount = existingBill ? 3 : 2;
+        for (
+          var frame = 0;
+          frame < 50 && register.sales.cart.length != itemCount;
+          frame++
+        ) {
+          await tester.pump(const Duration(milliseconds: 20));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+        }
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(register.sales.cart, hasLength(itemCount));
+        expect(closedBeforeSell, isTrue);
+        expect(detail, findsNothing);
+        expect(find.byType(SellView), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpAndSettle();
+      },
+    );
+  }
+
   testWidgets(
     'existing table always offers existing or new bill before importing',
     (tester) async {
@@ -793,6 +966,8 @@ void main() {
       await mount(tester, const Size(1280, 850));
       await tester.tap(find.text('#261111-001'));
       await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(find.byType(BottomSheet), findsNothing);
       await tester.tap(find.text('Accept & review in POS (2)'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
@@ -858,14 +1033,34 @@ void main() {
   testWidgets('compact Khmer layout and rejection confirmation fit', (
     tester,
   ) async {
-    await mount(tester, const Size(360, 720), locale: const Locale('km'));
+    service.detailOrder = OnlineOrder(online.order().data, [
+      for (var i = 0; i < 10; i++)
+        {...online.item('line_$i'), 'status': 'submitted'},
+    ]);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.35;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await mount(tester, const Size(360, 640), locale: const Locale('km'));
     expect(tester.takeException(), isNull);
     await capture(tester, 'mobile-khmer');
     await tester.tap(find.text('#261111-001'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     await capture(tester, 'detail-khmer');
-    await tester.tap(find.text('online_reject'.tr));
+    final sheet = find.byType(BottomSheet);
+    Finder inside(Finder child) => find.descendant(of: sheet, matching: child);
+    final title = inside(find.text('#261111-001'));
+    final reject = inside(find.text('online_reject'.tr));
+    final items = inside(find.byType(ListView));
+    expect(inside(find.text('online_submitted'.tr)), findsOneWidget);
+    final titlePosition = tester.getTopLeft(title);
+    final rejectPosition = tester.getBottomRight(reject);
+    await tester.drag(items, const Offset(0, -200));
+    await tester.pumpAndSettle();
+    final scroll = find.descendant(of: items, matching: find.byType(Scrollable));
+    expect(tester.state<ScrollableState>(scroll).position.pixels, greaterThan(0));
+    expect(tester.getTopLeft(title), titlePosition);
+    expect(tester.getBottomRight(reject), rejectPosition);
+    await tester.tap(reject);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     await tester.tap(find.text('online_reject'.tr).last);

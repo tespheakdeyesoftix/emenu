@@ -10,6 +10,7 @@ import {
   openSaleGuard, type BillDiscount, type Sale,
 } from "./posApiSales";
 import { openGuard, operatingContext } from "./posApiShifts";
+import { commissionRateInMajor, saleProductCommissionsJson } from "./saleCommissionStorage";
 
 type SplitLine = ReturnType<typeof saleLineTotals> & {
   id: string;
@@ -20,6 +21,7 @@ type SplitLine = ReturnType<typeof saleLineTotals> & {
   discount_bps: number | null;
   allow_discount: number;
   modifiers_json: string;
+  commissions_json?: string;
 };
 type SplitPart = { id: string; quantities: number[]; total?: number };
 type Original = {
@@ -120,10 +122,21 @@ function updateRoot(
 }
 
 function insertLines(context: PosContext, lines: SplitLine[]) {
-  return sql(context.db, `INSERT INTO sale_products(${lineColumns.join(",")})
+  const serialized = JSON.stringify(lines.map(({ commissions_json, ...line }) => line));
+  const writes = [sql(context.db, `INSERT INTO sale_products(${lineColumns.join(",")})
     SELECT ${lineColumns.map(key => key === "allow_discount"
       ? `COALESCE(${valueOf(key)},(SELECT p.allow_discount FROM products p WHERE p.id=${valueOf("product_id")}),0)`
-      : valueOf(key)).join(",")} FROM json_each(?)`, JSON.stringify(lines));
+      : valueOf(key)).join(",")} FROM json_each(?)`, serialized)];
+  const snapshots = lines.filter(line => line.commissions_json && line.commissions_json !== "[]");
+  if (snapshots.length)
+    writes.push(sql(context.db, `INSERT INTO sale_product_commission(business_id,branch_id,sale_product_id,employee_id,rate_type,rate,duration_min,note)
+      SELECT ?,?,l.id,c.value->>'employee_id',c.value->>'rate_type',
+        ${commissionRateInMajor("c.value->>'rate'", "s.currency")},c.value->>'duration_min',c.value->>'note'
+      FROM json_each(?) line JOIN json_each(line.value->>'commissions_json') c
+      JOIN sale_products l ON l.id=line.value->>'id' JOIN sales s ON s.id=l.sale_id`,
+      context.identity.business_id, context.profile.branch_id,
+      JSON.stringify(snapshots.map(({ id, commissions_json }) => ({ id, commissions_json })))));
+  return writes;
 }
 
 function reply(id: string, ids: string[]) {
@@ -173,7 +186,8 @@ function combineParts(id: string, sale: Sale, portions: PricedPart[]): PricedPar
 }
 
 const submittedLines = (context: PosContext, id: string) => sql(context.db,
-  "SELECT * FROM sale_products WHERE sale_id=? AND status='submitted' ORDER BY line_number", id,
+  `SELECT l.*,${saleProductCommissionsJson("l.id")} AS commissions_json
+   FROM sale_products l WHERE l.sale_id=? AND l.status='submitted' ORDER BY l.line_number`, id,
 ).all<SplitLine>().then(result => result.results);
 
 function numberSplitBills(context: PosContext, command: Command, date: string, added: PricedPart[]) {
@@ -199,7 +213,8 @@ async function saveTableSplit(
   const sources = await Promise.all(references.map(async (reference, index) => {
     const bill = index === 0 ? current : await findSale(context, ids[index]);
     if (!bill || bill.table_id !== current.table_id || bill.working_day_id !== current.working_day_id ||
-        bill.status !== "submitted" || bill.total_minor !== reference.total_minor) {
+        bill.status !== "submitted" || bill.total_minor !== reference.total_minor ||
+        (reference.revision !== undefined && integer(reference.revision, "revision", 1) !== bill.revision)) {
       conflict("A table bill changed", "BILL_CHANGED");
     }
     if (!sameTax(bill)) conflict("Table bills must use the same currency and tax rule", "SPLIT_TAX_MISMATCH");
@@ -285,7 +300,7 @@ async function saveTableSplit(
       sources.find(source => source.bill.id === part.id)!.bill.split_root_id)),
     insertSplitBills(context, current.id, null, added),
     numberSplitBills(context, command, date, added),
-    insertLines(context, [...kept, ...added].flatMap(part => part.lines)),
+    ...insertLines(context, [...kept, ...added].flatMap(part => part.lines)),
     sql(context.db, `UPDATE sales SET status='cancelled',reason='Merged in table split',
       revision=revision+1,updated_at=?,updated_by=? WHERE id IN (SELECT value FROM json_each(?))`,
       context.now, context.identity.user_id, JSON.stringify(emptied)),
@@ -316,7 +331,7 @@ async function restoreSplit(context: PosContext, command: Command, sale: Sale, g
   return command.commit(200, guard, [
     sql(context.db, "DELETE FROM sale_products WHERE sale_id=? AND status='submitted'", sale.id),
     updateRoot(context, sale.id, original, null),
-    insertLines(context, original.lines),
+    ...insertLines(context, original.lines),
     sql(context.db, `UPDATE sales SET status='cancelled',reason=?,revision=revision+1,updated_at=?,updated_by=?
       WHERE id IN (SELECT value FROM json_each(?))`,
       `Merged back into ${sale.id}`, context.now, context.identity.user_id, JSON.stringify(ids.slice(1))),
@@ -328,6 +343,8 @@ export async function splitSale(context: PosContext, command: Command, id: strin
   const sale = await findSale(context, id);
   if (!sale) missing("Sale");
   if (sale.status !== "submitted") conflict("Submit the order before splitting", "SPLIT_SUBMIT_REQUIRED");
+  if (command.body.revision !== undefined && integer(command.body.revision, "revision", 1) !== sale.revision)
+    conflict("The bill changed on another register", "BILL_CHANGED");
   const operating = await operatingContext(context);
   if (command.body.document_claims != null) useSubmittedBusinessDate(command.body, operating);
   assertExpectedContext(command.body, operating);
@@ -391,6 +408,6 @@ export async function splitSale(context: PosContext, command: Command, id: strin
     updateRoot(context, id, priced[0], groupId),
     insertSplitBills(context, id, groupId, priced.slice(1)),
     numberSplitBills(context, command, operating.businessDate, priced.slice(1)),
-    insertLines(context, priced.flatMap(part => part.lines)),
+    ...insertLines(context, priced.flatMap(part => part.lines)),
   ], reply(id, ids));
 }

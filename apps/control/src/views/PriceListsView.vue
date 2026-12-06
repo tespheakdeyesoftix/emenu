@@ -1,12 +1,8 @@
 <template>
   <div>
     <PageHeader :title="$t('pages.priceLists.title')">
-      <ResponsiveActionButton
-        icon="lucide-plus"
-        label="បញ្ជីតម្លៃថ្មី"
-        variant="solid"
-        size="lg"
-        @click="openNew"
+      <PageCreateActions
+        :actions="[{ label: 'បញ្ជីតម្លៃថ្មី', onClick: openNew }]"
       />
     </PageHeader>
 
@@ -141,13 +137,13 @@
 </template>
 
 <script setup lang="ts">
-import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import { Badge, Alert, Button, Checkbox, TextInput } from "frappe-ui";
 import { computed, reactive, ref } from "vue";
 import { BadgeDollarSign, Pencil } from "lucide-vue-next";
 import ScheduleDateTimePicker from "../components/ScheduleDateTimePicker.vue";
 import PageHeader from "../components/PageHeader.vue";
+import PageCreateActions from "../components/PageCreateActions.vue";
 import ModalPanel from "../components/ModalPanel.vue";
 import { useAdminStore, type PriceList } from "../stores/admin";
 

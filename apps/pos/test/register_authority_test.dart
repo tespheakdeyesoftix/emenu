@@ -125,6 +125,14 @@ Future<void> prepare(RegisterDatabase database) async {
 Matcher errorCode(String code) =>
     isA<PosApiError>().having((error) => error.code, 'code', code);
 
+/// Uses the local register authority in tests that exercise legacy local data.
+class LocalAuthorityRegister extends RegisterController {
+  LocalAuthorityRegister(super.database, {super.now});
+
+  @override
+  bool get directOnlineSales => false;
+}
+
 void main() {
   timezones.initializeTimeZones();
 
@@ -823,7 +831,7 @@ void main() {
         {'id': 'second_table', 'label': 'A2', 'status': 'available'},
       ];
       await database.saveSnapshot(profileId, state);
-      final controller = RegisterController(database);
+      final controller = LocalAuthorityRegister(database);
       controller.installation.value = await database.installation();
       controller.operator.value = await database.operatorById('cashier');
       controller.applyProfileSnapshot(state);
@@ -930,7 +938,7 @@ void main() {
         {'id': 'second_table', 'label': 'A2', 'status': 'available'},
       ];
       await database.saveSnapshot(profileId, state);
-      final controller = RegisterController(database);
+      final controller = LocalAuthorityRegister(database);
       controller.installation.value = await database.installation();
       controller.operator.value = await database.operatorById('cashier');
       controller.applyProfileSnapshot(state);

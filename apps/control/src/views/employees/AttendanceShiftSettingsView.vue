@@ -1,15 +1,21 @@
 <template>
-  <PageHeader :title="t('nav.employeeShiftSettings')">
-    <Button
+  <PageHeader v-if="!fixedBranchId" :title="t('nav.employeeShiftSettings')">
+    <PageCreateActions
       v-if="items && !store.isReadOnly"
-      variant="solid"
+      :actions="[
+        { label: t('attendance.addShift'), size: 'md', onClick: () => edit() },
+      ]"
+    />
+  </PageHeader>
+  <div v-else-if="items && !store.isReadOnly" class="mb-3 flex justify-end">
+    <Button
       icon-left="lucide-plus"
       :label="t('attendance.addShift')"
       @click="edit()"
     />
-  </PageHeader>
+  </div>
   <Select
-    v-if="branches.length > 1"
+    v-if="!fixedBranchId && branches.length > 1"
     v-model="branchId"
     :options="branches"
     :label="t('employee.branch')"
@@ -79,7 +85,7 @@
       @submit.prevent="submit"
     >
       <Select
-        v-if="!draft.id && branches.length > 1"
+        v-if="!fixedBranchId && !draft.id && branches.length > 1"
         v-model="draftBranchId"
         :options="branches"
         :label="t('employee.branch')"
@@ -160,11 +166,13 @@ import {
 } from "frappe-ui";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useRoute } from "vue-router";
 import type {
   AttendanceOptions,
   ShiftTemplate,
 } from "../../../../../shared/employeeAttendance";
 import PageHeader from "../../components/PageHeader.vue";
+import PageCreateActions from "../../components/PageCreateActions.vue";
 import ModalPanel from "../../components/ModalPanel.vue";
 import {
   attendanceBranchChoices,
@@ -174,6 +182,8 @@ import {
 } from "./useAttendance";
 
 const { t } = useI18n();
+const route = useRoute();
+const props = defineProps<{ fixedBranchId?: string }>();
 const { store, saving, saveError, save } = useAttendanceSave();
 const {
   data: options,
@@ -181,10 +191,10 @@ const {
   loading: optionsLoading,
   load: loadOptions,
 } = useAttendanceQuery<AttendanceOptions>(() =>
-  attendancePath("/settings/shift-branches"),
+  props.fixedBranchId ? "" : attendancePath("/settings/shift-branches"),
 );
 const branches = computed(() => attendanceBranchChoices(options.value));
-const branchId = ref("");
+const branchId = ref(props.fixedBranchId ?? "");
 const params = computed(() => ({ branchId: branchId.value }));
 const {
   data: items,
@@ -212,8 +222,11 @@ const draftRevision = computed(() =>
     : destination.value?.revision,
 );
 watch(options, (value) => {
+  if (props.fixedBranchId) return;
   if (!value?.branches.some((branch) => branch.id === branchId.value))
-    branchId.value = store.preferredBranchId(value?.branches ?? []);
+    branchId.value =
+      value?.branches.find((branch) => branch.id === route.query.branchId)?.id ??
+      store.preferredBranchId(value?.branches ?? []);
 });
 watch(branchId, () => {
   draft.value = null;

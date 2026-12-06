@@ -21,7 +21,11 @@ function layoutConfig(value: unknown) {
   const image = canvas.image === undefined ? undefined : imageReference(canvas.image);
   const background = canvas.background;
   if (background !== undefined && (typeof background !== "string" ||
-      !["plain", "wood", "tile", "brick", "concrete", "terrazzo", "garden"].includes(background)))
+      ![
+        "plain", "wood", "tile", "brick", "concrete", "terrazzo", "garden",
+        "krama", "lotus", "hol",
+        "terracotta", "cobalt", "emerald", "plum", "amber", "ruby",
+      ].includes(background)))
     invalid("Unsupported table plan background");
   if (!Array.isArray(config.tables) || config.tables.length > 500)
     invalid("Send up to 500 table placements");

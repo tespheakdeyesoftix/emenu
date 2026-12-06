@@ -1,13 +1,7 @@
 <template>
   <PageHeader :title="t('nav.users')">
-    <ResponsiveActionButton
-      icon="lucide-user-plus"
-      :label="t('staff.add')"
-      variant="solid"
-      size="lg"
-      :disabled="store.isReadOnly || loading || atCapacity"
-      :title="atCapacity ? t('staff.limitReached') : undefined"
-      @click="edit()"
+    <PageCreateActions
+      :actions="[{ label: t('staff.add'), icon: 'lucide-user-plus', disabled: store.isReadOnly || loading || atCapacity, help: atCapacity ? t('staff.limitReached') : undefined, onClick: () => edit() }]"
     />
   </PageHeader>
 
@@ -103,9 +97,17 @@
         <div class="grid gap-4 sm:grid-cols-2">
           <fieldset v-for="group in permissionGroups" :key="group.id" :disabled="saving"
             class="min-w-0 rounded-xl border border-outline-gray-1 p-4" :aria-labelledby="'staff-permission-' + group.id">
-            <div :id="'staff-permission-' + group.id" class="mb-4 flex items-center gap-2 text-base-semibold text-ink-gray-9">
-              <Icon :name="group.icon" class="size-4 shrink-0 text-ink-gray-5" />
-              {{ t("staff.groups." + group.id) }}
+            <div class="mb-4 flex flex-wrap items-center gap-2">
+              <span :id="'staff-permission-' + group.id" class="flex min-w-0 flex-1 items-center gap-2 text-base-semibold text-ink-gray-9">
+                <Icon :name="group.icon" class="size-4 shrink-0 text-ink-gray-5" />
+                {{ t("staff.groups." + group.id) }}
+              </span>
+              <Button type="button" size="sm" variant="ghost" class="ml-auto shrink-0"
+                :disabled="saving || store.isReadOnly"
+                :aria-label="t(groupSelected(group.keys) ? 'staff.unselectAllSection' : 'staff.selectAllSection', { section: t('staff.groups.' + group.id) })"
+                @click="togglePermissionGroup(group.keys)">
+                {{ t(groupSelected(group.keys) ? 'staff.unselectAll' : 'staff.selectAll') }}
+              </Button>
             </div>
             <div class="space-y-3">
               <Checkbox v-for="key in group.keys" :key="key" v-model="draft.permissions[key]"
@@ -130,7 +132,6 @@
 </template>
 
 <script setup lang="ts">
-import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import { Alert, Badge, Button, Checkbox, Icon, LoadingText, Select, TextInput } from "frappe-ui";
 import ResponsiveListView from "../components/ResponsiveListView.vue";
@@ -141,6 +142,7 @@ import { AUTH_VERSION, createPasswordProof } from "../utils/passwordProof";
 import { ControlRequestError, useAdminStore } from "../stores/admin";
 import { useUserBranchAccess } from "../composables/useUserBranchAccess";
 import PageHeader from "../components/PageHeader.vue";
+import PageCreateActions from "../components/PageCreateActions.vue";
 import ModalPanel from "../components/ModalPanel.vue";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
 
@@ -194,7 +196,7 @@ async function load() {
   error.value = "";
   try {
     const [members, choices] = await Promise.all([store.request("/api/admin/users"), store.request("/api/admin/users/options")]);
-    users.value = members.users;
+    users.value = members.users.filter((user: Staff) => user.role !== "owner");
     capacity.value = members.capacity ?? { current: members.users.length, limit: null };
     profiles.value = choices.profiles;
     branches.value = choices.branches || [];
@@ -202,6 +204,14 @@ async function load() {
   finally { loading.value = false; }
 }
 function permissionCount(user: Pick<Staff, "permissions">) { return userPermissionKeys.filter(key => user.permissions[key]).length; }
+function groupSelected(keys: UserPermission[]) {
+  return Boolean(draft.value && keys.every(key => draft.value!.permissions[key]));
+}
+function togglePermissionGroup(keys: UserPermission[]) {
+  if (!draft.value || saving.value || store.isReadOnly) return;
+  const selected = !groupSelected(keys);
+  for (const key of keys) draft.value.permissions[key] = selected;
+}
 function edit(user?: Staff) {
   if (store.isReadOnly || (!user && atCapacity.value)) return;
   draft.value = user ? {

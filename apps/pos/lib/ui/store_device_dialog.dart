@@ -256,7 +256,9 @@ class _StoreDeviceDialogState extends State<StoreDeviceDialog> {
     final pending = register.storeAuthorityPending;
     final currentInvitation = invitation;
     return [
-      Text('offline_server_intro'.tr),
+      Text((!hosting && !pending && register.context['store_authority_required'] != true
+          ? 'direct_online_sales_mode'
+          : 'offline_server_intro').tr),
       if (!hosting)
         RegisterButton('setup_offline_server', onPressed: busy ? null : _enable)
       else ...[

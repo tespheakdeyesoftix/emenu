@@ -1,22 +1,37 @@
 <template>
   <ModalPanel
     :open="true"
-    :title="
-      profile
-        ? t('employee.editTitle', { name: profile.employeeName })
-        : t('employee.new')
-    "
+    :title="title"
     size="large"
     mobile-fullscreen
     :close-on-backdrop="!saving"
-    @close="!saving && emit('close')"
+    @close="requestAction('close')"
   >
+    <template #header-actions>
+      <DetailNavigationButtons
+        v-if="id"
+        :previous-label="t('employee.previousEmployee')"
+        :next-label="t('employee.nextEmployee')"
+        :can-previous="canPrevious"
+        :can-next="canNext"
+        :disabled="saving || navigationLoading"
+        @previous="requestAction('previous')"
+        @next="requestAction('next')"
+      />
+    </template>
     <form
       id="employee-profile-form"
       class="space-y-4"
+      :aria-busy="navigationLoading"
       novalidate
       @submit.prevent="submit"
     >
+      <Alert
+        v-if="navigationError"
+        theme="amber"
+        :title="navigationError"
+        role="alert"
+      />
       <Alert
         v-if="profile && !profile.canEdit && !client.store.isReadOnly"
         theme="amber"
@@ -264,6 +279,22 @@
               />
             </template>
           </div>
+          <Checkbox
+            :model-value="draft.allowPosAssignment"
+            :label="t('employee.allowPosAssignment')"
+            :disabled="disabled"
+            @update:model-value="draft.allowPosAssignment = Boolean($event)"
+          />
+          <EmployeeSalaryPanel
+            v-if="
+              id &&
+              activeTab === 'employment' &&
+              client.store.role === 'owner'
+            "
+            :key="id"
+            :employee-id="id"
+            :disabled="disabled"
+          />
         </TabPanel>
 
         <TabPanel
@@ -364,7 +395,7 @@
         <Button
           :label="t('common.close')"
           :disabled="saving"
-          @click="emit('close')"
+          @click="requestAction('close')"
         />
         <Button
           v-if="canEdit"
@@ -376,6 +407,25 @@
           :disabled="disabled"
         />
       </div>
+    </template>
+  </ModalPanel>
+  <ModalPanel
+    :open="Boolean(pendingAction)"
+    :title="t('saleForm.discardTitle')"
+    @close="pendingAction = null"
+  >
+    <p class="m-0">{{ t("saleForm.discardHelp") }}</p>
+    <template #footer>
+      <Button
+        :label="t('saleForm.keepEditing')"
+        @click="pendingAction = null"
+      />
+      <Button
+        theme="red"
+        variant="solid"
+        :label="t('saleForm.discard')"
+        @click="confirmDiscard"
+      />
     </template>
   </ModalPanel>
 </template>
@@ -392,7 +442,7 @@ import {
   Textarea,
   TextInput,
 } from "frappe-ui";
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   employeeGenders,
@@ -403,26 +453,41 @@ import {
   type EmployeeSettingCategory,
 } from "../../../../../shared/employees";
 import DateFilter from "../../components/DateFilter.vue";
+import DetailNavigationButtons from "../../components/DetailNavigationButtons.vue";
 import ImageUploadButton from "../../components/ImageUploadButton.vue";
 import ModalPanel from "../../components/ModalPanel.vue";
 import SettingsTabs from "../../components/SettingsTabs.vue";
 import { settingChoices } from "./employeeClient";
 import { employeeGender, useEmployeeProfileTabs } from "./employeeProfileTabs";
+import EmployeeSalaryPanel from "./EmployeeSalaryPanel.vue";
 import { useEmployeeProfile } from "./useEmployeeProfile";
 
 const props = defineProps<{
   profile: EmployeeProfile | null;
   options: EmployeeOptions;
+  canPrevious: boolean;
+  canNext: boolean;
+  navigationLoading: boolean;
+  navigationError: string;
 }>();
-const emit = defineEmits<{ close: []; change: [] }>();
+const emit = defineEmits<{
+  close: [];
+  previous: [];
+  next: [];
+  change: [id: string];
+}>();
 const { t } = useI18n();
 const activeTab = ref("personal");
 const validationError = ref("");
+type EditorAction = "close" | "previous" | "next";
+const pendingAction = ref<EditorAction | null>(null);
 const tabs = useEmployeeProfileTabs();
 const {
   client,
   draft,
   id,
+  savedName,
+  dirty,
   basicSalary,
   basicSalaryCurrency,
   branchChoices,
@@ -443,12 +508,25 @@ const {
   markPhotoForRemoval,
   save,
 } = useEmployeeProfile(
-  props.profile,
-  props.options,
-  () => emit("change"),
-  () => emit("close"),
+  () => props.profile,
+  () => props.options,
+  (id) => emit("change", id),
 );
-const disabled = computed(() => !canEdit.value || saving.value);
+watch(
+  () => props.profile,
+  () => {
+    validationError.value = "";
+  },
+);
+const title = computed(() => {
+  if (!id.value) return t("employee.new");
+  return canEdit.value
+    ? t("employee.editTitle", { name: savedName.value })
+    : savedName.value;
+});
+const disabled = computed(
+  () => !canEdit.value || saving.value || props.navigationLoading,
+);
 const genderChoices = computed(() =>
   employeeGenders.map((value) => ({ value, label: t(`employee.${value}`) })),
 );
@@ -490,6 +568,24 @@ function addContact() {
     email: "",
     note: "",
   });
+}
+
+function performAction(action: EditorAction) {
+  if (action === "close") emit("close");
+  else if (action === "previous") emit("previous");
+  else emit("next");
+}
+
+function requestAction(action: EditorAction) {
+  if (saving.value || (props.navigationLoading && action !== "close")) return;
+  if (dirty.value) pendingAction.value = action;
+  else performAction(action);
+}
+
+function confirmDiscard() {
+  const action = pendingAction.value;
+  pendingAction.value = null;
+  if (action) performAction(action);
 }
 
 async function submit(event: SubmitEvent) {

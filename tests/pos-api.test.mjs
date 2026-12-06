@@ -4,6 +4,8 @@ import { businessTypesCases } from "./business-types-cases.mjs";
 import { employeeManagementCases } from "./employee-management-cases.mjs";
 import { employeeAttendanceCases } from "./employee-attendance-cases.mjs";
 import { employeeShiftAssignmentCases } from "./employee-shift-assignment-cases.mjs";
+import { spaCommissionCases } from "./spa-commission-cases.mjs";
+import { saleProductCommissionCases } from "./sale-product-commission-cases.mjs";
 import { execFile } from "node:child_process";
 import { createHash, createHmac, generateKeyPairSync, pbkdf2Sync, randomBytes, randomUUID, sign } from "node:crypto";
 import { mkdir, readdir, readFile } from "node:fs/promises";
@@ -66,6 +68,8 @@ const employeeAdminLogin = async user => {
 employeeManagementCases({ test, assert, prepare, request, status, account, runtime: () => runtime, adminLogin: employeeAdminLogin });
 employeeAttendanceCases({ test, assert, prepare, request, status, account, adminLogin: employeeAdminLogin });
 employeeShiftAssignmentCases({ test, assert, prepare, request, status, account, adminLogin: employeeAdminLogin });
+spaCommissionCases({ test, assert, prepare, request, status, account, adminLogin: employeeAdminLogin });
+saleProductCommissionCases({ test, assert, prepare, request, status, account, randomUUID, runtime: () => runtime, adminLogin: employeeAdminLogin, fixture: (...args) => saleTypeFixture(...args), start: (...args) => start(...args), read: (...args) => read(...args), write: (...args) => write(...args) });
 currencyExchangeCases({ test, assert, prepare, fixture: (...args) => saleTypeFixture(...args), request, status, setup, randomUUID,
   start: (...args) => start(...args), write: (...args) => write(...args), read: (...args) => read(...args),
   closeShift: (...args) => closeShift(...args), reconciliation: (...args) => reconciliation(...args), account, login, proofFor, emailFor, runtime: () => runtime });
@@ -488,6 +492,44 @@ before(async () => {
 });
 after(async () => {
   if (runtime) await runtime.dispose();
+});
+
+test("public app release lookup reads only the matching platform from KV", async () => {
+  const kv = await runtime.getKVNamespace("CATALOG_CACHE", "control");
+  const key = "pos:app-release:v1:windows";
+  const path = prefix + "/app-release";
+  const metadata = {
+    version: "1.10.0",
+    build_number: 18,
+    download_url: "https://downloads.example.test/ePOS.exe",
+    published_on: "2026-12-05",
+    release_notes: "Faster catalog navigation.",
+  };
+  assert.deepEqual(await read(null, "/app-release?platform=windows"), {
+    platform: "windows", release: null,
+  });
+  await kv.put(key, JSON.stringify({ ...metadata, other_kv_fields: "ignored" }));
+  const reply = await request(path + "?platform=windows", null);
+  assert.match(reply.headers.get("cache-control"), /no-store/);
+  assert.deepEqual(await status(reply, 200), { platform: "windows", release: metadata });
+  assert.deepEqual(await read(null, "/app-release?platform=android"), {
+    platform: "android", release: null,
+  });
+  await status(await request(path + "?platform=windows", null, "POST", {}), 405);
+  await read(null, "/app-release", 400);
+  await read(null, "/app-release?platform=linux", 400);
+  for (const changed of [
+    { version: "next" },
+    { build_number: "18" },
+    { download_url: "http://downloads.example.test/ePOS.exe" },
+    { download_url: "https://user:secret@downloads.example.test/ePOS.exe" },
+    { published_on: "2026-02-30" },
+  ]) {
+    await kv.put(key, JSON.stringify({ ...metadata, ...changed }));
+    assert.equal((await read(null, "/app-release?platform=windows", 503)).code,
+      "APP_RELEASE_UNAVAILABLE");
+  }
+  await kv.delete(key);
 });
 
 test("POS subscription limits apply across branches and use the paid sale date", async () => {
@@ -1607,6 +1649,46 @@ test("POS product management inherits category code series and replays generated
   }
 });
 
+
+test("product require-select-employee saves, validates, and preserves the setting across older clients", async () => {
+  const f = await saleTypeFixture("product-require-employee");
+  const profile = await f.profile("Require employee catalog");
+  const token = await start(profile, f.discovery);
+  const body = { nameKm: "Employee selection product", revenueGroup: "general", categoryId: f.business + "_category", priceCents: 5 };
+  const create = async (changes = {}) => status(await request("/api/admin/products", f.token, "POST", { ...body, ...changes }), 201);
+  const plain = await create();
+  const configured = await create({ nameKm: "Employee required", requireSelectEmployee: true });
+  const path = `/api/admin/products/${configured.id}`;
+  const detail = async () => (await status(await request(`/api/admin/catalog?productId=${configured.id}`, f.token), 200)).products[0];
+  const catalog = async id => (await read(token, "/catalog")).products.find(product => product.id === id);
+  assert.equal((await catalog(f.product)).require_select_employee, false);
+  assert.equal((await catalog(plain.id)).require_select_employee, false);
+  assert.equal((await detail()).requireSelectEmployee, 1);
+  assert.equal((await catalog(configured.id)).require_select_employee, true);
+  await status(await request(path, f.token, "PUT", { ...body, nameKm: "Renamed by older client" }), 200);
+  assert.equal((await detail()).requireSelectEmployee, 1);
+  for (const value of [false, 1, 0, true]) {
+    await status(await request(path, f.token, "PUT", { ...body, requireSelectEmployee: value }), 200);
+    assert.equal((await detail()).requireSelectEmployee, Number(value));
+    assert.equal((await catalog(configured.id)).require_select_employee, Boolean(value));
+  }
+  for (const value of ["false", null, 2]) {
+    await status(await request(path, f.token, "PUT", { ...body, requireSelectEmployee: value }), 400);
+    await status(await request("/api/admin/products", f.token, "POST", { ...body, requireSelectEmployee: value }), 400);
+  }
+  const nativePath = `/manage/products/${configured.id}`;
+  const native = await read(token, nativePath);
+  assert.equal(native.product.require_select_employee, 1);
+  const oldPosOptions = { allow_discount: true, allow_change_price: true, is_open_product: false, allow_free: true, allow_append_quantity: true, is_open_quantity: false, is_open_price: false };
+  await write(token, nativePath, { section: "pos", revision: native.revision, changes: oldPosOptions }, 200, randomUUID(), "PATCH");
+  assert.equal((await read(token, nativePath)).product.require_select_employee, 1);
+  const current = await read(token, nativePath);
+  await write(token, nativePath, { section: "pos", revision: current.revision, changes: { ...oldPosOptions, require_select_employee: false } }, 200, randomUUID(), "PATCH");
+  assert.equal((await catalog(configured.id)).require_select_employee, false);
+  const foreign = await saleTypeFixture("product-require-employee-foreign");
+  await status(await request(path, foreign.token, "PUT", { ...body, requireSelectEmployee: true }), 404);
+  assert.equal(await prepare("SELECT require_select_employee FROM products WHERE business_id=? AND id=?", f.business, configured.id).first("require_select_employee"), 0);
+});
 
 test("product POS options round-trip through the editor API and register catalog", async () => {
   const profile = await newProfile("Product POS options", { catalog_mode: "category", selected_ids: ["drinks"] });
@@ -4805,6 +4887,26 @@ test("tax rule permission defaults to owner-only for existing users", async () =
   }
 });
 
+test("user list excludes all owner roles while preserving tenant roles and capacity", async () => {
+  const f = await saleTypeFixture("users-without-owners");
+  const coOwner = "users-without-owners-co-owner", manager = "users-without-owners-manager", editor = "users-without-owners-editor";
+  await account(coOwner, f.business, "owner");
+  await account(manager, f.business, "manager");
+  await account(editor, f.business, "editor");
+  const foreign = await saleTypeFixture("users-without-owners-foreign");
+  await prepare("INSERT INTO memberships(user_id,business_id,role) VALUES (?,?,'owner')", editor, foreign.business).run();
+  const listed = await status(await request("/api/admin/users", f.token), 200);
+  assert.deepEqual(new Set(listed.users.map(user => user.id)), new Set([manager, editor]));
+  assert.ok(listed.users.every(user => user.role !== "owner"));
+  assert.equal(listed.users.find(user => user.id === editor).role, "editor");
+  assert.equal(listed.capacity.current, 4);
+  assert.equal(await prepare("SELECT COUNT(*) AS total FROM memberships WHERE business_id=? AND role='owner'", f.business).first("total"), 2);
+  for (const owner of [f.owner, coOwner]) {
+    await status(await request(`/api/admin/users/${owner}`, f.token, "PATCH", { name: "Changed owner", role: "editor" }), 403);
+    await status(await request(`/api/admin/users/${owner}`, f.token, "DELETE"), 403);
+  }
+});
+
 test("owners manage additional users and POS permissions take effect on existing sessions", async () => {
   const keys = [
     "allow_start_working_day","allow_close_working_day","allow_start_cashier_shift","allow_close_cashier_shift",
@@ -6442,6 +6544,100 @@ async function saleTypeFixture(business) {
   return {business,branch,product,owner,token,manage,profile,discovery,options,patch,line,tender,settings,deliveryCompany};
 }
 
+test("direct POS sales commit atomically and notify other tills on the same profile", async () => {
+  const f = await saleTypeFixture("direct-pos-sales");
+  const profile = await f.profile("Counter");
+  const writer = await start(profile, f.discovery);
+  const reader = await start(profile, f.discovery);
+  const other = await start(await f.profile("Other counter"), f.discovery);
+  const WebSocket = require("ws");
+  const url = new URL(prefix + "/online-orders/ws", await runtime.ready);
+  url.protocol = "ws:";
+  const sockets = [reader, other].map(token =>
+    new WebSocket(url, { headers: { authorization: "Bearer " + token } }));
+  try {
+    await Promise.all(sockets.map(socket => new Promise((resolve, reject) => {
+      socket.once("open", resolve);
+      socket.once("error", reject);
+    })));
+    const foreignEvents = [];
+    sockets[1].on("message", event => foreignEvents.push(event));
+    const context = await read(writer, "/context");
+    assert.equal(context.capabilities.direct_sale_checkout, true);
+    const catalog = await read(writer, "/catalog");
+    const product = catalog.products.find(row => row.id === f.product);
+    const total = product.price_minor;
+    assert.ok(total > 1);
+    const id = randomUUID();
+    const path = "/sales/" + id + "/submit";
+    const bill = {
+      lines: [f.line],
+      expected_total_minor: total,
+      expected_currency: "USD",
+      expected_context: { business_date: context.local_date, working_day_id: null, shift_id: null },
+    };
+    await write(writer, path, { ...bill, settlement: { payments: [f.tender(1)] } }, 409);
+    await read(reader, "/sales/" + id, 404);
+
+    const event = new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error("Sale notification timed out")), 5000);
+      sockets[0].once("message", value => {
+        clearTimeout(timeout);
+        resolve(JSON.parse(value.toString()));
+      });
+    });
+    const key = randomUUID();
+    const checkout = { ...bill, settlement: { payments: [f.tender(total)] } };
+    const paid = await write(writer, path, checkout, 201, key);
+    assert.deepEqual(await event, { type: "sale.changed", profile_id: profile.id, branch_id: f.branch });
+    assert.equal(paid.status, "paid");
+    assert.equal(paid.branch_id, f.branch);
+    assert.ok(paid.document_number);
+    assert.equal(paid.payments.length, 1);
+    assert.deepEqual(await write(writer, path, checkout, 201, key), paid);
+    assert.deepEqual(await read(reader, "/sales/" + id), paid);
+    assert.deepEqual(foreignEvents, []);
+
+    const held = await write(writer, "/sales", bill);
+    assert.equal(held.status, "open");
+    const seen = await read(reader, "/sales/" + held.id);
+    const submitted = await write(reader, "/sales/" + held.id + "/submit",
+      { ...bill, hosted_revision: seen.revision, request_bill: true }, 200);
+    assert.equal(submitted.status, "bill_requested");
+    assert.ok(submitted.document_number);
+    await write(writer, "/sales/" + held.id + "/submit",
+      { ...bill, hosted_revision: held.revision }, 409);
+
+    const table = "direct-pos-table";
+    const group = "direct-pos-group";
+    await db.batch([
+      prepare("INSERT INTO table_groups(id,business_id,branch_id,name) VALUES (?,?,?,'Floor')",
+        group, f.business, f.branch),
+      prepare(`INSERT INTO restaurant_tables(id,business_id,branch_id,group_id,code,label,public_token)
+        VALUES (?,?,?,?,'A','Table A','direct-pos-public')`, table, f.business, f.branch, group),
+    ]);
+    const tableProfile = await f.profile("Dining", { table_mode: "optional", table_group_ids: [group] });
+    const dining = await start(tableProfile, f.discovery);
+    const first = await write(dining, "/sales/" + randomUUID() + "/submit", { ...bill, table_id: table });
+    const second = await write(dining, "/sales/" + randomUUID() + "/submit", {
+      ...bill, table_id: table, additional_table_bill: true,
+    });
+    const print = "/sales/" + table + "/request-table-bills";
+    const bills = [first, second].map(({ id, revision }) => ({ id, revision }));
+    await write(dining, print, { bills: [bills[0], { ...bills[1], revision: 9 }],
+      expected_context: bill.expected_context }, 409);
+    assert.equal((await read(dining, "/sales/" + first.id)).status, "submitted");
+    const requested = await write(dining, print, {
+      bills, expected_context: bill.expected_context, requested_template_name: "Counter receipt",
+    }, 200);
+    assert.deepEqual(requested.bills.map(row => row.status), ["bill_requested", "bill_requested"]);
+    assert.equal(new Set(requested.bills.map(row => row.document_number)).size, 2);
+    assert.equal(requested.bills[0].receipt.requested_template_name, "Counter receipt");
+  } finally {
+    sockets.forEach(socket => socket.terminate());
+  }
+});
+
 test("Home banner is private to the user and preserves other JSON preferences", async () => {
   const f = await saleTypeFixture("personal-workspace-banner");
   const path = "/api/admin/workspace-home/banner";
@@ -7404,6 +7600,121 @@ test("document ranges reserve atomically across profiles and old claims retain t
   const fp=await foreign.profile("Foreign"),ft=await start(fp,foreign.discovery),fb=await write(ft,"/sales",{lines:[foreign.line]});
   const denied=await write(ft,`/sales/${fb.id}/checkout`,{revision:fb.revision,expected_total_minor:fb.total_minor,payments:[foreign.tender(fb.total_minor)],document_claim:{range_id:first.id,ordinal:8}},409);
   assert.equal(denied.code,"INVALID_DOCUMENT_RANGE");assert.equal((await read(ft,`/sales/${fb.id}`)).status,"open");
+});
+
+test("store sync preserves usable offline numbers and replaces invalid reservations after a reset", async () => {
+  const f = await seriesFixture("offline-numbering-reset");
+  const profile = await f.profile("Offline register", {
+    working_day_enabled: true,
+    cashier_shift_enabled: true,
+    sale_document_number_on: "close_order",
+  });
+  const token = await start(profile, f.discovery);
+  const publicKey = generateKeyPairSync("ed25519").publicKey.export({ format: "jwk" }).x;
+  await write(token, "/devices", {
+    device_id: randomUUID(),
+    device_name: "Numbering reset register",
+    public_key: Buffer.from(publicKey, "base64url").toString("hex"),
+  });
+  const { epoch } = await write(token, "/store-authority", {});
+  const context = await read(token, "/context");
+  const date = context.local_date;
+  const reserve = async kind => {
+    const { document_numbering } = await read(token, "/context");
+    return (await write(token, "/document-number-ranges", {
+      kind, business_date: date, request_id: randomUUID(), revision: document_numbering.revision,
+    }, 200)).range;
+  };
+  const [oldDay, oldShift, oldSale] = await Promise.all([
+    reserve("working_day"), reserve("cashier_shift"), reserve("sale"),
+  ]);
+  const document = range => ({
+    document_number: range.prefix + String(range.first_value).padStart(range.digits, "0"),
+    document_claim: { range_id: range.id, ordinal: range.first_value },
+  });
+  const event = (sequence, kind, payload) => ({
+    epoch, sequence, kind, resource_id: randomUUID(), occurred_at: new Date().toISOString(),
+    settings: { working_day_enabled: true, cashier_shift_enabled: true },
+    payload,
+  });
+  const send = (entry, expected = 201, key = randomUUID()) =>
+    write(token, "/store-operations", entry, expected, key);
+  const openDay = event(1, "open_day", document(oldDay));
+  const dayKey = randomUUID();
+  await prepare("DELETE FROM pos_document_ranges WHERE profile_id=?", profile.id).run();
+
+  await prepare(
+    `UPDATE document_series SET current=0,current_period='',counter_epoch=counter_epoch+1,
+      revision=revision+1,allow_duplicate_numbers=1 WHERE business_id=?`,
+    f.business,
+  ).run();
+  const freshSale = await reserve("sale");
+  const day = await send(openDay, 201, dayKey);
+  assert.equal(day.id, openDay.resource_id);
+  assert.equal(day.document_number, openDay.payload.document_number);
+  assert.deepEqual(await send(openDay, 201, dayKey), day);
+
+  const shiftPayload = { ...document(oldShift), payment_types: context.payment_types };
+  const openShift = event(2, "open_shift", shiftPayload);
+  const shift = await send(openShift);
+  assert.equal(shift.id, openShift.resource_id);
+  assert.equal(shift.document_number, openShift.payload.document_number);
+  assert.equal(shift.working_day_id, day.id);
+
+  const payment = {
+    currency: "USD", exchange_rate: "4000", tax_mode: "disabled", tax_rate_bps: 0,
+    table_mode: "disabled", customer_id: "walkin_" + f.business, customer_name: "Walk-in",
+    expected_context: { business_date: date, working_day_id: day.id, shift_id: shift.id },
+    lines: [{ line_key: "numbered-line", product_id: f.product, product_name: "Coffee",
+      price_list_id: "", quantity: 1, unit_price_minor: 200, subtotal_minor: 200,
+      discount_minor: 0, tax_minor: 0, total_minor: 200 }],
+    total_minor: 200, payment_types: context.payment_types, payments: [f.tender(200)],
+    receipt: { business_name: f.business, template: { show_tax: false }, copies: 1 },
+  };
+  const checkout = event(3, "checkout", { ...payment, ...document(oldSale) });
+  const checkoutKey = randomUUID();
+  const offline = await send(checkout, 201, checkoutKey);
+  assert.deepEqual(await send(checkout, 201, checkoutKey), offline);
+  const fresh = await send(event(4, "checkout", { ...payment, ...document(freshSale) }));
+  assert.notEqual(offline.id, fresh.id);
+  assert.equal(offline.document_number, checkout.payload.document_number);
+  assert.equal(offline.document_number, fresh.document_number);
+  const otherKind = await reserve("cashier_shift");
+  const originalReference = "OFFLINE-0042";
+  const invalid = event(5, "checkout", {
+    ...payment, document_number: originalReference,
+    document_claim: document(otherKind).document_claim,
+  });
+  const recoveryKey = randomUUID();
+  const recovered = await send(invalid, 201, recoveryKey);
+  assert.deepEqual(await send(invalid, 201, recoveryKey), recovered);
+  assert.equal(recovered.id, invalid.resource_id);
+  assert.notEqual(recovered.document_number, originalReference);
+  assert.notEqual(recovered.document_number, document(otherKind).document_number);
+  assert.notEqual(recovered.document_number, fresh.document_number);
+  const found = await adminWrite("/sales?query=" + originalReference, "GET", undefined, 200, f.token);
+  assert.deepEqual(found.sales.map(sale => sale.id), [recovered.id]);
+
+  const staleOrdinal = event(6, "checkout", {
+    ...payment, document_number: "OFFLINE-9999",
+    document_claim: { range_id: freshSale.id, ordinal: 9999 },
+  });
+  const replaced = await send(staleOrdinal);
+  assert.notEqual(replaced.document_number, "OFFLINE-9999");
+  assert.notEqual(replaced.document_number, recovered.document_number);
+
+  for (const sale of [offline, fresh, recovered, replaced]) {
+    assert.equal(sale.status, "paid");
+    assert.equal(sale.shift_id, shift.id);
+    assert.equal(sale.payments.length, 1);
+    assert.equal(sale.payments[0].amount_minor, 200);
+  }
+  assert.equal((await read(token, "/store-authority")).authority.last_sequence, 6);
+  const automaticRanges = await prepare(
+    "SELECT resource_id FROM sales s JOIN (SELECT substr(id,11) AS resource_id FROM pos_document_ranges WHERE profile_id=? AND kind='sale' AND id LIKE 'auto:sale:%') r ON r.resource_id=s.id ORDER BY resource_id",
+    profile.id,
+  ).all();
+  assert.deepEqual(automaticRanges.results.map(row => row.resource_id).sort(), [invalid.resource_id, staleOrdinal.resource_id].sort());
 });
 
 test("document series reset daily, monthly and yearly independently of continuous counters",async()=>{
@@ -8900,6 +9211,13 @@ test("Admin Sales filters combine date range, search, status, customer and table
   }
   const get=async(params="",expected=200)=>adminWrite("/sales?"+params,"GET",undefined,expected,f.token);
   const all=await get();assert.equal(all.total,28);assert.equal(all.sales.length,25);assert.equal(all.has_more,true);
+  // The Sales screen keeps an explicit empty branch_id in its route when the
+  // user chooses All branches, including after clearing advanced filters.
+  const allBranches=await get("branch_id=&sort_by=created_at&sort_direction=desc&page=1&page_size=25");
+  assert.equal(allBranches.total,all.total);
+  assert.deepEqual(allBranches.sales.map(s=>s.id),all.sales.map(s=>s.id));
+  const cleared=await get("branch_id=&customer_id=&table_id=&profile_id=");
+  assert.equal(cleared.total,all.total);
   const ordered=await get("sort_by=total_minor&sort_direction=asc&page_size=10&page=2");
   assert.equal(ordered.total,28);assert.equal(ordered.sales[0].total_minor,110);assert.equal(ordered.sales.at(-1).total_minor,119);
   assert.equal((await get("sort_by=total_minor&sort_direction=desc&page_size=1")).sales[0].id,bills[27].id);
@@ -9572,7 +9890,11 @@ test("table layout appearance persists presets and colors and rejects invalid st
   const base = { version: 1, canvas: { width: 1200, height: 800 }, tables: [
     { table_id: "table-a", x: 40, y: 60, width: 80, height: 80, shape: "circle" },
   ] };
-  for (const background of ["plain", "wood", "tile", "brick", "concrete", "terrazzo", "garden"]) {
+  for (const background of [
+    "plain", "wood", "tile", "brick", "concrete", "terrazzo", "garden",
+    "krama", "lotus", "hol",
+    "terracotta", "cobalt", "emerald", "plum", "amber", "ruby",
+  ]) {
     const config = { ...base, canvas: { ...base.canvas, background },
       tables: [{ ...base.tables[0], background_color: "#D9B99B" }] };
     const result = await write(token, endpoint, { revision, table_layout_config: config }, 200, randomUUID(), "PUT");
@@ -9759,6 +10081,21 @@ test('currency rounding store imports verify cash, saved rate and sequence befor
   assert.equal((await read(f.token,'/store-authority')).authority.last_sequence,1);
 });
 
+
+test("Sales loads and counts saved bills when its count cache table is unavailable", async () => {
+  const f = await saleTypeFixture("sales-without-count-cache");
+  const token = await start(await f.profile("Sales register"), f.discovery);
+  const bill = await write(token, "/sales", { lines: [f.line] });
+  await prepare("ALTER TABLE selling_list_counts RENAME TO selling_list_counts_test_backup").run();
+  try {
+    const sales = await adminWrite("/sales?branch_id=" + f.branch + "&page_size=1", "GET", undefined, 200, f.token);
+    assert.equal(sales.total, 1);
+    assert.equal(sales.has_more, false);
+    assert.deepEqual(sales.sales.map(row => row.id), [bill.id]);
+  } finally {
+    await prepare("ALTER TABLE selling_list_counts_test_backup RENAME TO selling_list_counts").run();
+  }
+});
 
 test("Selling list caches isolate branches and refresh balances, floor occupancy and historical choices", async t => {
   const f = await saleTypeFixture('selling-list-cache');

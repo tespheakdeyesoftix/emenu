@@ -165,30 +165,43 @@ void main() {
     });
   }
 
-  testWidgets('direct settings screen hides content when owner changes', (
-    tester,
-  ) async {
-    SaleBinding(register).dependencies();
-    SettingBinding(register).dependencies();
-    await tester.pumpWidget(
-      GetMaterialApp(
-        locale: const Locale('en'),
-        translations: PosTranslations(),
-        home: const Scaffold(body: SettingScreen()),
-      ),
-    );
-    expect(find.byKey(const ValueKey('device-mode-card')), findsOneWidget);
-    for (final role in ['manager', 'cashier', 'staff']) {
-      register.operator.value = actor(role);
+  for (final platform in [
+    TargetPlatform.android,
+    TargetPlatform.windows,
+    TargetPlatform.iOS,
+  ]) {
+    testWidgets('Settings checks platform and owner access on ${platform.name}', (
+      tester,
+    ) async {
+      SaleBinding(register).dependencies();
+      SettingBinding(register).dependencies();
+      await tester.pumpWidget(
+        GetMaterialApp(
+          locale: const Locale('en'),
+          translations: PosTranslations(),
+          theme: ThemeData(platform: platform),
+          home: const Scaffold(body: SettingScreen()),
+        ),
+      );
+      final updates = find.byKey(const ValueKey('check-for-update'));
+      final updateMatches = platform == TargetPlatform.android
+          ? findsOneWidget
+          : findsNothing;
+      expect(find.byKey(const ValueKey('device-mode-card')), findsOneWidget);
+      expect(updates, updateMatches);
+      for (final role in ['manager', 'cashier', 'staff']) {
+        register.operator.value = actor(role);
+        await tester.pumpAndSettle();
+        expect(find.byType(ListTile), findsNothing);
+        expect(find.byKey(const ValueKey('device-mode-card')), findsNothing);
+      }
+      register.operator.value = actor('owner');
       await tester.pumpAndSettle();
-      expect(find.byType(ListTile), findsNothing);
-      expect(find.byKey(const ValueKey('device-mode-card')), findsNothing);
-    }
-    register.operator.value = actor('owner');
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('device-mode-card')), findsOneWidget);
-    await cleanup(tester);
-  });
+      expect(find.byKey(const ValueKey('device-mode-card')), findsOneWidget);
+      expect(updates, updateMatches);
+      await cleanup(tester);
+    });
+  }
 
   for (final width in [390.0, 1280.0]) {
     testWidgets('Settings applies or cancels POS color changes at width $width', (

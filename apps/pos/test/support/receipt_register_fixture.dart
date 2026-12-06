@@ -7,11 +7,13 @@ import 'package:emenu_pos/features/register/register_controller.dart';
 import 'package:emenu_pos/features/sales/sale/sale_service.dart';
 
 
-/// Real sale service, authority and SQLite; only loading UI/network sync replaced.
+/// Exercises receipt and cart behavior with the local authority and SQLite.
 class ReceiptTestRegister extends RegisterController {
   ReceiptTestRegister(super.database, this.printReceipts, this.openDrawer);
   final PrintReceipts printReceipts;
   final Future<bool> Function(Json)? openDrawer;
+  @override
+  bool get directOnlineSales => false;
   late final _receiptSales = SaleService(this, printReceipts: printReceipts, openDrawer: openDrawer);
   @override
   SaleService get sales => _receiptSales;

@@ -1,0 +1,619 @@
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:get/get.dart';
+
+import '../../../../core/currency_format.dart';
+import '../../../../core/pos_api.dart';
+import '../../../../core/pricing.dart';
+import '../../../../shared/detail_dialog.dart';
+import '../employee_commission.dart';
+import 'employee_avatar.dart';
+
+class AssignEmployeeDialog extends StatefulWidget {
+  const AssignEmployeeDialog({
+    super.key,
+    required this.directory,
+    required this.currency,
+    required this.exchangeRate,
+    required this.initial,
+    this.portion,
+    this.requiredForPayment = false,
+    this.refreshDirectory,
+    this.loadPhoto,
+    this.unavailableEmployeeIds = const {},
+  });
+
+  final Json directory;
+  final String currency;
+  final String exchangeRate;
+  final List<EmployeeCommission> initial;
+  final Json? portion;
+  final bool requiredForPayment;
+  final Future<Json> Function()? refreshDirectory;
+  final Future<Uint8List?> Function(String)? loadPhoto;
+  final Set<String> unavailableEmployeeIds;
+
+  @override
+  State<AssignEmployeeDialog> createState() => _AssignEmployeeDialogState();
+}
+
+class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
+  late final List<EmployeeCommission> _assigned = [...widget.initial];
+  late Json _directory = widget.directory;
+  final _photos = <String, Future<Uint8List?>>{};
+  final _amount = TextEditingController();
+  final _selectedRates = <CommissionRateType, (Object?, Object?, Object?)>{};
+  String _query = '';
+  Json? _employee;
+  CommissionRateType _type = CommissionRateType.standard;
+  int _panel = 0;
+  bool _loadingDirectory = false;
+  bool _hasPendingSelection = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.refreshDirectory case final refresh?) {
+      _loadingDirectory = true;
+      _refreshDirectory(refresh);
+    }
+  }
+
+  Future<void> _refreshDirectory(Future<Json> Function() refresh) async {
+    Json? directory;
+    try {
+      directory = await refresh();
+    } on PosApiError {
+      // The store can continue with its cached roster for the current date.
+    }
+    if (!mounted) return;
+    setState(() {
+      _loadingDirectory = false;
+      if (directory != null) {
+        _directory = directory;
+        if (_employee case final active?) {
+          _employee = jsonRows(_directory['employees'])
+              .where((row) => row['id'] == active['id'])
+              .firstOrNull;
+        }
+      }
+    });
+  }
+
+  (Object?, Object?, Object?) _rateKey(Json rate) =>
+      (rate['label'], rate['duration_min'], rate['rate_minor']);
+
+  int? _selectedRateIndex(List<Json> rates) {
+    final manual = _selectedRates[_type];
+    return manual == null
+        ? matchingCommissionRateIndex(widget.portion, rates)
+        : rates.indexed
+              .where((entry) => _rateKey(entry.$2) == manual)
+              .firstOrNull
+              ?.$1;
+  }
+
+  int? _rateOf(Json? preset) {
+    if (preset == null) return null;
+    final value = preset['rate_minor'] as int;
+    if (widget.currency == _directory['currency']) return value;
+    try {
+      return secondaryToPrimary(value, widget.currency, widget.exchangeRate);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    super.dispose();
+  }
+
+  void _add(int rate, int? durationMinutes) {
+    final employee = _employee!;
+    final index = _assigned.indexWhere(
+      (row) => row.employeeId == employee['id'] && row.type == _type,
+    );
+    setState(() {
+      _hasPendingSelection = false;
+      final assignment = EmployeeCommission(
+        employeeId: employee['id'] as String,
+        employeeName: employee['name'] as String,
+        type: _type,
+        rate: rate,
+        durationMinutes: durationMinutes,
+        note: index < 0
+            ? _assigned
+                  .where((row) => row.employeeId == employee['id'])
+                  .firstOrNull
+                  ?.note
+            : _assigned[index].note,
+      );
+      if (index < 0) {
+        _assigned.add(assignment);
+      } else {
+        _assigned[index] = assignment;
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => DetailDialog(
+    title: 'cart_assign_employee'.tr,
+    child: SizedBox(
+      width: MediaQuery.sizeOf(context).width * .94,
+      height: MediaQuery.sizeOf(context).height * .9,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxWidth < 800;
+          final theme = Theme.of(context);
+          final showTitle = !usesFullScreenDetail(context);
+          final rates = jsonRows(_directory[_type.settingsKey]);
+          final selected = _selectedRateIndex(rates);
+          final preset = selected == null ? null : rates[selected];
+          final rate = rates.isEmpty
+              ? parseAmount(_amount.text, widget.currency)
+              : _rateOf(preset);
+          final existing = _assigned.any(
+            (row) => row.employeeId == _employee?['id'] && row.type == _type,
+          );
+          final add =
+              !_loadingDirectory &&
+                  _employee != null &&
+                  rate != null &&
+                  (existing || _assigned.length < EmployeeCommission.limit)
+              ? () => _add(rate, preset?['duration_min'] as int?)
+              : null;
+          final sections = [
+            _employees(compact),
+            _rates(rates, selected, existing: existing, onAdd: add),
+            _selected(),
+          ];
+          final content = Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (showTitle || widget.requiredForPayment) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (showTitle)
+                        Text(
+                          'cart_assign_employee'.tr,
+                          style: theme.textTheme.titleLarge,
+                        ),
+                      if (widget.requiredForPayment)
+                        Text('EMPLOYEE_ASSIGNMENT_REQUIRED'.tr),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+              ],
+              if (compact)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    children: [
+                      for (final (index, label) in _headings.indexed)
+                        Expanded(
+                          child: TextButton(
+                            onPressed: () => setState(() => _panel = index),
+                            style: _panel == index
+                                ? TextButton.styleFrom(
+                                    backgroundColor:
+                                        theme.colorScheme.primaryContainer,
+                                  )
+                                : null,
+                            child: Text(label.tr, textAlign: TextAlign.center),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              Expanded(
+                child: compact
+                    ? sections[_panel]
+                    : Row(
+                        children: [
+                          for (final (index, section) in sections.indexed) ...[
+                            if (index > 0) const VerticalDivider(width: 1),
+                            Expanded(flex: index == 0 ? 5 : 3, child: section),
+                          ],
+                        ],
+                      ),
+              ),
+              const Divider(height: 1),
+              SafeArea(
+                top: false,
+                minimum: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  spacing: 8,
+                  children: [
+                    TextButton(
+                      onPressed: Navigator.of(context).pop,
+                      child: Text('cancel'.tr),
+                    ),
+                    FilledButton(
+                      onPressed: _hasPendingSelection && _loadingDirectory
+                          ? null
+                          : () {
+                              if (_hasPendingSelection) add?.call();
+                              Navigator.of(context).pop(_assigned);
+                            },
+                      child: Text('save'.tr),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          );
+          return constraints.maxHeight < 400
+              ? SingleChildScrollView(
+                  child: SizedBox(height: 430, child: content),
+                )
+              : content;
+        },
+      ),
+    ),
+  );
+
+  static const _headings = [
+    'commission_employees',
+    'commission_rate',
+    'commission_selected_employees',
+  ];
+
+  Widget _column(int index, List<Widget> children) => Padding(
+    padding: const EdgeInsets.all(12),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 8,
+      children: [
+        Text(
+          _headings[index].tr,
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        ...children,
+      ],
+    ),
+  );
+
+  Widget _employees(bool compact) {
+    final assigned = {
+      ...widget.unavailableEmployeeIds,
+      ..._assigned.map((row) => row.employeeId),
+    };
+    final employees = jsonRows(_directory['employees']).where((row) {
+      final key = '${row['name']} ${row['code'] ?? ''}'.toLowerCase();
+      return row['allow_pos_assignment'] == 1 &&
+          row['attendance_status'] == 'present' &&
+          !assigned.contains(row['id']) &&
+          key.contains(_query);
+    }).toList();
+    return _column(0, [
+      TextFormField(
+        initialValue: _query,
+        decoration: InputDecoration(
+          isDense: true,
+          prefixIcon: const Icon(Icons.search),
+          labelText: 'commission_search_employees'.tr,
+          border: const OutlineInputBorder(),
+        ),
+        onChanged: (value) =>
+            setState(() => _query = value.trim().toLowerCase()),
+      ),
+      Expanded(
+        child: employees.isEmpty
+            ? Center(
+                child: _loadingDirectory
+                    ? const CircularProgressIndicator()
+                    : Text(
+                        (_query.isEmpty
+                                ? 'commission_no_available_employees'
+                                : 'commission_no_employees')
+                            .tr,
+                      ),
+              )
+            : _choiceGrid(
+                length: employees.length,
+                maxColumns: 3,
+                minWidth: 152,
+                builder: (_, index) {
+                  final row = employees[index];
+                  return _choiceCard(
+                    selected: row['id'] == _employee?['id'],
+                    title: row['name'] as String,
+                    subtitle: row['code'] as String?,
+                    leading: _employeeAvatar(row),
+                    onTap: () => setState(() {
+                      _employee = row;
+                      _hasPendingSelection = true;
+                      if (compact) _panel = 1;
+                    }),
+                  );
+                },
+              ),
+      ),
+    ]);
+  }
+
+  Widget _employeeAvatar(Json row) {
+    final name = row['name'] as String;
+    final id = row['id'] as String;
+    final load = widget.loadPhoto;
+    Future<Uint8List?>? photo;
+    if (load != null && row['has_photo'] == true) {
+      if (_photos.length >= 60 && !_photos.containsKey(id)) {
+        _photos.remove(_photos.keys.first);
+      }
+      photo = _photos.putIfAbsent(id, () async {
+        try {
+          return await load(id);
+        } on PosApiError {
+          return null;
+        }
+      });
+    }
+    return EmployeeAvatar(name: name, photo: photo);
+  }
+
+  static const _cardGap = 8.0;
+
+  int _columns(double width, double minimum, int maximum) =>
+      ((width + _cardGap) / (minimum + _cardGap)).floor().clamp(1, maximum);
+
+  Widget _choiceGrid({
+    required int length,
+    required int maxColumns,
+    required double minWidth,
+    required IndexedWidgetBuilder builder,
+  }) => LayoutBuilder(
+    builder: (context, box) => GridView.builder(
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: _columns(box.maxWidth, minWidth, maxColumns),
+        mainAxisExtent: 44 + MediaQuery.textScalerOf(context).scale(30),
+        mainAxisSpacing: _cardGap,
+        crossAxisSpacing: _cardGap,
+      ),
+      itemCount: length,
+      itemBuilder: builder,
+    ),
+  );
+
+  Widget _choiceCard({
+    required bool selected,
+    required String title,
+    required String? subtitle,
+    Widget? leading,
+    required VoidCallback onTap,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: Material(
+        color: selected ? colors.primary : colors.surfaceContainerLow,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(
+            color: selected ? colors.primary : colors.outlineVariant,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Row(
+              spacing: 8,
+              children: [
+                ?leading,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: text.labelLarge?.copyWith(
+                          color: selected ? colors.onPrimary : colors.onSurface,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      if (subtitle != null)
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: text.bodySmall?.copyWith(
+                            color: selected
+                                ? colors.onPrimary
+                                : colors.onSurfaceVariant,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _rates(
+    List<Json> rates,
+    int? selected, {
+    required bool existing,
+    required VoidCallback? onAdd,
+  }) {
+    return _column(1, [
+      DefaultTabController(
+        length: CommissionRateType.values.length,
+        initialIndex: _type.index,
+        child: TabBar(
+          onTap: (index) {
+            if (_type.index == index) return;
+            setState(() {
+              _type = CommissionRateType.values[index];
+              _amount.clear();
+            });
+          },
+          tabs: [
+            for (final type in CommissionRateType.values)
+              Tab(text: type.label.tr),
+          ],
+        ),
+      ),
+      if (rates.isEmpty)
+        Expanded(
+          child: ListView(
+            children: [
+              TextField(
+                controller: _amount,
+                keyboardType: TextInputType.numberWithOptions(
+                  decimal: widget.currency == 'USD',
+                ),
+                decoration: InputDecoration(
+                  labelText: '${'commission_rate'.tr} (${widget.currency})',
+                  border: const OutlineInputBorder(),
+                ),
+                onChanged: (_) =>
+                    setState(() => _hasPendingSelection = _employee != null),
+              ),
+            ],
+          ),
+        )
+      else
+        Expanded(
+          child: _choiceGrid(
+            length: rates.length,
+            maxColumns: 2,
+            minWidth: 132,
+            builder: (_, index) {
+              final row = rates[index];
+              return _choiceCard(
+                title: row['label'] as String,
+                subtitle: (row['rate_minor'] as int).toMinorCurrency(
+                  _directory['currency'] as String,
+                ),
+                selected: selected == index,
+                onTap: () => setState(() {
+                  _selectedRates[_type] = _rateKey(row);
+                  _hasPendingSelection = _employee != null;
+                }),
+              );
+            },
+          ),
+        ),
+      FilledButton.tonalIcon(
+        onPressed: onAdd,
+        icon: Icon(existing ? Icons.check : Icons.person_add_alt_1),
+        label: Text(
+          (existing ? 'commission_update_rate' : 'commission_add_employee').tr,
+        ),
+      ),
+    ]);
+  }
+
+  Widget _selected() {
+    final grouped = <String, List<EmployeeCommission>>{};
+    for (final row in _assigned) {
+      (grouped[row.employeeId] ??= []).add(row);
+    }
+    final employees = grouped.values.toList();
+    return _column(2, [
+      Expanded(
+        child: employees.isEmpty
+            ? Center(child: Text('commission_no_selection'.tr))
+            : ListView.separated(
+                itemCount: employees.length,
+                itemBuilder: (_, index) => _selectedCard(employees[index]),
+                separatorBuilder: (_, _) => const SizedBox(height: _cardGap),
+              ),
+      ),
+    ]);
+  }
+
+  Widget _selectedCard(List<EmployeeCommission> rows) {
+    final first = rows.first;
+    final employee = jsonRows(_directory['employees'])
+        .where((row) => row['id'] == first.employeeId)
+        .firstOrNull;
+    final colors = Theme.of(context).colorScheme;
+    final active = _employee?['id'] == first.employeeId;
+    return Card.outlined(
+      margin: EdgeInsets.zero,
+      color: active ? colors.primaryContainer : null,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(
+          color: active ? colors.primary : colors.outlineVariant,
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              spacing: 8,
+              children: [
+                _employeeAvatar(
+                  employee ??
+                      {'id': first.employeeId, 'name': first.employeeName},
+                ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 4,
+                    children: [
+                      Text(
+                        first.employeeName,
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                      for (final row in rows)
+                        Text(
+                          '${row.type.label.tr} · ${row.rate.toMinorCurrency(widget.currency)}',
+                        ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'remove'.tr,
+                  icon: const Icon(Icons.close),
+                  onPressed: () => setState(() {
+                    _assigned.removeWhere(
+                      (row) => row.employeeId == first.employeeId,
+                    );
+                    if (active) {
+                      _employee = null;
+                      _hasPendingSelection = false;
+                      _selectedRates.remove(_type);
+                      _amount.clear();
+                    }
+                  }),
+                ),
+              ],
+            ),
+            if (first.note case final note?) Text(note),
+          ],
+        ),
+      ),
+    );
+  }
+}

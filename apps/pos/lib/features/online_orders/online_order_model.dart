@@ -1,4 +1,17 @@
+import 'package:timezone/timezone.dart' as tz;
+
 import '../../core/pos_api.dart';
+
+DateTime onlineOrderLocalTime(DateTime time, String? timezone) {
+  if (timezone != null) {
+    try {
+      return tz.TZDateTime.from(time, tz.getLocation(timezone));
+    } on tz.LocationNotFoundException {
+      return time.toLocal();
+    }
+  }
+  return time.toLocal();
+}
 
 class OnlineOrder {
   const OnlineOrder(this.data, [this.products = const []]);

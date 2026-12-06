@@ -7,6 +7,7 @@ import '../../core/pos_api.dart';
 import '../../core/register_history_scope.dart';
 import '../../core/sale_types.dart';
 import '../sales/sale/sale_history_entry.dart';
+import '../shifts/shift_report_ticket.dart' show formatShiftReportDate;
 
 enum HistoryColumn {
   reference('sales_reference', 146),
@@ -115,6 +116,10 @@ enum HistorySort {
 String? historySyncStatus(SaleHistoryEntry e) =>
     e.sync?.status ?? e.orderSyncStatus ?? (e.serverOnly ? 'synced' : null);
 String historyDate(DateTime d) => d.toIso8601String().split('T').first;
+
+String historyDateRangeLabel(HistoryDates range) =>
+    '${formatShiftReportDate(DateTime.parse(range.from))} – '
+    '${formatShiftReportDate(DateTime.parse(range.to))}';
 
 class HistoryRow {
   HistoryRow(

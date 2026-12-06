@@ -3,6 +3,7 @@ import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../../shared/dialog_action_bar.dart';
+
 import 'dart:math' as math;
 
 import '../table_plan_controller.dart';
@@ -27,11 +28,6 @@ class TablePlanAppearanceDialog extends StatefulWidget {
 }
 
 class _TablePlanAppearanceDialogState extends State<TablePlanAppearanceDialog> {
-  bool isSelectedPreset(TablePlanBackground preset) {
-    final layout = widget.controller.draft.value;
-    return layout?.image == null && layout?.background == preset;
-  }
-
   bool picking = false;
   String? uploadError;
   Future<void> upload() async {
@@ -110,6 +106,74 @@ class _TablePlanAppearanceDialogState extends State<TablePlanAppearanceDialog> {
     );
     Navigator.pop(context);
   }
+
+  Widget backgroundPresets(TablePlanBackgroundGroup group) => Obx(() {
+    final layout = widget.controller.draft.value;
+    final selected = layout?.image == null ? layout?.background : null;
+    final canEdit = widget.controller.canEdit;
+    final colors = Theme.of(context).colorScheme;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const gap = 8.0;
+        final width = constraints.maxWidth;
+        final columns = width >= 450
+            ? 3
+            : width >= 220
+            ? 2
+            : 1;
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: [
+            for (final preset in TablePlanBackground.values.where(
+              (p) => p.group == group,
+            ))
+              SizedBox(
+                width: (width - gap * (columns - 1)) / columns,
+                child: Semantics(
+                  selected: selected == preset,
+                  child: OutlinedButton(
+                    key: ValueKey('background-${preset.name}'),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.all(8),
+                      side: BorderSide(
+                        width: selected == preset ? 2 : 1,
+                        color: selected == preset
+                            ? colors.primary
+                            : colors.outlineVariant,
+                      ),
+                    ),
+                    onPressed: canEdit
+                        ? () => widget.controller.setBackground(preset)
+                        : null,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 6,
+                      children: [
+                        SizedBox(
+                          height: 42,
+                          width: double.infinity,
+                          child: CustomPaint(
+                            painter: TablePlanBackgroundPainter(
+                              preset,
+                              plain: colors.surfaceContainerLow,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          'table_plan_background_${preset.name}'.tr,
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  });
 
   @override
   Widget build(BuildContext context) => PopScope(
@@ -199,60 +263,17 @@ class _TablePlanAppearanceDialogState extends State<TablePlanAppearanceDialog> {
                     ],
                   );
                 }),
-                Obx(
-                  () => Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final preset in TablePlanBackground.values)
-                        SizedBox(
-                          width: 170,
-                          child: Semantics(
-                            selected: isSelectedPreset(preset),
-                            child: OutlinedButton(
-                              key: ValueKey('background-${preset.name}'),
-                              style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.all(8),
-                                side: BorderSide(
-                                  width: isSelectedPreset(preset) ? 2 : 1,
-                                  color: isSelectedPreset(preset)
-                                      ? Theme.of(context).colorScheme.primary
-                                      : Theme.of(context)
-                                            .colorScheme
-                                            .outlineVariant,
-                                ),
-                              ),
-                              onPressed: widget.controller.canEdit
-                                  ? () =>
-                                        widget.controller.setBackground(preset)
-                                  : null,
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  SizedBox(
-                                    height: 42,
-                                    width: double.infinity,
-                                    child: CustomPaint(
-                                      painter: TablePlanBackgroundPainter(
-                                        preset,
-                                        plain: Theme.of(context)
-                                            .colorScheme
-                                            .surfaceContainerLow,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    'table_plan_background_${preset.name}'.tr,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
+                backgroundPresets(TablePlanBackgroundGroup.classic),
+                Text(
+                  'table_plan_khmer_patterns'.tr,
+                  style: Theme.of(context).textTheme.titleSmall,
                 ),
+                backgroundPresets(TablePlanBackgroundGroup.khmer),
+                Text(
+                  'table_plan_bold_patterns'.tr,
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                backgroundPresets(TablePlanBackgroundGroup.bold),
                 Text(
                   'table_plan_background_advice'.tr,
                   style: Theme.of(context).textTheme.bodySmall,

@@ -119,7 +119,14 @@ class OnlineOrderService extends GetxService with WidgetsBindingObserver {
 
   Future<void> _checkScope() async {
     final setup = register.installation.value;
-    if (setup == null || register.operator.value == null) return;
+    if (setup == null || register.operator.value == null) {
+      _scope = null;
+      _api = null;
+      _generation++;
+      unawaited(_socket?.close());
+      _socket = null;
+      return;
+    }
     String nextDate;
     try {
       nextDate = workingDate;
@@ -201,6 +208,14 @@ class OnlineOrderService extends GetxService with WidgetsBindingObserver {
               unawaited(register.refreshExchangeRate());
               return;
             }
+            if (event['type'] == 'sale.changed') {
+              final setup = register.installation.value;
+              if (event['profile_id'] == setup?.profileId &&
+                  event['branch_id'] == setup?.branchId) {
+                unawaited(register.refreshOnlineSales());
+              }
+              return;
+            }
             if (event['type'] != 'order.submitted' ||
                 !register.posFeatureEnabled('online_order')) {
               return;
@@ -225,6 +240,7 @@ class OnlineOrderService extends GetxService with WidgetsBindingObserver {
       );
       // Reconcile orders placed between starting the HTTP read and subscribing.
       unawaited(refresh());
+      unawaited(register.refreshOnlineSales());
     } catch (_) {
       if (generation == _generation && !isClosed) live.value = false;
       // HTTP polling remains available when a proxy cannot upgrade WebSockets.

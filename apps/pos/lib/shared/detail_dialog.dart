@@ -23,8 +23,9 @@ Future<T?> showResponsiveDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   bool barrierDismissible = true,
+  bool? fullScreen,
 }) {
-  if (usesFullScreenDetail(context)) {
+  if (fullScreen ?? usesFullScreenDetail(context)) {
     return Navigator.of(
       context,
       rootNavigator: true,
@@ -34,6 +35,34 @@ Future<T?> showResponsiveDialog<T>({
     context: context,
     builder: builder,
     barrierDismissible: barrierDismissible,
+  );
+}
+
+Future<T?> showResponsiveForm<T>({
+  required BuildContext context,
+  required Widget Function(BuildContext context, bool bottomSheet) builder,
+}) {
+  if (!usesFullScreenDetail(context)) {
+    return showDialog<T>(
+      context: context,
+      builder: (context) => builder(context, false),
+    );
+  }
+  return showModalBottomSheet<T>(
+    context: context,
+    useRootNavigator: true,
+    useSafeArea: true,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (context) => Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: LayoutBuilder(
+        builder: (context, size) => ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: size.maxHeight * .92),
+          child: builder(context, true),
+        ),
+      ),
+    ),
   );
 }
 
@@ -87,15 +116,55 @@ class ResponsiveFormDialog extends StatelessWidget {
     this.scrollable = false,
     this.constraints,
     this.canPop = true,
+    this.fullScreen,
+    this.bottomSheet = false,
   });
   final Widget title, content;
   final List<Widget> actions;
-  final bool scrollable, canPop;
+  final bool scrollable, canPop, bottomSheet;
+  final bool? fullScreen;
   final BoxConstraints? constraints;
 
   @override
   Widget build(BuildContext context) {
-    if (!usesFullScreenDetail(context)) {
+    if (bottomSheet) {
+      return PopScope(
+        canPop: canPop,
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 16,
+                    children: [
+                      DefaultTextStyle.merge(
+                        style: Theme.of(context).textTheme.titleLarge,
+                        child: title,
+                      ),
+                      content,
+                    ],
+                  ),
+                ),
+              ),
+              if (actions.isNotEmpty) ...[
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: DialogActionBar(children: actions),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+    if (!(fullScreen ?? usesFullScreenDetail(context))) {
       return AlertDialog(
         title: title,
         content: content,

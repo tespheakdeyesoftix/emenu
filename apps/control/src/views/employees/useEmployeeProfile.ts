@@ -1,4 +1,5 @@
-import { computed, onMounted, onScopeDispose, reactive, ref, watch } from "vue";
+import { toast } from "frappe-ui";
+import { computed, onScopeDispose, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type {
   EmployeeOptions,
@@ -13,23 +14,14 @@ import {
   useEmployeeClient,
 } from "./employeeClient";
 
-export function useEmployeeProfile(
+function employeeDraft(
   profile: EmployeeProfile | null,
-  options: EmployeeOptions,
-  onChange: () => void,
-  onClose: () => void,
+  branchChoices: EmployeeOptions["branches"],
 ) {
-  const { t, locale } = useI18n();
-  const client = useEmployeeClient();
-  const id = ref(profile?.id ?? "");
-  const revision = ref(profile?.revision ?? "");
-  const branchChoices = options.branches.filter(
-    (branch) => branch.isActive || profile?.branchIds.includes(branch.id),
-  );
   const initialBranches =
     profile?.branchIds ??
     (branchChoices.length === 1 ? [branchChoices[0].id] : []);
-  const draft = reactive({
+  return {
     employeeCode: profile?.employeeCode ?? "",
     employeeName: profile?.employeeName ?? "",
     branchIds: [...initialBranches],
@@ -46,7 +38,8 @@ export function useEmployeeProfile(
     positionId: profile?.positionId ?? "",
     employmentTypeId: profile?.employmentTypeId ?? "",
     joinDate: profile?.joinDate ?? "",
-    status: profile?.status ?? "active",
+    status: profile?.status ?? ("active" as const),
+    allowPosAssignment: profile?.allowPosAssignment ?? false,
     separationDate: profile?.separationDate ?? "",
     separationReasonId: profile?.separationReasonId ?? "",
     separationNote: profile?.separationNote ?? "",
@@ -58,9 +51,28 @@ export function useEmployeeProfile(
       note: contact.note ?? "",
     })),
     note: profile?.note ?? "",
-  });
+  };
+}
+
+export function useEmployeeProfile(
+  profile: () => EmployeeProfile | null,
+  options: () => EmployeeOptions,
+  onChange: (id: string) => void,
+) {
+  const { t, locale } = useI18n();
+  const client = useEmployeeClient();
+  const initial = profile();
+  const id = ref(initial?.id ?? "");
+  const savedName = ref(initial?.employeeName ?? "");
+  const revision = ref(initial?.revision ?? "");
+  const branchChoices = computed(() =>
+    options().branches.filter(
+      (branch) => branch.isActive || profile()?.branchIds.includes(branch.id),
+    ),
+  );
+  const draft = reactive(employeeDraft(initial, branchChoices.value));
   const canEdit = computed(
-    () => !client.store.isReadOnly && (profile?.canEdit ?? true),
+    () => !client.store.isReadOnly && (profile()?.canEdit ?? true),
   );
   const basicSalary = ref("");
   const basicSalaryCurrency = computed(() => client.store.business.currency);
@@ -68,17 +80,31 @@ export function useEmployeeProfile(
   const formError = ref("");
   const photoError = ref("");
   const selectedManager = ref<EmployeeReference | null>(
-    profile?.reportsTo ?? null,
+    initial?.reportsTo ?? null,
   );
   const managerChanged = ref(false);
   const managerQuery = ref("");
   const managerMatches = ref<EmployeeReference[]>([]);
   const managerLoading = ref(false);
   const photoURL = ref("");
-  const hasPhoto = ref(Boolean(profile?.hasPhoto));
+  const hasPhoto = ref(Boolean(initial?.hasPhoto));
   const pendingPhoto = ref<Blob>();
   const removePhoto = ref(false);
+  const formSnapshot = () =>
+    JSON.stringify([
+      draft,
+      selectedManager.value?.id ?? null,
+      basicSalary.value,
+    ]);
+  const savedForm = ref(formSnapshot());
+  const dirty = computed(
+    () =>
+      savedForm.value !== formSnapshot() ||
+      !!pendingPhoto.value ||
+      removePhoto.value,
+  );
   let photoPreview = "";
+  let photoRequest: AbortController | undefined;
   let managerRequest: AbortController | undefined;
   const controller = new AbortController();
   const previewURL = computed(() => (removePhoto.value ? "" : photoURL.value));
@@ -154,20 +180,49 @@ export function useEmployeeProfile(
     photoURL.value = photoPreview;
   }
 
-  onMounted(async () => {
-    if (!hasPhoto.value) return;
-    try {
-      const result = await client.photo(id.value, controller.signal);
-      if (!controller.signal.aborted && !pendingPhoto.value) setPreview(result);
-    } catch (error) {
-      if (!controller.signal.aborted)
-        photoError.value = employeeError(
-          error,
-          t("employee.photoLoadFailed"),
-          locale.value,
-        );
-    }
-  });
+  watch(
+    profile,
+    async (current, previous, onCleanup) => {
+      if (previous !== undefined) {
+        id.value = current?.id ?? "";
+        savedName.value = current?.employeeName ?? "";
+        revision.value = current?.revision ?? "";
+        Object.assign(draft, employeeDraft(current, branchChoices.value));
+        basicSalary.value = "";
+        selectedManager.value = current?.reportsTo ?? null;
+        managerChanged.value = false;
+        managerQuery.value = "";
+        formError.value = "";
+        photoError.value = "";
+        hasPhoto.value = Boolean(current?.hasPhoto);
+        pendingPhoto.value = undefined;
+        removePhoto.value = false;
+        setPreview();
+        savedForm.value = formSnapshot();
+      }
+      if (!current?.hasPhoto) return;
+      const request = new AbortController();
+      photoRequest = request;
+      onCleanup(() => request.abort());
+      try {
+        const result = await client.photo(current.id, request.signal);
+        if (
+          !request.signal.aborted &&
+          !pendingPhoto.value &&
+          !removePhoto.value
+        )
+          setPreview(result);
+      } catch (error) {
+        if (!request.signal.aborted)
+          photoError.value = employeeError(
+            error,
+            t("employee.photoLoadFailed"),
+            locale.value,
+          );
+      }
+    },
+    { immediate: true },
+  );
   onScopeDispose(() => {
     controller.abort();
     managerRequest?.abort();
@@ -226,11 +281,15 @@ export function useEmployeeProfile(
       );
       id.value = result.id;
       revision.value = result.revision;
-      onChange();
+      savedName.value = draft.employeeName.trim();
+      basicSalary.value = "";
+      managerChanged.value = false;
+      savedForm.value = formSnapshot();
       if (pendingPhoto.value || removePhoto.value) {
+        photoRequest?.abort();
         try {
           const photo = pendingPhoto.value;
-          await client.store.request(
+          const result = await client.store.request(
             `${employeeEndpoint}/${id.value}/photo?revision=${revision.value}`,
             photo
               ? {
@@ -240,12 +299,16 @@ export function useEmployeeProfile(
                 }
               : { method: "DELETE" },
           );
+          revision.value = result.revision;
+          hasPhoto.value = result.hasPhoto;
+          pendingPhoto.value = undefined;
+          removePhoto.value = false;
         } catch {
           photoError.value = t("employee.photoSaveFailed");
-          return;
         }
       }
-      onClose();
+      onChange(id.value);
+      if (!photoError.value) toast.success(t("employee.saved"));
     } catch (error) {
       formError.value = employeeError(
         error,
@@ -263,6 +326,8 @@ export function useEmployeeProfile(
     basicSalary,
     basicSalaryCurrency,
     id,
+    savedName,
+    dirty,
     branchChoices,
     canEdit,
     saving,

@@ -35,6 +35,7 @@ class SaleListService extends GetxService {
   bool _active = false;
   late final register = sales.register;
   Worker? _contextWorker;
+  Worker? _saleWorker;
   Timer? _timer;
   StreamSubscription<RegisterHistory>? _watch;
   RegisterHistoryScope? _scope;
@@ -59,6 +60,7 @@ class SaleListService extends GetxService {
       register.paired,
     ], (_) => _updateScope());
     _updateScope();
+    _saleWorker = ever(register.saleRefreshRevision, (_) => unawaited(refresh()));
     _timer = Timer.periodic(const Duration(seconds: 5), (_) {
       _updateScope();
       if (register.paired.value) unawaited(_loadPaired());
@@ -356,7 +358,9 @@ class SaleListService extends GetxService {
   bool isCurrent(Object generation) => _current(generation);
   bool get partial => _localUnavailable || _serverUnavailable;
   bool get loading =>
-      rows.isEmpty && ((_local == null && !_localUnavailable) || loadingServer);
+      _scope != null &&
+      rows.isEmpty &&
+      ((_local == null && !_localUnavailable) || loadingServer);
   bool get loadingServer => _readingServer && _server.isEmpty && !partial;
   List<SaleHistoryEntry>? _cachedRows;
   bool isPendingOrder(SaleHistoryEntry entry) => const {
@@ -404,6 +408,8 @@ class SaleListService extends GetxService {
     _timer = null;
     _contextWorker?.dispose();
     _contextWorker = null;
+    _saleWorker?.dispose();
+    _saleWorker = null;
     unawaited(_watch?.cancel());
     _watch = null;
   }

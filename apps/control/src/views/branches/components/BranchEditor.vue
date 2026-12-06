@@ -5,8 +5,8 @@
     size="large"
     mobile-fullscreen
     fit-viewport
-    :close-on-backdrop="!saving"
-    @close="requestClose"
+    :close-on-backdrop="!editorSaving"
+    @close="closeBranch"
   >
     <LoadingText
       v-if="loading"
@@ -20,13 +20,19 @@
       :title="error"
       :primary-action="{ label: t('common.tryAgain'), onClick: load }"
     />
-    <form
+    <SettingsTabs
       v-else-if="record && settings && information"
-      id="branch-settings-form"
-      novalidate
-      @submit.prevent="save"
+      :model-value="tab"
+      :tabs="tabs"
+      :label="t('branches.title')"
+      @update:model-value="selectTab"
     >
-      <SettingsTabs v-model="tab" :tabs="tabs" :label="t('branches.title')">
+      <form
+        v-show="branchFormTab"
+        id="branch-settings-form"
+        novalidate
+        @submit.prevent="save"
+      >
         <TabPanel
           value="info"
           as="section"
@@ -63,22 +69,47 @@
             />
           </fieldset>
         </TabPanel>
-      </SettingsTabs>
-      <Alert
-        v-if="saveError"
-        class="mt-4"
-        theme="red"
-        :title="saveError"
-        role="alert"
-      />
-    </form>
+        <Alert
+          v-if="saveError"
+          class="mt-4"
+          theme="red"
+          :title="saveError"
+          role="alert"
+        />
+      </form>
+      <TabPanel value="classification" as="section">
+        <BranchSettingsSummary :record="record" kind="classification" />
+      </TabPanel>
+      <TabPanel value="ordering" as="section">
+        <BranchSettingsSummary :record="record" kind="ordering" />
+      </TabPanel>
+      <TabPanel v-if="hasTab('pos-features')" value="pos-features" as="section">
+        <BranchSettingsSummary :record="record" kind="pos-features" />
+      </TabPanel>
+      <TabPanel v-if="hasTab('shifts')" value="shifts" as="section">
+        <AttendanceShiftSettingsView
+          v-if="tab === 'shifts'"
+          :fixed-branch-id="branchId"
+        />
+      </TabPanel>
+      <TabPanel v-if="hasTab('commissions')" value="commissions" as="section">
+        <SpaCommissionRatesPanel
+          v-if="tab === 'commissions'"
+          ref="commissionPanel"
+          :branch-id="branchId"
+        />
+      </TabPanel>
+    </SettingsTabs>
     <template #footer>
       <div class="flex justify-end gap-2">
-        <Button variant="subtle" :disabled="saving" @click="requestClose">{{
-          t("common.close")
-        }}</Button>
         <Button
-          v-if="record && !error"
+          variant="subtle"
+          :disabled="editorSaving"
+          @click="closeBranch"
+          >{{ t("common.close") }}</Button
+        >
+        <Button
+          v-if="record && !error && branchFormTab"
           variant="solid"
           type="submit"
           form="branch-settings-form"
@@ -109,10 +140,14 @@
 </template>
 <script setup lang="ts">
 import { Alert, Button, LoadingText, TabPanel } from "frappe-ui";
+import { computed, ref } from "vue";
 import ModalPanel from "../../../components/ModalPanel.vue";
 import SettingsTabs from "../../../components/SettingsTabs.vue";
 import PosTaxRulesEditor from "../../../components/PosTaxRulesEditor.vue";
 import BranchInfo from "./BranchInfo.vue";
+import BranchSettingsSummary from "./BranchSettingsSummary.vue";
+import AttendanceShiftSettingsView from "../../employees/AttendanceShiftSettingsView.vue";
+import SpaCommissionRatesPanel from "../../employees/SpaCommissionRatesPanel.vue";
 import { useBranchEditor } from "../composables/useBranchEditor";
 import type { BranchSummary } from "../branch";
 import { branchTaxModes } from "../../../../../../shared/branchTaxSettings";
@@ -143,4 +178,22 @@ const {
   (branch) => emit("saved", branch),
   props.initialTab,
 );
+const branchFormTab = computed(
+  () => tab.value === "info" || tab.value === "tax",
+);
+const hasTab = (id: string) => tabs.value.some((item) => item.id === id);
+const commissionPanel = ref<InstanceType<typeof SpaCommissionRatesPanel>>();
+const editorSaving = computed(
+  () => saving.value || Boolean(commissionPanel.value?.saving),
+);
+async function selectTab(id: string) {
+  if (id === tab.value) return;
+  if ((await commissionPanel.value?.confirmDiscard()) === false) return;
+  tab.value = id;
+}
+function closeBranch() {
+  if (editorSaving.value) return;
+  if (commissionPanel.value?.dirty) discardOpen.value = true;
+  else requestClose();
+}
 </script>

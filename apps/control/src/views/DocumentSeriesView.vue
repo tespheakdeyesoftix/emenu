@@ -1,12 +1,7 @@
 <template>
   <PageHeader :title="t('nav.documentSeries')">
-    <ResponsiveActionButton
-      icon="lucide-plus"
-      :label="t('documentSeries.add')"
-      variant="solid"
-      size="lg"
-      :disabled="store.isReadOnly"
-      @click="edit()"
+    <PageCreateActions
+      :actions="[{ label: t('documentSeries.add'), disabled: store.isReadOnly, onClick: () => edit() }]"
     />
   </PageHeader>
   <section class="card overflow-hidden" :aria-busy="loading">
@@ -286,7 +281,6 @@
   />
 </template>
 <script setup lang="ts">
-import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -308,6 +302,7 @@ import {
   type ManagedDocumentSeries,
 } from "../../../../shared/managedDocumentSeries";
 import PageHeader from "../components/PageHeader.vue";
+import PageCreateActions from "../components/PageCreateActions.vue";
 import ModalPanel from "../components/ModalPanel.vue";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
 import { ControlRequestError, useAdminStore } from "../stores/admin";

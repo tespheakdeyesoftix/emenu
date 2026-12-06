@@ -1,10 +1,11 @@
 <template>
   <PageHeader :title="t('salesDashboard.title')">
-    <Button id="dashboard-print-button" variant="outline" size="lg" icon="lucide-printer" :aria-label="t('saleSummary.print.action')" :title="t('saleSummary.print.action')" aria-haspopup="dialog" :aria-expanded="print.optionsOpen||print.previewOpen" :disabled="!report||loading||!!error" @click="print.openOptions" />
+    <Button id="dashboard-print-button" variant="outline" size="lg" icon="lucide-printer" :aria-label="t('saleSummary.print.action')" :title="t('saleSummary.print.action')" aria-haspopup="dialog" :aria-expanded="print.optionsOpen||print.previewOpen" :disabled="!report||loading||!!error" @click="print.openOptions"  class="hidden md:inline-flex" />
     <Tooltip :text="report ? t('salesDashboard.updated', { time: time(report.meta.generated_at) }) + ' · ' + t('salesDashboard.autoRefresh') : t('salesDashboard.refresh')"><Button variant="ghost" size="lg" :loading="loading" :aria-label="t('salesDashboard.refresh')" @click="load"><template #prefix><RefreshCw :size="16" /></template></Button></Tooltip>
-    <Button v-if="canViewSales" variant="solid" size="lg" :route="salesRoute()"><template #prefix><ReceiptText :size="16" /></template>{{ t('nav.salesList') }}</Button>
+    <Button v-if="canViewSales" variant="solid" size="lg" :route="salesRoute()"  class="hidden md:inline-flex" ><template #prefix><ReceiptText :size="16" /></template>{{ t('nav.salesList') }}</Button>
     <Dropdown :options="pageActions" align="end"><Button variant="ghost" size="lg" icon="lucide-ellipsis" :aria-label="t('common.moreActions')" /></Dropdown>
   </PageHeader>
+  
   <div class="space-y-5 pb-8">
     <div class="flex items-center gap-2 md:hidden">
       <Select class="min-w-0 flex-1" size="lg" variant="outline" :model-value="activePreset || 'custom'" :options="presetOptions" :aria-label="t('salesDashboard.businessDate')" @update:model-value="chooseMobilePreset" />

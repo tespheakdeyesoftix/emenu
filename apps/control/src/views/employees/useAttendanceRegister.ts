@@ -26,7 +26,7 @@ const hasLeave = (row: AttendanceDay, shiftId: string) =>
   row.onLeaveAllDay || row.onLeaveShifts.some((shift) => shift.id === shiftId);
 const canBulkMark = (row: AttendanceDay, shiftId: string) =>
   row.canEdit &&
-  row.scheduledShiftIds.includes(shiftId) &&
+  (row.canBackfill || row.scheduledShiftIds.includes(shiftId)) &&
   !hasLeave(row, shiftId);
 
 export function useAttendanceRegister() {
@@ -286,7 +286,8 @@ export function useAttendanceRegister() {
       !store.isReadOnly &&
       row.canEdit &&
       !hasLeave(row, column.id) &&
-      ((column.isActive && row.scheduledShiftIds.includes(column.id)) ||
+      ((column.isActive &&
+        (row.canBackfill || row.scheduledShiftIds.includes(column.id))) ||
         row.shifts.some((shift) => shift.shiftId === column.id))
     );
   }
@@ -314,6 +315,11 @@ export function useAttendanceRegister() {
     return save(attendancePath("/attendance/bulk"), "POST", {
       branchId: filters.value.branchId,
       workDate: filters.value.workDate,
+      backfill: rows.value.some(
+        (row) =>
+          row.canBackfill &&
+          records.some((record) => record.employeeId === row.id),
+      ),
       records,
       ...(wholeDayOff ? { mark: "day_off", marksOnly: true } : {}),
     });

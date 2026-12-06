@@ -17,22 +17,17 @@ const triggerProps = computed(() => ({
 }));
 </script>
 <template>
-  <div v-if="c.canChoose.value || (iconOnly && c.store.loaded && c.selected.value)">
-    <template v-if="iconOnly">
-      <Button
-        v-if="c.canChoose.value"
-        v-bind="triggerProps"
-        variant="ghost"
-        size="lg"
-        icon="lucide-store"
-        :title="triggerProps['aria-label']"
-        class="workspace-branch-icon !size-10"
-        @click="c.show"
-      />
-      <span v-else class="workspace-branch-icon grid size-10 place-items-center text-ink-gray-5" aria-hidden="true">
-        <Store :size="20" />
-      </span>
-    </template>
+  <div v-if="c.canChoose.value">
+    <Button
+      v-if="iconOnly"
+      v-bind="triggerProps"
+      variant="ghost"
+      size="lg"
+      icon="lucide-store"
+      :title="triggerProps['aria-label']"
+      class="workspace-branch-icon !size-10"
+      @click="c.show"
+    />
     <Popover
       v-else
       trigger="manual"
@@ -101,7 +96,7 @@ const triggerProps = computed(() => ({
       </div>
     </Popover>
     <BottomSheet
-      v-if="c.canChoose.value && (iconOnly || c.mobile.value)"
+      v-if="iconOnly || c.mobile.value"
       :open="c.open.value"
       :title="c.t('workspaceBranch.choose')"
       @update:open="

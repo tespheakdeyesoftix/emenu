@@ -207,6 +207,53 @@ void main() {
         .load();
   });
 
+  for (final locale in [const Locale('en'), const Locale('km')]) {
+    testWidgets('compact shift fits large ${locale.languageCode} text', (
+      tester,
+    ) async {
+      final db = RegisterDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      addTearDown(Get.reset);
+      final register = _ShiftRegister(db, showClosingAmounts: true);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 800);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(GetMaterialApp(
+        translations: PosTranslations(),
+        locale: locale,
+        theme: AppTheme.light,
+        supportedLocales: const [Locale('en'), Locale('km')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: const TextScaler.linear(1.5),
+          ),
+          child: child!,
+        ),
+        home: ShiftView(register),
+      ));
+      await tester.pumpAndSettle();
+
+      for (final key in [
+        'shift_current_short',
+        'shift_pending_short',
+        'shift_reports',
+      ]) {
+        final tab = find.widgetWithText(TextButton, key.tr).hitTestable();
+        expect(tab, findsOneWidget);
+        expect(tester.getSize(tab).height, greaterThanOrEqualTo(48));
+      }
+      expect(find.text('12/11/2026').hitTestable(), findsOneWidget);
+      expect(find.text('close_shift'.tr).hitTestable(), findsOneWidget);
+      expect(find.text('shift_summary'.tr).hitTestable(), findsOneWidget);
+      expect(find.text('shift_current'.tr), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    });
+  }
+
   testWidgets(
     'pulling the current shift refreshes the register',
     (tester) async {
@@ -335,17 +382,29 @@ void main() {
         await tester.tap(open);
         await tester.pumpAndSettle();
         final form = find.byType(ResponsiveFormDialog);
-        expectShiftPresentation(tester, form, size);
-        expect(find.descendant(of: form, matching: find.byType(BackButton)),
-            size.width < 600 ? findsOneWidget : findsNothing);
-        expect(find.widgetWithText(TextButton, 'Back'),
-            size.width < 600 ? findsNothing : findsOneWidget);
+        final mobile = size.width < 600;
+        if (mobile) {
+          expect(ModalRoute.of(tester.element(form)), isA<ModalBottomSheetRoute<dynamic>>());
+          expect(tester.getRect(form).bottom, closeTo(size.height, 1));
+        } else {
+          expectShiftPresentation(tester, form, size);
+        }
+        expect(find.widgetWithText(TextButton, 'Back'), findsOneWidget);
         await tester.enterText(find.widgetWithText(TextField, 'Amount'), '2.50');
+        final save = find.widgetWithText(FilledButton, 'Save');
+        if (mobile) {
+          tester.view.viewInsets = const FakeViewPadding(bottom: 310);
+          await tester.pumpAndSettle();
+          expect(save.hitTestable(), findsOneWidget);
+          expect(tester.getRect(save).bottom, lessThanOrEqualTo(size.height - 310));
+          tester.view.resetViewInsets();
+          await tester.pumpAndSettle();
+        }
         await tester.tap(find.text('Reason'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('shift_reason_$code'.tr).last);
         await tester.pumpAndSettle();
-        await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+        await tester.tap(save);
         await tester.pumpAndSettle();
         expect(form, findsNothing);
         expect(controller.closingInput, {
@@ -724,18 +783,25 @@ void main() {
       await tester.pumpAndSettle();
       final closeDay = find.widgetWithText(FilledButton, 'close_working_day'.tr);
       expect(closeDay, findsNothing);
+      expect(find.text('12/11/2026'), findsOneWidget);
       final open = find.descendant(
         of: find.ancestor(
           of: find.text('working_day'.tr),
           matching: find.byType(SurfaceCard),
         ),
-        matching: find.widgetWithText(TextButton, 'report'.tr),
+        matching: size.width < 600
+            ? find.byTooltip('shift_day_report'.tr)
+            : find.widgetWithText(TextButton, 'report'.tr),
       );
       await tester.ensureVisible(open);
       await tester.tap(open);
       await tester.pumpAndSettle();
       final review = find.byType(ShiftDayReview);
       expectShiftPresentation(tester, review, size);
+      expect(
+        find.descendant(of: review, matching: find.text('12/11/2026')),
+        findsOneWidget,
+      );
       expect(find.text('shift_day_report'.tr), findsOneWidget);
       expect(find.text('shift_day_blocked'.tr), findsOneWidget);
       expect(find.text('shift_resolve_open_shift'.tr), findsOneWidget);

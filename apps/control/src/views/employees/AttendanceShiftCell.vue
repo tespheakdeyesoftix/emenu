@@ -1,9 +1,30 @@
 <template>
   <div class="inline-flex items-center gap-1.5 whitespace-nowrap">
-    <Badge size="sm" :theme="statusTheme[status]" :label="statusLabel" />
+    <template v-if="showQuickMarks">
+      <Button
+        v-for="mark in quickMarks"
+        :key="mark"
+        type="button"
+        size="sm"
+        variant="outline"
+        :theme="statusTheme[mark]"
+        :label="t(`attendance.${mark}`)"
+        :aria-label="
+          t('attendance.setShiftMark', {
+            employee,
+            shift,
+            status: t(`attendance.${mark}`),
+          })
+        "
+        :disabled="disabled"
+        @click="emit('mark', mark)"
+      />
+    </template>
+    <Badge v-else size="sm" :theme="statusTheme[status]" :label="statusLabel" />
     <Dropdown v-if="editable" :options="options" align="start">
       <template #trigger>
         <Button
+          type="button"
           size="sm"
           variant="ghost"
           icon="lucide-ellipsis"
@@ -44,12 +65,17 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ mark: [status: AttendanceMark] }>();
 const { t } = useI18n();
-const statusLabel = computed(() => t(`attendance.${props.status}`));
-const options = computed(() =>
-  attendanceMarks.map((status) => ({
-    label: t(`attendance.${status}`),
-    selected: status === props.status,
-    onClick: () => emit("mark", status),
-  })),
+const quickMarks = ["present", "absent"] as const;
+const showQuickMarks = computed(
+  () => props.editable && props.status === "unmarked",
 );
+const statusLabel = computed(() => t(`attendance.${props.status}`));
+const options = computed(() => {
+  const marks = showQuickMarks.value ? (["day_off"] as const) : attendanceMarks;
+  return marks.map((mark) => ({
+    label: t(`attendance.${mark}`),
+    selected: props.status === mark,
+    onClick: () => emit("mark", mark),
+  }));
+});
 </script>

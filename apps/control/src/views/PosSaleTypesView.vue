@@ -1,15 +1,7 @@
 <template>
   <PageHeader :title="t('nav.posSaleTypes')">
-    <ResponsiveActionButton
-      icon="lucide-plus"
-      :label="t('saleTypes.add')"
-      size="lg"
-      :disabled="loading || saving || store.isReadOnly || types.length >= 50"
-      @click="
-        newName = '';
-        newRequireTable = false;
-        adding = true;
-      "
+    <PageCreateActions
+      :actions="[{ label: t('saleTypes.add'), variant: 'subtle', disabled: loading || saving || store.isReadOnly || types.length >= 50, onClick: () => { newName = ''; newRequireTable = false; adding = true; } }]"
     />
     <Button
       size="lg"
@@ -123,7 +115,6 @@
 </template>
 
 <script setup lang="ts">
-import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import {
   Alert,
@@ -138,6 +129,7 @@ import { useI18n } from "vue-i18n";
 import type { SaleType } from "../../../../shared/saleTypes";
 import { ControlRequestError, useAdminStore } from "../stores/admin";
 import PageHeader from "../components/PageHeader.vue";
+import PageCreateActions from "../components/PageCreateActions.vue";
 import ModalPanel from "../components/ModalPanel.vue";
 const { t, locale } = useI18n();
 const store = useAdminStore();

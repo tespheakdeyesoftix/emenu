@@ -321,6 +321,12 @@ extension SaleMethods on SaleController {
       service.message.value = 'PRICE_CHANGED';
       return false;
     }
+    if (service.cart.where((line) => line.needsEmployee).firstOrNull
+        case final line?) {
+      selectedLine.value = line;
+      await assignEmployee(context, line, requiredForPayment: true);
+      return false;
+    }
     if (total > 0 && service.quotePaymentTypes.isEmpty) {
       service.message.value = 'PAYMENT_TYPE_REQUIRED';
       return false;
@@ -412,6 +418,8 @@ extension SaleMethods on SaleController {
         }
       case CartAction.note:
         await editItemNote(context, line);
+      case CartAction.delete:
+        await deleteLine(context, line);
       case CartAction.discount:
         if (!service.allowsAction('allow_discount_on_item')) {
           service.message.value = 'PERMISSION_DENIED';
@@ -422,6 +430,108 @@ extension SaleMethods on SaleController {
         } else {
           await editDiscount(context, line);
         }
+    }
+  }
+
+  Future<void> assignEmployee(
+    BuildContext context,
+    CartLine line, {
+    bool requiredForPayment = false,
+  }) async {
+    if (!service.canEditEmployeeAssignments || !service.cart.contains(line)) {
+      return;
+    }
+    final cached = service.context['employee_assignment'];
+    final actor = service.operator.value?.id;
+    final profile = service.installation.value?.profileId;
+    final remote = actor != null && profile != null && service.online.value;
+    if (cached is! Json && !remote) {
+      service.message.value = 'EMPLOYEE_DIRECTORY_UNAVAILABLE';
+      return;
+    }
+    final generation = service.billGeneration;
+    final bill = service.activeBillId;
+    final lineKey = line.order['line_key'] as String?;
+    final directory = cached is Json ? cached : <String, dynamic>{};
+    final availableToday = directory['work_date'] is String &&
+        directory['work_date'] == registerLocalDate(service.context, DateTime.now());
+    final unavailable = <String>{
+      for (final other in service.cart)
+        if (!identical(other, line) && !other.voided)
+          for (final row in other.commissions ?? const <EmployeeCommission>[])
+            row.employeeId,
+      for (final held in service.heldBills)
+        if (held.id != bill)
+          for (final other in jsonRows(jsonObjectFromString(held.payload)['lines']))
+            if (other['status'] != 'void')
+              for (final row in jsonRows(other['commissions']))
+                if (row['employee_id'] case final String id) id,
+    };
+    final register = service.register;
+    Future<T> read<T>(Future<T> Function(String) request) => register.access
+        .withSession(register.api, actor!, request, profileId: profile);
+
+    final assigned = await showResponsiveDialog<List<EmployeeCommission>>(
+      context: context,
+      builder: (_) => AssignEmployeeDialog(
+        portion: line.portion,
+        directory: availableToday ? directory : {...directory, 'employees': []},
+        refreshDirectory: remote
+            ? () => read((token) => register.api.request(
+                ApiEndpoint.employeeAssignments,
+                token: token,
+                query: {
+                  if (bill != null && lineKey != null) ...{
+                    'sale_id': bill,
+                    'line_key': lineKey,
+                  },
+                },
+              ))
+            : null,
+        loadPhoto: remote ? (id) async => employeeAssignmentPhoto(id) : null,
+        unavailableEmployeeIds: unavailable,
+        currency: service.currency,
+        exchangeRate: service.exchangeRate,
+        initial: line.commissions ?? const [],
+        requiredForPayment: requiredForPayment,
+      ),
+    );
+    if (context.mounted && !isClosed && assigned != null &&
+        actor == service.operator.value?.id && generation == service.billGeneration) {
+      saveEmployeeAssignments(line, assigned);
+    }
+  }
+
+  Future<Uint8List?>? employeeAssignmentPhoto(String id) {
+    final setup = service.installation.value;
+    final actor = service.operator.value;
+    if (setup == null || actor == null) return null;
+    final key = (setup.apiOrigin, setup.profileId, actor.id, id);
+    final cached = _employeePhotos[key];
+    if (cached != null || !service.online.value) return cached;
+    if (_employeePhotos.length >= 60) {
+      _employeePhotos.remove(_employeePhotos.keys.first);
+    }
+    final register = service.register;
+    return _employeePhotos[key] = () async {
+      try {
+        return await register.access.withSession(
+          register.api,
+          actor.id,
+          (token) => register.api.assignmentEmployeePhoto(token, id),
+          profileId: setup.profileId,
+        );
+      } on PosApiError catch (error) {
+        if (error.status == 0) _employeePhotos.remove(key);
+        return null;
+      }
+    }();
+  }
+
+  void saveEmployeeAssignments(CartLine original, List<EmployeeCommission> assignments) {
+    final updated = service.replaceEmployeeAssignments(original, assignments);
+    if (updated != null && identical(selectedLine.value, original)) {
+      selectedLine.value = updated;
     }
   }
 

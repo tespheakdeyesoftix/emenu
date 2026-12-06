@@ -1,4 +1,4 @@
-import { issueDocuments } from "./posDocumentNumbers";
+import { issueRegisterDocument } from "./posDocumentNumbers";
 import { posExchangeRateString } from './currencyExchanges';
 import { requirePosPermission } from "./posPermissions";
 import {
@@ -378,7 +378,7 @@ export async function writeDay(
           actor,
           context.storeImport?.baseCurrency ?? identity.currency,
         ),
-        issueDocuments(context, "working_day", context.localDate, [{ id: day, claim: command.body.document_claim }]),
+        ...issueRegisterDocument(context, "working_day", context.localDate, day, command.body),
       ],
       dayResult(day),
     );
@@ -646,7 +646,7 @@ export async function writeShift(
     return command.commit(
       201,
       openGuard(day, null),
-      [...writes, issueDocuments(context, "cashier_shift", day?.business_date ?? context.localDate, [{ id: shift, claim: command.body.document_claim }])],
+      [...writes, ...issueRegisterDocument(context, "cashier_shift", day?.business_date ?? context.localDate, shift, command.body)],
       shiftResult(shift),
     );
   }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../shared/detail_dialog.dart' show usesFullScreenDetail;
 import '../../shared/dialog_action_bar.dart';
 import '../../core/pos_api.dart';
 import '../register/register_controller.dart';
@@ -12,6 +13,8 @@ import 'online_order_mapping.dart';
 import 'widgets/online_order_detail_dialog_widget.dart';
 
 part 'online_order_method.dart';
+
+enum OnlineOrderDetailResult { close, review, sell, bill }
 
 class OnlineOrderController extends GetxController {
   OnlineOrderController(this.service);

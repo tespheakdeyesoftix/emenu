@@ -31,7 +31,22 @@ export function useBranchEditor(
   const tabs = computed(() => [
     { id: "info", label: t("branches.info") },
     { id: "tax", label: t("branches.taxRules") },
+    { id: "classification", label: t("branches.businessType") },
+    { id: "ordering", label: t("branches.ordering") },
+    ...(record.value?.pos_features && store.canAccessPage("posProfiles")
+      ? [{ id: "pos-features", label: t("branches.posFeatures") }]
+      : []),
+    ...(store.canAccessPage("employeeShiftSettings")
+      ? [{ id: "shifts", label: t("nav.employeeShiftSettings") }]
+      : []),
+    ...(record.value?.branch.isActive &&
+    store.canAccessPage("employeeSpaCommissionRates")
+      ? [{ id: "commissions", label: t("nav.employeeSpaCommissionRates") }]
+      : []),
   ]);
+  watch(tabs, (items) => {
+    if (!items.some(({ id }) => id === tab.value)) tab.value = "info";
+  });
   const taxDirty = computed(() =>
     Boolean(
       record.value &&

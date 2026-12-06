@@ -14,14 +14,34 @@
     >
       <template #prefix><Search :size="16" aria-hidden="true" /></template>
     </TextInput>
-    <div class="flex flex-wrap items-center gap-2" aria-live="polite">
-      <span class="text-sm text-ink-gray-6">{{
-        t("attendance.selected", { count: selected.length })
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="text-sm text-ink-gray-6" aria-live="polite">{{
+        allEmployees
+          ? excludedIds.length
+            ? t("attendance.allEmployeesExcept", { count: excludedIds.length })
+            : t("attendance.allEmployeesSelected")
+          : t("attendance.selected", { count: selected.length })
       }}</span>
-      <span v-if="atLimit" class="text-sm text-ink-gray-6">{{
-        t("attendance.bulkShiftLimit", { count: maxBulkShiftEmployees })
-      }}</span>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        :label="
+          t(
+            allEmployees
+              ? 'attendance.clearEmployeeSelection'
+              : 'attendance.selectAllBranchEmployees',
+          )
+        "
+        :disabled="
+          disabled || (!allEmployees && (loading || (!people.length && !query)))
+        "
+        @click="emit('selectAll')"
+      />
     </div>
+    <p v-if="atLimit" class="m-0 text-sm text-ink-gray-6">
+      {{ t("attendance.bulkShiftLimit", { count: maxBulkShiftEmployees }) }}
+    </p>
     <ul
       v-if="selected.length"
       class="m-0 flex max-h-24 list-none flex-wrap gap-2 overflow-auto p-0"
@@ -63,7 +83,11 @@
         <li v-for="employee in people" :key="employee.id" class="px-3 py-2">
           <Checkbox
             :label="`${employee.name} · ${employee.code}`"
-            :model-value="selectedIds.has(employee.id)"
+            :model-value="
+              allEmployees
+                ? !excluded.has(employee.id)
+                : selectedIds.has(employee.id)
+            "
             :disabled="disabled || (atLimit && !selectedIds.has(employee.id))"
             @update:model-value="emit('toggle', employee, Boolean($event))"
           />
@@ -101,6 +125,8 @@ import type { EmployeeReference } from "../../../../../shared/employees";
 const props = defineProps<{
   people: EmployeeReference[];
   selected: EmployeeReference[];
+  allEmployees: boolean;
+  excludedIds: string[];
   loading: boolean;
   error: string;
   hasMore: boolean;
@@ -108,6 +134,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   toggle: [employee: EmployeeReference, checked: boolean];
+  selectAll: [];
 }>();
 const query = defineModel<string>("query", { required: true });
 const page = defineModel<number>("page", { required: true });
@@ -115,5 +142,8 @@ const { t } = useI18n();
 const selectedIds = computed(
   () => new Set(props.selected.map((employee) => employee.id)),
 );
-const atLimit = computed(() => props.selected.length >= maxBulkShiftEmployees);
+const excluded = computed(() => new Set(props.excludedIds));
+const atLimit = computed(
+  () => !props.allEmployees && props.selected.length >= maxBulkShiftEmployees,
+);
 </script>

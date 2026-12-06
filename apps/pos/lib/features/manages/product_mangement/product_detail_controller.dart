@@ -84,6 +84,7 @@ class ProductDetailController extends GetxController {
     'allow_append_quantity': 'pd_append',
     'is_open_quantity': 'pd_open_qty',
     'is_open_price': 'pd_open_price',
+    'require_select_employee': 'cart_require_employee',
   };
 
   Future<void> setPosOption(String option, bool value) async {

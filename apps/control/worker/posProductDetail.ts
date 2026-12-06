@@ -17,7 +17,7 @@ export type ProductEditing = {
   publicMenuVersionStatement(db: D1Database, business: string): D1PreparedStatement;
 };
 
-const flags = ["allow_discount","allow_change_price","is_open_product","allow_free","allow_append_quantity","is_open_quantity","is_open_price"];
+const flags = ["allow_discount","allow_change_price","is_open_product","allow_free","allow_append_quantity","is_open_quantity","is_open_price","require_select_employee"];
 const revisionFields = ["updated_at","code","name","name_km","name_en","name_zh","description","category_id","revenue_group",
   "unit","sort_order","rating","price_cents","max_price","portions_json","modifier_groups_json","image_url","primary_media_id",
   "is_available","is_featured","allow_send_to_kitchen",...flags];
@@ -164,7 +164,10 @@ export async function productDetail(request: Request, env: Env, ctx: PosContext,
       break;
     }
     case "pos":
-      for (const key of flags) updates[key]=flag(draft[key]);
+      for (const key of flags) {
+        if (key === "require_select_employee" && !Object.hasOwn(draft, key)) continue;
+        updates[key]=flag(draft[key]);
+      }
       break;
     case "printers": {
       updates.allow_send_to_kitchen=flag(draft.allow_send_to_kitchen);

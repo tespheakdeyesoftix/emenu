@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import '../../shared/detail_dialog.dart';
@@ -7,11 +8,13 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../shared/dialog_action_bar.dart';
 import '../../core/pos_api.dart';
+import '../../core/api_endpoint.dart';
 import '../../core/bill_information.dart';
 import '../../shared/forms/posting_date_picker.dart';
 import '../../shared/note_dialog_widget.dart';
 import '../../core/pricing.dart';
 import '../../core/register_database.dart' show HeldBill;
+import '../../core/register_operating.dart' show registerLocalDate;
 import '../../global.dart';
 import '../../helpers/helper.dart';
 import '../bookings/booking_controller.dart';
@@ -21,6 +24,7 @@ import '../bookings/widgets/booking_tile.dart';
 import '../customers/customer_controller.dart';
 import '../../ui/shared_widgets.dart';
 import 'sale/cart_line.dart';
+import 'sale/employee_commission.dart';
 import 'sale/split_bill.dart';
 import 'sale/sale_service.dart';
 import '../sale_list/widgets/sale_detail_dialog_widget.dart';
@@ -37,6 +41,7 @@ import '../printing/receipt_template_picker.dart';
 import 'sale/widgets/void_bill_note.dart';
 import 'sale/widgets/split_bill_dialog_widget.dart';
 import 'sale/widgets/delete_cart_item_dialog.dart';
+import 'sale/widgets/assign_employee_dialog.dart';
 import 'sale/widgets/change_price_dialog.dart';
 import 'sale/widgets/change_tax_rule_dialog_widget.dart';
 import 'sale/widgets/change_sale_type_dialog_widget.dart';
@@ -73,6 +78,7 @@ class SaleController extends GetxController {
   final term = ''.obs;
   final section = RxnString();
   final selectedLine = Rxn<CartLine>();
+  final _employeePhotos = <(String, String, String, String), Future<Uint8List?>>{};
   final tablePickerVersion = 0.obs;
   final openingTable = false.obs;
   bool _requestedBillPromptOpen = false;

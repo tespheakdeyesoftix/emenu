@@ -170,7 +170,7 @@ void main() {
         ],
       }),
     );
-    final register = RegisterController(db);
+    final register = authority_fixture.LocalAuthorityRegister(db);
     register.installation.value = await db.installation();
     register.operator.value = await db.operatorById('owner');
     register.applyProfileSnapshot(state);

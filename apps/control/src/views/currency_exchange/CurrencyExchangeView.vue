@@ -9,13 +9,9 @@
       :disabled="loading"
       @click="load(page)"
     />
-    <ResponsiveActionButton
-      icon="lucide-plus"
-      :label="t('currencyExchange.add')"
+    <PageCreateActions
       v-if="canChange && !store.isReadOnly"
-      variant="solid"
-      size="lg"
-      @click="add"
+      :actions="[{ label: t('currencyExchange.add'), onClick: add }]"
     />
   </PageHeader>
 
@@ -208,7 +204,6 @@
 </template>
 
 <script setup lang="ts">
-import ResponsiveActionButton from "../../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../../composables/useWorkspacePageActions";
 import {
   Alert,
@@ -221,6 +216,7 @@ import { ListRowItem } from "frappe-ui/experimental";
 import ResponsiveListView from "../../components/ResponsiveListView.vue";
 import { ArrowLeftRight } from "lucide-vue-next";
 import PageHeader from "../../components/PageHeader.vue";
+import PageCreateActions from "../../components/PageCreateActions.vue";
 import ModalPanel from "../../components/ModalPanel.vue";
 import { useCurrencyExchange } from "./useCurrencyExchange";
 const {

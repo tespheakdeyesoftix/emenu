@@ -1,12 +1,7 @@
 <template>
   <PageHeader :title="t('nav.revenueGroups')">
-    <ResponsiveActionButton
-      icon="lucide-plus"
-      :label="t('revenueGroups.add')"
-      variant="solid"
-      size="lg"
-      :disabled="loading || store.isReadOnly"
-      @click="edit()"
+    <PageCreateActions
+      :actions="[{ label: t('revenueGroups.add'), disabled: loading || store.isReadOnly, onClick: () => edit() }]"
     />
   </PageHeader>
   <section class="card overflow-hidden" :aria-busy="loading">
@@ -148,7 +143,6 @@
   />
 </template>
 <script setup lang="ts">
-import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import {
   Alert,
@@ -166,6 +160,7 @@ import { useI18n } from "vue-i18n";
 import type { RevenueGroup } from "../../../../shared/revenueGroups";
 import { ControlRequestError, useAdminStore } from "../stores/admin";
 import PageHeader from "../components/PageHeader.vue";
+import PageCreateActions from "../components/PageCreateActions.vue";
 import ModalPanel from "../components/ModalPanel.vue";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
 const { t } = useI18n(),

@@ -2,25 +2,17 @@
   <div class="space-y-4">
     <PageHeader :title="t('nav.menus')">
       <div class="flex flex-wrap justify-end gap-2">
-        <ResponsiveActionButton
-          icon="lucide-plus"
-          :label="t('menus.new')"
-          variant="solid"
-          size="lg"
-          type="button"
-          :disabled="loading || reordering || admin.isReadOnly"
-          @click="open()"
-        />
-        <ResponsiveActionButton
-          icon="lucide-plus"
-          :label="t('menus.addProduct')"
-          variant="subtle"
-          size="lg"
-          v-if="canEditProducts"
-          type="button"
-          :disabled="loading || productEditor?.productOpen"
-          aria-haspopup="dialog"
-          @click="productEditor?.openNewProduct()"
+        <PageCreateActions
+          :actions="[
+            { label: t('menus.new'), disabled: loading || reordering || admin.isReadOnly, onClick: () => open() },
+            ...(canEditProducts ? [{
+              label: t('menus.addProduct'),
+              variant: 'subtle' as const,
+              disabled: loading || productEditor?.productOpen,
+              dialog: true,
+              onClick: () => productEditor?.openNewProduct(),
+            }] : []),
+          ]"
         />
       </div>
     </PageHeader>
@@ -286,7 +278,7 @@
 </template>
 
 <script setup lang="ts">
-import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
+import PageCreateActions from "../components/PageCreateActions.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import PageHeader from "../components/PageHeader.vue";
 import { Badge, Alert, LoadingText, Button, Checkbox, Select, TextInput } from "frappe-ui";

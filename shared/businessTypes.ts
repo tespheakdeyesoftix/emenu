@@ -1,3 +1,5 @@
+export const spaMassageBusinessType = "Spa & Massage";
+
 // Deployment-managed options. These are intentionally not a database/KV catalogue.
 export const businessTypes = [
   { business_type_group: "food_beverage", business_type: "Restaurant" },
@@ -19,7 +21,7 @@ export const businessTypes = [
     business_type_group: "health_beauty",
     business_type: "Pharmacy & Health Products",
   },
-  { business_type_group: "health_beauty", business_type: "Spa & Massage" },
+  { business_type_group: "health_beauty", business_type: spaMassageBusinessType },
   { business_type_group: "health_beauty", business_type: "Barber Shop" },
   { business_type_group: "health_beauty", business_type: "Hair Salon" },
   { business_type_group: "health_beauty", business_type: "Nail Salon" },

@@ -4,6 +4,7 @@ import {
 } from "../../../shared/branchTaxSettings";
 import { listBranches } from "./catalogScope";
 import { hasBusinessClassificationFields } from "../../../shared/businessTypes";
+import { readPosFeatureSetting } from "../../../shared/posFeatureSetting";
 import {
   bodyOf,
   conflict,
@@ -65,12 +66,24 @@ async function branchRecord(
   db: D1Database,
   businessId: string,
   branchId: string,
+  includePosFeatures: boolean,
 ) {
   const branch = (await listBranches(db, businessId)).results.find(
     (branch) => branch.id === branchId,
   );
   if (!branch) missing("Branch");
-  const info = await informationRow(db, businessId, branchId);
+  const [info, tax_settings, posFeatures] = await Promise.all([
+    informationRow(db, businessId, branchId),
+    branchTaxSettings(db, businessId, branchId),
+    includePosFeatures
+      ? sql(
+          db,
+          "SELECT pos_feature_setting FROM branches WHERE business_id=? AND id=?",
+          businessId,
+          branchId,
+        ).first<string>("pos_feature_setting")
+      : null,
+  ]);
   return {
     branch: {
       ...branch,
@@ -78,8 +91,11 @@ async function branchRecord(
       phone: info.is_default ? info.shared_phone : info.phone,
       address: info.is_default ? info.shared_address : info.address,
     },
-    tax_settings: await branchTaxSettings(db, businessId, branchId),
+    tax_settings,
     information_revision: await informationRevision(info),
+    ...(posFeatures !== null && {
+      pos_features: readPosFeatureSetting(posFeatures),
+    }),
   };
 }
 
@@ -105,16 +121,23 @@ export async function manageBranchSettings(
   businessId: string,
   branchId: string,
   taxOnly: boolean,
+  includePosFeatures = false,
 ) {
   recordId(branchId, "branch ID");
   if (!taxOnly && request.method === "GET") {
-    return respond(await branchRecord(db, businessId, branchId));
+    return respond(
+      await branchRecord(db, businessId, branchId, includePosFeatures),
+    );
   }
   if (request.method !== "PATCH")
     return respond({ error: "Method not allowed" }, 405);
   const saved = await branchTaxSettings(db, businessId, branchId);
   const body = await bodyOf(request);
-  if (hasBusinessClassificationFields(body)) return respond({ error: "Business type can only be changed in Super Admin Control" }, 403);
+  if (hasBusinessClassificationFields(body))
+    return respond(
+      { error: "Business type can only be changed in Super Admin Control" },
+      403,
+    );
   const revision = integer(
     body.revision,
     "revision",
@@ -253,6 +276,6 @@ export async function manageBranchSettings(
   return respond(
     taxOnly
       ? { tax_settings: { ...settings, revision: revision + 1 } }
-      : await branchRecord(db, businessId, branchId),
+      : await branchRecord(db, businessId, branchId, includePosFeatures),
   );
 }

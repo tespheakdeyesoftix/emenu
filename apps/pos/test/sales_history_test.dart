@@ -6,11 +6,13 @@ import 'package:emenu_pos/core/register_database.dart';
 import 'package:emenu_pos/core/register_history_scope.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
 import 'package:emenu_pos/features/sales/sale/sale_history_entry.dart';
+import 'package:emenu_pos/features/sale_list/history_browser.dart';
 import 'package:emenu_pos/features/sale_list/sale_list_screen.dart';
 import 'package:emenu_pos/features/sale_list/sale_list_binding.dart';
 import 'package:emenu_pos/features/sale_list/sale_list_controller.dart';
 import 'package:emenu_pos/features/sales/sale_binding.dart';
 import 'package:emenu_pos/shared/app_theme.dart';
+import 'package:emenu_pos/shared/detail_dialog.dart';
 import 'package:emenu_pos/ui/translations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -384,6 +386,85 @@ void main() {
       TargetPlatform.iOS,
     }),
   );
+
+  for (final size in [const Size(320, 720), const Size(390, 800), const Size(1340, 900)]) {
+    testWidgets('Sales filters use the appropriate form at $size', (
+      tester,
+    ) async {
+      await openHistory(tester, size);
+      addTearDown(tester.view.resetViewInsets);
+      final controller = Get.find<SaleListController>();
+      controller.filters.value = const HistoryFilters(
+        dates: (from: '2026-11-18', to: '2026-11-19'),
+      );
+      await tester.pumpAndSettle();
+        final mobile = size.width < 600;
+        await tester.tap(mobile
+            ? find.widgetWithIcon(IconButton, Icons.tune)
+            : find.widgetWithText(FilledButton, 'Filters'));
+      await tester.pumpAndSettle();
+      final form = find.byType(ResponsiveFormDialog);
+      final route = ModalRoute.of(tester.element(form));
+      if (mobile) {
+        expect(route, isA<ModalBottomSheetRoute<dynamic>>());
+        expect(tester.getRect(form).bottom, closeTo(size.height, 1));
+      } else {
+        expect(route, isA<DialogRoute<dynamic>>());
+      }
+      final range = find.descendant(
+        of: form,
+        matching: find.text('18/11/2026 – 19/11/2026'),
+      );
+      expect(range, findsOneWidget);
+      await tester.tap(range);
+      await tester.pumpAndSettle();
+      final picker = find.byType(DateRangePickerDialog);
+      final calendar = tester
+          .widget<DateRangePickerDialog>(picker)
+          .calendarDelegate;
+      final localizations = MaterialLocalizations.of(tester.element(picker));
+      expect(
+        calendar.formatCompactDate(DateTime(2026, 11, 3), localizations),
+        '03/11/2026',
+      );
+      expect(
+        calendar.parseCompactDate('03/11/2026', localizations),
+        DateTime(2026, 11, 3),
+      );
+      expect(calendar.parseCompactDate('31/11/2026', localizations), isNull);
+      Navigator.of(tester.element(picker)).pop();
+      await tester.pumpAndSettle();
+
+      final customer = find.descendant(
+        of: form,
+        matching: find.widgetWithText(TextField, 'Customer'),
+      );
+      await tester.ensureVisible(customer);
+      await tester.enterText(customer, 'Pheakdey');
+      final apply = find.widgetWithText(FilledButton, 'Apply');
+      if (mobile) {
+        tester.view.viewInsets = const FakeViewPadding(bottom: 310);
+        await tester.pumpAndSettle();
+        expect(apply.hitTestable(), findsOneWidget);
+        expect(
+          tester.getRect(apply).bottom,
+          lessThanOrEqualTo(size.height - 310),
+        );
+        tester.view.resetViewInsets();
+      }
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      await tester.tap(apply);
+      await tester.pumpAndSettle();
+      expect(form, findsNothing);
+      expect(
+        controller.filters.value.fields[HistoryField.customer],
+        'Pheakdey',
+      );
+      expect(find.text('18/11/2026 – 19/11/2026'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 
   testWidgets(
     'compact Sales cards load remaining sales without a paging footer',

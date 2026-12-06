@@ -39,7 +39,7 @@ export async function adminUsers(request: Request, url: URL, db: D1Database, aut
     }
     if (request.method === "GET" && !suffix) {
       const { results } = await sql(db, `SELECT ${fields} ${members}
-        ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END,u.display_name COLLATE NOCASE,u.id`, auth.businessId).all<{
+        AND m.role<>'owner' ORDER BY u.display_name COLLATE NOCASE,u.id`, auth.businessId).all<{
         permissions: string; role: string; profile_ids: string;
       } & Record<string, unknown>>();
       return respond({ capacity: await userCapacity(db, auth.businessId), users: results.map(row => ({

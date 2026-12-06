@@ -17,6 +17,9 @@ abstract final class ApiEndpoint {
   static const manageCategories = '/manage/categories';
   static const manageProductPhoto = '$manageProducts/photo';
 
+  /// GET: Public release metadata for the requested platform.
+  static const appRelease = '/app-release';
+
   /// POST: Sign in with an email or a previously resolved staff username.
   /// `username` is optional; the proof is 64 lowercase hexadecimal characters.
   ///
@@ -113,6 +116,10 @@ abstract final class ApiEndpoint {
 
   /// GET: Read a customer's uploaded photo using a POS profile session.
   static String customerPhotoFor(String id) => '${customerFor(id)}/photo';
+
+  static const employeeAssignments = '/employee-assignments';
+  static String assignmentEmployeePhotoFor(String id) =>
+      '$employeeAssignments/$id/photo';
 
   /// GET: List customer groups available to the register.
   static const customerGroups = '/customer-groups';

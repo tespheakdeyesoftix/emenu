@@ -1,13 +1,8 @@
 <template>
   <PageHeader :title="t('nav.posCustomers')">
-    <ResponsiveActionButton
-      icon="lucide-plus"
-      :label="t(isGroups ? 'customers.addGroup' : 'customers.addCustomer')"
+    <PageCreateActions
       v-if="!store.isReadOnly"
-      variant="solid"
-      size="lg"
-      type="button"
-      @click="edit()"
+      :actions="[{ label: t(isGroups ? 'customers.addGroup' : 'customers.addCustomer'), onClick: () => edit() }]"
     />
   </PageHeader>
 
@@ -373,7 +368,6 @@
 </template>
 
 <script setup lang="ts">
-import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import {
   Alert,
@@ -395,6 +389,7 @@ import DateFilter from "../components/DateFilter.vue";
 import ImageUploadButton from "../components/ImageUploadButton.vue";
 import ModalPanel from "../components/ModalPanel.vue";
 import PageHeader from "../components/PageHeader.vue";
+import PageCreateActions from "../components/PageCreateActions.vue";
 import SettingsTabs from "../components/SettingsTabs.vue";
 import { ControlRequestError, useAdminStore } from "../stores/admin";
 import { compressImageForUpload } from "../utils/imageCompression";

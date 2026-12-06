@@ -42,6 +42,83 @@ class _DisplayPlatform extends CustomerDisplayPlatform {
 void main() {
   setUpAll(timezones.initializeTimeZones);
 
+  testWidgets('register mode sits beside the profile or in the compact drawer', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1100, 850);
+    addTearDown(tester.view.reset);
+    final register = (await tester.runAsync(
+      () => ReceiptTestRegister.create((_, _, _) async {}),
+    ))!;
+    register.stage.value = RegisterStage.ready;
+    register.tab.value = RegisterController.tablesTab;
+    Get.put<CustomerDisplayController>(_Display(register), permanent: true);
+    await tester.pumpWidget(GetMaterialApp(
+      locale: const Locale('en'),
+      translations: PosTranslations(),
+      home: RegisterShell(register),
+    ));
+    await tester.pumpAndSettle();
+
+    final direct = find.text('Direct Online');
+    final server = find.text('Offline Server');
+    final client = find.text('Paired Till');
+    final appBar = find.byType(RegisterAppBar);
+    final profile = find.descendant(of: appBar, matching: find.text('Front'));
+    expect(find.descendant(of: appBar, matching: direct), findsOneWidget);
+    expect(tester.getRect(direct).left, greaterThan(tester.getRect(profile).right));
+    final colors = <Color?>{tester.widget<Text>(direct).style?.color};
+
+    final snapshot = register.snapshot.value!;
+    register.snapshot.value = {
+      ...snapshot,
+      'context': {...jsonObject(snapshot['context']), 'store_operations': true},
+    };
+    await tester.pumpAndSettle();
+    expect(server, findsOneWidget);
+    colors.add(tester.widget<Text>(server).style?.color);
+
+    register.paired.value = true;
+    register.online.value = true;
+    await tester.pumpAndSettle();
+    expect(client, findsOneWidget);
+    colors.add(tester.widget<Text>(client).style?.color);
+    expect(colors, hasLength(3));
+
+    tester.view.physicalSize = const Size(390, 480);
+    await tester.pumpAndSettle();
+    expect(client, findsNothing);
+    await tester.tap(find.byTooltip(
+      MaterialLocalizations.of(tester.element(find.byType(RegisterShell)))
+          .openAppDrawerTooltip,
+    ));
+    await tester.pumpAndSettle();
+    final drawer = find.byType(Drawer);
+    final header = find.ancestor(of: client, matching: find.byType(Card));
+    expect(find.descendant(of: header, matching: client), findsOneWidget);
+
+    register.online.value = false;
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: header, matching: client), findsOneWidget);
+    expect(find.descendant(of: header, matching: find.text('Store disconnected')), findsOneWidget);
+    final footer = find.descendant(of: drawer, matching: find.byTooltip('lock_out'.tr));
+    final menu = find.descendant(of: drawer, matching: find.byType(ListView));
+    final menuScroll = find.descendant(of: menu, matching: find.byType(Scrollable));
+    final headerPosition = tester.getTopLeft(header);
+    final footerPosition = tester.getBottomRight(footer);
+    await tester.drag(menu, const Offset(0, -220));
+    await tester.pumpAndSettle();
+    expect(tester.state<ScrollableState>(menuScroll).position.pixels, greaterThan(0));
+    expect(tester.getTopLeft(header), headerPosition);
+    expect(tester.getBottomRight(footer), footerPosition);
+    expect(footer.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+    Get.reset();
+    await tester.runAsync(register.database.close);
+  });
+
   testWidgets('branch feature switches hide POS destinations and actions', (
     tester,
   ) async {

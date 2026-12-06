@@ -1,3 +1,4 @@
+import { registerAssignmentEmployeePhoto, registerEmployeeAssignment } from "./saleCommissionStorage";
 import { enableRegisterTable, manageRegisterTable, readDisabledRegisterTables } from "./posTableManagement";
 import {posBookings} from "./posBookings";
 import { branchScopedEnvironment } from "./branchAccess";
@@ -10,6 +11,7 @@ import { manageCategories } from "./posManageCategories";
 import { handleScopedPosOrders } from './posOrders';
 import { customerDisplaySettings, uploadCustomerDisplayMedia } from './posCustomerDisplay';
 import { connectNativePosOrderEvents } from './orderEvents';
+import { readPosAppRelease } from "./posAppReleases";
 import { isAccountIdentifier, normalizeAccountIdentifier } from "../../../shared/accountIdentifier";
 import { handlePosMiniApps } from "./miniApps";
 import { migrateProfileReceiptImages, normalizeReceiptImages, receiptImagePng, receiptImageUrls, uploadReceiptImage } from "./posReceiptImages";
@@ -67,7 +69,8 @@ import {
   renewDeviceSession,
   revokeDevice,
 } from "./posApiDevices";
-import { readSales, readStoreBookingDrafts, saleAction, appendOrderItems, saveSale } from "./posApiSales";
+import { readSales, readStoreBookingDrafts, saleAction, appendOrderItems, requestTableBills, saveSale } from "./posApiSales";
+import { manageRegisterSaleProductCommissions, saleProductCommissionRoute } from "./saleProductCommissions";
 import { splitSale } from "./posApiSplit";
 import {
   listStaffUsernames,
@@ -616,6 +619,10 @@ export async function handlePosApi(
   try {
     const url = new URL(request.url);
     const path = url.pathname.slice(posApiPath.length);
+    if (path === "/app-release")
+      return request.method === "GET"
+        ? await readPosAppRelease(env.CATALOG_CACHE, url.searchParams)
+        : methodNotAllowed();
     if (path === "/auth/login" || path === "/auth/activate")
       return request.method === "POST"
         ? await login(request, env, deps, path === "/auth/activate")
@@ -852,7 +859,7 @@ export async function handlePosApi(
     if (path === "/context") {
       if (request.method !== "GET") return methodNotAllowed();
       const settings = posProfileView(profile,url.origin);
-      const [current, accepted, authority, numbering, printers, saleTypes, deliveryCompanies] = await Promise.all([
+      const [current, accepted, authority, numbering, printers, saleTypes, deliveryCompanies, employeeAssignment] = await Promise.all([
         currentOperations(context),
         paymentTypes(context),
         storeAuthority(context),
@@ -860,8 +867,10 @@ export async function handlePosApi(
         registerPrinters(env, identity.business_id, identity.catalog_version),
         businessSaleTypes(db,identity.business_id),
         businessDeliveryCompanies(db,identity.business_id,url.origin),
+        registerEmployeeAssignment(context),
       ]);
       return respond({
+        employee_assignment: employeeAssignment,
         profile: {
           ...settings,
           config: {
@@ -928,6 +937,7 @@ export async function handlePosApi(
           table_management: true,
           table_reactivation: true,
           table_bill_changes: true,
+          direct_sale_checkout: true,
           split_bill: true,
           repeat_bill_split: true,
           table_bill_split: true,
@@ -1011,6 +1021,21 @@ export async function handlePosApi(
       return (tableManagement[2] ? request.method === "GET" : ["PUT", "DELETE"].includes(request.method))
         ? await manageRegisterTable(context, request, tableManagement[1], readOnly)
         : methodNotAllowed();
+    if (path === "/employee-assignments") {
+      if (request.method !== "GET") return methodNotAllowed();
+      const saleId = url.searchParams.get("sale_id");
+      const lineKey = url.searchParams.get("line_key");
+      const editing = saleId !== null || lineKey !== null
+        ? { saleId: recordId(saleId, "sale"), lineKey: recordId(lineKey, "sale line") }
+        : undefined;
+      return respond(await registerEmployeeAssignment(context, editing));
+    }
+    const employeePhoto = path.match(/^\/employee-assignments\/([a-zA-Z0-9_-]{1,80})\/photo$/);
+    if (employeePhoto) {
+      return request.method === "GET"
+        ? await registerAssignmentEmployeePhoto(context, env.SALE_ATTACHMENTS, employeePhoto[1])
+        : methodNotAllowed();
+    }
     const customerPhoto = path.match(/^\/customers\/([a-zA-Z0-9_-]{1,80})\/photo$/);
     if (customerPhoto)
       return request.method === "GET"
@@ -1021,13 +1046,21 @@ export async function handlePosApi(
       return await registerCustomerDirectory(
         request, url, context, customer ? "customers" : "customer-groups", customer?.[1], readOnly,
       );
+    const commission = path.match(saleProductCommissionRoute);
+    if (commission) {
+      if (request.method === "PUT") {
+        if (readOnly) throw new PosError(402, "SUBSCRIPTION_EXPIRED", "The subscription allows reads and closing existing activity");
+        if (await storeAuthority(context)) conflict("Use the designated store register for this branch", "STORE_REGISTER_REQUIRED");
+      }
+      return await manageRegisterSaleProductCommissions(request, context, commission[1], commission[2]);
+    }
     const match = path.match(
       /^\/(working-days|cashier-shifts|sales)(?:\/([a-zA-Z0-9_-]{1,80})(?:\/([a-z-]+))?)?$/,
     );
     if (!match) missing("Endpoint");
     const [, resource, id, action] = match;
     if (resource === "sales") {
-      if (action && !["checkout", "cancel", "reverse", "reopen", "submit", "append-items", "edit-items", "request-bill", "cancel-print-bill", "split"].includes(action))
+      if (action && !["checkout", "cancel", "reverse", "reopen", "submit", "append-items", "edit-items", "request-bill", "request-table-bills", "cancel-print-bill", "split"].includes(action))
         missing("Endpoint");
       if (request.method === "GET" && !action) {
         if (!id && url.searchParams.get("history") === "active" &&
@@ -1078,11 +1111,22 @@ export async function handlePosApi(
         return await writeDay(context, command, id);
       if (resource === "cashier-shifts")
         return await writeShift(context, command, id, action);
-      if (action === "append-items" || action === "edit-items") return await appendOrderItems(env, deps, context, command, id, action === "edit-items");
-      if (action === "submit") return await saveSale(env, deps, context, command, id, true);
-      if (action === "split") return await splitSale(context, command, id);
-      if (action) return await saleAction(context, command, id, action);
-      return await saveSale(env, deps, context, command, id);
+      const result = action === "append-items" || action === "edit-items"
+        ? await appendOrderItems(env, deps, context, command, id, action === "edit-items")
+        : action === "submit" ? await saveSale(env, deps, context, command, id, true)
+        : action === "split" ? await splitSale(context, command, id)
+        : action === "request-table-bills" ? await requestTableBills(context, command, id)
+        : action ? await saleAction(context, command, id, action)
+        : await saveSale(env, deps, context, command, id);
+      const channel = env.ORDER_EVENTS?.getByName(identity.business_id);
+      if (result.ok && channel) {
+        const notify = channel.broadcast(identity.business_id, {
+          type: "sale.changed", profile_id: profile.id, branch_id: profile.branch_id,
+        }).catch(error => console.error("POS sale notification failed", error));
+        if (execution) execution.waitUntil(notify);
+        else await notify;
+      }
+      return result;
     } catch (error) {
       const replay = await command.replay();
       if (replay) return replay;

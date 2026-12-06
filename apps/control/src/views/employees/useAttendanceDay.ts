@@ -28,8 +28,9 @@ export function useAttendanceDay(props: {
   const dayOff = ref(props.day.dayOff);
   const note = ref(props.day.note ?? "");
   const rows = new Map<string, ShiftDraft>();
-  for (const template of props.activeTemplates.filter((shift) =>
-    props.day.scheduledShiftIds.includes(shift.id),
+  for (const template of props.activeTemplates.filter(
+    (shift) =>
+      props.day.canBackfill || props.day.scheduledShiftIds.includes(shift.id),
   ))
     rows.set(template.id, {
       shiftId: template.id,
@@ -91,6 +92,7 @@ export function useAttendanceDay(props: {
       revision: props.day.revision,
       dayOff: dayOff.value,
       marksOnly: true,
+      backfill: props.day.canBackfill,
       note: note.value,
       shifts: dayOff.value
         ? []

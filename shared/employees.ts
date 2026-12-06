@@ -46,12 +46,14 @@ export type EmployeeListRow = {
   employeeCode: string;
   employeeName: string;
   hasPhoto: boolean;
+  canEdit: boolean;
   branchIds: string[];
   primaryBranchId: string | null;
   departmentId: string | null;
   positionId: string | null;
   employmentTypeId: string | null;
   status: EmployeeStatus;
+  allowPosAssignment: boolean;
   joinDate: string | null;
 };
 
@@ -72,7 +74,6 @@ export type EmployeePage = {
 
 export type EmployeeProfile = EmployeeListRow & {
   revision: string;
-  canEdit: boolean;
   dateOfBirth: string | null;
   gender: string | null;
   phoneNumber1: string | null;

@@ -11,6 +11,7 @@ export const controlPages = {
   employeeEmploymentTypes: { path: "/employees/settings/employment-types", label: "Employment Type" },
   employeeSeparationReasons: { path: "/employees/settings/separation-reasons", label: "Separation Reason" },
   employeeShiftSettings: { path: "/employees/settings/shifts", label: "Shift Settings" },
+  employeeSpaCommissionRates: { path: "/employees/settings/spa-commission-rates", label: "Spa Commission Rates" },
   employeeLeaveTypes: { path: "/employees/settings/leave-types", label: "Leave Types" },
   business: { path: "/business", label: "Business Information" },
   tags: { path: "/tags", label: "Tags" },
@@ -56,7 +57,7 @@ export type ControlPage = keyof typeof controlPages;
 export const controlPageIds = Object.keys(controlPages) as ControlPage[];
 
 export const employeeSettingsControlPages: readonly ControlPage[] = [
-  "employeePositions", "employeeDepartments", "employeeEmploymentTypes", "employeeSeparationReasons", "employeeShiftSettings", "employeeLeaveTypes",
+  "employeePositions", "employeeDepartments", "employeeEmploymentTypes", "employeeSeparationReasons", "employeeShiftSettings", "employeeSpaCommissionRates", "employeeLeaveTypes",
 ];
 export const employeeAttendanceControlPages = ["employeeAttendance", "employeeShiftAssignments", "employeeLeaveRequests"] as const;
 export const employeeControlPages: readonly ControlPage[] = ["employeeOverview", "employees", ...employeeAttendanceControlPages, ...employeeSettingsControlPages];

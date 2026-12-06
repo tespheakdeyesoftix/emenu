@@ -55,6 +55,66 @@ void main() {
       expect(actions, ['requestBill', 'drawer', if (withReceipt) 'closeSale']);
     });
   }
+
+  for (final (group, kind, splitCash) in [
+    ('On Account', 'other', false),
+    ('FOC', 'other', false),
+    ('Bank', 'other', false),
+    ('QR Payment', 'qr', false),
+    ('Credit Card', 'card', false),
+    ('Cash', 'cash', false),
+    ('Credit Card', 'card', true),
+  ]) {
+    final label = splitCash ? '$group and Cash' : group;
+    test('only cash tender opens the drawer at checkout with $label', () async {
+      final actions = <String>[];
+      final register = await ReceiptTestRegister.create(
+        (_, _, event) async => actions.add(event.name),
+        openDrawer: (_) async {
+          actions.add('drawer');
+          return true;
+        },
+      );
+      addTearDown(register.database.close);
+      final snapshot = register.snapshot.value!;
+      final requiresCustomer = group == 'On Account' || group == 'FOC';
+      snapshot['context']['payment_types'] = [
+        if (splitCash) ...register.paymentTypes,
+        {
+          'id': 'custom_payment',
+          'name': 'Custom payment',
+          'kind': kind,
+          'payment_type_group': group,
+          'currency': 'USD',
+          'require_customer': requiresCustomer,
+        },
+      ];
+      if (requiresCustomer) {
+        snapshot['customers'] = [
+          {'id': 'customer', 'name': 'Customer'},
+        ];
+      }
+      await register.database.saveSnapshot('front', snapshot);
+      register.addSampleSale();
+      if (requiresCustomer) register.sales.selectCustomer('customer');
+
+      final paid = await register.sales.checkout([
+        {
+          'payment_type_id': 'custom_payment',
+          'currency': 'USD',
+          'amount_minor': register.sales.cartTotal - (splitCash ? 200 : 0),
+        },
+        if (splitCash) ...[
+          {'payment_type_id': 'cash', 'currency': 'USD', 'amount_minor': 100},
+          {'payment_type_id': 'cash', 'currency': 'USD', 'amount_minor': 100},
+        ],
+      ]);
+
+      expect(paid?['sale'], isA<Map>(), reason: '${register.errors}');
+      expect(actions, [if (group == 'Cash' || splitCash) 'drawer', 'closeSale']);
+    });
+  }
+
   test('The requested template is saved with its bill and restored on resume', () async {
     final register = await ReceiptTestRegister.create((_, _, _) async {});
     addTearDown(register.database.close);

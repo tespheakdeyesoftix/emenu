@@ -60,7 +60,7 @@
       </dl>
       <div
         v-if="actions.length"
-        class="mt-2 flex flex-wrap items-center justify-end gap-2 border-t border-outline-gray-1 pt-2 [&>div]:flex-wrap"
+        class="mt-2 flex flex-wrap items-center justify-end gap-2 border-t border-outline-gray-1 pt-2 empty:hidden [&>div]:flex-wrap"
       >
         <template v-for="column in actions" :key="column.key">
           <slot

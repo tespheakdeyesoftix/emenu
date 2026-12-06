@@ -246,7 +246,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
 
   Widget _onlineOrders(List<OnlineOrder> orders) {
     final controller = widget.controller;
-    final timezone = controller.register.sales.business['timezone'] as String?;
+    final timezone = controller.onlineOrderTimezone;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

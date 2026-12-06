@@ -22,6 +22,7 @@ import '../../bookings/booking_model.dart';
 import '../../customer_display/customer_display_models.dart';
 import 'cart_action.dart';
 import 'cart_line.dart';
+import 'employee_commission.dart';
 import 'editable_bill_snapshot.dart';
 import 'catalog_navigation.dart';
 import 'customer/customer_directory.dart';
@@ -131,6 +132,19 @@ class SaleService extends GetxService {
     }
   }
 
+  Future<void> printRecoveredOnlineSale(Json result, Json request) async {
+    if (result['hosted_sale'] case final Map sale) {
+      customerDisplayCompleted.value = CustomerCheckoutCompleted(jsonObject(sale));
+      customerDisplayPayment.value = null;
+      if (request['print_receipt'] == true) {
+        await printHostedPaidSale(jsonObject(sale),
+          receiptTemplate: request['local_receipt_template'] as Json?, automatic: true);
+      }
+    } else if (result['request_print'] == true) {
+      await _printRequested(result, context);
+    }
+  }
+
   Future<void> printCompletedSale(LocalSale sale, {Json? printContext, Json? receiptTemplate, bool automatic = false}) async {
     final snapshot = printContext ?? context;
     try {
@@ -147,7 +161,7 @@ class SaleService extends GetxService {
     }
   }
 
-  Future<void> printHostedPaidSale(Json sale) async {
+  Future<void> printHostedPaidSale(Json sale, {Json? printContext, Json? receiptTemplate, bool automatic = false}) async {
     final actor = operator.value;
     final setup = installation.value;
     if (actor == null ||
@@ -160,11 +174,18 @@ class SaleService extends GetxService {
       return;
     }
     try {
-      final data = ReceiptData.serverPaid(sale, context);
+      final printing = printContext ?? context;
+      final data = ReceiptData.serverPaid(sale, printing);
+      final settings = jsonObject(printing['profile']['config']);
+      if (receiptTemplate != null) settings['pos_receipt'] = receiptTemplate;
       data.validateEvent(ReceiptPrintEvent.closeSale);
+      if (automatic) {
+        await printReceipts([data], settings, ReceiptPrintEvent.closeSale);
+        return;
+      }
       await ReceiptPrinting.instance.reprint(
         data,
-        _printerConfig(config),
+        _printerConfig(settings),
         ReceiptPrintEvent.closeSale,
         onPrinted: (receipt, copies) =>
             database.recordReceiptPrint(receipt.id, actor.id, copies),
@@ -684,7 +705,8 @@ class SaleService extends GetxService {
   }
 
   CartLine withOptions(CartLine original, CartLine next) => next
-      .withQuantity(original.quantity, order: original.order)
+      .withQuantity(original.quantity, order: original.order,
+        commissions: original.commissions)
       .withLineEdits({
         ...original.lineEdits,
         if (original.isOpenProduct) ...next.lineEdits,
@@ -739,6 +761,7 @@ class SaleService extends GetxService {
     }
     if (storeAuthorityPending) return 'STORE_AUTHORITY_PENDING';
     if (paired.value && !online.value) return 'STORE_UNREACHABLE';
+    if (register.directOnlineSales && !online.value) return 'server_bill_online_required';
     return null;
   }
 
@@ -750,7 +773,7 @@ class SaleService extends GetxService {
       !needsTableSelection &&
       !missingRequiredTable &&
       !storeAuthorityPending &&
-      (!paired.value || online.value);
+      ((!paired.value && !register.directOnlineSales) || online.value);
 
   bool get canSubmit => canStartSubmit && !register.needsOperatingSetup;
 
@@ -812,6 +835,8 @@ class SaleService extends GetxService {
       !commandPending.value && !busy.value && (!billRequested || hasTableMove);
   bool get cartEditable =>
       !commandPending.value && !busy.value && !billRequested;
+
+  bool get canEditEmployeeAssignments => !commandPending.value && !busy.value;
 
   bool get supportsCartLineEdits =>
       (context['capabilities'] as Map?)?['cart_line_edits'] == true &&
@@ -1216,8 +1241,21 @@ class SaleService extends GetxService {
   }
 
   CartLine? replaceCartLine(CartLine original, CartLine replacement) {
+    if (!cartEditable) return null;
+    return _replaceCartLine(original, replacement);
+  }
+
+  CartLine? replaceEmployeeAssignments(
+    CartLine original,
+    List<EmployeeCommission> assignments,
+  ) {
+    if (!canEditEmployeeAssignments || original.voided) return null;
+    return _replaceCartLine(original, original.withCommissions(assignments));
+  }
+
+  CartLine? _replaceCartLine(CartLine original, CartLine replacement) {
     final index = cart.indexOf(original);
-    if (!cartEditable || index < 0) return null;
+    if (index < 0) return null;
     if (!original.canEditQuantity && replacement.quantity != original.quantity) {
       return null;
     }
@@ -1287,8 +1325,18 @@ class SaleService extends GetxService {
     Json? completed;
     final drawerConfig = _printerConfig(config);
     final printContext = jsonObject(jsonDecode(jsonEncode(context)));
+    // Older cached payment types only carry the kind.
+    final cashPaymentTypeIds = {
+      for (final type in quotePaymentTypes)
+        if (type['payment_type_group'] == 'Cash' ||
+            (type['payment_type_group'] == null && type['kind'] == 'cash'))
+          type['id'],
+    };
     await register.run(() async {
       requireUserAction(context, operator.value!.role, 'allow_process_payment');
+      if (cart.any((line) => line.needsEmployee)) {
+        throw const FormatException('EMPLOYEE_ASSIGNMENT_REQUIRED');
+      }
       if (tip != 0 && !supportsSaleTips) {
         throw const FormatException('SERVER_UPGRADE_REQUIRED');
       }
@@ -1297,14 +1345,21 @@ class SaleService extends GetxService {
       final rounding = paymentRounding(payments, tip: tip);
       completed = await register.sendCommand(RegisterAction.checkout, {
         ..._cartCommand(),
+        if (register.directOnlineSales && activeBillId != null)
+          'cart_unchanged': !hasUnsavedBillChanges,
+        if (register.directOnlineSales) ...{
+          'print_receipt': printReceipt,
+          'local_receipt_template': ?receiptTemplate,
+        },
         if (assignedCustomerId != null) 'customer_id': assignedCustomerId,
         'payments': payments,
         if (rounding != 0) 'currency_rounding_minor': rounding,
         if (rounding != 0) 'currency_rounding_rule': currencyRoundingRule,
         if (tip != 0) 'tip_minor': tip,
       });
-      if (completed?['sale'] is Map) {
-        customerDisplayCompleted.value = CustomerCheckoutCompleted(jsonObject(completed!['sale']));
+      final sale = completed?['hosted_sale'] ?? completed?['sale'];
+      if (sale is Map) {
+        customerDisplayCompleted.value = CustomerCheckoutCompleted(jsonObject(sale));
       }
       customerDisplayPayment.value = null;
       clearCart();
@@ -1322,16 +1377,40 @@ class SaleService extends GetxService {
     if (completed != null) {
       // Close the paid cart before waiting for the drawer and receipt printer.
       onCompleted?.call();
-      try {
-        await _openDrawer(drawerConfig);
-      } catch (error) {
-        register.showError(error is FormatException ? error :
-            const FormatException('cash_drawer_checkout_failed'));
+      final hostedSale = completed!['hosted_sale'];
+      final hostedPayments = hostedSale is Map ? hostedSale['payments'] : null;
+      final settledPayments = hostedPayments is List
+          ? jsonRows(hostedPayments)
+          : payments;
+      final hasCashTender = settledPayments.any((payment) {
+        final amount = payment['amount_minor'];
+        if ((payment['entry_type'] ?? 'tender') != 'tender' ||
+            amount is! int ||
+            amount <= 0) {
+          return false;
+        }
+        final group = hostedPayments is List
+            ? payment['payment_type_group']
+            : null;
+        return group == null
+            ? cashPaymentTypeIds.contains(payment['payment_type_id'])
+            : group == 'Cash';
+      });
+      if (hasCashTender) {
+        try {
+          await _openDrawer(drawerConfig);
+        } catch (error) {
+          register.showError(error is FormatException ? error :
+              const FormatException('cash_drawer_checkout_failed'));
+        }
       }
     }
     if (completed != null && printReceipt) {
+      final hosted = completed!['hosted_sale'];
       final snapshot = completed!['sale'];
-      if (snapshot is Map) {
+      if (hosted is Map) {
+        await printHostedPaidSale(jsonObject(hosted), printContext: printContext, receiptTemplate: receiptTemplate, automatic: true);
+      } else if (snapshot is Map) {
         await printCompletedSale(LocalSale.fromJson(jsonObject(snapshot)), printContext: printContext, receiptTemplate: receiptTemplate, automatic: true);
       } else {
         message.value = 'receipt_snapshot_unavailable';

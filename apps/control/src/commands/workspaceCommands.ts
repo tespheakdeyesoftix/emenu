@@ -65,6 +65,7 @@ const aliases: Partial<Record<ControlPage, string>> = {
   employeeShiftAssignments: "employee staff shift assignment weekly schedule roster branch weekdays effective dates",
   employeeLeaveRequests: "staff leave requests approve reject time off",
   employeeShiftSettings: "employee shift template afternoon night overnight branch",
+  employeeSpaCommissionRates: "spa massage staff pay commission overtime rates duration branch",
   employeeLeaveTypes: "employee leave type options settings",
   users:
     "users staff members permissions access branch grants void bills currency exchange",

@@ -16,12 +16,69 @@ extension OnlineOrderMethod on OnlineOrderController {
       }
       busy.value = false;
       _viewingDetail = true;
-      await showDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) =>
-            OnlineOrderDetailDialogWidget(controller: this, order: order),
-      );
+      ModalRoute<dynamic>? detailRoute;
+      Widget detail(BuildContext routeContext, {bool bottomSheet = false}) {
+        detailRoute = ModalRoute.of(routeContext);
+        return OnlineOrderDetailDialogWidget(
+          controller: this,
+          order: order,
+          bottomSheet: bottomSheet,
+        );
+      }
+
+      final OnlineOrderDetailResult? result;
+      if (usesFullScreenDetail(context)) {
+        result = await showModalBottomSheet<OnlineOrderDetailResult>(
+          context: context,
+          useRootNavigator: true,
+          useSafeArea: true,
+          isScrollControlled: true,
+          isDismissible: false,
+          enableDrag: false,
+          backgroundColor: Theme.of(context).colorScheme.surface,
+          clipBehavior: Clip.antiAlias,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          builder: (_) => LayoutBuilder(
+            builder: (routeContext, constraints) => ConstrainedBox(
+              constraints: BoxConstraints(
+                minWidth: constraints.maxWidth,
+                maxHeight: constraints.maxHeight * .92,
+              ),
+              child: detail(routeContext, bottomSheet: true),
+            ),
+          ),
+        );
+      } else {
+        result = await showDialog<OnlineOrderDetailResult>(
+          context: context,
+          barrierDismissible: false,
+          builder: (routeContext) => detail(routeContext),
+        );
+      }
+      final register = service.register;
+      final generation = register.sales.billGeneration;
+      // The pop result arrives before the dialog's exit transition finishes.
+      await detailRoute?.completed;
+      if (!context.mounted ||
+          isClosed ||
+          actor != register.operator.value ||
+          profile != register.installation.value ||
+          generation != register.sales.billGeneration) {
+        return;
+      }
+      switch (result) {
+        case OnlineOrderDetailResult.review:
+          register.selectTab(RegisterController.sellTab);
+          register.message.value = 'online_review_in_pos';
+        case OnlineOrderDetailResult.sell:
+          register.selectTab(RegisterController.sellTab);
+        case OnlineOrderDetailResult.bill:
+          register.sales.showOpenedBill();
+        case OnlineOrderDetailResult.close || null:
+          break;
+      }
     } catch (e) {
       if (context.mounted) {
         await showDialog<void>(
@@ -171,15 +228,21 @@ extension OnlineOrderMethod on OnlineOrderController {
     if (choice.billId case final String id) {
       final local = sales.heldBills.any((bill) => bill.id == id);
       final opened = local
-          ? await sales.openPendingOrder(id, refresh: true)
+          ? await sales.openPendingOrder(id, refresh: true, navigate: false)
           : await sales.resumeHostedBill(
               await register.readSalesHistory(actor.id, saleId: id),
               id,
               actor.id,
+              navigate: false,
             );
       if (!opened || !current()) return false;
     } else {
-      await sales.openTable(latest.tableId!, startNew: choice.startNew);
+      await sales.openTable(
+        latest.tableId!,
+        startNew: choice.startNew,
+        dialogContext: context,
+        navigate: false,
+      );
     }
     if (!current() ||
         sales.tableId.value != latest.tableId ||
@@ -209,12 +272,10 @@ extension OnlineOrderMethod on OnlineOrderController {
       );
     }
     await sales.addOnlineOrderItems(items);
-    register.selectTab(RegisterController.sellTab);
-    register.message.value = 'online_review_in_pos';
-    return true;
+    return current();
   }
 
-  Future<bool> resume(OnlineOrder order) async {
+  Future<OnlineOrderDetailResult?> resume(OnlineOrder order) async {
     final review = service.review(order.id);
     final sales = service.register.sales;
     if (sales.cart.any(
@@ -224,10 +285,14 @@ extension OnlineOrderMethod on OnlineOrderController {
               !line.submitted ||
               review?['bill_id'] == sales.activeBillId),
     )) {
-      service.register.selectTab(RegisterController.sellTab);
-      return true;
+      return OnlineOrderDetailResult.sell;
     }
-    if (review == null) return false;
-    return sales.openPendingOrder(review['bill_id'] as String, refresh: true);
+    if (review == null) return null;
+    final opened = await sales.openPendingOrder(
+      review['bill_id'] as String,
+      refresh: true,
+      navigate: false,
+    );
+    return opened ? OnlineOrderDetailResult.bill : null;
   }
 }

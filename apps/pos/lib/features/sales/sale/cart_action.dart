@@ -1,4 +1,4 @@
-enum CartAction { edit, free, note, discount }
+enum CartAction { edit, free, note, discount, delete }
 
 enum CartProductEdit {
   price('allow_change_price', 'PRODUCT_PRICE_CHANGE_NOT_ALLOWED'),

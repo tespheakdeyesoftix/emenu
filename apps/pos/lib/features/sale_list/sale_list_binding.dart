@@ -10,14 +10,18 @@ class SaleListBinding extends Bindings {
 
   @override
   void dependencies() {
+    // The register shell can mount while the profile-switch dialog is open.
+    // Keep history dependencies alive until the shell releases them.
     if (!Get.isRegistered<SaleListService>()) {
-      Get.lazyPut<SaleListService>(
-        () => SaleListService(register.sales, historyBrowser: true),
+      Get.put(
+        SaleListService(register.sales, historyBrowser: true),
+        permanent: true,
       );
     }
     if (!Get.isRegistered<SaleListController>()) {
-      Get.lazyPut<SaleListController>(
-        () => SaleListController(Get.find<SaleListService>()),
+      Get.put(
+        SaleListController(Get.find<SaleListService>()),
+        permanent: true,
       );
     }
   }

@@ -216,33 +216,84 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
     }
   }
 
-  Widget _reopenButton(Json paid) => _entry.reversalStatus != null ? const SizedBox.shrink() : Obx(() =>
-      _service.canReopenPaidBill(paid, _entry.sale)
-      ? TextButton.icon(onPressed: _opening ? null : () => _reopen(paid),
-          icon: const Icon(Icons.edit_note), label: Text('reopen_order'.tr))
-      : const SizedBox.shrink());
+  Future<void> _reverseHosted(Json paid) async {
+    if (!widget.isCurrent()) return;
+    final expected = _service.operatingContext;
+    await NoteDialogWidget.edit(
+      context,
+      database: _service.database,
+      noteKey: 'reverse_sale:${paid['profile_id']}',
+      title: 'reverse_sale'.tr,
+      description: 'reversal_external'.tr,
+      initial: null,
+      requireReason: true,
+      apply: (reason) async {
+        if (!mounted || !widget.isCurrent()) return false;
+        final saved = await _service.reverseHostedPaidBill(
+          paid,
+          reason,
+          expected,
+        );
+        if (saved && mounted) {
+          Navigator.pop(context);
+          widget.afterChange();
+        }
+        return saved;
+      },
+    );
+  }
 
-  Widget _hostedCorrectionButtons(Json paid) => DialogActionBar(children: [
-    Obx(() => _service.mayCorrectPaidBill(paid, 'allow_void_closed_bill') &&
-        !_service.storeOperations && !_service.paired.value && _service.online.value
-        ? TextButton(onPressed: _opening ? null : () async {
-          if (!widget.isCurrent()) return;
-          final expected = _service.operatingContext;
-          await NoteDialogWidget.edit(context, database: _service.database,
-            noteKey: 'reverse_sale:${paid['profile_id']}', title: 'reverse_sale'.tr,
-            description: 'reversal_external'.tr, initial: null, requireReason: true,
-            apply: (reason) async {
-              if (!mounted || !widget.isCurrent()) return false;
-              final saved = await _service.reverseHostedPaidBill(paid, reason, expected);
-              if (saved && mounted) {
-                Navigator.pop(context);
-                widget.afterChange();
-              }
-              return saved;
-            });
-        }, child: Text('reverse_sale'.tr)) : const SizedBox.shrink()),
-    _reopenButton(paid),
-  ]);
+  Widget _paidCorrectionMenu(Json? hosted) {
+    final sale = _entry.sale;
+    final paid = hosted ?? _service.paidBillForReopen(sale);
+    final canReopen =
+        _entry.reversalStatus == null &&
+        paid != null &&
+        _service.canReopenPaidBill(paid, sale);
+    final canReverse = hosted == null
+        ? _entry.reversalStatus == null && _service.canReverseSale(sale!)
+        : _service.mayCorrectPaidBill(hosted, 'allow_void_closed_bill') &&
+              !_service.storeOperations &&
+              !_service.paired.value &&
+              _service.online.value;
+    if (!canReopen && !canReverse) return const SizedBox.shrink();
+
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(start: 8),
+      child: PopupMenuButton<VoidCallback>(
+        enabled: !_opening && !_printing && widget.isCurrent(),
+        icon: const Icon(Icons.more_horiz),
+        onSelected: (action) => action(),
+        itemBuilder: (_) => [
+          if (canReopen)
+            PopupMenuItem(
+              value: () => _reopen(paid),
+              child: Text('reopen_order'.tr),
+            ),
+          if (canReverse)
+            PopupMenuItem(
+              value: hosted == null ? _reverse : () => _reverseHosted(hosted),
+              child: Text('reverse_sale'.tr),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _paidSaleActions({required bool fullScreen, Json? hosted}) => Row(
+    mainAxisSize: fullScreen ? MainAxisSize.max : MainAxisSize.min,
+    children: [
+      Flexible(
+        fit: fullScreen ? FlexFit.tight : FlexFit.loose,
+        child: _reprintButton(hosted: hosted),
+      ),
+      if (!widget.readOnly &&
+          (hosted != null
+              ? _entry.status == SaleHistoryStatus.closed
+              : _entry.reversalStatus == null))
+        Obx(() => _paidCorrectionMenu(hosted)),
+    ],
+  );
 
   Widget _reprintButton({Json? hosted}) => FilledButton.icon(
     onPressed: _printing || !widget.isCurrent()
@@ -389,9 +440,6 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
                         child: Text('sales_resume'.tr),
                       ),
                     ],
-                    if (!widget.readOnly)
-                      if (_service.paidBillForReopen(sale) case final Json paid)
-                        _reopenButton(paid),
                     if (_entry.serverOnly)
                       FutureBuilder<Json>(
                         future: _server,
@@ -402,28 +450,13 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
                               paid['status'] != 'paid') {
                             return const SizedBox.shrink();
                           }
-                          return DialogActionBar(
-                            children: [
-                              if (!widget.readOnly &&
-                                  _entry.status == SaleHistoryStatus.closed)
-                                _hostedCorrectionButtons(paid),
-                              _reprintButton(hosted: paid),
-                            ],
+                          return _paidSaleActions(
+                            fullScreen: fullScreen,
+                            hosted: paid,
                           );
                         },
                       ),
-                    if (sale != null) ...[
-                      if (!widget.readOnly && _entry.reversalStatus == null)
-                        Obx(
-                          () => _service.canReverseSale(sale)
-                              ? TextButton(
-                                  onPressed: _reverse,
-                                  child: Text('reverse_sale'.tr),
-                                )
-                              : const SizedBox.shrink(),
-                        ),
-                      _reprintButton(),
-                    ],
+                    if (sale != null) _paidSaleActions(fullScreen: fullScreen),
                     if (!fullScreen)
                       TextButton(
                         onPressed: () => Navigator.pop(context),

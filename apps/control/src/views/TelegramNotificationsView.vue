@@ -7,14 +7,8 @@
             t("telegram.history.title")
           }}
         </Button>
-        <ResponsiveActionButton
-          icon="lucide-plus"
-          :label="t('telegram.new')"
-          variant="solid"
-          size="lg"
-          type="button"
-          :disabled="loading || !!loadError"
-          @click="open()"
+        <PageCreateActions
+          :actions="[{ label: t('telegram.new'), disabled: loading || !!loadError, onClick: () => open() }]"
         />
       </div>
     </PageHeader>
@@ -361,7 +355,6 @@
 </template>
 
 <script setup lang="ts">
-import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { List, ListRow } from "frappe-ui/list";
 import { Badge, Password, LoadingText, Alert, Button, Checkbox, Select, TextInput, Textarea } from "frappe-ui";
 import { Eye, History, Pencil, Send, Trash2 } from "lucide-vue-next";
@@ -384,6 +377,7 @@ import ConfirmDialog from "../components/ConfirmDialog.vue";
 import DisclosureSection from "../components/DisclosureSection.vue";
 import ModalPanel from "../components/ModalPanel.vue";
 import PageHeader from "../components/PageHeader.vue";
+import PageCreateActions from "../components/PageCreateActions.vue";
 import TelegramDeliveryHistory from "../components/TelegramDeliveryHistory.vue";
 import { ControlRequestError, useAdminStore } from "../stores/admin";
 

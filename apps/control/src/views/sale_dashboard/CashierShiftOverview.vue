@@ -11,6 +11,7 @@
       :aria-expanded="print.optionsOpen || print.previewOpen"
       :disabled="!report || busy || !!error"
       @click="print.openOptions"
+      class="hidden md:inline-flex" 
     /><Button
       variant="ghost"
       size="lg"

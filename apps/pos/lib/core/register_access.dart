@@ -176,14 +176,14 @@ class RegisterAccess {
     Json profileContext, {
     bool enablingStore = false,
   }) async {
-    if ((profileContext['document_numbering'] as Map?)?['series'] != null) {
+    if ((profileContext['document_numbering'] as Map?)?['series'] != null &&
+        (enablingStore || await database.storeOperatingState() != null)) {
       await refreshDocumentRanges(
         database,
         api,
         token,
         profileContext,
-        storeOperations:
-            enablingStore || await database.storeOperatingState() != null,
+        storeOperations: true,
       );
     }
   }

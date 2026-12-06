@@ -32,7 +32,7 @@ class InboxRegister extends RegisterController {
     final scope = {
       'profile_id': fixture.profileId,
       'kind': 'shift',
-      'id': 'morning',
+      'id': operatingContext['shift_id'],
     };
     if (serverPage == null)
       return {'history_scope': scope, ...const RegisterHistory().toJson()};
@@ -179,7 +179,7 @@ void main() {
         'enabled': true,
       });
       await db.saveSnapshot(fixture.profileId, data);
-      final register = RegisterController(db)
+      final register = fixture.LocalAuthorityRegister(db)
         ..installation.value = await db.installation()
         ..operator.value = await db.operatorById('owner')
         ..snapshot.value = data;
@@ -350,12 +350,71 @@ void main() {
     },
   );
 
+  testWidgets('pending bills finishes loading after an offline shift closes', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final db = RegisterDatabase(NativeDatabase.memory());
+    final register = InboxRegister(db);
+    await tester.runAsync(() async {
+      await fixture.prepare(db);
+      register.installation.value = await db.installation();
+      register.operator.value = await db.operatorById('owner');
+    });
+    final snapshot = profile();
+    void showShift(String? id) {
+      register.snapshot.value = {
+        ...snapshot,
+        'context': {
+          ...jsonObject(snapshot['context']),
+          'store_operations': true,
+          'cashier_shift': id == null ? null : {'id': id},
+        },
+      };
+    }
+
+    showShift('morning');
+    final controller = SaleController(register.sales)
+      ..orderDeskTab.value = OrderDeskTab.pending;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OrderDeskHistory(
+          sales: register.sales,
+          child: Scaffold(
+            appBar: AppBar(title: OrderDeskTabs(controller: controller)),
+            body: OrderDesk(controller: controller, tables: const SizedBox()),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('DLV-01')), findsOneWidget);
+
+    showShift(null);
+    await tester.pump();
+    expect(register.context['cashier_shift'], isNull);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(find.text('order_no_pending'), findsOneWidget);
+
+    showShift('afternoon');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('DLV-01')), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+    await tester.runAsync(db.close);
+  });
+
   test('required-table profile can start, submit, reopen and pay a tableless order', () async {
     final db = RegisterDatabase(NativeDatabase.memory());
     addTearDown(db.close);
     await fixture.prepare(db);
     await db.saveSnapshot(fixture.profileId, profile());
-    final register = RegisterController(db);
+    final register = fixture.LocalAuthorityRegister(db);
     register.installation.value = await db.installation();
     register.snapshot.value = await db.readSnapshot(fixture.profileId);
     register.operator.value = await db.operatorById('owner');
@@ -816,7 +875,7 @@ void main() {
       'pickup',
     );
     await db.saveSnapshot(fixture.profileId, snapshot);
-    final register = RegisterController(db);
+    final register = fixture.LocalAuthorityRegister(db);
     register.installation.value = await db.installation();
     register.snapshot.value = snapshot;
     final actor = (await db.operatorById('owner'))!;

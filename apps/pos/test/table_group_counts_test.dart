@@ -12,6 +12,78 @@ import 'package:get/get.dart';
 
 void main() {
   testWidgets(
+    'table groups and status counts scroll with a narrow table grid',
+    (tester) async {
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.binding.setSurfaceSize(const Size(390, 640));
+      final status = 'vacant'.obs;
+      await tester.pumpWidget(
+        GetMaterialApp(
+          locale: const Locale('en'),
+          translations: PosTranslations(),
+          home: Scaffold(
+            body: GroupedTableCards(
+              tables: [
+                for (var index = 1; index <= 30; index++)
+                  {
+                    'id': 't$index',
+                    'label': 'Table $index',
+                    'group_id': 'main',
+                    'group_name': 'Main Group',
+                  },
+                {
+                  'id': 'p1',
+                  'label': 'Patio Table',
+                  'group_id': 'patio',
+                  'group_name': 'Patio',
+                },
+              ],
+              totals: const {},
+              pendingBills: const {},
+              currency: 'USD',
+              configuredColors: const {},
+              tableStatus: (_) => status.value,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final group = find.text('Main Group').hitTestable();
+      final vacant = find.text('Vacant').hitTestable();
+      final grid = find.byType(GridView);
+      final dragStart = tester.getCenter(grid);
+      expect(group, findsOneWidget);
+      expect(vacant, findsOneWidget);
+      expect(find.text('Table 1').hitTestable(), findsOneWidget);
+
+      await tester.timedDragFrom(
+        dragStart,
+        const Offset(0, -350),
+        const Duration(milliseconds: 700),
+      );
+      await tester.pumpAndSettle();
+      expect(group, findsNothing);
+      expect(vacant, findsNothing);
+      expect(find.text('Table 1').hitTestable(), findsNothing);
+      expect(find.text('Table 7').hitTestable(), findsOneWidget);
+
+      await tester.timedDragFrom(
+        dragStart,
+        const Offset(0, 520),
+        const Duration(milliseconds: 700),
+      );
+      await tester.pumpAndSettle();
+      expect(group, findsOneWidget);
+      expect(vacant, findsOneWidget);
+      await tester.tap(find.text('Patio'));
+      await tester.pumpAndSettle();
+      expect(find.text('Patio Table'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'group tabs count tables and statuses count bills in the active group',
     (tester) async {
       final database = RegisterDatabase(NativeDatabase.memory());

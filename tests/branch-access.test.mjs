@@ -35,7 +35,7 @@ test("employee navigation puts attendance below the list and keeps configuration
   const [directory, attendance, settings] = controlModuleSections("employees");
   assert.equal(directory.at(-1), "employees");
   assert.deepEqual(attendance, ["employeeAttendance", "employeeShiftAssignments", "employeeLeaveRequests"]);
-  assert.deepEqual(settings.slice(-2), ["employeeShiftSettings", "employeeLeaveTypes"]);
+  assert.deepEqual(settings.slice(-3), ["employeeShiftSettings", "employeeSpaCommissionRates", "employeeLeaveTypes"]);
   assert.deepEqual(controlModuleSections("employees", page => !settings.includes(page)), [directory, attendance]);
 });
 function fixture() {

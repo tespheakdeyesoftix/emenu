@@ -563,9 +563,10 @@ const kpiTones = {
   background: var(--surface-base);
 }
 .table-plan-canvas {
-  background-color: #f7f9fb;
-  background-image: radial-gradient(#d8e0e8 1px, transparent 1px);
-  background-size: 20px 20px;
+  background: var(
+    --table-plan-pattern,
+    radial-gradient(#d8e0e8 1px, transparent 1px) 0 0 / 20px 20px #f7f9fb
+  );
 }
 .table-plan-canvas[data-background="wood"] {
   background-color: #f5efe6;

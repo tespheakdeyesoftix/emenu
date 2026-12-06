@@ -6,6 +6,9 @@ import '../../../core/api_endpoint.dart';
 import '../../../core/pos_api.dart';
 import '../../../core/pricing.dart';
 import '../../../core/register_database.dart';
+import 'employee_commission.dart';
+
+enum WorkingDayAndShiftSyncResult { synced, upToDate, cancelled }
 
 class SaleSync {
   SaleSync(this.database, this.api, this.withOperatorSession, {this.onError});
@@ -20,8 +23,10 @@ class SaleSync {
   withOperatorSession;
   final void Function(Object error)? onError;
   final Random _random = Random();
+  final _closed = Completer<void>();
   Timer? _timer;
   Future<void>? _inFlight;
+  Future<WorkingDayAndShiftSyncResult>? _workingDayAndShiftSync;
   bool _paused = false;
 
   bool _billDiscountMatches(Json sent, Json received) =>
@@ -33,8 +38,9 @@ class SaleSync {
     wake();
   }
 
-  Future<void> wake() =>
-      _paused ? Future.value() : _inFlight ??= _flush().whenComplete(() => _inFlight = null);
+  Future<void> wake() => _paused || _closed.isCompleted
+      ? Future.value()
+      : _inFlight ??= _flush().whenComplete(() => _inFlight = null);
 
   Future<T> withUploadsPaused<T>(Future<T> Function() operation) async {
     if (_paused) throw const FormatException('local_reset_in_progress');
@@ -50,16 +56,65 @@ class SaleSync {
   Future<void> close() async {
     _timer?.cancel();
     _timer = null;
+    if (!_closed.isCompleted) _closed.complete();
+    final scopedSync = _workingDayAndShiftSync;
     await _inFlight;
+    await scopedSync?.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+  }
+
+  Future<WorkingDayAndShiftSyncResult> syncWorkingDayAndShift() {
+    if (_closed.isCompleted) {
+      return Future.value(WorkingDayAndShiftSyncResult.cancelled);
+    }
+    return _workingDayAndShiftSync ??= withUploadsPaused(
+      _sendWorkingDayAndShift,
+    ).whenComplete(() => _workingDayAndShiftSync = null);
+  }
+
+  Future<WorkingDayAndShiftSyncResult> _sendWorkingDayAndShift() async {
+    final lastSequence = await database.lastPendingWorkingDayOrShiftSequence();
+    if (lastSequence == null) return WorkingDayAndShiftSyncResult.upToDate;
+
+    while (!_closed.isCompleted) {
+      final event = await database.nextStoreEvent();
+      if (event == null || event.sequence > lastSequence) {
+        return WorkingDayAndShiftSyncResult.synced;
+      }
+      // The server uses the same sequence for every store operation.
+      if (!event.isWorkingDayOrShift) {
+        throw const FormatException('shift_sync_preceding_operation');
+      }
+      if (_closed.isCompleted) break;
+      if (await _syncStoreEvent(event)) continue;
+
+      final failed = await database.nextStoreEvent();
+      if (failed == null || failed.commandId != event.commandId) continue;
+      if (failed.status == 'attention') {
+        throw FormatException(failed.lastError ?? 'shift_sync_attention');
+      }
+      if (_closed.isCompleted) break;
+      final ready = Completer<void>();
+      final retry = Timer(
+        failed.retryAt.difference(DateTime.now()),
+        ready.complete,
+      );
+      try {
+        await Future.any([ready.future, _closed.future]);
+      } finally {
+        retry.cancel();
+      }
+    }
+    return WorkingDayAndShiftSyncResult.cancelled;
   }
 
   Future<void> _flush() async {
     try {
-      while (!_paused) {
+      while (!_paused && !_closed.isCompleted) {
         // A failed pre-merge update can outlive a later acknowledged checkout.
         // Retire it only when the recorded merge and paid line history prove it.
         await database.reconcileClosedMergedOrders();
         final event = await database.nextStoreEvent();
+        if (_paused || _closed.isCompleted) return;
         if (event != null) {
           if (event.status != 'pending' ||
               event.retryAt.isAfter(DateTime.now())) {
@@ -73,12 +128,14 @@ class SaleSync {
         if (submitted != null &&
             (job == null ||
                 await database.submittedOrderPrecedesSale(submitted, job))) {
+          if (_paused || _closed.isCompleted) return;
           if (submitted.retryAt.isAfter(DateTime.now()) ||
               !await _syncSubmittedOrder(submitted)) {
             return;
           }
           continue;
         }
+        if (_paused || _closed.isCompleted) return;
         if (job == null || job.retryAt.isAfter(DateTime.now())) return;
         try {
           await _sync(job);
@@ -632,6 +689,7 @@ class SaleSync {
         'The server quote differs from the saved sale.',
       );
     }
+    final commissions = checkoutCommissionLines(quoted);
     final receipt = await api.request(
       ApiEndpoint.checkoutSaleFor(draft['id'] as String),
       method: 'POST',
@@ -640,6 +698,8 @@ class SaleSync {
       body: {
         'revision': draft['revision'],
         'customer_id': ?request['checkout_customer_id'],
+        if (request['bill_requested'] == true && commissions.isNotEmpty)
+          'commission_lines': commissions,
         if (savedDraft.containsKey('sale_type')) 'sale_type': savedDraft['sale_type'],
         if (savedDraft.containsKey('delivery_company')) 'delivery_company': savedDraft['delivery_company'],
         'document_claim': ?request['document_claim'],

@@ -1,12 +1,8 @@
 <template>
   <div>
     <PageHeader :title="$t('pages.qrDesigns.title')">
-      <ResponsiveActionButton
-        icon="lucide-plus"
-        label="ការរចនាថ្មី"
-        variant="solid"
-        size="lg"
-        @click="openNew"
+      <PageCreateActions
+        :actions="[{ label: 'ការរចនាថ្មី', onClick: openNew }]"
       />
     </PageHeader>
 
@@ -122,7 +118,6 @@
 </template>
 
 <script setup lang="ts">
-import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import { Badge, Alert, Button, Spinner } from "frappe-ui";
 import { onMounted, ref } from "vue";
@@ -136,6 +131,7 @@ import {
 } from "lucide-vue-next";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
 import PageHeader from "../components/PageHeader.vue";
+import PageCreateActions from "../components/PageCreateActions.vue";
 import QrDesigner from "../components/QrDesigner.vue";
 import QrDesignPreview from "../components/QrDesignPreview.vue";
 import { useAdminStore } from "../stores/admin";

@@ -38,6 +38,47 @@ setup on a clean Windows 10/11 x64 PC before rolling it out to active registers.
 The generated setup is unsigned; use your publishing certificate for signed
 distribution.
 
+## In-app update checks
+
+On Android, **Settings → Check for update** compares the installed version and
+build with the latest release. **Download update** opens the public download
+URL in the device's browser.
+
+Publish a JSON record under `pos:app-release:v1:android` in the Worker's
+existing `CATALOG_CACHE` KV namespace. An absent key means no Android release
+has been published. The deployed POS API Worker must serve
+`GET /api/integrations/pos/v1/app-release?platform=android` without a POS session.
+Verify this URL on the register's API origin. A successful response is HTTP 200
+with `platform` and `release` fields. HTTP 401 means the active Worker has
+routed the public update check to POS authentication.
+
+```json
+{
+  "version": "0.1.4",
+  "build_number": 2005,
+  "download_url": "https://downloads.example.com/epos/epos-0.1.4.apk",
+  "published_on": "2026-12-05",
+  "release_notes": "Improved table plan and register updates."
+}
+```
+
+Use the final APK's manifest values for `version` (`versionName`) and
+`build_number` (`versionCode`). Inspect them with `aapt dump badging` before
+publishing. Flutter split APKs include an ABI-specific offset. For example, an
+arm64 release built from `0.1.4+5` can have `versionCode` 2005. A single APK
+intended for multiple architectures should include their native libraries and
+use a version code higher than every version it replaces. Use the same
+application ID and signing key as the installed APK.
+`download_url` is the public HTTPS link to the signed APK or store listing.
+`published_on` (`YYYY-MM-DD`) and `release_notes` (up to 2,000 characters) are
+optional. After publishing the Android app, save its metadata
+in the Cloudflare dashboard or run this from the POS directory with your release
+JSON file.
+
+```powershell
+npx wrangler kv key put pos:app-release:v1:android --binding CATALOG_CACHE --path .\release.json --config ..\control\wrangler.toml --remote
+```
+
 ## Local setup
 
 1. Start the eMenu API from the repository root with `npm run db:migrate:local` and `npm run dev:api`.

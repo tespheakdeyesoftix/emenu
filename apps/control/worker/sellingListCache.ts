@@ -24,6 +24,6 @@ export function cachedSellingList(db: D1Database, url: URL, business: string, lo
   const params = new URLSearchParams(url.searchParams);
   params.sort();
   const kind = params.get("scope") === "pending" ? "pending" : "sales";
-  return cachedReportResponse(db, url, business, ["selling-list-v1", params.toString()], load,
+  return cachedReportResponse(db, url, business, ["selling-list-v2", params.toString()], load,
     () => sellingListRevision(db, business, branch, kind));
 }

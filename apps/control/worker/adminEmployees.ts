@@ -3,6 +3,7 @@ import {
   employeeSettingCategories,
   type EmployeeSettingCategory,
 } from "../../../shared/employees";
+import { spaCommissionPath } from "../../../shared/spaCommission";
 import { adminAttendance, attendanceResourcePage } from "./adminAttendance";
 import { employeeTodayAttendance } from "./attendanceDays";
 import type { AttendanceActor } from "./attendanceAccess";
@@ -36,19 +37,16 @@ import {
   respond,
   sql,
 } from "./posApiCore";
+import { employeePhotoKey, readEmployeePhoto } from "./employeePhoto";
+import { manageEmployeeSalary } from "./employeeSalary";
 import { readPrivateImage } from "./workspaceBanner";
+import { manageSpaCommissionRates } from "./spaCommissionRates";
 
 const root = "/api/admin/employees";
 const settingsRoute = /^\/settings\/([a-zA-Z]+)(?:\/([a-zA-Z0-9_-]{1,80}))?$/;
-const recordRoute = /^\/([a-zA-Z0-9_-]{1,80})(\/photo)?$/;
+const recordRoute = /^\/([a-zA-Z0-9_-]{1,80})(?:\/(photo|basic-salary))?$/;
 const profileAttendanceRoute =
   /^\/([a-zA-Z0-9_-]{1,80})\/(shift-assignments|today-attendance)$/;
-const employeePhotoKey = (
-  businessId: string,
-  employeeId: string,
-  photoId: string,
-) => `employee-photos/${businessId}/${employeeId}/${photoId}`;
-
 function categoryFor(
   value: string | undefined,
 ): EmployeeSettingCategory | undefined {
@@ -60,6 +58,7 @@ function categoryFor(
 export function employeeResourcePage(path: string) {
   if (path !== root && !path.startsWith(`${root}/`)) return undefined;
   const suffix = path.slice(root.length);
+  if (suffix === spaCommissionPath) return "employeeSpaCommissionRates" as const;
   const attendance = attendanceResourcePage(suffix);
   if (attendance) return attendance;
   if (suffix === "/overview" || suffix === "/overview/options")
@@ -81,22 +80,8 @@ async function photo(
   const bucket = env.SALE_ATTACHMENTS;
   const key = (id: string) =>
     employeePhotoKey(actor.businessId, employee.id, id);
-  const privateHeaders = {
-    "cache-control": "private, no-store",
-    "x-content-type-options": "nosniff",
-  };
   if (request.method === "GET") {
-    const image = employee.photoId && (await bucket.get(key(employee.photoId)));
-    return image
-      ? new Response(image.body, {
-          headers: {
-            ...privateHeaders,
-            "content-type":
-              image.httpMetadata?.contentType ?? "application/octet-stream",
-            "content-length": String(image.size),
-          },
-        })
-      : new Response(null, { status: 204, headers: privateHeaders });
+    return readEmployeePhoto(bucket, actor.businessId, employee.id, employee.photoId);
   }
   if (request.method !== "PUT" && request.method !== "DELETE")
     return respond({ error: "Method not allowed" }, 405);
@@ -156,6 +141,8 @@ export async function adminEmployees(
   const db = env.DB;
   const suffix = url.pathname.slice(root.length);
   try {
+    if (suffix === spaCommissionPath)
+      return await manageSpaCommissionRates(request, url, db, actor);
     if (attendanceResourcePage(suffix))
       return await adminAttendance(request, url, suffix, {
         db,
@@ -174,7 +161,8 @@ export async function adminEmployees(
         setting?.[2],
       );
     if (request.method === "GET") {
-      if (suffix === "") return await employeeDirectory(db, actor, url);
+      if (suffix === "")
+        return await employeeDirectory(db, rawDb, actor, url, readOnly);
       if (suffix === "/overview") return await employeeOverview(db, actor, url);
       if (suffix === "/reporting-managers")
         return await employeeReferences(db, actor, url);
@@ -211,8 +199,10 @@ export async function adminEmployees(
     }
     const match = suffix.match(recordRoute);
     if (!match) missing("Employee resource");
+    if (match[2] === "basic-salary")
+      return await manageEmployeeSalary(request, rawDb, actor, match[1], readOnly);
     const employee = await readEmployee(db, actor.businessId, match[1]);
-    if (match[2]) return await photo(request, url, env, rawDb, actor, employee);
+    if (match[2] === "photo") return await photo(request, url, env, rawDb, actor, employee);
     if (request.method === "PATCH")
       return await saveEmployee(request, db, rawDb, actor, employee);
     if (request.method === "DELETE") {

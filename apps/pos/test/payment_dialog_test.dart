@@ -231,6 +231,9 @@ void main() {
         )),
       ));
       await tester.pumpAndSettle();
+      final pay = find.widgetWithText(OutlinedButton, 'Pay');
+      final payAndPrint = find.widgetWithText(FilledButton, 'Pay & Print');
+      expect(tester.getRect(pay).right, lessThan(tester.getRect(payAndPrint).left));
       final tablet = size.shortestSide >= 600;
       final input = find.byType(TextField);
       expect(tester.widget<TextField>(input).readOnly, tablet);

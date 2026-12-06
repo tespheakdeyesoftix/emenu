@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../../../../core/currency_format.dart';
 import '../../../../helpers/helper.dart';
 
@@ -5,9 +7,11 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../cart_line.dart';
+import '../employee_commission.dart';
 import '../../../../core/pricing.dart';
 import '../../../../shared/network_cached_image_widget.dart';
 import '../../../../shared/app_theme.dart';
+import 'employee_avatar.dart';
 
 class CartItemRow extends StatelessWidget {
   const CartItemRow({
@@ -23,6 +27,8 @@ class CartItemRow extends StatelessWidget {
     required this.onQuantity,
     required this.onEditQuantity,
     this.actions,
+    this.employeePhoto,
+    this.onRemoveEmployee,
   });
 
   final CartLine line;
@@ -36,12 +42,18 @@ class CartItemRow extends StatelessWidget {
   final ValueChanged<num>? onQuantity;
   final VoidCallback? onEditQuantity;
   final Widget? actions;
+  final Future<Uint8List?>? Function(String)? employeePhoto;
+  final ValueChanged<String>? onRemoveEmployee;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final type = theme.textTheme;
+    final assignments = <String, List<EmployeeCommission>>{};
+    for (final commission in line.commissions ?? const <EmployeeCommission>[]) {
+      (assignments[commission.employeeId] ??= []).add(commission);
+    }
     final name = line.name(productLanguage ?? Get.locale?.languageCode ?? 'km');
     final code = line.product['code']?.toString().trim();
     final portion = line.portion;
@@ -241,12 +253,89 @@ class CartItemRow extends StatelessWidget {
               ),
             ),
           ),
+          if (assignments.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 4,
+                children: [
+                  for (final rows in assignments.values)
+                    _employeeRow(context, rows),
+                ],
+              ),
+            ),
           if (actions != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
               child: actions,
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _employeeRow(BuildContext context, List<EmployeeCommission> rows) {
+    final employee = rows.first;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Material(
+      key: ValueKey('cart-employee-${employee.employeeId}'),
+      color: colors.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: colors.outlineVariant),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Row(
+          spacing: 8,
+          children: [
+            EmployeeAvatar(
+              name: employee.employeeName,
+              photo: employeePhoto?.call(employee.employeeId),
+              size: 28,
+            ),
+            Expanded(
+              flex: 3,
+              child: Text(
+                employee.employeeName,
+                style: theme.textTheme.labelMedium,
+              ),
+            ),
+            Expanded(
+              flex: 4,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final row in rows)
+                    Text(
+                      [
+                        row.type.label.tr,
+                        row.rate.toMinorCurrency(currency),
+                        if (row.durationMinutes case final minutes?)
+                          'commission_duration_minutes'.trParams({
+                            'count': '$minutes',
+                          }),
+                      ].join(' · '),
+                      textAlign: TextAlign.end,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (selected && onRemoveEmployee != null)
+              IconButton(
+                tooltip: 'remove'.tr,
+                onPressed: () => onRemoveEmployee!(employee.employeeId),
+                icon: const Icon(Icons.close, size: 16),
+                visualDensity: VisualDensity.compact,
+              ),
+          ],
+        ),
       ),
     );
   }

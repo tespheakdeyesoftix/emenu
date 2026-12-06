@@ -1,13 +1,7 @@
 <template>
   <PageHeader :title="t('nav.posPaymentTypes')">
-    <ResponsiveActionButton
-      icon="lucide-plus"
-      :label="t('selling.addPaymentType')"
-      variant="solid"
-      size="lg"
-      type="button"
-      :disabled="store.isReadOnly"
-      @click="edit()"
+    <PageCreateActions
+      :actions="[{ label: t('selling.addPaymentType'), disabled: store.isReadOnly, onClick: () => edit() }]"
     />
   </PageHeader>
 
@@ -133,7 +127,6 @@
 </template>
 
 <script setup lang="ts">
-import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import { List, ListRow } from "frappe-ui/list";
 import { LoadingText, Alert, Button, Select, TextInput } from "frappe-ui";
@@ -142,6 +135,7 @@ import { useI18n } from "vue-i18n";
 import { defaultPaymentGroup, paymentTypeGroups, type PaymentTypeGroup, type PosCurrency } from "../../../../shared/posProfile";
 import ModalPanel from "../components/ModalPanel.vue";
 import PageHeader from "../components/PageHeader.vue";
+import PageCreateActions from "../components/PageCreateActions.vue";
 import { ControlRequestError, useAdminStore } from "../stores/admin";
 import type { PosPaymentOption } from "../types/posProfile";
 

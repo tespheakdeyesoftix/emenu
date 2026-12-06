@@ -1430,6 +1430,9 @@ class RegisterAuthority {
           },
         ),
     ];
+    if (action == RegisterAction.checkout && lines.any((line) => line.needsEmployee)) {
+      throw const FormatException('EMPLOYEE_ASSIGNMENT_REQUIRED');
+    }
     final activeKeys = lines.map((line) => line.order['line_key']).toSet();
     final savedVoids = jsonRows(saved?['voided_lines']);
     final knownKeys = savedVoids.map((row) => row['line_key']).toSet();
@@ -1912,10 +1915,11 @@ class RegisterAuthority {
         // Keep the quoted price, but pick up a routing change made before submission.
         final product = !existing.submitted && current != null
             ? {...existing.product,
-                for (final field in ['allow_send_to_kitchen', 'printers', 'label_printers'])
+                for (final field in ['allow_send_to_kitchen', 'printers', 'label_printers', 'require_select_employee'])
                   if (current.containsKey(field)) field: current[field]}
             : existing.product;
-        return existing.withQuantity(row['quantity'] as num, product: product).withLineEdits(row);
+        return existing.withQuantity(row['quantity'] as num, product: product)
+            .withLineEdits(row).applyCommissions(row);
       }
       final raw = products[row['product_id']];
       if (raw == null) throw CartLine.unavailable;

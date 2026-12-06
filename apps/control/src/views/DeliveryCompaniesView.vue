@@ -1,12 +1,7 @@
 <template>
   <PageHeader :title="t('nav.deliveryCompanies')">
-    <ResponsiveActionButton
-      icon="lucide-plus"
-      :label="t('deliveryCompanies.add')"
-      variant="solid"
-      size="lg"
-      :disabled="loading || store.isReadOnly"
-      @click="edit()"
+    <PageCreateActions
+      :actions="[{ label: t('deliveryCompanies.add'), disabled: loading || store.isReadOnly, onClick: () => edit() }]"
     />
   </PageHeader>
   <section class="card overflow-hidden" :aria-busy="loading">
@@ -246,6 +241,7 @@ import type { DeliveryCompanyView } from "../../../../shared/deliveryCompanies";
 import FallbackImage from "../../../../shared/FallbackImage.vue";
 import { ControlRequestError, useAdminStore } from "../stores/admin";
 import PageHeader from "../components/PageHeader.vue";
+import PageCreateActions from "../components/PageCreateActions.vue";
 import ModalPanel from "../components/ModalPanel.vue";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
 import ImageUploadButton from "../components/ImageUploadButton.vue";

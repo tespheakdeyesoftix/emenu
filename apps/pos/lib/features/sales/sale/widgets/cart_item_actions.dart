@@ -42,46 +42,68 @@ class CartItemActions extends GetView<SaleController> {
             backgroundColor: danger && editable ? colors.error : null,
             foregroundColor: danger && editable ? colors.onError : null,
             side: danger && editable ? BorderSide.none : null,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
             minimumSize: const Size(48, 34),
+            tapTargetSize: MaterialTapTargetSize.padded,
             shape: const StadiumBorder(),
           ),
           onPressed: editable ? action : null,
           child: Text(label.tr, textAlign: TextAlign.center),
         );
-    return Wrap(
-      alignment: WrapAlignment.spaceBetween,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 4,
-      runSpacing: 4,
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 6,
       children: [
-        button(
-          'cart_price',
-          enhanced &&
-                  !line.isFree &&
-                  service.allowsAction("allow_change_product_price")
-              ? () => controller.editPrice(context, line)
-              : null,
-        ),
-        button(
-          'cart_qty',
-          line.canEditQuantity
-              ? () => controller.editQuantity(context, line)
-              : null,
-        ),
-        button(
-          'cart_reorder',
-          line.canEditQuantity && line.quantity + 1 > 999
-              ? null
-              : () => controller.reorderLine(line),
-        ),
-        button(
-          'cart_delete',
-          () => controller.deleteLine(context, line),
-          danger: true,
+        Expanded(
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 6,
+            children: [
+              button(
+                'cart_price',
+                enhanced &&
+                        !line.isFree &&
+                        service.allowsAction("allow_change_product_price")
+                    ? () => controller.editPrice(context, line)
+                    : null,
+              ),
+              button(
+                'cart_qty',
+                line.canEditQuantity
+                    ? () => controller.editQuantity(context, line)
+                    : null,
+              ),
+              button(
+                'cart_reorder',
+                line.canEditQuantity && line.quantity + 1 > 999
+                    ? null
+                    : () => controller.reorderLine(line),
+              ),
+              if (line.requiresEmployee)
+                ActionChip(
+                  avatar: const Icon(Icons.person_add_alt_1, size: 16),
+                  label: Text('cart_assign_employee'.tr),
+                  labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+                  materialTapTargetSize: MaterialTapTargetSize.padded,
+                  onPressed: service.canEditEmployeeAssignments
+                      ? () => controller.assignEmployee(context, line)
+                      : null,
+                )
+              else
+                button(
+                  'cart_delete',
+                  () => controller.deleteLine(context, line),
+                  danger: true,
+                ),
+            ],
+          ),
         ),
         PopupMenuButton<CartAction>(
           tooltip: 'cart_more'.tr,
+          style: IconButton.styleFrom(
+            padding: EdgeInsets.zero,
+            tapTargetSize: MaterialTapTargetSize.padded,
+          ),
           enabled: editable,
           onSelected: (action) =>
               controller.onCartAction(context, line, action),
@@ -110,6 +132,8 @@ class CartItemActions extends GetView<SaleController> {
                   (line.hasDiscount ||
                       (!line.isFree && service.supportsItemDiscountDetails)),
             ),
+            if (line.requiresEmployee)
+              menuItem(CartAction.delete, Icons.delete_outline, 'cart_delete'),
           ],
           icon: const Icon(Icons.more_horiz),
         ),

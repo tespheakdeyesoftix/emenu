@@ -10,10 +10,12 @@ import 'package:get/get.dart';
 import 'package:uuid/uuid.dart';
 
 import '../sales/sale/cart_line.dart';
+import '../sales/sale/online_sale_commands.dart';
 import '../sales/sale/sale_service.dart';
 import '../sales/sales_register.dart';
 import '../../core/api_endpoint.dart';
 import '../../core/business_registers.dart';
+import '../../core/online_order_store.dart';
 import '../../core/pos_api.dart';
 import '../../core/register_history_scope.dart';
 import '../../core/pricing.dart';
@@ -30,10 +32,13 @@ import '../../global.dart';
 import '../sales/sale/sale_sync.dart';
 import '../printing/receipt_assets.dart';
 import '../printing/kitchen_dispatcher.dart';
+import '../printing/kitchen_order_store.dart';
 import '../printing/receipt_printer.dart';
 import '../shifts/shift_report_printing.dart';
 
 export '../sales/sale/cart_line.dart' show CartLine;
+
+part 'online_sale_methods.dart';
 
 enum RegisterStage {
   loading, activation, needsPosProfile, locked, selectProfile, ready
@@ -134,7 +139,10 @@ class RegisterController extends GetxController
   @override
   final commandPending = false.obs;
   final storeSyncHead = Rxn<StoreOperatingEvent>();
+  final workingDayAndShiftSyncing = false.obs;
   final shiftRefreshRevision = 0.obs;
+  @override
+  final saleRefreshRevision = 0.obs;
   @override
   final message = RxnString();
   @override
@@ -163,6 +171,9 @@ class RegisterController extends GetxController
   final pending = <(LocalSale, SaleOutboxData)>[].obs;
   @override
   final heldBills = <HeldBill>[].obs;
+  final _onlineBills = <String, HeldBill>{};
+  final _closedOnlineBills = <String>{};
+  List<HeldBill> _localBills = const [];
 
   // Shared register entry points keep existing shift, access and device flows
   // using the same sales state as the GetX sales feature.
@@ -241,8 +252,12 @@ class RegisterController extends GetxController
   Timer? _signInExpiryTimer;
   DateTime? _signInExpiresAt;
   final DateTime Function() _now;
+  DateTime get currentTime => _now();
   static const _signInLifetime = Duration(hours: 12);
   bool _refreshing = false;
+  bool _refreshingOnlineSales = false;
+  bool _refreshOnlineSalesAgain = false;
+  int _onlineTablesRevision = 0;
   Completer<void>? _refreshFinished;
   int _operatingRevision = 0;
 
@@ -285,6 +300,8 @@ class RegisterController extends GetxController
   @override
   bool get storeAuthorityPending =>
       snapshot.value != null && context['store_authority_pending'] == true;
+  @override
+  bool get directOnlineSales => !paired.value && !storeOperations;
   bool get supportsShiftManagement =>
       (context['capabilities'] as Map?)?['shift_management'] == true;
   bool get supportsStoreShiftManagement =>
@@ -339,6 +356,8 @@ class RegisterController extends GetxController
       if (stage.value != RegisterStage.ready || busy.value) return;
       _deliverTelegram();
       if (paired.value) {
+        unawaited(refreshRegister());
+      } else if (directOnlineSales && commandPending.value) {
         unawaited(refreshRegister());
       } else if (storeOperations && network.host != null) {
         final active = operator.value;
@@ -583,7 +602,10 @@ class RegisterController extends GetxController
     _heldSales ??= database.watchHeldBills(profileId: profileId).listen((
       bills,
     ) {
-      if (!paired.value && installation.value?.profileId == profileId) heldBills.assignAll(bills);
+      if (!paired.value && installation.value?.profileId == profileId) {
+        _localBills = bills;
+        _publishHeldBills();
+      }
     }, onError: showError);
     _profileState ??= database.watchSnapshot(profileId).listen((state) {
       final existing = snapshot.value;
@@ -893,6 +915,9 @@ class RegisterController extends GetxController
     _signInExpiryTimer?.cancel();
     _signInExpiresAt = null;
     sales.clearSession();
+    _onlineBills.clear();
+    _closedOnlineBills.clear();
+    if (!paired.value) _publishHeldBills();
     tab.value = sellTab;
     offerPinSetup = false;
     pinConfigured.value = false;
@@ -1071,6 +1096,9 @@ class RegisterController extends GetxController
         return;
       }
       final pendingCommand = await database.tillCommand(active.id);
+      if (pendingCommand?.action == OnlineSaleCommands.pendingAction && directOnlineSales && !busy.value) {
+        await _recoverOnlineSale(active, pendingCommand!);
+      }
       if (pendingCommand?.action == 'cloud_shift' &&
           snapshot.value != null &&
           !storeOperations &&
@@ -1174,6 +1202,7 @@ class RegisterController extends GetxController
     ProfileReload? reload,
   }) async {
     final revision = _operatingRevision;
+    final tablesRevision = _onlineTablesRevision;
     final profileId = installation.value!.profileId;
     final api = _api!;
     final data = await access.withSession(
@@ -1198,6 +1227,9 @@ class RegisterController extends GetxController
           installation.value?.profileId != profileId ||
           operator.value?.id != active.id) {
         return false;
+      }
+      if (reload != ProfileReload.catalog && tablesRevision != _onlineTablesRevision && directOnlineSales) {
+        data['tables'] = snapshot.value?['tables'] ?? data['tables'];
       }
       final effective = reload == null
           ? await database.saveSnapshot(profileId, data)
@@ -1266,6 +1298,9 @@ class RegisterController extends GetxController
   });
 
   Future<void> pairStore(String code, String label) => run(() async {
+    if (await database.hasPendingOnlineSale()) {
+      throw const FormatException('cloud_sale_retry_required');
+    }
     _requireOwner();
     if (await database.hasPendingCloudShift()) {
       throw const FormatException('SHIFT_COMMAND_PENDING');
@@ -1305,6 +1340,9 @@ class RegisterController extends GetxController
 
   Future<void> _claimOfflineOperations() async {
     _requireOwner();
+    if (await database.hasPendingOnlineSale()) {
+      throw const FormatException('cloud_sale_retry_required');
+    }
     if (await database.hasPendingCloudShift()) {
       throw const FormatException('SHIFT_COMMAND_PENDING');
     }
@@ -1493,6 +1531,34 @@ class RegisterController extends GetxController
     await database.retryStoreEvent();
     unawaited(_sync?.wake());
   });
+
+  Future<void> syncWorkingDayAndShift() async {
+    final worker = _sync;
+    final actor = operator.value?.id;
+    if (worker == null ||
+        actor == null ||
+        network.isTill ||
+        !storeOperations ||
+        workingDayAndShiftSyncing.value ||
+        busy.value) {
+      return;
+    }
+    workingDayAndShiftSyncing.value = true;
+    message.value = null;
+    try {
+      final result = await worker.syncWorkingDayAndShift();
+      if (operator.value?.id == actor &&
+          result != WorkingDayAndShiftSyncResult.cancelled) {
+        message.value = result == WorkingDayAndShiftSyncResult.synced
+            ? 'shift_day_sync_complete'
+            : 'shift_day_sync_up_to_date';
+      }
+    } catch (error) {
+      if (operator.value?.id == actor) showError(error);
+    } finally {
+      workingDayAndShiftSyncing.value = false;
+    }
+  }
 
   Future<String?> resetLocalTransactions(LocalResetPreview preview, String confirmation,
       RegisterInstallation setup, String ownerId) async {
@@ -2024,7 +2090,18 @@ class RegisterController extends GetxController
 
   @override
   Future<List<HeldBill>> readPendingBills(String profileId, String operatorId, Set<String> ids) async {
-    if (!network.isTill) return database.pendingBillsById(profileId, ids);
+    if (!network.isTill) {
+      final local = await database.pendingBillsById(profileId, ids);
+      if (!directOnlineSales) return local;
+      final localOnly = local.where((bill) {
+        final saved = jsonObjectFromString(bill.payload);
+        return saved['hosted_revision'] == null &&
+            !OnlineSaleCommands.openStatuses.contains(saved['status']);
+      }).toList();
+      final remoteIds = ids.difference(localOnly.map((bill) => bill.id).toSet());
+      if (remoteIds.isEmpty) return localOnly;
+      return [...localOnly, ...await _readOnlineBills(operatorId, profileId, remoteIds)];
+    }
     final result = await network.salesHistory(operatorId, heldIds: ids.toList());
     if (result['held'] is! List) throw const FormatException('SYNC_REQUIRED');
     return jsonRows(result['held'])
@@ -2232,6 +2309,12 @@ class RegisterController extends GetxController
       } finally {
         commandPending.value = await database.tillCommand(operatorId) != null;
       }
+    }
+    if (directOnlineSales && const {
+      RegisterAction.hold, RegisterAction.checkout, RegisterAction.discard,
+      RegisterAction.requestTableBills,
+    }.contains(action)) {
+      return _sendOnlineSale(operatorId, action, body);
     }
     return authority.execute(
       commandId: const Uuid().v4(),

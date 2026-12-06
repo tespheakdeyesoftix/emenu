@@ -43,7 +43,8 @@ class OperatorAdminScreen extends StatefulWidget {
               if (allowed() &&
                   register.operator.value?.id == actor &&
                   current?.profileId == setup.profileId &&
-                  current?.businessId == setup.businessId) {
+                  current?.businessId == setup.businessId &&
+                  current?.apiOrigin == setup.apiOrigin) {
                 return OperatorAdminScreen._(register, catalogPage);
               }
               WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -68,7 +69,7 @@ class _OperatorAdminScreenState extends State<OperatorAdminScreen> {
   late final RegisterInstallation setup;
   late final String actor;
   late final PosApi api;
-  late Future<({String code, String token})?> grant;
+  Future<({String code, String token})>? _grant;
 
   @override
   void initState() {
@@ -77,19 +78,25 @@ class _OperatorAdminScreenState extends State<OperatorAdminScreen> {
     setup = register.installation.value!;
     actor = register.operator.value!.id;
     api = PosApi(setup.apiOrigin);
-    grant = _request();
   }
 
-  Future<({String code, String token})?> _request() async {
+  bool get _sameOperator {
+    final current = register.installation.value;
+    return mounted &&
+        OperatorAdminScreen.canOpen(register) &&
+        register.operator.value?.id == actor &&
+        current?.businessId == setup.businessId &&
+        current?.profileId == setup.profileId &&
+        current?.apiOrigin == setup.apiOrigin &&
+        (widget.catalogPage == null || register.canManageProducts);
+  }
+
+  Future<({String code, String token})> _request() async {
     final url = AdminControlView.configuredUrl();
     if (url == null) throw const FormatException('admin_control_unconfigured');
     final token = await register.access.passwordSessionForOperator(actor);
-    if (!mounted ||
-        !OperatorAdminScreen.canOpen(register) ||
-        register.operator.value?.id != actor) {
-      throw const FormatException('PERMISSION_DENIED');
-    }
-    if (token == null) return null;
+    if (!_sameOperator) throw const FormatException('PERMISSION_DENIED');
+    if (token == null) throw const FormatException('admin_control_sign_in');
     final Map<String, dynamic> reply;
     try {
       reply = await api.request(
@@ -104,7 +111,9 @@ class _OperatorAdminScreenState extends State<OperatorAdminScreen> {
         },
       );
     } on PosApiError catch (error) {
-      if (error.status == 401) return null;
+      if (error.status == 401 || error.code == 'PASSWORD_SESSION_REQUIRED') {
+        throw const FormatException('admin_control_sign_in');
+      }
       rethrow;
     }
     final code = reply['code'];
@@ -114,10 +123,10 @@ class _OperatorAdminScreenState extends State<OperatorAdminScreen> {
     return (code: code, token: token);
   }
 
-  Future<void> _revoke(Future<({String code, String token})?> issued) async {
+  Future<void> _revoke(Future<({String code, String token})>? issued) async {
+    if (issued == null) return;
     try {
       final previous = await issued;
-      if (previous == null) return;
       await api.request(
         ApiEndpoint.adminControl,
         method: 'DELETE',
@@ -129,58 +138,26 @@ class _OperatorAdminScreenState extends State<OperatorAdminScreen> {
     }
   }
 
-  void _retry() {
-    final previous = grant;
-    setState(() => grant = _revoke(previous).then((_) => _request()));
+  Future<String> _requestCode() async {
+    final previous = _grant;
+    final issued = _grant = previous == null
+        ? _request()
+        : _revoke(previous).then((_) => _request());
+    final code = (await issued).code;
+    if (!_sameOperator) throw const FormatException('PERMISSION_DENIED');
+    return code;
   }
 
   @override
   void dispose() {
-    unawaited(_revoke(grant).whenComplete(api.close));
+    unawaited(_revoke(_grant).whenComplete(api.close));
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder(
-    future: grant,
-    builder: (context, snapshot) {
-      if (snapshot.connectionState != ConnectionState.done) {
-        return const Center(child: CircularProgressIndicator());
-      }
-      if (!snapshot.hasError) {
-        return AdminControlView(
-          catalogPage: widget.catalogPage,
-          setupCode: snapshot.data?.code,
-          onRetry: snapshot.hasData ? _retry : null,
-          onClose: () => Navigator.of(context).pop(),
-        );
-      }
-      final key = switch (snapshot.error) {
-        FormatException(:final message) => message,
-        PosApiError(code: 'ADMIN_ORIGIN_MISMATCH') =>
-          'admin_control_unconfigured',
-        PosApiError(status: 403) => 'PERMISSION_DENIED',
-        _ => 'admin_control_load_failed',
-      };
-      return Column(
-        children: [
-          ListTile(
-            leading: BackButton(onPressed: () => Navigator.of(context).pop()),
-            title: Text((widget.catalogPage?.title ?? 'admin_control').tr),
-          ),
-          Expanded(
-            child: Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(key.tr, textAlign: TextAlign.center),
-                  TextButton(onPressed: _retry, child: Text('retry'.tr)),
-                ],
-              ),
-            ),
-          ),
-        ],
-      );
-    },
+  Widget build(BuildContext context) => AdminControlView(
+    catalogPage: widget.catalogPage,
+    requestCode: _requestCode,
+    onClose: () => Navigator.of(context).pop(),
   );
 }

@@ -11,6 +11,7 @@ import 'package:emenu_pos/auths/widgets/login_profile_form.dart';
 import 'package:emenu_pos/auths/widgets/profile_switch_button.dart';
 import 'package:emenu_pos/ui/translations.dart';
 import 'package:emenu_pos/ui/register_app.dart';
+import 'package:emenu_pos/features/sale_list/sale_list_controller.dart';
 import 'package:emenu_pos/features/sales/table/table_plan_view.dart';
 import 'package:emenu_pos/features/sales/sale/sell_view.dart';
 import 'package:timezone/data/latest_all.dart' as timezones;
@@ -46,9 +47,26 @@ class _LoginRegister extends RegisterController {
   _LoginRegister(super.database, {super.now});
 
   String? connectedOrigin;
+  Future<void>? profileConnection;
+  Future<void>? signInPersistence;
 
   @override
-  Future<void> connectToApi(String origin) async => connectedOrigin = origin;
+  Future<void> connectToApi(String origin) async {
+    connectedOrigin = origin;
+    await profileConnection;
+  }
+
+  @override
+  Future<void> rememberSignIn({
+    DateTime? passwordExpiresAt,
+    bool keepExistingDeadline = false,
+  }) async {
+    await signInPersistence;
+    await super.rememberSignIn(
+      passwordExpiresAt: passwordExpiresAt,
+      keepExistingDeadline: keepExistingDeadline,
+    );
+  }
 }
 
 class _LoginClient extends MockClient {
@@ -82,6 +100,8 @@ void main() {
   setUpAll(timezones.initializeTimeZones);
 
   late RegisterDatabase database;
+  late bool registerStopped;
+  late bool databaseClosed;
   late _LoginRegister register;
   late LoginService service;
   late _LoginClient client;
@@ -98,6 +118,7 @@ void main() {
   setUp(() {
     FlutterSecureStorage.setMockInitialValues({});
     database = RegisterDatabase(NativeDatabase.memory());
+    registerStopped = databaseClosed = false;
     signInClock = DateTime.now().toUtc();
     passwordLifetime = const Duration(hours: 12);
     register = _LoginRegister(database, now: () => signInClock);
@@ -201,8 +222,8 @@ void main() {
     Get.reset();
     service.onClose();
     client.close();
-    await register.stop();
-    await database.close();
+    if (!registerStopped) await register.stop();
+    if (!databaseClosed) await database.close();
   });
 
   const pairingSetup = StorePairingSetup(businessId: 'business',
@@ -617,6 +638,107 @@ void main() {
       await tester.runAsync(register.stop);
     },
   );
+
+  testWidgets('sales search stays usable through repeated profile switches', (
+    tester,
+  ) async {
+    await tester.runAsync(readyToSwitch);
+    register.offerPinSetup = false;
+    register.tab.value = RegisterController.historyTab;
+    Get.put<LoginService>(service);
+    await tester.binding.setSurfaceSize(const Size(1280, 850));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      GetMaterialApp(
+        translations: PosTranslations(),
+        locale: const Locale('en'),
+        home: Obx(
+          () => register.stage.value == RegisterStage.ready
+              ? RegisterShell(register)
+              : const Scaffold(body: SizedBox()),
+        ),
+      ),
+    );
+    Future<void> pumpUntil(bool Function() ready) async {
+      for (var attempt = 0; attempt < 100; attempt++) {
+        await tester.pump(const Duration(milliseconds: 20));
+        if (ready()) return;
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+      }
+      fail('The profile switch did not reach the expected stage');
+    }
+
+    final search = find.byWidgetPredicate(
+      (widget) =>
+          widget is TextField &&
+          widget.decoration?.hintText == 'history_search'.tr,
+    );
+    try {
+      for (final id in ['food-cart', 'profile', 'food-cart', 'profile']) {
+        final previous = Get.find<SaleListController>();
+        await pumpUntil(() => search.hitTestable().evaluate().isNotEmpty);
+        await tester.enterText(search, 'search before $id');
+        final switchButton = find.byKey(const ValueKey('profile-switch-button'));
+        await pumpUntil(() => switchButton.hitTestable().evaluate().isNotEmpty);
+        await tester.tap(switchButton);
+        final choice = find.byKey(ValueKey('switch-profile-$id'));
+        await pumpUntil(() => choice.hitTestable().evaluate().isNotEmpty);
+        await tester.pump(const Duration(milliseconds: 300));
+
+        final connected = Completer<void>();
+        final saved = Completer<void>();
+        register.profileConnection = connected.future;
+        register.signInPersistence = saved.future;
+        try {
+          await tester.tap(choice);
+          await pumpUntil(
+            () =>
+                register.stage.value == RegisterStage.loading &&
+                find.byType(RegisterShell).evaluate().isEmpty,
+          );
+          expect(previous.isClosed, isTrue);
+          connected.complete();
+          await pumpUntil(
+            () =>
+                register.stage.value == RegisterStage.ready &&
+                search.evaluate().isNotEmpty,
+          );
+          // The new shell renders while the profile switch loading dialog is active.
+          expect(register.busy.value, isTrue);
+          saved.complete();
+          await pumpUntil(() => !register.busy.value);
+          await pumpUntil(() => search.hitTestable().evaluate().isNotEmpty);
+        } finally {
+          if (!connected.isCompleted) connected.complete();
+          if (!saved.isCompleted) saved.complete();
+        }
+
+        expect(register.installation.value?.profileId, id);
+        expect(register.tab.value, RegisterController.historyTab);
+        expect(Get.find<SaleListController>().isClosed, isFalse);
+        expect(tester.widget<TextField>(search).controller?.text, isEmpty);
+        await tester.enterText(search, 'search after $id');
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(tester.takeException(), isNull);
+        expect(
+          tester.widget<TextField>(search).controller?.text,
+          'search after $id',
+        );
+      }
+    } finally {
+      await tester.pumpWidget(const SizedBox());
+      // Finish closing the history streams before the widget test stops pumping.
+      unawaited(register.stop().then<void>((_) async {
+        registerStopped = true;
+        await database.close();
+        databaseClosed = true;
+      }));
+      await pumpUntil(() => databaseClosed);
+    }
+    expect(Get.isRegistered<SaleListController>(), isFalse);
+  });
 
   testWidgets('sign-in app bar switches businesses and opens Add another business', (tester) async {
     final businesses = BusinessRegisters(Directory.systemTemp);

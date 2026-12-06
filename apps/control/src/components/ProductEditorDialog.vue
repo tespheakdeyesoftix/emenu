@@ -318,6 +318,11 @@
           :disabled="saving"
         />
         <Checkbox
+          v-model="newProduct.requireSelectEmployee"
+          :label="t('pages.catalog.posOptions.requireSelectEmployee')"
+          :disabled="saving"
+        />
+        <Checkbox
           v-model="newProduct.allowSendToKitchen"
           :label="t('pages.catalog.posOptions.allowSendToKitchen')"
           :disabled="saving"
@@ -511,6 +516,7 @@ const newProduct = reactive({
   allowAppendQuantity: true,
   isOpenQuantity: false,
   isOpenPrice: false,
+  requireSelectEmployee: false,
   allowSendToKitchen: false,
   printerIds: [] as string[],
   labelPrinterIds: [] as string[],
@@ -813,6 +819,7 @@ function resetProduct(useRememberedFields = false) {
     allowAppendQuantity: true,
     isOpenQuantity: false,
     isOpenPrice: false,
+    requireSelectEmployee: false,
     allowSendToKitchen: false,
     printerIds: [] as string[],
   labelPrinterIds: [] as string[],
@@ -889,6 +896,7 @@ function openEditProduct(item: Product, priceEntries: ProductPriceEntry[]) {
     allowAppendQuantity: item.allowAppendQuantity !== 0 && item.allowAppendQuantity !== false,
     isOpenQuantity: Boolean(item.isOpenQuantity),
     isOpenPrice: Boolean(item.isOpenPrice),
+    requireSelectEmployee: Boolean(item.requireSelectEmployee),
     allowSendToKitchen: Boolean(item.allowSendToKitchen),
     printerIds: [...(item.printerIds ?? [])],
     labelPrinterIds: [...(item.labelPrinterIds ?? [])],

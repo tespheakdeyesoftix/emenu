@@ -31,6 +31,7 @@ const pages = {
   employeeEmploymentTypes: () => import("./views/employees/EmployeeSettingsView.vue"),
   employeeSeparationReasons: () => import("./views/employees/EmployeeSettingsView.vue"),
   employeeShiftSettings: () => import("./views/employees/AttendanceShiftSettingsView.vue"),
+  employeeSpaCommissionRates: () => import("./views/employees/SpaCommissionRatesView.vue"),
   employeeLeaveTypes: () => import("./views/employees/EmployeeSettingsView.vue"),
   appearance: AppearanceView,
   catalog: CatalogView,

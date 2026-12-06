@@ -1,12 +1,8 @@
 <template>
   <div>
     <PageHeader :title="$t('pages.banners.title')">
-      <ResponsiveActionButton
-        icon="lucide-plus"
-        label="បដាថ្មី"
-        variant="solid"
-        size="lg"
-        @click="openNew"
+      <PageCreateActions
+        :actions="[{ label: 'បដាថ្មី', onClick: openNew }]"
       />
     </PageHeader>
 
@@ -252,13 +248,13 @@
 </template>
 
 <script setup lang="ts">
-import ResponsiveActionButton from "../components/ResponsiveActionButton.vue";
 import { useWorkspacePageActions } from "../composables/useWorkspacePageActions";
 import { Badge, Alert, Button, Checkbox, TextInput, Textarea } from "frappe-ui";
 import { onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { ImagePlus, MousePointerClick, Pencil, Trash2 } from "lucide-vue-next";
 import ScheduleDateTimePicker from "../components/ScheduleDateTimePicker.vue";
 import PageHeader from "../components/PageHeader.vue";
+import PageCreateActions from "../components/PageCreateActions.vue";
 import ModalPanel from "../components/ModalPanel.vue";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
 import ImageUploader from "../components/ImageUploader.vue";

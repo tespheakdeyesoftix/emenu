@@ -156,7 +156,7 @@ class SaleListScreen extends GetView<SaleListController> {
                         ),
                       if (criteria.dates case final range?)
                         InputChip(
-                          label: Text('${range.from} – ${range.to}'),
+                          label: Text(historyDateRangeLabel(range)),
                           onDeleted: () => controller.applyFilters(
                             HistoryFilters(fields: criteria.fields),
                           ),

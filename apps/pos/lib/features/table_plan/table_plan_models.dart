@@ -25,14 +25,29 @@ TableAppearance tableAppearanceFromRow(Json table) {
   );
 }
 
+enum TablePlanBackgroundGroup { classic, khmer, bold }
+
 enum TablePlanBackground {
-  plain,
-  wood,
-  tile,
-  brick,
-  concrete,
-  terrazzo,
-  garden,
+  plain(),
+  wood(),
+  tile(),
+  brick(),
+  concrete(),
+  terrazzo(),
+  garden(),
+  krama(TablePlanBackgroundGroup.khmer),
+  lotus(TablePlanBackgroundGroup.khmer),
+  hol(TablePlanBackgroundGroup.khmer),
+  terracotta(TablePlanBackgroundGroup.bold),
+  cobalt(TablePlanBackgroundGroup.bold),
+  emerald(TablePlanBackgroundGroup.bold),
+  plum(TablePlanBackgroundGroup.bold),
+  amber(TablePlanBackgroundGroup.bold),
+  ruby(TablePlanBackgroundGroup.bold);
+
+  const TablePlanBackground([this.group = TablePlanBackgroundGroup.classic]);
+
+  final TablePlanBackgroundGroup group;
 }
 
 String? tablePlanColor(Object? value) {

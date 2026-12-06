@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../shared/dialog_action_bar.dart';
+import '../../shared/detail_dialog.dart';
 import '../../core/register_history_scope.dart';
+import '../shifts/shift_report_ticket.dart' show formatShiftReportDate;
 import 'history_browser.dart';
 import 'sale_list_controller.dart';
 
@@ -20,12 +22,13 @@ class HistoryControls extends StatelessWidget {
   final bool? compactSearchOpen;
 
   Future<void> _filters(BuildContext context) async {
-    final next = await showDialog<(HistoryFilters, HistorySync)>(
+    final next = await showResponsiveForm<(HistoryFilters, HistorySync)>(
       context: context,
-      builder: (_) => _FilterDialog(
+      builder: (_, bottomSheet) => _FilterDialog(
         controller.filters.value,
         controller.syncFilter.value,
         index,
+        bottomSheet: bottomSheet,
       ),
     );
     if (next != null && context.mounted) {
@@ -207,10 +210,16 @@ class HistoryControls extends StatelessWidget {
 }
 
 class _FilterDialog extends StatefulWidget {
-  const _FilterDialog(this.initial, this.sync, this.rows);
+  const _FilterDialog(
+    this.initial,
+    this.sync,
+    this.rows, {
+    required this.bottomSheet,
+  });
   final HistorySync sync;
   final HistoryFilters initial;
   final List<HistoryRow> rows;
+  final bool bottomSheet;
   @override
   State<_FilterDialog> createState() => _FilterDialogState();
 }
@@ -235,6 +244,15 @@ class _FilterDialogState extends State<_FilterDialog> {
       context: context,
       firstDate: DateTime(2000),
       lastDate: DateTime(now.year + 2, 12, 31),
+      calendarDelegate: const _HistoryCalendar(),
+      builder: (context, child) => DatePickerTheme(
+        data: DatePickerTheme.of(context).copyWith(
+          rangePickerHeaderHeadlineStyle: Theme.of(context)
+              .textTheme
+              .titleSmall,
+        ),
+        child: child!,
+      ),
       initialDateRange: dates == null
           ? null
           : DateTimeRange(
@@ -253,128 +271,164 @@ class _FilterDialogState extends State<_FilterDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text('history_filters'.tr),
-    content: SizedBox(
-      width: 560,
-      child: SingleChildScrollView(
-        child: LayoutBuilder(
-          builder: (_, size) {
-            final width = size.maxWidth >= 460
-                ? (size.maxWidth - 12) / 2
-                : size.maxWidth;
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                DropdownButtonFormField<HistorySync>(
-                  key: ValueKey(reset),
-                  initialValue: sync,
-                  isExpanded: true,
-                  decoration: InputDecoration(
-                    labelText: 'history_sync'.tr,
-                    prefixIcon: const Icon(Icons.cloud_outlined),
-                  ),
-                  items: [
-                    for (final state in HistorySync.values)
-                      DropdownMenuItem(
-                        value: state,
-                        child: Text(state.label.tr),
-                      ),
-                  ],
-                  onChanged: (value) {
-                    if (value != null) setState(() => sync = value);
-                  },
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: pick,
-                        icon: const Icon(Icons.date_range),
-                        label: Text(
-                          dates == null
-                              ? 'history_date_range'.tr
-                              : '${dates!.from} – ${dates!.to}',
-                        ),
-                      ),
-                    ),
-                    if (dates != null)
-                      IconButton(
-                        icon: const Icon(Icons.clear),
-                        tooltip: 'order_clear_filters'.tr,
-                        onPressed: () => setState(() => dates = null),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  children: [
-                    for (final f in HistoryField.values)
-                      SizedBox(
-                        width: width,
-                        child: Autocomplete<String>(
-                          key: ValueKey((reset, f)),
-                          initialValue: TextEditingValue(text: fields[f] ?? ''),
-                          optionsBuilder: (v) => choices[f]!
-                              .where(
-                                (s) => s.toLowerCase().contains(
-                                  v.text.toLowerCase(),
-                                ),
-                              )
-                              .take(20),
-                          onSelected: (s) => fields[f] = s,
-                          fieldViewBuilder: (_, input, focus, submit) =>
-                              TextField(
-                                controller: input,
-                                focusNode: focus,
-                                decoration: InputDecoration(
-                                  labelText: f.label.tr,
-                                ),
-                                onSubmitted: (_) => submit(),
-                                onChanged: (v) => fields[f] = v,
-                              ),
-                        ),
-                      ),
-                  ],
-                ),
+  Widget build(BuildContext context) {
+    final fieldsToShow = [
+      for (final field in HistoryField.values)
+        Autocomplete<String>(
+          key: ValueKey((reset, field)),
+          initialValue: TextEditingValue(text: fields[field] ?? ''),
+          optionsBuilder: (value) => choices[field]!
+              .where(
+                (choice) =>
+                    choice.toLowerCase().contains(value.text.toLowerCase()),
+              )
+              .take(20),
+          onSelected: (value) => fields[field] = value,
+          fieldViewBuilder: (_, input, focus, submit) => TextField(
+            controller: input,
+            focusNode: focus,
+            decoration: InputDecoration(labelText: field.label.tr),
+            onSubmitted: (_) => submit(),
+            onChanged: (value) => fields[field] = value,
+          ),
+        ),
+    ];
+    return ResponsiveFormDialog(
+      title: Text('history_filters'.tr),
+      fullScreen: false,
+      bottomSheet: widget.bottomSheet,
+      scrollable: true,
+      content: SizedBox(
+        width: 560,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 12,
+          children: [
+            DropdownButtonFormField<HistorySync>(
+              key: ValueKey(reset),
+              initialValue: sync,
+              isExpanded: true,
+              decoration: InputDecoration(
+                labelText: 'history_sync'.tr,
+                prefixIcon: const Icon(Icons.cloud_outlined),
+              ),
+              items: [
+                for (final state in HistorySync.values)
+                  DropdownMenuItem(value: state, child: Text(state.label.tr)),
               ],
-            );
-          },
+              onChanged: (value) {
+                if (value != null) setState(() => sync = value);
+              },
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: pick,
+                    icon: const Icon(Icons.date_range),
+                    label: Text(
+                      dates == null
+                          ? 'history_date_range'.tr
+                          : historyDateRangeLabel(dates!),
+                    ),
+                  ),
+                ),
+                if (dates != null)
+                  IconButton(
+                    icon: const Icon(Icons.clear),
+                    tooltip: 'order_clear_filters'.tr,
+                    onPressed: () => setState(() => dates = null),
+                  ),
+              ],
+            ),
+            if (widget.bottomSheet)
+              ...fieldsToShow
+            else
+              for (var index = 0; index < fieldsToShow.length; index += 2)
+                Row(
+                  spacing: 12,
+                  children: [
+                    Expanded(child: fieldsToShow[index]),
+                    Expanded(
+                      child: index + 1 < fieldsToShow.length
+                          ? fieldsToShow[index + 1]
+                          : const SizedBox.shrink(),
+                    ),
+                  ],
+                ),
+          ],
         ),
       ),
-    ),
-    actions: dialogActions([
-      TextButton(
-        onPressed: () => setState(() {
-          dates = null;
-          fields.clear();
-          sync = HistorySync.all;
-          reset++;
-        }),
-        child: Text('order_clear_filters'.tr),
-      ),
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: Text('cancel'.tr),
-      ),
-      FilledButton(
-        onPressed: () => Navigator.pop(context, (
-          HistoryFilters(
-            dates: dates,
-            fields: {
-              for (final e in fields.entries)
-                if (e.value.trim().isNotEmpty) e.key: e.value.trim(),
-            },
-          ),
-          sync,
-        )),
-        child: Text('history_apply'.tr),
-      ),
-    ]),
-  );
+      actions: [
+        TextButton(
+          onPressed: () => setState(() {
+            dates = null;
+            fields.clear();
+            sync = HistorySync.all;
+            reset++;
+          }),
+          child: Text('order_clear_filters'.tr),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text('cancel'.tr),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, (
+            HistoryFilters(
+              dates: dates,
+              fields: {
+                for (final e in fields.entries)
+                  if (e.value.trim().isNotEmpty) e.key: e.value.trim(),
+              },
+            ),
+            sync,
+          )),
+          child: Text('history_apply'.tr),
+        ),
+      ],
+    );
+  }
+}
+
+class _HistoryCalendar extends GregorianCalendarDelegate {
+  const _HistoryCalendar();
+
+  @override
+  String formatCompactDate(
+    DateTime date,
+    MaterialLocalizations localizations,
+  ) => formatShiftReportDate(date);
+
+  @override
+  String formatShortDate(DateTime date, MaterialLocalizations localizations) =>
+      formatShiftReportDate(date);
+
+  @override
+  String formatShortMonthDay(
+    DateTime date,
+    MaterialLocalizations localizations,
+  ) => formatShiftReportDate(date);
+
+  @override
+  String dateHelpText(MaterialLocalizations localizations) => 'DD/MM/YYYY';
+
+  @override
+  DateTime? parseCompactDate(
+    String? input,
+    MaterialLocalizations localizations,
+  ) {
+    final parts = RegExp(r'^(\d{1,2})/(\d{1,2})/(\d{4})$')
+        .firstMatch(input?.trim() ?? '');
+    if (parts == null) return null;
+    final day = int.parse(parts[1]!);
+    final month = int.parse(parts[2]!);
+    final year = int.parse(parts[3]!);
+    final date = DateTime(year, month, day);
+    return date.year == year && date.month == month && date.day == day
+        ? date
+        : null;
+  }
 }
 
 class _ColumnDialog extends StatefulWidget {

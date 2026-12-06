@@ -905,40 +905,67 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('cart actions give long Khmer labels room in a narrow cart', (
-    tester,
-  ) async {
-    final database = RegisterDatabase(NativeDatabase.memory());
-    addTearDown(database.close);
-    addTearDown(Get.reset);
-    final register = RegisterController(database)
-      ..snapshot.value = _tableSnapshot('disabled');
-    Get.put(SaleController(register.sales));
-    await tester.pumpWidget(
-      GetMaterialApp(
-        theme: AppTheme.light,
-        locale: const Locale('km'),
-        translations: PosTranslations(),
-        supportedLocales: const [Locale('km')],
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        home: Scaffold(
-          body: SizedBox(
-            width: 330,
-            child: CartItemActions(
-              line: const CartLine({'id': 'coffee', 'name': 'Coffee', 'price_minor': 250}),
+  for (final (locale, width) in [
+    (const Locale('en'), 320.0),
+    (const Locale('km'), 330.0),
+  ]) {
+    testWidgets('cart actions fit a narrow cart in ${locale.languageCode}', (
+      tester,
+    ) async {
+      await tester.runAsync(() async {
+        final font = FontLoader('Noto Sans Khmer')
+          ..addFont(rootBundle.load('assets/fonts/NotoSansKhmer.ttf'));
+        await font.load();
+      });
+      final database = RegisterDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      addTearDown(Get.reset);
+      final register = RegisterController(database)
+        ..snapshot.value = _tableSnapshot('disabled');
+      Get.put(SaleController(register.sales));
+      await tester.pumpWidget(
+        GetMaterialApp(
+          theme: AppTheme.light,
+          locale: locale,
+          translations: PosTranslations(),
+          supportedLocales: [locale],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: Scaffold(
+            body: SizedBox(
+              width: width,
+              child: CartItemActions(
+                line: const CartLine({
+                  'id': 'coffee',
+                  'name': 'Coffee',
+                  'price_minor': 250,
+                }),
+              ),
             ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final reorder = find.widgetWithText(OutlinedButton, 'cart_reorder'.tr);
-    final price = find.widgetWithText(OutlinedButton, 'cart_price'.tr);
-    expect(tester.getSize(reorder).width, greaterThan(tester.getSize(price).width));
-    expect(tester.getSize(reorder).height, tester.getSize(price).height);
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+      );
+      await tester.pumpAndSettle();
+      Rect action(String key) =>
+          tester.getRect(find.widgetWithText(OutlinedButton, key.tr));
+      final price = action('cart_price');
+      final quantity = action('cart_qty');
+      final reorder = action('cart_reorder');
+      final delete = action('cart_delete');
+      final more = tester.getRect(find.byTooltip('cart_more'.tr));
+      expect(quantity.left - price.right, closeTo(6, .1));
+      expect(more.right, closeTo(width, 4));
+      if (locale.languageCode == 'en') {
+        for (final control in [quantity, reorder, delete, more]) {
+          expect(control.center.dy, closeTo(price.center.dy, .1));
+        }
+      } else {
+        expect(reorder.width, greaterThan(price.width));
+        expect(reorder.height, price.height);
+      }
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   for (final size in [const Size(360, 600), const Size(1250, 900)]) {
     testWidgets('product card options at ${size.width}px', (tester) async {

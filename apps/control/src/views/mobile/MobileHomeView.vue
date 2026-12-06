@@ -71,8 +71,12 @@
           @click="openEditor"
         />
       </section>
-      <DefaultBranchSelector class="mt-3" />
     </div>
+
+    <MobileHomeAttendance
+      v-if="summary && store.canAccessPage('employeeAttendance')"
+      :home="summary"
+    />
 
     <LoadingText v-if="loading && !summary" :text="t('common.loading')" role="status" />
     <Alert
@@ -236,7 +240,6 @@ import { computed, reactive } from "vue";
 import { useI18n } from "vue-i18n";
 import { workspaceActivityGroups } from "../../../../../shared/workspaceHome";
 import defaultWelcomePhoto from "../../assets/workspace-welcome.jpg";
-import DefaultBranchSelector from "../../components/DefaultBranchSelector.vue";
 import ImageUploadButton from "../../components/ImageUploadButton.vue";
 import MobileWorkspaceHeader from "../../components/MobileWorkspaceHeader.vue";
 import MobileWorkspaceRow from "../../components/MobileWorkspaceRow.vue";
@@ -248,6 +251,7 @@ import { useAdminStore } from "../../stores/admin";
 import { mobileOverviewPath, mobileWorkspaceRoutes } from "../../utils/mobileWorkspace";
 import { formatBusinessDate } from "../../utils/salesTable";
 import { activityAppearance, activityRoute } from "../../utils/workspaceActivity";
+import MobileHomeAttendance from "./MobileHomeAttendance.vue";
 
 const { t } = useI18n();
 const store = useAdminStore();

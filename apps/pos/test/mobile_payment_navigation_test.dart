@@ -59,6 +59,9 @@ void main() {
     await tester.tap(find.byType(CartFooter));
     await tester.pumpAndSettle();
     final cart = find.byKey(const ValueKey('sale-cart-modal'));
+    expect(cart, findsOneWidget);
+    expect(find.text('receipt_summary'.tr), findsNothing);
+    expect(find.text('cart_subtotal'.tr), findsNothing);
     final warning = find.text('shift_confirm_open_for_sale'.tr);
     final shiftDialog = find.byType(OpenShiftDialogWidget);
     final payDialog = find.byType(PaymentDialog);
@@ -242,6 +245,7 @@ void main() {
     final register = RegisterController(database)
       ..snapshot.value = snapshot
       ..installation.value = await database.installation()
+      ..online.value = true
       ..operator.value = await database.operatorById('owner');
     SaleBinding(register).dependencies();
     register.sales.selectTable('table');

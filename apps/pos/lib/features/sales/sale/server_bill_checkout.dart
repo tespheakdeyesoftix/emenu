@@ -47,12 +47,20 @@ extension HostedBillResume on SaleService {
     return null;
   }
 
-  Future<bool> resumeHostedBill(Json bill, String id, String actorId) async {
+  Future<bool> resumeHostedBill(
+    Json bill,
+    String id,
+    String actorId, {
+    bool navigate = true,
+  }) async {
     if (bill['id'] != id || operator.value?.id != actorId) {
       throw const FormatException('SALE_CONTEXT_CHANGED');
     }
     final reason = hostedBillBlocker(bill);
     if (reason != null) throw FormatException(reason);
+    if (register.directOnlineSales) {
+      return openPendingOrder(id, refresh: true, navigate: navigate);
+    }
     final profileId = bill['profile_id'] as String;
     final payload = editableBillSnapshot(bill, register.snapshot.value!, operatingContext);
     await database.transaction(() async {
@@ -81,6 +89,6 @@ extension HostedBillResume on SaleService {
       throw const FormatException('SALE_CONTEXT_CHANGED');
     }
     heldBills.assignAll(local);
-    return openPendingOrder(id);
+    return openPendingOrder(id, navigate: navigate);
   }
 }

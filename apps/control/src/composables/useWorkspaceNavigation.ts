@@ -64,6 +64,7 @@ const pageNavigation = {
   employeeEmploymentTypes: { group: "employees", icon: ClipboardList },
   employeeSeparationReasons: { group: "employees", icon: Tags },
   employeeShiftSettings: { group: "employees", icon: CalendarClock },
+  employeeSpaCommissionRates: { group: "employees", icon: BadgeDollarSign },
   employeeLeaveTypes: { group: "employees", icon: Tags },
   business: { group: "business", icon: Store },
   tags: { group: "business", icon: Tags },

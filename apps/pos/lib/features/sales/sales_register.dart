@@ -32,6 +32,8 @@ abstract interface class SalesRegister {
   List<Json> get customers;
   bool get storeOperations;
   bool get storeAuthorityPending;
+  bool get directOnlineSales;
+  RxInt get saleRefreshRevision;
   bool get hasActiveOperator;
   bool get canAccessSettings;
   bool get needsOperatingSetup;

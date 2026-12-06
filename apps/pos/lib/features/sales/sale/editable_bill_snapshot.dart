@@ -39,6 +39,9 @@ Json editableBillSnapshot(Json bill, Json snapshot, Json operatingContext) {
         'id': row['product_id'],
         'name': row['product_name'],
         'code': row['product_code'],
+        if (row['require_select_employee'] != null)
+          'require_select_employee': row['require_select_employee'] == true ||
+              row['require_select_employee'] == 1,
         if (row['unit'] case final String unit) 'unit': unit,
         if (row['allow_discount'] != null)
           'allow_discount':
@@ -83,6 +86,8 @@ Json editableBillSnapshot(Json bill, Json snapshot, Json operatingContext) {
     'operating_context': operatingContext,
     'operator_name': bill['created_by_name'],
     'posting_date': receipt['posting_date'],
+    'price_list_rule_id': ?receipt['price_list_rule_id'],
+    'requested_template_name': ?receipt['requested_template_name'],
     'exchange_rate': bill['secondary_exchange_rate'],
     'quote_context': {
       'profile': {...jsonObject(context['profile']), 'config': quoteConfig},

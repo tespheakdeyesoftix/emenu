@@ -34,3 +34,88 @@
   --plan-border: #a5e5ef;
   --plan-icon: #cffafe;
 }
+
+/* Floor-plan presets shared by Sales and Bookings. */
+:is(.table-plan-canvas, .plan-sheet)[data-background="krama"] {
+  --krama-thread: transparent 0 4px, #efc8b08a 4px 14px,
+    transparent 14px 17px, #f4dfc772 17px 18.5px, transparent 18.5px 21px,
+    #f4dfc772 21px 22.5px, transparent 22.5px 38px;
+  --table-plan-pattern:
+    repeating-linear-gradient(to right, var(--krama-thread)),
+    repeating-linear-gradient(to bottom, var(--krama-thread)) #8c3540;
+}
+:is(.table-plan-canvas, .plan-sheet)[data-background="lotus"] {
+  --lotus-petal: transparent 64%, #c9ad80 69% 90%, transparent 100%;
+  --table-plan-pattern:
+    radial-gradient(circle 2px at 22px 21px, var(--lotus-petal)) 0 0 / 44px 42px,
+    radial-gradient(ellipse 3px 6px at 22px 12px, var(--lotus-petal)) 0 0 / 44px 42px,
+    radial-gradient(ellipse 3px 6px at 22px 30px, var(--lotus-petal)) 0 0 / 44px 42px,
+    radial-gradient(ellipse 6px 3px at 13px 21px, var(--lotus-petal)) 0 0 / 44px 42px,
+    radial-gradient(ellipse 6px 3px at 31px 21px, var(--lotus-petal)) 0 0 / 44px 42px,
+    radial-gradient(circle 3.5px at 15px 14px, var(--lotus-petal)) 0 0 / 44px 42px,
+    radial-gradient(circle 3.5px at 29px 14px, var(--lotus-petal)) 0 0 / 44px 42px,
+    radial-gradient(circle 3.5px at 15px 28px, var(--lotus-petal)) 0 0 / 44px 42px,
+    radial-gradient(circle 3.5px at 29px 28px, var(--lotus-petal)) 0 0 / 44px 42px #374a58;
+}
+:is(.table-plan-canvas, .plan-sheet)[data-background="hol"] {
+  --table-plan-pattern:
+    radial-gradient(circle 2px, #f4cf9b 85%, transparent) 0 0 / 42px 44px,
+    linear-gradient(45deg, #3d3159 38%, transparent 38% 62%, #3d3159 62%) 0 0 / 42px 44px,
+    linear-gradient(-45deg, #3d3159 38%, #cb9566 38% 62%, #3d3159 62%) 0 0 / 42px 44px;
+}
+:is(.table-plan-canvas, .plan-sheet)[data-background="terracotta"] {
+  --table-plan-pattern:
+    linear-gradient(#8b3c2d 2px, transparent 2px) 0 0 / 68px 24px,
+    conic-gradient(transparent 0 75%, #8b3c2d 0) 0 0 / 68px 48px,
+    conic-gradient(transparent 0 50%, #8b3c2d 0 75%, transparent 0)
+      34px 0 / 68px 48px,
+    linear-gradient(#c66a4a 50%, #b95738 50%) 0 0 / 68px 48px #8b3c2d;
+}
+:is(.table-plan-canvas, .plan-sheet)[data-background="cobalt"] {
+  --table-plan-pattern: conic-gradient(
+    #2255a4 0 25%, #387bc8 0 50%, #2255a4 0 75%, #387bc8 0
+  ) 0 0 / 52px 52px;
+}
+:is(.table-plan-canvas, .plan-sheet)[data-background="emerald"] {
+  --table-plan-pattern: #176952;
+  isolation: isolate;
+}
+:is(.table-plan-canvas, .plan-sheet)[data-background="emerald"]::before,
+:is(.table-plan-canvas, .plan-sheet)[data-background="emerald"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-size: 20px 20px;
+}
+:is(.table-plan-canvas, .plan-sheet)[data-background="emerald"]::before {
+  background-image: repeating-linear-gradient(
+    153.435deg, #61b596 0 1.25px, transparent 1.25px 16.64px,
+    #61b596 16.64px 17.89px
+  );
+  mask-image: repeating-linear-gradient(90deg, #000 0 20px, transparent 20px 40px);
+}
+:is(.table-plan-canvas, .plan-sheet)[data-background="emerald"]::after {
+  background-image: repeating-linear-gradient(
+    206.565deg, #61b596 0 1.25px, transparent 1.25px 16.64px,
+    #61b596 16.64px 17.89px
+  );
+  mask-image: repeating-linear-gradient(90deg, transparent 0 20px, #000 20px 40px);
+}
+:is(.table-plan-canvas, .plan-sheet)[data-background="plum"] {
+  --table-plan-pattern:
+    repeating-linear-gradient(45deg, #bd7ba8 0 1.8px, transparent 1.8px 24px),
+    repeating-linear-gradient(135deg, #bd7ba8 0 1.8px, transparent 1.8px 24px) #713869;
+}
+:is(.table-plan-canvas, .plan-sheet)[data-background="amber"] {
+  --table-plan-pattern: repeating-linear-gradient(
+    135deg, #f1b751 0 8px, #be731e 8px 24px
+  );
+}
+:is(.table-plan-canvas, .plan-sheet)[data-background="ruby"] {
+  --table-plan-pattern:
+    radial-gradient(ellipse at 7px 6px, #ffd080 2px, transparent 2.5px) 0 0 / 36px 30px,
+    radial-gradient(ellipse at 18px 17px, #f9bbb0 2.5px, transparent 3px)
+      0 0 / 32px 28px #90324e;
+}

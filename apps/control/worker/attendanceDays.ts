@@ -198,6 +198,8 @@ function coverageOf(items: LeaveCoverage[] = []) {
 }
 
 const assigned = `EXISTS (SELECT 1 FROM employee_branches eb WHERE eb.business_id=e.business_id AND eb.employee_id=e.id AND eb.branch_id=?)`;
+const isPastWorkDate = (workDate: string, timezone: string) =>
+  workDate < bookingDateAt(Date.now(), timezone);
 
 const approvedLeave = `WITH approved_leave AS (
     SELECT r.employee_id,r.shift_id,r.shift_name FROM leave_request r
@@ -210,6 +212,7 @@ function attendanceStatusQuery(oneEmployee = false) {
     WHERE s.business_id=?1 AND s.branch_id=?2 AND ${scheduledAssignments("?3", "?4")}${oneEmployee ? " AND s.employee_id=?5" : ""}
   ), attendance_status AS (
     SELECT e.id,e.employee_name AS name,e.employee_code AS code,
+      (e.status='active' AND assignment.employee_id IS NOT NULL) AS activeAssignment,
       (SELECT json_group_array(q.shift_id ORDER BY q.shift_id) FROM scheduled_shifts q WHERE q.employee_id=e.id) AS schedule,
       CASE
         WHEN a.day_off=1 THEN 'day_off'
@@ -283,15 +286,22 @@ export async function listAttendanceDays(url: URL, context: AttendanceContext) {
     url.searchParams.get("branchId"),
   );
   const workDate = dateValue(url.searchParams.get("workDate"));
+  const templates = shiftsIn(branch.encoded);
   const includePunches = url.searchParams.get("punches") !== "0";
   const { page, limit, offset, search } = attendancePage(url);
-  const requestedStatus = url.searchParams.get("status");
-  const statusFilter = requestedStatus
-    ? choice(requestedStatus, "attendance status", attendanceStatuses)
+  const statuses = url.searchParams.getAll("status").filter(Boolean);
+  if (statuses.length > attendanceStatuses.length)
+    invalid("Too many attendance status filters.");
+  const statusFilter = statuses.length
+    ? JSON.stringify(
+        statuses.map((status) =>
+          choice(status, "attendance status", attendanceStatuses),
+        ),
+      )
     : null;
   // The selected branch gates this historical read, including employees who have since transferred.
   const matches = attendanceStatusQuery();
-  const filter = `(?6 IS NULL OR status=?6) AND (name LIKE ?5 ESCAPE '\\' OR code LIKE ?5 ESCAPE '\\')`;
+  const filter = `(?6 IS NULL OR status IN (SELECT value FROM json_each(?6))) AND (name LIKE ?5 ESCAPE '\\' OR code LIKE ?5 ESCAPE '\\')`;
   const dateBindings = [actor.businessId, branch.id, workDate];
   const bindings = [
     ...dateBindings,
@@ -328,6 +338,7 @@ export async function listAttendanceDays(url: URL, context: AttendanceContext) {
     id: string;
     name: string;
     code: string;
+    activeAssignment: number;
     schedule: string;
     status: AttendanceStatus;
   }[];
@@ -343,8 +354,13 @@ export async function listAttendanceDays(url: URL, context: AttendanceContext) {
     ).all<{ id: string }>(),
   ]);
   const photoIds = new Set(photoRows.results.map((row) => row.id));
+  const canBackfillBranch =
+    !readOnly &&
+    Boolean(branch.isActive) &&
+    isPastWorkDate(workDate, actor.timezone) &&
+    templates.some((shift) => shift.isActive);
   const rows: AttendanceDay[] = entries.map(
-    ({ schedule, status, ...employee }) => {
+    ({ schedule, status, activeAssignment, ...employee }) => {
       const day = records.days.get(employee.id);
       const { allDay, shifts: onLeaveShifts } = coverageOf(
         records.leave.get(employee.id),
@@ -358,12 +374,16 @@ export async function listAttendanceDays(url: URL, context: AttendanceContext) {
           return { ...shift, punches, ...punchSummary(punches) };
         });
       const scheduledShiftIds: string[] = JSON.parse(schedule);
+      const canBackfill = canBackfillBranch && Boolean(activeAssignment);
       return {
         employee: { ...employee, hasPhoto: photoIds.has(employee.id) },
         revision: day?.revision ?? null,
         canEdit:
           !readOnly &&
-          Boolean(day || (scheduledShiftIds.length && branch.isActive)),
+          Boolean(
+            day || (scheduledShiftIds.length && branch.isActive) || canBackfill,
+          ),
+        canBackfill,
         status,
         dayOff: Boolean(day?.dayOff),
         note: day?.note ?? null,
@@ -411,7 +431,7 @@ export async function listAttendanceDays(url: URL, context: AttendanceContext) {
     ]),
   );
   const shiftColumns: AttendanceDayPage["shiftColumns"] = [];
-  for (const template of shiftsIn(branch.encoded)) {
+  for (const template of templates) {
     if (!template.isActive && !historicNames.has(template.id)) continue;
     shiftColumns.push({
       id: template.id,
@@ -622,6 +642,13 @@ export async function saveAttendanceDays(
   const workDate = dateValue(body.workDate);
   const perEmployee =
     bulk && body.shiftMarks === undefined && body.mark === undefined;
+  const marksOnly =
+    perEmployee || body.shiftMarks !== undefined || body.marksOnly === true;
+  const allowBackfill =
+    body.backfill === true &&
+    marksOnly &&
+    branch.isActive &&
+    isPastWorkDate(workDate, actor.timezone);
   const commonMarks = bulk && !perEmployee ? readBulkMarks(body) : null;
   const inputs = (
     bulk ? list(body.records, "employees", 100).map(object) : [body]
@@ -661,20 +688,24 @@ export async function saveAttendanceDays(
   const needsAssignment = newRecords.filter(
     (id) => !scheduleByEmployee.has(id),
   );
-  if (needsAssignment.length) {
-    const visible = await sql(
-      raw,
-      `SELECT count(*) AS total FROM employee e WHERE e.business_id=? AND e.status='active'
-      AND e.id IN (SELECT value FROM json_each(?)) AND ${assigned}`,
-      actor.businessId,
-      JSON.stringify(needsAssignment),
-      branch.id,
-    ).first<number>("total");
-    if (!branch.isActive || visible !== needsAssignment.length)
-      missing("Employee assignment at this active branch");
-  }
-  const marksOnly =
-    perEmployee || body.shiftMarks !== undefined || body.marksOnly === true;
+  const checkAssignments = allowBackfill ? employeeIds : needsAssignment;
+  const activeAssignments = new Set(
+    checkAssignments.length
+      ? (
+          await sql(
+            raw,
+            `SELECT e.id FROM employee e WHERE e.business_id=? AND e.status='active'
+          AND e.id IN (SELECT value FROM json_each(?)) AND ${assigned}`,
+            actor.businessId,
+            JSON.stringify(checkAssignments),
+            branch.id,
+          ).all<{ id: string }>()
+        ).results.map(({ id }) => id)
+      : [],
+  );
+  if (needsAssignment.some((id) => !activeAssignments.has(id)))
+    missing("Employee assignment at this active branch");
+  const requiredAssignments = new Set(needsAssignment);
   const individualShifts = bulk ? [] : readShifts(body.shifts, marksOnly);
   const correction =
     bulk || marksOnly
@@ -752,18 +783,24 @@ export async function saveAttendanceDays(
     }
     for (const draft of drafts.values()) {
       const old = snapshot.get(draft.shiftId);
-      if (!old?.isRecorded && !scheduled.has(draft.shiftId))
-        conflict(
-          "This employee is not scheduled for the selected shift and work date.",
-          "EMPLOYEE_SHIFT_NOT_SCHEDULED",
-        );
+      const backfill = !old?.isRecorded && !scheduled.has(draft.shiftId);
+      if (backfill) {
+        if (!allowBackfill || !activeAssignments.has(input.employeeId))
+          conflict(
+            "This employee is not scheduled for the selected shift and work date.",
+            "EMPLOYEE_SHIFT_NOT_SCHEDULED",
+          );
+        requiredAssignments.add(input.employeeId);
+      }
       if (
-        draft.status !== "absent" &&
         (coverage.allDay ||
-          coverage.shifts.some((shift) => shift.id === draft.shiftId))
+          coverage.shifts.some((shift) => shift.id === draft.shiftId)) &&
+        (backfill || draft.status !== "absent")
       )
         conflict(
-          "Cancel the approved leave before marking this shift present or Day Off.",
+          backfill
+            ? "Cancel the approved leave before backdating attendance for this shift."
+            : "Cancel the approved leave before marking this shift present or Day Off.",
         );
       const planned = old?.isRecorded
         ? old
@@ -862,7 +899,7 @@ export async function saveAttendanceDays(
       branch.id,
       branch.encoded,
       branch.isActive,
-      JSON.stringify(needsAssignment),
+      JSON.stringify([...requiredAssignments]),
       branch.id,
     ],
   );

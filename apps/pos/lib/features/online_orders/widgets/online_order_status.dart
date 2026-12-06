@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:timezone/timezone.dart' as tz;
 
 import '../../../core/currency_format.dart';
 import '../online_order_model.dart';
@@ -34,12 +33,7 @@ Color onlineStatusColor(BuildContext context, String status) {
 String onlineTime(BuildContext context, OnlineOrder order, String? zone) {
   final utc = order.submittedAt;
   if (utc == null) return onlineDate(order.date);
-  DateTime local = utc.toLocal();
-  if (zone != null) {
-    try {
-      local = tz.TZDateTime.from(utc, tz.getLocation(zone));
-    } catch (_) {}
-  }
+  final local = onlineOrderLocalTime(utc, zone);
   final time = MaterialLocalizations.of(context)
       .formatTimeOfDay(TimeOfDay.fromDateTime(local));
   return '${_displayDate(local)} · $time';

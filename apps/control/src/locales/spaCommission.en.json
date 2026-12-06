@@ -1,0 +1,11 @@
+{
+  "standard_rates": "Standard Rates",
+  "overtime_rates": "Overtime Rates",
+  "label": "Label",
+  "duration": "Duration (minutes)",
+  "rate": "Rate ({currency})",
+  "empty": "No rates configured.",
+  "add": "Add rate",
+  "remove": "Remove rate",
+  "saved": "Spa commission rates saved."
+}

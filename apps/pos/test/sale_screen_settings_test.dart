@@ -906,16 +906,22 @@ void main() {
           find.byType(CatalogTree),
           layout == SaleScreenLayout.menuLeft ? findsOneWidget : findsNothing,
         );
-        expect(find.byType(CatalogFolderCard), findsNWidgets(2));
-        final folder = tester.getRect(
-          find.byKey(const ValueKey('catalog-folder-drinks')),
+        final drinksFolder = find.byKey(
+          const ValueKey('catalog-folder-drinks'),
         );
-        final product = tester.getRect(
-          find.byKey(const ValueKey('catalog-product-bread')),
-        );
-        expect(folder.height, lessThan(100));
-        expect(product.top - folder.bottom, lessThanOrEqualTo(8));
-        await tester.tap(find.byKey(const ValueKey('catalog-folder-drinks')));
+        final bread = find.byKey(const ValueKey('catalog-product-bread'));
+        expect(bread, findsOneWidget);
+        if (layout == SaleScreenLayout.menuTop) {
+          expect(find.byType(CatalogFolderCard), findsNothing);
+          await tester.tap(find.widgetWithText(ChoiceChip, 'Drinks'));
+        } else {
+          expect(find.byType(CatalogFolderCard), findsNWidgets(2));
+          final folder = tester.getRect(drinksFolder);
+          final product = tester.getRect(bread);
+          expect(folder.height, lessThan(100));
+          expect(product.top - folder.bottom, lessThanOrEqualTo(8));
+          await tester.tap(drinksFolder);
+        }
         await tester.pumpAndSettle();
         expect(controller.section.value, 'drinks');
         if (layout == SaleScreenLayout.menuTop) {
@@ -945,6 +951,39 @@ void main() {
       },
     );
   }
+
+  testWidgets('top menu hides root categories and keeps nested folder cards', (
+    tester,
+  ) async {
+    register.snapshot.value = catalogSnapshot(mode: 'category');
+    service.screenSettings.value = const SaleScreenSettings(
+      layout: SaleScreenLayout.menuTop,
+    );
+    await mount(tester, size: const Size(390, 820));
+    final food = find.widgetWithText(ChoiceChip, 'Food');
+    final drinks = find.byKey(const ValueKey('catalog-folder-drinks'));
+    final hot = find.byKey(const ValueKey('catalog-folder-hot'));
+    expect(food, findsOneWidget);
+    expect(find.byType(CatalogFolderCard), findsNothing);
+
+    await tester.tap(food);
+    await tester.pumpAndSettle();
+    expect(drinks, findsOneWidget);
+    await tester.tap(drinks);
+    await tester.pumpAndSettle();
+    expect(hot, findsOneWidget);
+    await tester.tap(hot);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('catalog-product-coffee')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Catalog'));
+    await tester.pumpAndSettle();
+    expect(find.byType(CatalogFolderCard), findsNothing);
+    expect(find.byKey(const ValueKey('catalog-product-bread')), findsOneWidget);
+  });
 
   testWidgets('overflow offers Reload menu and closes loading after an error', (
     tester,

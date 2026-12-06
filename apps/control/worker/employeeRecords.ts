@@ -14,6 +14,7 @@ import {
 } from "../../../shared/employees";
 import { readEmployeeSettings } from "./employeeSettings";
 import {
+  boolean,
   bodyOf,
   choice,
   conflict,
@@ -35,15 +36,20 @@ import {
 
 export type EmployeeActor = { businessId: string; userId: string };
 
-type DirectoryRow = Omit<EmployeeListRow, "branchIds" | "hasPhoto"> & {
+type DirectoryRow = Omit<
+  EmployeeListRow,
+  "branchIds" | "hasPhoto" | "allowPosAssignment" | "canEdit"
+> & {
   branchIdsJson: string;
   hasPhoto: number;
+  allowPosAssignment: number;
 };
 
 const directoryColumns = `e.id,e.employee_code AS employeeCode,e.employee_name AS employeeName,
   (SELECT json_group_array(a.branch_id ORDER BY a.branch_id) FROM employee_branches a WHERE a.business_id=e.business_id AND a.employee_id=e.id) AS branchIdsJson,
   (SELECT a.branch_id FROM employee_branches a WHERE a.business_id=e.business_id AND a.employee_id=e.id AND a.branch_id=e.primary_branch_id) AS primaryBranchId,
-  e.department_id AS departmentId,e.position_id AS positionId,e.employment_type_id AS employmentTypeId,e.status,e.join_date AS joinDate`;
+  e.department_id AS departmentId,e.position_id AS positionId,e.employment_type_id AS employmentTypeId,e.status,e.join_date AS joinDate,
+  e.allow_pos_assignment AS allowPosAssignment`;
 
 const recordColumns = {
   employeeCode: "employee_code",
@@ -60,6 +66,7 @@ const recordColumns = {
   reportsToEmployeeId: "reports_to_employee_id",
   joinDate: "join_date",
   status: "status",
+  allowPosAssignment: "allow_pos_assignment",
   separationDate: "separation_date",
   separationReasonId: "separation_reason_id",
   separationNote: "separation_note",
@@ -69,7 +76,12 @@ const recordColumns = {
 
 type RecordKey = keyof typeof recordColumns;
 const recordKeys = Object.keys(recordColumns) as RecordKey[];
-type RecordValues = Record<RecordKey, string | null>;
+type RecordValues = Record<
+  Exclude<RecordKey, "allowPosAssignment">,
+  string | null
+> & {
+  allowPosAssignment: 0 | 1;
+};
 export type StoredEmployee = RecordValues & {
   id: string;
   photoId: string | null;
@@ -80,14 +92,15 @@ export type StoredEmployee = RecordValues & {
   updatedAt: string;
 };
 
-function directoryRow({
-  branchIdsJson,
-  hasPhoto,
-  ...row
-}: DirectoryRow): EmployeeListRow {
+function directoryRow(
+  { branchIdsJson, hasPhoto, allowPosAssignment, ...row }: DirectoryRow,
+  canEdit: boolean,
+): EmployeeListRow {
   return {
     ...row,
     hasPhoto: Boolean(hasPhoto),
+    allowPosAssignment: Boolean(allowPosAssignment),
+    canEdit,
     branchIds: JSON.parse(branchIdsJson),
   };
 }
@@ -116,6 +129,7 @@ export async function readEmployee(
         "positionId",
         "employmentTypeId",
         "status",
+        "allowPosAssignment",
         "joinDate",
       ].includes(key),
   );
@@ -132,11 +146,11 @@ export async function readEmployee(
 }
 
 // Run this predicate on the underlying database so the full assignment set participates in authorization.
-const employeeWriteAccess = `EXISTS (
+const employeeWriteAccess = (employeeId = "?") => `EXISTS (
   SELECT 1 FROM memberships m WHERE m.business_id=? AND m.user_id=? AND (
     m.role='owner' OR (m.role='manager' AND (m.branch_access_restricted=0 OR NOT EXISTS (
       SELECT 1 FROM (
-        SELECT branch_id FROM employee_branches WHERE business_id=m.business_id AND employee_id=?
+        SELECT branch_id FROM employee_branches WHERE business_id=m.business_id AND employee_id=${employeeId}
         UNION ALL SELECT value FROM json_each(?)
       ) AS assigned WHERE NOT EXISTS (
         SELECT 1 FROM user_branch_grants g WHERE g.business_id=m.business_id AND g.user_id=m.user_id AND g.branch_id=assigned.branch_id
@@ -159,7 +173,7 @@ export async function canEditEmployee(
   return Boolean(
     await sql(
       db,
-      `SELECT ${employeeWriteAccess} AS allowed`,
+      `SELECT ${employeeWriteAccess()} AS allowed`,
       ...accessBindings(actor, id),
     ).first<number>("allowed"),
   );
@@ -204,6 +218,7 @@ export async function employeeProfile(
     employeeCode: fields.employeeCode!,
     employeeName: fields.employeeName!,
     status: fields.status as EmployeeListRow["status"],
+    allowPosAssignment: Boolean(fields.allowPosAssignment),
     branchIds: JSON.parse(branchIdsJson),
     canEdit,
     reportsTo,
@@ -251,8 +266,10 @@ async function branchFilter(db: D1Database, businessId: string, url: URL) {
 
 export async function employeeDirectory(
   db: D1Database,
+  rawDb: D1Database,
   actor: EmployeeActor,
   url: URL,
+  readOnly: boolean,
 ) {
   const branch = await branchFilter(db, actor.businessId, url);
   const query = searchTerm(url);
@@ -317,9 +334,22 @@ export async function employeeDirectory(
     ),
     sql(db, `SELECT COUNT(*) AS total ${where}`, ...params),
   ]);
+  const entries = rows.results as DirectoryRow[];
+  const editableIds = new Set<string>();
+  if (!readOnly && entries.length) {
+    const { results } = await sql(
+      rawDb,
+      `SELECT entry.value AS id FROM json_each(?) entry WHERE ${employeeWriteAccess("entry.value")}`,
+      JSON.stringify(entries.map((row) => row.id)),
+      actor.businessId,
+      actor.userId,
+      "[]",
+    ).all<{ id: string }>();
+    for (const { id } of results) editableIds.add(id);
+  }
   const total = (count.results[0] as { total: number } | undefined)?.total ?? 0;
   return respond({
-    employees: (rows.results as DirectoryRow[]).map(directoryRow),
+    employees: entries.map((row) => directoryRow(row, editableIds.has(row.id))),
     page,
     total,
     hasMore: offset + limit < total,
@@ -437,6 +467,9 @@ function employeeValues(
   );
   const joinDate = date(value("joinDate"), "join date");
   const gender = optionalText(value("gender"), "gender", 80);
+  const allowPosAssignment = Object.hasOwn(body, "allowPosAssignment")
+    ? boolean(body.allowPosAssignment, "allow POS assignment")
+    : prior?.allowPosAssignment === 1;
   const separationDate =
     status === "separated"
       ? date(value("separationDate"), "separation date")
@@ -467,6 +500,7 @@ function employeeValues(
     ),
     joinDate,
     status,
+    allowPosAssignment: allowPosAssignment ? 1 : 0,
     separationDate,
     separationReasonId:
       status === "separated"
@@ -614,7 +648,7 @@ export async function saveEmployee(
     invalid("This reporting manager would create a reporting cycle.");
 
   const revision = newId("rev");
-  const guard = `${employeeWriteAccess}
+  const guard = `${employeeWriteAccess()}
     AND EXISTS (SELECT 1 FROM businesses WHERE id=? AND employee_settings_json=? AND (? IS NULL OR currency=?))
     AND NOT EXISTS (SELECT 1 FROM json_each(?) AS requested WHERE NOT EXISTS (
       SELECT 1 FROM branches WHERE business_id=? AND id=requested.value AND is_active=1
@@ -731,7 +765,7 @@ export async function saveEmployee(
       if (
         !(await sql(
           rawDb,
-          `SELECT ${employeeWriteAccess} AS allowed`,
+          `SELECT ${employeeWriteAccess()} AS allowed`,
           ...accessBindings(actor, id, next),
         ).first<number>("allowed"))
       )
@@ -774,7 +808,7 @@ export async function updateEmployeePhoto(
   const result = await sql(
     db,
     `UPDATE employee SET photo_id=?,revision=?,updated_at=CURRENT_TIMESTAMP
-    WHERE business_id=? AND id=? AND revision=? AND ${employeeWriteAccess}`,
+    WHERE business_id=? AND id=? AND revision=? AND ${employeeWriteAccess()}`,
     photoId,
     revision,
     actor.businessId,
@@ -798,6 +832,8 @@ export async function deleteEmployee(
     conflict("This employee has changed. Reload and try again.");
   const reports =
     "SELECT 1 FROM employee WHERE business_id=? AND reports_to_employee_id=?";
+  const commissions =
+    "SELECT 1 FROM sale_product_commission WHERE business_id=? AND employee_id=?";
   const history = `SELECT 1 FROM attendance WHERE business_id=?1 AND employee_id=?2
     UNION ALL SELECT 1 FROM leave_request WHERE business_id=?1 AND employee_id=?2 LIMIT 1`;
   if (await sql(db, history, actor.businessId, employee.id).first())
@@ -808,16 +844,23 @@ export async function deleteEmployee(
   const removed = await sql(
     db,
     `DELETE FROM employee WHERE business_id=? AND id=? AND revision=?
-      AND ${employeeWriteAccess} AND NOT EXISTS (${reports})`,
+      AND ${employeeWriteAccess()} AND NOT EXISTS (${reports}) AND NOT EXISTS (${commissions})`,
     actor.businessId,
     employee.id,
     expectedRevision,
     ...accessBindings(actor, employee.id),
     actor.businessId,
     employee.id,
+    actor.businessId,
+    employee.id,
   ).run();
   if (removed.meta.changes) return;
   if (!(await canEditEmployee(db, actor, employee.id))) employeeEditRequired();
+  if (await sql(db, commissions, actor.businessId, employee.id).first())
+    conflict(
+      "Employees with recorded commissions can be marked inactive or separated.",
+      "EMPLOYEE_HAS_COMMISSIONS",
+    );
   if (await sql(db, reports, actor.businessId, employee.id).first())
     conflict(
       "Reassign employees who report to this employee before deleting.",

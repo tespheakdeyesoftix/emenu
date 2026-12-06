@@ -81,6 +81,10 @@ extension HeldBillMethods on SaleService {
             ],
             'parts': quantities,
           },
+        if (register.directOnlineSales && tableBills.isNotEmpty)
+          'split_sources': [for (final bill in tableBills) {
+            ...jsonObjectFromString(bill.payload), 'id': bill.id,
+          }],
       });
       if (requestBill) printResult = result;
       register.wakeSaleSync();
@@ -88,7 +92,7 @@ extension HeldBillMethods on SaleService {
       completed = activeBillId == result['bill_id'];
       if (paired.value) {
         await register.refreshAfterStoreOperation();
-      } else {
+      } else if (!register.directOnlineSales) {
         heldBills.assignAll(await database.watchHeldBills(profileId: source.profileId).first);
       }
       message.value = completed
@@ -195,9 +199,18 @@ extension HeldBillMethods on SaleService {
       (!paired.value || context['store_split_bill_request'] == true);
 
   Future<void> reprintRequestedBill() async {
-    final bill = activeHeldBill;
+    var bill = activeHeldBill;
     if (bill == null || !billRequested || busy.value || commandPending.value) return;
     try {
+      if (register.directOnlineSales) {
+        final profile = bill.profileId;
+        final actor = operator.value!.id;
+        final id = bill.id;
+        bill = (await register.readPendingBills(profile, actor, {id})).firstOrNull;
+        if (bill == null || bill.id != activeBillId || actor != operator.value?.id) {
+          throw const FormatException('BILL_CHANGED');
+        }
+      }
       await ReceiptPrinting.instance.reprint(
         ReceiptData.requested(bill, context, operatorName: operator.value?.displayName), _printerConfig(config), ReceiptPrintEvent.requestBill,
       );
@@ -419,7 +432,11 @@ extension HeldBillMethods on SaleService {
   }
 
   /// Opens a closing-shift order directly without losing the current draft.
-  Future<bool> openPendingOrder(String id, {bool refresh = false}) async {
+  Future<bool> openPendingOrder(
+    String id, {
+    bool refresh = false,
+    bool navigate = true,
+  }) async {
     if (busy.value || commandPending.value || operator.value == null) return false;
     final profile = installation.value?.profileId;
     final actor = operator.value;
@@ -441,7 +458,7 @@ extension HeldBillMethods on SaleService {
       return false;
     }
     if (active?.id == id && active?.revision == target.revision) {
-      showOpenedBill();
+      if (navigate) showOpenedBill();
       return true;
     }
     if (hasTableMove) {
@@ -454,6 +471,7 @@ extension HeldBillMethods on SaleService {
           table: target.tableId,
           findTarget: () => find(id),
           destinationAvailable: () => find(id) != null,
+          navigate: navigate,
         );
         if (choice != UnsavedItemsChoice.discard) return choice != null;
       } else if (emptyCounterSelection || (activeBillId != null && !hasUnsavedBillChanges)) {
@@ -471,11 +489,11 @@ extension HeldBillMethods on SaleService {
       message.value = 'pending_bill_no_longer_open';
       return false;
     }
-    resumeBill(target);
+    resumeBill(target, navigate: navigate);
     return activeBillId == id;
   }
 
-  void resumeBill(HeldBill bill) {
+  void resumeBill(HeldBill bill, {bool navigate = true}) {
     if (bill.profileId != installation.value?.profileId) {
       message.value = 'WRONG_PROFILE';
       return;
@@ -513,7 +531,7 @@ extension HeldBillMethods on SaleService {
       jsonRows(saved['voided_lines']).map(CartLine.fromHeldSnapshot),
     );
     message.value = null;
-    showOpenedBill();
+    if (navigate) showOpenedBill();
     _saveCart();
   }
 

@@ -110,6 +110,7 @@ export function employeeManagementCases({
     assert.deepEqual(assigned.results, [{ branch_id: branchA }]);
     const initialProfile = await send(`/${single.id}`);
     assert.equal(initialProfile.gender, "female");
+    assert.equal(initialProfile.allowPosAssignment, false);
     assert.equal(
       initialProfile.primaryBranchId,
       branchA,
@@ -169,6 +170,12 @@ export function employeeManagementCases({
       `/${single.id}`,
       "PATCH",
       { revision: initialProfile.revision, basicSalary: 800 },
+      400,
+    );
+    await send(
+      `/${single.id}`,
+      "PATCH",
+      { revision: initialProfile.revision, allowPosAssignment: "true" },
       400,
     );
     assert.deepEqual(
@@ -424,6 +431,64 @@ export function employeeManagementCases({
       managerRows.map((row) => row.id).sort(),
       [single.id, shared.id].sort(),
     );
+    assert.equal(managerRows.find((row) => row.id === single.id).canEdit, true);
+    assert.equal(
+      managerRows.find((row) => row.id === shared.id).canEdit,
+      false,
+    );
+    assert.ok((await send()).employees.every((row) => row.canEdit));
+
+    const salaryPath = `/${single.id}/basic-salary`;
+    const currentSalary = await send(salaryPath);
+    assert.deepEqual(currentSalary, {
+      amountMinor: 70025,
+      currency: "USD",
+      revision: 0,
+      changes: [],
+    });
+    const salaryChange = {
+      basicSalary: 750.25,
+      currency: "USD",
+      revision: 0,
+      note: "Annual review",
+    };
+    await send(salaryPath, "GET", undefined, 403, manager);
+    await send(salaryPath, "GET", undefined, 404, outsider);
+    await send(salaryPath, "PATCH", salaryChange, 403, manager);
+    await send(
+      salaryPath,
+      "PATCH",
+      { ...salaryChange, basicSalary: 750.255 },
+      400,
+    );
+    const firstSalary = await send(salaryPath, "PATCH", salaryChange);
+    await send(salaryPath, "PATCH", salaryChange, 409);
+    assert.equal(firstSalary.amountMinor, 75025);
+    assert.equal(firstSalary.changes[0].previousAmountMinor, 70025);
+    assert.equal(firstSalary.changes[0].changedByUserId, `${business}-owner`);
+    assert.equal(firstSalary.changes[0].note, "Annual review");
+    assert.ok(Date.parse(firstSalary.changes[0].changedAt));
+    const latestSalary = await send(salaryPath, "PATCH", {
+      ...salaryChange,
+      revision: 1,
+      basicSalary: 800,
+      note: "",
+    });
+    assert.deepEqual(await send(salaryPath), latestSalary);
+    assert.deepEqual(
+      latestSalary.changes.map((change) => change.amountMinor),
+      [80000, 75025],
+    );
+    const storedLog = await prepare(
+      "SELECT employee_log_json FROM employee WHERE id=?",
+      single.id,
+    ).first("employee_log_json");
+    assert.deepEqual(
+      JSON.parse(storedLog).basicSalaryChanges,
+      [...latestSalary.changes].reverse(),
+    );
+    assert.doesNotMatch(JSON.stringify(await send(`/${single.id}`)), /salary/i);
+
     const ownedSummary = await send("/overview");
     assert.deepEqual(ownedSummary.counts, {
       total: 3,

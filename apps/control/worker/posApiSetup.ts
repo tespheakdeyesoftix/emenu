@@ -58,6 +58,7 @@ import { readSaleAnalytics } from "./saleAnalyticsReport";
 import { manageCustomerDirectory, readCustomerPhoto } from "./posApiCustomers";
 import { handleCustomerCredit } from "./customerCredit";
 import { handleAdminSaleForm } from "./posAdminSales";
+import { manageAdminSaleProductCommissions, saleProductCommissionRoute } from "./saleProductCommissions";
 import { canCancelAdminSale } from "./adminSaleCancellation";
 import { permissionSql } from "./posPermissions";
 import type { SaleBookingSummary } from "../../../shared/bookingHost";
@@ -775,6 +776,9 @@ export async function handlePosSetup(
       if (request.method === "GET" && !path.endsWith("/summary-report")) return await cachedOverview(load);
       return await load();
     }
+    const commission = path.match(saleProductCommissionRoute);
+    if (commission && saleDependencies)
+      return await manageAdminSaleProductCommissions(request, env, auth, saleDependencies, commission[1], commission[2]);
     if (saleDependencies && (
       ["/sales/form-options", "/sales/form-context", "/sales/products", "/sales/quote", "/sales/document-number-matches"].includes(path) ||
       /^\/sales\/[a-zA-Z0-9_-]{1,80}\/(form|cancel)$/.test(path) ||

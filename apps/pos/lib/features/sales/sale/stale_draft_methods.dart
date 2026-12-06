@@ -60,6 +60,7 @@ extension StaleDraftMethods on SaleService {
     required bool Function() destinationAvailable,
     int? cover,
     bool startNew = false,
+    bool navigate = true,
   }) async {
     final screen = dialogContext ?? Get.overlayContext;
     final actor = operator.value;
@@ -228,10 +229,12 @@ extension StaleDraftMethods on SaleService {
         }
         if (choice != UnsavedItemsChoice.discard) {
           message.value = null;
-          if (existing == null) {
-            showTableSale();
-          } else {
-            showOpenedBill();
+          if (navigate) {
+            if (existing == null) {
+              showTableSale();
+            } else {
+              showOpenedBill();
+            }
           }
         }
         completed = true;

@@ -9,6 +9,8 @@ import { exportSalesDashboard } from '../utils/salesDashboardExport';
 import { useOverviewPrint } from './useOverviewPrint';
 import { dashboardPrintDocument } from '../utils/overviewPrintDocument';
 import { captureSaleSummaryChart } from '../../reports/sale_reports/services/printSaleSummaryDocument';
+ 
+
 
 // Page-scoped state: requests, filters, metrics and preferences are disposed with the view.
 export function useSalesDashboard() {
@@ -179,7 +181,13 @@ export function useSalesDashboard() {
   function refreshIfVisible() { if (!document.hidden && !loading.value) void load(); }
   watch(() => store.defaultBranchId, value => { branch.value = value; profile.value = ''; void applyFilters(); });
   watch(() => route.fullPath, () => { readFilters(); chartDataOpen.value = false; selectedSale.value = ''; selectedReview.value = null; void load(); });
-  onMounted(() => { readFilters(); void load(); refreshTimer = setInterval(refreshIfVisible, 60000); document.addEventListener('visibilitychange', refreshIfVisible); });
+  onMounted(() => { 
+    readFilters(); 
+    void load(); 
+    refreshTimer = setInterval(refreshIfVisible, 60000); 
+    document.addEventListener('visibilitychange', refreshIfVisible); 
+    
+  });
   onBeforeUnmount(() => { controller?.abort(); clearInterval(refreshTimer); document.removeEventListener('visibilitychange', refreshIfVisible); });
 
   return {

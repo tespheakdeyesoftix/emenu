@@ -1,4 +1,6 @@
 const errorTranslations: Array<[RegExp, string]> = [
+  [/spa commission rates or branch access changed/i, "អត្រាកម្រៃជើងសារ ឬសិទ្ធិចូលប្រើសាខាបានផ្លាស់ប្តូរ។ សូមផ្ទុកទំព័រឡើងវិញ រួចសាកល្បងម្តងទៀត។"],
+  [/invalid commission rate/i, "ចំនួនកម្រៃជើងសារមិនត្រឹមត្រូវទេ។"],
   [/invalid email or password/i, "អ៊ីមែល ឬពាក្យសម្ងាត់មិនត្រឹមត្រូវទេ។"],
   [/invalid basic salary/i, "ចំនួនប្រាក់ខែគោលមិនត្រឹមត្រូវទេ។"],
   [
@@ -37,6 +39,7 @@ const errorTranslations: Array<[RegExp, string]> = [
   [/this shift assignment changed/i, "ការចាត់វេននេះបានផ្លាស់ប្ដូរ។ សូមផ្ទុកទំព័រឡើងវិញ រួចសាកល្បងម្ដងទៀត។"],
   [/not scheduled for the selected shift|no scheduled shifts on the work date/i, "បុគ្គលិកនេះមិនបានចាត់វេនសម្រាប់កាលបរិច្ឆេទដែលបានជ្រើសទេ។"],
   [/select a weekday that occurs within the effective dates/i, "សូមជ្រើសថ្ងៃក្នុងសប្តាហ៍ដែលស្ថិតក្នុងរយៈពេលមានសុពលភាព។"],
+  [/select at least one employee/i, "សូមជ្រើសបុគ្គលិកយ៉ាងហោចណាស់ម្នាក់។"],
   [/request failed/i, "សំណើមិនបានសម្រេចទេ។ សូមសាកល្បងម្តងទៀត។"],
   [/could not be completed/i, "មិនអាចបញ្ចប់សំណើបានទេ។ សូមសាកល្បងម្តងទៀត។"],
   [/choose an active menu before saving this qr design/i, "ជ្រើសរើសម៉ឺនុយដែលកំពុងប្រើ មុនពេលរក្សាទុកការរចនា QR នេះ។"],

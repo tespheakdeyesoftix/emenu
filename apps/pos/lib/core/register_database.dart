@@ -1235,6 +1235,19 @@ class RegisterDatabase extends _$RegisterDatabase {
           ))
           .getSingleOrNull();
 
+  Future<int?> lastPendingWorkingDayOrShiftSequence() async {
+    final event = await (select(storeOperatingEvents)
+          ..where(
+            (row) =>
+                row.status.equals('synced').not() &
+                row.kind.isIn(_workingDayAndShiftEvents),
+          )
+          ..orderBy([(row) => OrderingTerm.desc(row.sequence)])
+          ..limit(1))
+        .getSingleOrNull();
+    return event?.sequence;
+  }
+
   Future<StoreOperatingEvent?> nextStoreEvent() =>
       (select(storeOperatingEvents)
             ..where((event) => event.status.equals('synced').not())
@@ -1858,6 +1871,12 @@ class RegisterDatabase extends _$RegisterDatabase {
             ..limit(1))
           .getSingleOrNull() !=
       null;
+
+  Future<bool> hasPendingOnlineSale() async =>
+      await (select(tillCommands)
+            ..where((row) => row.action.equals('cloud_sale'))
+            ..limit(1))
+          .getSingleOrNull() != null;
 
   Future<void> removeTillCommand(String commandId) => (delete(
     tillCommands,
@@ -2641,7 +2660,16 @@ class RegisterHistory {
   };
 }
 
+const _workingDayAndShiftEvents = {
+  'open_day',
+  'close_day',
+  'open_shift',
+  'close_shift',
+  'reopen_shift',
+};
+
 extension StoreEventStatus on StoreOperatingEvent {
+  bool get isWorkingDayOrShift => _workingDayAndShiftEvents.contains(kind);
   bool get createsSale => kind == 'checkout' || kind == 'reversal';
   bool get needsSignIn =>
       lastError == 'SIGN_IN_REQUIRED' || lastError == 'PROFILE_ACCESS_REVOKED';

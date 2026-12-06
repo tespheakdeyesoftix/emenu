@@ -401,7 +401,6 @@ function clearFilters() {
                   '--zoom': zoom,
                   aspectRatio:
                     g.layout.canvas.width + '/' + g.layout.canvas.height,
-                  backgroundColor: g.layout.canvas.background,
                 }"
               >
                 <img
@@ -541,9 +540,10 @@ function clearFilters() {
   overflow: hidden;
   border: 1px solid var(--outline-gray-2);
   border-radius: 8px;
-  background-color: #f7f9fb;
-  background-image: radial-gradient(#d6dee6 1px, transparent 1px);
-  background-size: 16px 16px;
+  background: var(
+    --table-plan-pattern,
+    radial-gradient(#d6dee6 1px, transparent 1px) 0 0 / 16px 16px #f7f9fb
+  );
 }
 .plan-sheet[data-background="wood"] {
   background-color: #f5efe6;

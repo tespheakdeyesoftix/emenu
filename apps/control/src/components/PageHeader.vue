@@ -35,6 +35,6 @@ const actionsDisabled = inject(workspaceActionsDisabled);
 const workspace = inject(workspaceShellKey, null);
 const store = useAdminStore();
 const showBranchIcon = computed(
-  () => workspace?.isMobile.value && store.loaded && store.workspaceBranches.length > 0,
+  () => workspace?.isMobile.value && store.loaded && store.workspaceBranches.length > 1,
 );
 </script>

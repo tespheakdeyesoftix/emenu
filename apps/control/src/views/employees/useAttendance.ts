@@ -66,13 +66,16 @@ export function useAttendanceSave() {
   const { store } = useEmployeeClient();
   const saving = ref(false);
   const saveError = ref("");
-  async function save(path: string, method: string, input: unknown) {
+  async function save<T extends object = object>(
+    path: string,
+    method: string,
+    input: unknown,
+  ): Promise<T | false> {
     if (saving.value || store.isReadOnly) return false;
     saving.value = true;
     saveError.value = "";
     try {
-      await store.request(path, jsonRequest(method, input));
-      return true;
+      return await store.request(path, jsonRequest(method, input));
     } catch (cause) {
       saveError.value = employeeError(
         cause,

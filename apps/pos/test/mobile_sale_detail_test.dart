@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/native.dart';
 import 'package:emenu_pos/core/register_database.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
@@ -18,6 +20,128 @@ import 'register_authority_test.dart' as fixture;
 
 void main() {
   setUpAll(tz.initializeTimeZones);
+
+  testWidgets('paid sale corrections are in the menu beside Reprint', (
+    tester,
+  ) async {
+    final db = RegisterDatabase(NativeDatabase.memory());
+    final register = RegisterController(db);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+      Get.reset();
+      await tester.runAsync(db.close);
+    });
+    await tester.runAsync(() async {
+      await fixture.prepare(db);
+      final snapshot = fixture.snapshot('morning');
+      snapshot['context']['capabilities']['reopen_paid_sale'] = true;
+      register
+        ..snapshot.value = snapshot
+        ..installation.value = await db.installation()
+        ..operator.value = await db.operatorById('owner')
+        ..online.value = true;
+    });
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final paid = {
+      ...register.operatingContext,
+      'id': 'paid-sale',
+      'profile_id': fixture.profileId,
+      'status': 'paid',
+      'currency': 'USD',
+      'total_minor': 600,
+    };
+    final sale = LocalSale(
+      id: 'paid-sale',
+      profileId: fixture.profileId,
+      operatorId: 'owner',
+      createdAt: fixture.overnight,
+      total: 600,
+      currency: 'USD',
+      request: '{}',
+      settlement: jsonEncode(paid),
+    );
+    for (final (hosted, size) in [
+      (false, const Size(340, 780)),
+      (true, const Size(1280, 800)),
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(
+        GetMaterialApp(
+          theme: ThemeData(platform: TargetPlatform.android),
+          translations: PosTranslations(),
+          locale: const Locale('en'),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => showDetailDialog(
+                  context,
+                  (_) => SaleDetailDialogWidget(
+                    entry: SaleHistoryEntry(
+                      id: sale.id,
+                      status: SaleHistoryStatus.closed,
+                      activity: sale.createdAt,
+                      currency: sale.currency,
+                      amount: sale.total,
+                      quantity: 1,
+                      data: paid,
+                      sale: hosted ? null : sale,
+                      serverOnly: hosted,
+                    ),
+                    service: register.sales,
+                    operatorId: sale.operatorId,
+                    timeZone: tz.UTC,
+                    isCurrent: () => true,
+                    afterChange: () {},
+                    loadServer: hosted ? () async => paid : null,
+                  ),
+                ),
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      final more = find.byIcon(Icons.more_horiz);
+      final reprint = find.widgetWithText(FilledButton, 'Reprint');
+      final menuCenter = tester.getCenter(more);
+      final reprintBounds = tester.getRect(reprint);
+      expect(menuCenter.dy, closeTo(reprintBounds.center.dy, 1));
+      expect(menuCenter.dx, greaterThan(reprintBounds.right));
+      expect(find.text('Reopen Order'), findsNothing);
+      expect(find.text('Reverse sale'), findsNothing);
+
+      for (final action in ['Reopen Order', 'Reverse sale']) {
+        await tester.tap(more);
+        await tester.pumpAndSettle();
+        expect(find.text('Reopen Order'), findsOneWidget);
+        expect(find.text('Reverse sale'), findsOneWidget);
+        await tester.tap(find.text(action));
+        await tester.pumpAndSettle();
+        final dialog = tester.widget<AlertDialog>(find.byType(AlertDialog));
+        expect((dialog.title as Text).data, action);
+        await tester.tap(find.text('Back'));
+        await tester.pumpAndSettle();
+      }
+
+      register.online.value = false;
+      await tester.pumpAndSettle();
+      expect(more, findsNothing);
+      expect(reprint, findsOneWidget);
+      register.online.value = true;
+      await tester.tap(
+        hosted ? find.byIcon(Icons.close) : find.byType(BackButton),
+      );
+      await tester.pumpAndSettle();
+    }
+  });
+
   for (final (size, platform, fullScreen) in [
     (const Size(390, 844), TargetPlatform.android, true),
     (const Size(844, 390), TargetPlatform.iOS, true),

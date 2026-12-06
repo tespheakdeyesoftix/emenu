@@ -98,7 +98,6 @@ class _PosAppState extends State<PosApp> {
   Widget build(BuildContext context) => GetMaterialApp(
     initialBinding: BindingsBuilder(() {
       LoginBinding(controller).dependencies();
-      SaleListBinding(controller).dependencies();
       SettingBinding(controller, themeSettings: widget.themeSettings)
           .dependencies();
     }),
@@ -156,7 +155,7 @@ class RegisterFeedbackLayer extends StatelessWidget {
     String? message;
     if (controller.stage.value == RegisterStage.ready) {
       message = controller.commandPending.value
-          ? 'STORE_COMMAND_PENDING'
+          ? (controller.directOnlineSales ? 'cloud_sale_retry_required' : 'STORE_COMMAND_PENDING')
           : controller.message.value;
     } else if (controller.stage.value == RegisterStage.locked &&
         LoginStatus.isPinToast(controller.message.value)) {
@@ -512,7 +511,7 @@ class _RegisterShellState extends State<RegisterShell> {
     Get.delete<OnlineOrderController>(force: true);
     Get.delete<OnlineOrderService>(force: true);
     Get.delete<SaleController>(force: true);
-    Get.delete<SaleListController>();
+    Get.delete<SaleListController>(force: true);
     Get.delete<SaleListService>(force: true);
     Get.delete<CustomerController>(force: true);
     Get.delete<BookingController>(force: true);
@@ -581,11 +580,29 @@ class _RegisterShellState extends State<RegisterShell> {
       final profileName =
           jsonObject(controller.context['profile'])['name'] as String? ??
           'ePOS';
+      final registerMode = controller.paired.value
+          ? _RegisterMode.client
+          : controller.storeOperations
+          ? _RegisterMode.server
+          : _RegisterMode.online;
       final selling = selected == RegisterController.sellTab;
       Widget profileSwitcher() => Get.isRegistered<LoginService>()
           ? ProfileSwitchButton(service: Get.find<LoginService>(), name: profileName)
           : Text(profileName, maxLines: 1, overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.labelMedium);
+      Widget profileAndMode() => LayoutBuilder(
+        builder: (context, constraints) => Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 8,
+          children: [
+            Flexible(child: profileSwitcher()),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: constraints.maxWidth * .62),
+              child: _RegisterModeChip(registerMode),
+            ),
+          ],
+        ),
+      );
       void selectDestination(int id) {
         final target = id == RegisterController.sellTab
             ? controller.landingTab
@@ -654,9 +671,15 @@ class _RegisterShellState extends State<RegisterShell> {
             child: selected == RegisterController.onlineOrdersTab
               ? OnlineOrderAppBar(
                   compact: !wide,
-                  title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: wide ? Theme.of(context).textTheme.titleLarge
-                      : Theme.of(context).textTheme.titleMedium?.copyWith(fontSize: 18)),
+                  title: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (wide) profileAndMode(),
+                      Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: wide ? Theme.of(context).textTheme.titleLarge
+                          : Theme.of(context).textTheme.titleMedium?.copyWith(fontSize: 18)),
+                    ],
+                  ),
                   leading: wide ? null : Builder(builder: (context) => IconButton(
                     tooltip: MaterialLocalizations.of(context).openAppDrawerTooltip,
                     icon: _navigationIcon(Icons.menu, notificationCount), onPressed: () => Scaffold.of(context).openDrawer())),
@@ -699,7 +722,7 @@ class _RegisterShellState extends State<RegisterShell> {
               title: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (wide) profileSwitcher(),
+                  if (wide) profileAndMode(),
                   if (selling)
                     _SaleHeading(controller.sales)
                   else if (scopeLabel != null)
@@ -815,127 +838,125 @@ class _RegisterShellState extends State<RegisterShell> {
             ? null
             : Drawer(
                 child: SafeArea(
-                  child: CustomScrollView(slivers: [
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(12, 16, 12, 0),
-                      sliver: SliverList.list(children: [
-                        Card.filled(
-                          margin: const EdgeInsets.only(bottom: 12),
-                          child: Padding(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              spacing: 8,
-                              children: [
-                                Row(children: [
-                                  const Icon(Icons.point_of_sale_outlined, size: 18),
-                                  const SizedBox(width: 8),
-                                  const Expanded(child: Text('POS Profile')),
-                                ]),
-                                profileSwitcher(),
-                                ConnectionStatusWidget(
-                                  connected: online,
-                                  label: (online
-                                      ? (controller.paired.value ? 'store_connected' : 'connected')
-                                      : offlineLabel).tr,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        ListTile(
-                          key: const ValueKey('notification-drawer-entry'),
-                          leading: _notificationIcon(notificationCount),
-                          title: Text('online_notifications'.tr,
-                              maxLines: 2, overflow: TextOverflow.ellipsis),
-                          onTap: () {
-                            Navigator.pop(context);
-                            showNotifications(this.context);
-                          },
-                        ),
-                        for (final (id, icon, label) in [
-                          ...primaryDestinations,
-                          if (controller.canAccessSettings)
-                            (RegisterController.settingsTab, Icons.settings_outlined, 'settings'),
-                        ])
-                          ListTile(
-                            selected: navSelection == id,
-                            selectedTileColor: colors.secondaryContainer,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                            leading: _navIcon(id, icon, waiting, onlineOrderCount, arrivals),
-                            title: Text(label.tr,
-                                maxLines: 2, overflow: TextOverflow.ellipsis),
-                            onTap: () {
-                              Navigator.pop(context);
-                              selectDestination(id);
-                            },
-                          ),
-                      ]),
-                    ),
-                    SliverLayoutBuilder(
-                      builder: (_, constraints) => SliverToBoxAdapter(
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                            minHeight: (constraints.viewportMainAxisExtent - constraints.precedingScrollExtent)
-                                .clamp(0.0, constraints.viewportMainAxisExtent),
-                          ),
-                          child: Align(
-                            alignment: Alignment.bottomCenter,
-                            child: Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                                const Divider(),
-                                Row(children: [
-                                  const LanguageButton(withIcon: true),
-                                  const Spacer(),
-                                  if (showCustomerDisplay)
-                                    IconButton(
-                                      tooltip: 'cd_title'.tr,
-                                      icon: const Icon(Icons.connected_tv_outlined),
-                                      onPressed: () {
-                                        Navigator.pop(context);
-                                        Get.find<CustomerDisplayController>().launch(this.context);
-                                      },
-                                    ),
-                                  IconButton(
-                                    tooltip: 'lock_out'.tr,
-                                    icon: const Icon(Icons.lock_outline),
-                                    onPressed: () {
-                                      Navigator.pop(context);
-                                      _leaveSale(selling, controller.lock);
-                                    },
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Card.filled(
+                        margin: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            spacing: 6,
+                            children: [
+                              profileSwitcher(),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  _RegisterModeChip(registerMode),
+                                  ConnectionStatusWidget(
+                                    connected: online,
+                                    label: (online
+                                        ? (controller.paired.value ? 'store_connected' : 'connected')
+                                        : offlineLabel).tr,
                                   ),
-                                ]),
-                                if (actor != null)
-                                  Card.outlined(
-                                    margin: EdgeInsets.zero,
-                                    clipBehavior: Clip.antiAlias,
-                                    child: ListTile(
-                                      leading: ClipOval(
-                                        child: SizedBox.square(
-                                          dimension: 44,
-                                          child: NetworkCachedImageWidget(
-                                            imageUrl: (controller.context['operator'] as Map?)?['photo'] as String?,
-                                            label: actor.displayName,
-                                          ),
-                                        ),
-                                      ),
-                                      title: Text(actor.displayName),
-                                      subtitle: Text(operatorRoleLabel(actor.role)),
-                                      trailing: const Icon(Icons.chevron_right),
-                                      onTap: () {
-                                        Navigator.pop(context);
-                                        selectDestination(RegisterController.profileTab);
-                                      },
-                                    ),
-                                  ),
-                              ]),
-                            ),
+                                ],
+                              ),
+                            ],
                           ),
                         ),
                       ),
-                    ),
-                  ]),
+                      Expanded(
+                        child: ListView(
+                          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                          children: [
+                            ListTile(
+                              key: const ValueKey('notification-drawer-entry'),
+                              leading: _notificationIcon(notificationCount),
+                              title: Text('online_notifications'.tr,
+                                  maxLines: 2, overflow: TextOverflow.ellipsis),
+                              onTap: () {
+                                Navigator.pop(context);
+                                showNotifications(this.context);
+                              },
+                            ),
+                            for (final (id, icon, label) in [
+                              ...primaryDestinations,
+                              if (controller.canAccessSettings)
+                                (RegisterController.settingsTab, Icons.settings_outlined, 'settings'),
+                            ])
+                              ListTile(
+                                selected: navSelection == id,
+                                selectedTileColor: colors.secondaryContainer,
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                leading: _navIcon(id, icon, waiting, onlineOrderCount, arrivals),
+                                title: Text(label.tr,
+                                    maxLines: 2, overflow: TextOverflow.ellipsis),
+                                onTap: () {
+                                  Navigator.pop(context);
+                                  selectDestination(id);
+                                },
+                              ),
+                            if (actor != null)
+                              Card.outlined(
+                                margin: const EdgeInsets.only(top: 8),
+                                clipBehavior: Clip.antiAlias,
+                                child: ListTile(
+                                  leading: ClipOval(
+                                    child: SizedBox.square(
+                                      dimension: 44,
+                                      child: NetworkCachedImageWidget(
+                                        imageUrl: (controller.context['operator'] as Map?)?['photo'] as String?,
+                                        label: actor.displayName,
+                                      ),
+                                    ),
+                                  ),
+                                  title: Text(actor.displayName),
+                                  subtitle: Text(operatorRoleLabel(actor.role)),
+                                  trailing: const Icon(Icons.chevron_right),
+                                  onTap: () {
+                                    Navigator.pop(context);
+                                    selectDestination(RegisterController.profileTab);
+                                  },
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Divider(height: 1),
+                            Row(children: [
+                              const LanguageButton(withIcon: true),
+                              const Spacer(),
+                              if (showCustomerDisplay)
+                                IconButton(
+                                  tooltip: 'cd_title'.tr,
+                                  icon: const Icon(Icons.connected_tv_outlined),
+                                  onPressed: () {
+                                    Navigator.pop(context);
+                                    Get.find<CustomerDisplayController>().launch(this.context);
+                                  },
+                                ),
+                              IconButton(
+                                tooltip: 'lock_out'.tr,
+                                icon: const Icon(Icons.lock_outline),
+                                onPressed: () {
+                                  Navigator.pop(context);
+                                  _leaveSale(selling, controller.lock);
+                                },
+                              ),
+                            ]),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
         bottomNavigationBar: wide || bottomIndex < 0 || bottomDestinations.length < 2
@@ -1153,6 +1174,68 @@ class _RegisterShellState extends State<RegisterShell> {
       ),
     ),
   );
+}
+
+enum _RegisterMode { online, server, client }
+
+class _RegisterModeChip extends StatelessWidget {
+  const _RegisterModeChip(this.mode);
+
+  final _RegisterMode mode;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final (label, icon, fill, ink) = switch (mode) {
+      _RegisterMode.online => (
+        'register_mode_online'.tr,
+        Icons.cloud_outlined,
+        dark ? const Color(0xff173a5b) : const Color(0xffddeefe),
+        dark ? const Color(0xffc2e0ff) : const Color(0xff174f86),
+      ),
+      _RegisterMode.server => (
+        'register_mode_server'.tr,
+        Icons.dns_outlined,
+        dark ? const Color(0xff513815) : const Color(0xfffff0cf),
+        dark ? const Color(0xffffd88a) : const Color(0xff794600),
+      ),
+      _RegisterMode.client => (
+        'register_mode_client'.tr,
+        Icons.lan_outlined,
+        dark ? const Color(0xff3c2a50) : const Color(0xffefe5ff),
+        dark ? const Color(0xffe5cdfc) : const Color(0xff62378e),
+      ),
+    };
+    return Tooltip(
+      message: label,
+      excludeFromSemantics: true,
+      child: DecoratedBox(
+        decoration: ShapeDecoration(color: fill, shape: const StadiumBorder()),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 4,
+            children: [
+              Icon(icon, size: 13, color: ink),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: ink,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _SaleHeading extends StatelessWidget {

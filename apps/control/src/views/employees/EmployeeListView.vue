@@ -8,14 +8,15 @@
       :loading="loading || optionsLoading"
       @click="refresh"
     />
-    <ResponsiveActionButton
+    <PageCreateActions
       v-if="!store.isReadOnly"
-      icon="lucide-plus"
-      :label="t('employee.new')"
-      variant="solid"
-      size="lg"
-      :disabled="!canCreate || opening"
-      @click="editor = { profile: null }"
+      :actions="[
+        {
+          label: t('employee.new'),
+          disabled: !canCreate || opening,
+          onClick: addEmployee,
+        },
+      ]"
     />
     <Dropdown :options="pageActions" align="end">
       <template #trigger>
@@ -174,32 +175,55 @@
         class="!w-full p-2 [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:-outline-offset-2 [&_button:focus-visible]:outline-outline-gray-4"
       >
         <template #cell="{ column, row }">
-          <div
-            v-if="column.key === 'employeeName'"
-            class="flex min-w-0 items-center gap-2.5"
-          >
-            <EmployeeAvatar :employee="row" />
-            <span class="truncate text-base-medium" :title="row.employeeName">{{
-              row.employeeName
-            }}</span>
-          </div>
-          <span
-            v-else-if="column.key === 'employeeCode'"
-            class="block truncate font-mono text-sm font-medium"
-            :title="row.employeeCode"
-            >{{ row.employeeCode }}</span
-          >
-          <Badge
-            v-else-if="column.key === 'status'"
-            :theme="row.status === 'active' ? 'green' : 'gray'"
-            :label="cell(row, column.key)"
-          />
-          <span
+          <template v-if="column.key === 'actions'">
+            <Button
+              v-if="row.canEdit"
+              type="button"
+              variant="ghost"
+              size="lg"
+              icon="lucide-pencil"
+              :aria-label="t('employee.editTitle', { name: row.employeeName })"
+              :title="t('common.edit')"
+              :loading="pendingEditId === row.id"
+              :disabled="opening"
+              @click.stop="editFromList(row)"
+            />
+          </template>
+          <component
             v-else
-            class="block truncate text-base"
-            :title="cell(row, column.key)"
-            >{{ cell(row, column.key) || "—" }}</span
+            :is="isRowLabel(column.key) ? Button : 'div'"
+            v-bind="isRowLabel(column.key)
+              ? { type: 'button', variant: 'ghost', size: 'lg', 'aria-label': row.employeeName }
+              : {}"
+            :class="isRowLabel(column.key) ? 'w-full !justify-start !px-0' : 'min-w-0'"
           >
+            <span
+              v-if="column.key === 'employeeName'"
+              class="flex min-w-0 items-center gap-2.5"
+            >
+              <EmployeeAvatar :employee="row" />
+              <span class="truncate text-base-medium" :title="row.employeeName">{{
+                row.employeeName
+              }}</span>
+            </span>
+            <span
+              v-else-if="column.key === 'employeeCode'"
+              class="block truncate font-mono text-sm font-medium"
+              :title="row.employeeCode"
+              >{{ row.employeeCode }}</span
+            >
+            <Badge
+              v-else-if="column.key === 'status'"
+              :theme="row.status === 'active' ? 'green' : 'gray'"
+              :label="cell(row, column.key)"
+            />
+            <span
+              v-else
+              class="block truncate text-base"
+              :title="cell(row, column.key)"
+              >{{ cell(row, column.key) || "—" }}</span
+            >
+          </component>
         </template>
       </ResponsiveListView>
     </div>
@@ -235,7 +259,7 @@
   </section>
 
   <EmployeeDetailDialog
-    v-if="selectedEmployeeId && options"
+    v-if="selectedEmployeeId && options && !pendingEditId && !editor"
     :profile="detail"
     :attendance-branch-id="filterValues.branchId"
     :options="options"
@@ -256,8 +280,14 @@
     v-if="editor && options"
     :profile="editor.profile"
     :options="options"
+    :can-previous="canPrevious"
+    :can-next="canNext"
+    :navigation-loading="opening || navigationLoading"
+    :navigation-error="profileError || navigationError"
+    @previous="previous"
+    @next="next"
     @close="closeEditor"
-    @change="refresh"
+    @change="employeeSaved"
   />
 
   <BottomSheet
@@ -451,8 +481,10 @@ import { useI18n } from "vue-i18n";
 import ListColumnPicker from "../../components/ListColumnPicker.vue";
 import ModalPanel from "../../components/ModalPanel.vue";
 import PageHeader from "../../components/PageHeader.vue";
+import PageCreateActions from "../../components/PageCreateActions.vue";
 import ResponsiveActionButton from "../../components/ResponsiveActionButton.vue";
 import ResponsiveListView from "../../components/ResponsiveListView.vue";
+import { useWorkspaceShell } from "../../composables/workspaceShellContext";
 import EmployeeFilterFields from "./EmployeeFilterFields.vue";
 import EmployeeAvatar from "./EmployeeAvatar.vue";
 import EmployeeDetailDialog from "./EmployeeDetailDialog.vue";
@@ -465,6 +497,7 @@ import {
 import { useEmployeeList } from "./useEmployeeList";
 
 const { t } = useI18n();
+const { isMobile } = useWorkspaceShell();
 const {
   store,
   options,
@@ -479,11 +512,15 @@ const {
   optionsError,
   profileError,
   opening,
+  pendingEditId,
   detail,
   loadDetail,
   navigation,
   editor,
   editEmployee,
+  editFromList,
+  addEmployee,
+  employeeSaved,
   closeEditor,
   employeeDeleted,
   canCreate,
@@ -516,6 +553,7 @@ const {
   exporter,
   pageActions,
 } = useEmployeeList();
+const isRowLabel = (key: string) => !isMobile.value && key === columns.value[0]?.key;
 const {
   selectedId: selectedEmployeeId,
   canPrevious,

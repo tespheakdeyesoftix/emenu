@@ -4,10 +4,10 @@ import { useWorkspacePageActions } from "../../composables/useWorkspacePageActio
 import { Alert, Button, LoadingText, Select } from "frappe-ui";
 import { computed, defineAsyncComponent, ref } from "vue";
 import PageHeader from "../../components/PageHeader.vue";
+import PageCreateActions from "../../components/PageCreateActions.vue";
 import BookingFilterSheet from "./BookingFilterSheet.vue";
 import BookingSettings from "./BookingSettings.vue";
 import BookingEditor from "./BookingEditor.vue";
-import BookingNewButton from "./BookingNewButton.vue";
 import ModalPanel from "../../components/ModalPanel.vue";
 import BookingList from "./BookingList.vue";
 import BookingCalendar from "./BookingCalendar.vue";
@@ -64,11 +64,9 @@ useWorkspacePageActions("bookings", { "new-booking": () => {
       :loading="w.busy.value"
       @click="w.version.value++"
     />
-    <BookingNewButton
+    <PageCreateActions
       v-if="w.page.value !== 'settings'"
-      size="lg"
-      :unavailable="newBookingIssue"
-      @create="createBooking"
+      :actions="[{ label: t('New Booking', 'បង្កើតការកក់'), disabled: !!newBookingIssue, help: newBookingIssue || undefined, dialog: true, onClick: createBooking }]"
     />
     <Button
       v-if="!listVisible && w.page.value !== 'settings'"

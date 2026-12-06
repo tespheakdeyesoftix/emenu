@@ -1,13 +1,8 @@
 <template>
   <PageHeader :title="title">
-    <ResponsiveActionButton
+    <PageCreateActions
       v-if="!client.store.isReadOnly"
-      icon="lucide-plus"
-      :label="t('employee.addOption')"
-      variant="solid"
-      size="lg"
-      :disabled="loading || Boolean(error)"
-      @click="edit()"
+      :actions="[{ label: t('employee.addOption'), disabled: loading || Boolean(error), onClick: () => edit() }]"
     />
   </PageHeader>
   <section class="card overflow-hidden" :aria-busy="loading">
@@ -127,8 +122,8 @@ import {
   type EmployeeSetting,
 } from "../../../../../shared/employees";
 import PageHeader from "../../components/PageHeader.vue";
+import PageCreateActions from "../../components/PageCreateActions.vue";
 import ModalPanel from "../../components/ModalPanel.vue";
-import ResponsiveActionButton from "../../components/ResponsiveActionButton.vue";
 import {
   employeeEndpoint,
   employeeError,

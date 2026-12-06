@@ -18,6 +18,8 @@ bool isSuccessfulRegisterMessage(String? message) => const {
   'PRINT_BILL_CANCELLED',
   'POS_USERNAME_SAVED',
   'profile_changes_saved',
+  'shift_day_sync_complete',
+  'shift_day_sync_up_to_date',
   'manage_product_saved',
   'REVERSAL_SAVED',
   'REVERSAL_QUEUED',

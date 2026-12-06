@@ -30,6 +30,7 @@ String shiftTimestamp(
   value,
   timezone,
   businessDate: businessDate,
+  dateFormat: formatShiftReportDate,
 );
 String formatReportTimestamp(
   MaterialLocalizations material,
@@ -114,7 +115,7 @@ String formatReportDate(
       ? translate('shift_unavailable')
       : full
       ? material.formatFullDate(date)
-      : material.formatMediumDate(date);
+      : formatShiftReportDate(date);
 }
 
 String shiftVariance(

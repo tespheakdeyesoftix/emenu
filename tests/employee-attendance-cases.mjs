@@ -129,6 +129,100 @@ export function employeeAttendanceCases({
         token,
       );
     assert.equal((await readDay()).rows[0].status, "not_scheduled");
+    const { today } = await send("/attendance/options");
+    const earlierDate = today < date ? today : date;
+    const pastDate = new Date(
+      Date.parse(`${earlierDate}T00:00:00Z`) - 86_400_000,
+    )
+      .toISOString()
+      .slice(0, 10);
+    const beforeBackfill = await readDay(pastDate);
+    assert.ok(
+      beforeBackfill.rows.every(
+        (row) =>
+          row.canEdit && row.canBackfill && row.status === "not_scheduled",
+      ),
+    );
+    assert.ok((await readDay(today)).rows.every((row) => !row.canBackfill));
+
+    const backfill = {
+      workDate: pastDate,
+      backfill: true,
+      records: [
+        {
+          employeeId: first.id,
+          shiftMarks: [{ shiftId: afternoon, status: "present" }],
+        },
+        {
+          employeeId: second.id,
+          shiftMarks: [{ shiftId: afternoon, status: "absent" }],
+        },
+      ],
+    };
+    await send(
+      "/attendance/bulk",
+      "POST",
+      { ...backfill, backfill: false },
+      409,
+    );
+    await send(
+      "/attendance/bulk",
+      "POST",
+      { ...backfill, workDate: today },
+      409,
+    );
+    const foreignBranch = await prepare(
+      "SELECT id FROM branches WHERE business_id=? AND is_default=1",
+      foreign,
+    ).first("id");
+    await send(
+      "/attendance/bulk",
+      "POST",
+      { ...backfill, branchId: foreignBranch },
+      404,
+    );
+    await send("/attendance/bulk", "POST", backfill, 200, manager);
+    const backfilledDay = await readDay(pastDate);
+    assert.deepEqual(
+      backfilledDay.rows.map((row) => row.status),
+      ["present", "absent"],
+    );
+    assert.ok(
+      backfilledDay.rows.every((row) => row.scheduledShiftIds.length === 0),
+    );
+    const absencePath = `/attendance?workDate=${pastDate}&status=absent&status=day_off&punches=0`;
+    const absences = await send(absencePath);
+    assert.equal(absences.counts.present, 1);
+    assert.deepEqual(
+      absences.rows.map((row) => row.status),
+      ["absent"],
+    );
+    await send("/attendance", "PUT", {
+      employeeId: second.id,
+      workDate: pastDate,
+      revision: backfilledDay.rows[1].revision,
+      dayOff: false,
+      marksOnly: true,
+      backfill: true,
+      shifts: [{ shiftId: afternoon, status: "day_off" }],
+    });
+    assert.equal((await readDay(pastDate)).rows[1].shifts[0].status, "day_off");
+    await send("/attendance/bulk", "POST", {
+      workDate: pastDate,
+      records: [
+        {
+          employeeId: first.id,
+          revision: backfilledDay.rows[0].revision,
+          shiftMarks: [{ shiftId: afternoon, status: "absent" }],
+        },
+      ],
+    });
+    const absentOrOff = await send(absencePath);
+    assert.equal(absentOrOff.total, 2);
+    assert.deepEqual(
+      absentOrOff.rows.map((row) => row.status),
+      ["absent", "day_off"],
+    );
     const assignShifts = (employeeId, branchId = primary) =>
       send(
         `/attendance/shift-assignments?branchId=${branchId}`,
@@ -708,6 +802,27 @@ export function employeeAttendanceCases({
         (item) => item.employee.id === first.id,
       ),
     );
+    const transferredDay = (
+      await readDay(pastDate, primary, manager)
+    ).rows.find((row) => row.employee.id === first.id);
+    assert.equal(transferredDay.canBackfill, false);
+    await send(
+      "/attendance/bulk",
+      "POST",
+      {
+        workDate: pastDate,
+        backfill: true,
+        records: [
+          {
+            employeeId: first.id,
+            revision: transferredDay.revision,
+            shiftMarks: [{ shiftId: night, status: "present" }],
+          },
+        ],
+      },
+      409,
+      manager,
+    );
     await prepare(
       "DELETE FROM user_branch_grants WHERE business_id=? AND user_id=?",
       business,
@@ -726,6 +841,9 @@ export function employeeAttendanceCases({
       business,
     ).run();
     assert.equal((await readDay(date, primary)).rows[0].canEdit, false);
+    assert.ok(
+      (await readDay(pastDate, primary)).rows.every((row) => !row.canBackfill),
+    );
     await send("/attendance", "PUT", { ...input, branchId: primary }, 402);
     await prepare(
       "UPDATE businesses SET disabled_control_modules_json='[\"employees\"]' WHERE id=?",

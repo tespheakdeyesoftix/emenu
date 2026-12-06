@@ -1279,7 +1279,10 @@ test("subscription user limits cover owner and staff creation, races, tenant iso
   assert.equal((await list()).find(plan => plan.id === legacy.id).limits.users,null);
   await expectStatus(await plans("DELETE","/" + legacy.id),200);
   await expectStatus(await plans("PUT","/" + id,{ ...fields,limits: { ...limits,users: 2 } }),200);
-  assert.equal((await expectStatus(await request("/api/admin/users",undefined,"owner-a","GET"),200)).users.length,3);
+  const visibleUsers = await expectStatus(await request("/api/admin/users",undefined,"owner-a","GET"),200);
+  assert.equal(visibleUsers.users.length,2);
+  assert.ok(visibleUsers.users.every(user => user.role !== "owner"));
+  assert.equal(visibleUsers.capacity.current,3);
   await expectStatus(await request("/api/admin/workspace-access",undefined,"editor-a","GET"),200);
   await expectStatus(await request("/api/admin/users/" + third.id,undefined,"owner-a","DELETE"),200);
   assert.equal((await expectStatus(await create("owner-a","cap-still-full@example.test"),409)).code,"PLAN_USER_LIMIT");

@@ -1,0 +1,499 @@
+import 'dart:convert';
+
+import 'package:drift/native.dart';
+import 'package:emenu_pos/core/register_database.dart';
+import 'package:emenu_pos/core/register_operating.dart';
+import 'package:emenu_pos/features/register/register_controller.dart';
+import 'package:emenu_pos/features/sales/sale/employee_commission.dart';
+import 'package:emenu_pos/features/sales/sale/widgets/assign_employee_dialog.dart';
+import 'package:emenu_pos/features/sales/sale/widgets/cart_item_row.dart';
+import 'package:emenu_pos/features/sales/sale/widgets/sale_cart.dart';
+import 'package:emenu_pos/features/sales/sale_binding.dart';
+import 'package:emenu_pos/features/sales/sale_controller.dart';
+import 'package:emenu_pos/ui/translations.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
+import 'package:timezone/data/latest_all.dart' as tz;
+
+const serviceProduct = <String, dynamic>{
+  'id': 'massage',
+  'name': 'Massage',
+  'price_minor': 500,
+  'require_select_employee': true,
+};
+const directory = <String, dynamic>{
+  'currency': 'USD',
+  'employees': [
+    {
+      'id': 'ann',
+      'name': 'Ann',
+      'code': 'A01',
+      'attendance_status': 'present',
+      'allow_pos_assignment': 1,
+    },
+    {
+      'id': 'dan',
+      'name': 'Dan',
+      'code': 'D02',
+      'attendance_status': 'present',
+      'allow_pos_assignment': 1,
+    },
+  ],
+  'standard_rates': [
+    {'label': 'Standard massage', 'rate_minor': 100, 'duration_min': 60},
+  ],
+  'overtime_rates': [
+    {'label': 'Overtime massage', 'rate_minor': 175, 'duration_min': 60},
+  ],
+};
+const employeePhotoPng =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+apewAAAAASUVORK5CYII=';
+
+void main() {
+  setUpAll(tz.initializeTimeZones);
+  setUp(() => Get.testMode = true);
+  tearDown(Get.reset);
+
+  test(
+    'matches portion labels before falling back to an equivalent duration',
+    () {
+      const rates = [
+        {'label': '30 MN', 'duration_min': 30},
+        {'label': '60MN', 'duration_min': 60},
+        {'label': '1 H', 'duration_min': 60},
+        {'label': '1H 30MN', 'duration_min': 90},
+        {'label': '2H', 'duration_min': 120},
+        {'label': 'Extended service', 'duration_min': 180},
+      ];
+      expect(matchingCommissionRateIndex({'label': ' 30mn '}, rates), 0);
+      expect(matchingCommissionRateIndex({'label': '1H'}, rates), 2);
+      expect(matchingCommissionRateIndex({'label': '60MN'}, rates), 1);
+      expect(matchingCommissionRateIndex({'label': '90MN'}, rates), 3);
+      expect(matchingCommissionRateIndex({'label': '1.5 hours'}, rates), 3);
+      expect(
+        matchingCommissionRateIndex({'label': '១ ម៉ោង ៣០ នាទី'}, rates),
+        3,
+      );
+      expect(matchingCommissionRateIndex({'label': '180MN'}, rates), 5);
+      expect(
+        matchingCommissionRateIndex({
+          'label': 'Massage',
+          'label_en': '120 min',
+        }, rates),
+        4,
+      );
+      expect(
+        matchingCommissionRateIndex({'label': '60 minutes'}, rates),
+        isNull,
+      );
+      expect(
+        matchingCommissionRateIndex({'label': '30–60 minutes'}, rates),
+        isNull,
+      );
+      expect(matchingCommissionRateIndex({'label': '45MN'}, rates), isNull);
+      expect(matchingCommissionRateIndex({'label': 'Unit'}, rates), isNull);
+      expect(matchingCommissionRateIndex(null, rates), isNull);
+      expect(
+        matchingCommissionRateIndex(
+          {'label': '2h'},
+          [
+            {'label': '120 min'},
+          ],
+        ),
+        0,
+      );
+      expect(
+        matchingCommissionRateIndex(
+          {'label': '2h'},
+          [
+            {'label': '2h', 'duration_min': 30},
+          ],
+        ),
+        isNull,
+      );
+    },
+  );
+
+  testWidgets(
+    'cart assigns multiple employees and keeps edits in the saved line',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1100, 800);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final database = RegisterDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      final business = {
+        'currency': 'USD',
+        'secondary_exchange_rate': '4000',
+        'timezone': 'Asia/Bangkok',
+      };
+      final register = RegisterController(database)
+        ..snapshot.value = {
+          'context': {
+            'profile': {
+              'config': {'table_mode': 'disabled'},
+            },
+            'business': business,
+            'employee_assignment': {
+              ...directory,
+              'work_date': registerLocalDate({
+                'business': business,
+              }, DateTime.now()),
+            },
+          },
+          'catalog': {
+            'products': [serviceProduct],
+          },
+        };
+      SaleBinding(register).dependencies();
+      register.add(
+        const CartLine(
+          serviceProduct,
+          portion: {'id': 'hour', 'label': '60MN', 'price_minor': 500},
+        ),
+      );
+      register.operator.value = const RegisterOperator(
+        id: 'owner',
+        email: 'owner@example.test',
+        displayName: 'Owner',
+        role: 'owner',
+        failedPins: 0,
+        accessRevoked: false,
+      );
+      register.online.value = true;
+      await tester.pumpWidget(
+        GetMaterialApp(
+          translations: PosTranslations(),
+          locale: const Locale('en'),
+          home: const Scaffold(
+            body: Center(child: SizedBox(width: 420, child: SaleCart())),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Massage'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(OutlinedButton, 'Delete'), findsNothing);
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.delete_outline), findsOneWidget);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Assign employee'));
+      await tester.pumpAndSettle();
+
+      final dialog = find.byType(AssignEmployeeDialog);
+      Finder inDialog(String text) =>
+          find.descendant(of: dialog, matching: find.text(text));
+      expect(inDialog('Massage'), findsNothing);
+      await tester.enterText(find.byType(TextFormField), 'A01');
+      await tester.pumpAndSettle();
+      expect(inDialog('Dan'), findsNothing);
+      await tester.tap(inDialog('Ann'));
+      await tester.pumpAndSettle();
+      await tester.tap(inDialog('Add employee'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField), 'D02');
+      await tester.pumpAndSettle();
+      await tester.tap(inDialog('Dan'));
+      await tester.tap(inDialog('OT rate'));
+      await tester.pumpAndSettle();
+      expect(inDialog('Standard massage'), findsNothing);
+      await tester.tap(inDialog('Save'));
+      await tester.pumpAndSettle();
+
+      final saved = CartLine.fromHeldSnapshot(
+        register.cart.single.heldSnapshot,
+      );
+      expect(saved.needsEmployee, isFalse);
+      expect(saved.commissions!.map((row) => row.request), [
+        {
+          'employee_id': 'ann',
+          'rate_type': 'standard_rate',
+          'rate': 100,
+          'duration_min': 60,
+          'note': null,
+        },
+        {
+          'employee_id': 'dan',
+          'rate_type': 'ot_rate',
+          'rate': 175,
+          'duration_min': 60,
+          'note': null,
+        },
+      ]);
+      final ann = find.byKey(const ValueKey('cart-employee-ann'));
+      expect(ann, findsOneWidget);
+      expect(find.text(r'Standard rate · $1.00 · 60 min'), findsOneWidget);
+      expect(find.text(r'OT rate · $1.75 · 60 min'), findsOneWidget);
+      final remove = find.descendant(
+        of: ann,
+        matching: find.byTooltip('Remove'),
+      );
+      await tester.tap(remove);
+      await tester.pumpAndSettle();
+      expect(register.cart.single.commissions!.single.employeeId, 'dan');
+      await tester.tap(find.byTooltip('Remove'));
+      await tester.pumpAndSettle();
+      expect(register.cart.single.needsEmployee, isTrue);
+      final cartContext = tester.element(find.byType(SaleCart));
+      final payment = Get.find<SaleController>().pay(
+        cartContext,
+        register.cartTotal,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        inDialog(
+          'Assign an employee to each required service before closing the bill.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(inDialog('Cancel'));
+      await tester.pumpAndSettle();
+      await payment;
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('assignment dialog fits a phone and separates rate types', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 640);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(
+      GetMaterialApp(
+        translations: PosTranslations(),
+        locale: const Locale('en'),
+        home: const AssignEmployeeDialog(
+          directory: directory,
+          currency: 'USD',
+          exchangeRate: '4000',
+          initial: <EmployeeCommission>[],
+          requiredForPayment: true,
+        ),
+      ),
+    );
+    expect(
+      find.text(
+        'Assign an employee to each required service before closing the bill.',
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Ann'));
+    await tester.pumpAndSettle();
+    expect(find.text('Standard massage'), findsOneWidget);
+    expect(find.text('Overtime massage'), findsNothing);
+    await tester.tap(find.text('OT rate'));
+    await tester.pumpAndSettle();
+    expect(find.text('Overtime massage'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('full-width cart rows put avatars and rates on opposite sides', (
+    tester,
+  ) async {
+    final photo = Future.value(base64Decode(employeePhotoPng));
+    await tester.pumpWidget(
+      GetMaterialApp(
+        translations: PosTranslations(),
+        locale: const Locale('en'),
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 285,
+              child: CartItemRow(
+                line: const CartLine(
+                  serviceProduct,
+                  commissions: [
+                    EmployeeCommission(
+                      employeeId: 'ann',
+                      employeeName: 'Ann',
+                      type: CommissionRateType.standard,
+                      rate: 500,
+                      durationMinutes: 60,
+                    ),
+                    EmployeeCommission(
+                      employeeId: 'ann',
+                      employeeName: 'Ann',
+                      type: CommissionRateType.overtime,
+                      rate: 725,
+                      durationMinutes: 90,
+                    ),
+                    EmployeeCommission(
+                      employeeId: 'dan',
+                      employeeName: 'Dan',
+                      type: CommissionRateType.standard,
+                      rate: 500,
+                    ),
+                  ],
+                ),
+                statusColor: Colors.blue,
+                amountAfterDiscount: 500,
+                discountAmount: 0,
+                currency: 'USD',
+                selected: false,
+                onSelect: () {},
+                onQuantity: null,
+                onEditQuantity: null,
+                employeePhoto: (id) => id == 'ann' ? photo : null,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final ann = find.byKey(const ValueKey('cart-employee-ann'));
+    final dan = find.byKey(const ValueKey('cart-employee-dan'));
+    expect(ann, findsOneWidget);
+    expect(
+      find.descendant(of: ann, matching: find.byType(Image)),
+      findsOneWidget,
+    );
+    expect(find.descendant(of: dan, matching: find.text('D')), findsOneWidget);
+    final standard = find.text(r'Standard rate · $5.00 · 60 min');
+    expect(standard, findsOneWidget);
+    final cardWidth = tester.getSize(find.byType(CartItemRow)).width;
+    expect(tester.getSize(ann).width, closeTo(cardWidth - 20, .1));
+    expect(tester.getSize(dan).width, tester.getSize(ann).width);
+    expect(
+      tester.getTopLeft(standard).dx,
+      greaterThan(tester.getTopLeft(find.text('Ann')).dx),
+    );
+    expect(
+      tester.getTopRight(standard).dx,
+      closeTo(tester.getTopRight(ann).dx - 8, .1),
+    );
+    expect(find.text(r'OT rate · $7.25 · 90 min'), findsOneWidget);
+    expect(find.text(r'Standard rate · $5.00'), findsOneWidget);
+    expect(find.byTooltip('Remove'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'wide roster uses three columns and shows only available employees',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1850, 1000);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final photos = <String>[];
+      await tester.pumpWidget(
+        GetMaterialApp(
+          translations: PosTranslations(),
+          locale: const Locale('en'),
+          home: AssignEmployeeDialog(
+            exchangeRate: '4000',
+            currency: 'USD',
+            initial: const [],
+            unavailableEmployeeIds: const {'busy'},
+            directory: {
+              ...directory,
+              'employees': [
+                ...(directory['employees'] as List),
+                {
+                  'id': 'photo',
+                  'name': 'Photo',
+                  'attendance_status': 'present',
+                  'allow_pos_assignment': 1,
+                  'has_photo': true,
+                },
+                {
+                  'id': 'busy',
+                  'name': 'Busy',
+                  'attendance_status': 'present',
+                  'allow_pos_assignment': 1,
+                },
+                {
+                  'id': 'absent',
+                  'name': 'Absent',
+                  'attendance_status': 'absent',
+                  'allow_pos_assignment': 1,
+                },
+                {
+                  'id': 'disabled',
+                  'name': 'Disabled',
+                  'attendance_status': 'present',
+                  'allow_pos_assignment': 0,
+                },
+              ],
+            },
+            loadPhoto: (id) async {
+              photos.add(id);
+              return base64Decode(employeePhotoPng);
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final grids = tester.widgetList<GridView>(find.byType(GridView));
+      expect(
+        grids.map(
+          (grid) =>
+              (grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount)
+                  .crossAxisCount,
+        ),
+        [3, 2],
+      );
+      expect(photos, ['photo']);
+      expect(find.byType(Image), findsOneWidget);
+      expect(find.text('A'), findsOneWidget);
+      expect(find.text('Busy'), findsNothing);
+      expect(find.text('Absent'), findsNothing);
+      expect(find.text('Disabled'), findsNothing);
+      await tester.tap(find.text('Ann'));
+      await tester.tap(find.text('Standard massage'));
+      await tester.pumpAndSettle();
+      expect(find.text('Ann'), findsOneWidget);
+      Material choice(String text) => tester.widget<Material>(
+        find
+            .ancestor(
+              of: find.text(text).first,
+              matching: find.byType(Material),
+            )
+            .first,
+      );
+      final colors = Theme.of(tester.element(find.text('Standard massage')))
+          .colorScheme;
+      expect(choice('Ann').color, colors.primary);
+      expect(choice('Standard massage').color, colors.primary);
+      await tester.tap(find.text('Add employee'));
+      await tester.pumpAndSettle();
+      expect(find.text('A01'), findsNothing);
+      final selectedCard = find.ancestor(
+        of: find.text('Ann'),
+        matching: find.byType(Card),
+      );
+      final selectedList = find.ancestor(
+        of: selectedCard,
+        matching: find.byType(ListView),
+      );
+      expect(
+        tester.getSize(selectedCard).width,
+        tester.getSize(selectedList).width,
+      );
+      await tester.tap(find.text('OT rate'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Overtime massage'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add employee'));
+      await tester.pumpAndSettle();
+      expect(find.text(r'Standard rate · $1.00'), findsOneWidget);
+      expect(find.text(r'OT rate · $1.75'), findsOneWidget);
+      expect(
+        find.descendant(of: selectedCard, matching: find.byType(IconButton)),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip('Remove'));
+      await tester.pumpAndSettle();
+      expect(selectedCard, findsNothing);
+      expect(find.text('A01'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}

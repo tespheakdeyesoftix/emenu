@@ -1101,16 +1101,16 @@ class _PaymentDialogState extends State<PaymentDialog> {
     children: [
       Expanded(
         child: OutlinedButton.icon(
-          onPressed: () => _submit(printReceipt: true),
-          icon: const Icon(Icons.local_printshop_outlined, size: 18),
-          label: Text('payment_pay_and_print'.tr, textAlign: TextAlign.center),
+          onPressed: () => _submit(printReceipt: false),
+          icon: const Icon(Icons.payments_outlined, size: 18),
+          label: Text('pay'.tr, textAlign: TextAlign.center),
         ),
       ),
       Expanded(
         child: FilledButton.icon(
-          onPressed: () => _submit(printReceipt: false),
-          icon: const Icon(Icons.payments_outlined, size: 18),
-          label: Text('pay'.tr, textAlign: TextAlign.center),
+          onPressed: () => _submit(printReceipt: true),
+          icon: const Icon(Icons.local_printshop_outlined, size: 18),
+          label: Text('payment_pay_and_print'.tr, textAlign: TextAlign.center),
         ),
       ),
     ],

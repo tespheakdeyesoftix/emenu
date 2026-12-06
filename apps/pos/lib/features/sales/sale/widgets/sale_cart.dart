@@ -40,6 +40,7 @@ class SaleCart extends GetView<SaleController> {
       final service = controller.service;
       final colors = Theme.of(context).colorScheme;
       final summary = service.cartPreview;
+      final needsDiscountReview = service.needsDiscountReview;
       final note = service.saleNote.value?.trim() ?? '';
       final groups = <String, List<CartLine>>{};
       for (final line in [...service.cart, ...service.visibleDeletedItems]) {
@@ -76,14 +77,6 @@ class SaleCart extends GetView<SaleController> {
                 onNewOrderStarted: onNewOrderStarted,
               )
             : null,
-      );
-      final breakdown = CartSummary(
-        amounts: summary.totals,
-        billDiscount: service.billDiscount,
-        billDiscountAmount: summary.billDiscount,
-        taxRule: defaultTaxRule(service.quoteConfig),
-        currency: service.currency,
-        needsDiscountReview: service.needsDiscountReview,
       );
       final cartGroups = [
         for (final group in sessions)
@@ -172,28 +165,26 @@ class SaleCart extends GetView<SaleController> {
                                     ),
                                   ),
                                 ),
-                              if (service.cart.isNotEmpty)
-                                if (inSheet && !service.needsDiscountReview)
-                                  ExpansionTile(
-                                    key: ValueKey(service.billGeneration),
-                                    collapsedBackgroundColor:
-                                        colors.surfaceContainer,
-                                    backgroundColor: colors.surfaceContainer,
-                                    tilePadding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                    ),
-                                    shape: const Border(),
-                                    collapsedShape: const Border(),
-                                    title: Text(
-                                      'receipt_summary'.tr,
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .labelLarge,
-                                    ),
-                                    children: [breakdown],
-                                  )
-                                else
-                                  breakdown,
+                              if (!inSheet && service.cart.isNotEmpty)
+                                CartSummary(
+                                  amounts: summary.totals,
+                                  billDiscount: service.billDiscount,
+                                  billDiscountAmount: summary.billDiscount,
+                                  taxRule: defaultTaxRule(service.quoteConfig),
+                                  currency: service.currency,
+                                  needsDiscountReview: needsDiscountReview,
+                                ),
+                              if (inSheet && needsDiscountReview)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                  child: Text(
+                                    'cart_tax_discount_review'.tr,
+                                    style: Theme.of(context).textTheme.bodySmall
+                                        ?.copyWith(color: colors.error),
+                                  ),
+                                ),
                               if (scrollFooter) footer,
                             ],
                           ),
@@ -343,6 +334,10 @@ class _CartGroupState extends State<_CartGroup> {
     final active = identical(widget.selected, line);
     final configured = controller.service.config['table_status_colors'];
     final amounts = controller.service.previewTotalOf(line);
+    final photos = {
+      for (final assignment in line.commissions ?? const [])
+        assignment.employeeId: controller.employeeAssignmentPhoto(assignment.employeeId),
+    };
     final card = CartItemRow(
       line: line,
       productLanguage: controller.screenSettings.languageCode(
@@ -368,6 +363,13 @@ class _CartGroupState extends State<_CartGroup> {
           ? (qty) => controller.replaceLine(line, line.withQuantity(qty))
           : null,
       actions: active ? CartItemActions(line: line) : null,
+      employeePhoto: (id) => photos[id],
+      onRemoveEmployee: controller.service.canEditEmployeeAssignments && !line.voided
+          ? (id) => controller.saveEmployeeAssignments(
+              line,
+              line.commissions!.where((row) => row.employeeId != id).toList(),
+            )
+          : null,
     );
     return active
         ? _RevealSelectedRow(key: ObjectKey(line), child: card)

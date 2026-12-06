@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -15,6 +16,7 @@ import 'widgets/pos_receipt_setting.dart';
 import 'widgets/kitchen_order_setting.dart';
 import 'widgets/label_sticker_setting.dart';
 import 'widgets/station_name_card.dart';
+import 'widgets/check_for_update_widget.dart';
 import 'widgets/device_mode_card.dart';
 import 'widgets/currency_rounding_card.dart';
 import 'widgets/exchange_rate_card.dart';
@@ -49,6 +51,8 @@ class SettingScreen extends GetView<SettingController> {
     final device = _SettingsGroup('settings_this_register'.tr, [
       DeviceModeCard(register: register),
       StationNameCard(database: register.database),
+      if (!kIsWeb && Theme.of(context).platform == TargetPlatform.android)
+        CheckForUpdateWidget(apiOrigin: register.installation.value?.apiOrigin),
       setting(
         Icons.palette_outlined,
         'theme_settings',

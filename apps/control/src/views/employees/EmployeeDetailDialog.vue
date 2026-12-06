@@ -17,6 +17,16 @@
         @previous="emit('previous')"
         @next="emit('next')"
       />
+      <Button
+        variant="ghost"
+        size="lg"
+        icon="lucide-refresh-cw"
+        class="min-h-10 min-w-10"
+        :aria-label="t('pages.orders.refresh')"
+        :title="t('pages.orders.refresh')"
+        :disabled="busy || confirmDelete"
+        @click="emit('retry')"
+      />
     </template>
 
     <div class="space-y-5" :aria-busy="loading || navigationLoading">
@@ -99,70 +109,89 @@
           theme="amber"
           :title="t('employee.sharedReadOnly')"
         />
-        <div class="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_18rem]">
-          <div class="min-w-0 space-y-5">
-            <section class="rounded-xl border border-outline-gray-1 p-4">
-              <h3 class="mb-4 mt-0 text-base-semibold text-ink-gray-9">
-                {{ t("employee.personalDetails") }}
-              </h3>
-              <EmployeeDetailFields :fields="personalFields" />
-            </section>
-            <section class="rounded-xl border border-outline-gray-1 p-4">
-              <div class="mb-4 flex items-center justify-between gap-3">
-                <h3 class="m-0 text-base-semibold text-ink-gray-9">
-                  {{ t("employee.emergencyContacts") }}
-                </h3>
-                <Badge :label="String(profile.emergencyContacts.length)" />
+        <SettingsTabs
+          v-model="activeTab"
+          :tabs="tabs"
+          :label="t('employee.detailsTitle')"
+        >
+          <TabPanel value="profile">
+            <div
+              class="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_18rem]"
+            >
+              <div class="min-w-0 space-y-5">
+                <section class="rounded-xl border border-outline-gray-1 p-4">
+                  <h3 class="mb-4 mt-0 text-base-semibold text-ink-gray-9">
+                    {{ t("employee.personalDetails") }}
+                  </h3>
+                  <EmployeeDetailFields :fields="personalFields" />
+                </section>
+                <section class="rounded-xl border border-outline-gray-1 p-4">
+                  <div class="mb-4 flex items-center justify-between gap-3">
+                    <h3 class="m-0 text-base-semibold text-ink-gray-9">
+                      {{ t("employee.emergencyContacts") }}
+                    </h3>
+                    <Badge :label="String(profile.emergencyContacts.length)" />
+                  </div>
+                  <p
+                    v-if="!profile.emergencyContacts.length"
+                    class="m-0 py-2 text-sm text-ink-gray-5"
+                  >
+                    {{ t("employee.noContacts") }}
+                  </p>
+                  <article
+                    v-for="(contact, index) in profile.emergencyContacts"
+                    :key="index"
+                    class="min-w-0 border-b border-outline-gray-1 py-4 first-of-type:pt-0 last:border-0 last:pb-0"
+                  >
+                    <h4
+                      class="mb-3 mt-0 break-words text-base-semibold text-ink-gray-9"
+                    >
+                      {{ contact.name }}
+                    </h4>
+                    <EmployeeDetailFields
+                      :fields="[
+                        {
+                          label: t('employee.relationship'),
+                          value: contact.relationship,
+                        },
+                        { label: t('employee.phone'), value: contact.phone },
+                        {
+                          label: t('employee.alternatePhone'),
+                          value: contact.alternatePhone,
+                        },
+                        { label: t('employee.email'), value: contact.email },
+                        {
+                          label: t('employee.note'),
+                          value: contact.note,
+                          wide: true,
+                        },
+                      ]"
+                    />
+                  </article>
+                </section>
               </div>
-              <p
-                v-if="!profile.emergencyContacts.length"
-                class="m-0 py-2 text-sm text-ink-gray-5"
+              <aside
+                class="min-w-0 rounded-xl border border-outline-gray-1 p-4"
               >
-                {{ t("employee.noContacts") }}
-              </p>
-              <article
-                v-for="(contact, index) in profile.emergencyContacts"
-                :key="index"
-                class="min-w-0 border-b border-outline-gray-1 py-4 first-of-type:pt-0 last:border-0 last:pb-0"
-              >
-                <h4
-                  class="mb-3 mt-0 break-words text-base-semibold text-ink-gray-9"
-                >
-                  {{ contact.name }}
-                </h4>
+                <h3 class="mb-4 mt-0 text-base-semibold text-ink-gray-9">
+                  {{ t("employee.employment") }}
+                </h3>
                 <EmployeeDetailFields
-                  :fields="[
-                    {
-                      label: t('employee.relationship'),
-                      value: contact.relationship,
-                    },
-                    { label: t('employee.phone'), value: contact.phone },
-                    {
-                      label: t('employee.alternatePhone'),
-                      value: contact.alternatePhone,
-                    },
-                    { label: t('employee.email'), value: contact.email },
-                    {
-                      label: t('employee.note'),
-                      value: contact.note,
-                      wide: true,
-                    },
-                  ]"
+                  :fields="employmentFields"
+                  single-column
                 />
-              </article>
-            </section>
-          </div>
-          <aside class="min-w-0 rounded-xl border border-outline-gray-1 p-4">
-            <h3 class="mb-4 mt-0 text-base-semibold text-ink-gray-9">
-              {{ t("employee.employment") }}
-            </h3>
-            <EmployeeDetailFields :fields="employmentFields" single-column />
-          </aside>
-        </div>
-        <EmployeeProfileShiftAssignments
-          :key="profile.id"
-          :employee-id="profile.id"
-        />
+              </aside>
+            </div>
+          </TabPanel>
+          <TabPanel value="shifts">
+            <EmployeeProfileShiftAssignments
+              :key="profile.id"
+              :profile="profile"
+              :preferred-branch-id="attendanceBranchId"
+              :disabled="busy || confirmDelete"
+            />
+          </TabPanel>
+        </SettingsTabs>
       </template>
     </div>
 
@@ -188,14 +217,6 @@
             :disabled="busy"
             @click="emit('edit')"
           />
-          <ResponsiveActionButton
-            variant="subtle"
-            size="lg"
-            icon="lucide-refresh-cw"
-            :label="t('pages.orders.refresh')"
-            :disabled="busy"
-            @click="emit('retry')"
-          />
           <Button
             variant="solid"
             size="lg"
@@ -220,7 +241,8 @@
 </template>
 
 <script setup lang="ts">
-import { Alert, Badge, Button, LoadingText, toast } from "frappe-ui";
+import { Alert, Badge, Button, LoadingText, TabPanel, toast } from "frappe-ui";
+import { CalendarClock, UserRound } from "lucide-vue-next";
 import { computed, onScopeDispose, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import type { EmployeeTodayAttendance } from "../../../../../shared/employeeAttendance";
@@ -232,7 +254,7 @@ import type {
 import ConfirmDialog from "../../components/ConfirmDialog.vue";
 import DetailNavigationButtons from "../../components/DetailNavigationButtons.vue";
 import ModalPanel from "../../components/ModalPanel.vue";
-import ResponsiveActionButton from "../../components/ResponsiveActionButton.vue";
+import SettingsTabs from "../../components/SettingsTabs.vue";
 import { ControlRequestError } from "../../stores/admin";
 import { formatBusinessDate } from "../../utils/salesTable";
 import EmployeeAvatar from "./EmployeeAvatar.vue";
@@ -267,6 +289,15 @@ const emit = defineEmits<{
   retry: [];
 }>();
 const { t, locale } = useI18n();
+const activeTab = ref("profile");
+const tabs = computed(() => [
+  { id: "profile", label: t("employee.profileTab"), icon: UserRound },
+  {
+    id: "shifts",
+    label: t("attendance.employeeShiftAssignmentsTitle"),
+    icon: CalendarClock,
+  },
+]);
 const { data: todayAttendance } =
   useAttendanceQuery<EmployeeTodayAttendance | null>(() =>
     props.profile

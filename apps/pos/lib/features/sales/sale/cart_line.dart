@@ -1,5 +1,6 @@
 import '../../../core/pos_api.dart';
 import '../../../core/pricing.dart';
+import 'employee_commission.dart';
 
 class CartLine {
   const CartLine(
@@ -17,6 +18,7 @@ class CartLine {
     this.freeReason,
     this.note,
     this.order = const {},
+    this.commissions,
   });
 
   final Json product;
@@ -51,6 +53,10 @@ class CartLine {
   final String? freeReason;
   final String? note;
   final Json order;
+  final List<EmployeeCommission>? commissions;
+  bool get requiresEmployee => product['require_select_employee'] == true;
+  bool get needsEmployee =>
+      !voided && requiresEmployee && (commissions?.isEmpty ?? true);
   bool get submitted => order['status'] == 'submitted';
   bool get voided => order['status'] == 'void';
   bool get canEditQuantity => !submitted && !voided;
@@ -81,9 +87,17 @@ class CartLine {
   bool get hasDiscount => discount > 0 || discountBps != null;
   bool get eligibleForBillDiscount =>
       product['allow_discount'] != false && !hasDiscount && !isFree && !voided;
-  bool get canMerge => order['online_order'] == null && !submitted && !hasLineEdits && !hasDiscount;
+  bool get canMerge =>
+      order['online_order'] == null && !submitted && !hasLineEdits &&
+      !hasDiscount && (commissions?.isEmpty ?? true);
 
-  CartLine withQuantity(num next, {int? discount, Json? order, Json? product}) => CartLine(
+  CartLine withQuantity(
+    num next, {
+    int? discount,
+    Json? order,
+    Json? product,
+    List<EmployeeCommission>? commissions,
+  }) => CartLine(
     product ?? this.product,
     portion: portion,
     modifiers: modifiers,
@@ -98,7 +112,15 @@ class CartLine {
     freeReason: freeReason,
     note: note,
     order: order ?? this.order,
+    commissions: commissions ?? this.commissions,
   );
+
+  CartLine withCommissions(List<EmployeeCommission> value) =>
+      withQuantity(quantity, commissions: List.unmodifiable(value));
+
+  CartLine applyCommissions(Json row) => row.containsKey('commissions')
+      ? withCommissions(EmployeeCommission.read(row['commissions']))
+      : this;
 
   CartLine withDiscount({int amount = 0, int? bps, String? note}) =>
       withLineEdits({
@@ -155,6 +177,7 @@ class CartLine {
       freeReason: (freeReason as String?)?.trim(),
       note: note == null || note.isEmpty ? null : note,
       order: order,
+      commissions: commissions,
     );
   }
 
@@ -180,6 +203,8 @@ class CartLine {
     'modifier_ids': modifiers.map((item) => item['id']).toList(),
     'quantity': quantity,
     ...lineEdits,
+    if (commissions case final assigned?)
+      'commissions': assigned.map((row) => row.snapshot).toList(),
   };
 
   Json get heldSnapshot => {
@@ -190,6 +215,8 @@ class CartLine {
     'modifiers': modifiers,
     'quantity': quantity,
     ...lineEdits,
+    if (commissions case final assigned?)
+      'commissions': assigned.map((row) => row.snapshot).toList(),
   };
 
   factory CartLine.fromHeldSnapshot(Json line) => CartLine(
@@ -212,7 +239,7 @@ class CartLine {
       ])
         if (line[key] != null) key: line[key],
     },
-  ).withLineEdits(line);
+  ).withLineEdits(line).applyCommissions(line);
 
   static List<CartLine> billLines(Json bill) => [
     for (final (index, row) in jsonRows(bill['lines']).indexed)
@@ -321,7 +348,7 @@ class CartLine {
       portion: portion,
       modifiers: selected,
       quantity: line['quantity'] as num,
-    ).withLineEdits(line);
+    ).withLineEdits(line).applyCommissions(line);
   }
 
   static const unavailable = PosApiError(

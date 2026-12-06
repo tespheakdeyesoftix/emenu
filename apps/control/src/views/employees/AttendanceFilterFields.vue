@@ -10,7 +10,7 @@
     align="start"
     size="lg"
     variant="outline"
-    :class="labeled ? 'w-full' : 'w-40 shrink-0'"
+    :class="labeled ? 'w-full' : 'w-44 shrink-0'"
     @update:model-value="model = { ...model, workDate: $event || today }"
   >
     <template #prefix><CalendarDays :size="16" aria-hidden="true" /></template>

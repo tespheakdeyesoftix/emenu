@@ -47,8 +47,13 @@ export function useEmployeeList() {
   const optionsError = ref("");
   const profileError = ref("");
   const opening = ref(false);
+  const pendingEditId = ref("");
   const detail = ref<EmployeeProfile | null>(null);
-  const editor = ref<{ profile: EmployeeProfile | null } | null>(null);
+  const editor = ref<{
+    id: string;
+    profile: EmployeeProfile | null;
+    returnToDetail: boolean;
+  } | null>(null);
   const canCreate = computed(() =>
     Boolean(options.value?.branches.some((branch) => branch.isActive)),
   );
@@ -272,7 +277,9 @@ export function useEmployeeList() {
     detail.value = null;
     profileError.value = "";
     const id = navigation.selectedId.value;
-    if (!id) {
+    const currentEditor = editor.value;
+    if (!id || id === currentEditor?.id) {
+      pendingEditId.value = "";
       opening.value = false;
       return;
     }
@@ -281,35 +288,84 @@ export function useEmployeeList() {
     opening.value = true;
     try {
       const profile = await client.profile(id, controller.signal);
-      if (!controller.signal.aborted) detail.value = profile;
+      if (controller.signal.aborted) return;
+      if (
+        currentEditor ||
+        (pendingEditId.value === id &&
+          profile.canEdit &&
+          !client.store.isReadOnly)
+      ) {
+        editor.value = {
+          id,
+          profile,
+          returnToDetail: currentEditor?.returnToDetail ?? false,
+        };
+      } else {
+        detail.value = profile;
+      }
     } catch (cause) {
-      if (!controller.signal.aborted)
+      if (!controller.signal.aborted) {
+        if (currentEditor) navigation.open(currentEditor.id);
         profileError.value = employeeError(
           cause,
           t("employee.loadFailed"),
           locale.value,
         );
+      }
     } finally {
-      if (!controller.signal.aborted) opening.value = false;
+      if (!controller.signal.aborted) {
+        pendingEditId.value = "";
+        opening.value = false;
+      }
     }
   }
   watch(navigation.selectedId, loadDetail, { flush: "sync" });
 
   function openDetail(id: string) {
     if (!options.value) return;
+    pendingEditId.value = "";
     navigation.open(id);
+  }
+
+  function editFromList(row: EmployeeListRow) {
+    if (
+      !row.canEdit ||
+      !options.value ||
+      opening.value ||
+      client.store.isReadOnly
+    )
+      return;
+    pendingEditId.value = row.id;
+    navigation.open(row.id);
   }
 
   function editEmployee() {
     if (!detail.value?.canEdit || client.store.isReadOnly) return;
-    editor.value = { profile: detail.value };
-    navigation.close();
+    editor.value = {
+      id: detail.value.id,
+      profile: detail.value,
+      returnToDetail: true,
+    };
+  }
+
+  function addEmployee() {
+    editor.value = { id: "", profile: null, returnToDetail: false };
+  }
+
+  function employeeSaved(id: string) {
+    if (editor.value && editor.value.id !== id) {
+      editor.value.id = id;
+      navigation.open(id);
+    }
+    void refresh();
   }
 
   function closeEditor() {
-    const id = editor.value?.profile?.id;
+    const current = editor.value;
     editor.value = null;
-    if (id) openDetail(id);
+    if (!current?.returnToDetail) navigation.close();
+    else if (navigation.selectedId.value === current.id) void loadDetail();
+    else openDetail(current.id);
   }
 
   function employeeDeleted() {
@@ -320,6 +376,8 @@ export function useEmployeeList() {
   const rowOptions = {
     selectable: false,
     rowHeight: 64,
+    // Keep cell buttons separate from the desktop list's row activation.
+    getRowRoute: () => null,
     onRowClick: (row: EmployeeListRow) => openDetail(row.id),
   };
   const columnsOpen = ref(false);
@@ -349,8 +407,18 @@ export function useEmployeeList() {
       /* Browser preferences are optional. */
     }
   });
-  const columns = computed(() =>
-    selectedEmployeeColumns(visibleColumns.value).map((column) => ({
+  const editColumnWidth = 56;
+  const editColumn = {
+    key: "actions",
+    label: "",
+    width: `${editColumnWidth}px`,
+    align: "end",
+  } as const;
+  const showEditColumn = computed(
+    () => !client.store.isReadOnly && rows.value.some((row) => row.canEdit),
+  );
+  const columns = computed(() => [
+    ...selectedEmployeeColumns(visibleColumns.value).map((column) => ({
       key: column.key,
       label: t(column.label),
       width:
@@ -358,11 +426,12 @@ export function useEmployeeList() {
           ? `minmax(${column.width}px, 1fr)`
           : `${column.width}px`,
     })),
-  );
+    ...(showEditColumn.value ? [editColumn] : []),
+  ]);
   const gridMinWidth = computed(() =>
     selectedEmployeeColumns(visibleColumns.value).reduce(
       (width, column) => width + column.width + 16,
-      16,
+      16 + (showEditColumn.value ? editColumnWidth + 16 : 0),
     ),
   );
   const branchNames = computed(
@@ -474,11 +543,15 @@ export function useEmployeeList() {
     optionsError,
     profileError,
     opening,
+    pendingEditId,
     detail,
     navigation,
     loadDetail,
     editor,
     editEmployee,
+    editFromList,
+    addEmployee,
+    employeeSaved,
     closeEditor,
     employeeDeleted,
     canCreate,

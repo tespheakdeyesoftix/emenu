@@ -57,6 +57,7 @@ class _BillSyncReviewDialogState extends State<BillSyncReviewDialog> {
   BillSyncReview? review;
   BillRecoveryAction? selectedAction;
   String? error;
+  String? requestId;
   bool busy = false, applying = false, confirmed = false;
   @override
   void initState() {
@@ -70,6 +71,7 @@ class _BillSyncReviewDialogState extends State<BillSyncReviewDialog> {
       busy = true;
       applying = apply;
       error = null;
+      requestId = null;
       confirmed = false;
     });
     try {
@@ -91,7 +93,9 @@ class _BillSyncReviewDialogState extends State<BillSyncReviewDialog> {
       if (mounted) {
         setState(() {
           review = null;
+          requestId = e is PosApiError ? e.requestId : null;
           error = switch (e) {
+            PosApiError(transient: true) => 'sync_review_read_error',
             PosApiError() => e.code,
             FormatException() => e.message,
             _ => 'sync_review_read_error',
@@ -121,7 +125,10 @@ class _BillSyncReviewDialogState extends State<BillSyncReviewDialog> {
         r?.action == BillRecoveryAction.separate;
     final action = choose ? selectedAction : r?.action;
     final confirm = switch (action) {
-      BillRecoveryAction.separate => 'sync_review_distinct',
+      BillRecoveryAction.separate =>
+        r?.closedStoreBill == true
+            ? 'sync_review_closed_bill_confirm'
+            : 'sync_review_distinct',
       BillRecoveryAction.reload => 'sync_review_replace_confirm',
       BillRecoveryAction.payment => 'sync_review_payment_confirm',
       BillRecoveryAction.archiveDuplicate => 'sync_review_duplicate_confirm',
@@ -129,10 +136,14 @@ class _BillSyncReviewDialogState extends State<BillSyncReviewDialog> {
       _ => null,
     };
     final actionLabel = switch (action) {
-      BillRecoveryAction.separate => 'sync_review_separate',
+      BillRecoveryAction.separate =>
+        r?.closedStoreBill == true
+            ? 'sync_review_closed_bill_send'
+            : 'sync_review_separate',
       BillRecoveryAction.reload => 'sync_review_reload',
       BillRecoveryAction.payment => 'sync_review_send_payment',
       BillRecoveryAction.archiveDuplicate => 'sync_review_archive',
+      BillRecoveryAction.retryOriginal => 'sync_review_retry_saved',
       _ => 'queue_send',
     };
     final table = job['table_name'];
@@ -177,6 +188,10 @@ class _BillSyncReviewDialogState extends State<BillSyncReviewDialog> {
                 style: Theme.of(context).textTheme.titleSmall,
               ),
               Text(r.guidance.tr),
+              if (r.lookupError != null &&
+                  r.action != BillRecoveryAction.retryOriginal &&
+                  r.guidance != 'sync_review_lookup_unavailable')
+                Text('sync_review_partial_details'.tr),
               if (choose)
                 DropdownButtonFormField<BillRecoveryAction>(
                   initialValue: selectedAction,
@@ -224,6 +239,8 @@ class _BillSyncReviewDialogState extends State<BillSyncReviewDialog> {
                     job['kind'],
                     job['bill_id'],
                     job['job_id'],
+                    r?.lookupError?.code,
+                    requestId ?? r?.lookupError?.requestId,
                     if (r?.server case final bill?)
                       displaySaleReference(
                         bill['id'] as String,
@@ -236,7 +253,7 @@ class _BillSyncReviewDialogState extends State<BillSyncReviewDialog> {
                       ),
                   ];
                   await Clipboard.setData(
-                    ClipboardData(text: details.join('\n')),
+                    ClipboardData(text: details.whereType<String>().join('\n')),
                   );
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
@@ -245,6 +262,8 @@ class _BillSyncReviewDialogState extends State<BillSyncReviewDialog> {
                   }
                 },
               ),
+            if (!busy && job['source'] == 'store')
+              Text('sync_review_store_queue_order'.tr),
             ExpansionTile(
               tilePadding: EdgeInsets.zero,
               title: Text('sync_review_multiple'.tr),
@@ -269,8 +288,13 @@ class _BillSyncReviewDialogState extends State<BillSyncReviewDialog> {
       actions: [
         TextButton(
           onPressed: applying ? null : () => Navigator.pop(context),
-          child: Text('close'.tr),
+          child: Text('sync_review_leave_queued'.tr),
         ),
+        if (action != null && r?.lookupError != null)
+          TextButton(
+            onPressed: busy ? null : () => _check(),
+            child: Text('sync_review_check'.tr),
+          ),
         if (action == null)
           FilledButton(
             onPressed: busy ? null : () => _check(),

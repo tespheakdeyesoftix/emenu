@@ -4,7 +4,7 @@ import 'package:drift/native.dart';
 import 'package:emenu_pos/core/pos_api.dart';
 import 'package:emenu_pos/core/register_authority.dart';
 import 'package:emenu_pos/core/register_database.dart';
-import 'package:emenu_pos/features/register/register_controller.dart';
+import 'package:emenu_pos/features/sales/sale/cart_line.dart';
 import 'package:emenu_pos/features/sales/sale/sale_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
@@ -164,7 +164,7 @@ void main() {
   test(
     'table action uses submitted bills and keeps the active bill usable',
     () async {
-      final register = RegisterController(database)
+      final register = fixture.LocalAuthorityRegister(database)
         ..snapshot.value = await database.readSnapshot(fixture.profileId)
         ..installation.value = await database.installation()
         ..operator.value = await database.operatorById('owner');

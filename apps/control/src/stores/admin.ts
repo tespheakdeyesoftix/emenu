@@ -268,6 +268,7 @@ export type Product = {
   allowAppendQuantity?: number | boolean;
   isOpenQuantity?: number | boolean;
   isOpenPrice?: number | boolean;
+  requireSelectEmployee?: number | boolean;
   allowSendToKitchen?: number | boolean;
   printerIds?: string[];
   labelPrinterIds?: string[];
@@ -941,6 +942,7 @@ export const useAdminStore = defineStore("admin", {
         allowAppendQuantity: payload.allowAppendQuantity === false || payload.allowAppendQuantity === 0 ? 0 : 1,
         isOpenQuantity: payload.isOpenQuantity ? 1 : 0,
         isOpenPrice: payload.isOpenPrice ? 1 : 0,
+        requireSelectEmployee: payload.requireSelectEmployee ? 1 : 0,
         allowSendToKitchen: payload.allowSendToKitchen ? 1 : 0,
         printerIds: payload.allowSendToKitchen ? [...(payload.printerIds ?? [])] : [],
         labelPrinterIds: [...(payload.labelPrinterIds ?? [])],

@@ -97,7 +97,13 @@ extension TableViewMethods on SaleController {
       if (bills.length == 1 && !hasDraft && booking == null) {
         final bill = bills.single;
         if (!bill.canResume) {
-          await _viewServerBill(context, bill);
+          if (service.register.directOnlineSales && service.online.value &&
+              service.context['store_authority_required'] != true &&
+              !service.register.needsOperatingSetup) {
+            await service.openPendingOrder(bill.id, refresh: true);
+          } else {
+            await _viewServerBill(context, bill);
+          }
           return;
         }
         choice = (billId: bill.id, startNew: false);

@@ -52,6 +52,7 @@ export const branchTables = [
   "mini_app_launch_codes",
   "mini_app_sessions",
   "sales",
+  "sale_product_commission",
   "bookings",
   "user_branch_grants",
   "employee_branches",
