@@ -361,6 +361,51 @@ void main() {
     }
   });
 
+  test('KOT reprint header is localized and hidden on regular tickets', () async {
+    final batch = {
+      'bill_id': 'possale_12345678-1234-4567-89ab-123456abcdef',
+      'reprint': true,
+      'timezone': 'Asia/Phnom_Penh',
+      'date': DateTime.utc(2026, 11, 27, 11, 9).toIso8601String(),
+      'profile': 'Bakery',
+      'submitter': 'Cashier',
+      'table': 'A01',
+    };
+    const page = KitchenPage([
+      {'description': 'Coffee', 'quantity': 1},
+    ]);
+    for (final (language, heading) in [
+      ('km', '***បោះពុម្ភម្តងទៀត***'),
+      ('en', '***RE PRINT***'),
+    ]) {
+      final template = KitchenOrderTemplate(language: language);
+      final raster = await ReceiptRenderer().render(
+        data: template.ticket(batch, page, 'Kitchen'),
+        layout: template.layout,
+        printer: const PrinterGeometry(dpi: 203, widthDots: 576),
+      );
+      try {
+        expect(raster.records.first.text, heading);
+        expect(raster.records.first.bold, isTrue);
+      } finally {
+        raster.dispose();
+      }
+    }
+
+    final template = KitchenOrderTemplate();
+    final regularBatch = {...batch}..remove('reprint');
+    final raster = await ReceiptRenderer().render(
+      data: template.ticket(regularBatch, page, 'Kitchen'),
+      layout: template.layout,
+      printer: const PrinterGeometry(dpi: 203, widthDots: 576),
+    );
+    try {
+      expect(raster.records.first.text, template.title);
+    } finally {
+      raster.dispose();
+    }
+  });
+
   test('saved void label and strikethrough apply only to deleted items', () async {
     final original = KitchenOrderTemplate.fromJson({});
     expect(original.voidLabel, 'VOID');

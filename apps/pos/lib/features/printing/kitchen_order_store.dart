@@ -101,6 +101,7 @@ class KitchenOrderStore {
                 'settings': settings.toJson(),
                 'profile': profile['name'],
                 'bill_id': billId,
+                'reprint': true,
                 'table': table,
                 'document_number': ?saleNumber,
                 'timezone': context['business']['timezone'],

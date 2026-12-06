@@ -110,6 +110,15 @@ class KitchenOrderTemplate {
     'date_format': dateFormat,
     'size_pt': 10,
     'blocks': [
+      {
+        'text': language == 'km'
+            ? '***បោះពុម្ភម្តងទៀត***'
+            : '***RE PRINT***',
+        'align': 'center',
+        'bold': true,
+        'size_pt': 16,
+        'when_present': 'kot.reprint',
+      },
       if (showTitle)
         {'text': '{{kot.title}}', 'align': 'center', 'bold': true, 'size_pt': 16},
       {'text': '{{kot.sale_reference}}', 'align': 'center'},
