@@ -76,7 +76,8 @@ function ownsAuthority(
 const branchIsIdle = `
   NOT EXISTS (SELECT 1 FROM working_days WHERE business_id=?1 AND branch_id=?2 AND closed_at IS NULL)
   AND NOT EXISTS (SELECT 1 FROM cashier_shifts WHERE business_id=?1 AND branch_id=?2 AND closed_at IS NULL)
-  AND NOT EXISTS (SELECT 1 FROM sales WHERE business_id=?1 AND branch_id=?2 AND status IN ('open','submitted','bill_requested'))`;
+  AND NOT EXISTS (SELECT 1 FROM sales WHERE business_id=?1 AND branch_id=?2
+    AND created_source='pos' AND status IN ('open','submitted','bill_requested'))`;
 
 const ownerSession = `EXISTS (
   SELECT 1 FROM pos_sessions s
