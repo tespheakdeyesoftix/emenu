@@ -1638,6 +1638,14 @@ class PosTranslations extends Translations {
     'tables': ('តុ', 'Tables'),
     'table_plan': ('ប្លង់តុ', 'Table plan'),
     'table_plan_management': ('គ្រប់គ្រងប្លង់តុ', 'Table plan management'),
+    'table_status_legend_show': (
+      'បង្ហាញសញ្ញាស្ថានភាពតុ',
+      'Show table status legend',
+    ),
+    'create_order_fab_show': (
+      'បង្ហាញប៊ូតុងបង្កើតការបញ្ជាទិញ',
+      'Show create order button',
+    ),
     'table_plan_group': ('ក្រុមតុ', 'Table group'),
     'table_group_add': ('បន្ថែមក្រុមតុថ្មី', 'Add New Group'),
     'table_group_name': ('ឈ្មោះក្រុមតុ', 'Group name'),

@@ -132,7 +132,7 @@ class OrderDesk extends StatelessWidget {
                     : null,
                 deliveryOnly: tab == OrderDeskTab.delivery,
               ),
-        if (types.isNotEmpty)
+        if (types.isNotEmpty && controller.showCreateOrderFab.value)
           PositionedDirectional(
             end: 16,
             bottom: 16,

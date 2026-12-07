@@ -245,6 +245,8 @@ class SaleService extends GetxService {
   CartLine? get lastAddedLine => _lastAdded.value;
   final voidedLines = <CartLine>[].obs;
   final screenSettings = const SaleScreenSettings().obs;
+  final showTableStatusLegend = true.obs;
+  final showCreateOrderFab = true.obs;
   final tableId = RxnString();
   final tableGroupId = RxnString();
   final guestCover = RxnInt();
@@ -648,14 +650,37 @@ class SaleService extends GetxService {
     final preferences = await database.readUiPreferences();
     final confirmSubmitOrder =
         await _deviceSettings.readConfirmSubmitOrder();
+    final showStatusLegend =
+        await _deviceSettings.readShowTableStatusLegend();
+    final showOrderFab = await _deviceSettings.readShowCreateOrderFab();
     screenSettings.value = SaleScreenSettings.fromJson(
       preferences,
       confirmSubmitOrder: confirmSubmitOrder,
     );
+    showTableStatusLegend.value = showStatusLegend;
+    showCreateOrderFab.value = showOrderFab;
     final pins = preferences?['pinned_dock_actions'] as List? ?? const [];
     pinnedDockActions.assignAll(
       pins.whereType<String>().where((id) => id != 'receipt_printer').toSet().take(maxDockPins),
     );
+  }
+
+  Future<void> setShowTableStatusLegend(bool value) async {
+    try {
+      await _deviceSettings.saveShowTableStatusLegend(value);
+      showTableStatusLegend.value = value;
+    } catch (error) {
+      register.showError(error);
+    }
+  }
+
+  Future<void> setShowCreateOrderFab(bool value) async {
+    try {
+      await _deviceSettings.saveShowCreateOrderFab(value);
+      showCreateOrderFab.value = value;
+    } catch (error) {
+      register.showError(error);
+    }
   }
 
   Future<bool> saveScreenSettings(SaleScreenSettings settings) async {

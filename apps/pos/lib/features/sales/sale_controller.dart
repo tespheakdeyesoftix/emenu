@@ -98,6 +98,8 @@ class SaleController extends GetxController {
 
   CatalogNavigation get catalogNavigation => service.catalogNavigation;
   SaleScreenSettings get screenSettings => service.screenSettings.value;
+  RxBool get showTableStatusLegend => service.showTableStatusLegend;
+  RxBool get showCreateOrderFab => service.showCreateOrderFab;
   List<Json> get sectionPath {
     final navigation = catalogNavigation;
     return navigation

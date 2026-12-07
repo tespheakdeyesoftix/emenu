@@ -43,6 +43,7 @@ class TablePlanView extends GetView<SaleController> {
             scrollable: tables.isNotEmpty || layouts.isNotEmpty,
             child: GroupedTableCards(
               showAllTables: controller.tablePlanGrid.value,
+              showStatusLegend: controller.showTableStatusLegend.value,
               layoutGroups: layouts,
               bottomInset: service.saleTypes.counterTypes.isNotEmpty ? 80 : 0,
               tables: tables,
@@ -79,12 +80,14 @@ class GroupedTableCards extends StatelessWidget {
     this.bottomInset = 0,
     this.layoutGroups = const [],
     this.showAllTables = false,
+    this.showStatusLegend = true,
   });
 
   final List<Json> tables;
   final List<TablePlanGroup> layoutGroups;
   final bool showAllTables;
   final double bottomInset;
+  final bool showStatusLegend;
   final Map<String, TableSaleTotals> totals;
   final Map<String, List<TablePendingBill>> pendingBills;
   final String currency;
@@ -130,17 +133,21 @@ class GroupedTableCards extends StatelessWidget {
           );
           final headerWidth = box.deflate(padding).maxWidth;
           final tabs = DefaultTabController.of(context);
-          final summary = AnimatedBuilder(
-            animation: tabs,
-            builder: (context, _) =>
-                _statusSummary(groupIds[tabs.index], configured),
-          );
+          final summary = showStatusLegend
+              ? AnimatedBuilder(
+                  animation: tabs,
+                  builder: (context, _) =>
+                      _statusSummary(groupIds[tabs.index], configured),
+                )
+              : null;
           final Widget header;
           if (groups.length == 1) {
-            header = summary;
+            header = summary ?? const SizedBox.shrink();
           } else {
             final groupTabs = _groupTabs(context, groups, groupIds);
-            header = headerWidth < tablePlanBreakpoint
+            header = summary == null
+                ? groupTabs
+                : headerWidth < tablePlanBreakpoint
                 ? Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     spacing: 14,
@@ -157,6 +164,7 @@ class GroupedTableCards extends StatelessWidget {
                     ],
                   );
           }
+          final showHeader = showStatusLegend || groups.length > 1;
           final pages = TableElapsedClock(
             builder: (context, now) => TabBarView(
               children: [
@@ -172,19 +180,24 @@ class GroupedTableCards extends StatelessWidget {
               padding: padding,
               child: scrollHeader
                   ? NestedScrollView(
-                      headerSliverBuilder: (_, _) => [
-                        SliverPadding(
-                          padding: const EdgeInsets.only(top: 16, bottom: 14),
-                          sliver: SliverToBoxAdapter(child: header),
-                        ),
-                      ],
+                      headerSliverBuilder: (_, _) => showHeader
+                          ? [
+                              SliverPadding(
+                                padding: const EdgeInsets.only(
+                                  top: 16,
+                                  bottom: 14,
+                                ),
+                                sliver: SliverToBoxAdapter(child: header),
+                              ),
+                            ]
+                          : [],
                       body: pages,
                     )
                   : Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       spacing: 14,
                       children: [
-                        header,
+                        if (showHeader) header,
                         Expanded(child: pages),
                       ],
                     ),

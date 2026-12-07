@@ -31,6 +31,7 @@ import 'package:emenu_pos/shared/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
@@ -45,6 +46,7 @@ void main() {
   late MemoryTablePlanApi api;
   late TablePlanController plan;
   setUp(() {
+    FlutterSecureStorage.setMockInitialValues({});
     db = RegisterDatabase(NativeDatabase.memory());
     register = RegisterController(db);
     register.operator.value = const RegisterOperator(
@@ -494,6 +496,91 @@ void main() {
 
     expect(changed, ['empty']);
     expect(find.text('T2'), findsOneWidget);
+  });
+  testWidgets('table status legend can be toggled from sale settings', (
+    tester,
+  ) async {
+    final sale = Get.find<SaleController>();
+    final tables = register.sales.tables;
+    await pump(
+      tester,
+      Scaffold(
+        appBar: AppBar(actions: const [SaleScreenSettingsMenu()]),
+        body: Obx(
+          () => GroupedTableCards(
+            tables: tables,
+            layoutGroups: const [],
+            totals: register.sales.tableSaleTotals(tables),
+            pendingBills: register.sales.pendingTableBills(tables),
+            currency: 'USD',
+            configuredColors: const {},
+            tableStatus: register.sales.tableStatus,
+            showStatusLegend: sale.showTableStatusLegend.value,
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Vacant'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('sale-screen-settings-menu')));
+    await tester.pumpAndSettle();
+    expect(find.byType(PopupMenuDivider), findsOneWidget);
+    final legendOption = find.byKey(
+      const ValueKey('sale-menu-show-table-status-legend'),
+    );
+    final createOrderOption = find.byKey(
+      const ValueKey('sale-menu-show-create-order-fab'),
+    );
+    expect(legendOption, findsOneWidget);
+    expect(createOrderOption, findsOneWidget);
+    expect(
+      tester.getTopLeft(legendOption).dy,
+      lessThan(tester.getTopLeft(createOrderOption).dy),
+    );
+    expect(
+      tester
+          .widget<Switch>(
+            find.descendant(of: legendOption, matching: find.byType(Switch)),
+          )
+          .value,
+      isTrue,
+    );
+    await tester.tap(legendOption);
+    await tester.pumpAndSettle();
+    expect(sale.showTableStatusLegend.value, isFalse);
+    expect(find.text('Vacant'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('sale-screen-settings-menu')));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<Switch>(
+            find.descendant(of: legendOption, matching: find.byType(Switch)),
+          )
+          .value,
+      isFalse,
+    );
+    expect(
+      tester
+          .widget<Switch>(
+            find.descendant(
+              of: createOrderOption,
+              matching: find.byType(Switch),
+            ),
+          )
+          .value,
+      isTrue,
+    );
+    await tester.tap(legendOption);
+    await tester.pumpAndSettle();
+    expect(sale.showTableStatusLegend.value, isTrue);
+    expect(find.text('Vacant'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('sale-screen-settings-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(createOrderOption);
+    await tester.pumpAndSettle();
+    expect(sale.showCreateOrderFab.value, isFalse);
   });
   testWidgets(
     'spatial placements and unplaced tray preserve table tap callbacks',

@@ -493,6 +493,12 @@ void main() {
           FloatingActionButton,
           'Create Order',
         );
+        controller.showCreateOrderFab.value = false;
+        await tester.pumpAndSettle();
+        expect(createOrder, findsNothing);
+        controller.showCreateOrderFab.value = true;
+        await tester.pumpAndSettle();
+        expect(createOrder, findsOneWidget);
         expect(find.byKey(const ValueKey('start-delivery')), findsNothing);
         await tester.tap(createOrder);
         await tester.pumpAndSettle();

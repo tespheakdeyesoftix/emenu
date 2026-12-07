@@ -75,6 +75,14 @@ class SaleScreenSettingsMenu extends GetView<SaleController> {
           controller.openScreenSettings();
         } else if (value == 'exchange-rate') {
           ExchangeRateDialog.open(context, controller.service.register);
+        } else if (value == 'table-status-legend') {
+          controller.service.setShowTableStatusLegend(
+            !controller.showTableStatusLegend.value,
+          );
+        } else if (value == 'create-order-fab') {
+          controller.service.setShowCreateOrderFab(
+            !controller.showCreateOrderFab.value,
+          );
         }
       },
       itemBuilder: (_) => [
@@ -102,6 +110,43 @@ class SaleScreenSettingsMenu extends GetView<SaleController> {
             value: 'exchange-rate',
             child: Text('change_exchange_rate'.tr),
           ),
+        if (controller.showTablePlan) ...[
+          const PopupMenuDivider(),
+          PopupMenuItem<String>(
+            key: const ValueKey('sale-menu-show-table-status-legend'),
+            value: 'table-status-legend',
+            child: Row(
+              children: [
+                Expanded(child: Text('table_status_legend_show'.tr)),
+                IgnorePointer(
+                  child: ExcludeSemantics(
+                    child: Switch(
+                      value: controller.showTableStatusLegend.value,
+                      onChanged: (_) {},
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          PopupMenuItem<String>(
+            key: const ValueKey('sale-menu-show-create-order-fab'),
+            value: 'create-order-fab',
+            child: Row(
+              children: [
+                Expanded(child: Text('create_order_fab_show'.tr)),
+                IgnorePointer(
+                  child: ExcludeSemantics(
+                    child: Switch(
+                      value: controller.showCreateOrderFab.value,
+                      onChanged: (_) {},
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ],
     ),
   );

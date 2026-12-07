@@ -138,15 +138,35 @@ class SaleScreenDeviceSettings {
 
   static const confirmSubmitOrderKey =
       'emenu.pos.sell.confirm_submit_order.v1';
+  static const showTableStatusLegendKey =
+      'emenu.pos.sell.show_table_status_legend.v1';
+  static const showCreateOrderFabKey =
+      'emenu.pos.sell.show_create_order_fab.v1';
 
   final FlutterSecureStorage storage;
 
   Future<bool> readConfirmSubmitOrder() async =>
       await storage.read(key: confirmSubmitOrderKey) != 'false';
 
+  Future<bool> readShowTableStatusLegend() async =>
+      await storage.read(key: showTableStatusLegendKey) != 'false';
+
+  Future<bool> readShowCreateOrderFab() async =>
+      await storage.read(key: showCreateOrderFabKey) != 'false';
+
   Future<void> saveConfirmSubmitOrder(bool value) =>
       storage.write(
         key: confirmSubmitOrderKey,
         value: value ? 'true' : 'false',
       );
+
+  Future<void> saveShowTableStatusLegend(bool value) => storage.write(
+    key: showTableStatusLegendKey,
+    value: value ? 'true' : 'false',
+  );
+
+  Future<void> saveShowCreateOrderFab(bool value) => storage.write(
+    key: showCreateOrderFabKey,
+    value: value ? 'true' : 'false',
+  );
 }
