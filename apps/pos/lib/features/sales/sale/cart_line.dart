@@ -202,6 +202,7 @@ class CartLine {
     'price_list_id': ?priceListId,
     'modifier_ids': modifiers.map((item) => item['id']).toList(),
     'quantity': quantity,
+    'discount_minor': discount,
     ...lineEdits,
     if (commissions case final assigned?)
       'commissions': assigned.map((row) => row.snapshot).toList(),

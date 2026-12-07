@@ -1882,7 +1882,10 @@ export async function importStoreSale(
     const unchangedVoids = voids.every(line => {
       const old = oldVoids.find(row => row.line_key === line.line_key);
       return old != null && ["quantity","discount_minor","discount_bps","discount_note","void_reason"]
-        .every(key => (line[key] ?? null) === (old[key] ?? null));
+        .every(key => {
+          const defaultValue = key === "discount_minor" ? 0 : null;
+          return (line[key] ?? defaultValue) === (old[key] ?? defaultValue);
+        });
     });
     const customerAllowed = customer === previous.customer_id || (status === "paid" &&
       await paymentCustomerStatus(context, previous.customer_id) === "walk_in" &&

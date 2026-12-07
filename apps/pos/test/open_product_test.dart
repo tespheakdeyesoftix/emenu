@@ -54,6 +54,16 @@ void main() {
     );
   });
 
+  test('line requests include a zero minor discount when there is no discount', () {
+    const line = CartLine({'id': 'coffee', 'name': 'Coffee', 'price_minor': 700});
+
+    expect(line.request['discount_minor'], 0);
+    expect(
+      line.withLineEdits({'discount_minor': 25}).request['discount_minor'],
+      25,
+    );
+  });
+
   test('preset migration preserves existing data, deduplicates names, and survives restart', () async {
     final dir = await Directory.systemTemp.createTemp('open-product-test-');
     addTearDown(() => dir.delete(recursive: true));

@@ -10246,7 +10246,10 @@ async function importStoreSale(context, command, types, status = "paid") {
     const oldVoids = (await sql(db, "SELECT * FROM sale_products WHERE sale_id=? AND status='void'", id2).all()).results;
     const unchangedVoids = voids.every((line) => {
       const old = oldVoids.find((row) => row.line_key === line.line_key);
-      return old != null && ["quantity", "discount_minor", "discount_bps", "discount_note", "void_reason"].every((key) => (line[key] ?? null) === (old[key] ?? null));
+      return old != null && ["quantity", "discount_minor", "discount_bps", "discount_note", "void_reason"].every((key) => {
+        const defaultValue = key === "discount_minor" ? 0 : null;
+        return (line[key] ?? defaultValue) === (old[key] ?? defaultValue);
+      });
     });
     const customerAllowed = customer2 === previous.customer_id || status === "paid" && await paymentCustomerStatus(context, previous.customer_id) === "walk_in" && await paymentCustomerStatus(context, customer2) !== "walk_in";
     if (!unchanged || !unchangedVoids || discountChanged || currency !== previous.currency || rate !== previous.secondary_exchange_rate || taxMode !== previous.tax_mode || taxRate !== previous.tax_rate_bps || !equal(taxRule, JSON.parse(previous.tax_rule_json ?? "null")) || table !== previous.table_id || cover !== previous.guest_cover || !customerAllowed || note !== previous.note || postingDate !== previous.business_date || saleType.code !== previous.sale_type || deliveryCompany !== previous.delivery_company)

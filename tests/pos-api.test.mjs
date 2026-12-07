@@ -5090,6 +5090,48 @@ test("store imports lock requested bills, preserve their quote, and support Canc
   assert.equal(paid.lines[0].base_price_override_minor,200);
 });
 
+test("store checkout accepts omitted zero discount on an unchanged voided line", async () => {
+  const branch="bill-lock-void-discount";
+  await prepare("INSERT INTO branches(id,business_id,slug,name) VALUES (?,'cafe',?,'Bill lock void discount')",branch,branch).run();
+  const profile=await newProfile("Bill lock void discount",{table_mode:"disabled",working_day_enabled:false,cashier_shift_enabled:false},branch);
+  const token=await start(profile);
+  const key=generateKeyPairSync("ed25519").publicKey.export({format:"jwk"}).x;
+  await write(token,"/devices",{device_id:randomUUID(),device_name:"Bill lock void discount",public_key:Buffer.from(key,"base64url").toString("hex")});
+  const {epoch}=await write(token,"/store-authority",{});
+  const context=await read(token,"/context");
+  const id=randomUUID();
+  const line=(line_key)=>({line_key,product_id:"coffee",product_name:"Coffee",price_list_id:"",
+    quantity:1,unit_price_minor:200,base_price_override_minor:200,
+    subtotal_minor:200,discount_minor:0,tax_minor:0,total_minor:200});
+  const payload={
+    currency:"USD",exchange_rate:"4000",tax_mode:"disabled",tax_rate_bps:0,
+    table_mode:"disabled",customer_id:"walkin_cafe",customer_name:"Walk-in",
+    expected_context:{business_date:context.local_date,working_day_id:null,shift_id:null},
+    lines:[line("kept-line"),line("removed-line")],
+    total_minor:400,payment_types:context.payment_types,
+    receipt:{business_name:"Cafe",template:{show_tax:false},copies:1},
+  };
+  const event=(sequence,kind,body)=>({epoch,sequence,kind,resource_id:id,
+    occurred_at:new Date().toISOString(),
+    settings:{working_day_enabled:false,cashier_shift_enabled:false},payload:body});
+  const submitted=await write(token,"/store-operations",event(1,"submit_sale",payload));
+  assert.equal(submitted.status,"submitted");
+
+  const voidLine={line_key:"removed-line",source_line_key:"removed-line",quantity:1,void_reason:"No longer needed"};
+  const requested=await write(token,"/store-operations",event(2,"submit_sale",{
+    ...payload,lines:[line("kept-line")],total_minor:200,request_bill:true,voided_lines:[voidLine],
+  }));
+  assert.equal(requested.status,"bill_requested");
+
+  const checkout=await write(token,"/store-operations",event(3,"checkout",{
+    ...payload,lines:[line("kept-line")],total_minor:200,voided_lines:[voidLine],
+    payments:[cashPayment(200)],
+  }));
+  assert.equal(checkout.status,"paid");
+  assert.equal(checkout.total_minor,200);
+  assert.equal(checkout.voided_lines[0].void_reason,"No longer needed");
+});
+
 test("POS profiles use an existing default price list and preserve saved bill prices", async () => {
   const previous = await prepare("SELECT pricing_mode,default_price_list_id FROM businesses WHERE id='cafe'").first();
   const existingNormal = await prepare("SELECT id FROM price_lists WHERE business_id='cafe' AND is_normal=1").first("id");
