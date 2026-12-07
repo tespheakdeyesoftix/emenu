@@ -7,6 +7,7 @@ import 'package:emenu_pos/features/register/register_controller.dart';
 import 'package:emenu_pos/features/sales/sale/employee_commission.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/assign_employee_dialog.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/cart_item_row.dart';
+import 'package:emenu_pos/features/sales/sale/widgets/cart_summary.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/sale_cart.dart';
 import 'package:emenu_pos/features/sales/sale_binding.dart';
 import 'package:emenu_pos/features/sales/sale_controller.dart';
@@ -84,7 +85,10 @@ void main() {
           body: Center(
             child: SizedBox(
               width: 420,
-              child: SaleCart(onAddProducts: () => tapped = true),
+              child: SaleCart(
+                onAddProducts: () => tapped = true,
+                sheetHeader: SizedBox.shrink(),
+              ),
             ),
           ),
         ),
@@ -109,6 +113,7 @@ void main() {
     expect(filledAddButton, findsOneWidget);
     final buttonRect = tester.getRect(filledAddButton);
     expect(buttonRect.width, greaterThan(390 * .8));
+    expect(find.byType(CartSummary), findsOneWidget);
   });
 
   test(

@@ -10,6 +10,8 @@ import 'package:emenu_pos/features/register/register_controller.dart';
 import 'package:emenu_pos/features/sale_list/widgets/sale_detail_dialog_widget.dart';
 import 'package:emenu_pos/features/sales/sale/sale_service.dart';
 import 'package:emenu_pos/features/shifts/widgets/close_shift_dialog_widget.dart';
+import 'package:emenu_pos/features/shifts/widgets/open_shift_dialog_widget.dart'
+    show openWorkingDayWithConfirmation;
 import 'package:emenu_pos/features/shifts/widgets/pending_shift_orders_dialog.dart';
 import 'package:emenu_pos/shared/app_theme.dart';
 import 'package:emenu_pos/shared/detail_dialog.dart';
@@ -284,6 +286,65 @@ void main() {
       TargetPlatform.android,
       TargetPlatform.iOS,
     }),
+  );
+
+  testWidgets(
+    'opening a working day asks for confirmation first',
+    (tester) async {
+      final database = RegisterDatabase(NativeDatabase.memory());
+      addTearDown(() async {
+        Get.reset();
+        await tester.runAsync(database.close);
+      });
+      final controller = _ShiftRegister(database, showClosingAmounts: true);
+      final context = Map<String, dynamic>.from(
+        controller.snapshot.value!['context'] as Map,
+      )..remove('working_day');
+      controller.snapshot.value = {
+        ...controller.snapshot.value!,
+        'context': context,
+      };
+
+      await tester.pumpWidget(
+        GetMaterialApp(
+          translations: PosTranslations(),
+          locale: const Locale('en'),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => Center(
+                child: FilledButton(
+                  onPressed: () =>
+                      openWorkingDayWithConfirmation(context, controller),
+                  child: Text('open_day'.tr),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final openDay = find.widgetWithText(FilledButton, 'open_day'.tr);
+      await tester.tap(openDay);
+      await tester.pumpAndSettle();
+      expect(find.text('shift_confirm_open_day'.tr), findsOneWidget);
+      expect(controller.operationPath, isNull);
+
+      await tester.tap(find.widgetWithText(TextButton, 'cancel'.tr));
+      await tester.pumpAndSettle();
+      expect(controller.operationPath, isNull);
+
+      await tester.tap(openDay);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithText(FilledButton, 'open_day'.tr),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(controller.operationPath, ApiEndpoint.workingDays);
+    },
   );
 
   testWidgets('local reset asks an unpaired owner to verify the business before clearing', (tester) async {
@@ -863,6 +924,15 @@ void main() {
       };
       await tester.pumpAndSettle();
       expect(open, findsOneWidget);
+      final closeButton = tester.widget<FilledButton>(closeDay);
+      expect(
+        closeButton.style!.backgroundColor!.resolve({}),
+        AppTheme.light.colorScheme.error,
+      );
+      expect(
+        closeButton.style!.foregroundColor!.resolve({}),
+        AppTheme.light.colorScheme.onError,
+      );
       if (size.width >= 1200) {
         expect(
           tester.getCenter(open).dy,

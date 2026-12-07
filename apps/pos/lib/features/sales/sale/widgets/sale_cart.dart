@@ -155,6 +155,20 @@ class SaleCart extends GetView<SaleController> {
                   ...cartGroups,
                   if (addProductsAction != null)
                     SliverToBoxAdapter(child: addProductsAction),
+                  if (smallScreen && service.cart.isNotEmpty)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: CartSummary(
+                          amounts: summary.totals,
+                          billDiscount: service.billDiscount,
+                          billDiscountAmount: summary.billDiscount,
+                          taxRule: defaultTaxRule(service.quoteConfig),
+                          currency: service.currency,
+                          needsDiscountReview: needsDiscountReview,
+                        ),
+                      ),
+                    ),
                 ],
                 SliverLayoutBuilder(
                   builder: (context, constraints) => SliverToBoxAdapter(

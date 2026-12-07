@@ -1042,7 +1042,10 @@ class _ShiftViewState extends State<ShiftView> {
                   'open_day',
                   icon: Icons.play_arrow_rounded,
                   onPressed: canOpen
-                      ? () => controller.operation(ApiEndpoint.workingDays, {})
+                      ? () => openWorkingDayWithConfirmation(
+                          context,
+                          controller,
+                        )
                       : null,
                 )
               : dayId != null && (manager || showCloseDay)
@@ -1066,13 +1069,17 @@ class _ShiftViewState extends State<ShiftView> {
                           child: Text('report'.tr),
                         ),
                     if (showCloseDay)
-                      RegisterButton(
-                        'close_working_day',
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: colors.error,
+                          foregroundColor: colors.onError,
+                        ),
                         onPressed: !connected
                             ? null
                             : manager
                             ? () => _reviewDay(dayId, closeRequested: true)
                             : () => _closeDay(dayId),
+                        child: Text('close_working_day'.tr),
                       ),
                   ],
                 )

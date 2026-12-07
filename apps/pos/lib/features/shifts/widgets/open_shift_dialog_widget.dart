@@ -16,6 +16,72 @@ import '../shift_report_ticket.dart' show formatShiftReportDate;
 
 typedef _FloatTender = ({String id, String name, String currency});
 
+Future<void> openWorkingDayWithConfirmation(
+  BuildContext context,
+  RegisterController controller,
+) async {
+  if (!context.mounted ||
+      controller.snapshot.value == null ||
+      !controller.needsWorkingDay) {
+    return;
+  }
+  if (controller.mobileOrderMode) {
+    controller.message.value = 'device_mode_wait_for_pos';
+    return;
+  }
+  if (!controller.canOpenOperatingSession) {
+    controller.message.value = 'shift_open_unavailable';
+    return;
+  }
+  if (!controller.allowsStartingWorkingDay) {
+    controller.message.value = 'shift_wait_for_day_operator';
+    return;
+  }
+
+  final actor = controller.operator.value?.id;
+  final profile = controller.installation.value?.profileId;
+  final generation = controller.sales.billGeneration;
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      scrollable: true,
+      content: Text('shift_confirm_open_day'.tr),
+      actions: dialogActions([
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, false),
+          child: Text('cancel'.tr),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dialogContext, true),
+          child: Text('open_day'.tr),
+        ),
+      ]),
+    ),
+  );
+  if (confirmed != true ||
+      !context.mounted ||
+      controller.snapshot.value == null ||
+      actor != controller.operator.value?.id ||
+      profile != controller.installation.value?.profileId ||
+      generation != controller.sales.billGeneration ||
+      !controller.needsWorkingDay) {
+    return;
+  }
+  if (controller.mobileOrderMode) {
+    controller.message.value = 'device_mode_wait_for_pos';
+    return;
+  }
+  if (!controller.canOpenOperatingSession) {
+    controller.message.value = 'shift_open_unavailable';
+    return;
+  }
+  if (!controller.allowsStartingWorkingDay) {
+    controller.message.value = 'shift_wait_for_day_operator';
+    return;
+  }
+  await controller.operation(ApiEndpoint.workingDays, {});
+}
+
 Future<void> openRegisterOperatingSetup(
   BuildContext context,
   RegisterController controller, {
