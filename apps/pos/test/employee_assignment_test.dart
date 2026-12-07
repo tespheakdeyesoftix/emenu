@@ -55,6 +55,62 @@ void main() {
   setUp(() => Get.testMode = true);
   tearDown(Get.reset);
 
+  testWidgets('empty selected order offers an add products action', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final database = RegisterDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    final register = RegisterController(database)
+      ..snapshot.value = {
+        'context': {
+          'profile': {
+            'config': {'table_mode': 'disabled'},
+          },
+          'business': {'currency': 'USD'},
+        },
+        'catalog': {'products': const <Map<String, dynamic>>[]},
+      };
+    SaleBinding(register).dependencies();
+    var tapped = false;
+    await tester.pumpWidget(
+      GetMaterialApp(
+        translations: PosTranslations(),
+        locale: const Locale('en'),
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 420,
+              child: SaleCart(onAddProducts: () => tapped = true),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Choose a product to start an order.'), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, 'Add products'));
+    await tester.pump();
+    expect(tapped, isTrue);
+
+    tester.view.physicalSize = const Size(1200, 844);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextButton, 'Add products'), findsNothing);
+
+    tester.view.physicalSize = const Size(390, 844);
+    register.add(
+      const CartLine({'id': 'coffee', 'name': 'Coffee', 'price_minor': 500}),
+    );
+    await tester.pumpAndSettle();
+    final filledAddButton = find.widgetWithText(FilledButton, 'Add products');
+    expect(filledAddButton, findsOneWidget);
+    final buttonRect = tester.getRect(filledAddButton);
+    expect(buttonRect.width, greaterThan(390 * .8));
+  });
+
   test(
     'matches portion labels before falling back to an equivalent duration',
     () {

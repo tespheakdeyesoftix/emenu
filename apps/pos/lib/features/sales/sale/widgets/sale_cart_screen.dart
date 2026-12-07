@@ -50,6 +50,7 @@ class SaleCartScreen extends StatelessWidget {
             child: SaleCart(
               onOrderFinished: onOrderFinished ?? closeCart,
               onNewOrderStarted: showProducts,
+              onAddProducts: showProducts,
               sheetHeader: const SizedBox.shrink(),
             ),
           ),

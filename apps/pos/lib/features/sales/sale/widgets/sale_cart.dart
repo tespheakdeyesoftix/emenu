@@ -25,6 +25,7 @@ class SaleCart extends GetView<SaleController> {
     this.sheetHeader,
     this.onOrderFinished,
     this.onNewOrderStarted,
+    this.onAddProducts,
     this.alwaysPinFooter = false,
   });
 
@@ -32,6 +33,7 @@ class SaleCart extends GetView<SaleController> {
   final Widget? sheetHeader;
   final VoidCallback? onOrderFinished;
   final VoidCallback? onNewOrderStarted;
+  final VoidCallback? onAddProducts;
   final bool alwaysPinFooter;
 
   @override
@@ -60,6 +62,7 @@ class SaleCart extends GetView<SaleController> {
       final compact =
           layout.maxHeight < 520 ||
           MediaQuery.textScalerOf(context).scale(14) > 18;
+      final smallScreen = MediaQuery.sizeOf(context).width < 800;
       final inSheet = sheetHeader != null;
       final scrollFooter =
           !alwaysPinFooter &&
@@ -88,6 +91,22 @@ class SaleCart extends GetView<SaleController> {
             asSliver: inSheet,
           ),
       ];
+      final addProductsAction =
+          smallScreen &&
+              (onAddProducts ?? onNewOrderStarted) != null &&
+              service.cart.isNotEmpty
+          ? Padding(
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: onAddProducts ?? onNewOrderStarted,
+                  icon: const Icon(Icons.add),
+                  label: Text('cart_add_products'.tr),
+                ),
+              ),
+            )
+          : null;
       final items = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -101,8 +120,17 @@ class SaleCart extends GetView<SaleController> {
               icon: Icons.shopping_bag_outlined,
               title: 'cart_empty'.tr,
               description: 'cart_empty_detail'.tr,
+              action:
+                  !smallScreen || (onAddProducts ?? onNewOrderStarted) == null
+                  ? null
+                  : TextButton.icon(
+                      onPressed: onAddProducts ?? onNewOrderStarted,
+                      icon: const Icon(Icons.add),
+                      label: Text('cart_add_products'.tr),
+                    ),
             ),
           if (!inSheet) ...cartGroups,
+          if (!inSheet && addProductsAction != null) addProductsAction!,
         ],
       );
       return Column(
@@ -125,6 +153,8 @@ class SaleCart extends GetView<SaleController> {
                 if (inSheet) ...[
                   SliverToBoxAdapter(child: items),
                   ...cartGroups,
+                  if (addProductsAction != null)
+                    SliverToBoxAdapter(child: addProductsAction),
                 ],
                 SliverLayoutBuilder(
                   builder: (context, constraints) => SliverToBoxAdapter(

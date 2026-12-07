@@ -140,6 +140,7 @@ class _QrSellViewState extends State<QrSellView> {
                 child: SaleCart(
                   sheetHeader: const SizedBox.shrink(),
                   alwaysPinFooter: true,
+                  onAddProducts: Get.find<SaleController>().resetCatalog,
                   onOrderFinished: () {
                     if (context.mounted &&
                         ModalRoute.of(context)?.isCurrent == true) {
