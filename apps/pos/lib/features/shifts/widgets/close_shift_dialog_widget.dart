@@ -57,6 +57,7 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
   bool acknowledged = false;
   bool invalid = false;
   bool viewingOrders = false;
+  bool showEmptyPaymentMethods = false;
 
   static const amounts = {
     'opening_minor': 'opening_cash',
@@ -75,8 +76,11 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
     if (!widget.review) {
       for (final row in widget.rows) {
         final key = shiftCountKey(row);
-        final initialCount = widget.initial[key] ??
-            (widget.showClosingAmounts && row['expected_minor'] == 0 ? 0 : null);
+        final initialCount =
+            widget.initial[key] ??
+            (widget.showClosingAmounts && row['expected_minor'] == 0
+                ? 0
+                : null);
         inputs[key] = TextEditingController(
           text: initialCount == null
               ? ''
@@ -111,6 +115,41 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
       return actual(row)! - (row['variance_minor'] as int);
     }
     return null;
+  }
+
+  bool get canFillExpectedAmounts =>
+      !widget.review &&
+      widget.showClosingAmounts &&
+      widget.rows.isNotEmpty &&
+      widget.rows.every((row) => expected(row) != null);
+
+  bool hasAnyAmount(Json row) =>
+      [
+        row['opening_minor'],
+        row['expected_minor'],
+        actual(row),
+      ].any((value) => value is num && value != 0);
+
+  bool get hasEmptyPaymentMethods =>
+      widget.rows.any((row) => !hasAnyAmount(row));
+
+  List<Json> get visibleRows => showEmptyPaymentMethods
+      ? widget.rows
+      : widget.rows.where(hasAnyAmount).toList();
+
+  void fillExpectedAmounts() {
+    if (!canFillExpectedAmounts) return;
+    setState(() {
+      for (final row in widget.rows) {
+        final value = expected(row);
+        if (value == null) continue;
+        inputs[shiftCountKey(row)]!.text = amountInputValue(
+          value,
+          row['currency'] as String,
+        );
+      }
+      invalid = false;
+    });
   }
 
   Future<void> keypad(Json row) async {
@@ -236,7 +275,7 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
     if (field == 'note') {
       return TextField(
         controller: notes[shiftCountKey(row)]!,
-        maxLines: 2,
+        maxLines: 1,
         maxLength: 500,
         onChanged: (_) {
           if (invalid) setState(() => invalid = false);
@@ -271,6 +310,10 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
   }
 
   Widget breakdown(double width) {
+    final rows = visibleRows;
+    if (rows.isEmpty) {
+      return Center(child: Text('shift_no_payment_methods_to_show'.tr));
+    }
     final detailed = widget.showClosingAmounts;
     final columns = {
       'tender': 'payment_type',
@@ -283,7 +326,7 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
       return Column(
         spacing: 8,
         children: [
-          for (final row in widget.rows)
+          for (final row in rows)
             Card(
               margin: EdgeInsets.zero,
               child: Padding(
@@ -303,7 +346,7 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
                         Row(
                           children: [
                             Expanded(child: Text(field.value.tr)),
-                            SizedBox(width: 132, child: cell(row, field.key)),
+                            SizedBox(width: 190, child: cell(row, field.key)),
                           ],
                         ),
                   ],
@@ -322,7 +365,7 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
         0: const FlexColumnWidth(1.55),
         columns.keys.toList().indexOf('note'): const FlexColumnWidth(2),
         columns.keys.toList().indexOf('actual'): FixedColumnWidth(
-          widget.review ? 96 : 134,
+          widget.review ? 150 : 200,
         ),
       },
       children: [
@@ -347,7 +390,7 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
               ),
           ],
         ),
-        for (final row in widget.rows)
+        for (final row in rows)
           TableRow(
             children: [
               for (final field in columns.keys)
@@ -453,7 +496,42 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
         if (widget.changed) const RegisterNotice('RECONCILIATION_CHANGED'),
         if (pending) pendingWarning(colors),
         if (!widget.review) Text('shift_count_instructions'.tr),
-        LayoutBuilder(builder: (_, constraints) => breakdown(constraints.maxWidth)),
+        if ((!widget.review && widget.showClosingAmounts) ||
+            hasEmptyPaymentMethods)
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            children: [
+              if (!widget.review && widget.showClosingAmounts)
+                TextButton.icon(
+                  onPressed: canFillExpectedAmounts
+                      ? fillExpectedAmounts
+                      : null,
+                  icon: const Icon(Icons.copy_all_outlined),
+                  label: Text('shift_fill_all_expected_amounts'.tr),
+                ),
+              if (hasEmptyPaymentMethods)
+                TextButton.icon(
+                  onPressed: () => setState(
+                    () => showEmptyPaymentMethods = !showEmptyPaymentMethods,
+                  ),
+                  icon: Icon(
+                    showEmptyPaymentMethods
+                        ? Icons.visibility_off_outlined
+                        : Icons.visibility_outlined,
+                  ),
+                  label: Text(
+                    (showEmptyPaymentMethods
+                            ? 'shift_hide_empty_payment_methods'
+                            : 'shift_show_empty_payment_methods')
+                        .tr,
+                  ),
+                ),
+            ],
+          ),
+        LayoutBuilder(
+          builder: (_, constraints) => breakdown(constraints.maxWidth),
+        ),
       ],
     );
     final actions = [
@@ -483,8 +561,11 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
         ),
       ),
     ];
-    final footer = Column(mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: [
+    final footer = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 8,
+      children: [
         if (widget.review && pending)
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
@@ -494,7 +575,8 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
             onChanged: (value) => setState(() => acknowledged = value == true),
           ),
         DialogActionBar(children: actions),
-      ]);
+      ],
+    );
     if (fullScreen) {
       return ResponsiveFormDialog(
         title: Text(title),
@@ -516,15 +598,10 @@ class _CloseShiftDialogWidgetState extends State<CloseShiftDialogWidget> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                title,
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
+              Text(title, style: Theme.of(context).textTheme.titleLarge),
               if (widget.subtitle.isNotEmpty) subtitle,
               const SizedBox(height: 12),
-              Flexible(
-                child: SingleChildScrollView(child: content),
-              ),
+              Flexible(child: SingleChildScrollView(child: content)),
               const SizedBox(height: 12),
               footer,
             ],

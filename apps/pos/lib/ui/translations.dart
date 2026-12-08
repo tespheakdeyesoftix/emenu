@@ -3220,6 +3220,22 @@ class PosTranslations extends Translations {
     ),
     'shift_declared': ('ចំនួនដែលបានរាប់', 'Counted'),
     'shift_closing_amount': ('ចំនួនប្រាក់បិទវេន', 'Closing amount'),
+    'shift_fill_all_expected_amounts': (
+      'បំពេញទាំងអស់តាមចំនួនរំពឹងទុក',
+      'Fill all with expected amounts',
+    ),
+    'shift_hide_empty_payment_methods': (
+      'លាក់វិធីទូទាត់ដែលគ្មានចំនួន',
+      'Hide methods with no amount',
+    ),
+    'shift_show_empty_payment_methods': (
+      'បង្ហាញវិធីទូទាត់ដែលគ្មានចំនួន',
+      'Show methods with no amount',
+    ),
+    'shift_no_payment_methods_to_show': (
+      'គ្មានវិធីទូទាត់ត្រូវបង្ហាញ',
+      'No payment methods to show',
+    ),
     'shift_variance_note_required': (
       'សូមបញ្ចូលកំណត់ចំណាំអំពីភាពខុសគ្នា',
       'Explain the variance in a note',
