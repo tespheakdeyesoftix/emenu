@@ -29,6 +29,7 @@ class CartItemRow extends StatelessWidget {
     this.actions,
     this.employeePhoto,
     this.onRemoveEmployee,
+    this.showProductImage = true,
   });
 
   final CartLine line;
@@ -44,6 +45,7 @@ class CartItemRow extends StatelessWidget {
   final Widget? actions;
   final Future<Uint8List?>? Function(String)? employeePhoto;
   final ValueChanged<String>? onRemoveEmployee;
+  final bool showProductImage;
 
   @override
   Widget build(BuildContext context) {
@@ -84,17 +86,18 @@ class CartItemRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   spacing: 9,
                   children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: SizedBox.square(
-                        dimension: 42,
-                        child: NetworkCachedImageWidget(
-                          imageUrl: line.product['image_url']?.toString(),
-                          cacheWidth: 96,
-                          label: name,
+                    if (showProductImage)
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: SizedBox.square(
+                          dimension: 42,
+                          child: NetworkCachedImageWidget(
+                            imageUrl: line.product['image_url']?.toString(),
+                            cacheWidth: 96,
+                            label: name,
+                          ),
                         ),
                       ),
-                    ),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,

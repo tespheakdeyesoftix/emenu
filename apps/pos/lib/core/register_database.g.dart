@@ -139,6 +139,21 @@ class $RegisterUiPreferencesTable extends RegisterUiPreferences
         requiredDuringInsert: false,
         defaultValue: const Constant('[]'),
       );
+  static const VerificationMeta _showProductImagesMeta = const VerificationMeta(
+    'showProductImages',
+  );
+  @override
+  late final GeneratedColumn<bool> showProductImages = GeneratedColumn<bool>(
+    'show_product_images',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("show_product_images" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
   static const VerificationMeta _showSubmittedDeletionsMeta =
       const VerificationMeta('showSubmittedDeletions');
   @override
@@ -167,6 +182,7 @@ class $RegisterUiPreferencesTable extends RegisterUiPreferences
     productNameSize,
     productPriceSize,
     pinnedDockActions,
+    showProductImages,
     showSubmittedDeletions,
   ];
   @override
@@ -274,6 +290,15 @@ class $RegisterUiPreferencesTable extends RegisterUiPreferences
         ),
       );
     }
+    if (data.containsKey('show_product_images')) {
+      context.handle(
+        _showProductImagesMeta,
+        showProductImages.isAcceptableOrUnknown(
+          data['show_product_images']!,
+          _showProductImagesMeta,
+        ),
+      );
+    }
     if (data.containsKey('show_submitted_deletions')) {
       context.handle(
         _showSubmittedDeletionsMeta,
@@ -336,6 +361,10 @@ class $RegisterUiPreferencesTable extends RegisterUiPreferences
         DriftSqlType.string,
         data['${effectivePrefix}pinned_dock_actions'],
       )!,
+      showProductImages: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}show_product_images'],
+      )!,
       showSubmittedDeletions: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}show_submitted_deletions'],
@@ -362,6 +391,7 @@ class RegisterUiPreference extends DataClass
   final int productNameSize;
   final int productPriceSize;
   final String pinnedDockActions;
+  final bool showProductImages;
   final bool showSubmittedDeletions;
   const RegisterUiPreference({
     required this.id,
@@ -375,6 +405,7 @@ class RegisterUiPreference extends DataClass
     required this.productNameSize,
     required this.productPriceSize,
     required this.pinnedDockActions,
+    required this.showProductImages,
     required this.showSubmittedDeletions,
   });
   @override
@@ -393,6 +424,7 @@ class RegisterUiPreference extends DataClass
     map['product_name_size'] = Variable<int>(productNameSize);
     map['product_price_size'] = Variable<int>(productPriceSize);
     map['pinned_dock_actions'] = Variable<String>(pinnedDockActions);
+    map['show_product_images'] = Variable<bool>(showProductImages);
     map['show_submitted_deletions'] = Variable<bool>(showSubmittedDeletions);
     return map;
   }
@@ -412,6 +444,7 @@ class RegisterUiPreference extends DataClass
       productNameSize: Value(productNameSize),
       productPriceSize: Value(productPriceSize),
       pinnedDockActions: Value(pinnedDockActions),
+      showProductImages: Value(showProductImages),
       showSubmittedDeletions: Value(showSubmittedDeletions),
     );
   }
@@ -437,6 +470,7 @@ class RegisterUiPreference extends DataClass
       productNameSize: serializer.fromJson<int>(json['productNameSize']),
       productPriceSize: serializer.fromJson<int>(json['productPriceSize']),
       pinnedDockActions: serializer.fromJson<String>(json['pinnedDockActions']),
+      showProductImages: serializer.fromJson<bool>(json['showProductImages']),
       showSubmittedDeletions: serializer.fromJson<bool>(
         json['showSubmittedDeletions'],
       ),
@@ -457,6 +491,7 @@ class RegisterUiPreference extends DataClass
       'productNameSize': serializer.toJson<int>(productNameSize),
       'productPriceSize': serializer.toJson<int>(productPriceSize),
       'pinnedDockActions': serializer.toJson<String>(pinnedDockActions),
+      'showProductImages': serializer.toJson<bool>(showProductImages),
       'showSubmittedDeletions': serializer.toJson<bool>(showSubmittedDeletions),
     };
   }
@@ -473,6 +508,7 @@ class RegisterUiPreference extends DataClass
     int? productNameSize,
     int? productPriceSize,
     String? pinnedDockActions,
+    bool? showProductImages,
     bool? showSubmittedDeletions,
   }) => RegisterUiPreference(
     id: id ?? this.id,
@@ -488,6 +524,7 @@ class RegisterUiPreference extends DataClass
     productNameSize: productNameSize ?? this.productNameSize,
     productPriceSize: productPriceSize ?? this.productPriceSize,
     pinnedDockActions: pinnedDockActions ?? this.pinnedDockActions,
+    showProductImages: showProductImages ?? this.showProductImages,
     showSubmittedDeletions:
         showSubmittedDeletions ?? this.showSubmittedDeletions,
   );
@@ -524,6 +561,9 @@ class RegisterUiPreference extends DataClass
       pinnedDockActions: data.pinnedDockActions.present
           ? data.pinnedDockActions.value
           : this.pinnedDockActions,
+      showProductImages: data.showProductImages.present
+          ? data.showProductImages.value
+          : this.showProductImages,
       showSubmittedDeletions: data.showSubmittedDeletions.present
           ? data.showSubmittedDeletions.value
           : this.showSubmittedDeletions,
@@ -544,6 +584,7 @@ class RegisterUiPreference extends DataClass
           ..write('productNameSize: $productNameSize, ')
           ..write('productPriceSize: $productPriceSize, ')
           ..write('pinnedDockActions: $pinnedDockActions, ')
+          ..write('showProductImages: $showProductImages, ')
           ..write('showSubmittedDeletions: $showSubmittedDeletions')
           ..write(')'))
         .toString();
@@ -562,6 +603,7 @@ class RegisterUiPreference extends DataClass
     productNameSize,
     productPriceSize,
     pinnedDockActions,
+    showProductImages,
     showSubmittedDeletions,
   );
   @override
@@ -579,6 +621,7 @@ class RegisterUiPreference extends DataClass
           other.productNameSize == this.productNameSize &&
           other.productPriceSize == this.productPriceSize &&
           other.pinnedDockActions == this.pinnedDockActions &&
+          other.showProductImages == this.showProductImages &&
           other.showSubmittedDeletions == this.showSubmittedDeletions);
 }
 
@@ -595,6 +638,7 @@ class RegisterUiPreferencesCompanion
   final Value<int> productNameSize;
   final Value<int> productPriceSize;
   final Value<String> pinnedDockActions;
+  final Value<bool> showProductImages;
   final Value<bool> showSubmittedDeletions;
   const RegisterUiPreferencesCompanion({
     this.id = const Value.absent(),
@@ -608,6 +652,7 @@ class RegisterUiPreferencesCompanion
     this.productNameSize = const Value.absent(),
     this.productPriceSize = const Value.absent(),
     this.pinnedDockActions = const Value.absent(),
+    this.showProductImages = const Value.absent(),
     this.showSubmittedDeletions = const Value.absent(),
   });
   RegisterUiPreferencesCompanion.insert({
@@ -622,6 +667,7 @@ class RegisterUiPreferencesCompanion
     this.productNameSize = const Value.absent(),
     this.productPriceSize = const Value.absent(),
     this.pinnedDockActions = const Value.absent(),
+    this.showProductImages = const Value.absent(),
     this.showSubmittedDeletions = const Value.absent(),
   });
   static Insertable<RegisterUiPreference> custom({
@@ -636,6 +682,7 @@ class RegisterUiPreferencesCompanion
     Expression<int>? productNameSize,
     Expression<int>? productPriceSize,
     Expression<String>? pinnedDockActions,
+    Expression<bool>? showProductImages,
     Expression<bool>? showSubmittedDeletions,
   }) {
     return RawValuesInsertable({
@@ -651,6 +698,7 @@ class RegisterUiPreferencesCompanion
       if (productNameSize != null) 'product_name_size': productNameSize,
       if (productPriceSize != null) 'product_price_size': productPriceSize,
       if (pinnedDockActions != null) 'pinned_dock_actions': pinnedDockActions,
+      if (showProductImages != null) 'show_product_images': showProductImages,
       if (showSubmittedDeletions != null)
         'show_submitted_deletions': showSubmittedDeletions,
     });
@@ -668,6 +716,7 @@ class RegisterUiPreferencesCompanion
     Value<int>? productNameSize,
     Value<int>? productPriceSize,
     Value<String>? pinnedDockActions,
+    Value<bool>? showProductImages,
     Value<bool>? showSubmittedDeletions,
   }) {
     return RegisterUiPreferencesCompanion(
@@ -683,6 +732,7 @@ class RegisterUiPreferencesCompanion
       productNameSize: productNameSize ?? this.productNameSize,
       productPriceSize: productPriceSize ?? this.productPriceSize,
       pinnedDockActions: pinnedDockActions ?? this.pinnedDockActions,
+      showProductImages: showProductImages ?? this.showProductImages,
       showSubmittedDeletions:
           showSubmittedDeletions ?? this.showSubmittedDeletions,
     );
@@ -726,6 +776,9 @@ class RegisterUiPreferencesCompanion
     if (pinnedDockActions.present) {
       map['pinned_dock_actions'] = Variable<String>(pinnedDockActions.value);
     }
+    if (showProductImages.present) {
+      map['show_product_images'] = Variable<bool>(showProductImages.value);
+    }
     if (showSubmittedDeletions.present) {
       map['show_submitted_deletions'] = Variable<bool>(
         showSubmittedDeletions.value,
@@ -748,6 +801,7 @@ class RegisterUiPreferencesCompanion
           ..write('productNameSize: $productNameSize, ')
           ..write('productPriceSize: $productPriceSize, ')
           ..write('pinnedDockActions: $pinnedDockActions, ')
+          ..write('showProductImages: $showProductImages, ')
           ..write('showSubmittedDeletions: $showSubmittedDeletions')
           ..write(')'))
         .toString();
@@ -9606,6 +9660,7 @@ typedef $$RegisterUiPreferencesTableCreateCompanionBuilder =
       Value<int> productNameSize,
       Value<int> productPriceSize,
       Value<String> pinnedDockActions,
+      Value<bool> showProductImages,
       Value<bool> showSubmittedDeletions,
     });
 typedef $$RegisterUiPreferencesTableUpdateCompanionBuilder =
@@ -9621,6 +9676,7 @@ typedef $$RegisterUiPreferencesTableUpdateCompanionBuilder =
       Value<int> productNameSize,
       Value<int> productPriceSize,
       Value<String> pinnedDockActions,
+      Value<bool> showProductImages,
       Value<bool> showSubmittedDeletions,
     });
 
@@ -9685,6 +9741,11 @@ class $$RegisterUiPreferencesTableFilterComposer
 
   ColumnFilters<String> get pinnedDockActions => $composableBuilder(
     column: $table.pinnedDockActions,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get showProductImages => $composableBuilder(
+    column: $table.showProductImages,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -9758,6 +9819,11 @@ class $$RegisterUiPreferencesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get showProductImages => $composableBuilder(
+    column: $table.showProductImages,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<bool> get showSubmittedDeletions => $composableBuilder(
     column: $table.showSubmittedDeletions,
     builder: (column) => ColumnOrderings(column),
@@ -9826,6 +9892,11 @@ class $$RegisterUiPreferencesTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<bool> get showProductImages => $composableBuilder(
+    column: $table.showProductImages,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<bool> get showSubmittedDeletions => $composableBuilder(
     column: $table.showSubmittedDeletions,
     builder: (column) => column,
@@ -9889,6 +9960,7 @@ class $$RegisterUiPreferencesTableTableManager
                 Value<int> productNameSize = const Value.absent(),
                 Value<int> productPriceSize = const Value.absent(),
                 Value<String> pinnedDockActions = const Value.absent(),
+                Value<bool> showProductImages = const Value.absent(),
                 Value<bool> showSubmittedDeletions = const Value.absent(),
               }) => RegisterUiPreferencesCompanion(
                 id: id,
@@ -9902,6 +9974,7 @@ class $$RegisterUiPreferencesTableTableManager
                 productNameSize: productNameSize,
                 productPriceSize: productPriceSize,
                 pinnedDockActions: pinnedDockActions,
+                showProductImages: showProductImages,
                 showSubmittedDeletions: showSubmittedDeletions,
               ),
           createCompanionCallback:
@@ -9917,6 +9990,7 @@ class $$RegisterUiPreferencesTableTableManager
                 Value<int> productNameSize = const Value.absent(),
                 Value<int> productPriceSize = const Value.absent(),
                 Value<String> pinnedDockActions = const Value.absent(),
+                Value<bool> showProductImages = const Value.absent(),
                 Value<bool> showSubmittedDeletions = const Value.absent(),
               }) => RegisterUiPreferencesCompanion.insert(
                 id: id,
@@ -9930,6 +10004,7 @@ class $$RegisterUiPreferencesTableTableManager
                 productNameSize: productNameSize,
                 productPriceSize: productPriceSize,
                 pinnedDockActions: pinnedDockActions,
+                showProductImages: showProductImages,
                 showSubmittedDeletions: showSubmittedDeletions,
               ),
           withReferenceMapper: (p0) => p0

@@ -705,6 +705,7 @@ class SaleService extends GetxService {
         productSort: settings.productSort.key,
         productPriceColor: settings.productPriceColor,
         showSubmittedDeletions: settings.showSubmittedDeletions,
+        showProductImages: settings.showProductImages,
         productPriceSize: settings.productPriceSize,
         productNameSize: settings.productNameSize,
       );

@@ -38,6 +38,7 @@ class SaleScreenSettings {
     this.productPriceColor,
     this.productNameSize = 14,
     this.productPriceSize = 16,
+    this.showProductImages = true,
     this.showSubmittedDeletions = true,
     this.confirmSubmitOrder = true,
   }) : layout =
@@ -60,6 +61,7 @@ class SaleScreenSettings {
   final SaleProductLanguage productLanguage;
   final SaleProductSort productSort;
   final String? productPriceColor;
+  final bool showProductImages;
   final bool showSubmittedDeletions;
   final bool confirmSubmitOrder;
   final int productNameSize, productPriceSize;
@@ -81,6 +83,7 @@ class SaleScreenSettings {
           .where((sort) => sort.key == data?['product_sort'])
           .firstOrNull ?? SaleProductSort.sortOrder,
       showSubmittedDeletions: data?['show_submitted_deletions'] != false,
+      showProductImages: data?['show_product_images'] != false,
       confirmSubmitOrder: confirmSubmitOrder,
       productPriceColor: validPriceColor(data?['product_price_color']) ? data!['product_price_color'] as String : null,
       productNameSize: fontSizes.contains(data?['product_name_size']) ? data!['product_name_size'] as int : 14,

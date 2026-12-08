@@ -31,6 +31,7 @@ class RegisterUiPreferences extends Table {
   IntColumn get productNameSize => integer().withDefault(const Constant(14))();
   IntColumn get productPriceSize => integer().withDefault(const Constant(16))();
   TextColumn get pinnedDockActions => text().withDefault(const Constant('[]'))();
+  BoolColumn get showProductImages => boolean().withDefault(const Constant(true))();
   BoolColumn get showSubmittedDeletions => boolean().withDefault(const Constant(true))();
 
   @override
@@ -315,7 +316,7 @@ class RegisterDatabase extends _$RegisterDatabase {
       RegisterDatabase(NativeDatabase.createInBackground(file));
 
   @override
-  int get schemaVersion => 38;
+  int get schemaVersion => 39;
 
   Future<void> _createOnlineOrderReviews() async {
     await customStatement('''
@@ -600,6 +601,12 @@ class RegisterDatabase extends _$RegisterDatabase {
           registerUiPreferences.cartPosition,
         );
       }
+      if (from >= 13 && from < 39) {
+        await migrator.addColumn(
+          registerUiPreferences,
+          registerUiPreferences.showProductImages,
+        );
+      }
       if (from >= 13 && from < 37) {
         await migrator.addColumn(registerUiPreferences, registerUiPreferences.productSort);
       }
@@ -756,6 +763,7 @@ class RegisterDatabase extends _$RegisterDatabase {
             'product_name_size': row.productNameSize,
             'product_price_size': row.productPriceSize,
             'show_submitted_deletions': row.showSubmittedDeletions,
+            'show_product_images': row.showProductImages,
           };
   }
 
@@ -777,6 +785,7 @@ class RegisterDatabase extends _$RegisterDatabase {
     String? productPriceColor,
     int productNameSize = 14,
     int productPriceSize = 16,
+    bool showProductImages = true,
     bool showSubmittedDeletions = true,
   }) => into(registerUiPreferences).insertOnConflictUpdate(
     RegisterUiPreferencesCompanion.insert(
@@ -790,6 +799,7 @@ class RegisterDatabase extends _$RegisterDatabase {
       productPriceColor: Value(productPriceColor),
       productNameSize: Value(productNameSize),
       productPriceSize: Value(productPriceSize),
+      showProductImages: Value(showProductImages),
       showSubmittedDeletions: Value(showSubmittedDeletions),
     ),
   );

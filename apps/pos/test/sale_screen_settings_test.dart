@@ -11,6 +11,7 @@ import 'package:emenu_pos/features/sales/sale/widgets/catalog_folder_card.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/catalog_product_grid.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/catalog_top_menu.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/catalog_tree.dart';
+import 'package:emenu_pos/features/sales/sale/widgets/cart_item_row.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/product_card.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/sale_screen_setting_dialog_widget.dart';
 import 'package:emenu_pos/features/sales/sale_binding.dart';
@@ -746,38 +747,91 @@ void main() {
     expect(grid.delegate.estimatedChildCount, 50);
   });
 
-  testWidgets('cashier can select and save a product sort from Sell settings', (
-    tester,
-  ) async {
-    await mount(tester);
-    Get.dialog<void>(
-      SaleScreenSettingDialogWidget(
-        initialSettings: service.screenSettings.value,
-        save: service.saveScreenSettings,
-        message: register.message,
+  testWidgets(
+    'cashier can set product sort and image visibility from Sell settings',
+    (tester) async {
+      await mount(tester);
+      Get.dialog<void>(
+        SaleScreenSettingDialogWidget(
+          initialSettings: service.screenSettings.value,
+          save: service.saveScreenSettings,
+          message: register.message,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ExpansionTile, 'Catalog'));
+      await tester.pumpAndSettle();
+      final selector = find.byType(DropdownButtonFormField<SaleProductSort>);
+      await tester.ensureVisible(selector);
+      await tester.tap(selector);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Product name').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ExpansionTile, 'Product cards'));
+      await tester.pumpAndSettle();
+      final imageToggle = find.byKey(
+        const ValueKey('show-product-images-setting'),
+      );
+      await tester.ensureVisible(imageToggle);
+      await tester.tap(imageToggle);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SaleScreenSettingDialogWidget), findsNothing);
+      expect(controller.visibleProducts.first['id'], 'bread');
+      expect(
+        (await database.readUiPreferences())!['product_sort'],
+        'product_name',
+      );
+      expect(
+        service.screenSettings.value.productSort,
+        SaleProductSort.productName,
+      );
+      expect(service.screenSettings.value.showProductImages, isFalse);
+      expect(
+        (await database.readUiPreferences())!['show_product_images'],
+        isFalse,
+      );
+      final cards = tester.widgetList<ProductCard>(find.byType(ProductCard));
+      expect(cards, isNotEmpty);
+      expect(cards.every((card) => !card.settings.showProductImages), isTrue);
+      expect(
+        find.descendant(
+          of: find.byType(ProductCard),
+          matching: find.byType(NetworkCachedImageWidget),
+        ),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets('cart item image can be hidden', (tester) async {
+    final product = {
+      'id': 'bread',
+      'name': 'Bread',
+      'price_minor': 100,
+      'image_url': 'https://example.test/bread.png',
+    };
+    await mount(
+      tester,
+      body: Scaffold(
+        body: CartItemRow(
+          line: CartLine(product),
+          statusColor: Colors.green,
+          amountAfterDiscount: 100,
+          discountAmount: 0,
+          currency: 'USD',
+          selected: false,
+          onSelect: () {},
+          onQuantity: null,
+          onEditQuantity: null,
+          showProductImage: false,
+        ),
       ),
     );
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ExpansionTile, 'Catalog'));
-    await tester.pumpAndSettle();
-    final selector = find.byType(DropdownButtonFormField<SaleProductSort>);
-    await tester.ensureVisible(selector);
-    await tester.tap(selector);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Product name').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
-    await tester.pumpAndSettle();
-    expect(find.byType(SaleScreenSettingDialogWidget), findsNothing);
-    expect(controller.visibleProducts.first['id'], 'bread');
-    expect(
-      (await database.readUiPreferences())!['product_sort'],
-      'product_name',
-    );
-    expect(
-      service.screenSettings.value.productSort,
-      SaleProductSort.productName,
-    );
+    expect(find.byType(NetworkCachedImageWidget), findsNothing);
+    expect(find.text('Bread'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(
@@ -945,6 +999,7 @@ void main() {
         'product_name_size',
         'product_price_size',
         'product_price_color',
+        'show_product_images',
         'show_submitted_deletions',
         'pinned_dock_actions',
       ]) {
@@ -980,6 +1035,7 @@ void main() {
         'product_name_size': 14,
         'product_price_size': 16,
         'product_price_color': null,
+        'show_product_images': true,
       });
       await upgraded.saveUiPreferences('menu_left', 480, catalogWidth: 300);
       expect((await upgraded.readUiPreferences())!['catalog_width'], 300);

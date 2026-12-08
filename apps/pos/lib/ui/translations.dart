@@ -1516,6 +1516,11 @@ class PosTranslations extends Translations {
       'ទំហំអក្សរតម្លៃមុខទំនិញ',
       'Product price font size',
     ),
+    'show_product_images': ('បង្ហាញរូបភាពមុខទំនិញ', 'Show product images'),
+    'show_product_images_help': (
+      'អនុវត្តលើបញ្ជីមុខទំនិញ និងកាតក្នុងកន្ត្រក។',
+      'Applies to product cards and cart item cards.',
+    ),
     'sell_screen_layout': ('ប្លង់អេក្រង់លក់', 'Sell screen layout'),
     'cart_position': ('ទីតាំងកន្ត្រកទំនិញ', 'Cart position'),
     'cart_position_left': ('ខាងឆ្វេង', 'Left'),

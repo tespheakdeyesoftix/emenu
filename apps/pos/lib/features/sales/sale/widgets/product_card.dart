@@ -33,7 +33,10 @@ class ProductCard extends StatelessWidget {
     final extra = ((settings.productNameSize - 14).clamp(0, 10) * 2 +
         (settings.productPriceSize - 16).clamp(0, 8)) * 1.45 * scale;
     return extra + switch (layout) {
-      ProductCardLayout.imageTop => _photoHeight + 20 + 76 * scale,
+      ProductCardLayout.imageTop =>
+        (settings.showProductImages ? _photoHeight : 0) +
+            20 +
+            (settings.showProductImages ? 76 : 92) * scale,
       ProductCardLayout.imageLeft => 20 + 92 * scale,
     };
   }
@@ -57,85 +60,101 @@ class ProductCard extends StatelessWidget {
     final productCode = code?.trim() ?? '';
     final imageLeft = layout == ProductCardLayout.imageLeft;
     final codeStyle = type.labelSmall?.copyWith(color: colors.onSurfaceVariant);
-    final favoriteShadows = imageUrl?.trim().isNotEmpty == true
+    final favoriteShadows =
+        settings.showProductImages && imageUrl?.trim().isNotEmpty == true
         ? [Shadow(color: colors.surface.withValues(alpha: .75), blurRadius: 3)]
         : null;
-    final photo = ClipRRect(
-      borderRadius: BorderRadius.circular(11),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          NetworkCachedImageWidget(
-            imageUrl: imageUrl,
-            cacheWidth: imageLeft ? 240 : 480,
-            label: name,
-          ),
-          if (!imageLeft && productCode.isNotEmpty)
-            PositionedDirectional(
-              top: 8,
-              start: 8,
-              end: onFavoriteTap == null ? 8 : _favoriteSize + 8,
-              child: Align(
-                alignment: AlignmentDirectional.topStart,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: colors.surface.withValues(alpha: .9),
-                    borderRadius: BorderRadius.circular(7),
-                  ),
-                  child: Text(
-                    productCode,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: codeStyle,
-                  ),
-                ),
-              ),
+    Widget orderedBadge() => DecoratedBox(
+      decoration: ShapeDecoration(
+        color: colors.primary,
+        shape: StadiumBorder(side: BorderSide(color: colors.onPrimary)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            '×$orderedQuantity',
+            semanticsLabel: "${'cart_total_quantity'.tr} $orderedQuantity",
+            style: type.labelSmall?.copyWith(
+              color: colors.onPrimary,
+              fontWeight: FontWeight.bold,
             ),
-          if (orderedQuantity > 0)
-            PositionedDirectional(
-              start: 4,
-              end: 4,
-              bottom: 4,
-              child: Align(
-                alignment: AlignmentDirectional.bottomEnd,
-                child: DecoratedBox(
-                  decoration: ShapeDecoration(
-                    color: colors.primary,
-                    shape: StadiumBorder(side: BorderSide(color: colors.onPrimary)),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        '×$orderedQuantity',
-                        semanticsLabel: "${'cart_total_quantity'.tr} $orderedQuantity",
-                        style: type.labelSmall?.copyWith(
-                          color: colors.onPrimary,
-                          fontWeight: FontWeight.bold,
+          ),
+        ),
+      ),
+    );
+    final photo = settings.showProductImages
+        ? ClipRRect(
+            borderRadius: BorderRadius.circular(11),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                NetworkCachedImageWidget(
+                  imageUrl: imageUrl,
+                  cacheWidth: imageLeft ? 240 : 480,
+                  label: name,
+                ),
+                if (!imageLeft && productCode.isNotEmpty)
+                  PositionedDirectional(
+                    top: 8,
+                    start: 8,
+                    end: onFavoriteTap == null ? 8 : _favoriteSize + 8,
+                    child: Align(
+                      alignment: AlignmentDirectional.topStart,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: colors.surface.withValues(alpha: .9),
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                        child: Text(
+                          productCode,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: codeStyle,
                         ),
                       ),
                     ),
                   ),
-                ),
-              ),
+                if (orderedQuantity > 0)
+                  PositionedDirectional(
+                    start: 4,
+                    end: 4,
+                    bottom: 4,
+                    child: Align(
+                      alignment: AlignmentDirectional.bottomEnd,
+                      child: orderedBadge(),
+                    ),
+                  ),
+              ],
             ),
-        ],
-      ),
-    );
+          )
+        : null;
     final details = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (imageLeft && productCode.isNotEmpty)
-          Text(
-            productCode,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: codeStyle,
+        if ((imageLeft || !settings.showProductImages) &&
+            (productCode.isNotEmpty ||
+                (!settings.showProductImages && orderedQuantity > 0)))
+          Row(
+            children: [
+              Expanded(
+                child: productCode.isEmpty
+                    ? const SizedBox.shrink()
+                    : Text(
+                        productCode,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: codeStyle,
+                      ),
+              ),
+              if (!settings.showProductImages && orderedQuantity > 0)
+                orderedBadge(),
+            ],
           ),
         Text(
           name,
@@ -166,7 +185,8 @@ class ProductCard extends StatelessWidget {
             child: Row(
               spacing: 10,
               children: [
-                SizedBox.square(dimension: _sidePhotoSize, child: photo),
+                if (photo != null)
+                  SizedBox.square(dimension: _sidePhotoSize, child: photo),
                 Expanded(child: details),
               ],
             ),
@@ -174,10 +194,11 @@ class ProductCard extends StatelessWidget {
         : Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
-                child: SizedBox(height: _photoHeight, child: photo),
-              ),
+              if (photo != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
+                  child: SizedBox(height: _photoHeight, child: photo),
+                ),
               Expanded(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),

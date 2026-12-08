@@ -387,6 +387,7 @@ class _CartGroupState extends State<_CartGroup> {
       productLanguage: controller.screenSettings.languageCode(
         Get.locale?.languageCode ?? 'km',
       ),
+      showProductImage: controller.screenSettings.showProductImages,
       statusColor: line.voided
           ? Theme.of(context).colorScheme.error
           : line.submitted

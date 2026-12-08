@@ -48,6 +48,7 @@ class _SaleScreenSettingDialogWidgetState
   late int _nameSize = widget.initialSettings.productNameSize;
   late int _priceSize = widget.initialSettings.productPriceSize;
   late String? _priceColor = widget.initialSettings.productPriceColor;
+  late bool _showProductImages = widget.initialSettings.showProductImages;
 
   Future<void> _save() async {
     if (_saving) return;
@@ -68,6 +69,7 @@ class _SaleScreenSettingDialogWidgetState
         productSort: _sort,
         productNameSize: _nameSize,
         productPriceSize: _priceSize,
+        showProductImages: _showProductImages,
         showSubmittedDeletions: _showSubmittedDeletions,
         confirmSubmitOrder: _confirmSubmitOrder,
         productPriceColor: _priceColor,
@@ -307,6 +309,17 @@ class _SaleScreenSettingDialogWidgetState
                   'product_card_price_size',
                   _priceSize,
                   (size) => _priceSize = size,
+                ),
+                SwitchListTile(
+                  key: const ValueKey('show-product-images-setting'),
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('show_product_images'.tr),
+                  subtitle: Text('show_product_images_help'.tr),
+                  value: _showProductImages,
+                  onChanged: _saving
+                      ? null
+                      : (value) =>
+                            setState(() => _showProductImages = value),
                 ),
               ]),
               _section(
