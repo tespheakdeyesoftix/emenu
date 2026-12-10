@@ -27,6 +27,7 @@ class RegisterUiPreferences extends Table {
   IntColumn get catalogWidth => integer().withDefault(const Constant(200))();
   TextColumn get productLanguage => text().withDefault(const Constant('auto'))();
   TextColumn get productSort => text().withDefault(const Constant('sort_order'))();
+  TextColumn get catalogSorting => text().nullable()();
   TextColumn get productPriceColor => text().nullable()();
   IntColumn get productNameSize => integer().withDefault(const Constant(14))();
   IntColumn get productPriceSize => integer().withDefault(const Constant(16))();
@@ -316,7 +317,7 @@ class RegisterDatabase extends _$RegisterDatabase {
       RegisterDatabase(NativeDatabase.createInBackground(file));
 
   @override
-  int get schemaVersion => 39;
+  int get schemaVersion => 40;
 
   Future<void> _createOnlineOrderReviews() async {
     await customStatement('''
@@ -595,6 +596,12 @@ class RegisterDatabase extends _$RegisterDatabase {
       await _createOpenProductPresets();
     },
     onUpgrade: (migrator, from, to) async {
+      if (from >= 13 && from < 40) {
+        await migrator.addColumn(
+          registerUiPreferences,
+          registerUiPreferences.catalogSorting,
+        );
+      }
       if (from >= 13 && from < 38) {
         await migrator.addColumn(
           registerUiPreferences,
@@ -759,6 +766,8 @@ class RegisterDatabase extends _$RegisterDatabase {
             'catalog_width': row.catalogWidth,
             'product_language': row.productLanguage,
             'product_sort': row.productSort,
+            if (row.catalogSorting != null)
+              'catalog_sorting': row.catalogSorting,
             'product_price_color': row.productPriceColor,
             'product_name_size': row.productNameSize,
             'product_price_size': row.productPriceSize,
@@ -781,7 +790,7 @@ class RegisterDatabase extends _$RegisterDatabase {
     String? cartPosition,
     int catalogWidth = 200,
     String productLanguage = 'auto',
-    String productSort = 'sort_order',
+    String? catalogSorting,
     String? productPriceColor,
     int productNameSize = 14,
     int productPriceSize = 16,
@@ -795,7 +804,9 @@ class RegisterDatabase extends _$RegisterDatabase {
       orderProductListWidth: Value(width),
       catalogWidth: Value(catalogWidth),
       productLanguage: Value(productLanguage),
-      productSort: Value(productSort),
+      catalogSorting: catalogSorting == null
+          ? const Value.absent()
+          : Value(catalogSorting),
       productPriceColor: Value(productPriceColor),
       productNameSize: Value(productNameSize),
       productPriceSize: Value(productPriceSize),

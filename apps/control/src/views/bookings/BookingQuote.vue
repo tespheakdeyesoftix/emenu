@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import Combobox from "../../components/DebouncedCombobox.vue";
 import { computed, ref, shallowRef, watch } from "vue";
-import { Combobox } from "frappe-ui";
+
 import type {
   BookingCatalogItem,
   QuoteLine,

@@ -41,6 +41,7 @@ import { mobileOverviewPath } from "../utils/mobileWorkspace";
 
 const moduleIcons = {
   menu: Utensils,
+  products: Package,
   service: ClipboardList,
   selling: ShoppingCart,
   employees: ContactRound,
@@ -71,14 +72,17 @@ const pageNavigation = {
   branches: { group: "business", icon: Store },
   appearance: { group: "menu", icon: Palette },
   catalog: { group: "menu", icon: Package },
-  menus: { group: "menu", icon: ListTree },
-  priceLists: { group: "menu", icon: Tags },
-  managePrices: { group: "menu", icon: BadgeDollarSign },
+  products: { group: "products", icon: Package },
+  productOverview: { group: "products", icon: LayoutDashboard },
+  productCategories: { group: "products", icon: ListTree },
+  menus: { group: "products", icon: ListTree },
+  priceLists: { group: "products", icon: Tags },
+  managePrices: { group: "products", icon: BadgeDollarSign },
   sellingOverview: { group: "selling", icon: LayoutDashboard },
   cashierShiftOverview: { group: "selling", icon: CreditCard },
   posProfiles: { group: "selling", icon: SlidersHorizontal },
   documentSeries: { group: "selling", icon: Receipt },
-  revenueGroups: { group: "menu", icon: Tags },
+  revenueGroups: { group: "products", icon: Tags },
   deliveryCompanies: { group: "selling", icon: Truck },
   posSaleTypes: { group: "selling", icon: Tags },
   posPaymentTypes: { group: "selling", icon: CreditCard },
@@ -112,7 +116,7 @@ export function workspacePageRoute(
   mobile = false,
 ) {
   if (page === "overview" && mobile) return mobileOverviewPath;
-  return page === "priceLists" && group === "selling"
+  return group !== pageNavigation[page].group
     ? { path: controlPages[page].path, query: { navModule: group } }
     : controlPages[page].path;
 }
@@ -133,11 +137,10 @@ export function useWorkspaceNavigation() {
   const activeGroupId = computed(() => {
     const page = controlPageIds.find((id) => id === route.name);
     if (!page) return null;
-    const sellingPrices =
-      page === "priceLists" &&
-      route.query.navModule === "selling" &&
-      visibleGroups.value.some((group) => group.id === "selling");
-    const groupId = sellingPrices ? "selling" : pageNavigation[page].group;
+    const shortcutGroup = visibleGroups.value.find((group) =>
+      group.id === route.query.navModule && group.sections.some(section => section.includes(page)),
+    );
+    const groupId = shortcutGroup?.id ?? pageNavigation[page].group;
     return visibleGroups.value.some((group) => group.id === groupId)
       ? groupId
       : null;

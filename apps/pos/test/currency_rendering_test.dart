@@ -292,10 +292,7 @@ void main() {
           expect(tester.takeException(), isNull);
           final printed = saleProductsSummary(data, currency);
           expect(printed.map((line) => line.amount), contains(formatted));
-          final pages = ThermalReportPage.paginate(
-            printed,
-            identifier: 'currency',
-          );
+          final pages = ThermalReportPage.paginate(printed);
           expect(pages, isNotEmpty);
           expect(
             pages.every((page) => page.height.isFinite && page.height > 0),

@@ -19,6 +19,10 @@ import { categoryDefaults, categoryProductSeries } from "./categoryDefaults";
 import { businessRevenueGroups, categoryDefaultRevenueGroup, productRevenueGroup } from "./posRevenueGroups";
 import { labelPrinterAssignments, productPrinterAssignments, readProductPrinters } from "./productPrinters";
 import { adminUsers } from "./adminUsers";
+import { readAdminProducts } from "./adminProducts";
+import { readProductOverview } from "./adminProductOverview";
+import { readAdminCategories } from "./adminCategories";
+import { bulkAdminProducts } from "./adminProductBulk";
 import { adminEmployees, employeeResourcePage } from "./adminEmployees";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import {
@@ -1717,7 +1721,7 @@ function parseSortOrder(value: unknown) {
 }
 
 async function productOptions(body: Json, db: D1Database, businessId: string) {
-  const posFields = ["allowDiscount", "allowChangePrice", "isOpenProduct", "allowFree", "allowAppendQuantity", "isOpenQuantity", "isOpenPrice", "allowSendToKitchen", "requireSelectEmployee"] as const;
+  const posFields = ["allowDiscount", "allowChangePrice", "isOpenProduct", "allowFree", "allowAppendQuantity", "isOpenQuantity", "isOpenPrice", "allowSendToKitchen", "requireSelectEmployee", "allowSale", "isActive"] as const;
   for (const field of posFields) {
     const value = body[field];
     if (value !== undefined && typeof value !== "boolean" && value !== 0 && value !== 1)
@@ -1899,18 +1903,20 @@ function controlPagesForResource(
     case "users":
       return ["users"];
     case "tags":
-      return readOnly ? ["tags", "catalog", "posCustomers", "salesList"] : ["tags"];
+      return readOnly ? ["tags", "catalog", "products", "posCustomers", "salesList"] : ["tags"];
     case "document-tags": {
       const table = path.split('/')[4];
-      return table === 'products' ? ["catalog"] : table === 'pos_customers' ? ["posCustomers"] : table === 'sales' ? ["salesList"] : ["tags"];
+      return table === 'products' ? ["catalog", "products"] : table === 'pos_customers' ? ["posCustomers"] : table === 'sales' ? ["salesList"] : ["tags"];
     }
     case "menu-theme":
       return ["appearance"];
     case "catalog":
       return readOnly ? catalogReaderPages : ["catalog"];
     case "categories":
+      return ["catalog", "productCategories"];
     case "products":
-      return ["catalog"];
+      if (path === "/api/admin/products/overview" && readOnly) return ["productOverview"];
+      return ["catalog", "products", ...(readOnly ? ["productCategories" as const] : [])];
     case "branches":
       return readOnly && path === "/api/admin/branches"
         ? ["branches", "catalog", "tables", "qrDesigns", "orders", "reports", "posProfiles"]
@@ -1958,7 +1964,7 @@ function controlPagesForResource(
     case "qr-designs":
       return ["qrDesigns"];
     case "media":
-      return ["business", "appearance", "catalog", "banners", "qrDesigns", "menus", "deliveryCompanies"];
+      return ["business", "appearance", "catalog", "products", "productCategories", "banners", "qrDesigns", "menus", "deliveryCompanies"];
   }
 }
 
@@ -2143,6 +2149,11 @@ async function deleteUnorderedProducts(db: D1Database, businessId: string, produ
       AND id NOT IN (
         SELECT line.product_id FROM orders purchase
         JOIN order_products line ON line.order_id=purchase.id
+        WHERE purchase.business_id=?1 AND line.product_id IN (SELECT value FROM json_each(?2))
+      )
+      AND id NOT IN (
+        SELECT line.product_id FROM sales purchase
+        JOIN sale_products line ON line.sale_id=purchase.id
         WHERE purchase.business_id=?1 AND line.product_id IN (SELECT value FROM json_each(?2))
       )
       RETURNING id`).bind(businessId, encoded),
@@ -2348,7 +2359,7 @@ async function listAdminMenuProducts(
   const select = `${scope}
     SELECT product.id,product.code,product.name,product.name_km AS nameKm,
       product.name_en AS nameEn,product.name_zh AS nameZh,product.price_cents AS priceCents,
-      product.unit,product.is_available AS isAvailable,product.image_url AS imageUrl,
+      product.unit,product.is_available AS isAvailable,product.is_active AS isActive,product.image_url AS imageUrl,
       product.primary_media_id AS primaryMediaId,photo.object_key AS objectKey,
       COALESCE(category.name_km,category.name) AS categoryName,
       (${assignment}) AS isAssigned,
@@ -2486,7 +2497,7 @@ async function cachedPublicMenu(request: Request, slug: string, env: Env, branch
 
   const now = priceListLocalNow(branch.timezone);
   const window = await catalogScheduleWindow(env, branch.businessId, branch.version, now);
-  const key = await catalogKey("public-v14", [branch.businessId, branch.businessSlug, branch.id, root?.id ?? null,
+  const key = await catalogKey("public-v15", [branch.businessId, branch.businessSlug, branch.id, root?.id ?? null,
     branch.version, window, env.PUBLIC_MEDIA_BASE, env.PUBLIC_ASSET_BASE]);
   const etag = `W/"${key}"`;
   const headers = { etag, "cache-control": "public, no-cache" };
@@ -2604,7 +2615,7 @@ async function publicMenu(
         product.is_featured AS isFeatured
        FROM products product
        ${root ? "" : "JOIN visible_category_ids visible ON visible.id = product.category_id"}
-       WHERE product.business_id = ? AND product.is_available = 1
+       WHERE product.business_id = ? AND product.is_available = 1 AND product.is_active = 1
        ${root ? `AND EXISTS (SELECT 1 ${visibleMenuAssignments})` : ""}
        ORDER BY product.sort_order, product.name, product.id`,
       ).bind(...scopeBindings,businessId),
@@ -3053,7 +3064,7 @@ async function submitOrder(request: Request, env: Env, slug: string, execution: 
          product.portions_json AS portionsJson, product.modifier_groups_json AS modifierGroupsJson
        FROM products product
        ${root ? "" : "JOIN visible_category_ids visible ON visible.id=product.category_id"}
-       WHERE product.business_id=? AND product.is_available=1 AND product.id IN (${placeholders})
+       WHERE product.business_id=? AND product.is_available=1 AND product.is_active=1 AND product.id IN (${placeholders})
        ${root ? `AND EXISTS (SELECT 1 ${visibleMenuAssignments})` : ""}`,
     ).bind(...scopeBindings, businessId, ...productIds),
     env.DB.prepare(
@@ -4092,6 +4103,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     // Branch settings are included with Business Information in existing plans.
     if (included.has("business")) included.add("branches");
     if (included.has("business") || included.has("catalog")) included.add("tags");
+    if (included.has("catalog")) { included.add("productOverview"); included.add("products"); included.add("productCategories"); }
     for (const page of employeeControlPages) {
       if (included.has("business")) included.add(page);
       else included.delete(page);
@@ -4850,7 +4862,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       .first();
     const [counts, catalogReadiness] = disabledControlPages.has("overview")
       ? [null, null]
-      : await cachedJson(env.CATALOG_CACHE, await catalogKey("overview-v1", [auth.businessId, auth.catalogVersion]), () => Promise.all([
+      : await cachedJson(env.CATALOG_CACHE, await catalogKey("overview-v2", [auth.businessId, auth.catalogVersion]), () => Promise.all([
           env.DB.prepare(
             `SELECT (SELECT COUNT(*) FROM products WHERE business_id = ?) AS products,
           (SELECT COUNT(*) FROM categories WHERE business_id = ?) AS categories,
@@ -4876,7 +4888,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
             ) THEN 1 ELSE 0 END) AS missingPhotoProducts
         FROM products product
         JOIN visible_category_ids visible ON visible.id = product.category_id
-        WHERE product.business_id = ? AND product.is_available = 1`,
+        WHERE product.business_id = ? AND product.is_available = 1 AND product.is_active = 1`,
           )
             .bind(auth.businessId, auth.businessId, auth.businessId)
             .first<{
@@ -5915,6 +5927,15 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     return json({ ok: true });
   }
 
+  if (request.method === "GET" && (path === "/api/admin/categories" || path === "/api/admin/categories/options"))
+    return readAdminCategories(request, env, auth.businessId, auth.catalogVersion, (key, fallback) => mediaUrl(env, key, fallback));
+  if (request.method === "POST" && path === "/api/admin/products/bulk-actions")
+    return bulkAdminProducts(request, env.DB, auth.businessId);
+  if (request.method === "GET" && path === "/api/admin/products/overview")
+    return readProductOverview(env, auth.businessId, auth.catalogVersion, (key, fallback) => mediaUrl(env, key, fallback));
+  if (request.method === "GET" && (path === "/api/admin/products" || path === "/api/admin/products/options"))
+    return readAdminProducts(request, env, auth.businessId, auth.catalogVersion, (key, fallback) => mediaUrl(env, key, fallback));
+
   if (request.method === "GET" && path === "/api/admin/catalog") {
     const page = Math.max(
       1,
@@ -6031,6 +6052,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
               product.allow_append_quantity AS allowAppendQuantity,
               product.is_open_quantity AS isOpenQuantity, product.is_open_price AS isOpenPrice,
               product.require_select_employee AS requireSelectEmployee,
+              product.allow_sale AS allowSale, product.is_active AS isActive,
               product.allow_send_to_kitchen AS allowSendToKitchen,
                product.is_available AS isAvailable, product.sort_order AS sortOrder,
                product.created_at AS createdAt, product.updated_at AS updatedAt
@@ -6627,6 +6649,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
          is_open_quantity=COALESCE(?,is_open_quantity), is_open_price=COALESCE(?,is_open_price),
          allow_send_to_kitchen=COALESCE(?,allow_send_to_kitchen),
          require_select_employee=COALESCE(?,require_select_employee),
+         allow_sale=COALESCE(?,allow_sale), is_active=COALESCE(?,is_active),
          updated_at=CURRENT_TIMESTAMP
          WHERE id=? AND business_id=?`,
       ).bind(
@@ -6663,6 +6686,8 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         options.posOptions.isOpenPrice,
         options.posOptions.allowSendToKitchen,
         options.posOptions.requireSelectEmployee,
+        options.posOptions.allowSale,
+        options.posOptions.isActive,
         productId,
         auth.businessId,
       ),
@@ -6953,8 +6978,8 @@ async function createCatalogProduct(
          (id,business_id,category_id,revenue_group,code,rating,name,name_km,name_en,name_zh,slug,description,
           price_cents,max_price,unit,portions_json,modifier_groups_json,image_url,primary_media_id,
           is_featured,is_available,sort_order,allow_discount,allow_change_price,is_open_product,allow_free,
-          allow_append_quantity,is_open_quantity,is_open_price,allow_send_to_kitchen,require_select_employee)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          allow_append_quantity,is_open_quantity,is_open_price,allow_send_to_kitchen,require_select_employee,allow_sale,is_active)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       ).bind(
         productId,
         businessId,
@@ -6991,6 +7016,8 @@ async function createCatalogProduct(
         options.posOptions.isOpenPrice ?? 0,
         options.posOptions.allowSendToKitchen ?? 0,
         options.posOptions.requireSelectEmployee ?? 0,
+        options.posOptions.allowSale ?? 1,
+        options.posOptions.isActive ?? 1,
       ),
       ...codeStatements,
       ...mediaIds.map((mediaId, index) =>
@@ -7752,7 +7779,7 @@ async function executeBusinessClone(
         image_url,calories,prep_minutes,is_featured,is_available,sort_order,
         name_km,name_en,name_zh,primary_media_id,code,unit,portions_json,
         modifier_groups_json,rating,allow_discount,allow_change_price,is_open_product,allow_free,
-        allow_append_quantity,is_open_quantity,is_open_price,require_select_employee)
+        allow_append_quantity,is_open_quantity,is_open_price,require_select_employee,allow_sale,is_active)
        SELECT json_extract(value,'$.id'),?,json_extract(value,'$.category_id'),
         json_extract(value,'$.name'),json_extract(value,'$.slug'),
         json_extract(value,'$.description'),json_extract(value,'$.price_cents'),
@@ -7771,7 +7798,9 @@ async function executeBusinessClone(
         COALESCE(json_extract(value,'$.allow_append_quantity'),1),
         COALESCE(json_extract(value,'$.is_open_quantity'),0),
         COALESCE(json_extract(value,'$.is_open_price'),0),
-        COALESCE(json_extract(value,'$.require_select_employee'),0)
+        COALESCE(json_extract(value,'$.require_select_employee'),0),
+        COALESCE(json_extract(value,'$.allow_sale'),1),
+        COALESCE(json_extract(value,'$.is_active'),1)
        FROM json_each(?)`,
       targetId,
     ),

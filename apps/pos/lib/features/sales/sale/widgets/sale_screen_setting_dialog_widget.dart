@@ -13,11 +13,13 @@ class SaleScreenSettingDialogWidget extends StatefulWidget {
   const SaleScreenSettingDialogWidget({
     super.key,
     required this.initialSettings,
+    required this.catalogMode,
     required this.save,
     required this.message,
   });
 
   final SaleScreenSettings initialSettings;
+  final String catalogMode;
   final Future<bool> Function(SaleScreenSettings) save;
   final RxnString message;
 
@@ -34,7 +36,9 @@ class _SaleScreenSettingDialogWidgetState
   late SaleScreenLayout _layout = widget.initialSettings.layout;
   late SaleCartPosition _cartPosition = widget.initialSettings.cartPosition;
   late SaleProductLanguage _language = widget.initialSettings.productLanguage;
-  late SaleProductSort _sort = widget.initialSettings.productSort;
+  late var _menuSort = widget.initialSettings.sorting.menus;
+  late var _categorySort = widget.initialSettings.sorting.categories;
+  late final _productSort = widget.initialSettings.sorting.products.toList();
   late final _width = TextEditingController(
     text: '${widget.initialSettings.orderProductListWidth}',
   );
@@ -66,7 +70,11 @@ class _SaleScreenSettingDialogWidgetState
         layout: _layout,
         cartPosition: _cartPosition,
         productLanguage: _language,
-        productSort: _sort,
+        sorting: SaleCatalogSorting(
+          menus: _menuSort,
+          categories: _categorySort,
+          products: List.unmodifiable(_productSort),
+        ),
         productNameSize: _nameSize,
         productPriceSize: _priceSize,
         showProductImages: _showProductImages,
@@ -103,6 +111,138 @@ class _SaleScreenSettingDialogWidgetState
         ],
         onChanged: _saving ? null : (value) => setState(() => change(value!)),
       );
+
+  Widget _sortFields<T extends Enum>({
+    required String label,
+    required SaleSortRule<T> rule,
+    required Iterable<T> fields,
+    required String Function(T) fieldLabel,
+    required ValueChanged<SaleSortRule<T>> change,
+    Widget? actions,
+  }) {
+    final field = AppSelectionField<T>(
+      key: ValueKey((label, rule.field)),
+      label: label,
+      initialValue: rule.field,
+      isExpanded: true,
+      items: [
+        for (final value in fields)
+          DropdownMenuItem(
+            value: value,
+            child: Text(fieldLabel(value), overflow: TextOverflow.ellipsis),
+          ),
+      ],
+      onChanged: _saving
+          ? null
+          : (value) => setState(
+              () => change((field: value!, direction: rule.direction)),
+            ),
+    );
+    final direction = AppSelectionField<SaleSortDirection>(
+      key: ValueKey((label, rule.direction)),
+      label: 'sell_sort_direction',
+      initialValue: rule.direction,
+      isExpanded: true,
+      items: [
+        for (final value in SaleSortDirection.values)
+          DropdownMenuItem(
+            value: value,
+            child: Text(
+              'sell_sort_${value.name}'.tr,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+      ],
+      onChanged: _saving
+          ? null
+          : (value) =>
+                setState(() => change((field: rule.field, direction: value!))),
+    );
+    final actionsWidth = actions == null ? 0 : 48;
+    final fieldsWidth =
+        (MediaQuery.sizeOf(context).width - 32).clamp(0, 420) - 28;
+    if (fieldsWidth - actionsWidth <
+        MediaQuery.textScalerOf(context).scale(300)) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: [
+          if (actions == null)
+            field
+          else
+            Row(
+              children: [
+                Expanded(child: field),
+                actions,
+              ],
+            ),
+          direction,
+        ],
+      );
+    }
+    return Row(
+      spacing: 8,
+      children: [
+        Expanded(flex: 5, child: field),
+        Expanded(flex: 4, child: direction),
+        ?actions,
+      ],
+    );
+  }
+
+  String _folderFieldLabel(SaleFolderSort field) => field == SaleFolderSort.name
+      ? 'sell_sort_name'.tr
+      : 'sell_sort_sort_order'.tr;
+
+  String _productFieldLabel(SaleProductSort field) {
+    final group = widget.catalogMode == 'menu' ? 'menu' : 'category';
+    return switch (field) {
+      SaleProductSort.catalogGroup => 'sell_sort_$group'.tr,
+      SaleProductSort.catalogGroupSortOrder =>
+        'sell_sort_${group}_sort_order'.tr,
+      SaleProductSort.sortOrder => 'sell_sort_product_sort_order'.tr,
+      _ => 'sell_sort_${field.key}'.tr,
+    };
+  }
+
+  Iterable<SaleProductSort> get _unusedProductFields => SaleProductSort.values
+      .where((field) => !_productSort.any((rule) => rule.field == field));
+
+  Widget _productSortFields(int index) {
+    final rule = _productSort[index];
+    return _sortFields(
+      label: index == 0 ? 'sort_products_by' : 'sell_sort_then_by',
+      rule: rule,
+      fields: SaleProductSort.values.where(
+        (field) => field == rule.field || _unusedProductFields.contains(field),
+      ),
+      fieldLabel: _productFieldLabel,
+      change: (value) => _productSort[index] = value,
+      actions: _productSort.length == 1
+          ? null
+          : PopupMenuButton<int>(
+              enabled: !_saving,
+              tooltip: 'sell_sort_rule_actions'.tr,
+              onSelected: (destination) => setState(() {
+                final moved = _productSort.removeAt(index);
+                if (destination >= 0) _productSort.insert(destination, moved);
+              }),
+              itemBuilder: (_) => [
+                if (index > 0)
+                  PopupMenuItem(
+                    value: index - 1,
+                    child: Text('sell_sort_move_up'.tr),
+                  ),
+                if (index < _productSort.length - 1)
+                  PopupMenuItem(
+                    value: index + 1,
+                    child: Text('sell_sort_move_down'.tr),
+                  ),
+                PopupMenuItem(value: -1, child: Text('sell_sort_remove'.tr)),
+              ],
+            ),
+    );
+  }
 
   Widget _section(
     String title,
@@ -277,21 +417,40 @@ class _SaleScreenSettingDialogWidgetState
                       ? null
                       : (value) => setState(() => _language = value!),
                 ),
-                AppSelectionField<SaleProductSort>(
-                  label: 'sort_products_by',
-                  initialValue: _sort,
-                  isExpanded: true,
-                  items: [
-                    for (final sort in SaleProductSort.values)
-                      DropdownMenuItem(
-                        value: sort,
-                        child: Text('sell_sort_${sort.key}'.tr),
-                      ),
-                  ],
-                  onChanged: _saving
-                      ? null
-                      : (value) => setState(() => _sort = value!),
+                _sortFields(
+                  label: 'sell_sort_menus',
+                  rule: _menuSort,
+                  fields: SaleFolderSort.values,
+                  fieldLabel: _folderFieldLabel,
+                  change: (value) => _menuSort = value,
                 ),
+                _sortFields(
+                  label: 'sell_sort_categories',
+                  rule: _categorySort,
+                  fields: SaleFolderSort.values,
+                  fieldLabel: _folderFieldLabel,
+                  change: (value) => _categorySort = value,
+                ),
+              ]),
+              _section('sell_settings_product_sorting', Icons.sort, [
+                for (var index = 0; index < _productSort.length; index++)
+                  _productSortFields(index),
+                if (_unusedProductFields.isNotEmpty)
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: OutlinedButton.icon(
+                      onPressed: _saving
+                          ? null
+                          : () => setState(() {
+                              _productSort.add((
+                                field: _unusedProductFields.first,
+                                direction: SaleSortDirection.ascending,
+                              ));
+                            }),
+                      icon: const Icon(Icons.add),
+                      label: Text('sell_sort_add'.tr),
+                    ),
+                  ),
               ]),
               _section('sell_settings_product_cards', Icons.style_outlined, [
                 PriceColorPicker(

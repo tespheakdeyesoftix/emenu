@@ -164,7 +164,7 @@ export function useEmployeeProfile(
             if (!request.signal.aborted) managerLoading.value = false;
           }
         },
-        query ? 200 : 0,
+        0,
       );
       onCleanup(() => {
         clearTimeout(timer);

@@ -261,6 +261,7 @@ export type Product = {
   sortOrder?: number;
   isFeatured?: number | boolean;
   isAvailable?: number | boolean;
+  isActive?: number | boolean;
   allowDiscount?: number | boolean;
   allowChangePrice?: number | boolean;
   isOpenProduct?: number | boolean;
@@ -268,6 +269,7 @@ export type Product = {
   allowAppendQuantity?: number | boolean;
   isOpenQuantity?: number | boolean;
   isOpenPrice?: number | boolean;
+  allowSale?: number | boolean;
   requireSelectEmployee?: number | boolean;
   allowSendToKitchen?: number | boolean;
   printerIds?: string[];
@@ -935,6 +937,7 @@ export const useAdminStore = defineStore("admin", {
         sortOrder: Number(payload.sortOrder ?? 0),
         isFeatured: payload.isFeatured ? 1 : 0,
         isAvailable: payload.isAvailable === false ? 0 : 1,
+        isActive: payload.isActive === false || payload.isActive === 0 ? 0 : 1,
         allowDiscount: payload.allowDiscount === false || payload.allowDiscount === 0 ? 0 : 1,
         allowChangePrice: payload.allowChangePrice === false || payload.allowChangePrice === 0 ? 0 : 1,
         isOpenProduct: payload.isOpenProduct ? 1 : 0,
@@ -942,6 +945,7 @@ export const useAdminStore = defineStore("admin", {
         allowAppendQuantity: payload.allowAppendQuantity === false || payload.allowAppendQuantity === 0 ? 0 : 1,
         isOpenQuantity: payload.isOpenQuantity ? 1 : 0,
         isOpenPrice: payload.isOpenPrice ? 1 : 0,
+        allowSale: payload.allowSale === false || payload.allowSale === 0 ? 0 : 1,
         requireSelectEmployee: payload.requireSelectEmployee ? 1 : 0,
         allowSendToKitchen: payload.allowSendToKitchen ? 1 : 0,
         printerIds: payload.allowSendToKitchen ? [...(payload.printerIds ?? [])] : [],
@@ -986,6 +990,7 @@ export const useAdminStore = defineStore("admin", {
         });
       }
       this.notify("បានបន្ថែមមុខម្ហូប។");
+      return item;
     },
     async updateProduct(productId: string, payload: Partial<Product>) {
       const response = await this.request(`/api/admin/products/${productId}`, {

@@ -38,7 +38,8 @@
   </section>
 </template>
 <script setup lang="ts">
-import { Combobox, DatePicker, Select } from "frappe-ui";
+import Combobox from "../../../../components/DebouncedCombobox.vue";
+import { DatePicker, Select } from "frappe-ui";
 import { useSaleFormContext } from "../../composables/useSaleForm";
 const {
   t,

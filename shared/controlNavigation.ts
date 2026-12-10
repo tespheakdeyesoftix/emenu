@@ -5,10 +5,17 @@ export const controlModules = [
     id: "menu",
     label: "Menu",
     sections: [
-      ["overview", "catalog", "menus", "revenueGroups", "priceLists"],
+      ["overview", "catalog"],
       ["appearance", "banners", "qrDesigns"],
       ["reports"],
     ],
+    shortcuts: [{ page: "menus", after: "catalog" }],
+    additionalPages: [],
+  },
+  {
+    id: "products",
+    label: "Product Management",
+    sections: [["productOverview", "products", "productCategories", "menus", "revenueGroups", "priceLists"]],
     additionalPages: ["managePrices"],
   },
   {

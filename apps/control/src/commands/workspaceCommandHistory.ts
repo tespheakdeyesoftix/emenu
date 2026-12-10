@@ -73,7 +73,7 @@ export function workspaceCommandGroups(
     if (recent.length)
       return [{ id: "recent", label: labels.recent, commands: recent }];
     const preferred = [
-      "catalog",
+      "products",
       "new-product",
       "salesList",
       "new-sale",

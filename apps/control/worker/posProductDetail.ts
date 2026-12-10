@@ -17,10 +17,10 @@ export type ProductEditing = {
   publicMenuVersionStatement(db: D1Database, business: string): D1PreparedStatement;
 };
 
-const flags = ["allow_discount","allow_change_price","is_open_product","allow_free","allow_append_quantity","is_open_quantity","is_open_price","require_select_employee"];
+const flags = ["allow_discount","allow_change_price","is_open_product","allow_free","allow_append_quantity","is_open_quantity","is_open_price","require_select_employee","allow_sale"];
 const revisionFields = ["updated_at","code","name","name_km","name_en","name_zh","description","category_id","revenue_group",
   "unit","sort_order","rating","price_cents","max_price","portions_json","modifier_groups_json","image_url","primary_media_id",
-  "is_available","is_featured","allow_send_to_kitchen",...flags];
+  "is_available","is_active","is_featured","allow_send_to_kitchen",...flags];
 const scope = "business_id=p.business_id AND product_id=p.id";
 // Include linked rows because Admin can change a menu, printer, or price without touching products.updated_at.
 const revisionSql = `json_array(${revisionFields.map(f => "p."+f).join(",")},
@@ -130,6 +130,7 @@ export async function productDetail(request: Request, env: Env, ctx: PosContext,
       if (updates.code && await sql(db,"SELECT 1 FROM products WHERE business_id=? AND id<>? AND code=? COLLATE NOCASE",business,id,updates.code).first())
         conflict("This product code is already in use.");
       updates.is_available=flag(draft.is_available); updates.is_featured=flag(draft.is_featured);
+      if (Object.hasOwn(draft, "is_active")) updates.is_active=flag(draft.is_active);
       updates.category_id=recordId(draft.category_id,"category");
       if (!await sql(db,"SELECT 1 FROM categories WHERE business_id=? AND id=? AND (is_active=1 OR id=?)",business,updates.category_id,row.category_id).first()) invalid("Choose an active category");
       updates.revenue_group=await productRevenueGroup(db,business,draft.revenue_group,String(row.revenue_group));
@@ -165,7 +166,7 @@ export async function productDetail(request: Request, env: Env, ctx: PosContext,
     }
     case "pos":
       for (const key of flags) {
-        if (key === "require_select_employee" && !Object.hasOwn(draft, key)) continue;
+        if ((key === "require_select_employee" || key === "allow_sale") && !Object.hasOwn(draft, key)) continue;
         updates[key]=flag(draft[key]);
       }
       break;

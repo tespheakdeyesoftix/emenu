@@ -154,7 +154,8 @@
   </section>
 </template>
 <script setup lang="ts">
-import { Combobox, Button, LoadingText, Select, TextInput } from "frappe-ui";
+import Combobox from "../../../../components/DebouncedCombobox.vue";
+import { Button, LoadingText, Select, TextInput } from "frappe-ui";
 import { ChevronDown, ChevronUp, SlidersHorizontal } from "lucide-vue-next";
 import { useSaleFormContext } from "../../composables/useSaleForm";
 const {

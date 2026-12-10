@@ -60,6 +60,7 @@
 </template>
 
 <script lang="ts">
+import Combobox from "./DebouncedCombobox.vue";
 export type OrderFilters = {
   dateRange: DateRangeValue;
   branchId: string;
@@ -74,7 +75,7 @@ export type OrderFilterOptions = {
 </script>
 
 <script setup lang="ts">
-import { Button, Combobox, DateRangePicker, Icon, Select, type DateRangeValue, type SelectOption } from "frappe-ui";
+import { Button, DateRangePicker, Icon, Select, type DateRangeValue, type SelectOption } from "frappe-ui";
 import { computed, useId } from "vue";
 import { useI18n } from "vue-i18n";
 

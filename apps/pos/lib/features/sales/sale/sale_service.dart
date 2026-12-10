@@ -388,9 +388,23 @@ class SaleService extends GetxService {
   RxList<(LocalSale, SaleOutboxData)> get pending => register.pending;
   Json get context => register.context;
   Json get config => register.config;
-  List<Json> get products => _pricedProducts(
-    catalogNavigation.scopedProducts(jsonRows(catalog['products'])),
-  );
+  List<Json> get products =>
+      _pricedProducts(catalogNavigation.scopedProducts(_sellableProducts));
+
+  List<Json> get _sellableProducts => jsonRows(catalog['products']).where((
+    product,
+  ) {
+    // Older cached catalogs omit flags that default to enabled on the server.
+    final allowSale = product.containsKey('allow_sale')
+        ? product['allow_sale']
+        : true;
+    final isActive = product.containsKey('is_active')
+        ? product['is_active']
+        : true;
+    return (allowSale == true || allowSale == 1) &&
+        (isActive == true || isActive == 1);
+  }).toList();
+
   List<Json> get tables => register.tables;
   List<Json> get customers => register.customers;
   CustomerDirectory get customerDirectory => CustomerDirectory(customers);
@@ -579,11 +593,19 @@ class SaleService extends GetxService {
     return true;
   }
 
-  CatalogNavigation get catalogNavigation => CatalogNavigation(
-    catalog,
-    rootId: rootMenuId,
-    restrictToRoot: restrictToDefaultMenu,
-  );
+  CatalogNavigation get catalogNavigation {
+    final snapshot = catalog;
+    return CatalogNavigation(
+      snapshot,
+      rootId: rootMenuId,
+      restrictToRoot: restrictToDefaultMenu,
+      folderSort: screenSettings.value.sorting.folders(
+        snapshot['mode'] as String? ?? 'category',
+      ),
+      folderLanguage: Get.locale?.languageCode ?? 'km',
+    );
+  }
+
   String? get catalogMenuIssue => !restrictToDefaultMenu
       ? null
       : rootMenuId == null || rootMenuId!.isEmpty
@@ -702,7 +724,7 @@ class SaleService extends GetxService {
         cartPosition: settings.cartPosition.name,
         catalogWidth: settings.catalogWidth,
         productLanguage: settings.productLanguage.name,
-        productSort: settings.productSort.key,
+        catalogSorting: settings.sorting.encode(),
         productPriceColor: settings.productPriceColor,
         showSubmittedDeletions: settings.showSubmittedDeletions,
         showProductImages: settings.showProductImages,
@@ -729,7 +751,7 @@ class SaleService extends GetxService {
     final sectionIds = !favoritesOnly && term.isEmpty && section != null
         ? navigation.sectionIds(section)
         : null;
-    final source = jsonRows(catalog['products']);
+    final source = _sellableProducts;
     final favorites = favoritesOnly ? favoriteProductIds : null;
     final candidates = favorites != null
         ? source.where((product) => favorites.contains(product['id']))
@@ -753,7 +775,7 @@ class SaleService extends GetxService {
       final settings = screenSettings.value;
       navigation.sortProducts(
         filtered,
-        settings.productSort,
+        settings.sorting.products,
         settings.languageCode(Get.locale?.languageCode ?? 'km'),
         sectionId: term.isEmpty && !favoritesOnly ? section : null,
       );

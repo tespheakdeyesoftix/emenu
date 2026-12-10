@@ -19,6 +19,7 @@ import {
   sql,
   string,
 } from "./posApiCore";
+import { publicMenuVersionStatement } from "./catalogCache";
 
 export function taggedTable(value: unknown): TaggedDocumentTable {
   if (!taggedDocumentTables.includes(value as TaggedDocumentTable))
@@ -273,7 +274,10 @@ export async function manageDocumentTags(
     id,
     body.tag_ids,
   );
-  await db.batch(assignments.statements);
+  await db.batch([
+    ...assignments.statements,
+    ...(table === "products" ? [publicMenuVersionStatement(db, businessId)] : []),
+  ]);
   return respond({ tags: assignments.tags, tag_ids: assignments.tagIds });
 }
 

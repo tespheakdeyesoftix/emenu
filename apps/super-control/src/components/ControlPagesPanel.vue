@@ -218,6 +218,7 @@ const emit = defineEmits<{ saved: [settings: Settings] }>();
 const store = useSuperStore();
 const moduleIcons = {
   menu: Utensils,
+  products: Store,
   service: ClipboardList,
   selling: ShoppingCart,
   employees: ContactRound,

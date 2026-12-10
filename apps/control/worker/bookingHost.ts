@@ -190,7 +190,7 @@ async function readBookingCatalog(db: D1Database, business: string, branch: stri
       `${activeCatalogNodes("menu")}
  SELECT m.id AS menuId,coalesce(nullif(m.name_en,''),nullif(m.name_km,''),m.slug) AS menuName,p.id AS productId,p.name AS productName,p.code AS productCode,p.unit,
  p.modifier_groups_json AS groupsJson,p.portions_json AS portions,p.price_cents AS price FROM active_nodes JOIN menus m ON m.id=active_nodes.id JOIN menu_products mp ON mp.menu_id=m.id AND mp.business_id=m.business_id
- JOIN products p ON p.id=mp.product_id AND p.business_id=mp.business_id AND p.is_available=1
+ JOIN products p ON p.id=mp.product_id AND p.business_id=mp.business_id AND p.is_available=1 AND p.is_active=1
  WHERE NOT EXISTS(SELECT 1 FROM menu_product_exclusions x WHERE x.business_id=mp.business_id AND x.menu_id=m.id AND x.product_id=p.id)
  ${productIds ? "AND mp.product_id IN (SELECT value FROM json_each(?2))" : ""}
  ORDER BY m.sort_order,p.sort_order,p.name`,

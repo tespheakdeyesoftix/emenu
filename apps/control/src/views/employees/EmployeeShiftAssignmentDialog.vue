@@ -251,7 +251,8 @@
 </template>
 
 <script setup lang="ts">
-import { Alert, Button, Checkbox, Combobox, Select } from "frappe-ui";
+import Combobox from "../../components/DebouncedCombobox.vue";
+import { Alert, Button, Checkbox, Select } from "frappe-ui";
 import { useId } from "vue";
 import { useI18n } from "vue-i18n";
 import {

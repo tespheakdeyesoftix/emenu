@@ -6,10 +6,38 @@ import 'sale_screen_settings.dart';
 
 typedef _ProductSortKey = ({String label, String group});
 
+num? _sortOrder(Json? row) => switch (row?['sort_order']) {
+  final num order => order,
+  _ => null,
+};
+
+Comparator<Json> _sortComparator<T>(
+  List<Json> rows,
+  T? Function(Json, int) readKey,
+  Comparator<T> compare,
+  SaleSortDirection direction,
+) {
+  final keys = {
+    for (final (index, row) in rows.indexed) row['id']: readKey(row, index),
+  };
+  return (left, right) {
+    final a = keys[left['id']];
+    final b = keys[right['id']];
+    if (a == null) return b == null ? 0 : 1;
+    if (b == null) return -1;
+    return direction.apply(compare(a, b));
+  };
+}
+
 /// The cached catalog is a scoped tree; no requests are needed to open folders.
 class CatalogNavigation {
-  CatalogNavigation(Json catalog, {this.rootId, this.restrictToRoot = false})
-    : mode = catalog['mode'] as String? ?? 'category' {
+  CatalogNavigation(
+    Json catalog, {
+    this.rootId,
+    this.restrictToRoot = false,
+    SaleSortRule<SaleFolderSort>? folderSort,
+    String? folderLanguage,
+  }) : mode = catalog['mode'] as String? ?? 'category' {
     final source = jsonRows(catalog['nodes']);
     final allowed = <String>{};
     if (restrictToRoot && source.any((node) => node['id'] == rootId)) {
@@ -39,6 +67,26 @@ class CatalogNavigation {
       final parent = parentOf(node['id'] as String);
       (_childrenByParent[parent] ??= []).add(node);
     }
+    if (folderSort != null) {
+      for (final siblings in _childrenByParent.values) {
+        final compare = switch (folderSort.field) {
+          SaleFolderSort.sortOrder => _sortComparator<num>(
+            siblings,
+            (node, _) => _sortOrder(node),
+            (a, b) => a.compareTo(b),
+            folderSort.direction,
+          ),
+          SaleFolderSort.name => _sortComparator<String>(
+            siblings,
+            (node, _) =>
+                catalogLabel(node, language: folderLanguage).toLowerCase(),
+            compareNatural,
+            folderSort.direction,
+          ),
+        };
+        mergeSort(siblings, compare: compare);
+      }
+    }
   }
 
   final String mode;
@@ -55,51 +103,39 @@ class CatalogNavigation {
 
   List<Json> childrenOf(String? id) => _childrenByParent[id] ?? const [];
 
-  /// Group identities keep duplicate labels together. Ties within each group
-  /// retain catalog order, and unassigned products go last.
+  /// The next rule breaks ties. Complete ties retain the cached catalog order.
   void sortProducts(
     List<Json> products,
-    SaleProductSort sort,
+    List<SaleSortRule<SaleProductSort>> rules,
     String language, {
     String? sectionId,
   }) {
-    if (sort == SaleProductSort.sortOrder || products.length < 2) return;
+    if (products.length < 2 || rules.isEmpty) return;
 
     String label(Json row) =>
         catalogLabel(row, language: language).toLowerCase();
     int compareKeys(_ProductSortKey left, _ProductSortKey right) {
-      if (left.label.isEmpty != right.label.isEmpty) {
-        return left.label.isEmpty ? 1 : -1;
-      }
       final compared = compareNatural(left.label, right.label);
       return compared != 0 ? compared : left.group.compareTo(right.group);
-    }
-
-    _ProductSortKey firstKey(Iterable<_ProductSortKey> keys) {
-      var first = (label: '', group: '');
-      for (final key in keys) {
-        if (compareKeys(key, first) < 0) first = key;
-      }
-      return first;
     }
 
     final scope = mode == 'menu' && sectionId != null
         ? sectionIds(sectionId)
         : null;
     final ancestors = <String, Set<String>>{};
-    _ProductSortKey menuKey(Json product) {
+    final categories = <String, _ProductSortKey>{};
+    _ProductSortKey? resolveGroup(Json product) {
       if (mode != 'menu') {
-        final menus = jsonRows(product['menu_labels']);
-        final parents = {
-          for (final menu in menus)
-            for (final id in menu['ancestor_ids'] as List? ?? const [])
-              if (id is String) id,
-        };
-        return firstKey([
-          for (final menu in menus)
-            if (!parents.contains(menu['id']))
-              (label: label(menu), group: menu['id'] as String? ?? label(menu)),
-        ]);
+        final id = product['category_id'] as String?;
+        if (id == null) return null;
+        return categories.putIfAbsent(id, () {
+          final node = byId[id];
+          final cachedName = (product['category_name'] as String? ?? '').trim();
+          final name = node == null
+              ? (cachedName.isEmpty ? id : cachedName).toLowerCase()
+              : label(node);
+          return (label: name, group: id);
+        });
       }
       var ids = assignments(product).where(byId.containsKey).toSet();
       if (scope != null) {
@@ -119,37 +155,86 @@ class CatalogNavigation {
         );
       }
       // A shared parent assignment must not hide distinct child menus.
-      return firstKey([
-        for (final id in ids)
-          if (!parents.contains(id)) (label: label(byId[id]!), group: id),
-      ]);
+      return minBy(
+        [
+          for (final id in ids)
+            if (!parents.contains(id)) (label: label(byId[id]!), group: id),
+        ],
+        (key) => key,
+        compare: compareKeys,
+      );
     }
 
-    _ProductSortKey categoryKey(Json product) {
-      final id = product['category_id'] as String?;
-      final node = mode == 'category' ? byId[id] : null;
-      final name = node == null
-          ? (product['category_name'] as String? ?? '').trim().toLowerCase()
-          : label(node);
-      return (label: name, group: id ?? name);
+    final groups = <Object?, _ProductSortKey?>{};
+    _ProductSortKey? groupKey(Json product, int _) =>
+        groups.putIfAbsent(product['id'], () => resolveGroup(product));
+
+    Comparator<Json> groupOrderComparator(SaleSortDirection direction) {
+      final byOrder = _sortComparator<num>(
+        products,
+        (product, index) => _sortOrder(byId[groupKey(product, index)?.group]),
+        (a, b) => a.compareTo(b),
+        direction,
+      );
+      final byGroup = _sortComparator<_ProductSortKey>(
+        products,
+        groupKey,
+        compareKeys,
+        SaleSortDirection.ascending,
+      );
+      return (a, b) {
+        final order = byOrder(a, b);
+        // Resolve equal folder ranks before applying the next product rule.
+        return order != 0 ? order : byGroup(a, b);
+      };
     }
 
-    final keys = {
-      for (final product in products)
-        product['id']: switch (sort) {
-          SaleProductSort.category => categoryKey(product),
-          SaleProductSort.menu => menuKey(product),
-          SaleProductSort.productCode => (
-            label: (product['code']?.toString() ?? '').trim().toLowerCase(),
-            group: '',
+    final hasSortOrder = products.any((row) => row['sort_order'] is num);
+    final comparisons = [
+      for (final rule in rules)
+        switch (rule.field) {
+          SaleProductSort.catalogGroup => _sortComparator<_ProductSortKey>(
+            products,
+            groupKey,
+            compareKeys,
+            rule.direction,
           ),
-          SaleProductSort.productName => (label: label(product), group: ''),
-          SaleProductSort.sortOrder => (label: '', group: ''),
+          SaleProductSort.catalogGroupSortOrder => groupOrderComparator(
+            rule.direction,
+          ),
+          SaleProductSort.sortOrder => _sortComparator<num>(
+            products,
+            // Older offline snapshots preserve the server's order only.
+            (row, index) => hasSortOrder ? _sortOrder(row) : index,
+            (a, b) => a.compareTo(b),
+            rule.direction,
+          ),
+          SaleProductSort.productCode => _sortComparator<String>(
+            products,
+            (row, _) {
+              final code = (row['code']?.toString() ?? '').trim().toLowerCase();
+              return code.isEmpty ? null : code;
+            },
+            compareNatural,
+            rule.direction,
+          ),
+          SaleProductSort.productName => _sortComparator<String>(
+            products,
+            (row, _) => label(row),
+            compareNatural,
+            rule.direction,
+          ),
         },
-    };
+    ];
     mergeSort(
       products,
-      compare: (a, b) => compareKeys(keys[a['id']]!, keys[b['id']]!),
+      compare: (a, b) {
+        for (final compare in comparisons) {
+          final result = compare(a, b);
+          if (result != 0) return result;
+        }
+        return 0;
+      },
     );
   }
 

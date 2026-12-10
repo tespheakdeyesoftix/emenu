@@ -304,20 +304,23 @@ export function saleProductCommissionCases({
     const token = await start(await f.profile("Service counter"), f.discovery);
     const register = async (path, method, body, expected) =>
       status(await request(registerApi + path, token, method, body, randomUUID()), expected);
-    const createEmployee = (name, branch, allowPosAssignment) =>
+    const createEmployee = (name, branchIds, allowPosAssignment) =>
       request(employeeApi, f.token, "POST", {
-        employeeCode: name, employeeName: name, branchIds: [branch], allowPosAssignment,
+        employeeCode: name, employeeName: name, branchIds, primaryBranchId: branchIds[0], allowPosAssignment,
       }, randomUUID()).then(response => status(response, 201));
     const main = await prepare(
       "SELECT id FROM branches WHERE business_id=? AND is_default=1", f.business,
     ).first("id");
-    const [first, second, outside, disabled, absent, unmarked] = await Promise.all([
-      createEmployee("First therapist", f.branch, true),
-      createEmployee("Second therapist", f.branch, false),
-      createEmployee("Other branch therapist", main, true),
-      createEmployee("Receptionist", f.branch),
-      createEmployee("Absent therapist", f.branch, true),
-      createEmployee("Unmarked therapist", f.branch, true),
+    const [first, second, outside, disabled, absent, unmarked, priorAttendance, dayOff, elsewhere] = await Promise.all([
+      createEmployee("First therapist", [f.branch], true),
+      createEmployee("Second therapist", [f.branch], false),
+      createEmployee("Other branch therapist", [main], true),
+      createEmployee("Receptionist", [f.branch]),
+      createEmployee("Absent therapist", [f.branch], true),
+      createEmployee("Unmarked therapist", [f.branch], true),
+      createEmployee("Unscheduled therapist", [f.branch], true),
+      createEmployee("Day off therapist", [f.branch], true),
+      createEmployee("Multi-branch therapist", [f.branch, main], true),
     ]);
     const editEmployee = (id, body) => request(
       `${employeeApi}/${id}`, f.token, "PATCH", body,
@@ -329,32 +332,40 @@ export function saleProductCommissionCases({
     assert.equal(directory.employees.find(row => row.id === disabled.id).allowPosAssignment, false);
     await prepare("UPDATE products SET require_select_employee=1 WHERE id=?", f.product).run();
     const current = (await read(token, "/context")).local_date;
-    const markAttendance = async (employee, branch, mark, recorded = 1) => {
+    const markAttendance = async (employee, branch, mark, { recorded = 1, workDate = current, dayOff = 0 } = {}) => {
       const id = randomUUID();
       await prepare(
-        "INSERT INTO attendance(id,business_id,employee_id,branch_id,work_date,day_off,revision) VALUES (?,?,?,?,?,0,?)",
-        id, f.business, employee.id, branch, current, randomUUID(),
+        "INSERT INTO attendance(id,business_id,employee_id,branch_id,work_date,day_off,revision) VALUES (?,?,?,?,?,?,?)",
+        id, f.business, employee.id, branch, workDate, dayOff, randomUUID(),
       ).run();
+      if (dayOff) return;
       await prepare(
         "INSERT INTO attendance_shift(id,business_id,attendance_id,shift_id,shift_name,scheduled_start_at,scheduled_end_at,status,is_recorded) VALUES (?,?,?,?,?,?,?,?,?)",
         randomUUID(), f.business, id, "shift", "Service",
-        current + "T08:00:00Z", current + "T17:00:00Z", mark, recorded,
+        workDate + "T08:00:00Z", workDate + "T17:00:00Z", mark, recorded,
       ).run();
     };
+    const yesterday = new Date(Date.parse(current) - 86_400_000).toISOString().slice(0, 10);
     await Promise.all([
       markAttendance(first, f.branch, "present"),
       markAttendance(second, f.branch, "present"),
       markAttendance(disabled, f.branch, "present"),
       markAttendance(outside, main, "present"),
       markAttendance(absent, f.branch, "absent"),
-      markAttendance(unmarked, f.branch, "present", 0),
+      markAttendance(unmarked, f.branch, "absent", { recorded: 0 }),
+      markAttendance(priorAttendance, f.branch, "absent", { workDate: yesterday }),
+      markAttendance(dayOff, f.branch, "absent", { dayOff: 1 }),
+      markAttendance(elsewhere, main, "present"),
     ]);
     const rosterIds = roster => roster.employees.map(row => row.id);
     const context = await read(token, "/context");
     assert.equal(context.employee_assignment.branch_id, f.branch);
     assert.equal(context.employee_assignment.work_date, current);
-    assert.deepEqual(rosterIds(context.employee_assignment), [first.id, second.id]);
-    assert.equal(context.employee_assignment.employees[0].attendance_status, "present");
+    const eligible = [first.id, second.id, unmarked.id, priorAttendance.id];
+    assert.deepEqual(rosterIds(context.employee_assignment), eligible);
+    assert.deepEqual(context.employee_assignment.employees.map(row => row.attendance_status), [
+      "present", "present", "unrecorded", "unrecorded",
+    ]);
     assert.equal(context.employee_assignment.employees[0].allow_pos_assignment, 1);
     assert.equal((await request(registerApi + "/employee-assignments/" + first.id + "/photo", token)).status, 204);
     const image = Buffer.from(
@@ -370,7 +381,9 @@ export function saleProductCommissionCases({
     assert.equal(photo.headers.get("cache-control"), "private, no-store");
     assert.deepEqual(Buffer.from(await photo.arrayBuffer()), image);
     assert.equal((await read(token, "/employee-assignments")).employees[0].has_photo, true);
-    for (const unavailable of [disabled, outside, absent, unmarked])
+    for (const available of [unmarked, priorAttendance])
+      assert.equal((await request(registerApi + "/employee-assignments/" + available.id + "/photo", token)).status, 204);
+    for (const unavailable of [disabled, outside, absent, dayOff, elsewhere])
       assert.equal((await request(registerApi + "/employee-assignments/" + unavailable.id + "/photo", token)).status, 404);
 
     const rate = (employee, type = "standard_rate", amount = 425, note = null) => ({
@@ -382,14 +395,14 @@ export function saleProductCommissionCases({
     const opened = await register("/sales/" + busyBill + "/submit", "POST", {
       lines: [{ ...f.line, line_key: "busy-service", commissions: [commissions[0]] }],
     }, 201);
-    assert.deepEqual(rosterIds(await read(token, "/employee-assignments")), [second.id]);
+    assert.deepEqual(rosterIds(await read(token, "/employee-assignments")), eligible.slice(1));
     const editing = "/employee-assignments?sale_id=" + busyBill;
-    assert.deepEqual(rosterIds(await read(token, editing + "&line_key=busy-service")), [first.id, second.id]);
-    assert.deepEqual(rosterIds(await read(token, editing + "&line_key=other-service")), [second.id]);
+    assert.deepEqual(rosterIds(await read(token, editing + "&line_key=busy-service")), eligible);
+    assert.deepEqual(rosterIds(await read(token, editing + "&line_key=other-service")), eligible.slice(1));
     await register("/sales/" + busyBill + "/cancel", "POST", {
       revision: opened.revision, reason: "Service cancelled",
     }, 200);
-    assert.deepEqual(rosterIds(await read(token, "/employee-assignments")), [first.id, second.id]);
+    assert.deepEqual(rosterIds(await read(token, "/employee-assignments")), eligible);
     const id = randomUUID();
     const draft = { lines: [{ ...f.line, line_key: "massage" }] };
     const held = await write(token, `/sales/${id}/submit`, draft);

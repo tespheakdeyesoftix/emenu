@@ -295,8 +295,9 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
     };
     final employees = jsonRows(_directory['employees']).where((row) {
       final key = '${row['name']} ${row['code'] ?? ''}'.toLowerCase();
+      final attendance = row['attendance_status'];
       return row['allow_pos_assignment'] == 1 &&
-          row['attendance_status'] == 'present' &&
+          (attendance == 'present' || attendance == 'unrecorded') &&
           !assigned.contains(row['id']) &&
           key.contains(_query);
     }).toList();

@@ -954,6 +954,8 @@ void main() {
       final more = tester.getRect(find.byTooltip('cart_more'.tr));
       expect(quantity.left - price.right, closeTo(6, .1));
       expect(more.right, closeTo(width, 4));
+      expect(price.height, lessThanOrEqualTo(34));
+      expect(more.height, lessThanOrEqualTo(34));
       if (locale.languageCode == 'en') {
         for (final control in [quantity, reorder, delete, more]) {
           expect(control.center.dy, closeTo(price.center.dy, .1));

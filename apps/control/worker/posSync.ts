@@ -577,6 +577,7 @@ const PRODUCT_FIELDS = [
   "rating",
   "isFeatured",
   "isAvailable",
+  "isActive",
   "sortOrder",
   "createdAt",
   "priceEntries",
@@ -818,6 +819,9 @@ function productsForSync(
       is_available: has(row, "isAvailable")
         ? flag(row.isAvailable, `${field}.isAvailable`)
         : (old.is_available ?? 1),
+      is_active: has(row, "isActive")
+        ? flag(row.isActive, `${field}.isActive`)
+        : (old.is_active ?? 1),
       sort_order: has(row, "sortOrder")
         ? sortOrder(row.sortOrder)
         : (old.sort_order ?? 0),
@@ -1789,6 +1793,7 @@ export async function handlePosSync(
         "rating",
         "is_featured",
         "is_available",
+        "is_active",
         "sort_order",
         "created_at",
         "pos_source_updated_at",

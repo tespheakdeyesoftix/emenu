@@ -93,7 +93,7 @@
               <div v-else class="flex items-center gap-1">
                 <MobileWorkspaceRow
                   :route="workspacePageRoute(page, group.id, true)"
-                  :label="t(`nav.${page}`)"
+                  :label="t(page === 'menus' && group.id === 'menu' ? 'nav.menuPage' : `nav.${page}`)"
                   :icon="pageNavigation[page].icon"
                   class="min-w-0 flex-1"
                   @click="navigate"

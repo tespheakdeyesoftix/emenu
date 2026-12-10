@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:ui' show PointerDeviceKind;
 
 import '../../../../core/currency_format.dart';
 import '../../../../helpers/helper.dart';
@@ -47,11 +48,14 @@ class CartItemRow extends StatelessWidget {
   final ValueChanged<String>? onRemoveEmployee;
   final bool showProductImage;
 
+  static const _quantityHeight = 28.0;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final type = theme.textTheme;
+    final scroll = ScrollConfiguration.of(context);
     final assignments = <String, List<EmployeeCommission>>{};
     for (final commission in line.commissions ?? const <EmployeeCommission>[]) {
       (assignments[commission.employeeId] ??= []).add(commission);
@@ -64,7 +68,7 @@ class CartItemRow extends StatelessWidget {
         : catalogLabel(portion);
     return Card(
       clipBehavior: Clip.antiAlias,
-      margin: const EdgeInsets.only(bottom: 8),
+      margin: const EdgeInsets.only(bottom: 4),
       elevation: 0,
       color: selected ? colors.primaryContainer : colors.surface,
       shape: RoundedRectangleBorder(
@@ -81,16 +85,16 @@ class CartItemRow extends StatelessWidget {
             child: InkWell(
               onTap: line.voided ? null : onSelect,
               child: Padding(
-                padding: const EdgeInsets.all(10),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 9,
+                  spacing: 6,
                   children: [
                     if (showProductImage)
                       ClipRRect(
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(8),
                         child: SizedBox.square(
-                          dimension: 42,
+                          dimension: 32,
                           child: NetworkCachedImageWidget(
                             imageUrl: line.product['image_url']?.toString(),
                             cacheWidth: 96,
@@ -101,7 +105,7 @@ class CartItemRow extends StatelessWidget {
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: 3,
+                        spacing: 2,
                         children: [
                           Text(
                             code == null || code.isEmpty || code == name
@@ -110,8 +114,9 @@ class CartItemRow extends StatelessWidget {
                             style: type.titleSmall,
                           ),
                           Wrap(
-                            spacing: 4,
-                            runSpacing: 3,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 5,
+                            runSpacing: 2,
                             children: [
                               _tag(
                                 context,
@@ -131,15 +136,15 @@ class CartItemRow extends StatelessWidget {
                                   'cart_free'.tr,
                                   color: AppColors.success,
                                 ),
+                              Text(
+                                '${line.quantity} × ${line.unit.toMinorCurrency(currency)}',
+                                style: type.labelSmall?.copyWith(
+                                  color: selected
+                                      ? colors.onPrimaryContainer
+                                      : colors.onSurfaceVariant,
+                                ),
+                              ),
                             ],
-                          ),
-                          Text(
-                            '${line.quantity} × ${line.unit.toMinorCurrency(currency)}',
-                            style: type.bodySmall?.copyWith(
-                              color: selected
-                                  ? colors.onPrimaryContainer
-                                  : colors.onSurfaceVariant,
-                            ),
                           ),
                           if (line.modifiers.isNotEmpty)
                             Text(
@@ -190,11 +195,12 @@ class CartItemRow extends StatelessWidget {
                       constraints: const BoxConstraints(maxWidth: 128),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
-                        spacing: 4,
+                        spacing: 2,
                         children: [
                           Text(
                             amountAfterDiscount.toMinorCurrency(currency),
-                            style: type.titleMedium?.copyWith(
+                            style: type.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
                               decoration: line.voided
                                   ? TextDecoration.lineThrough
                                   : null,
@@ -224,7 +230,7 @@ class CartItemRow extends StatelessWidget {
                                       child: ConstrainedBox(
                                         constraints: const BoxConstraints(
                                           minWidth: 20,
-                                          minHeight: 32,
+                                          minHeight: _quantityHeight,
                                         ),
                                         child: Center(
                                           widthFactor: 1,
@@ -258,19 +264,27 @@ class CartItemRow extends StatelessWidget {
           ),
           if (assignments.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(10, 0, 10, 4),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 4,
-                children: [
-                  for (final rows in assignments.values)
-                    _employeeRow(context, rows),
-                ],
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 3),
+              child: ScrollConfiguration(
+                behavior: scroll.copyWith(
+                  dragDevices: {...scroll.dragDevices, PointerDeviceKind.mouse},
+                ),
+                child: SingleChildScrollView(
+                  key: const ValueKey('cart-employee-assignments'),
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    spacing: 4,
+                    children: [
+                      for (final rows in assignments.values)
+                        _employeeChip(context, rows),
+                    ],
+                  ),
+                ),
               ),
             ),
           if (actions != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+              padding: const EdgeInsets.fromLTRB(6, 0, 6, 5),
               child: actions,
             ),
         ],
@@ -278,64 +292,84 @@ class CartItemRow extends StatelessWidget {
     );
   }
 
-  Widget _employeeRow(BuildContext context, List<EmployeeCommission> rows) {
+  Widget _employeeChip(BuildContext context, List<EmployeeCommission> rows) {
     final employee = rows.first;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final remove = selected ? onRemoveEmployee : null;
+    final rates = [
+      for (final row in rows)
+        [
+          if (row.type == CommissionRateType.overtime) 'commission_ot_short'.tr,
+          row.rate.toMinorCurrency(currency),
+        ].join(' '),
+    ].join(' · ');
+    final details = [
+      employee.employeeName,
+      for (final row in rows)
+        [
+          row.type.label.tr,
+          row.rate.toMinorCurrency(currency),
+          if (row.durationMinutes case final minutes?)
+            'commission_duration_minutes'.trParams({'count': '$minutes'}),
+        ].join(' · '),
+    ].join('\n');
     return Material(
       key: ValueKey('cart-employee-${employee.employeeId}'),
       color: colors.surfaceContainerLow,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: colors.outlineVariant),
-      ),
+      shape: StadiumBorder(side: BorderSide(color: colors.outlineVariant)),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        padding: EdgeInsetsDirectional.fromSTEB(
+          8,
+          3,
+          remove == null ? 8 : 3,
+          3,
+        ),
         child: Row(
-          spacing: 8,
+          mainAxisSize: MainAxisSize.min,
+          spacing: 6,
           children: [
             EmployeeAvatar(
               name: employee.employeeName,
               photo: employeePhoto?.call(employee.employeeId),
-              size: 28,
+              size: 22,
             ),
-            Expanded(
-              flex: 3,
-              child: Text(
-                employee.employeeName,
-                style: theme.textTheme.labelMedium,
-              ),
-            ),
-            Expanded(
-              flex: 4,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
+            Tooltip(
+              message: details,
+              child: Row(
                 mainAxisSize: MainAxisSize.min,
+                spacing: 6,
                 children: [
-                  for (final row in rows)
-                    Text(
-                      [
-                        row.type.label.tr,
-                        row.rate.toMinorCurrency(currency),
-                        if (row.durationMinutes case final minutes?)
-                          'commission_duration_minutes'.trParams({
-                            'count': '$minutes',
-                          }),
-                      ].join(' · '),
-                      textAlign: TextAlign.end,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 120),
+                    child: Text(
+                      employee.employeeName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium,
                     ),
+                  ),
+                  Text(
+                    rates,
+                    maxLines: 1,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
                 ],
               ),
             ),
-            if (selected && onRemoveEmployee != null)
+            if (remove != null)
               IconButton(
                 tooltip: 'remove'.tr,
-                onPressed: () => onRemoveEmployee!(employee.employeeId),
+                onPressed: () => remove(employee.employeeId),
                 icon: const Icon(Icons.close, size: 16),
-                visualDensity: VisualDensity.compact,
+                style: IconButton.styleFrom(
+                  minimumSize: Size.zero,
+                  fixedSize: const Size.square(36),
+                  padding: EdgeInsets.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
               ),
           ],
         ),
@@ -346,7 +380,7 @@ class CartItemRow extends StatelessWidget {
   Widget _step(int delta) => IconButton(
     style: IconButton.styleFrom(
       minimumSize: Size.zero,
-      fixedSize: const Size.square(32),
+      fixedSize: const Size.square(_quantityHeight),
       visualDensity: VisualDensity.standard,
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     ),
@@ -364,10 +398,10 @@ class CartItemRow extends StatelessWidget {
       DecoratedBox(
         decoration: BoxDecoration(
           color: color ?? Theme.of(context).colorScheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(7),
+          borderRadius: BorderRadius.circular(6),
         ),
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 7),
+          padding: const EdgeInsets.symmetric(vertical: 1, horizontal: 5),
           child: Text(
             label,
             style: Theme.of(context).textTheme.labelSmall?.copyWith(

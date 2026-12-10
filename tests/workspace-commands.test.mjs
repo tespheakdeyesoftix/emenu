@@ -169,13 +169,15 @@ test("search covers every available page and real creation/tool action, without 
   );
   assert.ok(
     commands.every((c) =>
-      ["menu", "service", "selling", "business"].includes(c.module),
+      ["menu", "products", "service", "selling", "employees", "business"].includes(c.module),
     ),
   );
   for (const [action] of workspaceActionDefinitions) {
     const files = {
-      catalog: "views/CatalogView.vue",
-      menus: "views/MenusView.vue",
+      catalog: "views/product_managements/CatalogView.vue",
+      products: "views/product_managements/composables/useProducts.ts",
+      productCategories: "views/product_managements/composables/useProductCategories.ts",
+      menus: "views/product_managements/MenusView.vue",
       salesList: "views/sales/composables/useSalesList.ts",
       bookings: "views/bookings/BookingWorkspace.vue",
       tables: "components/TableManager.vue",
@@ -186,9 +188,9 @@ test("search covers every available page and real creation/tool action, without 
       printers: "views/PrintersView.vue",
       posCustomers: "views/PosCustomersView.vue",
       documentSeries: "views/DocumentSeriesView.vue",
-      revenueGroups: "views/RevenueGroupsView.vue",
+      revenueGroups: "views/product_managements/RevenueGroupsView.vue",
       deliveryCompanies: "views/DeliveryCompaniesView.vue",
-      priceLists: "views/PriceListsView.vue",
+      priceLists: "views/product_managements/PriceListsView.vue",
       posSaleTypes: "views/PosSaleTypesView.vue",
       posPaymentTypes: "views/PosPaymentTypesView.vue",
       banners: "views/BannersView.vue",

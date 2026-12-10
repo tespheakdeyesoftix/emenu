@@ -291,16 +291,8 @@
 </template>
 
 <script setup lang="ts">
-import {
-  Alert,
-  Badge,
-  Button,
-  Combobox,
-  LoadingText,
-  Select,
-  Textarea,
-  TextInput,
-} from "frappe-ui";
+import Combobox from "../../components/DebouncedCombobox.vue";
+import { Alert, Badge, Button, LoadingText, Select, Textarea, TextInput } from "frappe-ui";
 import { useI18n } from "vue-i18n";
 import DateFilter from "../../components/DateFilter.vue";
 import ModalPanel from "../../components/ModalPanel.vue";

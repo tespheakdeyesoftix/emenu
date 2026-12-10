@@ -86,7 +86,8 @@
 </template>
 
 <script setup lang="ts">
-import { Button, Combobox, DateRangePicker, Select } from "frappe-ui";
+import Combobox from "../../../components/DebouncedCombobox.vue";
+import { Button, DateRangePicker, Select } from "frappe-ui";
 import { ArrowDownUp, CalendarDays } from "lucide-vue-next";
 import { useI18n } from "vue-i18n";
 import {

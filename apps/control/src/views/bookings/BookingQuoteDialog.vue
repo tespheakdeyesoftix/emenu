@@ -1,14 +1,7 @@
 <script setup lang="ts">
+import Combobox from "../../components/DebouncedCombobox.vue";
 import { ref } from "vue";
-import {
-  Alert,
-  Button,
-  Checkbox,
-  Combobox,
-  MultiSelect,
-  Select,
-  TextInput,
-} from "frappe-ui";
+import { Alert, Button, Checkbox, MultiSelect, Select, TextInput } from "frappe-ui";
 import ModalPanel from "../../components/ModalPanel.vue";
 import type {
   BookingCatalogItem,

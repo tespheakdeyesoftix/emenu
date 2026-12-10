@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 enum ProductCardLayout { imageTop, imageLeft }
@@ -6,13 +8,113 @@ enum SaleProductLanguage { auto, en, km }
 
 enum SaleProductSort {
   sortOrder('sort_order'),
-  category('category'),
-  menu('menu'),
+  catalogGroup('catalog_group'),
+  catalogGroupSortOrder('catalog_group_sort_order'),
   productCode('product_code'),
   productName('product_name');
 
   const SaleProductSort(this.key);
   final String key;
+}
+
+enum SaleFolderSort { sortOrder, name }
+
+enum SaleSortDirection {
+  ascending,
+  descending;
+
+  int apply(int comparison) => this == ascending ? comparison : -comparison;
+}
+
+typedef SaleSortRule<T extends Enum> = ({T field, SaleSortDirection direction});
+
+class SaleCatalogSorting {
+  const SaleCatalogSorting({
+    this.menus = defaultFolders,
+    this.categories = defaultFolders,
+    this.products = defaultProducts,
+  });
+
+  static const SaleSortRule<SaleFolderSort> defaultFolders = (
+    field: SaleFolderSort.sortOrder,
+    direction: SaleSortDirection.ascending,
+  );
+  static const List<SaleSortRule<SaleProductSort>> defaultProducts = [
+    (field: SaleProductSort.sortOrder, direction: SaleSortDirection.ascending),
+  ];
+
+  final SaleSortRule<SaleFolderSort> menus, categories;
+  final List<SaleSortRule<SaleProductSort>> products;
+
+  SaleSortRule<SaleFolderSort> folders(String mode) =>
+      mode == 'menu' ? menus : categories;
+
+  String encode() {
+    Map<String, String> encodeRule(SaleSortRule<Enum> rule) => {
+      'field': rule.field.name,
+      'direction': rule.direction.name,
+    };
+    return jsonEncode({
+      'menus': encodeRule(menus),
+      'categories': encodeRule(categories),
+      'products': products.map(encodeRule).toList(),
+    });
+  }
+
+  factory SaleCatalogSorting.fromStorage(Object? stored, Object? legacy) {
+    Map? data;
+    if (stored is String) {
+      try {
+        final decoded = jsonDecode(stored);
+        if (decoded is Map) data = decoded;
+      } on FormatException {
+        // Use the existing preference when stored sorting is unreadable.
+      }
+    }
+
+    SaleSortRule<T>? readRule<T extends Enum>(Object? value, List<T> fields) {
+      if (value is! Map) return null;
+      final field = fields
+          .where((field) => field.name == value['field'])
+          .firstOrNull;
+      final direction = SaleSortDirection.values
+          .where((direction) => direction.name == value['direction'])
+          .firstOrNull;
+      return field == null || direction == null
+          ? null
+          : (field: field, direction: direction);
+    }
+
+    final rules = <SaleSortRule<SaleProductSort>>[];
+    final fields = <SaleProductSort>{};
+    if (data?['products'] case final List entries) {
+      for (final entry in entries) {
+        final rule = readRule(entry, SaleProductSort.values);
+        if (rule != null && fields.add(rule.field)) rules.add(rule);
+      }
+    }
+    final legacyField = legacy == 'category' || legacy == 'menu'
+        ? SaleProductSort.catalogGroup
+        : SaleProductSort.values
+              .where((field) => field.key == legacy)
+              .firstOrNull;
+    return SaleCatalogSorting(
+      menus: readRule(data?['menus'], SaleFolderSort.values) ?? defaultFolders,
+      categories:
+          readRule(data?['categories'], SaleFolderSort.values) ??
+          defaultFolders,
+      products: List.unmodifiable(
+        rules.isNotEmpty
+            ? rules
+            : [
+                (
+                  field: legacyField ?? SaleProductSort.sortOrder,
+                  direction: SaleSortDirection.ascending,
+                ),
+              ],
+      ),
+    );
+  }
 }
 
 enum SaleScreenLayout {
@@ -34,7 +136,7 @@ class SaleScreenSettings {
     this.orderProductListWidth = defaultWidth,
     this.catalogWidth = defaultCatalogWidth,
     this.productLanguage = SaleProductLanguage.auto,
-    this.productSort = SaleProductSort.sortOrder,
+    this.sorting = const SaleCatalogSorting(),
     this.productPriceColor,
     this.productNameSize = 14,
     this.productPriceSize = 16,
@@ -59,7 +161,7 @@ class SaleScreenSettings {
   final int orderProductListWidth;
   final int catalogWidth;
   final SaleProductLanguage productLanguage;
-  final SaleProductSort productSort;
+  final SaleCatalogSorting sorting;
   final String? productPriceColor;
   final bool showProductImages;
   final bool showSubmittedDeletions;
@@ -79,9 +181,10 @@ class SaleScreenSettings {
     final width = data?['order_product_list_width'];
     final catalogWidth = data?['catalog_width'];
     return SaleScreenSettings(
-      productSort: SaleProductSort.values
-          .where((sort) => sort.key == data?['product_sort'])
-          .firstOrNull ?? SaleProductSort.sortOrder,
+      sorting: SaleCatalogSorting.fromStorage(
+        data?['catalog_sorting'],
+        data?['product_sort'],
+      ),
       showSubmittedDeletions: data?['show_submitted_deletions'] != false,
       showProductImages: data?['show_product_images'] != false,
       confirmSubmitOrder: confirmSubmitOrder,

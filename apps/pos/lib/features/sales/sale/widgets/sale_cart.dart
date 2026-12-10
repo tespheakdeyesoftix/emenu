@@ -306,13 +306,13 @@ class _CartGroupState extends State<_CartGroup> {
     final cartColors = CartColors.of(context);
     final ink = cartColors.onOrderHeader;
     final header = Padding(
-      padding: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.only(bottom: 2),
       child: Semantics(
         button: true,
         expanded: expanded,
         child: Material(
           color: cartColors.orderHeader,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(6),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: () {
@@ -322,15 +322,17 @@ class _CartGroupState extends State<_CartGroup> {
               setState(() => expanded = !expanded);
             },
             child: Container(
-              constraints: const BoxConstraints(minHeight: 30),
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              constraints: const BoxConstraints(minHeight: 24),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               child: Row(
-                spacing: 6,
+                spacing: 5,
                 children: [
-                  Icon(Icons.receipt_long_outlined, color: ink, size: 15),
+                  Icon(Icons.receipt_long_outlined, color: ink, size: 13),
                   Expanded(
                     child: Text(
                       label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.labelMedium?.copyWith(
                         color: ink,
                         fontWeight: FontWeight.w600,
@@ -340,7 +342,7 @@ class _CartGroupState extends State<_CartGroup> {
                   Icon(
                     expanded ? Icons.expand_less : Icons.expand_more,
                     color: ink,
-                    size: 18,
+                    size: 16,
                   ),
                 ],
               ),

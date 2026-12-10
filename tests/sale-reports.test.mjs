@@ -164,14 +164,14 @@ test("Top Sale headings and exports reflect the selected grouping and limit", ()
 });
 
 test('Price Lists shortcuts keep page permissions and cannot resurrect a hidden Selling module', () => {
-  const menu = navigation.controlModuleSections('menu').flat();
+  const menu = navigation.controlModuleSections('products').flat();
   const selling = navigation.controlModuleSections('selling').flat();
   assert.equal(menu[menu.indexOf('revenueGroups') + 1], 'priceLists');
   assert.equal(selling[selling.indexOf('posSaleTypes') + 1], 'priceLists');
-  assert.equal(navigation.controlModulePages('menu').filter(page => page === 'priceLists').length, 1);
+  assert.equal(navigation.controlModulePages('products').filter(page => page === 'priceLists').length, 1);
   assert.equal(navigation.controlModulePages('selling').includes('priceLists'), false);
   assert.equal(navigation.hiddenModulePages(['selling']).includes('priceLists'), false);
-  assert.equal(navigation.hiddenModulePages(['menu']).includes('priceLists'), true);
+  assert.equal(navigation.hiddenModulePages(['products']).includes('priceLists'), true);
   assert.deepEqual(navigation.controlModuleSections('selling', page => page === 'priceLists'), []);
   assert.deepEqual(navigation.controlModuleSections('selling', page => page === 'posProfiles' || page === 'priceLists'), [['posProfiles', 'priceLists']]);
   assert.equal(navigation.controlModuleSections('selling', page => page !== 'priceLists').flat().includes('priceLists'), false);

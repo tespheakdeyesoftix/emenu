@@ -5698,6 +5698,7 @@ test("preserves omitted fields, supports explicit clearing, and updates Normal R
     description: "Keep me",
     name_zh: "咖啡",
     is_featured: true,
+    is_active: false,
     rating: 4.5,
   });
   await expectStatus(await sync(first), 200);
@@ -5715,6 +5716,7 @@ test("preserves omitted fields, supports explicit clearing, and updates Normal R
   assert.equal(row.description, "Keep me");
   assert.equal(row.image_url, "https://pos.example/coffee.webp");
   assert.equal(row.is_featured, 1);
+  assert.equal(row.is_active, 0);
   assert.equal(row.rating, null);
   assert.equal(
     await db
@@ -5728,9 +5730,10 @@ test("preserves omitted fields, supports explicit clearing, and updates Normal R
   const third = payload({
     categories: [],
     source_updated_at: "2026-11-07T02:00:00Z",
-    products: [{ id: PRODUCT, image_url: null, is_available: false }],
+    products: [{ id: PRODUCT, image_url: null, is_available: false, is_active: true }],
   });
   await expectStatus(await sync(third), 200);
+  assert.equal(await db.prepare("SELECT is_active FROM products WHERE id=?").bind(PRODUCT).first("is_active"), 1);
   assert.equal(
     await db
       .prepare("SELECT image_url FROM products WHERE id=?")

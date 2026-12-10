@@ -286,8 +286,11 @@ void main() {
       ]);
       final ann = find.byKey(const ValueKey('cart-employee-ann'));
       expect(ann, findsOneWidget);
-      expect(find.text(r'Standard rate · $1.00 · 60 min'), findsOneWidget);
-      expect(find.text(r'OT rate · $1.75 · 60 min'), findsOneWidget);
+      expect(
+        find.byTooltip('Ann\nStandard rate · \$1.00 · 60 min'),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('Dan\nOT rate · \$1.75 · 60 min'), findsOneWidget);
       final remove = find.descendant(
         of: ann,
         matching: find.byTooltip('Remove'),
@@ -354,9 +357,13 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('full-width cart rows put avatars and rates on opposite sides', (
+  testWidgets('cart employee chips share one row and scroll at narrow widths', (
     tester,
   ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(450, 800);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     final photo = Future.value(base64Decode(employeePhotoPng));
     await tester.pumpWidget(
       GetMaterialApp(
@@ -366,7 +373,7 @@ void main() {
           body: Align(
             alignment: Alignment.topLeft,
             child: SizedBox(
-              width: 285,
+              width: 420,
               child: CartItemRow(
                 line: const CartLine(
                   serviceProduct,
@@ -409,6 +416,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    final assignments = find.byKey(const ValueKey('cart-employee-assignments'));
     final ann = find.byKey(const ValueKey('cart-employee-ann'));
     final dan = find.byKey(const ValueKey('cart-employee-dan'));
     expect(ann, findsOneWidget);
@@ -417,22 +425,41 @@ void main() {
       findsOneWidget,
     );
     expect(find.descendant(of: dan, matching: find.text('D')), findsOneWidget);
-    final standard = find.text(r'Standard rate · $5.00 · 60 min');
-    expect(standard, findsOneWidget);
-    final cardWidth = tester.getSize(find.byType(CartItemRow)).width;
-    expect(tester.getSize(ann).width, closeTo(cardWidth - 20, .1));
-    expect(tester.getSize(dan).width, tester.getSize(ann).width);
+    expect(find.text(r'$5.00 · OT $7.25'), findsOneWidget);
     expect(
-      tester.getTopLeft(standard).dx,
-      greaterThan(tester.getTopLeft(find.text('Ann')).dx),
+      find.byTooltip(
+        'Ann\nStandard rate · \$5.00 · 60 min\nOT rate · \$7.25 · 90 min',
+      ),
+      findsOneWidget,
     );
     expect(
-      tester.getTopRight(standard).dx,
-      closeTo(tester.getTopRight(ann).dx - 8, .1),
+      find.descendant(of: dan, matching: find.text(r'$5.00')),
+      findsOneWidget,
     );
-    expect(find.text(r'OT rate · $7.25 · 90 min'), findsOneWidget);
-    expect(find.text(r'Standard rate · $5.00'), findsOneWidget);
+    expect(tester.getCenter(ann).dy, closeTo(tester.getCenter(dan).dy, .1));
+    expect(tester.getTopLeft(dan).dx, greaterThan(tester.getTopRight(ann).dx));
+    final wideViewport = tester.getRect(assignments);
+    expect(
+      wideViewport.contains(tester.getCenter(dan)),
+      isTrue,
+      reason:
+          'Employee chip ${tester.getRect(dan)} should fit in $wideViewport',
+    );
     expect(find.byTooltip('Remove'), findsNothing);
+
+    tester.view.physicalSize = const Size(210, 800);
+    await tester.pumpAndSettle();
+    final viewport = tester.getRect(assignments);
+    expect(tester.getRect(dan).right, greaterThan(viewport.right));
+    for (var drag = 0; drag < 2; drag++) {
+      await tester.dragFrom(
+        viewport.centerRight - const Offset(8, 0),
+        Offset(16 - viewport.width, 0),
+      );
+      await tester.pumpAndSettle();
+    }
+    expect(viewport.contains(tester.getCenter(dan)), isTrue);
+    expect(tester.getCenter(ann).dy, closeTo(tester.getCenter(dan).dy, .1));
     expect(tester.takeException(), isNull);
   });
 
@@ -477,6 +504,12 @@ void main() {
                   'allow_pos_assignment': 1,
                 },
                 {
+                  'id': 'unmarked',
+                  'name': 'Unmarked',
+                  'attendance_status': 'unrecorded',
+                  'allow_pos_assignment': 1,
+                },
+                {
                   'id': 'disabled',
                   'name': 'Disabled',
                   'attendance_status': 'present',
@@ -506,6 +539,7 @@ void main() {
       expect(find.text('A'), findsOneWidget);
       expect(find.text('Busy'), findsNothing);
       expect(find.text('Absent'), findsNothing);
+      expect(find.text('Unmarked'), findsOneWidget);
       expect(find.text('Disabled'), findsNothing);
       await tester.tap(find.text('Ann'));
       await tester.tap(find.text('Standard massage'));

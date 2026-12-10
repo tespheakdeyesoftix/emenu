@@ -20,7 +20,8 @@
   </p>
 </template>
 <script setup lang="ts">
-import { Combobox } from "frappe-ui";
+import Combobox from "../../../../components/DebouncedCombobox.vue";
+
 import type { SaleFormLine } from "../../saleForm";
 import { useSaleFormContext } from "../../composables/useSaleForm";
 import { useSaleProductSearch } from "../../composables/useSaleProductSearch";

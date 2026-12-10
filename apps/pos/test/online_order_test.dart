@@ -614,8 +614,18 @@ void main() {
       final old = RegisterDatabase(NativeDatabase(file));
       await fixture.prepare(old);
       await old.customStatement('DROP TABLE online_order_reviews');
-      await old.customStatement('ALTER TABLE register_ui_preferences DROP COLUMN product_sort');
-      await old.customStatement('ALTER TABLE register_ui_preferences DROP COLUMN cart_position');
+      await old.customStatement(
+        'ALTER TABLE register_ui_preferences DROP COLUMN product_sort',
+      );
+      await old.customStatement(
+        'ALTER TABLE register_ui_preferences DROP COLUMN catalog_sorting',
+      );
+      await old.customStatement(
+        'ALTER TABLE register_ui_preferences DROP COLUMN show_product_images',
+      );
+      await old.customStatement(
+        'ALTER TABLE register_ui_preferences DROP COLUMN cart_position',
+      );
       await old.customStatement('PRAGMA user_version = 35');
       await old.close();
       final migrated = RegisterDatabase(NativeDatabase(file));

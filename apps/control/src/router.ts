@@ -4,10 +4,10 @@ import AppShell from "./components/AppShell.vue";
 import OverviewView from "./views/OverviewView.vue";
 import BusinessView from "./views/BusinessView.vue";
 import AppearanceView from "./views/AppearanceView.vue";
-import CatalogView from "./views/CatalogView.vue";
+import CatalogView from "./views/product_managements/CatalogView.vue";
 import BannersView from "./views/BannersView.vue";
-import PriceListsView from "./views/PriceListsView.vue";
-import ManagePricesView from "./views/ManagePricesView.vue";
+import PriceListsView from "./views/product_managements/PriceListsView.vue";
+import ManagePricesView from "./views/product_managements/ManagePricesView.vue";
 import LoginView from "./views/LoginView.vue";
 import WorkspaceUnavailableView from "./views/WorkspaceUnavailableView.vue";
 import { controlPageIds, controlPages, type ControlPage } from "../../../shared/controlPages";
@@ -35,14 +35,17 @@ const pages = {
   employeeLeaveTypes: () => import("./views/employees/EmployeeSettingsView.vue"),
   appearance: AppearanceView,
   catalog: CatalogView,
-  menus: () => import("./views/MenusView.vue"),
+  products: () => import("./views/product_managements/Products.vue"),
+  productOverview: () => import("./views/product_managements/overview.vue"),
+  productCategories: () => import("./views/product_managements/Categories.vue"),
+  menus: () => import("./views/product_managements/MenusView.vue"),
   priceLists: PriceListsView,
   managePrices: ManagePricesView,
   sellingOverview: () => import("./views/sale_dashboard/SellingOverviewView.vue"),
   cashierShiftOverview: () => import("./views/sale_dashboard/CashierShiftOverview.vue"),
   posProfiles: () => import("./views/PosProfilesView.vue"),
   documentSeries: () => import("./views/DocumentSeriesView.vue"),
-  revenueGroups: () => import("./views/RevenueGroupsView.vue"),
+  revenueGroups: () => import("./views/product_managements/RevenueGroupsView.vue"),
   deliveryCompanies: () => import("./views/DeliveryCompaniesView.vue"),
   posSaleTypes: () => import("./views/PosSaleTypesView.vue"),
   posPaymentTypes: () => import("./views/PosPaymentTypesView.vue"),

@@ -28,6 +28,9 @@ export type WorkspaceCommandAccess = {
 
 // Search terms describe the existing screens; they never grant access to them.
 const aliases: Partial<Record<ControlPage, string>> = {
+  productOverview: "product overview dashboard catalog health completeness missing photo price menu printer categories revenue groups",
+  products: "products items dishes inventory active inactive sale price categories tags revenue groups export bulk edit",
+  productCategories: "product categories subcategory parent revenue group code series naming sequence",
   overview: "dashboard menu statistics products dishes",
   catalog:
     "products items dishes categories portions modifiers prices tags revenue groups bulk edit import sort",
@@ -137,10 +140,10 @@ const bookingCommands = [
 
 // Selecting an action only opens the existing editor or dialog.
 export const workspaceActionDefinitions = [
-  ["new-product", "catalog", "New product", "បន្ថែមផលិតផល", "create"],
+  ["new-product", "products", "New product", "បន្ថែមផលិតផល", "create"],
   [
     "new-category",
-    "catalog",
+    "productCategories",
     "New product category",
     "បន្ថែមប្រភេទផលិតផល",
     "create",
@@ -371,6 +374,7 @@ export const workspaceSearchText = {
     search: "Search",
     modules: {
       menu: "Menu",
+      products: "Product Management",
       service: "Services",
       selling: "Selling",
       employees: "Employee Management",
@@ -396,6 +400,7 @@ export const workspaceSearchText = {
     search: "ស្វែងរក",
     modules: {
       menu: "ម៉ឺនុយ",
+      products: "គ្រប់គ្រងផលិតផល",
       service: "សេវាកម្ម",
       selling: "ការលក់",
       employees: "គ្រប់គ្រងបុគ្គលិក",

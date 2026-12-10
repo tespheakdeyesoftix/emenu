@@ -46,7 +46,7 @@ class CatalogProductGrid extends GetView<SaleController> {
       section,
       controller.term.value,
       favoritesOnly,
-      settings.productSort,
+      settings.sorting.encode(),
       settings.languageCode(Get.locale?.languageCode ?? 'km'),
     );
     final folders =

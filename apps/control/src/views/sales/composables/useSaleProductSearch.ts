@@ -95,7 +95,7 @@ export function useSaleProductSearch(props: Readonly<{ line: SaleFormLine }>) {
     error.value = "";
     loading.value = false;
     if (selectedProduct.value?.name === query.value.trim()) return;
-    timer = setTimeout(() => void search(), SALE_FORM_DEBOUNCE_MS);
+    timer = setTimeout(() => void search(), 0);
   });
   watch(
     () => [

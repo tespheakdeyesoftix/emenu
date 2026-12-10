@@ -1342,6 +1342,7 @@ test("POS product management grants owners and managers catalog access and creat
     await write(owner, path, body, 409);
     const row = (await read(owner, path)).products.find(p => p.id === product.id);
     assert.equal(row.price_minor, 375);
+    assert.equal(row.is_active, true);
     assert.deepEqual((await read(owner, path + "?q=mNg01")).products.map(p => p.id), [product.id]);
     assert.deepEqual((await read(owner, path + "?q=Test%20tea")).products.map(p => p.id), [product.id]);
     assert.deepEqual((await read(owner, path + "?q=no-such-item")).products, []);
@@ -1475,7 +1476,7 @@ test("POS product management protects transaction history and removes unpublishe
     assert.equal((await read(token,path(sold))).product.is_available,1);
     await write(token,path(sold),{section:"unpublish",revision:product.revision,changes:{}},200,randomUUID(),"PATCH");
     assert.equal((await read(token,path(sold))).product.is_available,0);
-    assert.ok(!(await read(token, "/catalog")).products.some(row=>row.id===sold));
+    assert.ok((await read(token, "/catalog")).products.some(row=>row.id===sold));
     assert.ok(!(await publicMenu()).products.some(row=>row.id===sold));
     assert.equal(await prepare("SELECT product_id FROM sale_products WHERE sale_id=?",sale.id).first("product_id"),sold);
     const revision = (await read(token,path(unused))).revision;
@@ -1690,6 +1691,404 @@ test("product require-select-employee saves, validates, and preserves the settin
   assert.equal(await prepare("SELECT require_select_employee FROM products WHERE business_id=? AND id=?", f.business, configured.id).first("require_select_employee"), 0);
 });
 
+test("product allow-sale controls the POS catalog independently of eMenu publishing", async () => {
+  const f = await saleTypeFixture("product-allow-sale");
+  const profile = await f.profile("Allow sale catalog");
+  const token = await start(profile, f.discovery);
+  const body = { nameKm: "Sale option product", revenueGroup: "general", categoryId: f.business + "_category", priceCents: 5 };
+  const create = async (changes = {}) => status(await request("/api/admin/products", f.token, "POST", { ...body, ...changes }), 201);
+  const plain = await create();
+  const configured = await create({ allowSale: false });
+  const path = `/api/admin/products/${configured.id}`;
+  const detail = async () => (await status(await request(`/api/admin/catalog?productId=${configured.id}`, f.token), 200)).products[0];
+  const catalog = async id => (await read(token, "/catalog")).products.find(product => product.id === id);
+  assert.equal((await catalog(f.product)).allow_sale, true);
+  assert.equal((await catalog(plain.id)).allow_sale, true);
+  assert.equal((await detail()).allowSale, 0);
+  assert.equal(await catalog(configured.id), undefined);
+  assert.deepEqual((await read(token, `/catalog?product_id=${configured.id}`)).products, []);
+  await status(await request(path, f.token, "PUT", { ...body, nameKm: "Renamed by older client" }), 200);
+  assert.equal((await detail()).allowSale, 0);
+  for (const value of [true, 0, 1, false]) {
+    await status(await request(path, f.token, "PUT", { ...body, allowSale: value }), 200);
+    assert.equal((await detail()).allowSale, Number(value));
+    assert.equal(Boolean(await catalog(configured.id)), Boolean(value));
+  }
+  for (const value of ["false", null, 2]) {
+    await status(await request(path, f.token, "PUT", { ...body, allowSale: value }), 400);
+    await status(await request("/api/admin/products", f.token, "POST", { ...body, allowSale: value }), 400);
+  }
+  const nativePath = `/manage/products/${configured.id}`;
+  const native = await read(token, nativePath);
+  assert.equal(native.product.allow_sale, 0);
+  const oldPosOptions = { allow_discount: true, allow_change_price: true, is_open_product: false, allow_free: true, allow_append_quantity: true, is_open_quantity: false, is_open_price: false };
+  await write(token, nativePath, { section: "pos", revision: native.revision, changes: oldPosOptions }, 200, randomUUID(), "PATCH");
+  assert.equal((await read(token, nativePath)).product.allow_sale, 0);
+  const current = await read(token, nativePath);
+  await write(token, nativePath, { section: "pos", revision: current.revision, changes: { ...oldPosOptions, allow_sale: true } }, 200, randomUUID(), "PATCH");
+  assert.equal((await catalog(configured.id)).allow_sale, true);
+  const nativeBody = { name: "Native product", code: "ALLOWSALE1", category_id: body.categoryId, price_minor: 500, currency: "USD", allow_sale: false };
+  const nativeCreated = await write(token, "/manage/products", nativeBody);
+  const nativeList = await read(token, "/manage/products");
+  assert.equal(nativeList.products.find(product => product.id === nativeCreated.id).allow_sale, false);
+  assert.equal(await catalog(nativeCreated.id), undefined);
+  const unpublished = await create({ isAvailable: false, allowSale: true });
+  assert.equal((await catalog(unpublished.id)).allow_sale, true);
+  await write(token, "/sales", { lines: [{ ...f.line, product_id: unpublished.id }] });
+  await write(token, "/manage/products", { ...nativeBody, code: "INVALID", allow_sale: "false" }, 400);
+  const foreign = await saleTypeFixture("product-allow-sale-foreign");
+  await status(await request(path, foreign.token, "PUT", { ...body, allowSale: false }), 404);
+  assert.equal((await detail()).allowSale, 1);
+});
+
+test("product active status defaults on, hides inactive products, and preserves history and older clients", async () => {
+  const f = await saleTypeFixture("product-active-status");
+  const token = await start(await f.profile("Status catalog"), f.discovery);
+  const body = { nameKm: "Status product", revenueGroup: "general", categoryId: f.business + "_category", priceCents: 5 };
+  const create = async changes => status(await request("/api/admin/products", f.token, "POST", { ...body, ...changes }), 201);
+  const plain = await create({});
+  const configured = await create({ isActive: false });
+  const path = `/api/admin/products/${configured.id}`;
+  const detail = async () => (await status(await request(`/api/admin/catalog?productId=${configured.id}`, f.token), 200)).products[0];
+  const catalog = async () => (await read(token, "/catalog")).products;
+  const publicMenu = async () => (await status(await request(`/api/public/businesses/${f.business}/menu`, null), 200)).products;
+  assert.equal((await catalog()).find(product => product.id === f.product).is_active, true);
+  assert.equal((await catalog()).find(product => product.id === plain.id).is_active, true);
+  assert.equal((await detail()).isActive, 0);
+  assert.equal((await detail()).isAvailable, 1);
+  assert.ok(!(await catalog()).some(product => product.id === configured.id));
+  assert.ok(!(await publicMenu()).some(product => product.id === configured.id));
+  await status(await request(path, f.token, "PUT", { ...body, nameKm: "Older client edit" }), 200);
+  assert.equal((await detail()).isActive, 0);
+  for (const value of [true, 0, 1, false]) {
+    await status(await request(path, f.token, "PUT", { ...body, isActive: value }), 200);
+    assert.equal((await detail()).isActive, Number(value));
+    assert.equal((await catalog()).some(product => product.id === configured.id), Boolean(value));
+    assert.equal((await publicMenu()).some(product => product.id === configured.id), Boolean(value));
+  }
+  for (const value of ["inactive", null, 2]) {
+    await status(await request(path, f.token, "PUT", { ...body, isActive: value }), 400);
+    await status(await request("/api/admin/products", f.token, "POST", { ...body, isActive: value }), 400);
+  }
+  const nativePath = `/manage/products/${configured.id}`;
+  const basic = { name_km: body.nameKm, name_en: "", name_zh: "", code: "", description: "", unit: "Unit", price_minor: 500,
+    is_available: true, is_featured: false, category_id: body.categoryId, revenue_group: "general" };
+  const edit = async changes => write(token, nativePath, { section: "basic", revision: (await read(token, nativePath)).revision, changes }, 200, randomUUID(), "PATCH");
+  await edit(basic);
+  assert.equal((await read(token, nativePath)).product.is_active, 0);
+  await edit({ ...basic, is_active: true });
+  assert.ok((await catalog()).some(product => product.id === configured.id));
+  const nativeCreated = await write(token, "/manage/products", { name: "Inactive native product", code: "INACTIVE1", category_id: body.categoryId, price_minor: 500, currency: "USD", is_active: false });
+  assert.ok((await read(token, "/manage/products?is_active=0")).products.some(product => product.id === nativeCreated.id && product.is_active === false));
+  assert.ok(!(await catalog()).some(product => product.id === nativeCreated.id));
+  await write(token, "/manage/products", { name: "Invalid status", is_active: "false" }, 400);
+  // Deactivation must not remove an existing sale or its item snapshot.
+  const bill = await write(token, "/sales", { lines: [f.line] });
+  await status(await request(`/api/admin/products/${f.product}`, f.token, "PUT", { ...body, isActive: false }), 200);
+  assert.equal((await read(token, `/sales/${bill.id}`)).lines[0].product_id, f.product);
+  await write(token, "/sales", { lines: [f.line] }, 409);
+  const foreign = await saleTypeFixture("product-active-status-foreign");
+  await status(await request(path, foreign.token, "PUT", { ...body, isActive: false }), 404);
+  assert.equal((await detail()).isActive, 1);
+});
+
+
+
+test("Admin Categories pages lists and loads only requested tree branches", async()=>{
+  const f=await saleTypeFixture('category-pages'), foreign=await saleTypeFixture('category-pages-foreign');
+  const root=f.business+'_category', grand=f.business+'_grand';
+  await db.batch([
+    ...Array.from({length:25},(_,i)=>prepare("INSERT INTO categories(id,business_id,parent_id,name,name_en,slug,is_active) VALUES (?,?,?, ?,?,?,?)",f.business+'_child_'+i,f.business,root,'Child '+String(i).padStart(2,'0'),'Child '+i,'child-'+i,i%2)),
+    prepare("INSERT INTO categories(id,business_id,name,slug) VALUES (?,?,'Another root','root')",f.business+'_root',f.business),
+    prepare("INSERT INTO categories(id,business_id,parent_id,name,slug) VALUES (?,?,?,'Grandchild','grandchild')",grand,f.business,f.business+'_child_0'),
+  ]);
+  const get=async(query='',expected=200)=>status(await request('/api/admin/categories'+(query?'?'+query:''),f.token),expected);
+  const first=await get(),second=await get('page=2');
+  assert.equal(first.page_size,20);assert.equal(first.categories.length,20);assert.equal(first.total,28);assert.equal(second.categories.length,8);
+  assert.equal(new Set([...first.categories,...second.categories].map(c=>c.id)).size,28);
+  assert.equal((await get('page_size=50')).categories.length,28);assert.equal((await get('page_size=100')).categories.length,28);
+  const roots=await get('view=tree');assert.equal(roots.total,2);assert.ok(roots.categories.every(c=>c.parentId===null));
+  const parent=roots.categories.find(c=>c.id===root);assert.equal(parent.childCount,25);assert.equal(parent.productCount,1);
+  const children=await get('view=tree&parent_id='+root);assert.equal(children.total,25);assert.equal(children.categories.length,20);assert.ok(children.categories.every(c=>c.parentId===root));
+  assert.equal((await get('view=tree&parent_id='+root+'&page=2')).categories.length,5);
+  assert.equal((await get('view=tree&parent_id='+f.business+'_child_0')).categories[0].id,grand);
+  assert.equal((await get('view=tree&q=Grandchild')).categories[0].id,grand);
+  assert.equal((await get('active=0&parent_id='+root)).total,13);
+  assert.equal((await get('view=tree&parent_id='+foreign.business+'_category')).total,0);
+  const options=await status(await request('/api/admin/categories/options',f.token),200);assert.ok(options.categories.every(c=>c.id.startsWith(f.business+'_')));assert.equal(options.categories.length,28);assert.ok(Array.isArray(options.revenueGroups));
+  for(const query of ['page_size=200','page=0','view=wrong','parent_id=bad!','sort=name;drop','active=3'])await get(query,400);
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[\"productCategories\",\"catalog\"]' WHERE id=?",f.business).run();
+  await get('',403);
+});
+
+
+test("Admin Product Overview inherits existing catalog plans and respects explicit page/module restrictions", async () => {
+  const f=await saleTypeFixture('product-overview-plan');
+  await db.batch([
+    prepare("INSERT INTO subscription_plans(id,code,name,pos_enabled,features_json) VALUES (?,?,?,1,?)",f.business,f.business,'Existing catalog plan',JSON.stringify(['catalog'])),
+    prepare("INSERT INTO business_subscriptions(id,business_id,plan_id,status) VALUES (?,?,?,'active') ON CONFLICT(business_id) DO UPDATE SET plan_id=excluded.plan_id,status='active'",f.business,f.business,f.business),
+  ]);
+  const access=async()=>status(await request('/api/admin/workspace-access',f.token),200);
+  const pages=(await access()).accessibleControlPages;
+  for(const page of ['catalog','products','productCategories','productOverview'])assert.ok(pages.includes(page),page);
+  await status(await request('/api/admin/products/overview',f.token),200);
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[\"productOverview\"]' WHERE id=?",f.business).run();
+  assert.ok(!(await access()).accessibleControlPages.includes('productOverview'));
+  await status(await request('/api/admin/products/overview',f.token),403);
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[]',disabled_control_modules_json='[\"products\"]' WHERE id=?",f.business).run();
+  assert.ok(!(await access()).accessibleControlPages.includes('productOverview'));
+  await status(await request('/api/admin/products/overview',f.token),403);
+  await prepare("UPDATE businesses SET disabled_control_modules_json='[]' WHERE id=?",f.business).run();
+  await prepare("UPDATE subscription_plans SET features_json='[]' WHERE id=?",f.business).run();
+  assert.ok(!(await access()).accessibleControlPages.includes('productOverview'));
+  await status(await request('/api/admin/products/overview',f.token),403);
+});
+
+test("Admin Product Overview isolates tenants, excludes deleted products and matches catalog drill-downs", async () => {
+  const f = await saleTypeFixture('product-overview'), other = await saleTypeFixture('product-overview-other');
+  const id = suffix => f.business + '_' + suffix;
+  const zero=id('zero'), range=id('range'), gallery=id('gallery'), priced=id('priced'), deleted=id('deleted'), photo=id('photo'), menu=id('menu'), root=id('root'), printer=id('printer');
+  await db.batch([
+    ...[zero,range,gallery,priced,deleted].map(product=>prepare("INSERT INTO products(id,business_id,category_id,name,slug,price_cents) VALUES (?,?,?,? ,?,0)",product,f.business,f.business+'_category',product,product)),
+    prepare('UPDATE products SET is_active=0,is_available=0,allow_sale=0 WHERE id=?',zero),
+    prepare("UPDATE products SET max_price=12,image_url='https://example.test/photo.png' WHERE id=?",range),
+    prepare('UPDATE products SET price_cents=3 WHERE id=?',gallery),
+    prepare('UPDATE products SET is_featured=1 WHERE id=?',f.product),
+    prepare("UPDATE products SET deleted_at=CURRENT_TIMESTAMP,updated_at='2099-01-01 00:00:00' WHERE id=?",deleted),
+    prepare("INSERT INTO media(id,business_id,object_key,filename,content_type,size_bytes) VALUES (?,?,?,'photo.png','image/png',10)",photo,f.business,f.business+'/photo.png'),
+    prepare('INSERT INTO product_images(business_id,product_id,media_id) VALUES (?,?,?)',f.business,gallery,photo),
+    prepare("INSERT INTO product_prices(business_id,price_list_id,product_id,target_key,price_amount) SELECT ?,id,?,'base',9 FROM price_lists WHERE business_id=? AND is_normal=1",f.business,priced,f.business),
+    prepare("INSERT INTO menus(id,business_id,slug,name_km) VALUES (?,?,?,'Root')",root,f.business,root),
+    prepare("INSERT INTO menus(id,business_id,parent_id,slug,name_km) VALUES (?,?,?,?,'Drinks')",menu,f.business,root,menu),
+    prepare('INSERT INTO menu_products(business_id,menu_id,product_id) VALUES (?,?,?),(?,?,?)',f.business,menu,f.product,f.business,menu,gallery),
+    prepare('INSERT INTO menu_product_exclusions(business_id,menu_id,product_id) VALUES (?,?,?)',f.business,menu,gallery),
+    prepare("INSERT INTO printers(id,business_id,printer_name,printer_type,group_item_by) VALUES (?,?,'Bar','KOT Printer','Order')",printer,f.business),
+    prepare('INSERT INTO product_printers(business_id,product_id,printer_id) VALUES (?,?,?)',f.business,f.product,printer),
+    prepare('UPDATE businesses SET menu_cache_version=menu_cache_version+1 WHERE id=?',f.business),
+  ]);
+  async function requestResult() { return request('/api/admin/products/overview',f.token); }
+  const summary = await status(await requestResult(),200);
+  assert.equal(summary.counts.total,5); assert.equal(summary.counts.active,4);
+  assert.equal(summary.counts.inactive,1); assert.equal(summary.counts.sellable,4);
+  assert.equal(summary.counts.missingPhoto,3); assert.equal(summary.counts.missingPrice,1);
+  assert.equal(summary.counts.saleDisabled,1); assert.equal(summary.counts.featured,1);
+  assert.equal(summary.counts.missingMenu,4); assert.equal(summary.counts.missingPrinter,4);
+  assert.equal(summary.structure.printers,1);
+  assert.ok(summary.recent.length<=6); assert.ok(summary.recent.every(p=>p.id.startsWith(f.business+'_') && p.id!==deleted));
+  assert.ok(summary.categories.every(c=>c.id.startsWith(f.business+'_')));
+  for(const [key,query] of [['missingPhoto','missing_photo=1'],['missingPrice','missing_price=1'],['missingMenu','menu_assignment=unassigned'],['missingPrinter','printer_assignment=unassigned'],['sellable','active=1&allow_sale=1']]){
+    const page=await status(await request('/api/admin/products?'+query,f.token),200);
+    assert.equal(page.total,summary.counts[key],key);
+  }
+  await status(await request('/api/admin/products?menu_assignment=wrong',f.token),400);
+  const foreign=await status(await request('/api/admin/products/overview',other.token),200);
+  assert.equal(foreign.counts.total,1);assert.ok(foreign.recent.every(p=>p.id===other.product));
+  await prepare("UPDATE businesses SET disabled_control_pages_json='[\"productOverview\"]' WHERE id=?",f.business).run();
+  await status(await requestResult(),403);
+  await status(await request('/api/admin/products',f.token),200);
+});
+
+test("Admin Product Overview returns a safe empty state and invalidates its summary cache on catalog revision",async()=>{
+  const f=await saleTypeFixture('product-overview-empty');
+  await prepare('DELETE FROM products WHERE business_id=?',f.business).run();
+  const get=async()=>status(await request('/api/admin/products/overview',f.token),200);
+  const empty=await get();
+  assert.ok(Object.values(empty.counts).every(value=>value===0));
+  assert.deepEqual(empty.recent,[]);assert.deepEqual(empty.categories,[]);assert.deepEqual(empty.revenueGroups,[]);
+  await prepare("INSERT INTO products(id,business_id,category_id,name,slug,price_cents) VALUES (?,?,?,'New item','new-item',5)",f.product,f.business,f.business+'_category').run();
+  await prepare('UPDATE businesses SET menu_cache_version=menu_cache_version+1 WHERE id=?',f.business).run();
+  assert.equal((await get()).counts.total,1);
+  await prepare("UPDATE businesses SET selling_settings_json=json_set(selling_settings_json,'$.tags',json(?)) WHERE id=?",JSON.stringify([{id:'overview-tag',name:'Featured tag',color:'#2563EB',enabled:true}]),f.business).run();
+  await status(await request('/api/admin/document-tags/products/'+f.product,f.token,'PUT',{tag_ids:['overview-tag']}),200);
+  assert.equal((await get()).counts.tagged,1);
+  await status(await request('/api/admin/document-tags/products/'+f.product,f.token,'PUT',{tag_ids:[]}),200);
+  assert.equal((await get()).counts.tagged,0);
+  await db.batch(Array.from({length:8},(_,i)=>prepare("INSERT INTO products(id,business_id,category_id,name,slug,price_cents) VALUES (?,?,?,'Extra',?,1)",f.business+'_extra_'+i,f.business,f.business+'_category','extra-'+i)));
+  await prepare('UPDATE businesses SET menu_cache_version=menu_cache_version+1 WHERE id=?',f.business).run();
+  const bounded=await get();assert.equal(bounded.counts.total,9);assert.equal(bounded.recent.length,6);
+});
+
+test("Admin Products quick shortcuts filter matching rows before pagination",async()=>{
+  const f=await saleTypeFixture('product-shortcuts'),foreign=await saleTypeFixture('product-shortcuts-foreign');
+  const zero=f.business+'_zero',range=f.business+'_range',priced=f.business+'_priced',gallery=f.business+'_gallery',photo=f.business+'_photo';
+  await db.batch([
+    prepare("INSERT INTO media(id,business_id,object_key,filename,content_type,size_bytes) VALUES (?,?,?,'photo.png','image/png',10)",photo,f.business,f.business+'/photo.png'),
+    prepare("INSERT INTO products(id,business_id,category_id,name,slug,price_cents,is_active,is_available) VALUES (?,?,?,'Zero','zero',0,0,0),(?,?,?,'Range','range',0,1,0),(?,?,?,'Priced','priced',0,1,1),(?,?,?,'Gallery','gallery',5,0,1)",zero,f.business,f.business+'_category',range,f.business,f.business+'_category',priced,f.business,f.business+'_category',gallery,f.business,f.business+'_category'),
+    prepare("UPDATE products SET max_price=12,image_url='https://example.test/image.png' WHERE id=?",range),
+    prepare('UPDATE products SET primary_media_id=? WHERE id=?',photo,priced),
+    prepare('INSERT INTO product_images(business_id,product_id,media_id) VALUES (?,?,?)',f.business,gallery,photo),
+    prepare("INSERT INTO product_prices(business_id,price_list_id,product_id,target_key,price_amount) SELECT ?,id,?,'base',8 FROM price_lists WHERE business_id=? AND is_normal=1",f.business,priced,f.business),
+    prepare('UPDATE products SET is_featured=1 WHERE id=?',f.product),
+    prepare('UPDATE businesses SET menu_cache_version=menu_cache_version+1 WHERE id=?',f.business),
+  ]);
+  const list=async(query='',token=f.token,expected=200)=>status(await request('/api/admin/products'+(query?'?'+query:''),token),expected);
+  assert.equal((await list()).total,5);
+  assert.equal((await list('published=1')).total,3);assert.equal((await list('published=0')).total,2);
+  assert.equal((await list('active=1')).total,3);assert.equal((await list('active=0')).total,2);
+  assert.deepEqual((await list('featured=1')).products.map(p=>p.id),[f.product]);
+  const first=await list('missing_photo=1&page_size=1'),second=await list('missing_photo=1&page_size=1&page=2');
+  assert.equal(first.total,2);assert.equal(first.has_more,true);assert.equal(first.products.length,1);
+  assert.deepEqual(new Set([...first.products,...second.products].map(p=>p.id)),new Set([f.product,zero]));
+  assert.equal((await list('missing_photo=0')).total,3);
+  assert.deepEqual((await list('missing_price=1')).products.map(p=>p.id),[zero]);
+  assert.equal((await list('missing_price=0')).total,4);
+  assert.deepEqual((await list('missing_photo=1&active=0&category_id='+f.business+'_category')).products.map(p=>p.id),[zero]);
+  assert.equal((await list('missing_price=1',foreign.token)).total,0);
+  for(const query of ['missing_photo=true','missing_price=-1','featured=maybe'])await list(query,f.token,400);
+});
+
+test("Admin Products bulk actions preserve transactions and isolate assignments", async () => {
+  const f=await saleTypeFixture('bulk-products'), other=await saleTypeFixture('bulk-products-other');
+  const unused=f.business+'_unused', ordered=f.business+'_ordered', kot=f.business+'_kot', label=f.business+'_label', menu=f.business+'_menu', child=menu+'_child';
+  await db.batch([
+    ...[unused,ordered].map(id=>prepare("INSERT INTO products(id,business_id,category_id,name,slug,price_cents) VALUES (?,?,?,'Bulk',?,1)",id,f.business,f.business+'_category',id)),
+    prepare("INSERT INTO printers(id,business_id,printer_name,printer_type,group_item_by) VALUES (?,?,'Kitchen','KOT Printer','Order'),(?,?,'Label','Label Printer','Quantity')",kot,f.business,label,f.business),
+    prepare("INSERT INTO menus(id,business_id,slug,name_en) VALUES (?,?,'bulk','Group')",menu,f.business),
+    prepare("INSERT INTO menus(id,business_id,parent_id,slug,name_en) VALUES (?,?,?,'child','Child')",child,f.business,menu),
+    prepare("INSERT INTO table_groups(id,business_id,branch_id,name) VALUES (?,?,?,'Bulk')",f.business+'_group',f.business,f.branch),
+    prepare("INSERT INTO restaurant_tables(id,business_id,group_id,code,label,public_token) VALUES (?,?,?,'bulk','Bulk',?)",f.business+'_table',f.business,f.business+'_group',randomUUID()),
+    prepare("INSERT INTO orders(id,business_id,branch_id,table_id,posting_date,total_quantity,total_amount,currency,submission_id,submission_hash,order_number) VALUES (?,?,?,?,'2026-12-10',1,1,'USD','bulk','bulk','261210-001')",f.business+'_order',f.business,f.branch,f.business+'_table'),
+    prepare("INSERT INTO order_products(order_id,line_number,product_id,quantity,price,price_list,total_amount) VALUES (?,1,?,1,1,'Normal Rate',1)",f.business+'_order',ordered),
+  ]);
+  // Await the response before checking its body, as with other test helpers.
+  const bulk=async(action,productIds,targetIds=[],expected=200,token=f.token)=>status(await request('/api/admin/products/bulk-actions',token,'POST',{action,productIds,targetIds}),expected);
+  await bulk('assign-printer',[f.product,unused],[kot,label]);
+  await bulk('assign-printer',[f.product,unused],[kot,label]);
+  assert.equal(await prepare('SELECT count(*) AS n FROM product_printers WHERE business_id=?',f.business).first('n'),4);
+  assert.equal(await prepare('SELECT allow_send_to_kitchen AS n FROM products WHERE id=?',unused).first('n'),1);
+  await bulk('remove-printer',[unused],[kot]);
+  assert.equal(await prepare('SELECT allow_send_to_kitchen AS n FROM products WHERE id=?',unused).first('n'),0);
+  assert.equal(await prepare('SELECT count(*) AS n FROM product_printers WHERE business_id=? AND product_id=? AND printer_id=?',f.business,unused,label).first('n'),1);
+  await bulk('assign-menu',[f.product,unused],[menu,child]);
+  await bulk('assign-menu',[f.product,unused],[menu,child]);
+  assert.equal(await prepare('SELECT count(*) AS n FROM menu_products WHERE business_id=?',f.business).first('n'),4);
+  await bulk('remove-menu',[f.product],[child]);
+  assert.equal(await prepare('SELECT count(*) AS n FROM menu_products WHERE business_id=? AND product_id=? AND menu_id=?',f.business,f.product,child).first('n'),0);
+  assert.equal(await prepare('SELECT count(*) AS n FROM menu_products WHERE business_id=? AND product_id=? AND menu_id=?',f.business,f.product,menu).first('n'),1);
+  assert.equal(await prepare('SELECT count(*) AS n FROM menu_products WHERE business_id=? AND product_id=?',f.business,unused).first('n'),2);
+  await bulk('remove-menu',[f.product],[menu,child]);
+  await bulk('remove-menu',[f.product],[menu,child]);
+  assert.equal(await prepare('SELECT count(*) AS n FROM menu_products WHERE business_id=? AND product_id=?',f.business,f.product).first('n'),0);
+  assert.equal(await prepare('SELECT count(*) AS n FROM menu_products WHERE business_id=? AND product_id=?',f.business,unused).first('n'),2);
+  await bulk('remove-menu',[other.product],[menu],400);
+  await bulk('remove-menu',[f.product],[menu],400,other.token);
+  await bulk('remove-menu',[unused],[],400);
+  await bulk('remove-menu',[unused],[other.business+'_missing'],400);
+  await bulk('assign-printer',[other.product],[kot],400);
+  await bulk('assign-menu',[f.product],[menu],400,other.token);
+  await bulk('assign-menu',[f.product],[other.business+'_missing'],400);
+  await bulk('delete',[],[],400);
+
+  const editBulk=async(field,value,expected=200,productIds=[f.product,unused])=>status(await request('/api/admin/products/bulk-actions',f.token,'POST',{action:'bulk-edit',productIds,field,value}),expected);
+  const previousRevision=await prepare('SELECT menu_cache_version AS n FROM businesses WHERE id=?',f.business).first('n');
+
+  const editMany=async(changes,expected=200)=>status(await request('/api/admin/products/bulk-actions',f.token,'POST',{action:'bulk-edit',productIds:[f.product,unused],changes}),expected);
+  await editMany([{field:'unit',value:'Pack'},{field:'rating',value:4.2},{field:'allow_discount',value:false}]);
+  assert.equal(await prepare("SELECT count(*) AS n FROM products WHERE business_id=? AND unit='Pack' AND rating=4.2 AND allow_discount=0",f.business).first('n'),2);
+  await editMany([{field:'unit',value:'Must not save'},{field:'rating',value:6}],400);
+  assert.equal(await prepare('SELECT unit FROM products WHERE id=?',f.product).first('unit'),'Pack');
+  await editMany([{field:'unit',value:'Must not save'},{field:'category_id',value:other.business+'_category'}],400);
+  assert.equal(await prepare('SELECT unit FROM products WHERE id=?',f.product).first('unit'),'Pack');
+  await editMany([{field:'unit',value:'A'},{field:'unit',value:'B'}],400);
+  await editMany([],400);
+  await editMany([null],400);
+
+  await editBulk('unit','Bottle');
+  assert.equal(await prepare("SELECT count(*) AS n FROM products WHERE business_id=? AND unit='Bottle'",f.business).first('n'),2);
+  assert.ok(await prepare('SELECT menu_cache_version AS n FROM businesses WHERE id=?',f.business).first('n')>previousRevision);
+  await editBulk('name_km','Bulk shared name');
+  assert.equal(await prepare("SELECT count(*) AS n FROM products WHERE business_id=? AND name_km='Bulk shared name' AND name='Bulk shared name'",f.business).first('n'),2);
+  await editBulk('description','Shared description');
+  await editBulk('rating',4.5);await editBulk('rating',null);
+  assert.equal(await prepare('SELECT rating FROM products WHERE id=?',f.product).first('rating'),null);
+  await editBulk('sort_order',123);
+  await editBulk('is_featured',true);
+  assert.equal(await prepare('SELECT is_featured FROM products WHERE id=?',f.product).first('is_featured'),1);
+  await editBulk('allow_sale',false);await editBulk('allow_sale',true);
+  await editBulk('category_id',f.business+'_category');await editBulk('revenue_group','general');
+  for(const [field,value] of [['business_id','foreign'],['id','different'],['price_cents',1],['unit=?; DELETE FROM products','x'],['allow_sale','false'],['rating',6],['sort_order',1.5],['unit','x'.repeat(41)],['name_km',''],['category_id',other.business+'_category'],['revenue_group','missing']])await editBulk(field,value,400);
+  await editBulk('unit','Unchanged',400,[other.product]);
+  assert.notEqual(await prepare('SELECT unit FROM products WHERE id=?',other.product).first('unit'),'Bottle');
+
+  const profile=await f.profile('Bulk'), token=await start(profile,f.discovery);
+  const sale=await write(token,'/sales',{lines:[f.line]});
+  await editBulk('name_km','Updated after sale');
+  assert.equal(await prepare('SELECT product_name FROM sale_products WHERE sale_id=?',sale.id).first('product_name'),'Bulk shared name');
+  const result=await bulk('delete',[f.product,unused,ordered]);
+  assert.deepEqual(result.deletedIds,[unused]);
+  assert.deepEqual(new Set(result.softDeletedIds),new Set([f.product,ordered]));
+  assert.equal(await prepare('SELECT count(*) AS n FROM products WHERE id=?',unused).first('n'),0);
+  const retained=await prepare('SELECT deleted_at,is_active,allow_sale,is_available FROM products WHERE id=?',f.product).first();
+  assert.ok(retained.deleted_at); assert.equal(retained.is_active,0);assert.equal(retained.allow_sale,0);assert.equal(retained.is_available,0);
+  assert.ok(await prepare('SELECT id FROM sale_products WHERE sale_id=?',sale.id).first());
+  assert.ok(await prepare('SELECT id FROM order_products WHERE order_id=?',f.business+'_order').first());
+  assert.equal((await status(await request('/api/admin/products',f.token),200)).total,0);
+  assert.ok(await prepare('SELECT id FROM products WHERE id=?',other.product).first());
+});
+
+test("Admin Products pages and filters the tenant catalog before paging and hides disabled modules", async () => {
+  const f=await saleTypeFixture("admin-products-list"),foreign=await saleTypeFixture("admin-products-foreign");
+  const child=f.business+"_child";
+  await prepare("INSERT INTO categories(id,business_id,parent_id,name,slug) VALUES (?,?,?,'Child','child')",child,f.business,f.business+"_category").run();
+  await db.batch(Array.from({length:44},(_,index)=>prepare(`INSERT INTO products(id,business_id,category_id,name,code,slug,price_cents,is_active,allow_sale,is_available)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`,f.business+"_"+index,f.business,index%2?child:f.business+"_category","List "+String(index).padStart(2,"0"),"CODE"+String(index).padStart(2,"0"),"list-"+index,index,index%2,index%2,1-index%2)));
+  const list=async(query="",who=f.token,expected=200)=>status(await request("/api/admin/products"+(query?"?"+query:""),who),expected);
+  const first=await list(),second=await list("page=2");
+  assert.equal((await list("page_size=50")).products.length,45);assert.equal((await list("page_size=100")).products.length,45);
+  assert.equal(first.page_size,20);assert.equal(first.products.length,20);assert.equal(first.total,45);assert.equal(first.has_more,true);
+  assert.equal(new Set([...first.products,...second.products].map(row=>row.id)).size,40);
+  assert.ok(first.products.every(row=>row.id.startsWith(f.business)));
+  assert.equal(first.products.some(row=>Object.hasOwn(row,"portionsJson")),false);
+  const filtered=await list("q=List&active=0&allow_sale=0&published=1&category_id="+f.business+"_category&sort=price&direction=desc");
+  assert.equal(filtered.total,22);assert.equal(filtered.products[0].priceCents,42);
+  assert.ok(filtered.products.every(row=>row.isActive===0&&row.allowSale===0&&row.isAvailable===1));
+  assert.equal((await list("category_id="+f.business+"_category")).total,45);
+  assert.equal((await list("category_id="+child)).total,22);
+  assert.equal((await list("category_id="+foreign.business+"_category")).total,0);
+  assert.equal((await list("q="+encodeURIComponent("' OR 1=1 --"))).total,0);
+  const options=await status(await request("/api/admin/products/options",f.token),200);
+  assert.equal(options.categories.length,2);assert.ok(options.categories.every(row=>row.id.startsWith(f.business)));
+  assert.equal(options.categories.find(row=>row.id===child).productCount,22);
+  assert.ok(options.revenueGroups.some(row=>row.id==="general"));
+  // Assignment filters include submenus, honor exclusions, and never duplicate products.
+  const rootMenu=f.business+"_menu",childMenu=f.business+"_submenu",foreignMenu=foreign.business+"_menu";
+  const kot=f.business+"_kot",label=f.business+"_label",foreignPrinter=foreign.business+"_printer";
+  await db.batch([
+    prepare("INSERT INTO menus(id,business_id,slug,name_en) VALUES (?,?,?,'Root'),(?,?,?,'Foreign')",rootMenu,f.business,"root",foreignMenu,foreign.business,"foreign"),
+    prepare("INSERT INTO menus(id,business_id,parent_id,slug,name_en) VALUES (?,?,?,'drinks','Drinks')",childMenu,f.business,rootMenu),
+    prepare("INSERT INTO menu_products(business_id,menu_id,product_id) VALUES (?,?,?),(?,?,?),(?,?,?)",f.business,rootMenu,f.product,f.business,childMenu,f.product,f.business,childMenu,f.business+"_1"),
+    prepare("INSERT INTO menu_product_exclusions(business_id,menu_id,product_id) VALUES (?,?,?)",f.business,childMenu,f.business+"_1"),
+    prepare("INSERT INTO printers(id,business_id,printer_name,printer_type,group_item_by) VALUES (?,?,'Kitchen','KOT Printer','Order'),(?,?,'Labels','Label Printer','Quantity'),(?,?,'Foreign','Label Printer','Quantity')",kot,f.business,label,f.business,foreignPrinter,foreign.business),
+    prepare("UPDATE products SET allow_send_to_kitchen=1 WHERE business_id=? AND id=?",f.business,f.business+"_1"),
+    prepare("INSERT INTO product_printers(business_id,product_id,printer_id) VALUES (?,?,?),(?,?,?),(?,?,?)",f.business,f.product,label,f.business,f.business+"_1",kot,f.business,f.business+"_1",label),
+    prepare("UPDATE businesses SET menu_cache_version=menu_cache_version+1 WHERE id=?",f.business),
+  ]);
+  assert.deepEqual((await list("menu_id="+rootMenu)).products.map(p=>p.id),[f.product]);
+  assert.deepEqual((await list("menu_id="+childMenu)).products.map(p=>p.id),[f.product]);
+  assert.equal((await list("menu_id="+foreignMenu)).total,0);
+  assert.equal((await list("menu_id="+rootMenu+"&category_id="+f.business+"_category&printer_id="+label)).total,1);
+  const assigned=await list("printer_assignment=assigned");assert.equal(assigned.total,2);assert.equal(new Set(assigned.products.map(p=>p.id)).size,2);
+  assert.equal((await list("printer_id="+label)).total,2);assert.equal((await list("printer_id="+kot)).products[0].id,f.business+"_1");
+  assert.equal((await list("printer_assignment=unassigned")).total,43);
+  assert.equal((await list("q=List&printer_assignment=unassigned&active=1")).total,21);
+  assert.equal((await list("printer_id="+foreignPrinter)).total,0);
+  await list("printer_assignment=invalid",f.token,400);await list("menu_id=%27",f.token,400);await list("printer_id=%27",f.token,400);
+  const assignmentOptions=await status(await request("/api/admin/products/options",f.token),200);
+  assert.deepEqual(new Set(assignmentOptions.menus.map(m=>m.id)),new Set([rootMenu,childMenu]));
+  assert.deepEqual(new Set(assignmentOptions.printers.map(p=>p.id)),new Set([kot,label]));
+  const tag=f.business+"_tag";
+  await prepare("UPDATE businesses SET selling_settings_json=json_set(selling_settings_json,'$.tags',json(?)) WHERE id=?",JSON.stringify([{id:tag,name:"VIP",color:"#2563EB",enabled:true}]),f.business).run();
+  await prepare("INSERT INTO document_tags(business_id,table_name,document_id,tag_id) VALUES (?,'products',?,?)",f.business,f.product,tag).run();
+  const tagged=await list("tag_id="+tag);assert.equal(tagged.total,1);assert.equal(tagged.products[0].id,f.product);assert.equal(tagged.products[0].tags[0].name,"VIP");
+  assert.equal((await list("tag_id="+tag,foreign.token)).total,0);
+  for(const query of ["sort=DROP", "direction=sideways", "page=0", "page_size=1000", "active=maybe", "tag_id=%27", "q="+"a".repeat(121)])await list(query,f.token,400);
+  const created=await status(await request("/api/admin/products",f.token,"POST",{nameKm:"After cached count",categoryId:child,revenueGroup:"general",priceCents:3}),201);
+  assert.ok(created.id);assert.equal((await list()).total,46);
+  await prepare("UPDATE businesses SET disabled_control_modules_json='[\"products\"]',disabled_control_pages_json='[\"catalog\"]' WHERE id=?",f.business).run();
+  await list("",f.token,403);await status(await request("/api/admin/products/options",f.token),403);
+  assert.ok((await list("",foreign.token)).products.every(row=>row.id.startsWith(foreign.business)));
+});
+
 test("product POS options round-trip through the editor API and register catalog", async () => {
   const profile = await newProfile("Product POS options", { catalog_mode: "category", selected_ids: ["drinks"] });
   const token = await start(profile);
@@ -1820,6 +2219,11 @@ test("POS catalog scopes products and nodes to a menu or submenu", async () => {
     assert.equal((await conditional("/catalog?menu_id=coffee-menu", etag)).status, 200);
     assert.equal((await conditional("/catalog?menu_id=main-menu&page_size=1", etag)).status, 200);
     assert.deepEqual(root.products.map(row => row.id).sort(), ["coffee", "food-product"]);
+    const sortOrders = (await prepare("SELECT id,sort_order FROM products WHERE id IN ('coffee','food-product')").all()).results;
+    assert.deepEqual(
+      Object.fromEntries(root.products.map(product => [product.id, product.sort_order])),
+      Object.fromEntries(sortOrders.map(product => [product.id, product.sort_order])),
+    );
     assert.deepEqual(root.products.find(row => row.id === "coffee").menu_ids.toSorted(), ["coffee-menu", "main-menu"]);
     assert.deepEqual(
       Object.fromEntries(root.nodes.map(row => [row.id, row.parent_id])),
@@ -8838,9 +9242,11 @@ test('Control module visibility persists independently of pages and blocks modul
   await status(await request('/api/admin/bookings',f.token),200);
   assert.deepEqual(await set(['menu']),{disabledControlPages:['priceLists'],disabledControlModules:['menu']});
   let detail=await rpc('detail');assert.deepEqual(detail.business.disabledControlModules,['menu']);assert.deepEqual(detail.business.disabledControlPages,['priceLists']);
-  const menuPages=['overview','catalog','menus','revenueGroups','appearance','banners','qrDesigns','reports','priceLists','managePrices'];
+  const menuPages=['overview','appearance','banners','qrDesigns','reports'];
   assert.ok((await access()).every(page=>!menuPages.includes(page)));
-  assert.equal((await status(await request('/api/admin/catalog',f.token),403)).code,'CONTROL_PAGE_DISABLED');
+  await status(await request('/api/admin/products',f.token),200);
+  await status(await request('/api/admin/catalog',f.token),200);
+  assert.ok((await access()).includes('products'));assert.ok((await access()).includes('productCategories'));
   await read(posToken,'/catalog');
   assert.deepEqual(await rpc('set',{disabledControlPages:['priceLists']}),{disabledControlPages:['priceLists']});
   assert.deepEqual((await rpc('detail')).business.disabledControlModules,['menu']);
@@ -8865,7 +9271,7 @@ test('Control module visibility persists independently of pages and blocks modul
   for(const invalid of [['design'],['menu','menu'],'menu',null,[1]])await set(invalid,['priceLists'],400);
   await rpc('set',{disabledControlPages:[],disabledControlModules:[]},403,'');
   assert.deepEqual((await rpc('detail')).business.disabledControlModules,['service']);
-  await set(['menu','service','selling','employees','business']);assert.deepEqual(await access(),[]);
+  await set(['menu','products','service','selling','employees','business']);assert.deepEqual(await access(),[]);
   await read(posToken,'/context');
   assert.deepEqual(await access(other.token),otherBefore);
   await set([]);detail=await rpc('detail');assert.deepEqual(detail.business.disabledControlPages,['priceLists']);
@@ -9593,11 +9999,13 @@ test('Report improvements share currency snapshots, genuine void classification 
   assert.equal(reversed.summary.rounding_minor,-1); assert.equal(reversed.summary.total_minor,-500);
   for (const output of ['print','export']) assert.deepEqual((await get('payment-type-breakdown','&group_by=currency&output='+output)).rows,currency.rows);
   await prepare("UPDATE businesses SET selling_settings_json=json_set(selling_settings_json,'$.revenue_groups',json(?)) WHERE id=?",JSON.stringify([{id:'general',name:'General',enabled:true},{id:'other',name:'Other',enabled:true}]),f.business).run();
-  for (let index=0;index<23;index++) await insert('products',{id:'never-sold-'+index,business_id:f.business,category_id:f.business+'_category',name:'Never sold '+index,slug:'never-sold-'+index,price_cents:100,is_available:index===22?0:1,revenue_group:index===21?'other':'general',portions_json:index===20?'[{"branchId":"other-branch"}]':'[]'});
+  for (let index=0;index<23;index++) await insert('products',{id:'never-sold-'+index,business_id:f.business,category_id:f.business+'_category',name:'Never sold '+index,slug:'never-sold-'+index,price_cents:100,is_available:index===22?0:1,allow_sale:index===19?0:1,revenue_group:index===21?'other':'general',portions_json:index===20?'[{"branchId":"other-branch"}]':'[]'});
   await insert('categories',{id:'improve-inactive-category',business_id:f.business,name:'Inactive',slug:'inactive',is_active:0});
   await insert('products',{id:'improve-inactive-category-product',business_id:f.business,category_id:'improve-inactive-category',name:'Unavailable category product',slug:'inactive-category-product',price_cents:100});
   const noSales = await get('top-sale','&view=no_sales&profile_id='+profile.id);
   assert.equal(noSales.meta.view,'no_sales'); assert.equal(noSales.meta.top_limit,undefined); assert.equal(noSales.pagination.total,21);
+  assert.ok(noSales.rows.some(row=>row.id==='never-sold-22'),'unpublished products can still be sold in POS');
+  assert.ok(!noSales.rows.some(row=>row.id==='never-sold-19'),'products with Allow sale disabled are outside the sell catalog');
   assert.ok(!noSales.rows.some(row=>row.id===f.product),'a fully refunded purchase still counts as sold');
   assert.ok(noSales.rows.every(row=>row.total_minor===0)); assert.equal(noSales.chart_rows.length,0);
   assert.equal((await get('top-sale','&view=no_sales&reversals=only')).pagination.total,21);

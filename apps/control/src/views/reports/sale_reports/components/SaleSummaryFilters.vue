@@ -160,8 +160,9 @@
   </form>
 </template>
 <script setup lang="ts">
+import Combobox from "../../../../components/DebouncedCombobox.vue";
 import { useI18n } from "vue-i18n";
-import { Badge, Button, Combobox, DatePicker, Select } from "frappe-ui";
+import { Badge, Button, DatePicker, Select } from "frappe-ui";
 import { Play, SlidersHorizontal } from "lucide-vue-next";
 import type { SaleSummaryFilters } from "../../../../../../../shared/saleSummaryReport";
 defineProps<{

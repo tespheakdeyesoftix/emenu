@@ -134,7 +134,7 @@
                 v-else
                 :route="workspacePageRoute(page, openGroup.id)"
                 :icon="pageNavigation[page].icon"
-                :label="t(`nav.${page}`)"
+                :label="t(page === 'menus' && openGroup.id === 'menu' ? 'nav.menuPage' : `nav.${page}`)"
                 class="!h-9"
               />
             </template>

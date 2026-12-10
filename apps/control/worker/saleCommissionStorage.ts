@@ -28,12 +28,22 @@ export const posAssignableEmployeeSql = "e.status='active' AND e.allow_pos_assig
 const presentAtBranch = `EXISTS (
   SELECT 1 FROM attendance a JOIN attendance_shift sh ON sh.business_id=a.business_id AND sh.attendance_id=a.id
   WHERE a.business_id=e.business_id AND a.employee_id=e.id AND a.branch_id=eb.branch_id
-    AND a.work_date=? AND a.day_off=0 AND sh.is_recorded=1 AND sh.status='present'
+    AND a.work_date=?3 AND a.day_off=0 AND sh.is_recorded=1 AND sh.status='present'
 )`;
 
-const presentRoster = `FROM employee e
+const attendanceRecordedToday = `EXISTS (
+  SELECT 1 FROM attendance a
+  WHERE a.business_id=e.business_id AND a.employee_id=e.id AND a.work_date=?3
+    AND (a.day_off=1 OR EXISTS (
+      SELECT 1 FROM attendance_shift sh
+      WHERE sh.business_id=a.business_id AND sh.attendance_id=a.id AND sh.is_recorded=1
+    ))
+)`;
+
+const assignmentRoster = `FROM employee e
   JOIN employee_branches eb ON eb.business_id=e.business_id AND eb.employee_id=e.id
-  WHERE e.business_id=? AND eb.branch_id=? AND ${posAssignableEmployeeSql} AND ${presentAtBranch}`;
+  WHERE e.business_id=?1 AND eb.branch_id=?2 AND ${posAssignableEmployeeSql}
+    AND (${presentAtBranch} OR NOT ${attendanceRecordedToday})`;
 
 export async function registerEmployeeAssignment(
   context: PosContext,
@@ -44,15 +54,16 @@ export async function registerEmployeeAssignment(
     sql(db, "SELECT spa_commission_settings_json AS settings FROM branches WHERE business_id=? AND id=?",
       identity.business_id, profile.branch_id).first<{ settings: string }>(),
     sql(db, `SELECT e.id,e.employee_name AS name,e.employee_code AS code,
-        (e.photo_id IS NOT NULL) AS has_photo,e.allow_pos_assignment,'present' AS attendance_status
-      ${presentRoster}
+        (e.photo_id IS NOT NULL) AS has_photo,e.allow_pos_assignment,
+        CASE WHEN ${presentAtBranch} THEN 'present' ELSE 'unrecorded' END AS attendance_status
+      ${assignmentRoster}
       AND NOT EXISTS (
         SELECT 1 FROM sale_product_commission commission
         JOIN sale_products line ON line.id=commission.sale_product_id
         JOIN sales sale ON sale.id=line.sale_id
         WHERE commission.business_id=e.business_id AND commission.employee_id=e.id AND commission.branch_id=eb.branch_id
           AND sale.status IN ('open','submitted','bill_requested') AND line.status<>'void'
-          AND NOT (sale.profile_id IS ? AND sale.id IS ? AND line.line_key IS ?)
+          AND NOT (sale.profile_id IS ?4 AND sale.id IS ?5 AND line.line_key IS ?6)
       )
       ORDER BY e.employee_name COLLATE NOCASE,e.employee_code,e.id`,
       identity.business_id, profile.branch_id, localDate,
@@ -77,7 +88,7 @@ export async function registerAssignmentEmployeePhoto(
   employeeId: string,
 ) {
   const employee = await sql(context.db,
-    `SELECT e.photo_id AS photoId ${presentRoster} AND e.id=?`,
+    `SELECT e.photo_id AS photoId ${assignmentRoster} AND e.id=?4`,
     context.identity.business_id, context.profile.branch_id, context.localDate, employeeId,
   ).first<{ photoId: string | null }>();
   if (!employee) missing("Employee");

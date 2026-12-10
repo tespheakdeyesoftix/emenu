@@ -16,8 +16,8 @@ const productDetailTranslations = <String, (String, String)>{
   ),
   'pd_product_in_use': ('មិនអាចលុបផលិតផល', 'Product cannot be deleted'),
   'pd_product_in_use_offer': (
-    'ផលិតផលនេះត្រូវបានប្រើក្នុងប្រតិបត្តិការ។ បិទការផ្សាយដើម្បីលាក់វាពី POS និងម៉ឺនុយសាធារណៈ។',
-    'This product is used in a transaction. Unpublish it to hide it from POS browsing and the public menu.',
+    'ផលិតផលនេះត្រូវបានប្រើក្នុងប្រតិបត្តិការ។ បិទការផ្សាយដើម្បីលាក់វាពីម៉ឺនុយសាធារណៈ។',
+    'This product is used in a transaction. Unpublish it to hide it from the public menu.',
   ),
   'pd_product_in_use_hidden': (
     'ផលិតផលនេះត្រូវបានប្រើក្នុងប្រតិបត្តិការ ហើយបានបិទការផ្សាយរួចហើយ។',

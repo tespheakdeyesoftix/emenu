@@ -90,6 +90,17 @@ class $RegisterUiPreferencesTable extends RegisterUiPreferences
     requiredDuringInsert: false,
     defaultValue: const Constant('sort_order'),
   );
+  static const VerificationMeta _catalogSortingMeta = const VerificationMeta(
+    'catalogSorting',
+  );
+  @override
+  late final GeneratedColumn<String> catalogSorting = GeneratedColumn<String>(
+    'catalog_sorting',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _productPriceColorMeta = const VerificationMeta(
     'productPriceColor',
   );
@@ -178,6 +189,7 @@ class $RegisterUiPreferencesTable extends RegisterUiPreferences
     catalogWidth,
     productLanguage,
     productSort,
+    catalogSorting,
     productPriceColor,
     productNameSize,
     productPriceSize,
@@ -251,6 +263,15 @@ class $RegisterUiPreferencesTable extends RegisterUiPreferences
         productSort.isAcceptableOrUnknown(
           data['product_sort']!,
           _productSortMeta,
+        ),
+      );
+    }
+    if (data.containsKey('catalog_sorting')) {
+      context.handle(
+        _catalogSortingMeta,
+        catalogSorting.isAcceptableOrUnknown(
+          data['catalog_sorting']!,
+          _catalogSortingMeta,
         ),
       );
     }
@@ -345,6 +366,10 @@ class $RegisterUiPreferencesTable extends RegisterUiPreferences
         DriftSqlType.string,
         data['${effectivePrefix}product_sort'],
       )!,
+      catalogSorting: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}catalog_sorting'],
+      ),
       productPriceColor: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}product_price_color'],
@@ -387,6 +412,7 @@ class RegisterUiPreference extends DataClass
   final int catalogWidth;
   final String productLanguage;
   final String productSort;
+  final String? catalogSorting;
   final String? productPriceColor;
   final int productNameSize;
   final int productPriceSize;
@@ -401,6 +427,7 @@ class RegisterUiPreference extends DataClass
     required this.catalogWidth,
     required this.productLanguage,
     required this.productSort,
+    this.catalogSorting,
     this.productPriceColor,
     required this.productNameSize,
     required this.productPriceSize,
@@ -418,6 +445,9 @@ class RegisterUiPreference extends DataClass
     map['catalog_width'] = Variable<int>(catalogWidth);
     map['product_language'] = Variable<String>(productLanguage);
     map['product_sort'] = Variable<String>(productSort);
+    if (!nullToAbsent || catalogSorting != null) {
+      map['catalog_sorting'] = Variable<String>(catalogSorting);
+    }
     if (!nullToAbsent || productPriceColor != null) {
       map['product_price_color'] = Variable<String>(productPriceColor);
     }
@@ -438,6 +468,9 @@ class RegisterUiPreference extends DataClass
       catalogWidth: Value(catalogWidth),
       productLanguage: Value(productLanguage),
       productSort: Value(productSort),
+      catalogSorting: catalogSorting == null && nullToAbsent
+          ? const Value.absent()
+          : Value(catalogSorting),
       productPriceColor: productPriceColor == null && nullToAbsent
           ? const Value.absent()
           : Value(productPriceColor),
@@ -464,6 +497,7 @@ class RegisterUiPreference extends DataClass
       catalogWidth: serializer.fromJson<int>(json['catalogWidth']),
       productLanguage: serializer.fromJson<String>(json['productLanguage']),
       productSort: serializer.fromJson<String>(json['productSort']),
+      catalogSorting: serializer.fromJson<String?>(json['catalogSorting']),
       productPriceColor: serializer.fromJson<String?>(
         json['productPriceColor'],
       ),
@@ -487,6 +521,7 @@ class RegisterUiPreference extends DataClass
       'catalogWidth': serializer.toJson<int>(catalogWidth),
       'productLanguage': serializer.toJson<String>(productLanguage),
       'productSort': serializer.toJson<String>(productSort),
+      'catalogSorting': serializer.toJson<String?>(catalogSorting),
       'productPriceColor': serializer.toJson<String?>(productPriceColor),
       'productNameSize': serializer.toJson<int>(productNameSize),
       'productPriceSize': serializer.toJson<int>(productPriceSize),
@@ -504,6 +539,7 @@ class RegisterUiPreference extends DataClass
     int? catalogWidth,
     String? productLanguage,
     String? productSort,
+    Value<String?> catalogSorting = const Value.absent(),
     Value<String?> productPriceColor = const Value.absent(),
     int? productNameSize,
     int? productPriceSize,
@@ -518,6 +554,9 @@ class RegisterUiPreference extends DataClass
     catalogWidth: catalogWidth ?? this.catalogWidth,
     productLanguage: productLanguage ?? this.productLanguage,
     productSort: productSort ?? this.productSort,
+    catalogSorting: catalogSorting.present
+        ? catalogSorting.value
+        : this.catalogSorting,
     productPriceColor: productPriceColor.present
         ? productPriceColor.value
         : this.productPriceColor,
@@ -549,6 +588,9 @@ class RegisterUiPreference extends DataClass
       productSort: data.productSort.present
           ? data.productSort.value
           : this.productSort,
+      catalogSorting: data.catalogSorting.present
+          ? data.catalogSorting.value
+          : this.catalogSorting,
       productPriceColor: data.productPriceColor.present
           ? data.productPriceColor.value
           : this.productPriceColor,
@@ -580,6 +622,7 @@ class RegisterUiPreference extends DataClass
           ..write('catalogWidth: $catalogWidth, ')
           ..write('productLanguage: $productLanguage, ')
           ..write('productSort: $productSort, ')
+          ..write('catalogSorting: $catalogSorting, ')
           ..write('productPriceColor: $productPriceColor, ')
           ..write('productNameSize: $productNameSize, ')
           ..write('productPriceSize: $productPriceSize, ')
@@ -599,6 +642,7 @@ class RegisterUiPreference extends DataClass
     catalogWidth,
     productLanguage,
     productSort,
+    catalogSorting,
     productPriceColor,
     productNameSize,
     productPriceSize,
@@ -617,6 +661,7 @@ class RegisterUiPreference extends DataClass
           other.catalogWidth == this.catalogWidth &&
           other.productLanguage == this.productLanguage &&
           other.productSort == this.productSort &&
+          other.catalogSorting == this.catalogSorting &&
           other.productPriceColor == this.productPriceColor &&
           other.productNameSize == this.productNameSize &&
           other.productPriceSize == this.productPriceSize &&
@@ -634,6 +679,7 @@ class RegisterUiPreferencesCompanion
   final Value<int> catalogWidth;
   final Value<String> productLanguage;
   final Value<String> productSort;
+  final Value<String?> catalogSorting;
   final Value<String?> productPriceColor;
   final Value<int> productNameSize;
   final Value<int> productPriceSize;
@@ -648,6 +694,7 @@ class RegisterUiPreferencesCompanion
     this.catalogWidth = const Value.absent(),
     this.productLanguage = const Value.absent(),
     this.productSort = const Value.absent(),
+    this.catalogSorting = const Value.absent(),
     this.productPriceColor = const Value.absent(),
     this.productNameSize = const Value.absent(),
     this.productPriceSize = const Value.absent(),
@@ -663,6 +710,7 @@ class RegisterUiPreferencesCompanion
     this.catalogWidth = const Value.absent(),
     this.productLanguage = const Value.absent(),
     this.productSort = const Value.absent(),
+    this.catalogSorting = const Value.absent(),
     this.productPriceColor = const Value.absent(),
     this.productNameSize = const Value.absent(),
     this.productPriceSize = const Value.absent(),
@@ -678,6 +726,7 @@ class RegisterUiPreferencesCompanion
     Expression<int>? catalogWidth,
     Expression<String>? productLanguage,
     Expression<String>? productSort,
+    Expression<String>? catalogSorting,
     Expression<String>? productPriceColor,
     Expression<int>? productNameSize,
     Expression<int>? productPriceSize,
@@ -694,6 +743,7 @@ class RegisterUiPreferencesCompanion
       if (catalogWidth != null) 'catalog_width': catalogWidth,
       if (productLanguage != null) 'product_language': productLanguage,
       if (productSort != null) 'product_sort': productSort,
+      if (catalogSorting != null) 'catalog_sorting': catalogSorting,
       if (productPriceColor != null) 'product_price_color': productPriceColor,
       if (productNameSize != null) 'product_name_size': productNameSize,
       if (productPriceSize != null) 'product_price_size': productPriceSize,
@@ -712,6 +762,7 @@ class RegisterUiPreferencesCompanion
     Value<int>? catalogWidth,
     Value<String>? productLanguage,
     Value<String>? productSort,
+    Value<String?>? catalogSorting,
     Value<String?>? productPriceColor,
     Value<int>? productNameSize,
     Value<int>? productPriceSize,
@@ -728,6 +779,7 @@ class RegisterUiPreferencesCompanion
       catalogWidth: catalogWidth ?? this.catalogWidth,
       productLanguage: productLanguage ?? this.productLanguage,
       productSort: productSort ?? this.productSort,
+      catalogSorting: catalogSorting ?? this.catalogSorting,
       productPriceColor: productPriceColor ?? this.productPriceColor,
       productNameSize: productNameSize ?? this.productNameSize,
       productPriceSize: productPriceSize ?? this.productPriceSize,
@@ -764,6 +816,9 @@ class RegisterUiPreferencesCompanion
     if (productSort.present) {
       map['product_sort'] = Variable<String>(productSort.value);
     }
+    if (catalogSorting.present) {
+      map['catalog_sorting'] = Variable<String>(catalogSorting.value);
+    }
     if (productPriceColor.present) {
       map['product_price_color'] = Variable<String>(productPriceColor.value);
     }
@@ -797,6 +852,7 @@ class RegisterUiPreferencesCompanion
           ..write('catalogWidth: $catalogWidth, ')
           ..write('productLanguage: $productLanguage, ')
           ..write('productSort: $productSort, ')
+          ..write('catalogSorting: $catalogSorting, ')
           ..write('productPriceColor: $productPriceColor, ')
           ..write('productNameSize: $productNameSize, ')
           ..write('productPriceSize: $productPriceSize, ')
@@ -9656,6 +9712,7 @@ typedef $$RegisterUiPreferencesTableCreateCompanionBuilder =
       Value<int> catalogWidth,
       Value<String> productLanguage,
       Value<String> productSort,
+      Value<String?> catalogSorting,
       Value<String?> productPriceColor,
       Value<int> productNameSize,
       Value<int> productPriceSize,
@@ -9672,6 +9729,7 @@ typedef $$RegisterUiPreferencesTableUpdateCompanionBuilder =
       Value<int> catalogWidth,
       Value<String> productLanguage,
       Value<String> productSort,
+      Value<String?> catalogSorting,
       Value<String?> productPriceColor,
       Value<int> productNameSize,
       Value<int> productPriceSize,
@@ -9721,6 +9779,11 @@ class $$RegisterUiPreferencesTableFilterComposer
 
   ColumnFilters<String> get productSort => $composableBuilder(
     column: $table.productSort,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get catalogSorting => $composableBuilder(
+    column: $table.catalogSorting,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -9799,6 +9862,11 @@ class $$RegisterUiPreferencesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get catalogSorting => $composableBuilder(
+    column: $table.catalogSorting,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get productPriceColor => $composableBuilder(
     column: $table.productPriceColor,
     builder: (column) => ColumnOrderings(column),
@@ -9869,6 +9937,11 @@ class $$RegisterUiPreferencesTableAnnotationComposer
 
   GeneratedColumn<String> get productSort => $composableBuilder(
     column: $table.productSort,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get catalogSorting => $composableBuilder(
+    column: $table.catalogSorting,
     builder: (column) => column,
   );
 
@@ -9956,6 +10029,7 @@ class $$RegisterUiPreferencesTableTableManager
                 Value<int> catalogWidth = const Value.absent(),
                 Value<String> productLanguage = const Value.absent(),
                 Value<String> productSort = const Value.absent(),
+                Value<String?> catalogSorting = const Value.absent(),
                 Value<String?> productPriceColor = const Value.absent(),
                 Value<int> productNameSize = const Value.absent(),
                 Value<int> productPriceSize = const Value.absent(),
@@ -9970,6 +10044,7 @@ class $$RegisterUiPreferencesTableTableManager
                 catalogWidth: catalogWidth,
                 productLanguage: productLanguage,
                 productSort: productSort,
+                catalogSorting: catalogSorting,
                 productPriceColor: productPriceColor,
                 productNameSize: productNameSize,
                 productPriceSize: productPriceSize,
@@ -9986,6 +10061,7 @@ class $$RegisterUiPreferencesTableTableManager
                 Value<int> catalogWidth = const Value.absent(),
                 Value<String> productLanguage = const Value.absent(),
                 Value<String> productSort = const Value.absent(),
+                Value<String?> catalogSorting = const Value.absent(),
                 Value<String?> productPriceColor = const Value.absent(),
                 Value<int> productNameSize = const Value.absent(),
                 Value<int> productPriceSize = const Value.absent(),
@@ -10000,6 +10076,7 @@ class $$RegisterUiPreferencesTableTableManager
                 catalogWidth: catalogWidth,
                 productLanguage: productLanguage,
                 productSort: productSort,
+                catalogSorting: catalogSorting,
                 productPriceColor: productPriceColor,
                 productNameSize: productNameSize,
                 productPriceSize: productPriceSize,

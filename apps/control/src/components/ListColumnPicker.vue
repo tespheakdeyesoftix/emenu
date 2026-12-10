@@ -114,7 +114,7 @@
 import { Button, Checkbox, TabButtons } from "frappe-ui";
 import { useI18n } from "vue-i18n";
 import { ArrowUp, ArrowDown, GripVertical } from "lucide-vue-next";
-import SortableProductList from "./SortableProductList.vue";
+import SortableProductList from "../views/product_managements/components/SortableProductList.vue";
 import {
   useListColumnPicker,
   type ListColumn,

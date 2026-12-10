@@ -31,6 +31,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 
+SaleCatalogSorting sortProductsBy(SaleProductSort field) => SaleCatalogSorting(
+  products: [(field: field, direction: SaleSortDirection.ascending)],
+);
+
 Json catalogSnapshot({String mode = 'menu'}) => {
   'context': {
     'profile': {
@@ -387,6 +391,33 @@ void main() {
     expect(service.productByCode('C1'), isNull);
   });
 
+  test('cached catalog uses sale and active flags for browse, favorites and scanning', () {
+    final snapshot = catalogSnapshot();
+    final products = snapshot['catalog']['products'] as List<Json>;
+    products[0].addAll(<String, Object>{
+      'allow_sale': 1,
+      'is_active': true,
+      'is_available': false,
+    });
+    products[1].addAll(<String, Object>{'allow_sale': false, 'is_active': 1});
+    products[2].addAll(<String, Object>{'allow_sale': true, 'is_active': 0});
+    register.snapshot.value = snapshot;
+    service.favoriteProductIds.addAll(['bread', 'tea', 'coffee', 'cake']);
+
+    expect(service.products.map((product) => product['id']), ['bread', 'cake']);
+    expect(service.filterProducts(term: '', section: 'drinks'), isEmpty);
+    expect(service.filterProducts(term: 'tea'), isEmpty);
+    expect(
+      service
+          .filterProducts(term: '', favoritesOnly: true)
+          .map((product) => product['id']),
+      ['bread', 'cake'],
+    );
+    expect(service.productByCode('B1')?['id'], 'bread');
+    expect(service.productByCode('T1'), isNull);
+    expect(service.productByCode('C1'), isNull);
+  });
+
   for (final id in [null, 'missing']) {
     test('an unavailable default menu never displays all menus ($id)', () {
       final changed = multipleMenus();
@@ -517,24 +548,21 @@ void main() {
       final snapshot = catalogSnapshot();
       final rows = jsonRows(snapshot['catalog']['products']);
       final codes = ['P10', 'p2', '', 'P1'];
-      final categories = ['Snacks', 'Cold', 'Cold', ''];
       for (final (i, row) in rows.indexed) {
         row['code'] = codes[i];
-        row['category_name'] = categories[i];
       }
       rows.first['name_en'] = 'Zebra';
       snapshot['catalog']['products'] = rows;
       register.snapshot.value = snapshot;
       final expected = {
         SaleProductSort.sortOrder: ['bread', 'tea', 'coffee', 'cake'],
-        SaleProductSort.category: ['tea', 'coffee', 'bread', 'cake'],
-        SaleProductSort.menu: ['cake', 'tea', 'bread', 'coffee'],
+        SaleProductSort.catalogGroup: ['cake', 'tea', 'bread', 'coffee'],
         SaleProductSort.productCode: ['cake', 'tea', 'bread', 'coffee'],
         SaleProductSort.productName: ['cake', 'coffee', 'tea', 'bread'],
       };
       for (final entry in expected.entries) {
         service.screenSettings.value = SaleScreenSettings(
-          productSort: entry.key,
+          sorting: sortProductsBy(entry.key),
           productLanguage: SaleProductLanguage.en,
         );
         expect(
@@ -547,48 +575,69 @@ void main() {
       expect(controller.visibleProducts.map((p) => p['id']), ['coffee', 'tea']);
       expect(rows.map((p) => p['id']), expected[SaleProductSort.sortOrder]);
       expect(
-        SaleScreenSettings.fromJson({'product_sort': 'unknown'}).productSort,
-        SaleProductSort.sortOrder,
+        SaleScreenSettings.fromJson({'product_sort': 'unknown'})
+            .sorting
+            .products,
+        SaleCatalogSorting.defaultProducts,
+      );
+      expect(
+        SaleScreenSettings.fromJson({'product_sort': 'menu'}).sorting.products,
+        sortProductsBy(SaleProductSort.catalogGroup).products,
       );
     },
   );
 
-  test(
-    'category profiles use cached menu labels and put unassigned products last',
-    () {
-      final snapshot = catalogSnapshot(mode: 'category');
-      final rows = jsonRows(snapshot['catalog']['products']);
-      rows[1]['menu_labels'] = [
-        {'name_en': 'Lunch'},
-        {'name_en': 'Breakfast'},
-      ];
-      rows[2]['menu_labels'] = [
-        {'name_en': 'Dinner'},
-      ];
-      snapshot['catalog']['products'] = rows;
-      register.snapshot.value = snapshot;
-      controller.openSection(null);
-      service.screenSettings.value = const SaleScreenSettings(
-        productSort: SaleProductSort.menu,
-        productLanguage: SaleProductLanguage.en,
-      );
-      expect(controller.visibleProducts.map((p) => p['id']), [
-        'tea',
-        'coffee',
-        'bread',
-        'cake',
-      ]);
-    },
-  );
+  test('product sorting applies the catalog group and breaks ties in rule priority order', () {
+    final snapshot = catalogSnapshot(mode: 'category');
+    final rows = jsonRows(snapshot['catalog']['products']).toList();
+    snapshot['catalog']['nodes'] = [
+      {'id': 'a', 'name': 'A'},
+      {'id': 'b', 'name': 'B'},
+    ];
+    for (final (index, row) in rows.indexed) {
+      row['category_id'] = index == 3 ? 'b' : 'a';
+      row['sort_order'] = [2, 2, 1, 10][index];
+      row['code'] = ['P2', 'P10', 'P2', 'P100'][index];
+    }
+    rows.add({...rows.first, 'id': 'apple', 'name': 'Apple'});
+    snapshot['catalog']['products'] = rows;
+    register.snapshot.value = snapshot;
+    controller.openSection(null);
+    service.screenSettings.value = const SaleScreenSettings(
+      sorting: SaleCatalogSorting(
+        products: [
+          (
+            field: SaleProductSort.catalogGroup,
+            direction: SaleSortDirection.descending,
+          ),
+          (
+            field: SaleProductSort.sortOrder,
+            direction: SaleSortDirection.descending,
+          ),
+          (
+            field: SaleProductSort.productCode,
+            direction: SaleSortDirection.descending,
+          ),
+          (
+            field: SaleProductSort.productName,
+            direction: SaleSortDirection.ascending,
+          ),
+        ],
+      ),
+      productLanguage: SaleProductLanguage.en,
+    );
+    expect(controller.visibleProducts.map((p) => p['id']), [
+      'cake',
+      'tea',
+      'apple',
+      'bread',
+      'coffee',
+    ]);
+  });
 
-  for (final (mode, sort) in [
-    ('menu', SaleProductSort.category),
-    ('category', SaleProductSort.category),
-    ('menu', SaleProductSort.menu),
-    ('category', SaleProductSort.menu),
-  ]) {
+  for (final mode in ['menu', 'category']) {
     testWidgets(
-      '$mode catalog $sort keeps product cards in distinct groups after saving',
+      '$mode catalog sorts product cards by group name or group sort order',
       (tester) async {
         final snapshot = catalogSnapshot(mode: mode);
         final catalog = snapshot['catalog'] as Json;
@@ -596,8 +645,18 @@ void main() {
         // Separate categories/menus can also have the same display name.
         catalog['nodes'] = [
           {'id': 'root', 'name': 'All products'},
-          {'id': 'group-a', 'parent_id': 'root', 'name': 'Drinks'},
-          {'id': 'group-b', 'parent_id': 'root', 'name': 'Drinks'},
+          {
+            'id': 'group-a',
+            'parent_id': 'root',
+            'name': 'Drinks',
+            'sort_order': 20,
+          },
+          {
+            'id': 'group-b',
+            'parent_id': 'root',
+            'name': 'Drinks',
+            'sort_order': 10,
+          },
         ];
         final rows = jsonRows(catalog['products']);
         for (final (index, row) in rows.indexed) {
@@ -627,30 +686,87 @@ void main() {
           'catalog-product-coffee',
           'catalog-product-cake',
         ]);
-        Get.dialog<void>(
-          SaleScreenSettingDialogWidget(
-            initialSettings: service.screenSettings.value,
-            save: service.saveScreenSettings,
-            message: register.message,
-          ),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.widgetWithText(ExpansionTile, 'Catalog'));
-        await tester.pumpAndSettle();
-        final selector = find.byType(DropdownButtonFormField<SaleProductSort>);
-        await tester.ensureVisible(selector);
-        await tester.tap(selector);
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('sell_sort_${sort.key}'.tr).last);
-        await tester.pumpAndSettle();
-        await tester.tap(find.widgetWithText(FilledButton, 'Save'));
-        await tester.pumpAndSettle();
+        Future<void> saveProductSort(
+          String label, {
+          bool thenByName = false,
+        }) async {
+          Get.dialog<void>(
+            SaleScreenSettingDialogWidget(
+              initialSettings: service.screenSettings.value,
+              catalogMode: mode,
+              save: service.saveScreenSettings,
+              message: register.message,
+            ),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Product sorting'));
+          await tester.pumpAndSettle();
+          final selector = find.byType(DropdownButtonFormField<SaleProductSort>);
+          await tester.ensureVisible(selector);
+          await tester.tap(selector);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(label).last);
+          await tester.pumpAndSettle();
+          if (thenByName) {
+            final addRule = find.widgetWithText(OutlinedButton, 'Add sort rule');
+            await tester.ensureVisible(addRule);
+            await tester.tap(addRule);
+            await tester.pumpAndSettle();
+            await tester.ensureVisible(selector.last);
+            await tester.tap(selector.last);
+            await tester.pumpAndSettle();
+            await tester.tap(find.text('Product name').last);
+            await tester.pumpAndSettle();
+          }
+          await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+          await tester.pumpAndSettle();
+        }
+
+        final group = mode == 'menu' ? 'Menu' : 'Category';
+        await saveProductSort(group);
         expect(cardIds(), [
           'catalog-product-bread',
           'catalog-product-coffee',
           'catalog-product-tea',
           'catalog-product-cake',
         ]);
+        await saveProductSort('$group sort order', thenByName: true);
+        expect(cardIds(), [
+          'catalog-product-cake',
+          'catalog-product-tea',
+          'catalog-product-bread',
+          'catalog-product-coffee',
+        ]);
+        expect(
+          SaleScreenSettings.fromJson(
+            await database.readUiPreferences(),
+          ).sorting.products.map((rule) => rule.field),
+          [SaleProductSort.catalogGroupSortOrder, SaleProductSort.productName],
+        );
+
+        // Equal or missing folder orders must still keep each group together.
+        for (final order in [10, null]) {
+          register.snapshot.value = {
+            ...snapshot,
+            'catalog': {
+              ...catalog,
+              'nodes': [
+                for (final node in jsonRows(catalog['nodes']))
+                  if (node['id'] == 'root')
+                    node
+                  else
+                    {...node, 'sort_order': order},
+              ],
+            },
+          };
+          await tester.pumpAndSettle();
+          expect(cardIds(), [
+            'catalog-product-bread',
+            'catalog-product-coffee',
+            'catalog-product-cake',
+            'catalog-product-tea',
+          ]);
+        }
         expect(service.cart, isEmpty);
         expect(rows.map((row) => row['id']), [
           'bread',
@@ -686,8 +802,8 @@ void main() {
       }
       catalog['products'] = rows;
       register.snapshot.value = snapshot;
-      service.screenSettings.value = const SaleScreenSettings(
-        productSort: SaleProductSort.menu,
+      service.screenSettings.value = SaleScreenSettings(
+        sorting: sortProductsBy(SaleProductSort.catalogGroup),
       );
       expect(controller.visibleProducts.map((row) => row['id']), [
         'tea',
@@ -702,6 +818,74 @@ void main() {
         'bread',
         'tea',
       ]);
+    },
+  );
+
+  testWidgets(
+    'menu and category navigation save independent sort preferences',
+    (tester) async {
+      await mount(tester);
+      Get.dialog<void>(
+        SaleScreenSettingDialogWidget(
+          initialSettings: service.screenSettings.value,
+          catalogMode: 'menu',
+          save: service.saveScreenSettings,
+          message: register.message,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ExpansionTile, 'Catalog'));
+      await tester.pumpAndSettle();
+      final menuField = find
+          .byType(DropdownButtonFormField<SaleFolderSort>)
+          .first;
+      await tester.ensureVisible(menuField);
+      await tester.tap(menuField);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Name').last);
+      await tester.pumpAndSettle();
+      final categoryDirection = find
+          .byType(DropdownButtonFormField<SaleSortDirection>)
+          .last;
+      await tester.ensureVisible(categoryDirection);
+      await tester.tap(categoryDirection);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Descending').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      List<String> tabs() => tester
+          .widgetList<ChoiceChip>(
+            find.descendant(
+              of: find.byType(CatalogTopMenu),
+              matching: find.byType(ChoiceChip),
+            ),
+          )
+          .map((chip) => (chip.label as Text).data!)
+          .toList();
+      expect(tabs(), ['Catalog', 'Cakes', 'Drinks']);
+
+      final snapshot = catalogSnapshot(mode: 'category');
+      snapshot['catalog']['nodes'] = [
+        {'id': 'cakes', 'name': 'Cakes', 'sort_order': 5},
+        {'id': 'drinks', 'name': 'Drinks', 'sort_order': 10},
+      ];
+      register.snapshot.value = snapshot;
+      await tester.pumpAndSettle();
+      expect(tabs(), ['Catalog', 'Drinks', 'Cakes']);
+
+      final restored = SaleScreenSettings.fromJson(
+        await database.readUiPreferences(),
+      );
+      expect(restored.sorting.menus, (
+        field: SaleFolderSort.name,
+        direction: SaleSortDirection.ascending,
+      ));
+      expect(restored.sorting.categories, (
+        field: SaleFolderSort.sortOrder,
+        direction: SaleSortDirection.descending,
+      ));
     },
   );
 
@@ -735,12 +919,19 @@ void main() {
     }
     expect(controller.catalogScroll.offset, greaterThan(0));
     service.screenSettings.value = const SaleScreenSettings(
-      productSort: SaleProductSort.category,
+      sorting: SaleCatalogSorting(
+        products: [
+          (
+            field: SaleProductSort.productName,
+            direction: SaleSortDirection.descending,
+          ),
+        ],
+      ),
     );
     await tester.pumpAndSettle();
     expect(controller.catalogScroll.offset, 0);
     expect(
-      find.byKey(const ValueKey('catalog-product-item-1')),
+      find.byKey(const ValueKey('catalog-product-item-104')),
       findsOneWidget,
     );
     final grid = tester.widget<SliverGrid>(find.byType(SliverGrid).last);
@@ -748,24 +939,50 @@ void main() {
   });
 
   testWidgets(
-    'cashier can set product sort and image visibility from Sell settings',
+    'cashier can add, reorder and save product sort rules and hide images',
     (tester) async {
+      final snapshot = catalogSnapshot();
+      final rows = jsonRows(snapshot['catalog']['products']);
+      for (final (index, row) in rows.indexed) {
+        row['sort_order'] = index ~/ 2;
+      }
+      snapshot['catalog']['products'] = rows;
+      register.snapshot.value = snapshot;
       await mount(tester);
       Get.dialog<void>(
         SaleScreenSettingDialogWidget(
           initialSettings: service.screenSettings.value,
+          catalogMode: 'menu',
           save: service.saveScreenSettings,
           message: register.message,
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ExpansionTile, 'Catalog'));
+      await tester.tap(find.widgetWithText(ExpansionTile, 'Product sorting'));
       await tester.pumpAndSettle();
       final selector = find.byType(DropdownButtonFormField<SaleProductSort>);
       await tester.ensureVisible(selector);
       await tester.tap(selector);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Product name').last);
+      await tester.pumpAndSettle();
+      final addRule = find.widgetWithText(OutlinedButton, 'Add sort rule');
+      await tester.ensureVisible(addRule);
+      await tester.tap(addRule);
+      await tester.pumpAndSettle();
+      final secondaryDirection = find
+          .byType(DropdownButtonFormField<SaleSortDirection>)
+          .last;
+      await tester.ensureVisible(secondaryDirection);
+      await tester.tap(secondaryDirection);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Descending').last);
+      await tester.pumpAndSettle();
+      final secondaryActions = find.byTooltip('Sort rule actions').last;
+      await tester.ensureVisible(secondaryActions);
+      await tester.tap(secondaryActions);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Move up'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(ExpansionTile, 'Product cards'));
       await tester.pumpAndSettle();
@@ -778,15 +995,29 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Save'));
       await tester.pumpAndSettle();
       expect(find.byType(SaleScreenSettingDialogWidget), findsNothing);
-      expect(controller.visibleProducts.first['id'], 'bread');
+      expect(controller.visibleProducts.map((product) => product['id']), [
+        'cake',
+        'coffee',
+        'bread',
+        'tea',
+      ]);
+      const rules = [
+        (
+          field: SaleProductSort.sortOrder,
+          direction: SaleSortDirection.descending,
+        ),
+        (
+          field: SaleProductSort.productName,
+          direction: SaleSortDirection.ascending,
+        ),
+      ];
       expect(
-        (await database.readUiPreferences())!['product_sort'],
-        'product_name',
+        SaleScreenSettings.fromJson(await database.readUiPreferences())
+            .sorting
+            .products,
+        rules,
       );
-      expect(
-        service.screenSettings.value.productSort,
-        SaleProductSort.productName,
-      );
+      expect(service.screenSettings.value.sorting.products, rules);
       expect(service.screenSettings.value.showProductImages, isFalse);
       expect(
         (await database.readUiPreferences())!['show_product_images'],
@@ -843,12 +1074,15 @@ void main() {
       Get.dialog<void>(
         SaleScreenSettingDialogWidget(
           initialSettings: service.screenSettings.value,
+          catalogMode: controller.catalogNavigation.mode,
           save: service.saveScreenSettings,
           message: register.message,
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ExpansionTile, 'Order items'));
+      final orderItems = find.text('Order items');
+      await tester.ensureVisible(orderItems);
+      await tester.tap(orderItems);
       await tester.pumpAndSettle();
       final toggle = find.byKey(const ValueKey('confirm-submit-order-setting'));
       await tester.ensureVisible(toggle);
@@ -925,12 +1159,12 @@ void main() {
       final original = service.cart.single;
       expect(
         await service.saveScreenSettings(
-          const SaleScreenSettings(
+          SaleScreenSettings(
             layout: SaleScreenLayout.menuLeft,
             orderProductListWidth: 500,
             catalogWidth: 280,
             productLanguage: SaleProductLanguage.en,
-            productSort: SaleProductSort.productCode,
+            sorting: sortProductsBy(SaleProductSort.productCode),
             productNameSize: 20,
             productPriceSize: 22,
             productPriceColor: '#B3261E',
@@ -945,7 +1179,7 @@ void main() {
       expect(restored.screenSettings.value.catalogWidth, 280);
       expect(restored.screenSettings.value.languageCode('km'), 'en');
       expect(
-        restored.screenSettings.value.productSort,
+        restored.screenSettings.value.sorting.products.single.field,
         SaleProductSort.productCode,
       );
       expect(restored.screenSettings.value.productNameSize, 20);
@@ -1002,6 +1236,7 @@ void main() {
         'show_product_images',
         'show_submitted_deletions',
         'pinned_dock_actions',
+        'catalog_sorting',
       ]) {
         await old.customStatement(
           'ALTER TABLE register_ui_preferences DROP COLUMN $column',
@@ -1312,7 +1547,7 @@ void main() {
 
     expect(
       find.descendant(of: dialog, matching: find.byType(ExpansionTile)),
-      findsNWidgets(4),
+      findsNWidgets(5),
     );
     expect(width, findsOneWidget);
     expect(orderItems, findsNothing);
@@ -1333,6 +1568,7 @@ void main() {
     expect(priceColor, findsNothing);
     await toggleSection('Order items');
     final initialValue = tester.widget<SwitchListTile>(orderItems).value;
+    await tester.ensureVisible(orderItems);
     await tester.tap(orderItems);
     await tester.pumpAndSettle();
     await toggleSection('Order items');
@@ -1491,6 +1727,7 @@ void main() {
     Get.dialog<void>(
       SaleScreenSettingDialogWidget(
         initialSettings: const SaleScreenSettings(),
+        catalogMode: controller.catalogNavigation.mode,
         message: message,
         save: (_) async {
           message.value = 'LOCAL_ERROR';

@@ -15,7 +15,9 @@ class CartItemActions extends GetView<SaleController> {
     final service = controller.service;
     final editable = service.cartEditable;
     final enhanced = service.supportsCartLineEdits;
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    const actionHeight = 32.0;
     PopupMenuItem<CartAction> menuItem(
       CartAction action,
       IconData icon,
@@ -43,8 +45,9 @@ class CartItemActions extends GetView<SaleController> {
             foregroundColor: danger && editable ? colors.onError : null,
             side: danger && editable ? BorderSide.none : null,
             padding: const EdgeInsets.symmetric(horizontal: 8),
-            minimumSize: const Size(48, 34),
-            tapTargetSize: MaterialTapTargetSize.padded,
+            minimumSize: const Size(44, actionHeight),
+            textStyle: theme.textTheme.labelMedium,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             shape: const StadiumBorder(),
           ),
           onPressed: editable ? action : null,
@@ -58,6 +61,7 @@ class CartItemActions extends GetView<SaleController> {
           child: Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: 6,
+            runSpacing: 3,
             children: [
               button(
                 'cart_price',
@@ -81,10 +85,11 @@ class CartItemActions extends GetView<SaleController> {
               ),
               if (line.requiresEmployee)
                 ActionChip(
-                  avatar: const Icon(Icons.person_add_alt_1, size: 16),
+                  avatar: const Icon(Icons.person_add_alt_1, size: 15),
                   label: Text('cart_assign_employee'.tr),
+                  labelStyle: theme.textTheme.labelMedium,
                   labelPadding: const EdgeInsets.symmetric(horizontal: 4),
-                  materialTapTargetSize: MaterialTapTargetSize.padded,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   onPressed: service.canEditEmployeeAssignments
                       ? () => controller.assignEmployee(context, line)
                       : null,
@@ -101,8 +106,10 @@ class CartItemActions extends GetView<SaleController> {
         PopupMenuButton<CartAction>(
           tooltip: 'cart_more'.tr,
           style: IconButton.styleFrom(
+            minimumSize: Size.zero,
+            fixedSize: const Size.square(actionHeight),
             padding: EdgeInsets.zero,
-            tapTargetSize: MaterialTapTargetSize.padded,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
           enabled: editable,
           onSelected: (action) =>
@@ -135,7 +142,7 @@ class CartItemActions extends GetView<SaleController> {
             if (line.requiresEmployee)
               menuItem(CartAction.delete, Icons.delete_outline, 'cart_delete'),
           ],
-          icon: const Icon(Icons.more_horiz),
+          icon: const Icon(Icons.more_horiz, size: 19),
         ),
       ],
     );

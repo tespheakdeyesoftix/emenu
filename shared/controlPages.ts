@@ -18,7 +18,10 @@ export const controlPages = {
   branches: { path: "/business/branches", label: "Branches" },
   appearance: { path: "/appearance", label: "Menu Appearance" },
   catalog: { path: "/catalog", label: "Product Catalog" },
-  menus: { path: "/menus", label: "Menus" },
+  products: { path: "/products", label: "Products" },
+  productOverview: { path: "/products/overview", label: "Product Overview" },
+  productCategories: { path: "/product-categories", label: "Category" },
+  menus: { path: "/menus", label: "POS Menu" },
   priceLists: { path: "/price-lists", label: "Price lists" },
   managePrices: { path: "/manage-prices", label: "Manage prices" },
   sellingOverview: { path: "/selling", label: "Dashboard" },
@@ -70,8 +73,8 @@ export const sellingControlPages: readonly ControlPage[] = [
 ];
 
 export const catalogReaderPages: ControlPage[] = [
-  "overview", "appearance", "catalog", "managePrices", "banners",
+  "overview", "appearance", "catalog", "products", "productCategories", "managePrices", "banners",
 ];
 export const priceListReaderPages: ControlPage[] = [
-  "business", "catalog", "priceLists", "managePrices",
+  "business", "catalog", "products", "productCategories", "priceLists", "managePrices",
 ];

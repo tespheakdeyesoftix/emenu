@@ -33,6 +33,7 @@ const query = defineModel<string>("query", { required: true });
 defineEmits<{ select: [value: unknown] }>();
 const icons = {
   menu: Utensils,
+  products: Settings2,
   service: ClipboardList,
   selling: ShoppingCart,
   employees: ContactRound,

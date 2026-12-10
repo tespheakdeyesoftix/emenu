@@ -5,6 +5,8 @@ import 'package:emenu_pos/features/register/register_controller.dart';
 import 'package:emenu_pos/features/sales/sale/sale_service.dart'
     show SaleDraftMethods;
 import 'package:emenu_pos/features/sales/sale/widgets/cart_footer.dart';
+import 'package:emenu_pos/features/sales/sale/widgets/cart_item_row.dart';
+import 'package:emenu_pos/features/sales/sale/widgets/cart_summary.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/sale_cart_screen.dart';
 import 'package:emenu_pos/features/sales/sale_binding.dart';
 import 'package:emenu_pos/features/settings/theme_settings.dart';
@@ -113,7 +115,16 @@ void main() {
       matching: find.byType(Material),
     );
     final groupIcon = find.byIcon(Icons.receipt_long_outlined);
-    final summary = find.byType(ExpansionTile);
+    final groupHeader = find
+        .ancestor(of: groupIcon, matching: find.byType(Material))
+        .first;
+    final item = find.byType(CartItemRow);
+    final summarySurface = find
+        .descendant(
+          of: find.byType(CartSummary),
+          matching: find.byType(DecoratedBox),
+        )
+        .first;
     Material groupSurface() =>
         tester.element(groupIcon).findAncestorWidgetOfExactType<Material>()!;
     final footerRect = tester.getRect(footer);
@@ -123,6 +134,8 @@ void main() {
       AppTheme.light.colorScheme.secondaryContainer,
     );
     expect(groupSurface().color, AppTheme.light.colorScheme.inverseSurface);
+    expect(tester.getSize(groupHeader).height, lessThanOrEqualTo(26));
+    expect(tester.getSize(item).height, lessThanOrEqualTo(65));
 
     final custom = AppTheme.colored(
       primary: const Color(0xff1565c0),
@@ -137,10 +150,17 @@ void main() {
     expect(groupSurface().color, colors.secondary);
     expect(tester.widget<Icon>(groupIcon).color, colors.onSecondary);
     expect(
-      tester.widget<ExpansionTile>(summary).collapsedBackgroundColor,
-      colors.surfaceContainer,
+      (tester.widget<DecoratedBox>(summarySurface).decoration as BoxDecoration)
+          .color,
+      colors.surface,
     );
     expect(tester.getRect(footer), footerRect);
+    await tester.tap(groupHeader);
+    await tester.pumpAndSettle();
+    expect(item, findsNothing);
+    await tester.tap(groupHeader);
+    await tester.pumpAndSettle();
+    expect(item, findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

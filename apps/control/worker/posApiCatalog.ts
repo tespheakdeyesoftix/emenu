@@ -208,7 +208,7 @@ export function activeCatalogNodes(mode: "menu" | "category") {
 export function catalogProductQuery(
   businessId: string,
   config: Pick<PosContext["config"], "catalog_mode" | "selected_ids">,
-  menuId?: string,
+  { menuId, includeSaleDisabled = false }: { menuId?: string; includeSaleDisabled?: boolean } = {},
 ) {
   const mode = config.catalog_mode;
   const isMenu = mode === "menu";
@@ -238,7 +238,7 @@ export function catalogProductQuery(
       AND NOT EXISTS (SELECT 1 FROM menu_product_exclusions x
         WHERE x.business_id=mp.business_id AND x.menu_id=mp.menu_id AND x.product_id=mp.product_id)`;
   const products = `${scope}
-    SELECT p.id,p.code,p.category_id AS categoryId,p.revenue_group AS revenueGroup,
+    SELECT p.id,p.code,p.sort_order AS sortOrder,p.category_id AS categoryId,p.revenue_group AS revenueGroup,
       ${isMenu ? "(SELECT COALESCE(NULLIF(c.name_km,''),c.name) FROM categories c WHERE c.id=p.category_id AND c.business_id=p.business_id)" : "NULL"} AS categoryName,
       COALESCE(NULLIF(p.name_km,''),p.name) AS name,
       p.name_km AS nameKm,p.name_en AS nameEn,p.name_zh AS nameZh,p.description,p.unit,p.image_url AS imageUrl,
@@ -248,9 +248,11 @@ export function catalogProductQuery(
       p.allow_append_quantity AS allowAppendQuantity,
       p.is_open_quantity AS isOpenQuantity,p.is_open_price AS isOpenPrice,
       p.require_select_employee AS requireSelectEmployee,
+      p.allow_sale AS allowSale,p.is_active AS isActive,
       p.allow_send_to_kitchen AS allowSendToKitchen,
       ${isMenu ? `(SELECT json_group_array(mp.menu_id) ${assignment})` : "'[]'"} AS menuIds
-    FROM products p WHERE p.business_id=?1 AND p.is_available=1
+    FROM products p WHERE p.business_id=?1 AND p.is_active=1
+      ${includeSaleDisabled ? "" : "AND p.allow_sale=1"}
       AND ${isMenu ? `EXISTS (SELECT 1 ${assignment})` : "p.category_id IN (SELECT id FROM selected_nodes)"}
       AND (json_array_length(p.portions_json)=0 OR EXISTS (
         SELECT 1 FROM json_each(p.portions_json) WHERE json_extract(value,'$.branchId') IS NULL
@@ -271,7 +273,7 @@ function catalogScope(context: PosContext, menuId?: string) {
   return catalogProductQuery(
     context.identity.business_id,
     context.config,
-    menuId,
+    { menuId },
   );
 }
 
@@ -389,7 +391,7 @@ export async function getCatalog(
   const pricing = await catalogPricing(env, deps, context);
   // Browse pages are shared across authorized operators. Free-text searches
   // and individual product reads can have unbounded cardinality.
-  const revision = !productId && !query ? await catalogKey("pos-v3", [
+  const revision = !productId && !query ? await catalogKey("pos-v7", [
     business_id, catalog_version, context.profile.id, context.profile.version, context.profile.branch_id,
     context.config.catalog_mode, context.config.selected_ids, context.config.default_menu_id, menuId,
     pricing.normalId, pricing.activeId, currency, env.PUBLIC_ASSET_BASE, env.PUBLIC_MEDIA_BASE,
@@ -507,6 +509,7 @@ export async function getCatalog(
     products: result.products.map((product) => ({
       id: product.id,
       code: product.code,
+      sort_order: product.sortOrder,
       name: product.name,
       name_km: product.nameKm,
       name_en: product.nameEn,
@@ -521,6 +524,8 @@ export async function getCatalog(
       is_open_quantity: Boolean(product.isOpenQuantity),
       is_open_price: Boolean(product.isOpenPrice),
       require_select_employee: Boolean(product.requireSelectEmployee),
+      allow_sale: Boolean(product.allowSale),
+      is_active: Boolean(product.isActive),
       allow_send_to_kitchen: Boolean(product.allowSendToKitchen),
       label_printers: labelsByProduct.get(String(product.id)) ?? [],
       printers: product.allowSendToKitchen ? printersByProduct.get(String(product.id)) ?? [] : [],
@@ -628,7 +633,8 @@ export async function saleLines(
   if (!inputs.length) invalid("A bill needs at least one line");
   const productIds = [...new Set(inputs.map((line) => line.productId))];
   const readProducts = async (config: Pick<ProfileConfig, "catalog_mode" | "selected_ids">, ids: string[]) => {
-    const scope = catalogProductQuery(context.identity.business_id, config);
+    // Pricing also resolves items already saved on bills or imported from bookings.
+    const scope = catalogProductQuery(context.identity.business_id, config, { includeSaleDisabled: true });
     const { results } = await sql(
       context.db,
       scope.products + " AND p.id IN (SELECT value FROM json_each(?4))",

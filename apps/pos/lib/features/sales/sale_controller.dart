@@ -211,6 +211,7 @@ class SaleController extends GetxController {
       context: context,
       builder: (_) => SaleScreenSettingDialogWidget(
         initialSettings: screenSettings,
+        catalogMode: catalogNavigation.mode,
         save: service.saveScreenSettings,
         message: service.message,
       ),

@@ -431,17 +431,8 @@
 </template>
 
 <script setup lang="ts">
-import {
-  Alert,
-  Badge,
-  Button,
-  Checkbox,
-  Combobox,
-  Select,
-  TabPanel,
-  Textarea,
-  TextInput,
-} from "frappe-ui";
+import Combobox from "../../components/DebouncedCombobox.vue";
+import { Alert, Badge, Button, Checkbox, Select, TabPanel, Textarea, TextInput } from "frappe-ui";
 import { computed, nextTick, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {

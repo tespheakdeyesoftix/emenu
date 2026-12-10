@@ -84,7 +84,7 @@ export async function manageProducts(request: Request, env: Env, context: PosCon
         params.push(recordId(value, key));
       }
     }
-    for (const key of ["is_available", "is_featured", "is_open_product", "allow_send_to_kitchen"]) {
+    for (const key of ["is_available", "is_active", "is_featured", "is_open_product", "allow_send_to_kitchen"]) {
       const value = url.searchParams.get(key);
       if (value !== null) {
         if (value !== "0" && value !== "1") invalid(`Invalid ${key} filter`);
@@ -116,8 +116,8 @@ export async function manageProducts(request: Request, env: Env, context: PosCon
     }
     filters.push(`(${facets[facet]})`);
     const page = await pageOf(db, url, "products", `SELECT p.id,p.code,p.name,p.name_km,
-      p.name_en,p.price_cents,p.image_url,p.category_id,p.revenue_group,p.is_available,
-      p.is_featured,p.is_open_product,p.allow_send_to_kitchen,${categoryName} AS category_name
+      p.name_en,p.price_cents,p.image_url,p.category_id,p.revenue_group,p.is_available,p.is_active,
+      p.is_featured,p.is_open_product,p.allow_send_to_kitchen,p.allow_sale,${categoryName} AS category_name
       FROM products p JOIN categories c ON c.business_id=p.business_id AND c.id=p.category_id
       WHERE ${filters.join(" AND ")} ORDER BY ${order[sort]}`, params);
     // Include inactive categories/groups too: managers must be able to find products that still use them.
@@ -129,8 +129,9 @@ export async function manageProducts(request: Request, env: Env, context: PosCon
     return respond({ ...page, currency, ...(options && { filter_options: options, counts }),
       products: (page.products as Fields[]).map(({ price_cents, ...row }) => ({
         ...row, price_minor: priceMinor(Number(price_cents), currency),
-        is_available: Boolean(row.is_available), is_featured: Boolean(row.is_featured),
+        is_available: Boolean(row.is_available), is_active: Boolean(row.is_active), is_featured: Boolean(row.is_featured),
         is_open_product: Boolean(row.is_open_product), allow_send_to_kitchen: Boolean(row.allow_send_to_kitchen),
+        allow_sale: Boolean(row.allow_sale),
       })) });
   }
   if (request.method !== "POST" || path === "/manage/categories")
@@ -140,7 +141,12 @@ export async function manageProducts(request: Request, env: Env, context: PosCon
 
   const command = await Command.read(request, context);
   if (command instanceof Response) return command;
-  const { name, name_en, name_zh, code, category_id, menu_ids, media_id, price_minor } = command.body;
+  const { name, name_en, name_zh, code, category_id, menu_ids, media_id, price_minor, allow_sale } = command.body;
+  if (allow_sale !== undefined && typeof allow_sale !== "boolean" && allow_sale !== 0 && allow_sale !== 1)
+    invalid("allow_sale must be a boolean");
+  const { is_active } = command.body;
+  if (is_active !== undefined && typeof is_active !== "boolean" && is_active !== 0 && is_active !== 1)
+    invalid("is_active must be a boolean");
   if (typeof name !== "string" || !name.trim() || name.trim().length > 250) invalid("Enter a product name (up to 250 characters).");
   function translatedName(value: unknown, language: string) {
     if (value == null) return undefined;
@@ -176,6 +182,8 @@ export async function manageProducts(request: Request, env: Env, context: PosCon
   return catalog.create(env, business, {
     nameKm: name.trim(), nameEn, nameZh, code: productCode || null, categoryId: category_id,
     revenueGroup: defaults.revenueGroup ?? "general",
+    allowSale: allow_sale ?? true,
+    isActive: is_active ?? true,
     priceCents: price / (currency === "USD" ? 100 : 1),
     ...(media_id && { mediaIds: [media_id], primaryMediaId: media_id }),
   }, false, (writes, result) => command.commit(201, {
