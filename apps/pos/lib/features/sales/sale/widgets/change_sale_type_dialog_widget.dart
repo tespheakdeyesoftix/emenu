@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../../shared/seating_labels.dart';
 import '../../../../core/pos_api.dart';
 
 IconData saleTypeIcon(String? code) => switch (code) {
@@ -45,7 +46,7 @@ class ChangeSaleTypeDialogWidget extends StatelessWidget {
                 leading: Icon(saleTypeIcon(type['code'])),
                 title: Text(type['name']),
                 subtitle: tablesDisabled && requiresTable(type['code'])
-                    ? Text('sale_type_requires_tables'.tr)
+                    ? Text(context.seatingText('sale_type_requires_tables'))
                     : null,
                 trailing: type['code'] == selected
                     ? const Icon(Icons.check)

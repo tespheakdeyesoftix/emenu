@@ -129,7 +129,7 @@ import {
   employeeError,
   jsonRequest,
   useEmployeeClient,
-} from "./employeeClient";
+} from "./composables/employeeClient";
 
 const { t, locale } = useI18n();
 const route = useRoute();

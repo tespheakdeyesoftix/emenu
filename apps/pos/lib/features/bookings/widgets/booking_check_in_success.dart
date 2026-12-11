@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/seating_labels.dart';
 import '../../../core/pos_api.dart';
 
 class BookingCheckInSuccess extends StatefulWidget {
@@ -70,7 +71,7 @@ class _BookingCheckInSuccessState extends State<BookingCheckInSuccess> {
         spacing: 10,
         children: [
           Text(
-            'bk_checkin_next_step'.trParams({'table': widget.table}),
+            context.seatingText('bk_checkin_next_step', {'table': widget.table}),
             textAlign: TextAlign.center,
           ),
           if (_error case final message?)

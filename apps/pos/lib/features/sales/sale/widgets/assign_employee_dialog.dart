@@ -1,3 +1,4 @@
+import 'dart:math' show min;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -6,7 +7,10 @@ import 'package:get/get.dart';
 import '../../../../core/currency_format.dart';
 import '../../../../core/pos_api.dart';
 import '../../../../core/pricing.dart';
+import '../../../../helpers/helper.dart' show catalogLabel;
 import '../../../../shared/detail_dialog.dart';
+import '../../../../shared/network_cached_image_widget.dart';
+import '../cart_line.dart';
 import '../employee_commission.dart';
 import 'employee_avatar.dart';
 
@@ -17,7 +21,9 @@ class AssignEmployeeDialog extends StatefulWidget {
     required this.currency,
     required this.exchangeRate,
     required this.initial,
-    this.portion,
+    required this.line,
+    this.productLanguage,
+    this.showProductImage = true,
     this.requiredForPayment = false,
     this.refreshDirectory,
     this.loadPhoto,
@@ -28,7 +34,9 @@ class AssignEmployeeDialog extends StatefulWidget {
   final String currency;
   final String exchangeRate;
   final List<EmployeeCommission> initial;
-  final Json? portion;
+  final CartLine line;
+  final String? productLanguage;
+  final bool showProductImage;
   final bool requiredForPayment;
   final Future<Json> Function()? refreshDirectory;
   final Future<Uint8List?> Function(String)? loadPhoto;
@@ -87,7 +95,11 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
   int? _selectedRateIndex(List<Json> rates) {
     final manual = _selectedRates[_type];
     return manual == null
-        ? matchingCommissionRateIndex(widget.portion, rates)
+        ? matchingCommissionRateIndex(
+            widget.line.portion,
+            rates,
+            serviceDurationMinutes: widget.line.serviceDurationMinutes,
+          )
         : rates.indexed
               .where((entry) => _rateKey(entry.$2) == manual)
               .firstOrNull
@@ -143,8 +155,8 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
   Widget build(BuildContext context) => DetailDialog(
     title: 'cart_assign_employee'.tr,
     child: SizedBox(
-      width: MediaQuery.sizeOf(context).width * .94,
-      height: MediaQuery.sizeOf(context).height * .9,
+      width: min(MediaQuery.sizeOf(context).width * .94, 1000.0),
+      height: min(MediaQuery.sizeOf(context).height * .9, 700.0),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final compact = constraints.maxWidth < 800;
@@ -192,7 +204,11 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
                 ),
                 const Divider(height: 1),
               ],
-              if (compact)
+              if (compact) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                  child: _serviceCard(context),
+                ),
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 8,
@@ -216,6 +232,7 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
                     ],
                   ),
                 ),
+              ],
               Expanded(
                 child: compact
                     ? sections[_panel]
@@ -273,6 +290,65 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
     'commission_selected_employees',
   ];
 
+  Widget _serviceCard(BuildContext context) {
+    final theme = Theme.of(context);
+    final line = widget.line;
+    final language = widget.productLanguage ?? Get.locale?.languageCode ?? 'km';
+    final name = line.name(language);
+    final code = line.product['code']?.toString().trim();
+    final details = [
+      if (code != null && code.isNotEmpty && code != name) code,
+      if (line.portion case final portion?)
+        catalogLabel(portion, language: language),
+      '${normalizedQuantity(line.quantity)} × ${line.unit.toMinorCurrency(widget.currency)}',
+    ].join(' · ');
+    return Card.outlined(
+      key: const ValueKey('employee-assignment-service'),
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        child: Row(
+          spacing: 10,
+          children: [
+            if (widget.showProductImage)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: SizedBox.square(
+                  dimension: 36,
+                  child: NetworkCachedImageWidget(
+                    imageUrl: line.product['image_url']?.toString(),
+                    cacheWidth: 96,
+                    label: name,
+                  ),
+                ),
+              ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall,
+                  ),
+                  Text(
+                    details,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _column(int index, List<Widget> children) => Padding(
     padding: const EdgeInsets.all(12),
     child: Column(
@@ -289,19 +365,17 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
   );
 
   Widget _employees(bool compact) {
-    final assigned = {
-      ...widget.unavailableEmployeeIds,
-      ..._assigned.map((row) => row.employeeId),
-    };
+    final assigned = _assigned.map((row) => row.employeeId).toSet();
     final employees = jsonRows(_directory['employees']).where((row) {
       final key = '${row['name']} ${row['code'] ?? ''}'.toLowerCase();
       final attendance = row['attendance_status'];
       return row['allow_pos_assignment'] == 1 &&
           (attendance == 'present' || attendance == 'unrecorded') &&
-          !assigned.contains(row['id']) &&
+          !widget.unavailableEmployeeIds.contains(row['id']) &&
           key.contains(_query);
     }).toList();
     return _column(0, [
+      if (!compact) _serviceCard(context),
       TextFormField(
         initialValue: _query,
         decoration: InputDecoration(
@@ -331,16 +405,19 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
                 minWidth: 152,
                 builder: (_, index) {
                   final row = employees[index];
+                  final isAssigned = assigned.contains(row['id']);
                   return _choiceCard(
-                    selected: row['id'] == _employee?['id'],
+                    selected: !isAssigned && row['id'] == _employee?['id'],
                     title: row['name'] as String,
                     subtitle: row['code'] as String?,
                     leading: _employeeAvatar(row),
-                    onTap: () => setState(() {
-                      _employee = row;
-                      _hasPendingSelection = true;
-                      if (compact) _panel = 1;
-                    }),
+                    onTap: isAssigned
+                        ? null
+                        : () => setState(() {
+                            _employee = row;
+                            _hasPendingSelection = true;
+                            if (compact) _panel = 1;
+                          }),
                   );
                 },
               ),
@@ -396,13 +473,14 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
     required String title,
     required String? subtitle,
     Widget? leading,
-    required VoidCallback onTap,
+    required VoidCallback? onTap,
   }) {
     final colors = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     return Semantics(
       selected: selected,
       button: true,
+      enabled: onTap != null,
       child: Material(
         color: selected ? colors.primary : colors.surfaceContainerLow,
         shape: RoundedRectangleBorder(
@@ -412,43 +490,48 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
           ),
         ),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            child: Row(
-              spacing: 8,
-              children: [
-                ?leading,
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: text.labelLarge?.copyWith(
-                          color: selected ? colors.onPrimary : colors.onSurface,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      if (subtitle != null)
+        child: Opacity(
+          opacity: onTap == null ? 0.45 : 1,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              child: Row(
+                spacing: 8,
+                children: [
+                  ?leading,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
                         Text(
-                          subtitle,
-                          maxLines: 1,
+                          title,
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: text.bodySmall?.copyWith(
+                          style: text.labelLarge?.copyWith(
                             color: selected
                                 ? colors.onPrimary
-                                : colors.onSurfaceVariant,
+                                : colors.onSurface,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
-                    ],
+                        if (subtitle != null)
+                          Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: text.bodySmall?.copyWith(
+                              color: selected
+                                  ? colors.onPrimary
+                                  : colors.onSurfaceVariant,
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -504,7 +587,7 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
           child: _choiceGrid(
             length: rates.length,
             maxColumns: 2,
-            minWidth: 132,
+            minWidth: 112,
             builder: (_, index) {
               final row = rates[index];
               return _choiceCard(
@@ -597,6 +680,7 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
                 IconButton(
                   tooltip: 'remove'.tr,
                   icon: const Icon(Icons.close),
+                  color: colors.error,
                   onPressed: () => setState(() {
                     _assigned.removeWhere(
                       (row) => row.employeeId == first.employeeId,

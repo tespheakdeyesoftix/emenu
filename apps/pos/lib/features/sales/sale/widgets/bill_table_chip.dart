@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:get/get.dart';
 
+import '../../../../shared/seating_labels.dart';
 import 'bill_info_chip.dart';
 
 class BillTableChip extends StatelessWidget {
@@ -19,9 +19,9 @@ class BillTableChip extends StatelessWidget {
   Widget build(BuildContext context) => BillInfoChip(
     icon: Icons.table_restaurant_outlined,
     label: label,
-    tooltip: 'table_plan'.tr,
+    tooltip: context.seatingText('table_plan'),
     onTap: onTap,
     onRemove: onRemove,
-    removeTooltip: 'remove_table'.tr,
+    removeTooltip: context.seatingText('remove_table'),
   );
 }

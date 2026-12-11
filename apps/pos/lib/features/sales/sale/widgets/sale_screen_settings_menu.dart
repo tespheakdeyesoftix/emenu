@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../../shared/seating_labels.dart';
 import '../../../../core/pos_api.dart' show ProfileReload;
 import '../../../../shared/detail_dialog.dart' show usesFullScreenDetail;
 import '../../sale_controller.dart';
@@ -24,7 +25,7 @@ class TablePlanViewToggle extends GetView<SaleController> {
     }
     return IconButton(
       key: const ValueKey('table-plan-toggle-list'),
-      tooltip: (grid ? 'table_plan' : 'table_plan_all_tables').tr,
+      tooltip: context.seatingText(grid ? 'table_plan' : 'table_plan_all_tables'),
       icon: Icon(grid ? Icons.map_outlined : Icons.grid_view),
       onPressed: () => controller.tablePlanGrid.value = !grid,
     );
@@ -95,7 +96,7 @@ class SaleScreenSettingsMenu extends GetView<SaleController> {
           PopupMenuItem(
             value: 'table-plan',
             key: const ValueKey('table-plan-management-menu'),
-            child: Text('table_plan_management'.tr),
+            child: Text(context.seatingText('table_plan_management')),
           ),
         PopupMenuItem(value: 'reload', child: Text('reload_menu'.tr)),
         if (controller.service.register.hasActiveOperator)
@@ -117,7 +118,7 @@ class SaleScreenSettingsMenu extends GetView<SaleController> {
             value: 'table-status-legend',
             child: Row(
               children: [
-                Expanded(child: Text('table_status_legend_show'.tr)),
+                Expanded(child: Text(context.seatingText('table_status_legend_show'))),
                 IgnorePointer(
                   child: ExcludeSemantics(
                     child: Switch(

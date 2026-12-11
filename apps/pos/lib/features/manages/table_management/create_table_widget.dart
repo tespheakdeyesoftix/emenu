@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../shared/seating_labels.dart';
 import '../../../core/pos_api.dart';
 import '../../../shared/dialog_action_bar.dart';
 import '../../../shared/forms/app_selection_field.dart';
@@ -90,7 +91,7 @@ class _CreateTableWidgetState extends State<CreateTableWidget> {
   Widget build(BuildContext context) => PopScope(
     canPop: !_saving,
     child: AlertDialog(
-      title: Text('table_create'.tr),
+      title: Text(context.seatingText('table_create')),
       scrollable: true,
       content: SizedBox(
         width: 400,
@@ -103,7 +104,7 @@ class _CreateTableWidgetState extends State<CreateTableWidget> {
             children: [
               if (_error != null) RegisterNotice(_error),
               AppSelectionField<String>(
-                label: 'table_plan_group',
+                label: context.seatingKey('table_plan_group'),
                 initialValue: _groupId,
                 isExpanded: true,
                 items: [
@@ -116,13 +117,13 @@ class _CreateTableWidgetState extends State<CreateTableWidget> {
               ),
               AppTextFormField(
                 controller: _number,
-                label: 'table_number',
+                label: context.seatingKey('table_number'),
                 autofocus: true,
                 enabled: !_saving,
                 validator: (value) {
                   final length = value?.trim().length ?? 0;
                   return length == 0 || length > 30
-                      ? 'table_number_required'.tr
+                      ? context.seatingText('table_number_required')
                       : null;
                 },
                 onFieldSubmitted: (_) => _save(),

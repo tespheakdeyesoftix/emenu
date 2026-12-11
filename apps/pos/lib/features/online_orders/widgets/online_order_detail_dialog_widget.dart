@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/seating_labels.dart';
 import '../../../shared/dialog_action_bar.dart';
 import '../../../core/pos_api.dart';
 import '../../../core/currency_format.dart';
@@ -205,7 +206,7 @@ class _OnlineOrderDetailState extends State<OnlineOrderDetailDialogWidget> {
                         Icons.table_restaurant_outlined,
                         size: 18,
                       ),
-                      label: Text('${'online_table'.tr} ${order.table}'),
+                      label: Text('${context.seatingText('online_table')} ${order.table}'),
                     ),
                     OnlineOrderStatus(order.status),
                     if (inPos)

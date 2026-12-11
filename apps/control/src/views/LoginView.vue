@@ -89,6 +89,7 @@ import { AUTH_VERSION, createPasswordProof } from "../utils/passwordProof";
 import { normalizeAccountIdentifier } from "../../../../shared/accountIdentifier";
 import { khmerError } from "../utils/khmer";
 import { telegramOrderQuery } from "../utils/telegramOrderLink";
+import { payrollRunDestination } from "../utils/payrollRunDestination";
 const API = import.meta.env.VITE_API_BASE_URL || "http://localhost:8787";
 const router = useRouter();
 const route = useRoute();
@@ -125,7 +126,7 @@ async function login() {
     controlTokenStorage().setItem("mf_token", data.token);
     const orderAlert = telegramOrderQuery(route.query);
     const destination = route.query.next === "posProfiles" ? { name: "posProfiles" }
-      : orderAlert ? { name: "orders", query: orderAlert } : "/";
+      : payrollRunDestination(route.query.payrollId) ?? (orderAlert ? { name: "orders", query: orderAlert } : "/");
     void router.replace(destination);
   } catch (caught) {
     error.value =

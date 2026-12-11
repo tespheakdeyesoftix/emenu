@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/seating_labels.dart';
 import '../../../core/currency_format.dart';
 import '../../../core/pos_api.dart';
 import '../../../core/sale_reference.dart';
@@ -161,7 +162,7 @@ class _BillSyncReviewDialogState extends State<BillSyncReviewDialog> {
             Text(
               [
                 reference,
-                if (table != null) "${'table'.tr} $table",
+                if (table != null) "${context.seatingText('table')} $table",
               ].join(' · '),
               style: Theme.of(context).textTheme.titleMedium,
             ),
@@ -182,7 +183,7 @@ class _BillSyncReviewDialogState extends State<BillSyncReviewDialog> {
               if (r.server case final server?)
                 _BillSummary('sync_review_server'.tr, server),
               for (final bill in r.tableBills)
-                _BillSummary('sync_review_on_table'.tr, bill),
+                _BillSummary(context.seatingText('sync_review_on_table'), bill),
               Text(
                 'sync_review_next'.tr,
                 style: Theme.of(context).textTheme.titleSmall,
@@ -234,7 +235,7 @@ class _BillSyncReviewDialogState extends State<BillSyncReviewDialog> {
                 onPressed: () async {
                   final details = [
                     reference,
-                    if (table != null) "${'table'.tr} $table",
+                    if (table != null) "${context.seatingText('table')} $table",
                     job['last_error'],
                     job['kind'],
                     job['bill_id'],

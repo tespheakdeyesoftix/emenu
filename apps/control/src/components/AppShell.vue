@@ -518,7 +518,7 @@ watch(
 );
 
 function refreshAccessOnFocus() {
-  if (store.loaded) void store.refreshWorkspaceAccess().catch(() => undefined);
+  if (store.loaded) void store.ensureWorkspaceAccess().catch(() => undefined);
 }
 
 onMounted(() => {

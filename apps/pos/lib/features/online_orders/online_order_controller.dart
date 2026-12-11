@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../shared/seating_labels.dart';
+
 import '../../shared/detail_dialog.dart' show usesFullScreenDetail;
 import '../../shared/dialog_action_bar.dart';
 import '../../core/pos_api.dart';

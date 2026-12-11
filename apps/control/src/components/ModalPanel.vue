@@ -3,7 +3,7 @@
     v-if="open"
     :open="true"
     :title="title"
-    :size="size === 'wide' ? '7xl' : size === 'large' ? '5xl' : 'lg'"
+    :size="dialogSizes[size]"
     :dismissible="closeOnBackdrop"
     :show-close-button="false"
     @close="$emit('close')"
@@ -43,12 +43,19 @@
 import { Button, Dialog } from "frappe-ui";
 import { useI18n } from "vue-i18n";
 
+const dialogSizes = {
+  default: "lg",
+  medium: "2xl",
+  large: "5xl",
+  wide: "7xl",
+} as const;
+
 withDefaults(
   defineProps<{
     open: boolean;
     title: string;
     closeOnBackdrop?: boolean;
-    size?: "default" | "large" | "wide";
+    size?: keyof typeof dialogSizes;
     mobileFullscreen?: boolean;
     fixedHeight?: boolean;
     fullscreen?: boolean;

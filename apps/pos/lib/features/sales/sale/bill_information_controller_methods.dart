@@ -59,7 +59,7 @@ extension BillInformationMethods on SaleController {
         builder: (dialogContext) => AlertDialog(
           title: Text('change_sale_type'.tr),
           content: Text(
-            'change_sale_type_remove_table'.trParams({
+            context.seatingText('change_sale_type_remove_table', {
               'type': saleTypes.typeName(code),
             }),
           ),
@@ -139,12 +139,13 @@ extension BillInformationMethods on SaleController {
     );
     if (target == null || !isCurrent()) return null;
     if (service.tableStatus(target) == 'booked' &&
-        (!await app.onConfirm('seat_booked_table'.tr) || !isCurrent())) {
+        (!await app.onConfirm(context.seatingText('seat_booked_table')) || !isCurrent())) {
       return null;
     }
     int? cover;
     if (service.promptGuestCover) {
       cover = await inputGuestCover(
+        context,
         target,
         service.guestCover.value ?? target['booking_pax'] as int?,
       );

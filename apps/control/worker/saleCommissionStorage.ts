@@ -45,6 +45,38 @@ const assignmentRoster = `FROM employee e
   WHERE e.business_id=?1 AND eb.branch_id=?2 AND ${posAssignableEmployeeSql}
     AND (${presentAtBranch} OR NOT ${attendanceRecordedToday})`;
 
+export const posTherapistGenderSql = "CASE LOWER(TRIM(e.gender)) WHEN 'male' THEN 'male' WHEN 'female' THEN 'female' END";
+
+export async function registerAssignableEmployees(
+  context: PosContext,
+  { editing, workDate = context.localDate }: {
+    editing?: { saleId: string; lineKey: string };
+    workDate?: string;
+  } = {},
+) {
+  const { db, identity, profile } = context;
+  const employees = await sql(db, `SELECT e.id,e.employee_name AS name,e.employee_code AS code,
+      (e.photo_id IS NOT NULL) AS has_photo,e.allow_pos_assignment,${posTherapistGenderSql} AS gender,
+      CASE WHEN ${presentAtBranch} THEN 'present' ELSE 'unrecorded' END AS attendance_status
+    ${assignmentRoster}
+    AND NOT EXISTS (
+      SELECT 1 FROM sale_product_commission commission
+      JOIN sale_products line ON line.id=commission.sale_product_id
+      JOIN sales sale ON sale.id=line.sale_id
+      WHERE commission.business_id=e.business_id AND commission.employee_id=e.id AND commission.branch_id=eb.branch_id
+        AND sale.status IN ('open','submitted','bill_requested') AND line.status<>'void'
+        AND NOT (sale.profile_id IS ?4 AND sale.id IS ?5 AND line.line_key IS ?6)
+    )
+    ORDER BY e.employee_name COLLATE NOCASE,e.employee_code,e.id`,
+    identity.business_id, profile.branch_id, workDate,
+    profile.id, editing?.saleId ?? null, editing?.lineKey ?? null,
+  ).all<{
+    id: string; name: string; code: string; gender: string | null; has_photo: number;
+    allow_pos_assignment: number; attendance_status: string;
+  }>();
+  return employees.results.map(row => ({ ...row, has_photo: row.has_photo === 1 }));
+}
+
 export async function registerEmployeeAssignment(
   context: PosContext,
   editing?: { saleId: string; lineKey: string },
@@ -53,22 +85,7 @@ export async function registerEmployeeAssignment(
   const [branch, employees] = await Promise.all([
     sql(db, "SELECT spa_commission_settings_json AS settings FROM branches WHERE business_id=? AND id=?",
       identity.business_id, profile.branch_id).first<{ settings: string }>(),
-    sql(db, `SELECT e.id,e.employee_name AS name,e.employee_code AS code,
-        (e.photo_id IS NOT NULL) AS has_photo,e.allow_pos_assignment,
-        CASE WHEN ${presentAtBranch} THEN 'present' ELSE 'unrecorded' END AS attendance_status
-      ${assignmentRoster}
-      AND NOT EXISTS (
-        SELECT 1 FROM sale_product_commission commission
-        JOIN sale_products line ON line.id=commission.sale_product_id
-        JOIN sales sale ON sale.id=line.sale_id
-        WHERE commission.business_id=e.business_id AND commission.employee_id=e.id AND commission.branch_id=eb.branch_id
-          AND sale.status IN ('open','submitted','bill_requested') AND line.status<>'void'
-          AND NOT (sale.profile_id IS ?4 AND sale.id IS ?5 AND line.line_key IS ?6)
-      )
-      ORDER BY e.employee_name COLLATE NOCASE,e.employee_code,e.id`,
-      identity.business_id, profile.branch_id, localDate,
-      profile.id, editing?.saleId ?? null, editing?.lineKey ?? null,
-    ).all<{ id: string; name: string; code: string; has_photo: number; allow_pos_assignment: number; attendance_status: string }>(),
+    registerAssignableEmployees(context, { editing }),
   ]);
   if (!branch) missing("Branch");
   const settings = JSON.parse(branch.settings);
@@ -78,7 +95,7 @@ export async function registerEmployeeAssignment(
     currency: settings.currency ?? identity.currency,
     standard_rates: settings.standard_rates,
     overtime_rates: settings.overtime_rates,
-    employees: employees.results.map(row => ({ ...row, has_photo: row.has_photo === 1 })),
+    employees: employees.map(({ gender: _gender, ...employee }) => employee),
   };
 }
 
@@ -95,24 +112,13 @@ export async function registerAssignmentEmployeePhoto(
   return readEmployeePhoto(bucket, context.identity.business_id, employeeId, employee.photoId);
 }
 
-// POS payloads use minor units. Sale commission rows use the sale's major units.
-export function commissionRateInMajor(rate: string, currency: string) {
-  return `((${rate}) / CASE WHEN ${currency}='USD' THEN 100.0 ELSE 1 END)`;
-}
-
-export function commissionRateInMinor(rate: string, currency: string) {
-  return `CAST(ROUND((${rate}) * CASE WHEN ${currency}='USD' THEN 100 ELSE 1 END) AS INTEGER)`;
-}
-
 export function saleProductCommissionsJson(line: string, includeName = false) {
   return `(SELECT json_group_array(json_patch(json_object(
-    'employee_id',c.employee_id,'rate_type',c.rate_type,'rate',${commissionRateInMinor("c.rate", "cs.currency")},'note',c.note${includeName
+    'employee_id',c.employee_id,'rate_type',c.rate_type,'rate',c.rate_minor,'note',c.note${includeName
       ? ",'employee_name',(SELECT employee_name FROM employee WHERE business_id=c.business_id AND id=c.employee_id)"
       : ""}
   ),json_object('duration_min',c.duration_min)) ORDER BY c.employee_id,c.rate_type)
   FROM sale_product_commission c
-  JOIN sale_products cl ON cl.id=c.sale_product_id
-  JOIN sales cs ON cs.id=cl.sale_id
   WHERE c.sale_product_id=${line})`;
 }
 
@@ -176,10 +182,8 @@ export async function planSaleCommissions(
   const { db, identity, profile } = context;
   const sourceIds = lines.flatMap(line => line.sourceId ? [line.sourceId] : []);
   const stored = sourceIds.length ? (await sql(db,
-    `SELECT c.sale_product_id,c.employee_id,c.rate_type,${commissionRateInMinor("c.rate", "s.currency")} AS rate,
+    `SELECT c.sale_product_id,c.employee_id,c.rate_type,c.rate_minor AS rate,
       c.duration_min,c.note FROM sale_product_commission c
-      JOIN sale_products l ON l.id=c.sale_product_id
-      JOIN sales s ON s.id=l.sale_id
       WHERE c.business_id=? AND c.branch_id=? AND c.sale_product_id IN (SELECT value FROM json_each(?))
       ORDER BY c.employee_id,c.rate_type`,
     identity.business_id, profile.branch_id, JSON.stringify(sourceIds),
@@ -229,10 +233,10 @@ export async function planSaleCommissions(
       SELECT l.id FROM sale_products l JOIN json_each(?) changed ON l.line_key=changed.value->>'key'
       WHERE l.sale_id=? AND l.status<>'void'
     )`, identity.business_id, profile.branch_id, encoded, saleId),
-    sql(db, `INSERT INTO sale_product_commission(business_id,branch_id,sale_product_id,employee_id,rate_type,rate,duration_min,note)
+    sql(db, `INSERT INTO sale_product_commission(business_id,branch_id,sale_product_id,employee_id,rate_type,rate_minor,duration_min,note)
       SELECT ?,?,l.id,row.value->>'employee_id',row.value->>'rate_type',
-        ${commissionRateInMajor("row.value->>'rate'", "s.currency")},row.value->>'duration_min',row.value->>'note'
-      FROM sale_products l JOIN sales s ON s.id=l.sale_id
+        row.value->>'rate',row.value->>'duration_min',row.value->>'note'
+      FROM sale_products l
       JOIN json_each(?) changed ON l.line_key=changed.value->>'key'
       JOIN json_each(changed.value->'rows') row WHERE l.sale_id=? AND l.status<>'void'`,
       identity.business_id, profile.branch_id, encoded, saleId),

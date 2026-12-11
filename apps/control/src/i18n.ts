@@ -29,6 +29,10 @@ import attendanceEn from "./locales/attendance.en.json";
 import attendanceKm from "./locales/attendance.km.json";
 import spaCommissionEn from "./locales/spaCommission.en.json";
 import spaCommissionKm from "./locales/spaCommission.km.json";
+import payrollEn from "./locales/payroll.en.json";
+import payrollKm from "./locales/payroll.km.json";
+import advancesEn from "./locales/advances.en.json";
+import advancesKm from "./locales/advances.km.json";
 
 export type ControlLocale = "en" | "km";
 
@@ -52,6 +56,8 @@ export const i18n = createI18n({
       branches: branchesEn,
       attendance: attendanceEn,
       spaCommission: spaCommissionEn,
+      payroll: payrollEn,
+      advance: advancesEn,
       nav: {
         ...en.nav,
         cashierShiftOverview: shiftOverviewEn.title,
@@ -84,6 +90,8 @@ export const i18n = createI18n({
       branches: branchesKm,
       attendance: attendanceKm,
       spaCommission: spaCommissionKm,
+      payroll: payrollKm,
+      advance: advancesKm,
       nav: {
         ...km.nav,
         cashierShiftOverview: shiftOverviewKm.title,

@@ -1,6 +1,10 @@
+import { productTypeCodes } from "./productTypes";
+
 export type ProductBulkField = {
   field: string;
-  type: "text" | "textarea" | "boolean" | "number" | "link";
+  type: "text" | "textarea" | "boolean" | "number" | "link" | "select";
+  label?: string;
+  options?: readonly { value: string; label: string }[];
   maxLength?: number;
   min?: number;
   max?: number;
@@ -13,6 +17,25 @@ export type ProductBulkField = {
 // Only independent editable columns belong here. Identity, audit, pricing and
 // structured routing fields keep their existing dedicated write contracts.
 export const productBulkFields: readonly ProductBulkField[] = [
+  {
+    field: "product_type",
+    type: "select",
+    label: "productService.productType",
+    required: true,
+    options: productTypeCodes.map((value) => ({
+      value,
+      label: "productService.types." + value,
+    })),
+  },
+  {
+    field: "service_duration_min",
+    type: "number",
+    label: "productService.duration",
+    min: 1,
+    max: Number.MAX_SAFE_INTEGER,
+    integer: true,
+    nullable: true,
+  },
   { field: "name_km", type: "text", maxLength: 120, required: true },
   { field: "name_en", type: "text", maxLength: 120, nullable: true },
   { field: "name_zh", type: "text", maxLength: 120, nullable: true },

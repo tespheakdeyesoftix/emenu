@@ -36,6 +36,12 @@ export async function applyProductBulkEdit(
     else if (metadata.type === "boolean") {
       if (typeof value !== "boolean") return bad("Value must be a boolean");
       value = Number(value);
+    } else if (metadata.type === "select") {
+      if (
+        typeof value !== "string" ||
+        !metadata.options?.some((option) => option.value === value)
+      )
+        return bad("Choose a valid value for " + metadata.field);
     } else if (metadata.type === "number") {
       if (
         typeof value !== "number" ||

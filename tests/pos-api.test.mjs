@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { branchAccessCases } from "./branch-access-cases.mjs";
 import { businessTypesCases } from "./business-types-cases.mjs";
 import { employeeManagementCases } from "./employee-management-cases.mjs";
+import { employeePayrollCases, seedLegacyPayroll, verifyLegacyPayroll } from "./employee-payroll-cases.mjs";
 import { employeeAttendanceCases } from "./employee-attendance-cases.mjs";
 import { employeeShiftAssignmentCases } from "./employee-shift-assignment-cases.mjs";
 import { spaCommissionCases } from "./spa-commission-cases.mjs";
@@ -16,6 +17,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { customerCreditCases } from './customer-credit-cases.mjs';
 import { currencyExchangeCases } from './currency-exchange-cases.mjs';
+import { managedProductPricesCases } from './managed-product-prices-cases.mjs';
+import { productServiceCases } from './product-service-cases.mjs';
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(
@@ -49,6 +52,8 @@ beforeEach(async () => {
 });
 
 const prepare = (query, ...params) => db.prepare(query).bind(...params);
+productServiceCases({ test, assert, prepare, fixture: (...args) => saleTypeFixture(...args), request, status, start: (...args) => start(...args), read: (...args) => read(...args) });
+managedProductPricesCases({ test, assert, prepare, fixture: (...args) => saleTypeFixture(...args), request, status });
 branchAccessCases({ test, assert, prepare, fixture: (...args) => saleTypeFixture(...args), request, status, setup, account, emailFor: (...args) => emailFor(...args), proofFor: (...args) => proofFor(...args), version, start: (...args) => start(...args), write: (...args) => write(...args), randomUUID });
 businessTypesCases({ test, assert, prepare, fixture: (...args) => saleTypeFixture(...args), request, status, randomUUID, proofFor: (...args) => proofFor(...args), version, runtime: () => runtime, start: (...args) => start(...args), read: (...args) => read(...args) });
 customerCreditCases({ test, assert, prepare, db: () => db, fixture: (...args) => saleTypeFixture(...args), request, status, setup, randomUUID, account, login, start: (...args) => start(...args), write: (...args) => write(...args), read: (...args) => read(...args) });
@@ -66,6 +71,7 @@ const employeeAdminLogin = async user => {
   return (await status(await request("/api/auth/login", null, "POST", { email, passwordProof: proofFor(email), authVersion: version }), 200)).token;
 };
 employeeManagementCases({ test, assert, prepare, request, status, account, runtime: () => runtime, adminLogin: employeeAdminLogin });
+employeePayrollCases({ test, assert, prepare, request, status, account, fixture: saleTypeFixture, adminLogin: employeeAdminLogin });
 employeeAttendanceCases({ test, assert, prepare, request, status, account, adminLogin: employeeAdminLogin });
 employeeShiftAssignmentCases({ test, assert, prepare, request, status, account, adminLogin: employeeAdminLogin });
 spaCommissionCases({ test, assert, prepare, request, status, account, adminLogin: employeeAdminLogin });
@@ -369,10 +375,28 @@ before(async () => {
         prepare("INSERT INTO sale_payments(id,sale_id,line_number,payment_type_id,payment_type_name,payment_kind,currency,entry_type,amount_minor) VALUES ('credit-backfill-one','credit-backfill-sale',1,'credit-backfill-account','Account','other','USD','tender',600),('credit-backfill-two','credit-backfill-sale',2,'credit-backfill-foc','Complimentary','other','USD','tender',400)"),
       ]);
     }
+    if (name === "0183_payroll_commission_totals.sql") await seedLegacyPayroll(db, prepare);
+    if (name === "0190_payroll_review_history.sql") {
+      await prepare(`INSERT INTO payroll_run
+        (id,business_id,period_start,period_end,timezone,settlement_start,settlement_end,created_at,revision,
+          submitted_at,submitted_by,submitted_revision,approved_at,approved_by,approved_revision)
+        VALUES ('legacy-reviewed-payroll','cafe','2026-08-01','2026-09-01','UTC','2026-08-01T00:00:00Z',
+          '2026-09-01T00:00:00Z','2026-09-02T00:00:00Z',3,'2026-09-03T00:00:00Z','owner',3,'2026-09-04T00:00:00Z','owner',3)`).run();
+    }
     const statements = splitSql(
       await readFile(resolve(migrations, name), "utf8"),
     );
     await db.batch(statements.map((query) => db.prepare(query)));
+    if (name === "0186_payroll_run_branches.sql") await verifyLegacyPayroll(db, prepare, assert);
+    if (name === "0190_payroll_review_history.sql") {
+      const history = JSON.parse(await prepare(
+        "SELECT history_json FROM payroll_run WHERE id='legacy-reviewed-payroll'",
+      ).first("history_json"));
+      assert.deepEqual(history.map(({ action, actorId, revision }) => [action, actorId, revision]),
+        [["submit", "owner", 3], ["approve", "owner", 3]]);
+      assert.ok(history.every(({ actorName, note, changes }) => actorName && note === null && !changes.length));
+      await prepare("DELETE FROM payroll_run WHERE id='legacy-reviewed-payroll'").run();
+    }
   }
   assert.deepEqual(await prepare("SELECT * FROM printers WHERE id='printer-migration'").first(), {
     id: "printer-migration", business_id: "cafe", printer_name: "Existing kitchen printer",
@@ -5315,7 +5339,7 @@ test("owners manage additional users and POS permissions take effect on existing
   const keys = [
     "allow_start_working_day","allow_close_working_day","allow_start_cashier_shift","allow_close_cashier_shift",
     "allow_change_product_price","allow_change_tax_rule","allow_change_currency_exchange_rate","allow_free_item","allow_discount_on_item","allow_discount_on_bill",
-    "allow_process_payment","allow_cancel_print_bill","allow_void_bill","allow_void_closed_bill","allow_edit_closed_bill","allow_accept_payment",
+    "allow_process_payment","allow_cancel_print_bill","allow_void_bill","allow_void_closed_bill","allow_edit_closed_bill","allow_accept_payment","allow_prepare_payroll",
   ];
   const permissions = Object.fromEntries(keys.map(key => [key,false]));
   const profile = await newProfile("Permission test register", {

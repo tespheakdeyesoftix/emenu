@@ -48,6 +48,16 @@
             trigger="button"
             @update:model-value="row.value = String($event ?? '')"
           />
+          <Select
+            v-else-if="metadata.type === 'select'"
+            :model-value="String(row.value)"
+            :options="bulk.valueOptions(row)"
+            :label="t('productBulkEdit.value')"
+            :disabled="bulk.busy.value"
+            variant="outline"
+            size="lg"
+            @update:model-value="row.value = String($event ?? '')"
+          />
           <Textarea
             v-else-if="metadata.type === 'textarea'"
             :model-value="String(row.value)"
@@ -96,7 +106,14 @@
 </template>
 <script setup lang="ts">
 import Combobox from "../../../components/DebouncedCombobox.vue";
-import { Alert, Button, Checkbox, Textarea, TextInput } from "frappe-ui";
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Select,
+  Textarea,
+  TextInput,
+} from "frappe-ui";
 import { useI18n } from "vue-i18n";
 import type { useProductBulkActions } from "../composables/useProductBulkActions";
 defineProps<{ bulk: ReturnType<typeof useProductBulkActions> }>();

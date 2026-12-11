@@ -167,14 +167,14 @@ import PageCreateActions from "../../components/PageCreateActions.vue";
 import ResponsiveActionButton from "../../components/ResponsiveActionButton.vue";
 import ResponsiveListView from "../../components/ResponsiveListView.vue";
 import { useAdminStore } from "../../stores/admin";
-import EmployeeShiftAssignmentDialog from "./EmployeeShiftAssignmentDialog.vue";
+import EmployeeShiftAssignmentDialog from "./components/EmployeeShiftAssignmentDialog.vue";
 import {
   attendanceBranchChoices,
   attendanceDate,
   attendancePath,
   useAttendanceQuery,
-} from "./useAttendance";
-import { shiftAssignmentsPath } from "./useEmployeeShiftAssignments";
+} from "./composables/useAttendance";
+import { shiftAssignmentsPath } from "./composables/useEmployeeShiftAssignments";
 
 const { t } = useI18n();
 const store = useAdminStore();

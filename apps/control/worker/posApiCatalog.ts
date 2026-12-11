@@ -2,6 +2,7 @@ import { readProductPrinters } from "./productPrinters";
 import { businessRevenueGroups } from "./posRevenueGroups";
 import { cachedJson, catalogKey, readCachedText, writeCachedText } from "./catalogCache";
 import { requireLinePermissions } from "./posPermissions";
+import { serviceDurationMinutes } from "./serviceDuration";
 import type { PosTaxRule, ProfileConfig } from "../../../shared/posProfile";
 import type { Env } from "./index";
 import {
@@ -249,6 +250,7 @@ export function catalogProductQuery(
       p.is_open_quantity AS isOpenQuantity,p.is_open_price AS isOpenPrice,
       p.require_select_employee AS requireSelectEmployee,
       p.allow_sale AS allowSale,p.is_active AS isActive,
+      p.product_type AS productType,p.service_duration_min AS serviceDurationMin,
       p.allow_send_to_kitchen AS allowSendToKitchen,
       ${isMenu ? `(SELECT json_group_array(mp.menu_id) ${assignment})` : "'[]'"} AS menuIds
     FROM products p WHERE p.business_id=?1 AND p.is_active=1
@@ -391,7 +393,7 @@ export async function getCatalog(
   const pricing = await catalogPricing(env, deps, context);
   // Browse pages are shared across authorized operators. Free-text searches
   // and individual product reads can have unbounded cardinality.
-  const revision = !productId && !query ? await catalogKey("pos-v7", [
+  const revision = !productId && !query ? await catalogKey("pos-v9", [
     business_id, catalog_version, context.profile.id, context.profile.version, context.profile.branch_id,
     context.config.catalog_mode, context.config.selected_ids, context.config.default_menu_id, menuId,
     pricing.normalId, pricing.activeId, currency, env.PUBLIC_ASSET_BASE, env.PUBLIC_MEDIA_BASE,
@@ -525,6 +527,8 @@ export async function getCatalog(
       is_open_price: Boolean(product.isOpenPrice),
       require_select_employee: Boolean(product.requireSelectEmployee),
       allow_sale: Boolean(product.allowSale),
+      product_type: product.productType,
+      service_duration_min: product.serviceDurationMin,
       is_active: Boolean(product.isActive),
       allow_send_to_kitchen: Boolean(product.allowSendToKitchen),
       label_printers: labelsByProduct.get(String(product.id)) ?? [],
@@ -548,6 +552,7 @@ export async function getCatalog(
         label_km: portion.labelKm,
         label_en: portion.labelEn,
         label_zh: portion.labelZh,
+        duration_min: serviceDurationMinutes(portion.durationMin),
         price_minor: priceMinor(Number(portion.priceCents), currency),
         unit: portion.unit ?? product.unit ?? null,
         normal_price_minor: priceMinor(Number(
@@ -765,6 +770,10 @@ export async function saleLines(
         input.previous?.portion_id === input.portionId && typeof input.previous.unit === "string"
         ? input.previous.unit : portion?.unit ?? product.unit ?? null),
       portion_id: input.portionId,
+      service_duration_min: (input.previous?.product_id === input.productId &&
+        input.previous?.portion_id === input.portionId
+        ? serviceDurationMinutes(input.previous.service_duration_min) : null)
+        ?? serviceDurationMinutes(portion?.durationMin),
       portion_name: portion
         ? String(
             portion.label ||

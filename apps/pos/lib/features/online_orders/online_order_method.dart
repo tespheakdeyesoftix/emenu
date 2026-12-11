@@ -181,7 +181,7 @@ extension OnlineOrderMethod on OnlineOrderController {
       final result = await showDialog<TableBillChoice>(
         context: context,
         builder: (ctx) => TableBillsDialog(
-          tableName: '${'online_table'.tr} ${latest.table}',
+          tableName: '${context.seatingText('online_table')} ${latest.table}',
           bills: bills,
           currency: sales.currency,
           configuredColors: {},

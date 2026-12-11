@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../shared/seating_labels.dart';
 import '../../core/currency_format.dart';
 import '../../core/register_history_scope.dart';
 import '../../shared/empty_state_widget.dart';
@@ -163,7 +164,7 @@ class SaleListScreen extends GetView<SaleListController> {
                         ),
                       for (final field in criteria.fields.entries)
                         InputChip(
-                          label: Text('${field.key.label.tr} · ${field.value}'),
+                          label: Text('${context.seatingText(field.key.label)} · ${field.value}'),
                           onDeleted: () => controller.applyFilters(
                             HistoryFilters(
                               dates: criteria.dates,
@@ -646,7 +647,7 @@ class _SalesTable extends StatelessWidget {
                     child: _columns([
                       for (final c in columns)
                         _Cell(
-                          c.label.tr,
+                          context.seatingText(c.label),
                           align: c.numeric ? TextAlign.end : TextAlign.start,
                           style: theme.textTheme.labelLarge,
                         ),

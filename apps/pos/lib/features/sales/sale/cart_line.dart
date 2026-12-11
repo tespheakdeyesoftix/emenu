@@ -54,6 +54,11 @@ class CartLine {
   final String? note;
   final Json order;
   final List<EmployeeCommission>? commissions;
+  int? get serviceDurationMinutes {
+    final value = order['service_duration_min'] ?? portion?['duration_min'];
+    return value is int && value > 0 ? value : null;
+  }
+
   bool get requiresEmployee => product['require_select_employee'] == true;
   bool get needsEmployee =>
       !voided && requiresEmployee && (commissions?.isEmpty ?? true);
@@ -199,6 +204,7 @@ class CartLine {
     ...order,
     'product_id': product['id'],
     'portion_id': portion?['id'],
+    'service_duration_min': ?serviceDurationMinutes,
     'price_list_id': ?priceListId,
     'modifier_ids': modifiers.map((item) => item['id']).toList(),
     'quantity': quantity,
@@ -213,6 +219,7 @@ class CartLine {
     ...order,
     'product': product,
     'portion': portion,
+    'service_duration_min': ?serviceDurationMinutes,
     'modifiers': modifiers,
     'quantity': quantity,
     ...lineEdits,
@@ -233,6 +240,7 @@ class CartLine {
         'ordered_at',
         'ordered_by',
         'ordered_by_name',
+        'service_duration_min',
         'source_line_key',
         'online_order',
         'online_order_product_id',

@@ -36,7 +36,7 @@ export function saleProductCommissionCases({
       request(path, token, method, body, key).then((response) =>
         status(response, expected),
       );
-    const employee = (fixture, name, branch = fixture.branch) =>
+    const employee = (fixture, name, branch = fixture.branch, gender) =>
       send(
         fixture.token,
         employeeApi,
@@ -44,6 +44,7 @@ export function saleProductCommissionCases({
         {
           employeeCode: name,
           employeeName: name,
+          gender,
           branchIds: [branch],
           allowPosAssignment: true,
         },
@@ -59,6 +60,7 @@ export function saleProductCommissionCases({
     const controlPath = adminApi + linePath;
     await send(f.token, controlPath, "GET", undefined, 403);
     await send(token, registerApi + linePath, "GET", undefined, 403);
+    await send(token, registerApi + "/therapists", "GET", undefined, 403);
     await prepare(
       "UPDATE businesses SET business_type='Spa & Massage',business_type_group='health_beauty' WHERE id=?",
       f.business,
@@ -67,7 +69,11 @@ export function saleProductCommissionCases({
       "SELECT id FROM branches WHERE business_id=? AND is_default=1",
       f.business,
     ).first("id");
-    const therapist = await employee(f, "Therapist");
+    const therapist = await employee(f, "Therapist", f.branch, "Male");
+    const directory = await read(token, "/employee-assignments");
+    const assignable = directory.employees.find(row => row.id === therapist.id);
+    assert.ok(assignable);
+    assert.equal(Object.hasOwn(assignable, "gender"), false);
     const wrongBranch = await employee(f, "Main branch therapist", main);
     const outsider = await employee(other, "Foreign therapist");
     const initial = await send(f.token, controlPath);
@@ -151,6 +157,22 @@ export function saleProductCommissionCases({
     );
     const persisted = await send(f.token, controlPath);
     assert.deepEqual(persisted.commissions, [overtime, standard]);
+    const assignedBoard = await read(token, "/therapists");
+    assert.equal(assignedBoard.branch_id, f.branch);
+    assert.equal(assignedBoard.absent_today, 0);
+    assert.equal(assignedBoard.absent_or_day_off_today, 0);
+    assert.deepEqual(assignedBoard.therapists.map(row => row.id), [therapist.id]);
+    assert.equal(assignedBoard.therapists[0].gender, "male");
+    assert.equal(assignedBoard.therapists[0].assignments.length, 1);
+    assert.equal(assignedBoard.therapists[0].assignments[0].sale_id, saleId);
+    assert.equal(assignedBoard.therapists[0].assignments[0].duration_min, 60);
+    assert.equal(assignedBoard.therapists[0].completed_today, 0);
+    assert.equal(assignedBoard.therapists[0].served_minutes_today, 0);
+    const openCommissionDetail = await read(token, "/therapists/" + therapist.id + "/commissions");
+    assert.deepEqual(openCommissionDetail.commissions, []);
+    await read(token, "/therapists/" + wrongBranch.id + "/commissions", 404);
+    await read(token, "/therapists/" + outsider.id + "/commissions", 404);
+    assert.deepEqual(assignedBoard.therapists[0].earned_today, { USD: 0 });
     await put([], 409);
     assert.deepEqual(await send(f.token, controlPath), persisted);
     const profileRow = await send(f.token, `${employeeApi}/${therapist.id}`);
@@ -164,8 +186,8 @@ export function saleProductCommissionCases({
     assert.equal(blocked.code, "EMPLOYEE_HAS_COMMISSIONS");
     await assert.rejects(
       prepare(
-        `INSERT INTO sale_product_commission(business_id,branch_id,sale_product_id,employee_id,rate_type,rate)
-       VALUES (?,?,?,?,'standard_rate',5)`,
+        `INSERT INTO sale_product_commission(business_id,branch_id,sale_product_id,employee_id,rate_type,rate_minor)
+       VALUES (?,?,?,?,'standard_rate',500)`,
         other.business,
         other.branch,
         item,
@@ -211,10 +233,10 @@ export function saleProductCommissionCases({
     assert.deepEqual(await send(token, registerApi + linePath), changed);
     assert.deepEqual(
       await prepare(
-        "SELECT rate,typeof(rate) AS storage_type,duration_min FROM sale_product_commission WHERE sale_product_id=?",
+        "SELECT rate_minor,typeof(rate_minor) AS storage_type,duration_min FROM sale_product_commission WHERE sale_product_id=?",
         item,
       ).first(),
-      { rate: 5, storage_type: "integer", duration_min: 60 },
+      { rate_minor: 500, storage_type: "integer", duration_min: 60 },
     );
     const cleared = await put([], 200, changed.revision);
     assert.deepEqual(cleared.commissions, []);
@@ -301,18 +323,22 @@ export function saleProductCommissionCases({
   });
   test("Required employee commissions settle atomically on new and printed bills", async () => {
     const f = await fixture("required-service-commission");
+    await prepare(
+      "UPDATE businesses SET business_type='Spa & Massage',business_type_group='health_beauty' WHERE id=?",
+      f.business,
+    ).run();
     const token = await start(await f.profile("Service counter"), f.discovery);
     const register = async (path, method, body, expected) =>
       status(await request(registerApi + path, token, method, body, randomUUID()), expected);
-    const createEmployee = (name, branchIds, allowPosAssignment) =>
+    const createEmployee = (name, branchIds, allowPosAssignment, gender) =>
       request(employeeApi, f.token, "POST", {
-        employeeCode: name, employeeName: name, branchIds, primaryBranchId: branchIds[0], allowPosAssignment,
+        employeeCode: name, employeeName: name, gender, branchIds, primaryBranchId: branchIds[0], allowPosAssignment,
       }, randomUUID()).then(response => status(response, 201));
     const main = await prepare(
       "SELECT id FROM branches WHERE business_id=? AND is_default=1", f.business,
     ).first("id");
-    const [first, second, outside, disabled, absent, unmarked, priorAttendance, dayOff, elsewhere] = await Promise.all([
-      createEmployee("First therapist", [f.branch], true),
+    const [first, second, outside, disabled, absent, unmarked, priorAttendance, dayOff, elsewhere, shiftDayOff, onLeave] = await Promise.all([
+      createEmployee("First therapist", [f.branch], true, "female"),
       createEmployee("Second therapist", [f.branch], false),
       createEmployee("Other branch therapist", [main], true),
       createEmployee("Receptionist", [f.branch]),
@@ -321,6 +347,8 @@ export function saleProductCommissionCases({
       createEmployee("Unscheduled therapist", [f.branch], true),
       createEmployee("Day off therapist", [f.branch], true),
       createEmployee("Multi-branch therapist", [f.branch, main], true),
+      createEmployee("Shift day off therapist", [f.branch], true),
+      createEmployee("Therapist on leave", [f.branch], true),
     ]);
     const editEmployee = (id, body) => request(
       `${employeeApi}/${id}`, f.token, "PATCH", body,
@@ -332,37 +360,61 @@ export function saleProductCommissionCases({
     assert.equal(directory.employees.find(row => row.id === disabled.id).allowPosAssignment, false);
     await prepare("UPDATE products SET require_select_employee=1 WHERE id=?", f.product).run();
     const current = (await read(token, "/context")).local_date;
-    const markAttendance = async (employee, branch, mark, { recorded = 1, workDate = current, dayOff = 0 } = {}) => {
+    const markAttendance = async (employee, branch, mark, {
+      recorded = 1, workDate = current, dayOff = 0, shiftOff = 0, otherMark, otherShiftOff = shiftOff,
+    } = {}) => {
       const id = randomUUID();
       await prepare(
         "INSERT INTO attendance(id,business_id,employee_id,branch_id,work_date,day_off,revision) VALUES (?,?,?,?,?,?,?)",
         id, f.business, employee.id, branch, workDate, dayOff, randomUUID(),
       ).run();
       if (dayOff) return;
-      await prepare(
-        "INSERT INTO attendance_shift(id,business_id,attendance_id,shift_id,shift_name,scheduled_start_at,scheduled_end_at,status,is_recorded) VALUES (?,?,?,?,?,?,?,?,?)",
-        randomUUID(), f.business, id, "shift", "Service",
-        workDate + "T08:00:00Z", workDate + "T17:00:00Z", mark, recorded,
+      const insertShift = (shiftId, status, dayOff) => prepare(
+        "INSERT INTO attendance_shift(id,business_id,attendance_id,shift_id,shift_name,scheduled_start_at,scheduled_end_at,status,is_recorded,day_off) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        randomUUID(), f.business, id, shiftId, "Service",
+        workDate + "T08:00:00Z", workDate + "T17:00:00Z", status, recorded, dayOff,
       ).run();
+      await insertShift("shift", mark, shiftOff);
+      if (otherMark) await insertShift("another-shift", otherMark, otherShiftOff);
     };
     const yesterday = new Date(Date.parse(current) - 86_400_000).toISOString().slice(0, 10);
     await Promise.all([
-      markAttendance(first, f.branch, "present"),
+      markAttendance(first, f.branch, "present", { otherMark: "absent", otherShiftOff: 1 }),
       markAttendance(second, f.branch, "present"),
-      markAttendance(disabled, f.branch, "present"),
-      markAttendance(outside, main, "present"),
-      markAttendance(absent, f.branch, "absent"),
+      markAttendance(disabled, f.branch, "absent"),
+      markAttendance(outside, main, "absent"),
+      markAttendance(absent, f.branch, "absent", { otherMark: "absent", otherShiftOff: 1 }),
       markAttendance(unmarked, f.branch, "absent", { recorded: 0 }),
       markAttendance(priorAttendance, f.branch, "absent", { workDate: yesterday }),
       markAttendance(dayOff, f.branch, "absent", { dayOff: 1 }),
       markAttendance(elsewhere, main, "present"),
+      markAttendance(shiftDayOff, f.branch, "absent", { shiftOff: 1 }),
+      markAttendance(onLeave, f.branch, "absent"),
     ]);
+    const leaveId = randomUUID();
+    await prepare(
+      `INSERT INTO leave_request(id,business_id,employee_id,scope,from_date,to_date,shift_id,shift_name,status,revision)
+       VALUES (?,?,?,'shift',?,?,'shift','Service','approved',?)`,
+      leaveId, f.business, onLeave.id, current, current, randomUUID(),
+    ).run();
+    await prepare(
+      "INSERT INTO leave_request_branches(business_id,leave_request_id,branch_id) VALUES (?,?,?)",
+      f.business, leaveId, f.branch,
+    ).run();
     const rosterIds = roster => roster.employees.map(row => row.id);
     const context = await read(token, "/context");
     assert.equal(context.employee_assignment.branch_id, f.branch);
     assert.equal(context.employee_assignment.work_date, current);
     const eligible = [first.id, second.id, unmarked.id, priorAttendance.id];
     assert.deepEqual(rosterIds(context.employee_assignment), eligible);
+    const availableBoard = await read(token, "/therapists");
+    assert.equal(availableBoard.work_date, current);
+    assert.equal(availableBoard.absent_today, 1);
+    assert.equal(availableBoard.absent_or_day_off_today, 3);
+    assert.deepEqual(availableBoard.therapists.map(row => row.id), eligible);
+    assert.equal(availableBoard.therapists.find(row => row.id === first.id).gender, "female");
+    assert.equal(availableBoard.therapists.find(row => row.id === unmarked.id).gender, null);
+    assert.ok(availableBoard.therapists.every(row => row.assignments.length === 0));
     assert.deepEqual(context.employee_assignment.employees.map(row => row.attendance_status), [
       "present", "present", "unrecorded", "unrecorded",
     ]);
@@ -428,10 +480,10 @@ export function saleProductCommissionCases({
     assert.equal(paid.lines[0].require_select_employee, 1);
     assert.equal(paid.lines[0].commissions.find(row => row.employee_id === first.id).employee_name, "First therapist");
     const stored = await prepare(
-      "SELECT branch_id,employee_id,rate_type,rate,duration_min,note FROM sale_product_commission WHERE sale_product_id=? ORDER BY rate_type DESC",
+      "SELECT branch_id,employee_id,rate_type,rate_minor,duration_min,note FROM sale_product_commission WHERE sale_product_id=? ORDER BY rate_type DESC",
       paid.lines[0].id,
     ).all();
-    assert.deepEqual(stored.results, commissions.map(row => ({ branch_id: f.branch, ...row, rate: row.rate / 100 })));
+    assert.deepEqual(stored.results, commissions.map(({ rate, ...row }) => ({ branch_id: f.branch, ...row, rate_minor: rate })));
 
     const printedId = randomUUID();
     const printed = await register(`/sales/${printedId}/submit`, "POST", {
@@ -452,11 +504,84 @@ export function saleProductCommissionCases({
 
     const walkInId = randomUUID();
     const walkIn = await register(`/sales/${walkInId}/submit`, "POST", {
-      lines: [{ ...f.line, commissions }],
+      lines: [{ ...f.line, commissions: [...commissions, rate(first, "ot_rate", 75)] }],
       settlement,
     }, 201);
     assert.equal(walkIn.status, "paid");
-    assert.equal(walkIn.lines[0].commissions.length, 2);
+    assert.equal(walkIn.lines[0].commissions.length, 3);
+    const settledBoard = await read(token, "/therapists");
+    const today = employee => {
+      const { completed_today, served_minutes_today, earned_today } = settledBoard.therapists.find(row => row.id === employee.id);
+      return [completed_today, served_minutes_today, earned_today];
+    };
+    assert.deepEqual(today(first), [2, 120, { USD: 925 }]);
+    assert.deepEqual(today(second), [3, 90, { USD: 390 }]);
+    const commissionDetailPath = "/therapists/" + first.id + "/commissions";
+    const detail = await read(token, commissionDetailPath);
+    assert.equal(detail.work_date, current);
+    assert.equal(detail.branch_id, f.branch);
+    assert.equal(detail.employee_id, first.id);
+    assert.equal(detail.working_day_id, null);
+    assert.equal(detail.commissions.length, 3);
+    assert.deepEqual(detail.commissions.filter(row => row.rate_type === "standard_rate").map(row => row.rate_minor), [425, 425]);
+    const [overtimeDetail] = detail.commissions.filter(row => row.rate_type === "ot_rate");
+    assert.deepEqual(overtimeDetail, {
+      line_id: walkIn.lines[0].id, product_name: walkIn.lines[0].product_name,
+      duration_min: 30, service_duration_min: 60,
+      rate_type: "ot_rate", rate_minor: 75, currency: "USD",
+    });
+    await read(token, "/therapists/" + disabled.id + "/commissions", 404);
+    assert.ok(settledBoard.therapists.every(row => row.assignments.length === 0));
+
+    const dayToken = await start(await f.profile("Working day therapist register", {
+      working_day_enabled: true, cashier_shift_enabled: false,
+    }), f.discovery);
+    const readBoard = (auth = dayToken, query = "") => read(auth, "/therapists" + query);
+    assert.equal((await readBoard()).work_date, current);
+    assert.equal((await readBoard()).active_working_day, false);
+    const day = await write(dayToken, "/working-days", {});
+    await prepare(
+      "UPDATE working_days SET business_date=?,opened_at=? WHERE id=?",
+      yesterday, yesterday + "T16:59:00Z", day.id,
+    ).run();
+
+    const overnight = await write(dayToken, "/sales/" + randomUUID() + "/submit", {
+      lines: [{ ...f.line, commissions: [rate(first)] }],
+      posting_date: current,
+      settlement,
+    });
+    assert.equal(overnight.working_day_id, day.id);
+    assert.equal(overnight.business_date, current);
+    const activeBoard = await readBoard();
+    assert.equal(activeBoard.work_date, yesterday);
+    assert.equal(activeBoard.active_working_day, true);
+    assert.equal(activeBoard.absent_or_day_off_today, 1);
+    assert.ok(!activeBoard.therapists.some(row => row.id === priorAttendance.id));
+    const overnightFirst = activeBoard.therapists.find(row => row.id === first.id);
+    assert.equal(overnightFirst.completed_today, 1);
+    assert.deepEqual(overnightFirst.earned_today, { USD: 425 });
+    const overnightDetail = await read(dayToken, commissionDetailPath);
+    assert.equal(overnightDetail.work_date, yesterday);
+    assert.equal(overnightDetail.working_day_id, day.id);
+    assert.deepEqual(overnightDetail.commissions.map(row => row.line_id), [overnight.lines[0].id]);
+
+    const calendarBoard = await readBoard(token, "?working_day_date=" + yesterday + "&working_day_id=" + day.id);
+    assert.equal(calendarBoard.work_date, current);
+    assert.equal(calendarBoard.active_working_day, false);
+
+    await prepare(
+      "INSERT INTO pos_store_authorities(business_id,branch_id,device_id,epoch,timezone,enrolled_at,enrolled_by) VALUES (?,?,?,?,'Asia/Phnom_Penh',datetime('now'),?)",
+      f.business, f.branch, "store-device", randomUUID(), f.owner,
+    ).run();
+    const localClosed = await readBoard(dayToken, "?working_day_date=");
+    assert.equal(localClosed.work_date, current);
+    assert.equal(localClosed.active_working_day, false);
+    const localDay = await readBoard(dayToken, "?working_day_date=" + yesterday + "&working_day_id=" + randomUUID());
+    assert.equal(localDay.work_date, yesterday);
+    assert.equal(localDay.active_working_day, true);
+    assert.equal(localDay.therapists.find(row => row.id === first.id).completed_today, 0);
+    const storeDetail = await read(dayToken, commissionDetailPath + "?working_day_date=" + yesterday + "&working_day_id=" + day.id);
+    assert.deepEqual(storeDetail, overnightDetail);
   });
 
 }

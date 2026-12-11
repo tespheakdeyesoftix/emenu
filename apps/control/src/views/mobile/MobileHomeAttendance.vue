@@ -138,13 +138,13 @@ import type {
 } from "../../../../../shared/employeeAttendance";
 import type { WorkspaceHome } from "../../../../../shared/workspaceHome";
 import { useAdminStore } from "../../stores/admin";
-import EmployeeAvatar from "../employees/EmployeeAvatar.vue";
+import EmployeeAvatar from "../employees/components/EmployeeAvatar.vue";
 import {
   attendanceDate,
   attendancePath,
   statusTheme,
   useAttendanceQuery,
-} from "../employees/useAttendance";
+} from "../employees/composables/useAttendance";
 
 const groups = [
   {

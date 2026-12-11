@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/seating_labels.dart';
 import '../../../shared/dialog_action_bar.dart';
 import '../../printing/receipt_bill_info.dart';
 
@@ -78,7 +79,7 @@ class _ReceiptBillInfoEditorState extends State<ReceiptBillInfoEditor> {
     final label = cell == null
         ? 'bill_cell_empty'.tr
         : cell.label.isEmpty
-        ? 'bill_field_${cell.field.name}'.tr
+        ? context.seatingText('bill_field_${cell.field.name}')
         : cell.label;
     return DragTarget<(int, int)>(
       onWillAcceptWithDetails: (details) => details.data != position,
@@ -299,7 +300,7 @@ class _CellEditorState extends State<_CellEditor> {
               for (final f in BillInfoField.values)
                 DropdownMenuItem(
                   value: f.name,
-                  child: Text('bill_field_${f.name}'.tr),
+                  child: Text(context.seatingText('bill_field_${f.name}')),
                 ),
             ],
             onChanged: (id) => setState(() {
@@ -309,10 +310,10 @@ class _CellEditorState extends State<_CellEditor> {
                   .firstOrNull;
               if (label.text.isEmpty ||
                   (previous != null &&
-                      label.text == 'bill_field_${previous.name}'.tr)) {
+                      label.text == context.seatingText('bill_field_${previous.name}'))) {
                 label.text = field == null
                     ? ''
-                    : 'bill_field_${field!.name}'.tr;
+                    : context.seatingText('bill_field_${field!.name}');
               }
               if (field?.formats.contains(format) != true) {
                 format = BillValueFormat.standard;

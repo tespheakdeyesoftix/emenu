@@ -13,6 +13,7 @@ import WorkspaceUnavailableView from "./views/WorkspaceUnavailableView.vue";
 import { controlPageIds, controlPages, type ControlPage } from "../../../shared/controlPages";
 import { useAdminStore } from "./stores/admin";
 import { telegramOrderQuery } from "./utils/telegramOrderLink";
+import { payrollRunDestination } from "./utils/payrollRunDestination";
 import { isMobileWorkspace, isMobileWorkspaceRoute, mobileOverviewPath, mobileWorkspaceRoutes } from "./utils/mobileWorkspace";
 
 const pages = {
@@ -23,6 +24,9 @@ const pages = {
   users: () => import("./views/UsersView.vue"),
   employeeOverview: () => import("./views/employees/EmployeeOverviewView.vue"),
   employees: () => import("./views/employees/EmployeeListView.vue"),
+  employeePayroll: () => import("./views/employees/EmployeePayrollView.vue"),
+  employeeSalaryAdvances: () => import("./views/employees/EmployeeSalaryAdvancesView.vue"),
+  employeeSalaryComponents: () => import("./views/employees/EmployeeSalaryComponentsView.vue"),
   employeeAttendance: () => import("./views/employees/AttendanceView.vue"),
   employeeShiftAssignments: () => import("./views/employees/EmployeeShiftAssignmentsView.vue"),
   employeeLeaveRequests: () => import("./views/employees/LeaveRequestsView.vue"),
@@ -90,7 +94,9 @@ const router = createRouter({
         { path: "notifications", name: mobileWorkspaceRoutes.notifications, component: () => import("./views/mobile/MobileNotificationsView.vue") },
         { path: "account", name: mobileWorkspaceRoutes.account, component: () => import("./views/mobile/MobileAccountView.vue") },
         ...controlPageIds.map((name) => ({
-          path: name === "bookings" ? "bookings/:bookingId?" : controlPages[name].path.slice(1),
+          path: name === "bookings" ? "bookings/:bookingId?"
+            : name === "employeePayroll" ? `${controlPages[name].path.slice(1)}/:payrollId?`
+            : controlPages[name].path.slice(1),
           ...(name === "overview" ? { alias: mobileOverviewPath } : {}),
           name,
           component: pages[name],
@@ -105,10 +111,12 @@ router.beforeEach(async (to) => {
   if (to.meta.publicInvoice || to.meta.publicBooking) return;
   const hasToken = Boolean(controlTokenStorage().getItem("mf_token"));
   const orderAlert = to.name === "orders" || to.path === "/login" ? telegramOrderQuery(to.query) : undefined;
-  const loginQuery = to.name === "posProfiles" ? { next: "posProfiles" } : orderAlert;
+  const payroll = to.name === "employeePayroll" ? payrollRunDestination(to.params.payrollId) : undefined;
+  const loginQuery = to.name === "posProfiles" ? { next: "posProfiles" } : payroll?.params ?? orderAlert;
   if (to.path !== "/login" && !hasToken) return { path: "/login", query: loginQuery };
   if (to.path === "/login" && hasToken && to.query.next === "posProfiles") return { name: "posProfiles" };
-  if (to.path === "/login" && hasToken) return orderAlert ? { name: "orders", query: orderAlert } : "/";
+  if (to.path === "/login" && hasToken) return payrollRunDestination(to.query.payrollId) ??
+    (orderAlert ? { name: "orders", query: orderAlert } : "/");
   if (to.path === "/" && isMobileWorkspace())
     return { name: mobileWorkspaceRoutes.home, replace: true };
   if (isMobileWorkspaceRoute(to.name) && !isMobileWorkspace()) return { path: "/", replace: true };
@@ -116,7 +124,7 @@ router.beforeEach(async (to) => {
   const page = controlPageIds.find((id) => id === to.name);
   if (!page) return;
   try {
-    const accessible = await useAdminStore().refreshWorkspaceAccess();
+    const accessible = await useAdminStore().ensureWorkspaceAccess();
     if (accessible.includes(page)) return;
     if (page === "overview" && to.path === "/" && accessible.length)
       return { name: accessible[0], replace: true };

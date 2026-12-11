@@ -373,7 +373,7 @@ extension SaleMethods on SaleController {
       final table = service.selectedTable;
       if (table == null) return true;
       final newBill = service.billGeneration;
-      final cover = await inputGuestCover(table, null);
+      final cover = await inputGuestCover(context, table, null);
       if (!context.mounted ||
           isClosed ||
           newBill != service.billGeneration ||
@@ -476,7 +476,11 @@ extension SaleMethods on SaleController {
     final assigned = await showResponsiveDialog<List<EmployeeCommission>>(
       context: context,
       builder: (_) => AssignEmployeeDialog(
-        portion: line.portion,
+        line: line,
+        productLanguage: screenSettings.languageCode(
+          Get.locale?.languageCode ?? 'km',
+        ),
+        showProductImage: screenSettings.showProductImages,
         directory: availableToday ? directory : {...directory, 'employees': []},
         refreshDirectory: remote
             ? () => read((token) => register.api.request(

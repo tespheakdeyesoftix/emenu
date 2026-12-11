@@ -3,12 +3,15 @@ import 'package:get/get.dart';
 import '../features/bookings/booking_translations.dart';
 import '../features/manages/product_mangement/product_detail_translations.dart';
 import '../features/customer_display/customer_display_translations.dart';
+import '../features/therapist/therapist_translations.dart';
+import 'room_label_translations.dart';
 
 class PosTranslations extends Translations {
   static const _labels = <String, (String, String)>{
     ...bookingTranslations,
     ...customerDisplayTranslations,
     ...productDetailTranslations,
+    ...therapistTranslations,
     'window_enter_fullscreen': ('បើកពេញអេក្រង់', 'Enter fullscreen'),
     'window_exit_fullscreen': ('ចាកចេញពីពេញអេក្រង់', 'Exit fullscreen'),
     'window_fullscreen_failed': (
@@ -4028,7 +4031,15 @@ class PosTranslations extends Translations {
 
   @override
   Map<String, Map<String, String>> get keys => {
-    'km': {for (final label in _labels.entries) label.key: label.value.$1},
-    'en': {for (final label in _labels.entries) label.key: label.value.$2},
+    'km': {
+      for (final label in _labels.entries) label.key: label.value.$1,
+      for (final label in roomLabelTranslations.entries)
+        'room_label_${label.key}': label.value.$1,
+    },
+    'en': {
+      for (final label in _labels.entries) label.key: label.value.$2,
+      for (final label in roomLabelTranslations.entries)
+        'room_label_${label.key}': label.value.$2,
+    },
   };
 }

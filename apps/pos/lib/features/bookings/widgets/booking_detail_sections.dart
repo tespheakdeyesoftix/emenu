@@ -3,6 +3,7 @@ import 'package:get/get.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../shared/seating_labels.dart';
 import '../../../shared/surface_card.dart';
 import '../booking_controller.dart';
 import '../booking_model.dart';
@@ -135,13 +136,13 @@ class BookingSeatingSection extends StatelessWidget {
           (
             'bk_additional_tables',
             booking.additionalTableLabels.isEmpty
-                ? 'bk_no_additional'.tr
+                ? context.seatingText('bk_no_additional')
                 : booking.additionalTableLabels.join(', '),
           ),
         ]),
         if (booking.data['tableConflict'] == true)
           Text(
-            'bk_table_conflict'.tr,
+            context.seatingText('bk_table_conflict'),
             style: TextStyle(color: Theme.of(context).colorScheme.error),
           ),
         if (offline) ...[
@@ -164,17 +165,16 @@ class BookingSeatingSection extends StatelessWidget {
                     BookingSeatingPicker.open(context, controller, booking),
                 icon: const Icon(Icons.table_restaurant_outlined, size: 18),
                 label: Text(
-                  (booking.primaryTableId == null
-                          ? 'bk_assign'
-                          : 'bk_change_tables')
-                      .tr,
+                  context.seatingText(booking.primaryTableId == null
+                      ? 'bk_assign'
+                      : 'bk_change_tables'),
                 ),
               ),
               if (booking.primaryTableId != null)
                 TextButton(
                   onPressed: () =>
                       BookingUnassignDialog.open(context, controller, booking),
-                  child: Text('bk_unassign_tables'.tr),
+                  child: Text(context.seatingText('bk_unassign_tables')),
                 ),
             ],
           ),
@@ -206,7 +206,7 @@ class BookingDetailSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final heading = Text(title.tr, style: theme.textTheme.titleMedium);
+    final heading = Text(context.seatingText(title), style: theme.textTheme.titleMedium);
     final sectionIcon = Icon(
       icon,
       size: 19,
@@ -284,7 +284,7 @@ class BookingFields extends StatelessWidget {
                 spacing: 3,
                 children: [
                   Text(
-                    label.tr,
+                    context.seatingText(label),
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),

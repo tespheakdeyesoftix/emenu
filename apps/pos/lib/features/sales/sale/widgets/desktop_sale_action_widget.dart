@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../../shared/seating_labels.dart';
 import '../../sale_controller.dart';
 import '../sale_service.dart';
 import 'view_temp_bill_dialog_widget.dart';
@@ -215,7 +216,7 @@ class DesktopSaleActionWidget extends GetView<SaleController> {
                 _DockActionButton(
                   inline: iconOnly,
                   showLabel: labels,
-                  label: action.label.tr,
+                  label: context.seatingText(action.label),
                   icon: action.icon,
                   destructive: action.destructive,
                   onPressed: action.onPressed,
@@ -461,7 +462,7 @@ class _DockMoreMenu extends GetView<SaleController> {
                       onPressed: action.onPressed,
                       leadingIcon: Icon(action.icon, size: 20),
                       style: actionStyle(action),
-                      child: Text(action.label.tr),
+                      child: Text(context.seatingText(action.label)),
                     ),
                   ),
                   Obx(() {

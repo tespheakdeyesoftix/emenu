@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:get/get.dart';
 
+import '../../../shared/seating_labels.dart';
 import '../../../core/pos_api.dart';
 import '../../sales/table/widgets/table_card.dart';
 import '../../sales/table/widgets/table_status_label.dart';
@@ -141,7 +141,7 @@ class SpatialTablePlan extends StatelessWidget {
         if (!showAllTables && unplaced.isNotEmpty) ...[
           Align(
             alignment: Alignment.centerLeft,
-            child: Text('${'table_plan_unplaced'.tr} (${unplaced.length})'),
+            child: Text('${context.seatingText('table_plan_unplaced')} (${unplaced.length})'),
           ),
           SizedBox(
             height:

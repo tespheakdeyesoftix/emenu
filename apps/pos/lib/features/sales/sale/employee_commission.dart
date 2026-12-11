@@ -12,8 +12,19 @@ enum CommissionRateType {
   final String settingsKey;
 }
 
-/// Prefers an exact portion label, then a unique rate for the same duration.
-int? matchingCommissionRateIndex(Json? portion, List<Json> rates) {
+/// Matches a configured duration, with label matching for legacy portions.
+int? matchingCommissionRateIndex(
+  Json? portion,
+  List<Json> rates, {
+  int? serviceDurationMinutes,
+}) {
+  final configuredMinutes = serviceDurationMinutes ?? portion?['duration_min'];
+  if (configuredMinutes is int && configuredMinutes > 0) {
+    final matches = rates.indexed.where(
+      (entry) => entry.$2['duration_min'] == configuredMinutes,
+    );
+    return matches.length == 1 ? matches.single.$1 : null;
+  }
   if (portion == null || rates.isEmpty) return null;
   final labels = {
     for (final key in ['label', 'label_en', 'label_km', 'label_zh', 'name'])

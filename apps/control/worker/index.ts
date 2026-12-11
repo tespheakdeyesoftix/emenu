@@ -21,9 +21,13 @@ import { labelPrinterAssignments, productPrinterAssignments, readProductPrinters
 import { adminUsers } from "./adminUsers";
 import { readAdminProducts } from "./adminProducts";
 import { readProductOverview } from "./adminProductOverview";
+import { serviceDurationMinutes } from "./serviceDuration";
+import { productServiceFields } from "../../../shared/productTypes";
+import { readManagedProductPrices } from "./adminProductPrices";
 import { readAdminCategories } from "./adminCategories";
 import { bulkAdminProducts } from "./adminProductBulk";
 import { adminEmployees, employeeResourcePage } from "./adminEmployees";
+import { canPreparePayroll } from "./payrollWorkflow";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import {
   catalogReaderPages,
@@ -1720,7 +1724,9 @@ function parseSortOrder(value: unknown) {
     : null;
 }
 
-async function productOptions(body: Json, db: D1Database, businessId: string) {
+async function productOptions(body: Json, db: D1Database, businessId: string, previousPortions: Json[] = []) {
+  const service = productServiceFields(body);
+  if ("error" in service) return service;
   const posFields = ["allowDiscount", "allowChangePrice", "isOpenProduct", "allowFree", "allowAppendQuantity", "isOpenQuantity", "isOpenPrice", "allowSendToKitchen", "requireSelectEmployee", "allowSale", "isActive"] as const;
   for (const field of posFields) {
     const value = body[field];
@@ -1756,12 +1762,16 @@ async function productOptions(body: Json, db: D1Database, businessId: string) {
 
   const portions = rawPortions.map((value) => {
     const item = (value ?? {}) as Record<string, unknown>;
+    const durationMin = item.durationMin === undefined
+      ? previousPortions.find((portion) => portion.id === item.id)?.durationMin
+      : item.durationMin;
     return {
       id: String(item.id || id("portion")).slice(0, 80),
       labelKm: label(item, "labelKm"),
       labelEn: label(item, "labelEn"),
       labelZh: label(item, "labelZh"),
       priceCents: price(item.priceCents),
+      ...(durationMin === undefined ? {} : { durationMin }),
       ...(item.branchId === undefined ? {} : { branchId: item.branchId }),
       priceRule: label(item, "priceRule"),
       unit: String(item.unit ?? "")
@@ -1785,6 +1795,8 @@ async function productOptions(body: Json, db: D1Database, businessId: string) {
   if (portions.some(({ branchId }) => branchId != null &&
     (typeof branchId !== "string" || !PRODUCT_OPTION_ID_PATTERN.test(branchId))))
     return { error: "Every portion branch must be a valid branch ID or null" };
+  if (portions.some(({ durationMin }) => durationMin != null && serviceDurationMinutes(durationMin) === null))
+    return { error: "Portion duration must be a positive whole number of minutes" };
 
   const modifierGroups = rawGroups.map((value) => {
     const group = (value ?? {}) as Record<string, unknown>;
@@ -1837,7 +1849,7 @@ async function productOptions(body: Json, db: D1Database, businessId: string) {
     return { error: "Product options are too large" };
   if (!await ownsPortionBranches(db, businessId, portions as Array<{ branchId?: string | null }>))
     return { error: "Choose portion branches that belong to this business" };
-  return { unit, portions, modifierGroups, posOptions };
+  return { unit, portions, modifierGroups, posOptions, ...service };
 }
 
 function productPriceRange(
@@ -4153,10 +4165,16 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   if (telegramPath) return telegramAccess
     ? adminTelegramNotifications(request, env, path, auth.businessId)
     : json({ error: "Telegram notifications are unavailable for this account or plan" }, 403);
+  const canAccessPayroll = canAccessEmployees &&
+    (workspaceAccessPath || employeeResourcePage(path) === "employeePayroll") &&
+    !disabledControlPages.has("employeePayroll") &&
+    await canPreparePayroll(unscopedDb, auth);
   const accessibleControlPages = controlPageIds.filter(
     (page) =>
       page === "users" ? !hiddenControlPages.has(page) && auth.role === "owner" && customerSession :
       employeeControlPages.includes(page) ? !disabledControlPages.has(page) && canAccessEmployees &&
+        (page !== "employeePayroll" || canAccessPayroll || auth.role === "owner") &&
+        (page !== "employeeSalaryAdvances" || auth.role === "owner") &&
         (!employeeSettingsControlPages.includes(page) || auth.role === "owner") &&
         (page !== "employeeSpaCommissionRates" || auth.businessType === spaMassageBusinessType) :
       page === "tags" || page === "branches" ? !disabledControlPages.has(page) && canManageBusiness :
@@ -5328,6 +5346,8 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     return json({ ok: true });
   }
 
+  if (request.method === "GET" && (path === "/api/admin/product-prices" || path === "/api/admin/product-prices/options"))
+    return readManagedProductPrices(request, env, auth.businessId, auth.catalogVersion);
   if (request.method === "PUT" && path === "/api/admin/product-prices") {
     const body = await readJson(request);
     const productId = String(body.productId ?? "");
@@ -6041,6 +6061,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
               product.name_km AS nameKm, product.name_en AS nameEn,
               product.name_zh AS nameZh, product.slug, product.description,
               product.price_cents AS priceCents, product.max_price AS maxPrice,
+              product.product_type AS productType, product.service_duration_min AS serviceDurationMin,
               product.unit,
               product.portions_json AS portionsJson,
               product.modifier_groups_json AS modifierGroupsJson,
@@ -6507,7 +6528,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   if (request.method === "PUT" && productUpdateMatch) {
     const productId = productUpdateMatch[1];
     const existing = await env.DB.prepare(
-      "SELECT id FROM products WHERE id=? AND business_id=?",
+      "SELECT portions_json FROM products WHERE id=? AND business_id=?",
     )
       .bind(productId, auth.businessId)
       .first();
@@ -6517,7 +6538,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     const nameKm = String(body.nameKm ?? "").trim();
     const nameEn = String(body.nameEn ?? "").trim();
     const nameZh = String(body.nameZh ?? "").trim();
-    const options = await productOptions(body, env.DB, auth.businessId);
+    const options = await productOptions(body, env.DB, auth.businessId, jsonArray(existing.portions_json) as Json[]);
     if ("error" in options) return json({ error: options.error }, 400);
     const submittedPriceEntries =
       body.priceEntries === undefined
@@ -6650,6 +6671,8 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
          allow_send_to_kitchen=COALESCE(?,allow_send_to_kitchen),
          require_select_employee=COALESCE(?,require_select_employee),
          allow_sale=COALESCE(?,allow_sale), is_active=COALESCE(?,is_active),
+         product_type=COALESCE(?,product_type),
+         service_duration_min=CASE WHEN ? THEN ? ELSE service_duration_min END,
          updated_at=CURRENT_TIMESTAMP
          WHERE id=? AND business_id=?`,
       ).bind(
@@ -6688,6 +6711,9 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
         options.posOptions.requireSelectEmployee,
         options.posOptions.allowSale,
         options.posOptions.isActive,
+        options.productType ?? null,
+        options.serviceDurationMin !== undefined ? 1 : 0,
+        options.serviceDurationMin ?? null,
         productId,
         auth.businessId,
       ),
@@ -6978,8 +7004,9 @@ async function createCatalogProduct(
          (id,business_id,category_id,revenue_group,code,rating,name,name_km,name_en,name_zh,slug,description,
           price_cents,max_price,unit,portions_json,modifier_groups_json,image_url,primary_media_id,
           is_featured,is_available,sort_order,allow_discount,allow_change_price,is_open_product,allow_free,
-          allow_append_quantity,is_open_quantity,is_open_price,allow_send_to_kitchen,require_select_employee,allow_sale,is_active)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          allow_append_quantity,is_open_quantity,is_open_price,allow_send_to_kitchen,require_select_employee,allow_sale,is_active,
+          product_type,service_duration_min)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       ).bind(
         productId,
         businessId,
@@ -7018,6 +7045,8 @@ async function createCatalogProduct(
         options.posOptions.requireSelectEmployee ?? 0,
         options.posOptions.allowSale ?? 1,
         options.posOptions.isActive ?? 1,
+        options.productType ?? "standard",
+        options.serviceDurationMin ?? null,
       ),
       ...codeStatements,
       ...mediaIds.map((mediaId, index) =>
@@ -7779,7 +7808,8 @@ async function executeBusinessClone(
         image_url,calories,prep_minutes,is_featured,is_available,sort_order,
         name_km,name_en,name_zh,primary_media_id,code,unit,portions_json,
         modifier_groups_json,rating,allow_discount,allow_change_price,is_open_product,allow_free,
-        allow_append_quantity,is_open_quantity,is_open_price,require_select_employee,allow_sale,is_active)
+        allow_append_quantity,is_open_quantity,is_open_price,require_select_employee,allow_sale,is_active,
+        product_type,service_duration_min)
        SELECT json_extract(value,'$.id'),?,json_extract(value,'$.category_id'),
         json_extract(value,'$.name'),json_extract(value,'$.slug'),
         json_extract(value,'$.description'),json_extract(value,'$.price_cents'),
@@ -7800,7 +7830,9 @@ async function executeBusinessClone(
         COALESCE(json_extract(value,'$.is_open_price'),0),
         COALESCE(json_extract(value,'$.require_select_employee'),0),
         COALESCE(json_extract(value,'$.allow_sale'),1),
-        COALESCE(json_extract(value,'$.is_active'),1)
+        COALESCE(json_extract(value,'$.is_active'),1),
+        COALESCE(json_extract(value,'$.product_type'),'standard'),
+        json_extract(value,'$.service_duration_min')
        FROM json_each(?)`,
       targetId,
     ),

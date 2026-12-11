@@ -4,7 +4,10 @@ import {
   type EmployeeSettingCategory,
 } from "../../../shared/employees";
 import { spaCommissionPath } from "../../../shared/spaCommission";
+import { salaryComponentPath } from "../../../shared/employeePayroll";
 import { adminAttendance, attendanceResourcePage } from "./adminAttendance";
+import { adminPayroll, isPayrollPath } from "./adminPayroll";
+import { adminSalaryAdvances, isSalaryAdvancePath } from "./adminSalaryAdvances";
 import { employeeTodayAttendance } from "./attendanceDays";
 import type { AttendanceActor } from "./attendanceAccess";
 import { listEmployeeShiftAssignments } from "./employeeShiftAssignments";
@@ -41,6 +44,7 @@ import { employeePhotoKey, readEmployeePhoto } from "./employeePhoto";
 import { manageEmployeeSalary } from "./employeeSalary";
 import { readPrivateImage } from "./workspaceBanner";
 import { manageSpaCommissionRates } from "./spaCommissionRates";
+import { manageSalaryComponents } from "./payrollComponents";
 
 const root = "/api/admin/employees";
 const settingsRoute = /^\/settings\/([a-zA-Z]+)(?:\/([a-zA-Z0-9_-]{1,80}))?$/;
@@ -57,7 +61,10 @@ function categoryFor(
 
 export function employeeResourcePage(path: string) {
   if (path !== root && !path.startsWith(`${root}/`)) return undefined;
+  if (isPayrollPath(path)) return "employeePayroll" as const;
+  if (isSalaryAdvancePath(path)) return "employeeSalaryAdvances" as const;
   const suffix = path.slice(root.length);
+  if (suffix === salaryComponentPath) return "employeeSalaryComponents" as const;
   if (suffix === spaCommissionPath) return "employeeSpaCommissionRates" as const;
   const attendance = attendanceResourcePage(suffix);
   if (attendance) return attendance;
@@ -141,6 +148,12 @@ export async function adminEmployees(
   const db = env.DB;
   const suffix = url.pathname.slice(root.length);
   try {
+    if (isPayrollPath(url.pathname))
+      return await adminPayroll(request, url, rawDb, actor, readOnly);
+    if (isSalaryAdvancePath(url.pathname))
+      return await adminSalaryAdvances(request, url, rawDb, actor, readOnly);
+    if (suffix === salaryComponentPath)
+      return await manageSalaryComponents(request, rawDb, actor, readOnly);
     if (suffix === spaCommissionPath)
       return await manageSpaCommissionRates(request, url, db, actor);
     if (attendanceResourcePage(suffix))

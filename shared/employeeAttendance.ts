@@ -132,6 +132,23 @@ export type AttendanceDayPage = {
   shiftColumns: { id: string; name: string; isActive: boolean }[];
 };
 
+export type AttendanceSummary = {
+  workDate: string;
+  branchCount: number;
+  counts: AttendanceDayPage["counts"];
+};
+
+export type PayrollAttendanceCounts = Record<
+  string,
+  { present: number; absent: number }
+>;
+
+export type PayrollAttendanceMonth = {
+  templates: ShiftTemplate[];
+  shiftColumns: AttendanceDayPage["shiftColumns"];
+  days: { date: string; day: AttendanceDay }[];
+};
+
 export type EmployeeTodayAttendance = {
   workDate: string;
   branch: { id: string; name: string };

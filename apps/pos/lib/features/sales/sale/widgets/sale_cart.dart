@@ -1,3 +1,4 @@
+import 'package:collection/collection.dart' show mergeSort;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:get/get.dart';
@@ -48,16 +49,30 @@ class SaleCart extends GetView<SaleController> {
       for (final line in [...service.cart, ...service.visibleDeletedItems]) {
         (groups[line.session] ??= []).add(line);
       }
-      final sessions = groups.values.toList()
-        ..sort((a, b) {
-          if (a.first.session == 'current') {
-            return b.first.session == 'current' ? 0 : -1;
-          }
-          if (b.first.session == 'current') return 1;
-          return (a.first.order['ordered_at'] as String? ?? '').compareTo(
-            b.first.order['ordered_at'] as String? ?? '',
-          );
-        });
+      final sessions = [
+        for (final group in groups.entries)
+          (
+            id: group.key,
+            lines: group.value,
+            orderedAt: group.value
+                .map((line) => line.order['ordered_at'])
+                .whereType<String>()
+                .map(DateTime.tryParse)
+                .whereType<DateTime>()
+                .firstOrNull,
+          ),
+      ];
+      mergeSort(
+        sessions,
+        compare: (a, b) {
+          if (a.id == 'current') return b.id == 'current' ? 0 : -1;
+          if (b.id == 'current') return 1;
+          final aTime = a.orderedAt;
+          final bTime = b.orderedAt;
+          if (aTime == null) return bTime == null ? 0 : 1;
+          return bTime?.compareTo(aTime) ?? -1;
+        },
+      );
       final selected = controller.selectedLine.value;
       final compact =
           layout.maxHeight < 520 ||
@@ -84,9 +99,10 @@ class SaleCart extends GetView<SaleController> {
       final cartGroups = [
         for (final group in sessions)
           _CartGroup(
-            key: ValueKey((service.billGeneration, group.first.session)),
-            lines: group,
-            selected: group.contains(selected) ? selected : null,
+            key: ValueKey((service.billGeneration, group.id)),
+            lines: group.lines,
+            orderedAt: group.orderedAt,
+            selected: group.lines.contains(selected) ? selected : null,
             controller: controller,
             asSliver: inSheet,
           ),
@@ -251,12 +267,14 @@ class _CartGroup extends StatefulWidget {
   const _CartGroup({
     super.key,
     required this.lines,
+    required this.orderedAt,
     required this.selected,
     required this.controller,
     required this.asSliver,
   });
 
   final List<CartLine> lines;
+  final DateTime? orderedAt;
   final CartLine? selected;
   final SaleController controller;
   final bool asSliver;
@@ -283,12 +301,7 @@ class _CartGroupState extends State<_CartGroup> {
     final service = controller.service;
     final editable = service.cartEditable;
     final first = widget.lines.first;
-    final orderedAt = widget.lines
-        .map((line) => line.order['ordered_at'])
-        .whereType<String>()
-        .map(DateTime.tryParse)
-        .whereType<DateTime>()
-        .firstOrNull;
+    final orderedAt = widget.orderedAt;
     final submitted = first.submitted || first.voided;
     final at = (orderedAt ?? (submitted ? service.activeBillSavedAt : null))
         ?.toLocal();

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/seating_labels.dart';
 import '../../../shared/dialog_action_bar.dart';
 import '../table_plan_controller.dart';
 import '../table_plan_models.dart';
@@ -42,7 +43,7 @@ class _TablePlanBulkSizeDialogState extends State<TablePlanBulkSizeDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: Text('table_plan_resize_all'.tr),
+    title: Text(context.seatingText('table_plan_resize_all')),
     content: SizedBox(
       width: 420,
       child: Form(
@@ -53,7 +54,7 @@ class _TablePlanBulkSizeDialogState extends State<TablePlanBulkSizeDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: 16,
             children: [
-              Text('table_plan_bulk_hint'.tr),
+              Text(context.seatingText('table_plan_bulk_hint')),
               for (final (input, label, minimum, maximum) in [
                 (
                   width,
@@ -75,7 +76,7 @@ class _TablePlanBulkSizeDialogState extends State<TablePlanBulkSizeDialog> {
                     decimal: true,
                   ),
                   decoration: InputDecoration(
-                    labelText: label.tr,
+                    labelText: context.seatingText(label),
                     errorMaxLines: 3,
                   ),
                   validator: (text) {
@@ -102,7 +103,7 @@ class _TablePlanBulkSizeDialogState extends State<TablePlanBulkSizeDialog> {
       Obx(
         () => FilledButton(
           onPressed: widget.controller.canEdit ? apply : null,
-          child: Text('table_plan_bulk_apply'.tr),
+          child: Text(context.seatingText('table_plan_bulk_apply')),
         ),
       ),
     ]),

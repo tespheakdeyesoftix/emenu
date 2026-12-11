@@ -7,6 +7,7 @@ import { salePaidMinorSql, salePaymentFieldsSql } from "./adminSalePayments";
 import { chooseDeliveryCompany, deliveryCompanyNameSql } from "./posDeliveryCompanies";
 import { issueDocuments, issueRegisterDocument, savedOfflineDocumentNumber } from "./posDocumentNumbers";
 import { planSaleCommissions, saleCommissionFields, savedSaleCommissions } from "./saleCommissionStorage";
+import { saleLineDurations, saleLineDurationSql, serviceDurationMinutes } from "./serviceDuration";
 import { chooseSaleType, guardSaleTypes, saleTypeNameSql } from "./posSaleTypes";
 import { requirePosPermission, requireLinePermissions } from "./posPermissions";
 import type { PosTaxRule } from "../../../shared/posProfile";
@@ -69,11 +70,16 @@ const paymentColumns = `id line_number payment_type_id payment_type_name payment
   entry_type amount_minor reference reverses_payment_id payment_type_group`;
 const reversalId = "(SELECT r.id FROM sales r WHERE r.reverses_sale_id=s.id)";
 const orderColumns = "line_key order_session ordered_at ordered_by ordered_by_name";
+const savedOrderLinesSql = `SELECT l.*,json(l.modifiers_json) AS modifiers,
+  ${saleLineDurationSql("l", "s")} AS service_duration_min
+  FROM sale_products l JOIN sales s ON s.id=l.sale_id
+  WHERE l.sale_id=? AND l.status<>'void' ORDER BY l.line_number`;
 const lineJson = jsonRow("l", `${lineColumns} ${calculatedAmounts} status ${orderColumns} void_reason`, {
   sale_id: "l.sale_id",
   ...saleCommissionFields("l"),
   category_id: "l.category_id",
   category_name: "l.category_name",
+  service_duration_min: saleLineDurationSql("l", "s"),
   modifiers: "json(l.modifiers_json)",
   base_price_override_minor: "l.base_price_override_minor",
   allow_discount: "json(CASE WHEN l.allow_discount=1 THEN 'true' ELSE 'false' END)",
@@ -834,7 +840,7 @@ async function tableMerge(
     recordId(old, "original line key"), recordId(next, "merged line key"),
   ]));
   const { results } = await sql(context.db,
-    "SELECT *,json(modifiers_json) AS modifiers FROM sale_products WHERE sale_id=? AND status<>'void'",
+    savedOrderLinesSql,
     source.id).all<Record<string, unknown>>();
   const lines = results.filter(line => replacements.has(String(line.line_key))).map(line => ({
     ...line,
@@ -1030,7 +1036,7 @@ export async function saveSale(
   const currency = existing?.currency ?? identity.currency;
   const taxSettings = registerTaxSettings(profile);
   const savedLines: Record<string, unknown>[] = existing ? (await sql(db,
-    "SELECT *,json(modifiers_json) AS modifiers FROM sale_products WHERE sale_id=? AND status<>'void' ORDER BY line_number",
+    savedOrderLinesSql,
     existing.id).all<Record<string, unknown>>()).results.map(line => ({
       ...line, modifiers: JSON.parse(String(line.modifiers)),
     })) : [];
@@ -1299,10 +1305,12 @@ async function writeOrderLines(context: PosContext, guard: Guard, sale: string, 
   const { db, identity, now } = context;
   const session = newId("order");
   const inputs = list(body.lines, "lines", 60);
-  const { results: prior } = await sql(db, `SELECT l.id,l.line_key,l.line_number,l.product_id,l.revenue_group,l.status,l.unit_price_minor
+  const { results: prior } = await sql(db, `SELECT l.id,l.line_key,l.line_number,l.product_id,l.portion_id,l.revenue_group,l.status,l.unit_price_minor,
+    ${saleLineDurationSql("l", "s")} AS service_duration_min
     FROM sale_products l JOIN sales s ON s.id=l.sale_id
     WHERE s.id=? AND s.business_id=? AND s.profile_id=?`, sale, identity.business_id, context.profile.id)
-    .all<{id:string; line_key:string; line_number:number; product_id:string; revenue_group:string; status:string; unit_price_minor:number}>();
+    .all<{id:string; line_key:string; line_number:number; product_id:string; portion_id:string|null;
+      revenue_group:string; status:string; unit_price_minor:number; service_duration_min:number|null}>();
   const priorKeys = new Map(prior.map(row => [row.line_key, row]));
   const mergedKeys = new Map(mergedLines.map(row => [row.line_key, row]));
   const keys = new Set<string>();
@@ -1318,10 +1326,14 @@ async function writeOrderLines(context: PosContext, guard: Guard, sale: string, 
     if (keys.has(key)) invalid("Duplicate order line");
     keys.add(key);
     const merged = mergedKeys.get(key);
+    const source = priorKeys.get(key) ?? merged;
+    const savedDuration = source?.product_id === line.product_id && source?.portion_id === line.portion_id
+      ? serviceDurationMinutes(source?.service_duration_min) : null;
     const date = input.ordered_at == null ? now : string(input.ordered_at, "ordered_at", 40);
     if (!Number.isFinite(Date.parse(date))) invalid("Invalid order date");
     return { ...line, product_id: line.product_id, line_number: append ? lastNumber + i + 1 : line.line_number, revenue_group: priorKeys.get(key)?.revenue_group ?? merged?.revenue_group ?? null, category_id: merged?.category_id, category_name: merged?.category_name,
-      line_key: key, order_session: recordId(input.order_session ?? session, "order_session"),
+      line_key: key, service_duration_min: savedDuration ?? serviceDurationMinutes(line.service_duration_min),
+      order_session: recordId(input.order_session ?? session, "order_session"),
       ordered_at: date, ordered_by: merged?.ordered_by ?? identity.user_id,
       ordered_by_name: merged?.ordered_by_name ?? identity.display_name };
   });
@@ -1334,12 +1346,25 @@ async function writeOrderLines(context: PosContext, guard: Guard, sale: string, 
   }), checkout);
   const serialized = JSON.stringify(snapshots);
   if (new TextEncoder().encode(serialized).length > 384_000) invalid("The bill contains too much product and modifier data");
+  const durations = saleLineDurations(snapshots);
+  // Keep the duration with the bill using its stable line keys and existing JSON storage.
+  const durationWrites: D1PreparedStatement[] = [];
+  if (durations) {
+    const receipt = append
+      ? "json_patch(receipt_json,json_object('service_durations',json(?)))"
+      : "json_set(receipt_json,'$.service_durations',json(?))";
+    durationWrites.push(sql(db, `UPDATE sales SET receipt_json=${receipt} WHERE id=?`,
+      JSON.stringify(durations), sale));
+  } else if (!append && prior.some((line) => line.service_duration_min != null)) {
+    durationWrites.push(sql(db, `UPDATE sales
+      SET receipt_json=json_remove(receipt_json,'$.service_durations') WHERE id=?`, sale));
+  }
   const columns = savedLineColumns.trim().split(/\s+/);
   const insert = [...columns, ...orderColumns.split(" "), "category_id", "category_name"];
   if (append) {
     return [sql(db, `INSERT INTO sale_products(sale_id,${insert.join(",")},modifiers_json)
       SELECT ?,${insert.map(c => `json_extract(value,'$.${c}')`).join(",")},json_extract(value,'$.modifiers')
-      FROM json_each(?)`, sale, serialized), ...commissionWrites];
+      FROM json_each(?)`, sale, serialized), ...durationWrites, ...commissionWrites];
   }
   const voidWrites: D1PreparedStatement[] = [];
   const removedKeys = new Set<string>();
@@ -1390,8 +1415,8 @@ async function writeOrderLines(context: PosContext, guard: Guard, sale: string, 
       FROM json_each(?) WHERE true ON CONFLICT(sale_id,line_key) DO UPDATE SET
       ${columns.filter(c => c !== "id").map(c => `${c}=excluded.${c}`).join(",")}, modifiers_json=excluded.modifiers_json`,
       sale, serialized),
-    ...(mergeSnapshots.length ? [sql(db, `INSERT INTO sale_product_commission(business_id,branch_id,sale_product_id,employee_id,rate_type,rate,duration_min,note)
-      SELECT c.business_id,c.branch_id,destination.id,c.employee_id,c.rate_type,c.rate,c.duration_min,c.note
+    ...(mergeSnapshots.length ? [sql(db, `INSERT INTO sale_product_commission(business_id,branch_id,sale_product_id,employee_id,rate_type,rate_minor,duration_min,note)
+      SELECT c.business_id,c.branch_id,destination.id,c.employee_id,c.rate_type,c.rate_minor,c.duration_min,c.note
       FROM json_each(?) source
       JOIN sale_product_commission c ON c.sale_product_id=source.value->>'id'
       JOIN sale_products destination ON destination.sale_id=? AND destination.line_key=source.value->>'line_key'
@@ -1399,6 +1424,7 @@ async function writeOrderLines(context: PosContext, guard: Guard, sale: string, 
       ON CONFLICT(sale_product_id,employee_id,rate_type) DO NOTHING`,
       JSON.stringify(mergeSnapshots.map(({ id, line_key }) => ({ id, line_key }))),
       sale, identity.business_id, context.profile.branch_id)] : []),
+    ...durationWrites,
     ...commissionWrites,
   ];
 }
@@ -1650,7 +1676,7 @@ export async function importStoreSale(
   if (previous?.status === "bill_requested" && merging)
     requirePosPermission(context, "allow_cancel_print_bill");
   const savedLines: Record<string, unknown>[] = previous ? (await sql(db,
-    "SELECT *,json(modifiers_json) AS modifiers FROM sale_products WHERE sale_id=? AND status<>'void' ORDER BY line_number",
+    savedOrderLinesSql,
     id).all<Record<string, unknown>>()).results.map(line => ({
       ...line, modifiers: JSON.parse(String(line.modifiers)),
     })) : [];
@@ -1756,6 +1782,8 @@ export async function importStoreSale(
           ? null
           : recordId(line.portion_id, "portion_id"),
       portion_name: optionalText(line.portion_name, "portion name", 250),
+      service_duration_min: line.service_duration_min == null
+        ? null : integer(line.service_duration_min, "service duration", 1, Number.MAX_SAFE_INTEGER),
       unit: optionalText(line.unit, "unit", 250) ?? previousLine?.unit ?? null,
       price_list_id:
         line.price_list_id === ""

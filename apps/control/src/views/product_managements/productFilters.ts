@@ -1,5 +1,6 @@
 export type ProductFilterKey =
   | "category_id"
+  | "product_type"
   | "active"
   | "revenue_group"
   | "allow_sale"
@@ -16,6 +17,7 @@ export type ProductFilterChoices = Record<
 >;
 export const productFilterOrder: ProductFilterKey[] = [
   "category_id",
+  "product_type",
   "active",
   "revenue_group",
   "allow_sale",
@@ -29,12 +31,14 @@ export const productFilterOrder: ProductFilterKey[] = [
 ];
 export const productFilterPriority: ProductFilterKey[] = [
   "category_id",
+  "product_type",
   "active",
   "revenue_group",
   "sort",
 ];
 export const productFilterWidths: Record<ProductFilterKey, number> = {
   category_id: 192,
+  product_type: 176,
   active: 128,
   revenue_group: 160,
   allow_sale: 144,
@@ -48,6 +52,7 @@ export const productFilterWidths: Record<ProductFilterKey, number> = {
 };
 export const productFilterLabels: Record<ProductFilterKey, string> = {
   category_id: "pages.catalog.productCategory.label",
+  product_type: "productService.productType",
   active: "pages.catalog.productStatus.label",
   revenue_group: "revenueGroups.label",
   allow_sale: "pages.catalog.posOptions.allowSale",

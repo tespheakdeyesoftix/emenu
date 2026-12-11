@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../shared/seating_labels.dart';
 import '../../../core/pos_api.dart';
 import '../../../shared/dialog_action_bar.dart';
 import '../../../shared/forms/app_selection_field.dart';
@@ -110,7 +111,7 @@ class _EditTableWidgetState extends State<EditTableWidget> {
   Widget build(BuildContext context) => PopScope(
     canPop: !_busy,
     child: AlertDialog(
-      title: Text('table_edit'.tr),
+      title: Text(context.seatingText('table_edit')),
       scrollable: true,
       content: SizedBox(
         width: 400,
@@ -123,7 +124,7 @@ class _EditTableWidgetState extends State<EditTableWidget> {
             children: [
               if (_error != null) RegisterNotice(_error),
               AppSelectionField<String>(
-                label: 'table_plan_group',
+                label: context.seatingKey('table_plan_group'),
                 initialValue: _group,
                 isExpanded: true,
                 items: [
@@ -136,12 +137,12 @@ class _EditTableWidgetState extends State<EditTableWidget> {
               ),
               AppTextFormField(
                 controller: _code,
-                label: 'table_number',
+                label: context.seatingKey('table_number'),
                 enabled: !_busy,
                 validator: (value) {
                   final length = value?.trim().length ?? 0;
                   return length == 0 || length > 30
-                      ? 'table_number_required'.tr
+                      ? context.seatingText('table_number_required')
                       : null;
                 },
               ),

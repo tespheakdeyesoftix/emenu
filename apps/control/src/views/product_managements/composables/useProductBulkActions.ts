@@ -39,7 +39,13 @@ export function useProductBulkActions(
   }
   function setEditField(row: ProductBulkEditRow, field: string) {
     row.field = field;
-    row.value = fieldMetadata(row)?.type === "boolean" ? false : "";
+    const metadata = fieldMetadata(row);
+    row.value =
+      metadata?.type === "boolean"
+        ? false
+        : metadata?.type === "select"
+          ? (metadata.options?.[0]?.value ?? "")
+          : "";
   }
   function fieldOptions(row: ProductBulkEditRow) {
     return productBulkFields
@@ -51,7 +57,7 @@ export function useProductBulkActions(
       )
       .map((item) => ({
         value: item.field,
-        label: t("productBulkEdit.fields." + item.field),
+        label: t(item.label ?? "productBulkEdit.fields." + item.field),
       }));
   }
   const categoryLinks = computed(() =>
@@ -81,11 +87,19 @@ export function useProductBulkActions(
       ? categoryLinks.value
       : revenueLinks.value;
   }
+  function valueOptions(row: ProductBulkEditRow) {
+    return (fieldMetadata(row)?.options ?? []).map((option) => ({
+      value: option.value,
+      label: t(option.label),
+    }));
+  }
   function validEdit(row: ProductBulkEditRow) {
     const field = fieldMetadata(row);
     if (!field) return false;
     const value = row.value;
     if (field.type === "boolean") return typeof value === "boolean";
+    if (field.type === "select")
+      return Boolean(field.options?.some((option) => option.value === value));
     if (field.type === "number")
       return value === ""
         ? Boolean(field.nullable)
@@ -228,6 +242,7 @@ export function useProductBulkActions(
     fieldMetadata,
     fieldOptions,
     linkOptions,
+    valueOptions,
     canEdit,
     selectedIds,
     action,

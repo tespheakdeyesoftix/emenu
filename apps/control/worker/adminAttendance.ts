@@ -1,5 +1,10 @@
 import { attendanceOptions, type AttendanceContext } from "./attendanceAccess";
-import { listAttendanceDays, saveAttendanceDays } from "./attendanceDays";
+import {
+  listAttendanceDays,
+  saveAttendanceDates,
+  saveAttendanceDays,
+  summarizeAttendance,
+} from "./attendanceDays";
 import { manageAttendanceShifts } from "./attendanceShiftSettings";
 import { adminShiftAssignments } from "./employeeShiftAssignments";
 import {
@@ -44,10 +49,14 @@ export async function adminAttendance(
     return respond(await attendanceOptions(context));
   if (suffix === "/attendance" && method === "GET")
     return listAttendanceDays(url, context);
+  if (suffix === "/attendance/summary" && method === "GET")
+    return summarizeAttendance(url, context);
   if (suffix === "/attendance" && method === "PUT")
     return saveAttendanceDays(request, context, false);
   if (suffix === "/attendance/bulk" && method === "POST")
     return saveAttendanceDays(request, context, true);
+  if (suffix === "/attendance/bulk-dates" && method === "POST")
+    return saveAttendanceDates(request, context);
   if (suffix === "/leave/options" && method === "GET")
     return leaveOptions(context);
   if (suffix === "/leave/people" && method === "GET")
@@ -65,7 +74,9 @@ export async function adminAttendance(
     [
       "/attendance",
       "/attendance/bulk",
+      "/attendance/bulk-dates",
       "/attendance/options",
+      "/attendance/summary",
       "/leave",
       "/leave/options",
       "/leave/people",

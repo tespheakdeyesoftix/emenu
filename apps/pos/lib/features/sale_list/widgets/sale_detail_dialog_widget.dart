@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../../shared/seating_labels.dart';
 import '../../../shared/dialog_action_bar.dart';
 import '../../../core/currency_format.dart';
 import '../../../core/pos_api.dart';
@@ -597,7 +598,7 @@ class _SaleDetailDialogWidgetState extends State<SaleDetailDialogWidget> {
           ),
           if (operatorName != null)
             _detailRow('bill_preview_cashier'.tr, operatorName),
-          _detailRow('table'.tr, table ?? 'counter'.tr),
+          _detailRow(context.seatingText('table'), table ?? 'counter'.tr),
           if (cover is int && cover > 0) _detailRow('guest_cover'.tr, '$cover'),
         ],
       );
@@ -1036,7 +1037,7 @@ class _SaleInfoGroup extends StatelessWidget {
             TextSpan(
               children: [
                 TextSpan(
-                  text: '${label.tr}: ',
+                  text: '${context.seatingText(label)}: ',
                   style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
                 ),
                 TextSpan(text: value),

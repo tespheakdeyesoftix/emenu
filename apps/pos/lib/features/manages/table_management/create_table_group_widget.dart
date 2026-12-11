@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../shared/seating_labels.dart';
 import '../../../core/pos_api.dart';
 import '../../../shared/dialog_action_bar.dart';
 import '../../../shared/forms/app_text_form_field.dart';
@@ -66,7 +67,7 @@ class _CreateTableGroupWidgetState extends State<CreateTableGroupWidget> {
   Widget build(BuildContext context) => PopScope(
     canPop: !_saving,
     child: AlertDialog(
-      title: Text('table_group_add'.tr),
+      title: Text(context.seatingText('table_group_add')),
       scrollable: true,
       content: SizedBox(
         width: 400,
@@ -79,7 +80,7 @@ class _CreateTableGroupWidgetState extends State<CreateTableGroupWidget> {
               if (_error != null) RegisterNotice(_error),
               AppTextFormField(
                 controller: _name,
-                label: 'table_group_name',
+                label: context.seatingKey('table_group_name'),
                 autofocus: true,
                 enabled: !_saving,
                 validator: (value) {

@@ -61,7 +61,11 @@ class BookingBinding extends Bindings {
       onBookingChanged: () => unawaited(_refreshTables()),
     );
     final controller = Get.put(
-      BookingController(service, openCheckedInOrder: _openCheckedInOrder),
+      BookingController(
+        service,
+        openCheckedInOrder: _openCheckedInOrder,
+        useRoomLabels: () => register.usesRoomLabels,
+      ),
       permanent: true,
     );
     controller.watchArrivals(register.installation);

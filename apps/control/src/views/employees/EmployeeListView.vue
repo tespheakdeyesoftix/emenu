@@ -485,16 +485,16 @@ import PageCreateActions from "../../components/PageCreateActions.vue";
 import ResponsiveActionButton from "../../components/ResponsiveActionButton.vue";
 import ResponsiveListView from "../../components/ResponsiveListView.vue";
 import { useWorkspaceShell } from "../../composables/workspaceShellContext";
-import EmployeeFilterFields from "./EmployeeFilterFields.vue";
-import EmployeeAvatar from "./EmployeeAvatar.vue";
-import EmployeeDetailDialog from "./EmployeeDetailDialog.vue";
-import EmployeeProfileDialog from "./EmployeeProfileDialog.vue";
+import EmployeeFilterFields from "./components/EmployeeFilterFields.vue";
+import EmployeeAvatar from "./components/EmployeeAvatar.vue";
+import EmployeeDetailDialog from "./components/EmployeeDetailDialog.vue";
+import EmployeeProfileDialog from "./components/EmployeeProfileDialog.vue";
 import {
   defaultEmployeeColumns,
   employeeColumnGroups,
   employeeDirectoryColumns,
 } from "./employeeListOptions";
-import { useEmployeeList } from "./useEmployeeList";
+import { useEmployeeList } from "./composables/useEmployeeList";
 
 const { t } = useI18n();
 const { isMobile } = useWorkspaceShell();

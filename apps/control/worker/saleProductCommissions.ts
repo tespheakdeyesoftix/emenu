@@ -1,6 +1,4 @@
 import {
-  commissionRateInMajor,
-  commissionRateInMinor,
   posAssignableEmployeeSql,
   preserveCommissionDurations,
   readCommissions,
@@ -101,7 +99,7 @@ const eligibleEmployees = `NOT EXISTS (SELECT 1 FROM json_each(?) selected
   ) AND NOT EXISTS (
     SELECT 1 FROM sale_product_commission saved WHERE saved.sale_product_id=?
     AND saved.employee_id=selected.value->>'employee_id' AND saved.rate_type=selected.value->>'rate_type'
-    AND ${commissionRateInMinor("saved.rate", "?")}=selected.value->>'rate'
+    AND saved.rate_minor=selected.value->>'rate'
     AND saved.duration_min IS selected.value->>'duration_min' AND saved.note IS selected.value->>'note'
   ))`;
 
@@ -136,7 +134,6 @@ async function commissionUpdate(
     line.business_id,
     line.branch_id,
     line.sale_product_id,
-    line.currency,
   ];
   if (
     !(await sql(
@@ -181,13 +178,12 @@ async function commissionUpdate(
     ),
     sql(
       db,
-      `INSERT INTO sale_product_commission(business_id,branch_id,sale_product_id,employee_id,rate_type,rate,duration_min,note)
-      SELECT ?,?,?,value->>'employee_id',value->>'rate_type',${commissionRateInMajor("value->>'rate'", "?")},
+      `INSERT INTO sale_product_commission(business_id,branch_id,sale_product_id,employee_id,rate_type,rate_minor,duration_min,note)
+      SELECT ?,?,?,value->>'employee_id',value->>'rate_type',value->>'rate',
         value->>'duration_min',value->>'note' FROM json_each(?)`,
       line.business_id,
       line.branch_id,
       line.sale_product_id,
-      line.currency,
       encoded,
     ),
     sql(

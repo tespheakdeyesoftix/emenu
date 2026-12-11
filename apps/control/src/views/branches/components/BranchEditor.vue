@@ -147,7 +147,7 @@ import PosTaxRulesEditor from "../../../components/PosTaxRulesEditor.vue";
 import BranchInfo from "./BranchInfo.vue";
 import BranchSettingsSummary from "./BranchSettingsSummary.vue";
 import AttendanceShiftSettingsView from "../../employees/AttendanceShiftSettingsView.vue";
-import SpaCommissionRatesPanel from "../../employees/SpaCommissionRatesPanel.vue";
+import SpaCommissionRatesPanel from "../../employees/components/SpaCommissionRatesPanel.vue";
 import { useBranchEditor } from "../composables/useBranchEditor";
 import type { BranchSummary } from "../branch";
 import { branchTaxModes } from "../../../../../../shared/branchTaxSettings";

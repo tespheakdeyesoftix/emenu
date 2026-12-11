@@ -156,6 +156,20 @@ void main() {
       expect(matchingCommissionRateIndex({'label': 'Unit'}, rates), isNull);
       expect(matchingCommissionRateIndex(null, rates), isNull);
       expect(
+        matchingCommissionRateIndex({
+          'label': '60MN',
+          'duration_min': 90,
+        }, rates),
+        3,
+      );
+      expect(
+        matchingCommissionRateIndex({
+          'label': '60MN',
+          'duration_min': 60,
+        }, rates),
+        isNull,
+      );
+      expect(
         matchingCommissionRateIndex(
           {'label': '2h'},
           [
@@ -172,6 +186,28 @@ void main() {
           ],
         ),
         isNull,
+      );
+    },
+  );
+
+  test(
+    'a saved service duration takes precedence over the catalog portion',
+    () {
+      final line = CartLine.fromHeldSnapshot({
+        'product': serviceProduct,
+        'portion': {'label': 'Extended massage', 'duration_min': 120},
+        'quantity': 1,
+        'service_duration_min': 90,
+      });
+
+      expect(line.request['service_duration_min'], 90);
+      expect(line.heldSnapshot['service_duration_min'], 90);
+      expect(
+        matchingCommissionRateIndex(line.portion, [
+          {'duration_min': 90},
+          {'duration_min': 120},
+        ], serviceDurationMinutes: line.serviceDurationMinutes),
+        0,
       );
     },
   );
@@ -247,7 +283,13 @@ void main() {
       final dialog = find.byType(AssignEmployeeDialog);
       Finder inDialog(String text) =>
           find.descendant(of: dialog, matching: find.text(text));
-      expect(inDialog('Massage'), findsNothing);
+      final service = find.byKey(const ValueKey('employee-assignment-service'));
+      expect(inDialog('Massage'), findsOneWidget);
+      expect(inDialog(r'60MN · 1 × $5.00'), findsOneWidget);
+      expect(
+        tester.getBottomLeft(service).dy,
+        lessThan(tester.getTopLeft(inDialog('Ann')).dy),
+      );
       await tester.enterText(find.byType(TextFormField), 'A01');
       await tester.pumpAndSettle();
       expect(inDialog('Dan'), findsNothing);
@@ -313,6 +355,7 @@ void main() {
         ),
         findsOneWidget,
       );
+      expect(inDialog('Massage'), findsOneWidget);
       await tester.tap(inDialog('Cancel'));
       await tester.pumpAndSettle();
       await payment;
@@ -333,6 +376,7 @@ void main() {
         translations: PosTranslations(),
         locale: const Locale('en'),
         home: const AssignEmployeeDialog(
+          line: CartLine(serviceProduct),
           directory: directory,
           currency: 'USD',
           exchangeRate: '4000',
@@ -349,6 +393,7 @@ void main() {
     );
     await tester.tap(find.text('Ann'));
     await tester.pumpAndSettle();
+    expect(find.text('Massage'), findsOneWidget);
     expect(find.text('Standard massage'), findsOneWidget);
     expect(find.text('Overtime massage'), findsNothing);
     await tester.tap(find.text('OT rate'));
@@ -464,10 +509,10 @@ void main() {
   });
 
   testWidgets(
-    'wide roster uses three columns and shows only available employees',
+    'desktop assignment caps its size and keeps assigned employees disabled',
     (tester) async {
       tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(1850, 1000);
+      tester.view.physicalSize = const Size(1215, 1113);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
       final photos = <String>[];
@@ -476,12 +521,17 @@ void main() {
           translations: PosTranslations(),
           locale: const Locale('en'),
           home: AssignEmployeeDialog(
+            line: const CartLine(serviceProduct),
             exchangeRate: '4000',
             currency: 'USD',
             initial: const [],
             unavailableEmployeeIds: const {'busy'},
             directory: {
               ...directory,
+              'standard_rates': [
+                ...(directory['standard_rates'] as List),
+                {'label': '30 MN', 'rate_minor': 75, 'duration_min': 30},
+              ],
               'employees': [
                 ...(directory['employees'] as List),
                 {
@@ -525,6 +575,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      final dialogSurface = find
+          .descendant(of: find.byType(Dialog), matching: find.byType(Material))
+          .first;
+      expect(tester.getSize(dialogSurface), const Size(1000, 700));
       final grids = tester.widgetList<GridView>(find.byType(GridView));
       expect(
         grids.map(
@@ -532,7 +586,7 @@ void main() {
               (grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount)
                   .crossAxisCount,
         ),
-        [3, 2],
+        [2, 2],
       );
       expect(photos, ['photo']);
       expect(find.byType(Image), findsOneWidget);
@@ -559,7 +613,11 @@ void main() {
       expect(choice('Standard massage').color, colors.primary);
       await tester.tap(find.text('Add employee'));
       await tester.pumpAndSettle();
-      expect(find.text('A01'), findsNothing);
+      final rosterCard = find
+          .ancestor(of: find.text('A01'), matching: find.byType(InkWell))
+          .first;
+      expect(find.text('Ann'), findsNWidgets(2));
+      expect(tester.widget<InkWell>(rosterCard).onTap, isNull);
       final selectedCard = find.ancestor(
         of: find.text('Ann'),
         matching: find.byType(Card),
@@ -587,7 +645,7 @@ void main() {
       await tester.tap(find.byTooltip('Remove'));
       await tester.pumpAndSettle();
       expect(selectedCard, findsNothing);
-      expect(find.text('A01'), findsOneWidget);
+      expect(tester.widget<InkWell>(rosterCard).onTap, isNotNull);
       expect(tester.takeException(), isNull);
     },
   );

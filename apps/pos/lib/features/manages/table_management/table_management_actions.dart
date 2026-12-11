@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/seating_labels.dart';
 import '../../../core/pos_api.dart';
 import '../../../helpers/helper.dart';
 import '../../../shared/dialog_action_bar.dart';
@@ -31,7 +32,7 @@ class TableManagementActions {
     );
     if (created != true || !context.mounted) return;
     ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text('table_created'.tr)));
+        .showSnackBar(SnackBar(content: Text(context.seatingText('table_created'))));
     unawaited(register.refreshRegister());
   }
 
@@ -90,14 +91,13 @@ class TableManagementActions {
         final confirmed = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
-            title: Text((disable ? 'table_disable' : 'table_delete').tr),
+            title: Text(context.seatingText(disable ? 'table_disable' : 'table_delete')),
             content: Text(
-              (disable
+              context.seatingText(disable
                       ? removal.linked
                             ? 'table_disable_linked'
                             : 'table_disable_store'
-                      : 'table_delete_confirm')
-                  .trParams({'name': tableLabel(table)}),
+                      : 'table_delete_confirm', {'name': tableLabel(table)}),
             ),
             actions: dialogActions([
               TextButton(
@@ -109,7 +109,7 @@ class TableManagementActions {
                   backgroundColor: Theme.of(context).colorScheme.error,
                 ),
                 onPressed: () => Navigator.pop(context, true),
-                child: Text((disable ? 'table_disable' : 'cart_delete').tr),
+                child: Text(context.seatingText(disable ? 'table_disable' : 'cart_delete')),
               ),
             ]),
           ),
@@ -130,7 +130,7 @@ class TableManagementActions {
         _updateRegisterTable(id, null);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text((disable ? 'table_disabled' : 'table_deleted').tr),
+            content: Text(context.seatingText(disable ? 'table_disabled' : 'table_deleted')),
           ),
         );
         return true;
@@ -163,7 +163,7 @@ class TableManagementActions {
     if (!context.mounted || generation != controller.scopeVersion) return;
     unawaited(register.refreshRegister());
     ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text('table_reenabled'.tr)));
+        .showSnackBar(SnackBar(content: Text(context.seatingText('table_reenabled'))));
   }
 
   void _updateRegisterTable(String id, Json? table) {

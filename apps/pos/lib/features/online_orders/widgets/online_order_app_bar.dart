@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/seating_labels.dart';
 import '../online_order_controller.dart';
 import 'online_order_status.dart';
 
@@ -47,7 +48,7 @@ class _OnlineOrderAppBarState extends State<OnlineOrderAppBar> {
       style: Theme.of(context).textTheme.bodyMedium,
       onChanged: (text) => controller.tableFilter.value = text,
       decoration: InputDecoration(
-        hintText: 'online_search_table'.tr,
+        hintText: context.seatingText('online_search_table'),
         isDense: true,
         filled: true,
         fillColor: colors.onSurface.withValues(alpha: .055),
@@ -152,7 +153,7 @@ class _OnlineOrderAppBarState extends State<OnlineOrderAppBar> {
         if (widget.compact && !searching)
           IconButton(
             style: actionStyle,
-            tooltip: 'online_search_table'.tr,
+            tooltip: context.seatingText('online_search_table'),
             iconSize: 20,
             constraints: const BoxConstraints.tightFor(width: 40, height: 40),
             padding: EdgeInsets.zero,

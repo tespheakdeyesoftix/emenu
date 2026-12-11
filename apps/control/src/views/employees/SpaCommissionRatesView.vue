@@ -32,7 +32,7 @@ import { useI18n } from "vue-i18n";
 import PageHeader from "../../components/PageHeader.vue";
 import SettingsTabs from "../../components/SettingsTabs.vue";
 import { useAdminStore } from "../../stores/admin";
-import SpaCommissionRatesPanel from "./SpaCommissionRatesPanel.vue";
+import SpaCommissionRatesPanel from "./components/SpaCommissionRatesPanel.vue";
 
 const { t } = useI18n();
 const store = useAdminStore();

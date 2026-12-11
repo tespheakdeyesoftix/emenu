@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/seating_labels.dart';
 import '../../../shared/color_picker_dialog_widget.dart';
 import '../../../shared/forms/app_selection_field.dart';
 import '../../table_plan/table_plan_models.dart';
@@ -26,7 +27,7 @@ class TableAppearanceFields extends StatelessWidget {
     final selected = await showDialog<Color>(
       context: context,
       builder: (context) => ColorPickerDialogWidget(
-        title: 'table_plan_table_color'.tr,
+        title: context.seatingText('table_plan_table_color'),
         initialColor: _color ?? Theme.of(context).colorScheme.surface,
         swatches: const [
           Color(0xfff5f5f5),
@@ -50,7 +51,7 @@ class TableAppearanceFields extends StatelessWidget {
     spacing: 12,
     children: [
       AppSelectionField<TablePlanShape>(
-        label: 'table_shape',
+        label: context.seatingKey('table_shape'),
         initialValue: appearance.shape,
         isExpanded: true,
         items: [
@@ -69,7 +70,7 @@ class TableAppearanceFields extends StatelessWidget {
         icon: _color == null
             ? const Icon(Icons.palette_outlined)
             : Icon(Icons.circle, color: _color),
-        label: Text(appearance.color ?? 'table_plan_table_color'.tr),
+        label: Text(appearance.color ?? context.seatingText('table_plan_table_color')),
       ),
       if (appearance.color != null)
         TextButton(

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/seating_labels.dart';
 import '../../../core/pos_api.dart';
 import '../../../helpers/helper.dart';
 import '../../../shared/empty_state_widget.dart';
@@ -175,11 +176,11 @@ class _ManageTableScreenState extends State<ManageTableScreen> {
       canPop: !_changing,
       child: Scaffold(
         appBar: AppBar(
-          title: Text('manage_tables'.tr),
+          title: Text(context.seatingText('manage_tables')),
           actions: [
             if (canGroup)
               IconButton(
-                tooltip: 'table_group_add'.tr,
+                tooltip: context.seatingText('table_group_add'),
                 icon: const Icon(Icons.create_new_folder_outlined),
                 onPressed: plan.canManageGroups && !_busy ? _createGroup : null,
               ),
@@ -198,7 +199,7 @@ class _ManageTableScreenState extends State<ManageTableScreen> {
                           _change(() => _actions.createTable(context, groupId))
                     : null,
                 icon: const Icon(Icons.add_rounded),
-                label: Text('table_create'.tr),
+                label: Text(context.seatingText('table_create')),
               )
             : null,
         body: !allowed
@@ -239,11 +240,11 @@ class _ManageTableScreenState extends State<ManageTableScreen> {
                               segments: [
                                 ButtonSegment(
                                   value: false,
-                                  label: Text('manage_tables_active'.tr),
+                                  label: Text(context.seatingText('manage_tables_active')),
                                 ),
                                 ButtonSegment(
                                   value: true,
-                                  label: Text('manage_tables_disabled'.tr),
+                                  label: Text(context.seatingText('manage_tables_disabled')),
                                 ),
                               ],
                               selected: {showDisabled},
@@ -348,12 +349,11 @@ class _ManageTableScreenState extends State<ManageTableScreen> {
             child: EmptyStateWidget(
               icon: Icons.table_restaurant_outlined,
               title:
-                  (showDisabled
+                  context.seatingText(showDisabled
                           ? 'manage_tables_no_disabled'
                           : plan.groups.isEmpty
                           ? 'table_plan_no_groups'
-                          : 'no_tables')
-                      .tr,
+                          : 'no_tables'),
             ),
           ),
         if (tables.isNotEmpty)
@@ -411,11 +411,11 @@ class _ManageTableScreenState extends State<ManageTableScreen> {
                           itemBuilder: (_) => [
                             PopupMenuItem(
                               value: _TableAction.edit,
-                              child: Text('table_edit'.tr),
+                              child: Text(context.seatingText('table_edit')),
                             ),
                             PopupMenuItem(
                               value: _TableAction.delete,
-                              child: Text('table_delete'.tr),
+                              child: Text(context.seatingText('table_delete')),
                             ),
                           ],
                         )
@@ -478,7 +478,7 @@ class _TableGroupSidebar extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
             child: Text(
-              'table_management_groups'.tr,
+              context.seatingText('table_management_groups'),
               style: theme.textTheme.titleMedium,
             ),
           ),

@@ -132,20 +132,31 @@ export async function listLeaveRequests(url: URL, context: AttendanceContext) {
   const { search, page, limit, offset } = attendancePage(url);
   const status = url.searchParams.get("status");
   if (status) choice(status, "leave status", leaveStatuses);
+  const branchId = url.searchParams.get("branchId") || null;
   const allowed = (await attendanceBranches(context)).map(
     (branch) => branch.id,
   );
+  if (branchId && !allowed.includes(branchId)) missing("Branch");
   const where = `FROM leave_request r JOIN employee e ON e.business_id=r.business_id AND e.id=r.employee_id
     WHERE r.business_id=? AND ${leaveAccess} AND (? IS NULL OR r.status=?)
+    AND (? IS NULL OR EXISTS (SELECT 1 FROM leave_request_branches s
+      WHERE s.business_id=r.business_id AND s.leave_request_id=r.id AND s.branch_id=?))
     AND (e.employee_name LIKE ? ESCAPE '\\' OR e.employee_code LIKE ? ESCAPE '\\')`;
   const bindings = [
     actor.businessId,
     JSON.stringify(allowed),
     status || null,
     status || null,
+    branchId,
+    branchId,
     search,
     search,
   ];
+  const countQuery = sql(raw, `SELECT count(*) AS total ${where}`, ...bindings);
+  if (url.searchParams.get("countOnly") === "1") {
+    const total = await countQuery.first<number>("total");
+    return respond({ total: total ?? 0 });
+  }
   const [listed, count] = await raw.batch([
     sql(
       raw,
@@ -154,7 +165,7 @@ export async function listLeaveRequests(url: URL, context: AttendanceContext) {
       limit,
       offset,
     ),
-    sql(raw, `SELECT count(*) AS total ${where}`, ...bindings),
+    countQuery,
   ]);
   const [{ total }] = count.results as { total: number }[];
   return respond({

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/seating_labels.dart';
 import '../booking_controller.dart';
 import '../booking_model.dart';
 
@@ -65,10 +66,10 @@ class _BookingUnassignDialogState extends State<BookingUnassignDialog> {
       child: AlertDialog(
         scrollable: true,
         constraints: const BoxConstraints(minWidth: 280, maxWidth: 420),
-        title: Text('bk_unassign_tables'.tr),
+        title: Text(context.seatingText('bk_unassign_tables')),
         content: Semantics(
           liveRegion: issue != null,
-          child: Text(issue?.message ?? 'bk_unassign_message'.tr),
+          child: Text(issue?.message ?? context.seatingText('bk_unassign_message')),
         ),
         actions: [
           TextButton(
@@ -88,7 +89,7 @@ class _BookingUnassignDialogState extends State<BookingUnassignDialog> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : Text(
-                      (stale ? 'bk_reload_booking' : 'bk_unassign_tables').tr,
+                      context.seatingText(stale ? 'bk_reload_booking' : 'bk_unassign_tables'),
                     ),
             ),
         ],

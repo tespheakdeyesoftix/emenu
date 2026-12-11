@@ -3,6 +3,7 @@ import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../shared/seating_labels.dart';
 import 'online_order_controller.dart';
 import 'online_order_model.dart';
 import 'widgets/online_order_status.dart';
@@ -196,7 +197,7 @@ class OnlineOrderScreen extends GetView<OnlineOrderController> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          '${'online_table'.tr} ${order.table}',
+                          '${context.seatingText('online_table')} ${order.table}',
                           style: Theme.of(context).textTheme.titleLarge,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,

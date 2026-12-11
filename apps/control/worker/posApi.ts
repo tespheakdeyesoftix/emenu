@@ -1,4 +1,5 @@
 import { registerAssignmentEmployeePhoto, registerEmployeeAssignment } from "./saleCommissionStorage";
+import { readTherapistBoard, readTherapistCommissions } from "./therapistBoard";
 import { enableRegisterTable, manageRegisterTable, readDisabledRegisterTables } from "./posTableManagement";
 import {posBookings} from "./posBookings";
 import { branchScopedEnvironment } from "./branchAccess";
@@ -1021,6 +1022,17 @@ export async function handlePosApi(
       return (tableManagement[2] ? request.method === "GET" : ["PUT", "DELETE"].includes(request.method))
         ? await manageRegisterTable(context, request, tableManagement[1], readOnly)
         : methodNotAllowed();
+    const therapist = path.match(/^\/therapists\/([a-zA-Z0-9_-]{1,80})\/commissions$/);
+    if (path === "/therapists" || therapist) {
+      if (request.method !== "GET") return methodNotAllowed();
+      const storeDay = {
+        date: url.searchParams.get("working_day_date"),
+        id: url.searchParams.get("working_day_id"),
+      };
+      return therapist
+        ? respond(await readTherapistCommissions(context, storeDay, therapist[1]))
+        : respond(await readTherapistBoard(context, storeDay));
+    }
     if (path === "/employee-assignments") {
       if (request.method !== "GET") return methodNotAllowed();
       const saleId = url.searchParams.get("sale_id");

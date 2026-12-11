@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/seating_labels.dart';
 import '../../../core/currency_format.dart';
 import '../../../core/pos_api.dart';
 import '../../../core/pricing.dart' show displayDiscountPercent;
@@ -138,7 +139,7 @@ class BookingDetailWidget extends StatelessWidget {
                   onPressed: hasTable ? () => _checkIn(context, booking) : null,
                   icon: const Icon(Icons.login),
                   label: Text(
-                    (hasTable ? 'bk_checkin' : 'bk_checkin_assign_primary').tr,
+                    context.seatingText(hasTable ? 'bk_checkin' : 'bk_checkin_assign_primary'),
                   ),
                 ),
               ),

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/seating_labels.dart';
 import '../../../core/pos_api.dart';
 import '../../../shared/dialog_action_bar.dart';
 import '../../../helpers/helper.dart';
@@ -73,8 +74,8 @@ class _TablePlanEditorState extends State<TablePlanEditor> {
       await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: Text(title.tr),
-          content: Text(message.tr),
+          title: Text(context.seatingText(title)),
+          content: Text(context.seatingText(message)),
           actions: dialogActions([
             TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -229,7 +230,7 @@ class _TablePlanEditorState extends State<TablePlanEditor> {
                   )
                 : null,
             icon: const Icon(Icons.aspect_ratio),
-            label: Text('table_plan_resize_all'.tr),
+            label: Text(context.seatingText('table_plan_resize_all')),
           ),
           if (selection != null)
             TextButton.icon(
@@ -291,7 +292,7 @@ class _TablePlanEditorState extends State<TablePlanEditor> {
               icon: const BackButtonIcon(),
               onPressed: canNavigate ? () => unawaited(leave()) : null,
             ),
-            title: Text('table_plan_management'.tr),
+            title: Text(context.seatingText('table_plan_management')),
             actions: [
               OutlinedButton.icon(
                 key: const ValueKey('table-plan-reset'),
@@ -425,14 +426,13 @@ class _TablePlanEditorState extends State<TablePlanEditor> {
                           : layout == null
                           ? Center(
                               child: Text(
-                                (c.resetRequested.value
+                                context.seatingText(c.resetRequested.value
                                         ? 'table_plan_reset_pending'
                                         : c.loading.value
                                         ? 'table_plan_loading'
                                         : c.groups.isEmpty
                                         ? 'table_plan_no_groups'
-                                        : 'no_tables')
-                                    .tr,
+                                        : 'no_tables'),
                               ),
                             )
                           : TableElapsedClock(
@@ -534,7 +534,7 @@ class _TablePlanEditorState extends State<TablePlanEditor> {
                                 ? () => createTable(selected.id)
                                 : null,
                             icon: const Icon(Icons.add),
-                            label: Text('table_create'.tr),
+                            label: Text(context.seatingText('table_create')),
                           ),
                         ),
                     ],
@@ -546,7 +546,7 @@ class _TablePlanEditorState extends State<TablePlanEditor> {
                     child: Row(
                       children: [
                         Text(
-                          '${'table_plan_unplaced'.tr} (${c.unplaced.length})',
+                          '${context.seatingText('table_plan_unplaced')} (${c.unplaced.length})',
                         ),
                         const SizedBox(width: 12),
                         Expanded(
@@ -580,7 +580,7 @@ class _TablePlanEditorState extends State<TablePlanEditor> {
     ),
   );
   Widget _notice(String text, {bool error = false}) => Text(
-    text.tr,
+    context.seatingText(text),
     style: TextStyle(color: error ? Theme.of(context).colorScheme.error : null),
   );
 }

@@ -1,5 +1,6 @@
 import type { Env } from "./index";
 import { ownsPortionBranches } from "./catalogScope";
+import { serviceDurationMinutes } from "./serviceDuration";
 
 type Row = Record<string, unknown>;
 export type SyncIdentity = {
@@ -25,6 +26,7 @@ type Portion = {
   labelEn: string;
   labelZh: string;
   priceCents: number;
+  durationMin?: number | null;
   branchId?: string | null;
   priceRule: string;
   unit: string;
@@ -404,7 +406,7 @@ function optionId(row: Row, field: string): string {
     invalid(`${field}.id`, "base is reserved for the base price");
   return value;
 }
-function portions(value: unknown, field: string): Portion[] {
+function portions(value: unknown, field: string, previous: Portion[]): Portion[] {
   const result = array(value, field, 20).map((entry, index) => {
     const path = `${field}[${index}]`;
     const row = syncFields(
@@ -415,16 +417,23 @@ function portions(value: unknown, field: string): Portion[] {
         "labelEn",
         "labelZh",
         "priceCents",
+        "durationMin",
         "branchId",
         "priceRule",
         "unit",
       ],
       { priceCents: "price" },
     );
+    const durationMin = has(row, "durationMin")
+      ? row.durationMin
+      : previous.find((portion) => portion.id === row.id)?.durationMin;
+    if (durationMin != null && serviceDurationMinutes(durationMin) === null)
+      invalid(`${path}.durationMin`, "must be a positive whole number of minutes");
     return {
       id: optionId(row, path),
       ...label(row, path),
       priceCents: number(row.priceCents, `${path}.price`),
+      ...(durationMin === undefined ? {} : { durationMin }),
       ...(has(row, "branchId") && {
         branchId: row.branchId === null ? null : reference(row.branchId, `${path}.branchId`),
       }),
@@ -648,9 +657,10 @@ function productsForSync(
     const id = uuid(row.id, `${field}.id`);
     const old = existing.get(id) || {};
     const names = localized(row, old, field);
+    const previousPortions = JSON.parse(String(old.portions_json || "[]")) as Portion[];
     const productPortions = has(row, "portions")
-      ? portions(row.portions, `${field}.portions`)
-      : (JSON.parse(String(old.portions_json || "[]")) as Portion[]);
+      ? portions(row.portions, `${field}.portions`, previousPortions)
+      : previousPortions;
     const productModifiers = has(row, "modifierGroups")
       ? modifiers(row.modifierGroups, `${field}.modifierGroups`)
       : JSON.parse(String(old.modifier_groups_json || "[]"));

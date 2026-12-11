@@ -531,12 +531,12 @@ import ModalPanel from "../../components/ModalPanel.vue";
 import PageHeader from "../../components/PageHeader.vue";
 import ResponsiveActionButton from "../../components/ResponsiveActionButton.vue";
 import { useWorkspaceShell } from "../../composables/workspaceShellContext";
-import AttendanceDayDialog from "./AttendanceDayDialog.vue";
-import EmployeeAvatar from "./EmployeeAvatar.vue";
-import AttendanceFilterFields from "./AttendanceFilterFields.vue";
-import AttendanceShiftCell from "./AttendanceShiftCell.vue";
-import { attendanceDate, statusTheme } from "./useAttendance";
-import { useAttendanceRegister } from "./useAttendanceRegister";
+import AttendanceDayDialog from "./components/AttendanceDayDialog.vue";
+import EmployeeAvatar from "./components/EmployeeAvatar.vue";
+import AttendanceFilterFields from "./components/AttendanceFilterFields.vue";
+import AttendanceShiftCell from "./components/AttendanceShiftCell.vue";
+import { attendanceDate, statusTheme } from "./composables/useAttendance";
+import { useAttendanceRegister } from "./composables/useAttendanceRegister";
 
 const { t } = useI18n();
 const { isMobile } = useWorkspaceShell();

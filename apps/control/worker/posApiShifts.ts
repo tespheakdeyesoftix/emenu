@@ -41,6 +41,7 @@ const shiftJson = jsonRow("s", shiftColumns);
 type WorkingDay = {
   id: string;
   business_date: string;
+  opened_at: string;
   closed_at: string | null;
 };
 type CashierShift = {
@@ -63,6 +64,10 @@ function selectDay(context: PosContext, id?: string) {
   ).first<WorkingDay>();
 }
 
+export function currentWorkingDay(context: PosContext) {
+  return context.config.working_day_enabled ? selectDay(context) : null;
+}
+
 function selectShift(context: PosContext, id?: string, branch = false) {
   return sql(
     context.db,
@@ -79,7 +84,7 @@ export async function operatingContext(
   requireShift = true,
 ) {
   const [day, shift] = await Promise.all([
-    context.config.working_day_enabled ? selectDay(context) : null,
+    currentWorkingDay(context),
     context.config.cashier_shift_enabled && requireShift
       ? selectShift(context)
       : null,
@@ -151,15 +156,7 @@ const shiftResult = (id: string) => ({
 export async function currentOperations(context: PosContext) {
   const { db, identity, profile, config } = context;
   const [day, shift] = await Promise.all([
-    config.working_day_enabled
-      ? sql(
-          db,
-          `SELECT d.*, ${shiftNameColumns("d")} FROM working_days d
-      WHERE business_id=? AND branch_id=? AND closed_at IS NULL`,
-          identity.business_id,
-          profile.branch_id,
-        ).first()
-      : null,
+    currentWorkingDay(context),
     config.cashier_shift_enabled
       ? sql(
           db,

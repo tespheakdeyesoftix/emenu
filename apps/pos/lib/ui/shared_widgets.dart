@@ -5,6 +5,7 @@ import '../shared/dialog_action_bar.dart';
 import '../core/app_language.dart';
 import '../shared/forms/app_text_form_field.dart';
 import '../shared/register_toast.dart';
+import '../shared/seating_labels.dart';
 
 class RegisterButton extends StatelessWidget {
   const RegisterButton(
@@ -21,12 +22,12 @@ class RegisterButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (icon == null) {
-      return FilledButton(onPressed: onPressed, child: Text(label.tr));
+      return FilledButton(onPressed: onPressed, child: Text(context.seatingText(label)));
     }
     return FilledButton.icon(
       onPressed: onPressed,
       icon: Icon(icon),
-      label: Text(label.tr),
+      label: Text(context.seatingText(label)),
     );
   }
 }
@@ -192,7 +193,7 @@ class RegisterNotice extends StatelessWidget {
             ),
             Expanded(
               child: Text(
-                message!.tr,
+                context.seatingText(message!),
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: saved
                       ? colors.onPrimaryContainer

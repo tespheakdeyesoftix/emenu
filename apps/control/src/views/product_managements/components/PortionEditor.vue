@@ -20,6 +20,9 @@
         <strong class="block truncate text-sm">{{ portion.labelKm }}</strong>
         <span class="mt-1 block text-xs font-bold text-black/40">
           {{ money(portion.priceCents) }} · {{ branchName(portion.branchId) }}
+          <template v-if="portion.durationMin != null">
+            · {{ t('portions.durationShort', { minutes: portion.durationMin }) }}
+          </template>
         </span>
       </Button>
       <Button variant="subtle" size="lg"
@@ -92,6 +95,18 @@
             />
           </label>
           <label>
+            <span class="label">{{ t('portions.durationMinutes') }}</span>
+            <TextInput
+              size="lg"
+              variant="outline"
+              :model-value="durationInput"
+              type="number"
+              min="1"
+              step="1"
+              @update:model-value="durationInput = String($event ?? '')"
+            />
+          </label>
+          <label>
             <span class="label">{{ t("menus.branch") }}</span>
             <Select
               size="lg"
@@ -154,6 +169,7 @@ const branchLoadFailed = ref(false);
 const dialogOpen = ref(false);
 const editingIndex = ref(-1);
 const formError = ref("");
+const durationInput = ref("");
 const draft = reactive<ProductPortion>(emptyPortion());
 const branchOptions = computed(() => branches.value.filter((branch) => branch.isActive || branch.id === draft.branchId));
 
@@ -183,6 +199,7 @@ function emptyPortion(): ProductPortion {
     labelEn: "",
     labelZh: "",
     priceCents: 0,
+    durationMin: null,
     branchId: null,
     priceRule: "",
     unit: "",
@@ -192,6 +209,7 @@ function emptyPortion(): ProductPortion {
 function openNewPortion() {
   editingIndex.value = -1;
   Object.assign(draft, emptyPortion());
+  durationInput.value = "";
   formError.value = "";
   dialogOpen.value = true;
 }
@@ -199,6 +217,7 @@ function openNewPortion() {
 function openEditPortion(index: number) {
   editingIndex.value = index;
   Object.assign(draft, emptyPortion(), { ...model.value[index] });
+  durationInput.value = draft.durationMin == null ? "" : String(draft.durationMin);
   formError.value = "";
   dialogOpen.value = true;
 }
@@ -221,7 +240,12 @@ function savePortion() {
     return;
   }
 
-  const saved = { ...draft, priceCents: Number(draft.priceCents) };
+  const durationMin = durationInput.value === "" ? null : Number(durationInput.value);
+  if (durationMin !== null && (!Number.isSafeInteger(durationMin) || durationMin < 1)) {
+    formError.value = t("portions.invalidDuration");
+    return;
+  }
+  const saved = { ...draft, priceCents: Number(draft.priceCents), durationMin };
   if (editingIndex.value >= 0) model.value[editingIndex.value] = saved;
   else model.value.push(saved);
   closeDialog();

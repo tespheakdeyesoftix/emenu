@@ -7,6 +7,8 @@ import '../features/mini_apps/mini_apps_screen.dart';
 import '../features/bookings/booking_binding.dart';
 import '../features/bookings/booking_controller.dart';
 import '../features/bookings/booking_screen.dart';
+import '../features/therapist/therapist_binding.dart';
+import '../features/therapist/therapist_screen.dart';
 import '../features/manages/manage_sreen.dart';
 import '../features/customer_display/customer_display_binding.dart';
 import '../features/customer_display/customer_display_controller.dart';
@@ -63,6 +65,7 @@ import '../shared/network_cached_image_widget.dart';
 import '../shared/register_toast.dart';
 import '../shared/register_app_bar.dart';
 import '../shared/register_navigation_rail.dart';
+import '../shared/seating_labels.dart';
 import '../shared/window_fullscreen.dart';
 import 'operator_profile_view.dart';
 import 'pos_splash_screen.dart';
@@ -161,20 +164,23 @@ class RegisterFeedbackLayer extends StatelessWidget {
         LoginStatus.isPinToast(controller.message.value)) {
       message = controller.message.value;
     }
-    return RegisterToastHost(
-      message: message,
-      onDismissed: (dismissed) {
-        if (controller.message.value == dismissed &&
-            (CartProductEdit.isWarning(dismissed) ||
-                dismissed == 'MERGE_SAME_BILL' ||
-                dismissed == 'exchange_rate_updated' ||
-                dismissed == 'exchange_rate_refresh_pending' ||
-                (controller.stage.value == RegisterStage.locked &&
-                    LoginStatus.isPinToast(dismissed)))) {
-          controller.message.value = null;
-        }
-      },
-      child: child,
+    return SeatingLabels(
+      useRooms: controller.usesRoomLabels,
+      child: RegisterToastHost(
+        message: message,
+        onDismissed: (dismissed) {
+          if (controller.message.value == dismissed &&
+              (CartProductEdit.isWarning(dismissed) ||
+                  dismissed == 'MERGE_SAME_BILL' ||
+                  dismissed == 'exchange_rate_updated' ||
+                  dismissed == 'exchange_rate_refresh_pending' ||
+                  (controller.stage.value == RegisterStage.locked &&
+                      LoginStatus.isPinToast(dismissed)))) {
+            controller.message.value = null;
+          }
+        },
+        child: child,
+      ),
     );
   });
 }
@@ -325,8 +331,11 @@ class _RegisterShellState extends State<RegisterShell> {
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
                   child: RegisterAppBar(
-                    leading: IconButton(tooltip: 'back_to_table_plan'.tr,
-                      onPressed: back, icon: const BackButtonIcon()),
+                    leading: IconButton(
+                      tooltip: pageContext.seatingText('back_to_table_plan'),
+                      onPressed: back,
+                      icon: const BackButtonIcon(),
+                    ),
                     title: _SaleHeading(controller.sales),
                     search: SearchInputField(
                       controller: sale.search, onChanged: sale.searchChanged,
@@ -475,6 +484,7 @@ class _RegisterShellState extends State<RegisterShell> {
     SaleListBinding(controller).dependencies();
     CustomerBinding(controller).dependencies();
     BookingBinding(controller).dependencies();
+    TherapistBinding(controller).dependencies();
     SettingBinding(controller).dependencies();
     OnlineOrderBinding(controller).dependencies();
     if (!Get.isRegistered<NotificationController>()) {
@@ -515,6 +525,7 @@ class _RegisterShellState extends State<RegisterShell> {
     Get.delete<SaleListService>(force: true);
     Get.delete<CustomerController>(force: true);
     Get.delete<BookingController>(force: true);
+    TherapistBinding.dispose();
     Get.delete<SettingController>();
     Get.delete<SettingService>(force: true);
     super.dispose();
@@ -533,6 +544,7 @@ class _RegisterShellState extends State<RegisterShell> {
       final profileConfig = controller.config;
       final showOnlineOrders = controller.canShowOnlineOrders;
       final showBookings = controller.posFeatureEnabled('booking');
+      final showTherapists = controller.canShowTherapists;
       final showCustomerDisplay = controller.posFeatureEnabled(
         'customer_display',
       );
@@ -554,6 +566,8 @@ class _RegisterShellState extends State<RegisterShell> {
         RegisterController.onlineOrdersTab when !showOnlineOrders =>
           controller.landingTab,
         RegisterController.bookingsTab when !showBookings =>
+          controller.landingTab,
+        RegisterController.therapistsTab when !showTherapists =>
           controller.landingTab,
         RegisterController.shiftTab when !showShiftManagement =>
           controller.landingTab,
@@ -615,20 +629,31 @@ class _RegisterShellState extends State<RegisterShell> {
       final primaryDestinations = [
         (RegisterController.sellTab, Icons.point_of_sale_outlined, 'sell'),
         if (mode == 'optional')
-          (RegisterController.tablesTab, Icons.grid_view_rounded, 'table_plan'),
+          (
+            RegisterController.tablesTab,
+            Icons.grid_view_rounded,
+            context.seatingKey('table_plan'),
+          ),
         if (!controller.mobileOrderMode)
           (RegisterController.historyTab, Icons.receipt_long_outlined, 'history'),
         if (showOnlineOrders)
           (RegisterController.onlineOrdersTab, Icons.shopping_bag_outlined, 'online_orders'),
         if (showBookings)
           (RegisterController.bookingsTab, Icons.event_available_outlined, 'bk_bookings'),
+        if (showTherapists)
+          (RegisterController.therapistsTab, Icons.spa_outlined, 'therapists'),
         if (showShiftManagement)
           (RegisterController.shiftTab, Icons.schedule, 'shift'),
         if (controller.canManageProducts)
           (RegisterController.manageTab, Icons.inventory_2_outlined, 'manage'),
       ];
       final bottomDestinations = primaryDestinations
-          .where((row) => row.$1 != RegisterController.onlineOrdersTab && row.$1 != RegisterController.bookingsTab)
+          .where(
+            (row) =>
+                row.$1 != RegisterController.onlineOrdersTab &&
+                row.$1 != RegisterController.bookingsTab &&
+                row.$1 != RegisterController.therapistsTab,
+          )
           .toList();
       final bottomIndex = bottomDestinations.indexWhere((row) => row.$1 == navSelection);
       final table = selling ? controller.sales.selectedTable : null;
@@ -643,7 +668,7 @@ class _RegisterShellState extends State<RegisterShell> {
         RegisterController.settingsTab => 'settings'.tr,
         RegisterController.profileTab => 'user_profile'.tr,
         RegisterController.customersTab => 'customers'.tr,
-        RegisterController.tablesTab => 'table_plan'.tr,
+        RegisterController.tablesTab => context.seatingText('table_plan'),
         _ => primaryDestinations.firstWhere((row) => row.$1 == selected).$3.tr,
       };
       final colors = Theme.of(context).colorScheme;
@@ -694,7 +719,7 @@ class _RegisterShellState extends State<RegisterShell> {
               center: tablePlan ? OrderDeskTabs(controller: Get.find<SaleController>()) : null,
               leading: mobileTableSale
                   ? IconButton(
-                      tooltip: 'back_to_table_plan'.tr,
+                      tooltip: context.seatingText('back_to_table_plan'),
                       icon: const BackButtonIcon(),
                       onPressed: () => selectDestination(RegisterController.tablesTab),
                     )
@@ -812,6 +837,10 @@ class _RegisterShellState extends State<RegisterShell> {
 
       final screen = switch (selected) {
         RegisterController.onlineOrdersTab => pane(const OnlineOrderScreen(showHeading: false)),
+        RegisterController.therapistsTab => TherapistScreen(
+          key: ValueKey(controller.installation.value?.profileId),
+          layout: pane,
+        ),
         RegisterController.bookingsTab => BookingScreen(
           key: ValueKey((actor?.id, controller.installation.value?.businessId, controller.installation.value?.profileId)),
           layout: pane,

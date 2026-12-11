@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../shared/seating_labels.dart';
 import '../core/currency_format.dart';
 import '../shared/mobile_pull_to_refresh.dart';
 import '../auths/login_service.dart';
@@ -262,7 +263,7 @@ class _PendingBillCard extends StatelessWidget {
         : theme.colorScheme.primary;
     final meta = [
       if (detail('table_name') case final String table when table.isNotEmpty)
-        "${'table'.tr} $table",
+        "${context.seatingText('table')} $table",
       if (detail('customer') case final String customer
           when customer.isNotEmpty)
         customer,

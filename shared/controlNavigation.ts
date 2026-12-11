@@ -9,14 +9,14 @@ export const controlModules = [
       ["appearance", "banners", "qrDesigns"],
       ["reports"],
     ],
-    shortcuts: [{ page: "menus", after: "catalog" }],
+    shortcuts: [{ page: "menus", after: "catalog" }, { page: "managePrices", after: "menus" }],
     additionalPages: [],
   },
   {
     id: "products",
     label: "Product Management",
-    sections: [["productOverview", "products", "productCategories", "menus", "revenueGroups", "priceLists"]],
-    additionalPages: ["managePrices"],
+    sections: [["productOverview", "products", "productCategories", "menus", "revenueGroups", "priceLists", "managePrices"]],
+    additionalPages: [],
   },
   {
     id: "service",
@@ -50,7 +50,8 @@ export const controlModules = [
     sections: [
       ["employeeOverview", "employees"],
       ["employeeAttendance", "employeeShiftAssignments", "employeeLeaveRequests"],
-      ["employeePositions", "employeeDepartments", "employeeEmploymentTypes", "employeeSeparationReasons", "employeeShiftSettings", "employeeSpaCommissionRates", "employeeLeaveTypes"],
+      ["employeePayroll", "employeeSalaryAdvances"],
+      ["employeePositions", "employeeDepartments", "employeeEmploymentTypes", "employeeSeparationReasons", "employeeShiftSettings", "employeeSpaCommissionRates", "employeeLeaveTypes", "employeeSalaryComponents"],
     ],
     additionalPages: [],
   },

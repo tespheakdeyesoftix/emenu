@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../../shared/seating_labels.dart';
 import '../../../../core/pos_api.dart' show Json;
 import '../../../../shared/detail_dialog.dart';
 
@@ -35,7 +36,7 @@ class SelectTableNumberWidget extends GetView<SaleController> {
 
   @override
   Widget build(BuildContext context) => DetailDialog(
-    title: mode.titleKey.tr,
+    title: context.seatingText(mode.titleKey),
     child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 760, maxHeight: 620),
       child: Column(
@@ -47,7 +48,7 @@ class SelectTableNumberWidget extends GetView<SaleController> {
                 children: [
                   Expanded(
                     child: Text(
-                      mode.titleKey.tr,
+                      context.seatingText(mode.titleKey),
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
                   ),
@@ -66,7 +67,7 @@ class SelectTableNumberWidget extends GetView<SaleController> {
                   ? service.tables.where(service.canSeatSaleAtTable).toList()
                   : service.tables;
               if (mode == TablePickerMode.assign && tables.isEmpty) {
-                return Center(child: Text('no_available_sale_tables'.tr));
+                return Center(child: Text(context.seatingText('no_available_sale_tables')));
               }
               final tableId = service.tableId.value;
               final table = tables

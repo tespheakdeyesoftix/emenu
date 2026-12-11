@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../shared/seating_labels.dart';
 import '../../core/pos_api.dart' show jsonObject;
 import '../../core/register_operating.dart' show registerLocalDate;
 import '../../shared/empty_state_widget.dart';
@@ -351,7 +352,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
         final details = [
           '${'notification_activity_sale'.tr} #${activity.displaySaleNumber}',
           if (activity.table != null)
-            '${'notification_activity_table'.tr}: ${activity.table}',
+            '${context.seatingText('notification_activity_table')}: ${activity.table}',
           '${'notification_activity_user'.tr}: ${activity.operatorName}',
         ].join('\n');
         return Card.outlined(
@@ -470,7 +471,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                   ),
                   leading: const Icon(Icons.shopping_bag_outlined),
                   title: Text(
-                    '#${order.number} · ${'online_table'.tr} ${order.table}',
+                    '#${order.number} · ${context.seatingText('online_table')} ${order.table}',
                   ),
                   subtitle: Text(
                     '${onlineTime(context, order, timezone)}\n'

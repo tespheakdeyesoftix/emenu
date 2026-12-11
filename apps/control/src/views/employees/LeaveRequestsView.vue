@@ -5,7 +5,10 @@
       :actions="[{ label: t('attendance.requestLeave'), size: 'md', onClick: openNew }]"
     />
   </PageHeader>
-  <div class="mb-4 grid items-end gap-3 sm:grid-cols-2">
+  <div
+    class="mb-4 grid items-end gap-3 sm:grid-cols-2"
+    :class="{ 'lg:grid-cols-3': showBranchFilter }"
+  >
     <TextInput
       v-model="search"
       type="search"
@@ -15,6 +18,12 @@
       v-model="status"
       :label="t('employee.status')"
       :options="statusOptions"
+    />
+    <Select
+      v-if="showBranchFilter"
+      v-model="filterBranchId"
+      :label="t('employee.branch')"
+      :options="filterBranchOptions"
     />
   </div>
   <section class="card overflow-hidden" :aria-busy="loading || optionsLoading">
@@ -298,8 +307,8 @@ import DateFilter from "../../components/DateFilter.vue";
 import ModalPanel from "../../components/ModalPanel.vue";
 import PageHeader from "../../components/PageHeader.vue";
 import PageCreateActions from "../../components/PageCreateActions.vue";
-import { attendanceTime } from "./useAttendance";
-import { useLeaveRequests } from "./useLeaveRequests";
+import { attendanceTime } from "./composables/useAttendance";
+import { useLeaveRequests } from "./composables/useLeaveRequests";
 
 const { t } = useI18n();
 const themes = {
@@ -315,6 +324,9 @@ const {
   search,
   status,
   statusOptions,
+  filterBranchId,
+  filterBranchOptions,
+  showBranchFilter,
   loading,
   optionsLoading,
   optionsError,

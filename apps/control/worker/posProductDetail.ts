@@ -7,7 +7,7 @@ import { productPrinterAssignments, labelPrinterAssignments } from "./productPri
 type Fields = Record<string, unknown>;
 type Portion = { id: string; priceCents: number | null };
 export type ProductEditing = {
-  productOptions(body: Fields, db: D1Database, business: string): Promise<{
+  productOptions(body: Fields, db: D1Database, business: string, previousPortions?: Fields[]): Promise<{
     error?: string; portions?: Portion[]; modifierGroups?: unknown[];
   }>;
   productPriceRange(portions: Portion[], fallback: number): { minPrice: number; maxPrice: number };
@@ -153,8 +153,9 @@ export async function productDetail(request: Request, env: Env, ctx: PosContext,
           uniqueIds(group.options);
         }
       }
-      const payload = {portions:JSON.parse(String(row.portions_json)),modifierGroups:JSON.parse(String(row.modifier_groups_json)),[key]:draft[key]};
-      const options = await edit.productOptions(payload,db,business);
+      const previousPortions: Fields[] = JSON.parse(String(row.portions_json));
+      const payload = {portions:previousPortions,modifierGroups:JSON.parse(String(row.modifier_groups_json)),[key]:draft[key]};
+      const options = await edit.productOptions(payload,db,business,previousPortions);
       if (!options.portions || !options.modifierGroups) invalid(options.error ?? "Invalid product options");
       if(section==="portions"){
         updates.portions_json=JSON.stringify(options.portions);

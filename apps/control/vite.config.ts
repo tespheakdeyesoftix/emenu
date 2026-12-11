@@ -4,6 +4,12 @@ import vue from "@vitejs/plugin-vue";
 import frappeui from "frappe-ui/vite";
 
 export default defineConfig({
+  server: {
+    watch: {
+      // The smoke test's Chrome profile contains files locked on Windows.
+      ignored: ["**/salary-sync-smoke-*", "**/salary-sync-smoke-*/**"],
+    },
+  },
   // Frappe UI ships Vue and TypeScript source. Let Vite transform it before serving it.
   optimizeDeps: {
     exclude: ["frappe-ui"],

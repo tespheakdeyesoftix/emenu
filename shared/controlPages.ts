@@ -3,6 +3,9 @@ export const controlPages = {
   users: { path: "/users", label: "Users and Permissions" },
   employeeOverview: { path: "/employees", label: "Employee Overview" },
   employees: { path: "/employees/list", label: "Employee List" },
+  employeePayroll: { path: "/employees/payroll", label: "Payroll" },
+  employeeSalaryAdvances: { path: "/employees/salary-advances", label: "Advance Salary" },
+  employeeSalaryComponents: { path: "/employees/settings/salary-components", label: "Salary Components" },
   employeeAttendance: { path: "/employees/attendance", label: "Attendance Record" },
   employeeShiftAssignments: { path: "/employees/attendance/shift-assignments", label: "Employee Shift Assignment" },
   employeeLeaveRequests: { path: "/employees/attendance/leave", label: "Leave Requests" },
@@ -60,10 +63,10 @@ export type ControlPage = keyof typeof controlPages;
 export const controlPageIds = Object.keys(controlPages) as ControlPage[];
 
 export const employeeSettingsControlPages: readonly ControlPage[] = [
-  "employeePositions", "employeeDepartments", "employeeEmploymentTypes", "employeeSeparationReasons", "employeeShiftSettings", "employeeSpaCommissionRates", "employeeLeaveTypes",
+  "employeePositions", "employeeDepartments", "employeeEmploymentTypes", "employeeSeparationReasons", "employeeShiftSettings", "employeeSpaCommissionRates", "employeeLeaveTypes", "employeeSalaryComponents",
 ];
 export const employeeAttendanceControlPages = ["employeeAttendance", "employeeShiftAssignments", "employeeLeaveRequests"] as const;
-export const employeeControlPages: readonly ControlPage[] = ["employeeOverview", "employees", ...employeeAttendanceControlPages, ...employeeSettingsControlPages];
+export const employeeControlPages: readonly ControlPage[] = ["employeeOverview", "employees", "employeePayroll", "employeeSalaryAdvances", ...employeeAttendanceControlPages, ...employeeSettingsControlPages];
 
 // These pages use the plan's POS setting instead of its menu feature list.
 export const sellingControlPages: readonly ControlPage[] = [

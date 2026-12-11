@@ -179,7 +179,7 @@ import {
   attendancePath,
   useAttendanceQuery,
   useAttendanceSave,
-} from "./useAttendance";
+} from "./composables/useAttendance";
 
 const { t } = useI18n();
 const route = useRoute();

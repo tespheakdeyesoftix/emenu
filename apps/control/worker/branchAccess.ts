@@ -59,6 +59,10 @@ export const branchTables = [
   "attendance",
   "employee_shift_assignment",
   "leave_request_branches",
+  "payroll_run",
+  "payroll_payslip",
+  "payroll_payment",
+  "employee_salary_advance",
 ] as const;
 // These records inherit the tenant solely through their branch foreign key.
 export const branchTablesWithoutBusiness = ["pos_document_ranges"] as const;
@@ -80,6 +84,8 @@ export const branchChildTables: Record<string, [string, string]> = {
   telegram_booking_deliveries: ["booking_id", "bookings"],
   attendance_shift: ["attendance_id", "attendance"],
   attendance_log: ["attendance_id", "attendance"],
+  payroll_payslip_line: ["payslip_id", "payroll_payslip"],
+  employee_salary_advance_repayment: ["advance_id", "employee_salary_advance"],
 };
 const literal = (value: string) => "'" + value.replaceAll("'", "''") + "'";
 

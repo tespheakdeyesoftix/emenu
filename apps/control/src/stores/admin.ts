@@ -4,6 +4,7 @@ import { defineStore } from "pinia";
 import { adminCatalogPageSize } from "../../../../shared/catalogPaging";
 import type { DocumentTag } from "../../../../shared/documentTags";
 import type { RevenueGroup } from "../../../../shared/revenueGroups";
+import type { ProductType } from "../../../../shared/productTypes";
 import { AUTH_VERSION, createPasswordProof } from "../utils/passwordProof";
 import { compressImageForUpload } from "../utils/imageCompression";
 import { khmerError } from "../utils/khmer";
@@ -17,7 +18,35 @@ export class ControlRequestError extends Error {
   }
 }
 
-function workspacePages(workspace: { accessibleControlPages?: ControlPage[]; role?: string }) {
+type WorkspaceAccessResponse = {
+  accessibleControlPages?: ControlPage[];
+  role?: string;
+  capabilities?: { canManageBookings?: boolean };
+  branchSelection?: WorkspaceBranchSelection;
+};
+
+type WorkspaceAccessCheck = {
+  token: string | null;
+  expiresAt: number;
+  branchPreferenceRevision: number;
+  refresh?: Promise<ControlPage[]>;
+  overview?: Promise<WorkspaceAccessResponse>;
+};
+
+const workspaceAccessMaxAge = 60_000;
+const workspaceAccessChecks = new WeakMap<object, WorkspaceAccessCheck>();
+
+function workspaceAccessCheck({ $state }: { $state: object }): WorkspaceAccessCheck {
+  const token = controlTokenStorage().getItem("mf_token");
+  // Pinia can wrap the store in a separate devtools proxy for each action.
+  const current = workspaceAccessChecks.get($state);
+  if (current?.token === token) return current;
+  const next: WorkspaceAccessCheck = { token, expiresAt: 0, branchPreferenceRevision: 0 };
+  workspaceAccessChecks.set($state, next);
+  return next;
+}
+
+function workspacePages(workspace: WorkspaceAccessResponse) {
   if (Array.isArray(workspace.accessibleControlPages)) return workspace.accessibleControlPages;
 
   // The previous production API returned the role from /overview.
@@ -214,6 +243,7 @@ export type ProductPortion = {
   labelEn?: string;
   labelZh?: string;
   priceCents: number;
+  durationMin?: number | null;
   branchId?: string | null;
   priceRule?: string;
   unit?: string;
@@ -236,6 +266,8 @@ export type ProductModifierGroup = {
   options: ProductModifierOption[];
 };
 export type Product = {
+  productType?: ProductType;
+  serviceDurationMin?: number | null;
   tagIds?: string[];
   tags?: DocumentTag[];
   menuIds?: string[];
@@ -417,12 +449,15 @@ export const useAdminStore = defineStore("admin", {
   actions: {
     async saveDefaultBranch(branchId: string) {
       if (this.branchPreferenceSaving || branchId === this.defaultBranchId) return;
+      const access = workspaceAccessCheck(this);
       this.branchPreferenceSaving = true;
       this.branchPreferenceError = "";
       try {
         const selection: WorkspaceBranchSelection = await this.request("/api/admin/workspace-branch", {
           method: "PATCH", body: JSON.stringify({ branchId }),
         });
+        if (access !== workspaceAccessCheck(this)) return;
+        access.branchPreferenceRevision++;
         this.workspaceBranches = selection.branches;
         this.defaultBranchId = selection.defaultBranchId;
       } catch (error) {
@@ -492,12 +527,14 @@ export const useAdminStore = defineStore("admin", {
         },
       });
       if (response.status === 401) {
-        controlTokenStorage().removeItem("mf_token");
-        if (location.pathname !== "/login") {
-          const orderAlert = location.pathname === "/orders"
-            ? telegramOrderQuery(Object.fromEntries(new URLSearchParams(location.search)))
-            : undefined;
-          location.assign(location.pathname === "/selling/pos-profiles" ? "/login?next=posProfiles" : orderAlert ? `/login?${new URLSearchParams(Object.entries(orderAlert))}` : "/login");
+        if (controlTokenStorage().getItem("mf_token") === token) {
+          controlTokenStorage().removeItem("mf_token");
+          if (location.pathname !== "/login") {
+            const orderAlert = location.pathname === "/orders"
+              ? telegramOrderQuery(Object.fromEntries(new URLSearchParams(location.search)))
+              : undefined;
+            location.assign(location.pathname === "/selling/pos-profiles" ? "/login?next=posProfiles" : orderAlert ? `/login?${new URLSearchParams(Object.entries(orderAlert))}` : "/login");
+          }
         }
         throw new Error(
           "សម័យប្រើប្រាស់របស់អ្នកបានផុតកំណត់។ សូមចូលគណនីម្តងទៀត។",
@@ -506,6 +543,8 @@ export const useAdminStore = defineStore("admin", {
       if (response.ok && responseType === "blob") return response.blob();
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
+        if (response.status === 403 && payload.code === "CONTROL_PAGE_DISABLED" && controlTokenStorage().getItem("mf_token") === token)
+          workspaceAccessCheck(this).expiresAt = 0;
         if (
           response.status === 402 &&
           payload.code === "SUBSCRIPTION_EXPIRED" &&
@@ -523,31 +562,57 @@ export const useAdminStore = defineStore("admin", {
     async requestWorkspace(path: "workspace" | "workspace-access") {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 12_000);
+      const init: RequestInit = { signal: controller.signal, cache: "no-store" };
       try {
         try {
-          return await this.request(`/api/admin/${path}`, { signal: controller.signal });
+          return await this.request(`/api/admin/${path}`, init);
         } catch (error) {
           if (!(error instanceof ControlRequestError) || error.status !== 404) throw error;
-          return await this.request("/api/admin/overview", { signal: controller.signal });
+          return await this.request("/api/admin/overview", init);
         }
       } finally {
         clearTimeout(timer);
       }
     },
-    async refreshWorkspaceAccess() {
-      const workspace = await this.requestWorkspace("workspace-access");
+    applyWorkspaceAccess(workspace: WorkspaceAccessResponse, access: WorkspaceAccessCheck, branchPreferenceRevision: number) {
+      if (access !== workspaceAccessCheck(this)) throw new Error("Workspace session changed.");
       const accessibleControlPages = workspacePages(workspace);
       this.workspaceCapabilities = { canManageBookings: workspace.capabilities?.canManageBookings === true };
-      if (workspace.branchSelection) {
+      if (workspace.branchSelection && branchPreferenceRevision === access.branchPreferenceRevision) {
         this.workspaceBranches = workspace.branchSelection.branches;
         this.defaultBranchId = workspace.branchSelection.defaultBranchId;
       }
       const changed = this.accessibleControlPages.join() !== accessibleControlPages.join();
       this.accessibleControlPages = accessibleControlPages;
-      if (this.loaded && changed) await this.load();
-      return this.accessibleControlPages;
+      access.expiresAt = Date.now() + workspaceAccessMaxAge;
+      return changed;
+    },
+    async ensureWorkspaceAccess() {
+      const access = workspaceAccessCheck(this);
+      if (access.refresh) return access.refresh;
+      if (access.overview) {
+        await access.overview;
+        return this.accessibleControlPages;
+      }
+      const supportExpiry = this.supportSession && Date.parse(this.supportSession.expiresAt);
+      if (Date.now() < Math.min(access.expiresAt, supportExpiry || Infinity)) return this.accessibleControlPages;
+
+      const branchPreferenceRevision = access.branchPreferenceRevision;
+      access.refresh = this.requestWorkspace("workspace-access").then(async (workspace) => {
+        const changed = this.applyWorkspaceAccess(workspace, access, branchPreferenceRevision);
+        if (this.loaded && changed) await this.load();
+        if (access !== workspaceAccessCheck(this)) throw new Error("Workspace session changed.");
+        return this.accessibleControlPages;
+      });
+      try {
+        return await access.refresh;
+      } finally {
+        access.refresh = undefined;
+      }
     },
     async load() {
+      const access = workspaceAccessCheck(this);
+      const branchPreferenceRevision = access.branchPreferenceRevision;
       this.loading = true;
       this.loaded = false;
       this.loadError = "";
@@ -577,8 +642,14 @@ export const useAdminStore = defineStore("admin", {
       this.priceEntries = [];
       this.activePriceListId = "";
       try {
-        const overview = await this.requestWorkspace("workspace");
-        this.accessibleControlPages = workspacePages(overview);
+        const pending = this.requestWorkspace("workspace").then((overview) => {
+          this.applyWorkspaceAccess(overview, access, branchPreferenceRevision);
+          return overview;
+        });
+        access.overview = pending;
+        const overview = await pending.finally(() => {
+          if (access.overview === pending) access.overview = undefined;
+        });
         const [catalog, pricing] = await Promise.all([
           catalogReaderPages.some((page) => this.canAccessPage(page))
             ? this.request("/api/admin/catalog?page=1&pageSize=4&sortBy=created-at&sortDirection=desc")
@@ -587,6 +658,7 @@ export const useAdminStore = defineStore("admin", {
             ? this.request("/api/admin/price-lists")
             : null,
         ]);
+        if (access !== workspaceAccessCheck(this)) return;
         this.business = {
           ...emptyBusiness(),
           ...overview.business,
@@ -625,9 +697,6 @@ export const useAdminStore = defineStore("admin", {
               : [],
         };
         this.user = overview.user;
-        this.workspaceCapabilities = { canManageBookings: overview.capabilities?.canManageBookings === true };
-        this.workspaceBranches = overview.branchSelection?.branches || [];
-        this.defaultBranchId = overview.branchSelection?.defaultBranchId || "";
         this.supportSession = overview.supportSession || null;
         this.subscription = overview.subscription || emptySubscription();
         this.readiness = {
@@ -662,12 +731,13 @@ export const useAdminStore = defineStore("admin", {
         this.connected = true;
         this.loaded = true;
       } catch (error) {
+        if (access !== workspaceAccessCheck(this)) return;
         this.loadError =
           error instanceof Error
             ? khmerError(error.message, "មិនអាចផ្ទុកកន្លែងគ្រប់គ្រងបានទេ។")
             : "មិនអាចផ្ទុកកន្លែងគ្រប់គ្រងបានទេ។";
       } finally {
-        this.loading = false;
+        if (access === workspaceAccessCheck(this)) this.loading = false;
       }
     },
     async saveBusiness() {
@@ -913,6 +983,8 @@ export const useAdminStore = defineStore("admin", {
     },
     async addProduct(payload: Partial<Product>) {
       let item = {
+        productType: payload.productType ?? "standard",
+        serviceDurationMin: payload.serviceDurationMin ?? null,
         id: `prd_${Date.now()}`,
         menuIds: payload.menuIds,
         tagIds: [...(payload.tagIds ?? [])],

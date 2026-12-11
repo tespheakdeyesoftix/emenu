@@ -1,4 +1,34 @@
 {
+  "productService": {
+    "allTypes": "ប្រភេទផលិតផលទាំងអស់",
+    "productType": "ប្រភេទផលិតផល",
+    "duration": "រយៈពេលសេវាកម្ម (នាទី)",
+    "invalid": "សូមជ្រើសរើសប្រភេទផលិតផល និងបញ្ចូលចំនួននាទីជាចំនួនគត់វិជ្ជមាន ឬទុករយៈពេលទទេ។",
+    "types": {
+      "standard": "ផលិតផលស្តង់ដារ",
+      "raw_material": "វត្ថុធាតុដើម",
+      "recipe_item": "ធាតុរូបមន្ត",
+      "finished_product": "ផលិតផលសម្រេច",
+      "bundle": "កញ្ចប់ / ឈុត",
+      "service": "សេវាកម្ម",
+      "voucher": "ប័ណ្ណ"
+    }
+  },
+  "managePricePaging": {
+    "readOnly": "កន្លែងការងារនេះអាចអានបានតែប៉ុណ្ណោះ។",
+    "required": "ត្រូវបញ្ចូលតម្លៃធម្មតា។",
+    "invalid": "សូមបញ្ចូលតម្លៃត្រឹមត្រូវ។",
+    "saveFailed": "មិនអាចរក្សាទុកតម្លៃនេះបានទេ។",
+    "loadFailed": "មិនអាចផ្ទុកតម្លៃបានទេ។",
+    "unsaved": "តម្លៃមួយចំនួនមិនទាន់រក្សាទុក។ សូមកែ ឬសាកល្បងម្ដងទៀត។",
+    "saving": "កំពុងរក្សាទុក…",
+    "saved": "បានរក្សាទុក",
+    "fallback": "ប្រើតម្លៃ {price}",
+    "normal": "តម្លៃធម្មតា",
+    "product": "ផលិតផល / ទំហំ",
+    "requiredColumn": "ត្រូវបញ្ចូល",
+    "overrideColumn": "ទទេ = តម្លៃធម្មតា"
+  },
   "productOverview": {
     "taggedCount": "មានស្លាក {count}",
     "employeeCount": "តម្រូវបុគ្គលិក {count}",
@@ -172,7 +202,7 @@
     "noParent": "គ្មានប្រភេទមេ", "editCategory": "កែសម្រួលប្រភេទ", "parentCategory": "ប្រភេទមេ",
     "categoryNameKm": "ឈ្មោះប្រភេទ · ខ្មែរ", "categoryNameEn": "ឈ្មោះប្រភេទ · អង់គ្លេស", "categoryNameZh": "ឈ្មោះប្រភេទ · ចិន",
     "categoryImage": "រូបភាពប្រភេទ", "confirmCategoryDelete": "លុបប្រភេទ “{name}”?",
-    "columns": { "name": "ផលិតផល", "code": "លេខកូដផលិតផល", "categoryName": "ប្រភេទ", "revenueGroup": "ក្រុមចំណូល", "unit": "ឯកតា", "priceCents": "តម្លៃលក់", "isActive": "ស្ថានភាព", "allowSale": "អនុញ្ញាតឱ្យលក់", "isAvailable": "ម៉ឺនុយ QR", "tags": "ស្លាក", "requireSelectEmployee": "តម្រូវឱ្យជ្រើសបុគ្គលិក", "isFeatured": "ផលិតផលពិសេស", "createdAt": "កាលបរិច្ឆេទបង្កើត", "updatedAt": "កែសម្រួលចុងក្រោយ" },
+    "columns": { "name": "ផលិតផល", "code": "លេខកូដផលិតផល", "categoryName": "ប្រភេទ", "productType": "ប្រភេទផលិតផល", "revenueGroup": "ក្រុមចំណូល", "unit": "ឯកតា", "priceCents": "តម្លៃលក់", "serviceDurationMin": "រយៈពេលសេវាកម្ម (នាទី)", "isActive": "ស្ថានភាព", "allowSale": "អនុញ្ញាតឱ្យលក់", "isAvailable": "ម៉ឺនុយ QR", "tags": "ស្លាក", "requireSelectEmployee": "តម្រូវឱ្យជ្រើសបុគ្គលិក", "isFeatured": "ផលិតផលពិសេស", "createdAt": "កាលបរិច្ឆេទបង្កើត", "updatedAt": "កែសម្រួលចុងក្រោយ" },
     "sorts": { "name": "ឈ្មោះផលិតផល", "code": "លេខកូដផលិតផល", "category": "ប្រភេទ", "price": "តម្លៃលក់", "created": "កាលបរិច្ឆេទបង្កើត", "updated": "កាលបរិច្ឆេទកែសម្រួល" }
   },
   "branchAccess": {
@@ -410,6 +440,9 @@
     "posCustomers": "អតិថិជន",
     "salesList": "ការលក់",
     "employeeOverview": "ទិដ្ឋភាពទូទៅនៃបុគ្គលិក",
+    "employeePayroll": "បើកប្រាក់ខែ",
+    "employeeSalaryAdvances": "បើកប្រាក់ខែមុន",
+    "employeeSalaryComponents": "សមាសភាគប្រាក់ខែ",
     "employees": "បញ្ជីបុគ្គលិក",
     "employeePositions": "តួនាទី",
     "employeeDepartments": "ផ្នែក",
@@ -502,6 +535,10 @@
     "address": "អាសយដ្ឋាន",
     "employment": "ព័ត៌មានការងារ",
     "allowPosAssignment": "អនុញ្ញាតឱ្យជ្រើសរើសបុគ្គលិកក្នុង POS",
+    "allowPayrollGeneration": "បញ្ចូលក្នុងបញ្ជីប្រាក់ខែ",
+    "includedInPayroll": "បានបញ្ចូល",
+    "excludedFromPayroll": "បានដកចេញ",
+    "excludeFromPayrollHelp": "ការគណនាកម្រៃជើងសាឡើងវិញក្នុងបញ្ជីព្រាងនឹងដកសន្លឹកប្រាក់ខែ និងទិន្នន័យព្រាងរបស់បុគ្គលិកនេះចេញ។",
     "reportsTo": "អ្នកគ្រប់គ្រងផ្ទាល់",
     "joinDate": "កាលបរិច្ឆេទចូលធ្វើការ",
     "separationDate": "កាលបរិច្ឆេទចាកចេញ",
@@ -509,9 +546,13 @@
     "emergencyContacts": "អ្នកទំនាក់ទំនងបន្ទាន់",
     "basicSalary": "ប្រាក់ខែគោល ({currency})",
     "salary": {
+      "tab": "ប្រាក់ខែ",
       "current": "ប្រាក់ខែគោល",
+      "notSet": "មិនទាន់បានកំណត់",
+      "set": "កំណត់ប្រាក់ខែគោល",
       "change": "កែប្រែប្រាក់ខែគោល",
       "history": "ប្រវត្តិកែប្រែប្រាក់ខែ",
+      "noChanges": "មិនទាន់មានកំណត់ត្រាកែប្រែប្រាក់ខែទេ។",
       "saved": "បានកែប្រែប្រាក់ខែគោល"
     },
     "noContacts": "មិនទាន់បានបន្ថែមអ្នកទំនាក់ទំនងបន្ទាន់ទេ។",
@@ -532,6 +573,18 @@
     "empty": "រកមិនឃើញបុគ្គលិកទេ។",
     "byBranch": "ចំនួនបុគ្គលិកតាមសាខា",
     "byDepartment": "ចំនួនបុគ្គលិកតាមផ្នែក",
+    "overview": {
+      "workforce": "ស្ថានភាពបុគ្គលិក",
+      "activeShare": "{percent} នៃបុគ្គលិកសរុប",
+      "activeBranches": "សាខាដែលកំពុងដំណើរការ",
+      "branchCountHelp": "បុគ្គលិកឆ្លងសាខាត្រូវបានរាប់ក្នុងសាខានីមួយៗ។",
+      "noAttendance": "គ្មានទិន្នន័យវត្តមាន។",
+      "openAttendance": "កំណត់ត្រា",
+      "pendingLeave": "សំណើសុំច្បាប់រង់ចាំ",
+      "openLeave": "មើលសំណើ",
+      "recentJoiners": "បុគ្គលិកចូលថ្មី · 30 ថ្ងៃ",
+      "noRecentJoiners": "គ្មានបុគ្គលិកចូលថ្មី។"
+    },
     "previous": "មុន",
     "next": "បន្ទាប់",
     "addOption": "បន្ថែមជម្រើស",
@@ -687,7 +740,8 @@
       "operations": "ថ្ងៃធ្វើការ និងវេន",
       "items": "ទំនិញ និងតម្លៃ",
       "payments": "វិក្កយបត្រ និងការទូទាត់",
-      "corrections": "ការកែតម្រូវវិក្កយបត្រ"
+      "corrections": "ការកែតម្រូវវិក្កយបត្រ",
+      "payroll": "បើកប្រាក់ខែ"
     },
     "descriptions": {
       "allow_void_bill": "លុបវិក្កយបត្រដែលកំពុងរង់ចាំ ឬមិនទាន់បិទ មុនការទូទាត់។",
@@ -729,6 +783,7 @@
     "removeMessage": "{name} នឹងបាត់សិទ្ធិប្រើអាជីវកម្មនេះ និង POS Profile របស់វា។",
     "actions": {
       "allow_accept_payment": "អនុញ្ញាតទទួលការទូទាត់",
+      "allow_prepare_payroll": "រៀបចំបញ្ជីប្រាក់ខែ (អ្នកគ្រប់គ្រង)",
       "allow_void_bill": "អនុញ្ញាតលុបវិក្កយបត្រមិនទាន់បិទ",
       "allow_edit_closed_bill": "អនុញ្ញាតកែប្រែវិក្កយបត្រដែលបានបិទ",
       "allow_start_working_day": "អនុញ្ញាតបើកថ្ងៃធ្វើការ",
@@ -884,7 +939,10 @@
     }
   },
   "portions": {
-    "branchLoadFailed": "មិនអាចផ្ទុកបញ្ជីសាខាបានទេ។"
+    "branchLoadFailed": "មិនអាចផ្ទុកបញ្ជីសាខាបានទេ។",
+    "durationMinutes": "រយៈពេល (នាទី)",
+    "durationShort": "{minutes} នាទី",
+    "invalidDuration": "សូមបញ្ចូលរយៈពេលជាចំនួនគត់វិជ្ជមាន។"
   },
   "telegram": {
     "new": "ការជូនដំណឹងថ្មី",

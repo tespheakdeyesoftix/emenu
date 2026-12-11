@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../shared/seating_labels.dart';
 import '../../../core/pos_api.dart';
 import '../../../shared/surface_card.dart';
 import '../../customers/customer_controller.dart';
@@ -355,7 +356,7 @@ class _BookingCheckInDialogState extends State<BookingCheckInDialog> {
             if (error == null && actionNeeded != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                child: Text(actionNeeded.tr),
+                child: Text(context.seatingText(actionNeeded)),
               ),
             const Divider(height: 1),
             Padding(
@@ -406,7 +407,7 @@ class _BookingCheckInDialogState extends State<BookingCheckInDialog> {
           children: [
             Expanded(
               child: Text(
-                'bk_primary_table'.tr,
+                context.seatingText('bk_primary_table'),
                 style: Theme.of(context).textTheme.titleMedium,
               ),
             ),
@@ -415,10 +416,9 @@ class _BookingCheckInDialogState extends State<BookingCheckInDialog> {
                 onPressed: saving || bookingChanged ? null : changeTable,
                 icon: const Icon(Icons.table_restaurant_outlined),
                 label: Text(
-                  (booking.primaryTableId == null
-                          ? 'bk_assign'
-                          : 'bk_checkin_change_table')
-                      .tr,
+                  context.seatingText(booking.primaryTableId == null
+                      ? 'bk_assign'
+                      : 'bk_checkin_change_table'),
                 ),
               ),
           ],
@@ -431,8 +431,8 @@ class _BookingCheckInDialogState extends State<BookingCheckInDialog> {
             type: MaterialType.transparency,
             child: CheckboxListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text('bk_checkin_share_table'.tr),
-              subtitle: Text('bk_checkin_occupied'.tr),
+              title: Text(context.seatingText('bk_checkin_share_table')),
+              subtitle: Text(context.seatingText('bk_checkin_occupied')),
               value: shareTable,
               onChanged: saving || needsReload
                   ? null

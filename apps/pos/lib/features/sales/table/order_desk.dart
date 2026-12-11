@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/seating_labels.dart';
 import '../../../core/pos_api.dart' show Json;
 import '../../../shared/detail_dialog.dart' show usesFullScreenDetail;
 import '../sale/widgets/change_sale_type_dialog_widget.dart';
@@ -185,7 +186,7 @@ class OrderDeskTabs extends StatelessWidget {
       (
         OrderDeskTab.tables,
         Icons.table_restaurant_outlined,
-        'tables'.tr,
+        context.seatingText('tables'),
         tableBillIds.length,
       ),
       (

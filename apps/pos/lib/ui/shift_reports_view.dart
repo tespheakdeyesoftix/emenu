@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:get/get.dart';
 import 'package:timezone/timezone.dart' as tz;
+import '../shared/seating_labels.dart';
 import '../shared/mobile_pull_to_refresh.dart';
 export '../features/shifts/shift_report_ticket.dart';
 import '../features/shifts/shift_report_language.dart';
@@ -344,7 +345,7 @@ class ShiftDayReview extends StatelessWidget {
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(8),
                           ),
-                          title: Text(_shiftDayBillLabel(row)),
+                          title: Text(_shiftDayBillLabel(context, row)),
                           subtitle: Text([
                             (row['profile_name'] ?? register ?? 'shift_register'.tr)
                                 .toString(),
@@ -487,11 +488,11 @@ class ShiftDayReview extends StatelessWidget {
   }
 }
 
-String _shiftDayBillLabel(Json row) {
+String _shiftDayBillLabel(BuildContext context, Json row) {
   final label = row['table_label']?.toString().trim() ?? '';
   final table = label.isNotEmpty ? label : row['table_code'];
   if (table is String && table.trim().isNotEmpty) {
-    return "${'table'.tr} $table";
+    return "${context.seatingText('table')} $table";
   }
   final id = row['id'];
   return id is String

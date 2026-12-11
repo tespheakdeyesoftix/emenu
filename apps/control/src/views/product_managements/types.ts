@@ -29,9 +29,11 @@ export const productColumnKeys = [
   "name",
   "code",
   "categoryName",
+  "productType",
   "revenueGroup",
   "unit",
   "priceCents",
+  "serviceDurationMin",
   "isActive",
   "allowSale",
   "isAvailable",
@@ -54,6 +56,7 @@ export const defaultProductColumns: ProductColumn[] = [
 ];
 export const emptyProductFilters = () => ({
   category_id: "",
+  product_type: "",
   revenue_group: "",
   active: "",
   published: "",

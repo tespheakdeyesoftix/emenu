@@ -10,34 +10,37 @@ class EmployeeAvatar extends StatelessWidget {
     required this.name,
     this.photo,
     this.size = 40,
+    this.fallback,
   });
 
   final String name;
   final Future<Uint8List?>? photo;
   final double size;
+  final Widget? fallback;
 
   @override
   Widget build(BuildContext context) {
-    final fallback = NetworkCachedImageWidget(imageUrl: null, label: name);
+    final placeholder =
+        fallback ?? NetworkCachedImageWidget(imageUrl: null, label: name);
     final cacheWidth = (size * MediaQuery.devicePixelRatioOf(context)).ceil();
     return ExcludeSemantics(
       child: SizedBox.square(
         dimension: size,
         child: ClipOval(
           child: photo == null
-              ? fallback
+              ? placeholder
               : FutureBuilder(
                   key: ObjectKey(photo),
                   future: photo,
                   builder: (context, snapshot) {
                     final bytes = snapshot.data;
                     return bytes == null
-                        ? fallback
+                        ? placeholder
                         : Image.memory(
                             bytes,
                             fit: BoxFit.cover,
                             cacheWidth: cacheWidth,
-                            errorBuilder: (_, _, _) => fallback,
+                            errorBuilder: (_, _, _) => placeholder,
                           );
                   },
                 ),

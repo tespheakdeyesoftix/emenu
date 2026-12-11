@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../../shared/seating_labels.dart';
 import '../../../../core/bill_information.dart';
 import '../../../../helpers/helper.dart';
 import '../../sale_controller.dart';
@@ -97,10 +98,10 @@ class CartBillInformation extends GetView<SaleController> {
             key: const ValueKey('bill-table'),
             label: table == null
                 ? (service.missingRequiredTable
-                      ? 'table_plan_select_table'.tr
+                      ? context.seatingText('table_plan_select_table')
                       : tableMode == 'optional'
                       ? 'counter'.tr
-                      : 'table'.tr)
+                      : context.seatingText('table'))
                 : tableLabel(table),
             onRemove: service.canRemoveTable ? service.removeTable : null,
             onTap: service.missingRequiredTable && service.cartEditable

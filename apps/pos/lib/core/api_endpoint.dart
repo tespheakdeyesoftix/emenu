@@ -118,6 +118,9 @@ abstract final class ApiEndpoint {
   static String customerPhotoFor(String id) => '${customerFor(id)}/photo';
 
   static const employeeAssignments = '/employee-assignments';
+  static const therapists = '/therapists';
+  static String therapistCommissions(String id) =>
+      '$therapists/$id/commissions';
   static String assignmentEmployeePhotoFor(String id) =>
       '$employeeAssignments/$id/photo';
 

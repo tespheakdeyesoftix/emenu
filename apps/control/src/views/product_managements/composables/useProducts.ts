@@ -19,6 +19,7 @@ import { downloadBlob } from "../../../utils/downloadBlob";
 import { saleTimeAgo } from "../../../utils/salesTable";
 import { useProductFilterLayout } from "./useProductFilterLayout";
 import { useProductPreference } from "./useProductPreference";
+import { productTypeCodes } from "../../../../../../shared/productTypes";
 import type { ProductFilterChoices } from "../productFilters";
 import {
   defaultProductColumns,
@@ -172,6 +173,13 @@ export function useProducts() {
   );
   const filterChoices = computed<ProductFilterChoices>(() => ({
     category_id: categoryOptions.value,
+    product_type: [
+      { value: "", label: t("productService.allTypes") },
+      ...productTypeCodes.map((value) => ({
+        value,
+        label: t("productService.types." + value),
+      })),
+    ],
     active: activeOptions.value,
     revenue_group: revenueOptions.value,
     allow_sale: yesNoOptions.value,
@@ -218,6 +226,7 @@ export function useProducts() {
     () =>
       [
         filters.category_id,
+        filters.product_type,
         filters.revenue_group,
         filters.active,
         filters.published,
@@ -302,6 +311,7 @@ export function useProducts() {
     if (appliedSearch.value) params.set("q", appliedSearch.value);
     for (const key of [
       "category_id",
+      "product_type",
       "revenue_group",
       "active",
       "published",
@@ -464,6 +474,9 @@ export function useProducts() {
     visibleColumns.value = list;
   }
   function cellValue(row: ProductRow, key: ProductColumn): string | number {
+    if (key === "productType")
+      return t("productService.types." + (row.productType ?? "standard"));
+    if (key === "serviceDurationMin") return row.serviceDurationMin ?? "";
     if (key === "revenueGroup")
       return (
         options.value.revenueGroups.find((g) => g.id === row.revenueGroup)

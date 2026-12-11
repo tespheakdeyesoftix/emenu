@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../shared/seating_labels.dart';
 import '../../shared/dialog_action_bar.dart';
 import '../../shared/detail_dialog.dart';
 import '../../core/register_history_scope.dart';
@@ -287,7 +288,7 @@ class _FilterDialogState extends State<_FilterDialog> {
           fieldViewBuilder: (_, input, focus, submit) => TextField(
             controller: input,
             focusNode: focus,
-            decoration: InputDecoration(labelText: field.label.tr),
+            decoration: InputDecoration(labelText: context.seatingText(field.label)),
             onSubmitted: (_) => submit(),
             onChanged: (value) => fields[field] = value,
           ),
@@ -470,7 +471,7 @@ class _ColumnDialogState extends State<_ColumnDialog> {
                       }
                     }),
             ),
-            title: Text(c.label.tr),
+            title: Text(context.seatingText(c.label)),
             trailing: ReorderableDragStartListener(
               index: i,
               child: const Padding(

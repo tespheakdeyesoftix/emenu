@@ -4,6 +4,7 @@ import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/seating_labels.dart';
 import '../table_plan_geometry.dart';
 import '../table_plan_models.dart';
 import 'table_plan_background.dart';
@@ -373,7 +374,7 @@ class _DraggablePlanTableState extends State<DraggablePlanTable> {
             right: 0,
             bottom: 0,
             child: Semantics(
-              label: 'table_plan_resize'.tr,
+              label: context.seatingText('table_plan_resize'),
               child: GestureDetector(
                 key: ValueKey('resize-${widget.placement.tableId}'),
                 behavior: HitTestBehavior.opaque,

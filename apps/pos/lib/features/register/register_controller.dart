@@ -100,6 +100,19 @@ class RegisterController extends GetxController
       snapshot.value != null &&
       config['accept_online_order'] == true;
 
+  Map? get _businessClassification {
+    final business = snapshot.value?['context']?['business'];
+    return business is Map ? business : null;
+  }
+
+  bool get usesRoomLabels =>
+      _businessClassification?['business_type'] == 'Spa & Massage';
+
+  bool get canShowTherapists =>
+      hasActiveOperator &&
+      usesRoomLabels &&
+      _businessClassification?['business_type_group'] == 'health_beauty';
+
   bool get canManageProducts {
     final actor = operator.value;
     if (!posFeatureEnabled('manage') ||
@@ -184,7 +197,8 @@ class RegisterController extends GetxController
       miniAppsTab = 7,
       onlineOrdersTab = 8,
       manageTab = 9,
-      bookingsTab = 10;
+      bookingsTab = 10,
+      therapistsTab = 11;
   @override
   final tab = sellTab.obs;
   @override
@@ -843,6 +857,7 @@ class RegisterController extends GetxController
   bool _canOpenFeatureTab(int destination) => switch (destination) {
     manageTab => canManageProducts,
     bookingsTab => posFeatureEnabled('booking'),
+    therapistsTab => canShowTherapists,
     onlineOrdersTab => canShowOnlineOrders,
     _ => true,
   };

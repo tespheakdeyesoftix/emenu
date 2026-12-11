@@ -13,6 +13,7 @@ import 'package:emenu_pos/features/sales/sale/widgets/catalog_top_menu.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/catalog_tree.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/cart_item_row.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/product_card.dart';
+import 'package:emenu_pos/features/sales/sale/widgets/sale_cart.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/sale_screen_setting_dialog_widget.dart';
 import 'package:emenu_pos/features/sales/sale_binding.dart';
 import 'package:emenu_pos/features/sales/sale_controller.dart';
@@ -1063,6 +1064,53 @@ void main() {
     expect(find.byType(NetworkCachedImageWidget), findsNothing);
     expect(find.text('Bread'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('cart shows the draft first and submitted sessions newest first', (
+    tester,
+  ) async {
+    CartLine item(String name, {String? session, String? orderedAt}) => CartLine(
+      {'id': name, 'name': name, 'price_minor': 100},
+      order: {
+        if (session != null) ...{
+          'status': 'submitted',
+          'order_session': session,
+          'ordered_at': ?orderedAt,
+        },
+      },
+    );
+    final lines = [
+      item('Earlier', session: 'earlier', orderedAt: '2026-12-10T15:00:00Z'),
+      item('Legacy', session: 'legacy'),
+      item('Newest first item', session: 'newest'),
+      item('Draft'),
+      item('Same time', session: 'tie', orderedAt: '2026-12-10T16:00:00Z'),
+      item(
+        'Newest second item',
+        session: 'newest',
+        orderedAt: '2026-12-10T14:00:00-02:00',
+      ),
+    ];
+    service.cart.assignAll(lines);
+    await mount(
+      tester,
+      body: const Scaffold(body: SaleCart(sheetHeader: SizedBox.shrink())),
+    );
+
+    expect(
+      tester.widgetList<CartItemRow>(find.byType(CartItemRow)).map(
+        (row) => row.line.product['id'],
+      ),
+      [
+        'Draft',
+        'Newest first item',
+        'Newest second item',
+        'Same time',
+        'Earlier',
+        'Legacy',
+      ],
+    );
+    expect(service.cart, orderedEquals(lines));
   });
 
   testWidgets(

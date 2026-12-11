@@ -204,7 +204,15 @@
                   {{ t("revenueGroups.noActive") }}
                 </p>
               </div>
-              <div v-if="store.canAccessPage('menus')" class="sm:col-span-2">
+              <Select
+                v-model="newProduct.productType"
+                :label="t('productService.productType')"
+                :options="productTypeOptions"
+                size="lg"
+                variant="outline"
+                :disabled="saving"
+              />
+              <div v-if="store.canAccessPage('menus')" class="min-w-0">
                 <span class="label">{{ t("nav.menus") }}</span>
                 <Button
                   variant="outline"
@@ -368,6 +376,19 @@
                   v-model.trim="newProduct.unit"
                   maxlength="40"
                   :placeholder="t('pages.catalog.productForm.unitPlaceholder')"
+                />
+              </label>
+              <label>
+                <span class="label">{{ t('productService.duration') }}</span>
+                <TextInput
+                  v-model.number="newProduct.serviceDurationMin"
+                  type="number"
+                  min="1"
+                  step="1"
+                  :max="Number.MAX_SAFE_INTEGER"
+                  size="lg"
+                  variant="outline"
+                  :disabled="saving"
                 />
               </label>
             </div>
@@ -858,6 +879,8 @@ import ProductFormSection from "./ProductFormSection.vue";
 import ProductDuplicateSettingsDialog from "./ProductDuplicateSettingsDialog.vue";
 import { useProductDuplicateSettings } from "../composables/useProductDuplicateSettings";
 import { useProductFormDelete } from "../composables/useProductFormDelete";
+import { useProductServiceFields } from "../composables/useProductServiceFields";
+import type { ProductType } from "../../../../../../shared/productTypes";
 import { buildProductDuplicate, type ProductDuplicateSource } from "../productDuplication";
 import type { MenuNode } from "../../../types/menu";
 
@@ -915,6 +938,8 @@ function applyMenuPicker(ids: string[], localIds: string[]) {
 }
 
 const newProduct = reactive({
+  productType: "standard" as ProductType,
+  serviceDurationMin: "" as number | "",
   code: "",
   rating: "" as number | "",
   nameKm: "",
@@ -950,6 +975,7 @@ const newProduct = reactive({
   sortOrder: 0,
 });
 const originalRevenueGroup = ref("");
+const { productTypeOptions, serviceFields } = useProductServiceFields(newProduct);
 const revenueGroups = ref<RevenueGroup[]>([]), revenueGroupsLoading = ref(false), revenueGroupsError = ref("");
 let revenueGroupsRequest = 0;
 const revenueGroupOptions = computed(() => [
@@ -1221,6 +1247,8 @@ function resetProduct(useRememberedFields = false) {
   localMenuDraft.value = undefined;
   Object.assign(newProduct, {
     code: "",
+    productType: "standard",
+    serviceDurationMin: "",
     rating: "",
     nameKm: "",
     nameEn: "",
@@ -1296,6 +1324,8 @@ function openEditProduct(item: Product, priceEntries: ProductPriceEntry[]) {
       : [];
   Object.assign(newProduct, {
     code: item.code || "",
+    productType: item.productType ?? "standard",
+    serviceDurationMin: item.serviceDurationMin ?? "",
     rating: item.rating ?? "",
     nameKm: item.nameKm || item.name,
     nameEn: item.nameEn || "",
@@ -1424,6 +1454,12 @@ async function submitProduct(event: SubmitEvent) {
 }
 
 async function saveProduct(saveAndNew = false) {
+  const service = serviceFields();
+  if ("error" in service) {
+    productTab.value = "prices";
+    formError.value = t("productService.invalid");
+    return;
+  }
   if(revenueGroupsLoading.value || revenueGroupsError.value || !revenueGroups.value.some(group =>
     group.id===effectiveRevenueGroup.value && (group.enabled || group.id===originalRevenueGroup.value))){
     productTab.value="details";
@@ -1501,6 +1537,7 @@ async function saveProduct(saveAndNew = false) {
     );
     const payload = {
       ...newProduct,
+      ...service,
       printerIds: newProduct.allowSendToKitchen ? [...newProduct.printerIds] : [],
       labelPrinterIds: [...newProduct.labelPrinterIds],
       description: newProduct.description === descriptionText(storedDescription.value)

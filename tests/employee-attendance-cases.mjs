@@ -431,6 +431,20 @@ export function employeeAttendanceCases({
     ).run();
     await readDay(date, secondBranch, manager, 404);
     await readDay(date, primary, outsider, 404);
+    const summary = (branchId = "", token = owner, expected = 200) =>
+      send(`/attendance/summary?branchId=${branchId}`, "GET", undefined, expected, token);
+    const allBranches = await summary();
+    const primarySummary = await summary(primary);
+    const secondSummary = await summary(secondBranch);
+    assert.equal(allBranches.branchCount, 2);
+    assert.equal(primarySummary.workDate, today);
+    assert.deepEqual(primarySummary.counts, (await readDay(today, primary)).counts);
+    assert.deepEqual(allBranches.counts, Object.fromEntries(
+      Object.entries(primarySummary.counts).map(([key, count]) => [key, count + secondSummary.counts[key]]),
+    ));
+    assert.deepEqual(await summary("", manager), primarySummary);
+    await summary(secondBranch, manager, 404);
+    await summary(primary, outsider, 404);
     await send("/attendance", "PUT", input, 404, outsider);
     assert.ok(
       (await readDay(date, "", manager)).rows.some(
@@ -466,6 +480,12 @@ export function employeeAttendanceCases({
       (item) => item.id === submitted.id,
     );
     assert.equal(pending.branches.length, 2);
+    const pendingAt = (branchId, token = owner, expected = 200) =>
+      send(`/leave?status=pending&countOnly=1&branchId=${branchId}`, "GET", undefined, expected, token);
+    assert.deepEqual(await pendingAt(primary), { total: 1 });
+    assert.equal((await pendingAt(secondBranch)).total, 1);
+    assert.equal((await pendingAt(primary, manager)).total, 0);
+    await pendingAt(secondBranch, manager, 404);
     await send(
       `/leave/${submitted.id}`,
       "PATCH",

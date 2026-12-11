@@ -10,7 +10,8 @@ import {
   openSaleGuard, type BillDiscount, type Sale,
 } from "./posApiSales";
 import { openGuard, operatingContext } from "./posApiShifts";
-import { commissionRateInMajor, saleProductCommissionsJson } from "./saleCommissionStorage";
+import { saleProductCommissionsJson } from "./saleCommissionStorage";
+import { saleLineDurations, saleLineDurationSql } from "./serviceDuration";
 
 type SplitLine = ReturnType<typeof saleLineTotals> & {
   id: string;
@@ -22,6 +23,7 @@ type SplitLine = ReturnType<typeof saleLineTotals> & {
   allow_discount: number;
   modifiers_json: string;
   commissions_json?: string;
+  service_duration_min?: number | null;
 };
 type SplitPart = { id: string; quantities: number[]; total?: number };
 type Original = {
@@ -112,13 +114,18 @@ function priceParts(sale: Sale, lines: SplitLine[], parts: SplitPart[]) {
 }
 
 function updateRoot(
-  context: PosContext, id: string, original: Omit<Original, "lines">, group: string | null,
+  context: PosContext, id: string, original: Original, group: string | null,
 ) {
+  const durations = saleLineDurations(original.lines);
+  const durationJson = durations && JSON.stringify(durations);
   return sql(context.db, `UPDATE sales SET revision=revision+1, guest_cover=?, bill_discount_json=?,
     split_root_id=?, split_rounding_minor=?, ${amountColumns.map(key => `${key}=?`).join(",")},
+    receipt_json=CASE WHEN ? IS NULL THEN json_remove(receipt_json,'$.service_durations')
+      ELSE json_set(receipt_json,'$.service_durations',json(?)) END,
     updated_at=?, updated_by=? WHERE id=?`,
     original.guests, original.discount, group, original.rounding,
-    ...amountColumns.map(key => original.amounts[key]), context.now, context.identity.user_id, id);
+    ...amountColumns.map(key => original.amounts[key]), durationJson, durationJson,
+    context.now, context.identity.user_id, id);
 }
 
 function insertLines(context: PosContext, lines: SplitLine[]) {
@@ -129,11 +136,11 @@ function insertLines(context: PosContext, lines: SplitLine[]) {
       : valueOf(key)).join(",")} FROM json_each(?)`, serialized)];
   const snapshots = lines.filter(line => line.commissions_json && line.commissions_json !== "[]");
   if (snapshots.length)
-    writes.push(sql(context.db, `INSERT INTO sale_product_commission(business_id,branch_id,sale_product_id,employee_id,rate_type,rate,duration_min,note)
+    writes.push(sql(context.db, `INSERT INTO sale_product_commission(business_id,branch_id,sale_product_id,employee_id,rate_type,rate_minor,duration_min,note)
       SELECT ?,?,l.id,c.value->>'employee_id',c.value->>'rate_type',
-        ${commissionRateInMajor("c.value->>'rate'", "s.currency")},c.value->>'duration_min',c.value->>'note'
+        c.value->>'rate',c.value->>'duration_min',c.value->>'note'
       FROM json_each(?) line JOIN json_each(line.value->>'commissions_json') c
-      JOIN sale_products l ON l.id=line.value->>'id' JOIN sales s ON s.id=l.sale_id`,
+      JOIN sale_products l ON l.id=line.value->>'id'`,
       context.identity.business_id, context.profile.branch_id,
       JSON.stringify(snapshots.map(({ id, commissions_json }) => ({ id, commissions_json })))));
   return writes;
@@ -146,15 +153,18 @@ function reply(id: string, ids: string[]) {
 type PricedPart = ReturnType<typeof priceParts>[number];
 
 function insertSplitBills(context: PosContext, template: string, group: string | null, parts: PricedPart[]) {
-  const copy = "sale_type,delivery_company,business_id,branch_id,profile_id,working_day_id,status,business_date,currency,secondary_exchange_rate,tax_mode,tax_rate_bps,tax_rule_json,table_id,table_code,table_label,customer_id,customer_name,receipt_json,note,created_at,created_by".split(",");
+  const copy = "sale_type,delivery_company,business_id,branch_id,profile_id,working_day_id,status,business_date,currency,secondary_exchange_rate,tax_mode,tax_rate_bps,tax_rule_json,table_id,table_code,table_label,customer_id,customer_name,note,created_at,created_by".split(",");
+  const durations = valueOf("service_durations");
   return sql(context.db, `INSERT INTO sales(id,${copy.join(",")},guest_cover,bill_discount_json,split_root_id,split_rounding_minor,
-    updated_at,updated_by,additional_table_bill,${amountColumns.join(",")})
+    updated_at,updated_by,additional_table_bill,receipt_json,${amountColumns.join(",")})
     SELECT ${valueOf("id")},${copy.map(key => `s.${key}`).join(",")},${valueOf("guests")},${valueOf("discount")},
       ?,${valueOf("rounding")},?,?,CASE WHEN s.table_id IS NULL THEN 0 ELSE 1 END,
+      CASE WHEN ${durations} IS NULL THEN json_remove(s.receipt_json,'$.service_durations')
+        ELSE json_set(s.receipt_json,'$.service_durations',json(${durations})) END,
       ${amountColumns.map(key => valueOf(`amounts.${key}`)).join(",")}
       FROM sales s, json_each(?) WHERE s.id=?`,
     group, context.now, context.identity.user_id,
-    JSON.stringify(parts.map(({ lines: _, ...part }) => part)), template);
+    JSON.stringify(parts.map(({ lines, ...part }) => ({ ...part, service_durations: saleLineDurations(lines) }))), template);
 }
 
 function combineParts(id: string, sale: Sale, portions: PricedPart[]): PricedPart {
@@ -186,8 +196,10 @@ function combineParts(id: string, sale: Sale, portions: PricedPart[]): PricedPar
 }
 
 const submittedLines = (context: PosContext, id: string) => sql(context.db,
-  `SELECT l.*,${saleProductCommissionsJson("l.id")} AS commissions_json
-   FROM sale_products l WHERE l.sale_id=? AND l.status='submitted' ORDER BY l.line_number`, id,
+  `SELECT l.*,${saleProductCommissionsJson("l.id")} AS commissions_json,
+    ${saleLineDurationSql("l", "s")} AS service_duration_min
+   FROM sale_products l JOIN sales s ON s.id=l.sale_id
+   WHERE l.sale_id=? AND l.status='submitted' ORDER BY l.line_number`, id,
 ).all<SplitLine>().then(result => result.results);
 
 function numberSplitBills(context: PosContext, command: Command, date: string, added: PricedPart[]) {

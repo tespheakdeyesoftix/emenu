@@ -29,7 +29,7 @@ extension TableViewMethods on SaleController {
         if (sameTable) return;
         if (id != service.originalTableBeforeMove &&
             service.tableStatus(table) == 'booked' &&
-            (!await app.onConfirm('seat_booked_table'.tr) || !isCurrent())) {
+            (!await app.onConfirm(context.seatingText('seat_booked_table')) || !isCurrent())) {
           return;
         }
         service.stageTableMove(id);
@@ -168,6 +168,7 @@ extension TableViewMethods on SaleController {
       if (startNew || (!held && !current && service.canAssignTable(id))) {
         if (service.promptGuestCover) {
           cover = await inputGuestCover(
+            context,
             table,
             startNew ? null : table['booking_pax'] as int?,
           );
@@ -177,7 +178,7 @@ extension TableViewMethods on SaleController {
             context: context,
             builder: (context) => AlertDialog(
               title: Text(tableLabel(table)),
-              content: Text('seat_booked_table'.tr),
+              content: Text(context.seatingText('seat_booked_table')),
               actions: dialogActions([
                 TextButton(
                   onPressed: () => Navigator.pop(context),
@@ -299,7 +300,7 @@ extension TableViewMethods on SaleController {
     if (table != null &&
         service.promptGuestCover &&
         id != service.tableId.value) {
-      final cover = await inputGuestCover(table, table['booking_pax'] as int?);
+      final cover = await inputGuestCover(context, table, table['booking_pax'] as int?);
       if (!context.mounted) return;
       if (cover == null || !service.canAssignTable(id!)) {
         tablePickerVersion.value++;
@@ -313,20 +314,20 @@ extension TableViewMethods on SaleController {
 
   Future<void> editGuestCover(BuildContext context, Json table) async {
     final id = table['id'] as String;
-    final cover = await inputGuestCover(table, service.guestCover.value);
+    final cover = await inputGuestCover(context, table, service.guestCover.value);
     if (context.mounted && cover != null && service.tableId.value == id) {
       service.selectTable(id, cover: cover);
     }
   }
 
-  Future<int?> inputGuestCover(Json table, int? value) async =>
+  Future<int?> inputGuestCover(BuildContext context, Json table, int? value) async =>
       (await app.input_number(
         title: tableLabel(table),
         value: value,
         min: 1,
         max: 1000,
         label: 'guest_cover'.tr,
-        confirmText: 'seat_table'.tr,
+        confirmText: context.seatingText('seat_table'),
         keypadOnlyOnMobile: true,
       ))?.toInt();
 }

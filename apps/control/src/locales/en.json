@@ -1,4 +1,34 @@
 {
+  "productService": {
+    "allTypes": "All product types",
+    "productType": "Product type",
+    "duration": "Service duration (minutes)",
+    "invalid": "Choose a product type and enter a positive whole number of minutes, or leave duration blank.",
+    "types": {
+      "standard": "Standard Product",
+      "raw_material": "Raw Material",
+      "recipe_item": "Recipe Item",
+      "finished_product": "Finished Product",
+      "bundle": "Bundle / Combo",
+      "service": "Service",
+      "voucher": "Voucher"
+    }
+  },
+  "managePricePaging": {
+    "readOnly": "Your workspace is read-only.",
+    "required": "Normal price is required.",
+    "invalid": "Enter a valid price.",
+    "saveFailed": "Could not save this price.",
+    "loadFailed": "Could not load prices.",
+    "unsaved": "Some prices are not saved. Fix them or retry.",
+    "saving": "Saving…",
+    "saved": "Saved",
+    "fallback": "Uses {price}",
+    "normal": "Normal Rate",
+    "product": "Product / portion",
+    "requiredColumn": "Required",
+    "overrideColumn": "Blank = normal price"
+  },
   "productOverview": {
     "taggedCount": "Tagged {count}",
     "employeeCount": "Employee required {count}",
@@ -172,7 +202,7 @@
     "noParent": "No parent category", "editCategory": "Edit category", "parentCategory": "Parent category",
     "categoryNameKm": "Category name · Khmer", "categoryNameEn": "Category name · English", "categoryNameZh": "Category name · Chinese",
     "categoryImage": "Category image", "confirmCategoryDelete": "Delete category “{name}”?",
-    "columns": { "name": "Product", "code": "Product code", "categoryName": "Category", "revenueGroup": "Revenue group", "unit": "Unit", "priceCents": "Selling price", "isActive": "Status", "allowSale": "Allow sale", "isAvailable": "QR menu", "tags": "Tags", "requireSelectEmployee": "Require employee", "isFeatured": "Featured", "createdAt": "Created", "updatedAt": "Last updated" },
+    "columns": { "name": "Product", "code": "Product code", "categoryName": "Category", "productType": "Product type", "revenueGroup": "Revenue group", "unit": "Unit", "priceCents": "Selling price", "serviceDurationMin": "Service duration (minutes)", "isActive": "Status", "allowSale": "Allow sale", "isAvailable": "QR menu", "tags": "Tags", "requireSelectEmployee": "Require employee", "isFeatured": "Featured", "createdAt": "Created", "updatedAt": "Last updated" },
     "sorts": { "name": "Product name", "code": "Product code", "category": "Category", "price": "Selling price", "created": "Created date", "updated": "Updated date" }
   },
   "branchAccess": {
@@ -410,6 +440,9 @@
     "posCustomers": "Customers",
     "salesList": "Sales",
     "employeeOverview": "Employee Overview",
+    "employeePayroll": "Payroll",
+    "employeeSalaryAdvances": "Advance Salary",
+    "employeeSalaryComponents": "Salary Components",
     "employees": "Employee List",
     "employeePositions": "Position",
     "employeeDepartments": "Department",
@@ -502,6 +535,10 @@
     "address": "Address",
     "employment": "Employment",
     "allowPosAssignment": "Allow assignment in POS",
+    "allowPayrollGeneration": "Include in payroll",
+    "includedInPayroll": "Included",
+    "excludedFromPayroll": "Excluded",
+    "excludeFromPayrollHelp": "Recalculating commissions in an existing draft removes this employee’s payslip and its draft entries.",
     "reportsTo": "Reports to",
     "joinDate": "Join date",
     "separationDate": "Separation date",
@@ -509,9 +546,13 @@
     "emergencyContacts": "Emergency contacts",
     "basicSalary": "Basic salary ({currency})",
     "salary": {
+      "tab": "Salary",
       "current": "Basic salary",
+      "notSet": "Not set",
+      "set": "Set basic salary",
       "change": "Change basic salary",
       "history": "Salary change history",
+      "noChanges": "No salary changes recorded yet.",
       "saved": "Basic salary updated"
     },
     "noContacts": "No emergency contacts added yet.",
@@ -530,8 +571,20 @@
     "saveFailed": "Could not save the changes.",
     "sharedReadOnly": "Editing this profile requires access to all assigned branches.",
     "empty": "No employees found.",
-    "byBranch": "Headcount by branch",
-    "byDepartment": "Headcount by department",
+    "byBranch": "Staff by branch",
+    "byDepartment": "Staff by department",
+    "overview": {
+      "workforce": "Workforce",
+      "activeShare": "{percent} of all employees",
+      "activeBranches": "Active branches",
+      "branchCountHelp": "Shared staff count at each assigned branch.",
+      "noAttendance": "No attendance data.",
+      "openAttendance": "Records",
+      "pendingLeave": "Pending leave",
+      "openLeave": "View requests",
+      "recentJoiners": "New hires · 30 days",
+      "noRecentJoiners": "No new hires."
+    },
     "previous": "Previous",
     "next": "Next",
     "addOption": "Add option",
@@ -687,7 +740,8 @@
       "operations": "Day & shift",
       "items": "Items & pricing",
       "payments": "Bills & payments",
-      "corrections": "Bill corrections"
+      "corrections": "Bill corrections",
+      "payroll": "Payroll"
     },
     "descriptions": {
       "allow_void_bill": "Cancel a pending or unclosed bill before payment.",
@@ -729,6 +783,7 @@
     "removeMessage": "{name} will lose access to this business and its POS profiles.",
     "actions": {
       "allow_accept_payment": "Allow accept payment",
+      "allow_prepare_payroll": "Prepare payroll (managers)",
       "allow_void_bill": "Allow void unclosed bill",
       "allow_edit_closed_bill": "Allow edit closed bill",
       "allow_start_working_day": "Allow start working day",
@@ -884,7 +939,10 @@
     }
   },
   "portions": {
-    "branchLoadFailed": "Could not load branches."
+    "branchLoadFailed": "Could not load branches.",
+    "durationMinutes": "Duration (minutes)",
+    "durationShort": "{minutes} min",
+    "invalidDuration": "Enter a positive whole number of minutes."
   },
   "telegram": {
     "new": "New notification",

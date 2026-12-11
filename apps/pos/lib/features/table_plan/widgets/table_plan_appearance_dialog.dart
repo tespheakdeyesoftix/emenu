@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../../shared/seating_labels.dart';
 import '../../../shared/dialog_action_bar.dart';
 
 import 'dart:math' as math;
@@ -280,11 +281,11 @@ class _TablePlanAppearanceDialogState extends State<TablePlanAppearanceDialog> {
                 ),
                 const Divider(),
                 Text(
-                  'table_plan_table_color'.tr,
+                  context.seatingText('table_plan_table_color'),
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
                 Text(
-                  'table_plan_color_hint'.tr,
+                  context.seatingText('table_plan_color_hint'),
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 Wrap(
@@ -356,7 +357,7 @@ class _TablePlanAppearanceDialogState extends State<TablePlanAppearanceDialog> {
                                 widget.controller.selectedTable.value != null
                             ? () => apply(false)
                             : null,
-                        child: Text('table_plan_color_apply_selected'.tr),
+                        child: Text(context.seatingText('table_plan_color_apply_selected')),
                       ),
                       FilledButton(
                         key: const ValueKey('table-plan-color-all'),
@@ -371,7 +372,7 @@ class _TablePlanAppearanceDialogState extends State<TablePlanAppearanceDialog> {
                                     false)
                             ? () => apply(true)
                             : null,
-                        child: Text('table_plan_bulk_apply'.tr),
+                        child: Text(context.seatingText('table_plan_bulk_apply')),
                       ),
                     ],
                   ),

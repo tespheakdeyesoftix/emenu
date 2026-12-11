@@ -95,7 +95,7 @@
           <Badge :label="t('staff.allowedCount', { count: permissionCount(draft), total: userPermissionKeys.length })" theme="gray" />
         </div>
         <div class="grid gap-4 sm:grid-cols-2">
-          <fieldset v-for="group in permissionGroups" :key="group.id" :disabled="saving"
+          <fieldset v-for="group in permissionGroups.filter(({ id }) => id !== 'payroll' || draft?.role === 'manager')" :key="group.id" :disabled="saving"
             class="min-w-0 rounded-xl border border-outline-gray-1 p-4" :aria-labelledby="'staff-permission-' + group.id">
             <div class="mb-4 flex flex-wrap items-center gap-2">
               <span :id="'staff-permission-' + group.id" class="flex min-w-0 flex-1 items-center gap-2 text-base-semibold text-ink-gray-9">
@@ -179,6 +179,7 @@ const permissionGroups: { id: string; icon: string; keys: UserPermission[] }[] =
     "allow_discount_on_bill", "allow_process_payment", "allow_accept_payment", "allow_cancel_print_bill",
   ] },
   { id: "corrections", icon: "lucide-file-pen-line", keys: ["allow_void_bill", "allow_void_closed_bill", "allow_edit_closed_bill"] },
+  { id: "payroll", icon: "lucide-banknote", keys: ["allow_prepare_payroll"] },
 ];
 const columns = computed(() => [
   { key: "name", label: t("staff.name"), width: "minmax(240px,2fr)" },

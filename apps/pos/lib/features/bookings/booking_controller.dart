@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 
 import '../../core/pos_api.dart';
+import '../../shared/seating_labels.dart';
 import 'booking_model.dart';
 import 'booking_service.dart';
 
@@ -14,8 +15,14 @@ typedef BookingSeatingIssue = ({
 });
 
 class BookingController extends GetxController {
-  BookingController(this.service, {this.openCheckedInOrder});
+  BookingController(this.service, {this.openCheckedInOrder, this.useRoomLabels});
   final BookingService service;
+  final bool Function()? useRoomLabels;
+
+  String _seatingText(String key, [Map<String, String>? params]) {
+    final label = seatingLabelKey(key, useRooms: useRoomLabels?.call() ?? false);
+    return params == null ? label.tr : label.trParams(params);
+  }
   final Future<bool> Function(
     String id,
     bool storeHandoff,
@@ -203,8 +210,8 @@ class BookingController extends GetxController {
     if (error is! PosApiError) return 'bk_checkin_error'.tr;
     return switch (error.code) {
       'BOOKING_CHANGED' || 'BOOKING_CHECKIN_STATUS' => 'bk_checkin_changed'.tr,
-      'BOOKING_TABLE_OCCUPIED' => 'bk_checkin_table_changed'.tr,
-      'BOOKING_CHECKIN_TABLE' => 'bk_checkin_assign_primary'.tr,
+      'BOOKING_TABLE_OCCUPIED' => _seatingText('bk_checkin_table_changed'),
+      'BOOKING_CHECKIN_TABLE' => _seatingText('bk_checkin_assign_primary'),
       'BOOKING_CUSTOMER_CHANGED' => 'bk_checkin_customer_changed'.tr,
       'BOOKING_NEW_CUSTOMER_MATCH' => 'bk_checkin_new_customer_match'.tr,
       'BOOKING_PRICES_CHANGED' => 'bk_checkin_price_changed'.tr,
@@ -239,8 +246,8 @@ class BookingController extends GetxController {
   String? seatingRestrictionMessage(String? code) => switch (code) {
     'BOOKING_READ_ONLY' => 'bk_seating_read_only'.tr,
     'BOOKING_CHECKIN_PENDING' => 'bk_seating_checkin_pending'.tr,
-    'BOOKING_SEATING_CLOSED' => 'bk_seating_status'.tr,
-    'BOOKING_TABLE_SERVICE_DISABLED' => 'bk_seating_table_service'.tr,
+    'BOOKING_SEATING_CLOSED' => _seatingText('bk_seating_status'),
+    'BOOKING_TABLE_SERVICE_DISABLED' => _seatingText('bk_seating_table_service'),
     _ => null,
   };
 
@@ -264,7 +271,7 @@ class BookingController extends GetxController {
         seatingRestrictionMessage(code) ??
         switch (error.status) {
           401 => 'bk_sign_in'.tr,
-          403 => 'bk_seating_locked'.tr,
+          403 => _seatingText('bk_seating_locked'),
           _ => null,
         };
     if (restriction != null) {
@@ -272,7 +279,7 @@ class BookingController extends GetxController {
     }
     if (code == 'BOOKING_CHANGED' || error.message == 'Reload this booking') {
       return (
-        message: 'bk_seating_changed'.tr,
+        message: _seatingText('bk_seating_changed'),
         reloadBooking: true,
         blocked: false,
       );
@@ -284,15 +291,15 @@ class BookingController extends GetxController {
         .firstMatch(error.message)
         ?.group(1);
     final message = switch (code) {
-      _ when occupied != null => 'bk_seating_occupied_table'.trParams({
+      _ when occupied != null => _seatingText('bk_seating_occupied_table', {
         'table': occupied,
       }),
-      _ when booked != null => 'bk_seating_booked_table'.trParams({
+      _ when booked != null => _seatingText('bk_seating_booked_table', {
         'table': booked,
       }),
-      'BOOKING_TABLE_OCCUPIED' => 'bk_occupied_error'.tr,
-      'BOOKING_TABLE_UNAVAILABLE' => 'bk_seating_table_unavailable'.tr,
-      _ when error.status == 409 => 'bk_seating_conflict'.tr,
+      'BOOKING_TABLE_OCCUPIED' => _seatingText('bk_occupied_error'),
+      'BOOKING_TABLE_UNAVAILABLE' => _seatingText('bk_seating_table_unavailable'),
+      _ when error.status == 409 => _seatingText('bk_seating_conflict'),
       _ => 'bk_seating_error'.tr,
     };
     return (message: message, reloadBooking: false, blocked: false);

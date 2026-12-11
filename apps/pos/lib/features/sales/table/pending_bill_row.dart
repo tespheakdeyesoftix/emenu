@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../../shared/seating_labels.dart';
 import '../../../core/currency_format.dart';
 import '../../../core/pos_api.dart' show Json;
 import '../../../core/pricing.dart' show normalizedQuantity;
@@ -219,7 +220,7 @@ class PendingBillRow extends StatelessWidget {
                         children: [
                           Text(customer ?? '—'),
                           if (table != null)
-                            Text('${'table'.tr} $table', style: detail),
+                            Text('${context.seatingText('table')} $table', style: detail),
                         ],
                       ),
                       badge,
@@ -250,7 +251,7 @@ class PendingBillRow extends StatelessWidget {
                           kind,
                           if (customer != null) Text(customer, style: detail),
                           if (table != null)
-                            Text('${'table'.tr} $table', style: detail),
+                            Text('${context.seatingText('table')} $table', style: detail),
                         ],
                       ),
                       if (productLanguage case final String language)

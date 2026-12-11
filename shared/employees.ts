@@ -74,6 +74,7 @@ export type EmployeePage = {
 
 export type EmployeeProfile = EmployeeListRow & {
   revision: string;
+  allowPayrollGeneration: boolean;
   dateOfBirth: string | null;
   gender: string | null;
   phoneNumber1: string | null;

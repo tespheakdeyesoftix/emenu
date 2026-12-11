@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import '../../shared/detail_dialog.dart';
 import 'package:get/get.dart';
+
+import '../../shared/seating_labels.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import '../../shared/dialog_action_bar.dart';

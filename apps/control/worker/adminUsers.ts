@@ -129,7 +129,9 @@ export async function adminUsers(request: Request, url: URL, db: D1Database, aut
         ON CONFLICT DO NOTHING`, auth.businessId, userId, branchIds, ...assignmentActor),
     ];
     // Older Control clients may omit newly introduced flags; preserve existing choices.
-    const encoded = JSON.stringify({ ...userPermissions(existing?.permissions, role), ...permissions });
+    const savedPermissions = { ...userPermissions(existing?.permissions, role), ...permissions };
+    if (role !== "manager") savedPermissions.allow_prepare_payroll = false;
+    const encoded = JSON.stringify(savedPermissions);
     // The owner membership and single-business ownership are checked again in
     // the same transaction that changes the account.
     const canEdit = `EXISTS (SELECT 1 FROM memberships WHERE business_id=? AND user_id=? AND role='owner')`;

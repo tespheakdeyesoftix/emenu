@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:get/get.dart';
+import 'seating_labels.dart';
 
 import 'app_theme.dart';
 
@@ -190,7 +190,7 @@ class _ToastMessage extends StatelessWidget {
               Icon(icon, size: 21, color: foreground),
               Expanded(
                 child: Text(
-                  message.tr,
+                  context.seatingText(message),
                   style: Theme.of(context).textTheme.bodyMedium
                       ?.copyWith(color: foreground),
                 ),

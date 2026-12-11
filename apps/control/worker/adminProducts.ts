@@ -3,6 +3,7 @@ import { cachedJson, catalogKey } from "./catalogCache";
 import { businessRevenueGroups } from "./posRevenueGroups";
 import { readDocumentTags } from "./documentTags";
 import { assignedProductMenu, assignedProductPrinter, missingProductPhoto, missingProductPrice } from "./productCatalogPredicates";
+import { productTypeCodes, type ProductType } from "../../../shared/productTypes";
 
 type Row = Record<string, unknown>;
 const sortColumns: Record<string, string> = {
@@ -90,6 +91,12 @@ export async function readAdminProducts(
     return bad("Invalid product sort");
   const filters = ["p.business_id=?", "p.deleted_at IS NULL"],
     values: unknown[] = [business];
+  const productType = params.get("product_type") || "";
+  if (productType) {
+    if (!productTypeCodes.includes(productType as ProductType)) return bad("Invalid product type filter");
+    filters.push("p.product_type=?");
+    values.push(productType);
+  }
   for (const [param, column] of [
     ["active", "is_active"],
     ["allow_sale", "allow_sale"],
@@ -204,6 +211,7 @@ export async function readAdminProducts(
       `${cte} SELECT p.id,p.code,COALESCE(NULLIF(p.name_km,''),p.name) AS name,p.name_km AS nameKm,p.name_en AS nameEn,p.name_zh AS nameZh,
       p.category_id AS categoryId,COALESCE(NULLIF(c.name_km,''),c.name) AS categoryName,p.revenue_group AS revenueGroup,p.unit,p.price_cents AS priceCents,
       p.is_active AS isActive,p.allow_sale AS allowSale,p.is_available AS isAvailable,p.is_featured AS isFeatured,
+      p.product_type AS productType,p.service_duration_min AS serviceDurationMin,
       p.require_select_employee AS requireSelectEmployee,p.image_url AS imageUrl,m.object_key AS imageObjectKey,
       p.created_at AS createdAt,p.updated_at AS updatedAt FROM products p
       LEFT JOIN categories c ON c.id=p.category_id AND c.business_id=p.business_id

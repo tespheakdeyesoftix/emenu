@@ -32,11 +32,12 @@ const {
 const scope = { businessId: "business-a", branchIds: ["a"] };
 
 test("employee navigation puts attendance below the list and keeps configuration in settings", () => {
-  const [directory, attendance, settings] = controlModuleSections("employees");
+  const [directory, attendance, payroll, settings] = controlModuleSections("employees");
   assert.equal(directory.at(-1), "employees");
   assert.deepEqual(attendance, ["employeeAttendance", "employeeShiftAssignments", "employeeLeaveRequests"]);
-  assert.deepEqual(settings.slice(-3), ["employeeShiftSettings", "employeeSpaCommissionRates", "employeeLeaveTypes"]);
-  assert.deepEqual(controlModuleSections("employees", page => !settings.includes(page)), [directory, attendance]);
+  assert.deepEqual(payroll, ["employeePayroll", "employeeSalaryAdvances"]);
+  assert.deepEqual(settings.slice(-4), ["employeeShiftSettings", "employeeSpaCommissionRates", "employeeLeaveTypes", "employeeSalaryComponents"]);
+  assert.deepEqual(controlModuleSections("employees", page => !settings.includes(page)), [directory, attendance, payroll]);
 });
 function fixture() {
   const db = new DatabaseSync(":memory:");

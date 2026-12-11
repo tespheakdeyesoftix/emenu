@@ -67,6 +67,7 @@ const recordColumns = {
   joinDate: "join_date",
   status: "status",
   allowPosAssignment: "allow_pos_assignment",
+  allowPayrollGeneration: "allow_payroll_generation",
   separationDate: "separation_date",
   separationReasonId: "separation_reason_id",
   separationNote: "separation_note",
@@ -77,10 +78,11 @@ const recordColumns = {
 type RecordKey = keyof typeof recordColumns;
 const recordKeys = Object.keys(recordColumns) as RecordKey[];
 type RecordValues = Record<
-  Exclude<RecordKey, "allowPosAssignment">,
+  Exclude<RecordKey, "allowPosAssignment" | "allowPayrollGeneration">,
   string | null
 > & {
   allowPosAssignment: 0 | 1;
+  allowPayrollGeneration: 0 | 1;
 };
 export type StoredEmployee = RecordValues & {
   id: string;
@@ -219,6 +221,7 @@ export async function employeeProfile(
     employeeName: fields.employeeName!,
     status: fields.status as EmployeeListRow["status"],
     allowPosAssignment: Boolean(fields.allowPosAssignment),
+    allowPayrollGeneration: Boolean(fields.allowPayrollGeneration),
     branchIds: JSON.parse(branchIdsJson),
     canEdit,
     reportsTo,
@@ -470,6 +473,9 @@ function employeeValues(
   const allowPosAssignment = Object.hasOwn(body, "allowPosAssignment")
     ? boolean(body.allowPosAssignment, "allow POS assignment")
     : prior?.allowPosAssignment === 1;
+  const allowPayrollGeneration = Object.hasOwn(body, "allowPayrollGeneration")
+    ? boolean(body.allowPayrollGeneration, "allow payroll generation")
+    : (prior?.allowPayrollGeneration ?? 1) === 1;
   const separationDate =
     status === "separated"
       ? date(value("separationDate"), "separation date")
@@ -501,6 +507,7 @@ function employeeValues(
     joinDate,
     status,
     allowPosAssignment: allowPosAssignment ? 1 : 0,
+    allowPayrollGeneration: allowPayrollGeneration ? 1 : 0,
     separationDate,
     separationReasonId:
       status === "separated"
@@ -834,6 +841,8 @@ export async function deleteEmployee(
     "SELECT 1 FROM employee WHERE business_id=? AND reports_to_employee_id=?";
   const commissions =
     "SELECT 1 FROM sale_product_commission WHERE business_id=? AND employee_id=?";
+  const payroll =
+    "SELECT 1 FROM payroll_payslip WHERE business_id=? AND employee_id=? UNION ALL SELECT 1 FROM employee_salary_advance WHERE business_id=? AND employee_id=?";
   const history = `SELECT 1 FROM attendance WHERE business_id=?1 AND employee_id=?2
     UNION ALL SELECT 1 FROM leave_request WHERE business_id=?1 AND employee_id=?2 LIMIT 1`;
   if (await sql(db, history, actor.businessId, employee.id).first())
@@ -844,11 +853,15 @@ export async function deleteEmployee(
   const removed = await sql(
     db,
     `DELETE FROM employee WHERE business_id=? AND id=? AND revision=?
-      AND ${employeeWriteAccess()} AND NOT EXISTS (${reports}) AND NOT EXISTS (${commissions})`,
+      AND ${employeeWriteAccess()} AND NOT EXISTS (${reports}) AND NOT EXISTS (${commissions}) AND NOT EXISTS (${payroll})`,
     actor.businessId,
     employee.id,
     expectedRevision,
     ...accessBindings(actor, employee.id),
+    actor.businessId,
+    employee.id,
+    actor.businessId,
+    employee.id,
     actor.businessId,
     employee.id,
     actor.businessId,
@@ -860,6 +873,20 @@ export async function deleteEmployee(
     conflict(
       "Employees with recorded commissions can be marked inactive or separated.",
       "EMPLOYEE_HAS_COMMISSIONS",
+    );
+  if (
+    await sql(
+      db,
+      payroll,
+      actor.businessId,
+      employee.id,
+      actor.businessId,
+      employee.id,
+    ).first()
+  )
+    conflict(
+      "Employees with payroll history can be marked inactive or separated.",
+      "EMPLOYEE_HAS_PAYROLL",
     );
   if (await sql(db, reports, actor.businessId, employee.id).first())
     conflict(

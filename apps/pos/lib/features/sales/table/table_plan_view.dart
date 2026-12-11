@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/seating_labels.dart';
 import '../../../core/pos_api.dart';
 import '../../../shared/empty_state_widget.dart';
 import '../../../shared/mobile_pull_to_refresh.dart';
@@ -103,7 +104,7 @@ class GroupedTableCards extends StatelessWidget {
     if (tables.isEmpty && layoutGroups.isEmpty) {
       return EmptyStateWidget(
         icon: Icons.table_restaurant_outlined,
-        title: 'no_tables'.tr,
+        title: context.seatingText('no_tables'),
       );
     }
     final colors = configuredColors;
@@ -112,7 +113,7 @@ class GroupedTableCards extends StatelessWidget {
       for (final group in layoutGroups) group.id: group.name,
       for (final table in tables)
         table['group_id'] as String? ?? '':
-            table['group_name'] as String? ?? 'tables'.tr,
+            table['group_name'] as String? ?? context.seatingText('tables'),
     };
     final groupIds = groups.keys.toList();
     final initialIndex = groupIds.indexOf(initialGroupId ?? groupIds.first);

@@ -1,8 +1,8 @@
 import 'dart:math';
 
 import 'package:flutter/material.dart';
-import 'package:get/get.dart';
 
+import '../../../shared/seating_labels.dart';
 import '../table_plan_models.dart';
 
 class TablePlanGroupChips extends StatelessWidget {
@@ -87,7 +87,7 @@ class TablePlanGroupChips extends StatelessWidget {
               child: ActionChip(
                 key: const ValueKey('table-plan-add-group'),
                 avatar: const Icon(Icons.add, size: 18),
-                label: Text('table_group_add'.tr),
+                label: Text(context.seatingText('table_group_add')),
                 onPressed: onAdd,
               ),
             )

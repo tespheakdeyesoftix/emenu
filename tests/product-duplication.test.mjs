@@ -24,6 +24,7 @@ function source() {
     draft: {
       id: 'original', createdAt: '2026-12-10', code: 'D0001', nameKm: 'Coffee', nameEn: 'Coffee', nameZh: '',
       categoryId: 'drinks', revenueGroup: 'beverages', unit: 'Cup', priceCents: 200,
+      productType: 'service', serviceDurationMin: 60,
       tagIds: ['popular'], description: 'Rich coffee',
       portions: [{ id: 'small', labelKm: 'Small', priceCents: 200 }],
       modifierGroups: [{ id: 'extras', options: [{ id: 'milk', labelKm: 'Milk' }] }],
@@ -44,6 +45,8 @@ test('default duplication clears product identity and images while retaining con
   assert.equal(copy.draft.createdAt, undefined);
   assert.equal(copy.draft.categoryId, 'drinks');
   assert.equal(copy.draft.priceCents, 200);
+  assert.equal(copy.draft.productType, 'service');
+  assert.equal(copy.draft.serviceDurationMin, 60);
   assert.equal(copy.draft.allowSale, true);
   assert.equal(copy.draft.isAvailable, false);
   assert.deepEqual(copy.draft.images, []);

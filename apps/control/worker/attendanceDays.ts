@@ -1,6 +1,14 @@
 import { bookingDateAt } from "../../../shared/booking";
 import { localInstant } from "../../../shared/bookingTime";
 import {
+  approvedAttendanceLeave,
+  approvedFullDayLeave,
+  recordedAttendanceAbsent,
+  recordedAttendanceAbsentWith,
+  recordedAttendanceDayOff,
+  recordedAttendancePresent,
+} from "./attendanceStatusSql";
+import {
   activeShiftIds,
   scheduledAssignments,
 } from "./employeeShiftAssignments";
@@ -15,8 +23,15 @@ import {
   type AttendancePunch,
   type AttendanceShift,
   type AttendanceStatus,
+  type AttendanceSummary,
   type EmployeeTodayAttendance,
+  type PayrollAttendanceCounts,
+  type PayrollAttendanceMonth,
 } from "../../../shared/employeeAttendance";
+import type {
+  PayrollPayslip,
+  PayrollRun,
+} from "../../../shared/employeePayroll";
 import {
   attendanceBranches,
   attendancePage,
@@ -116,25 +131,28 @@ function punchSummary(punches: AttendancePunch[]) {
   return { workedMinutes: minutes, missingCheckout: Boolean(checkIn) };
 }
 
-async function readDayRecords(
+async function readAttendanceRecords(
   { raw, actor }: AttendanceContext,
   branchId: string,
-  workDate: string,
+  workDates: string[],
   employeeIds: string[],
   includeLogs = true,
 ) {
-  const dateBindings = [actor.businessId, branchId, workDate];
-  const ids = JSON.stringify(employeeIds);
+  const bindings = [
+    actor.businessId,
+    branchId,
+    JSON.stringify(workDates),
+    JSON.stringify(employeeIds),
+  ];
   const dayFilter =
-    "a.business_id=? AND a.branch_id=? AND a.work_date=? AND a.employee_id IN (SELECT value FROM json_each(?))";
+    "a.business_id=?1 AND a.branch_id=?2 AND a.work_date IN (SELECT value FROM json_each(?3)) AND a.employee_id IN (SELECT value FROM json_each(?4))";
   const [days, shifts, leave, logs] = await raw.batch([
     sql(
       raw,
-      `SELECT a.id,a.employee_id AS employeeId,a.revision,a.day_off AS dayOff,a.note,
+      `SELECT a.work_date AS workDate,a.id,a.employee_id AS employeeId,a.revision,a.day_off AS dayOff,a.note,
       a.check_in_time AS checkInTime,a.check_out_time AS checkOutTime,a.is_late_check_in AS isLateCheckIn,a.is_early_check_out AS isEarlyCheckOut
       FROM attendance a WHERE ${dayFilter}`,
-      ...dateBindings,
-      ids,
+      ...bindings,
     ),
     sql(
       raw,
@@ -143,18 +161,16 @@ async function readDayRecords(
       s.note,s.attendance_id AS attendanceId,s.is_recorded AS isRecorded
       FROM attendance_shift s JOIN attendance a ON a.business_id=s.business_id AND a.id=s.attendance_id
       WHERE ${dayFilter} ORDER BY s.scheduled_start_at,s.shift_id`,
-      ...dateBindings,
-      ids,
+      ...bindings,
     ),
     sql(
       raw,
-      `SELECT r.employee_id AS employeeId,r.shift_id AS shiftId,r.shift_name AS shiftName FROM leave_request r
+      `SELECT d.value AS workDate,r.employee_id AS employeeId,r.shift_id AS shiftId,r.shift_name AS shiftName FROM leave_request r
       JOIN leave_request_branches b ON b.business_id=r.business_id AND b.leave_request_id=r.id
-      WHERE r.business_id=? AND b.branch_id=? AND r.from_date<=? AND r.to_date>=? AND r.status='approved'
-      AND r.employee_id IN (SELECT value FROM json_each(?))`,
-      ...dateBindings,
-      workDate,
-      ids,
+      JOIN json_each(?3) d ON d.value BETWEEN r.from_date AND r.to_date
+      WHERE r.business_id=?1 AND b.branch_id=?2 AND r.status='approved'
+      AND r.employee_id IN (SELECT value FROM json_each(?4))`,
+      ...bindings,
     ),
     ...(includeLogs
       ? [
@@ -164,26 +180,52 @@ async function readDayRecords(
       l.recorded_by_user_id AS recordedByUserId,l.created_at AS createdAt,l.correction_of_id AS correctionOfId,l.note,l.attendance_id AS attendanceId
       FROM attendance_log l JOIN attendance a ON a.business_id=l.business_id AND a.id=l.attendance_id
       WHERE ${dayFilter} ORDER BY l.created_at,l.rowid`,
-            ...dateBindings,
-            ids,
+            ...bindings,
           ),
         ]
       : []),
   ]);
-  return {
+  const daysByDate = groupBy(
+    days.results as (DailyRecord & { workDate: string })[],
+    (day) => day.workDate,
+  );
+  const leaveByDate = groupBy(
+    leave.results as (LeaveCoverage & { workDate: string })[],
+    (item) => item.workDate,
+  );
+  const shiftsByAttendance = groupBy(
+    shifts.results as StoredShift[],
+    (shift) => shift.attendanceId,
+  );
+  const logsByAttendance = groupBy(
+    (logs?.results ?? []) as StoredLog[],
+    (log) => log.attendanceId,
+  );
+  return (workDate: string) => ({
     days: new Map(
-      (days.results as DailyRecord[]).map((day) => [day.employeeId, day]),
+      (daysByDate.get(workDate) ?? []).map((day) => [day.employeeId, day]),
     ),
-    shifts: groupBy(
-      shifts.results as StoredShift[],
-      (shift) => shift.attendanceId,
-    ),
-    logs: groupBy(
-      (logs?.results ?? []) as StoredLog[],
-      (log) => log.attendanceId,
-    ),
-    leave: groupBy(leave.results as LeaveCoverage[], (item) => item.employeeId),
-  };
+    shifts: shiftsByAttendance,
+    logs: logsByAttendance,
+    leave: groupBy(leaveByDate.get(workDate) ?? [], (item) => item.employeeId),
+  });
+}
+
+async function readDayRecords(
+  context: AttendanceContext,
+  branchId: string,
+  workDate: string,
+  employeeIds: string[],
+  includeLogs: boolean,
+) {
+  const records = await readAttendanceRecords(
+    context,
+    branchId,
+    [workDate],
+    employeeIds,
+    includeLogs,
+  );
+  return records(workDate);
 }
 
 function coverageOf(items: LeaveCoverage[] = []) {
@@ -201,13 +243,8 @@ const assigned = `EXISTS (SELECT 1 FROM employee_branches eb WHERE eb.business_i
 const isPastWorkDate = (workDate: string, timezone: string) =>
   workDate < bookingDateAt(Date.now(), timezone);
 
-const approvedLeave = `WITH approved_leave AS (
-    SELECT r.employee_id,r.shift_id,r.shift_name FROM leave_request r
-    JOIN leave_request_branches b ON b.business_id=r.business_id AND b.leave_request_id=r.id
-    WHERE r.business_id=?1 AND b.branch_id=?2 AND r.from_date<=?3 AND r.to_date>=?3 AND r.status='approved'
-  )`;
 function attendanceStatusQuery(oneEmployee = false) {
-  return `${approvedLeave}, scheduled_shifts AS (
+  return `${approvedAttendanceLeave}, scheduled_shifts AS (
     SELECT DISTINCT s.employee_id,s.shift_id FROM employee_shift_assignment s
     WHERE s.business_id=?1 AND s.branch_id=?2 AND ${scheduledAssignments("?3", "?4")}${oneEmployee ? " AND s.employee_id=?5" : ""}
   ), attendance_status AS (
@@ -216,15 +253,14 @@ function attendanceStatusQuery(oneEmployee = false) {
       (SELECT json_group_array(q.shift_id ORDER BY q.shift_id) FROM scheduled_shifts q WHERE q.employee_id=e.id) AS schedule,
       CASE
         WHEN a.day_off=1 THEN 'day_off'
-        WHEN EXISTS (SELECT 1 FROM attendance_shift s WHERE s.business_id=e.business_id AND s.attendance_id=a.id AND s.is_recorded=1 AND s.status='present') THEN 'present'
-        WHEN EXISTS (SELECT 1 FROM approved_leave l WHERE l.employee_id=e.id AND l.shift_id IS NULL)
+        WHEN ${recordedAttendancePresent} THEN 'present'
+        WHEN ${approvedFullDayLeave}
           AND (a.id IS NOT NULL OR EXISTS (SELECT 1 FROM scheduled_shifts q WHERE q.employee_id=e.id)) THEN 'on_leave'
-        WHEN EXISTS (SELECT 1 FROM attendance_shift s WHERE s.business_id=e.business_id AND s.attendance_id=a.id AND s.is_recorded=1 AND s.day_off=0
-          AND NOT EXISTS (SELECT 1 FROM approved_leave l WHERE l.employee_id=e.id AND l.shift_id=s.shift_id)) THEN 'absent'
+        WHEN ${recordedAttendanceAbsent} THEN 'absent'
         WHEN EXISTS (SELECT 1 FROM approved_leave l WHERE l.employee_id=e.id AND (
           EXISTS (SELECT 1 FROM scheduled_shifts q WHERE q.employee_id=e.id AND q.shift_id=l.shift_id)
           OR EXISTS (SELECT 1 FROM attendance_shift s WHERE s.business_id=e.business_id AND s.attendance_id=a.id AND s.is_recorded=1 AND s.shift_id=l.shift_id))) THEN 'on_leave'
-        WHEN EXISTS (SELECT 1 FROM attendance_shift s WHERE s.business_id=e.business_id AND s.attendance_id=a.id AND s.is_recorded=1 AND s.day_off=1) THEN 'day_off'
+        WHEN ${recordedAttendanceDayOff} THEN 'day_off'
         WHEN EXISTS (SELECT 1 FROM scheduled_shifts q WHERE q.employee_id=e.id) THEN 'unmarked'
         ELSE 'not_scheduled'
       END AS status
@@ -279,6 +315,249 @@ export async function employeeTodayAttendance(
   } satisfies EmployeeTodayAttendance);
 }
 
+function emptyAttendanceCounts(): AttendanceDayPage["counts"] {
+  return {
+    present: 0,
+    absent: 0,
+    day_off: 0,
+    on_leave: 0,
+    unmarked: 0,
+    not_scheduled: 0,
+    total: 0,
+  };
+}
+
+export async function summarizeAttendance(
+  url: URL,
+  context: AttendanceContext,
+) {
+  const { raw, actor } = context;
+  const branchId = url.searchParams.get("branchId");
+  const branches = branchId
+    ? [await chooseAttendanceBranch(context, branchId)]
+    : (await attendanceBranches(context)).filter((branch) => branch.isActive);
+  const workDate = bookingDateAt(Date.now(), actor.timezone);
+  const counts = emptyAttendanceCounts();
+  if (branches.length) {
+    const query = `${attendanceStatusQuery()} SELECT status,COUNT(*) AS count FROM attendance_status GROUP BY status`;
+    const results = await raw.batch<{
+      status: AttendanceStatus;
+      count: number;
+    }>(
+      branches.map((branch) =>
+        sql(
+          raw,
+          query,
+          actor.businessId,
+          branch.id,
+          workDate,
+          activeShiftIds(branch),
+        ),
+      ),
+    );
+    for (const branch of results) {
+      for (const { status, count } of branch.results) {
+        counts[status] += count;
+        counts.total += count;
+      }
+    }
+  }
+  return respond({
+    workDate,
+    branchCount: branches.length,
+    counts,
+  } satisfies AttendanceSummary);
+}
+
+export async function payrollAttendanceCounts(
+  { raw, actor }: AttendanceContext,
+  run: PayrollRun,
+) {
+  const approvedLeave = `SELECT 1 FROM leave_request r JOIN leave_request_branches b
+    ON b.business_id=r.business_id AND b.leave_request_id=r.id AND b.branch_id=a.branch_id
+    WHERE r.business_id=a.business_id AND r.employee_id=a.employee_id AND r.status='approved'
+      AND r.from_date<=a.work_date AND r.to_date>=a.work_date`;
+  const absent = recordedAttendanceAbsentWith(
+    `EXISTS (${approvedLeave} AND r.shift_id=s.shift_id)`,
+  );
+  const { results } = await sql(
+    raw,
+    `WITH marked AS (
+    SELECT p.id,CASE WHEN a.day_off=1 THEN 'day_off'
+      WHEN ${recordedAttendancePresent} THEN 'present'
+      WHEN EXISTS (${approvedLeave} AND r.shift_id IS NULL) THEN 'on_leave'
+      WHEN ${absent} THEN 'absent' END AS status
+    FROM payroll_payslip p JOIN employee e ON e.business_id=p.business_id AND e.id=p.employee_id
+    JOIN attendance a ON a.business_id=p.business_id AND a.employee_id=p.employee_id AND a.branch_id=p.branch_id
+      AND a.work_date>=?3 AND a.work_date<?4 WHERE p.business_id=?1 AND p.run_id=?2
+  ) SELECT id,sum(status IS 'present') AS present,sum(status IS 'absent') AS absent FROM marked GROUP BY id`,
+    actor.businessId,
+    run.id,
+    run.periodStart,
+    run.periodEnd,
+  ).all<{ id: string; present: number; absent: number }>();
+  return respond(
+    Object.fromEntries(
+      results.map(({ id, ...counts }) => [id, counts]),
+    ) satisfies PayrollAttendanceCounts,
+  );
+}
+
+export async function payrollAttendanceMonth(
+  context: AttendanceContext,
+  run: PayrollRun,
+  payslip: PayrollPayslip,
+) {
+  const { raw, actor, readOnly } = context;
+  const branch = await chooseAttendanceBranch(context, payslip.branchId);
+  const templates = shiftsIn(branch.encoded);
+  const activeTemplates = branch.isActive
+    ? templates.filter(({ isActive }) => isActive)
+    : [];
+  const dates: string[] = [];
+  for (let date = run.periodStart; date < run.periodEnd; date = nextDate(date))
+    dates.push(date);
+  const dateBindings = [
+    actor.businessId,
+    branch.id,
+    payslip.employeeId,
+    run.periodStart,
+    run.periodEnd,
+  ] as const;
+  const dailyScope =
+    "a.business_id=?1 AND a.branch_id=?2 AND a.employee_id=?3 AND a.work_date>=?4 AND a.work_date<?5";
+  const [statusRows, [attendance, recorded, leave]] = await Promise.all([
+    raw.batch<{
+      schedule: string;
+      activeAssignment: number;
+      status: AttendanceStatus;
+    }>(
+      dates.map((date) =>
+        sql(
+          raw,
+          `${attendanceStatusQuery(true)} SELECT schedule,activeAssignment,status FROM attendance_status`,
+          actor.businessId,
+          branch.id,
+          date,
+          activeShiftIds(branch),
+          payslip.employeeId,
+        ),
+      ),
+    ),
+    raw.batch([
+      sql(
+        raw,
+        `SELECT a.work_date AS date,a.id,a.revision,a.day_off AS dayOff,a.note FROM attendance a WHERE ${dailyScope}`,
+        ...dateBindings,
+      ),
+      sql(
+        raw,
+        `SELECT s.id,s.attendance_id AS attendanceId,s.shift_id AS shiftId,s.shift_name AS name,
+        s.scheduled_start_at AS scheduledStartAt,s.scheduled_end_at AS scheduledEndAt,
+        CASE WHEN s.day_off=1 THEN 'day_off' ELSE s.status END AS status,s.note
+        FROM attendance_shift s JOIN attendance a ON a.business_id=s.business_id AND a.id=s.attendance_id
+        WHERE ${dailyScope} AND s.is_recorded=1 ORDER BY s.scheduled_start_at,s.shift_id`,
+        ...dateBindings,
+      ),
+      sql(
+        raw,
+        `SELECT r.employee_id AS employeeId,r.shift_id AS shiftId,r.shift_name AS shiftName,r.from_date AS fromDate,r.to_date AS toDate
+        FROM leave_request r JOIN leave_request_branches b ON b.business_id=r.business_id AND b.leave_request_id=r.id
+        WHERE r.business_id=?1 AND b.branch_id=?2 AND r.employee_id=?3 AND r.to_date>=?4 AND r.from_date<?5 AND r.status='approved'`,
+        ...dateBindings,
+      ),
+    ]),
+  ]);
+  const byDate = new Map(
+    (
+      attendance.results as (Pick<
+        DailyRecord,
+        "id" | "revision" | "dayOff" | "note"
+      > & { date: string })[]
+    ).map((row) => [row.date, row]),
+  );
+  const byDay = groupBy(
+    recorded.results as Omit<StoredShift, "isRecorded">[],
+    (row) => row.attendanceId,
+  );
+  const leaveRows = leave.results as (LeaveCoverage & {
+    fromDate: string;
+    toDate: string;
+  })[];
+  const columns = new Map(
+    templates
+      .filter(({ isActive }) => isActive)
+      .map((shift) => [
+        shift.id,
+        { id: shift.id, name: shift.name, isActive: Boolean(branch.isActive) },
+      ]),
+  );
+  const days: PayrollAttendanceMonth["days"] = dates.map((date, index) => {
+    const att = byDate.get(date);
+    const status = statusRows[index].results[0];
+    const scheduledShiftIds: string[] = JSON.parse(status?.schedule ?? "[]");
+    const coverage = coverageOf(
+      leaveRows.filter(
+        ({ fromDate, toDate }) => fromDate <= date && toDate >= date,
+      ),
+    );
+    const shifts = (byDay.get(att?.id ?? "") ?? []).map(
+      ({ attendanceId, ...shift }) => ({
+        ...shift,
+        punches: [],
+        workedMinutes: 0,
+        missingCheckout: false,
+      }),
+    );
+    for (const { shiftId, name } of shifts)
+      if (!columns.has(shiftId))
+        columns.set(shiftId, { id: shiftId, name, isActive: false });
+    for (const item of coverage.shifts)
+      if (!columns.has(item.id))
+        columns.set(item.id, { ...item, isActive: false });
+    const canBackfill =
+      !readOnly &&
+      activeTemplates.length > 0 &&
+      Boolean(status?.activeAssignment) &&
+      isPastWorkDate(date, actor.timezone);
+    return {
+      date,
+      day: {
+        employee: {
+          id: payslip.employeeId,
+          name: payslip.employeeName,
+          code: payslip.employeeCode,
+          hasPhoto: payslip.hasPhoto,
+        },
+        status: status?.status ?? "not_scheduled",
+        revision: att?.revision ?? null,
+        canEdit:
+          !readOnly &&
+          Boolean(
+            att || (scheduledShiftIds.length && branch.isActive) || canBackfill,
+          ),
+        canBackfill,
+        shifts,
+        scheduledShiftIds,
+        dayOff: Boolean(att?.dayOff),
+        note: att?.note ?? null,
+        onLeaveAllDay: coverage.allDay,
+        onLeaveShifts: coverage.shifts,
+        checkInTime: null,
+        checkOutTime: null,
+        isLateCheckIn: null,
+        isEarlyCheckOut: null,
+        history: [],
+      },
+    };
+  });
+  return respond({
+    templates: activeTemplates,
+    shiftColumns: [...columns.values()],
+    days,
+  } satisfies PayrollAttendanceMonth);
+}
+
 export async function listAttendanceDays(url: URL, context: AttendanceContext) {
   const { raw, actor, readOnly } = context;
   const branch = await chooseAttendanceBranch(
@@ -325,7 +604,7 @@ export async function listAttendanceDays(url: URL, context: AttendanceContext) {
     ),
     sql(
       raw,
-      `${approvedLeave} SELECT id,MIN(name) AS name FROM (
+      `${approvedAttendanceLeave} SELECT id,MIN(name) AS name FROM (
       SELECT s.shift_id AS id,s.shift_name AS name FROM attendance_shift s
       JOIN attendance a ON a.business_id=s.business_id AND a.id=s.attendance_id
       WHERE a.business_id=?1 AND a.branch_id=?2 AND a.work_date=?3 AND s.is_recorded=1
@@ -405,15 +684,7 @@ export async function listAttendanceDays(url: URL, context: AttendanceContext) {
       };
     },
   );
-  const counts = {
-    present: 0,
-    absent: 0,
-    day_off: 0,
-    on_leave: 0,
-    unmarked: 0,
-    not_scheduled: 0,
-    total: 0,
-  };
+  const counts = emptyAttendanceCounts();
   let total = 0;
   for (const group of summary.results as {
     status: AttendanceStatus;
@@ -626,20 +897,58 @@ function dailyPunches(shifts: EditedShift[]) {
   };
 }
 
-export async function saveAttendanceDays(
-  request: Request,
+async function readAttendanceWriteData(
   context: AttendanceContext,
-  bulk: boolean,
+  branch: AttendanceBranch,
+  workDates: string[],
+  employeeIds: string[],
 ) {
   const { raw, actor } = context;
-  const body = await bodyOf(request);
-  const version = await attendanceRevision(context);
-  const branch = await chooseAttendanceBranch(
-    context,
-    body.branchId,
-    !body.branchId,
-  );
-  const workDate = dateValue(body.workDate);
+  const ids = JSON.stringify(employeeIds);
+  const [records, schedules, activeAssignments] = await Promise.all([
+    readAttendanceRecords(context, branch.id, workDates, employeeIds),
+    sql(
+      raw,
+      `SELECT DISTINCT d.value AS workDate,s.employee_id AS employeeId,s.shift_id AS shiftId FROM employee_shift_assignment s
+      JOIN json_each(?3) d ON ${scheduledAssignments("d.value", "?5")}
+      WHERE s.business_id=?1 AND s.branch_id=?2 AND s.employee_id IN (SELECT value FROM json_each(?4))`,
+      actor.businessId,
+      branch.id,
+      JSON.stringify(workDates),
+      ids,
+      activeShiftIds(branch),
+    ).all<{ workDate: string; employeeId: string; shiftId: string }>(),
+    sql(
+      raw,
+      `SELECT e.id FROM employee e WHERE e.business_id=? AND e.status='active'
+      AND e.id IN (SELECT value FROM json_each(?)) AND ${assigned}`,
+      actor.businessId,
+      ids,
+      branch.id,
+    ).all<{ id: string }>(),
+  ]);
+  return {
+    records,
+    schedulesByDate: groupBy(schedules.results, (row) => row.workDate),
+    activeAssignments: new Set(activeAssignments.results.map(({ id }) => id)),
+  };
+}
+
+type AttendanceInput = {
+  employeeId: string;
+  revision: unknown;
+  bulkUpdate: ReturnType<typeof readBulkMarks> | null;
+};
+
+function planAttendanceWrite(
+  { actor }: AttendanceContext,
+  branch: AttendanceBranch,
+  workDate: string,
+  body: Record<string, unknown>,
+  bulk: boolean,
+  inputs: AttendanceInput[],
+  data: Awaited<ReturnType<typeof readAttendanceWriteData>>,
+) {
   const perEmployee =
     bulk && body.shiftMarks === undefined && body.mark === undefined;
   const marksOnly =
@@ -649,37 +958,11 @@ export async function saveAttendanceDays(
     marksOnly &&
     branch.isActive &&
     isPastWorkDate(workDate, actor.timezone);
-  const commonMarks = bulk && !perEmployee ? readBulkMarks(body) : null;
-  const inputs = (
-    bulk ? list(body.records, "employees", 100).map(object) : [body]
-  ).map((input) => ({
-    employeeId: recordId(input.employeeId, "employee"),
-    revision: input.revision ?? null,
-    bulkUpdate: perEmployee
-      ? readBulkMarks({
-          shiftMarks: list(input.shiftMarks, "shift marks", 100),
-        })
-      : commonMarks,
-  }));
   const employeeIds = inputs.map((input) => input.employeeId);
-  if (!inputs.length || new Set(employeeIds).size !== inputs.length)
-    invalid("Select distinct employees.");
-  const [records, schedules] = await Promise.all([
-    readDayRecords(context, branch.id, workDate, employeeIds),
-    sql(
-      raw,
-      `SELECT DISTINCT s.employee_id AS employeeId,s.shift_id AS shiftId FROM employee_shift_assignment s
-      WHERE s.business_id=?1 AND s.branch_id=?2 AND s.employee_id IN (SELECT value FROM json_each(?4))
-        AND ${scheduledAssignments("?3", "?5")}`,
-      actor.businessId,
-      branch.id,
-      workDate,
-      JSON.stringify(employeeIds),
-      activeShiftIds(branch),
-    ).all<{ employeeId: string; shiftId: string }>(),
-  ]);
+  const records = data.records(workDate);
+  const { activeAssignments } = data;
   const scheduleByEmployee = groupBy(
-    schedules.results,
+    data.schedulesByDate.get(workDate) ?? [],
     (row) => row.employeeId,
   );
   const newRecords = employeeIds.filter((id) => !records.days.has(id));
@@ -687,21 +970,6 @@ export async function saveAttendanceDays(
     missing("Employee assignment at this active branch");
   const needsAssignment = newRecords.filter(
     (id) => !scheduleByEmployee.has(id),
-  );
-  const checkAssignments = allowBackfill ? employeeIds : needsAssignment;
-  const activeAssignments = new Set(
-    checkAssignments.length
-      ? (
-          await sql(
-            raw,
-            `SELECT e.id FROM employee e WHERE e.business_id=? AND e.status='active'
-          AND e.id IN (SELECT value FROM json_each(?)) AND ${assigned}`,
-            actor.businessId,
-            JSON.stringify(checkAssignments),
-            branch.id,
-          ).all<{ id: string }>()
-        ).results.map(({ id }) => id)
-      : [],
   );
   if (needsAssignment.some((id) => !activeAssignments.has(id)))
     missing("Employee assignment at this active branch");
@@ -838,6 +1106,7 @@ export async function saveAttendanceDays(
     return {
       id,
       employeeId: input.employeeId,
+      workDate,
       revision: newId("rev"),
       dayOff,
       note: bulk
@@ -846,7 +1115,22 @@ export async function saveAttendanceDays(
       ...dailyPunches(edited),
     };
   });
+  return { days, allShifts, allLogs, requiredAssignments };
+}
 
+async function commitAttendanceWrites(
+  context: AttendanceContext,
+  version: number | null,
+  branch: AttendanceBranch,
+  plans: ReturnType<typeof planAttendanceWrite>[],
+) {
+  const { raw, actor } = context;
+  const days = plans.flatMap((plan) => plan.days);
+  const allShifts = plans.flatMap((plan) => plan.allShifts);
+  const allLogs = plans.flatMap((plan) => plan.allLogs);
+  const requiredAssignments = new Set(
+    plans.flatMap((plan) => [...plan.requiredAssignments]),
+  );
   await commitAttendance(
     context,
     version,
@@ -856,14 +1140,13 @@ export async function saveAttendanceDays(
         raw,
         `INSERT INTO attendance(id,business_id,employee_id,branch_id,work_date,day_off,check_in_time,check_out_time,
       is_late_check_in,is_early_check_out,note,revision,created_by_user_id,updated_by_user_id)
-      SELECT value->>'id',?,value->>'employeeId',?,?,value->>'dayOff',value->>'checkInTime',value->>'checkOutTime',
+      SELECT value->>'id',?,value->>'employeeId',?,value->>'workDate',value->>'dayOff',value->>'checkInTime',value->>'checkOutTime',
         value->>'isLateCheckIn',value->>'isEarlyCheckOut',value->>'note',value->>'revision',?,? FROM json_each(?) WHERE true
       ON CONFLICT(id) DO UPDATE SET day_off=excluded.day_off,check_in_time=excluded.check_in_time,check_out_time=excluded.check_out_time,
         is_late_check_in=excluded.is_late_check_in,is_early_check_out=excluded.is_early_check_out,note=excluded.note,
         revision=excluded.revision,updated_by_user_id=excluded.updated_by_user_id,updated_at=CURRENT_TIMESTAMP`,
         actor.businessId,
         branch.id,
-        workDate,
         actor.userId,
         actor.userId,
         JSON.stringify(days),
@@ -904,4 +1187,85 @@ export async function saveAttendanceDays(
     ],
   );
   return respond({ saved: days.length });
+}
+
+export async function saveAttendanceDays(
+  request: Request,
+  context: AttendanceContext,
+  bulk: boolean,
+) {
+  const body = await bodyOf(request);
+  const version = await attendanceRevision(context);
+  const branch = await chooseAttendanceBranch(
+    context,
+    body.branchId,
+    !body.branchId,
+  );
+  const workDate = dateValue(body.workDate);
+  const perEmployee =
+    bulk && body.shiftMarks === undefined && body.mark === undefined;
+  const commonMarks = bulk && !perEmployee ? readBulkMarks(body) : null;
+  const inputs = (
+    bulk ? list(body.records, "employees", 100).map(object) : [body]
+  ).map((input) => ({
+    employeeId: recordId(input.employeeId, "employee"),
+    revision: input.revision ?? null,
+    bulkUpdate: perEmployee
+      ? readBulkMarks({ shiftMarks: input.shiftMarks })
+      : commonMarks,
+  }));
+  const employeeIds = inputs.map(({ employeeId }) => employeeId);
+  if (!inputs.length || new Set(employeeIds).size !== inputs.length)
+    invalid("Select distinct employees.");
+  const data = await readAttendanceWriteData(
+    context,
+    branch,
+    [workDate],
+    employeeIds,
+  );
+  return commitAttendanceWrites(context, version, branch, [
+    planAttendanceWrite(context, branch, workDate, body, bulk, inputs, data),
+  ]);
+}
+
+export async function saveAttendanceDates(
+  request: Request,
+  context: AttendanceContext,
+) {
+  const body = await bodyOf(request);
+  const employeeId = recordId(body.employeeId, "employee");
+  const entries = list(body.dates, "work dates", 31).map((value) => {
+    const entry = object(value);
+    return {
+      workDate: dateValue(entry.workDate),
+      revision: entry.revision ?? null,
+    };
+  });
+  const workDates = entries.map(({ workDate }) => workDate);
+  if (!workDates.length || new Set(workDates).size !== workDates.length)
+    invalid("Select distinct work dates.");
+  const bulkUpdate = readBulkMarks({
+    shiftMarks: [{ shiftId: body.shiftId, status: body.status }],
+  });
+  const version = await attendanceRevision(context);
+  const branch = await chooseAttendanceBranch(
+    context,
+    body.branchId,
+    !body.branchId,
+  );
+  const data = await readAttendanceWriteData(context, branch, workDates, [
+    employeeId,
+  ]);
+  const plans = entries.map(({ workDate, revision }) =>
+    planAttendanceWrite(
+      context,
+      branch,
+      workDate,
+      { backfill: true },
+      true,
+      [{ employeeId, revision, bulkUpdate }],
+      data,
+    ),
+  );
+  return commitAttendanceWrites(context, version, branch, plans);
 }

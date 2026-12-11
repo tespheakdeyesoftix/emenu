@@ -7,6 +7,20 @@ export type DuplicateField = {
 };
 export const productDuplicateFields: readonly DuplicateField[] = [
   {
+    key: "productType",
+    group: "details",
+    label: "productService.productType",
+    empty: "standard",
+    copy: true,
+  },
+  {
+    key: "serviceDurationMin",
+    group: "prices",
+    label: "productService.duration",
+    empty: "",
+    copy: true,
+  },
+  {
     key: "nameKm",
     group: "details",
     label: "productBulkEdit.fields.name_km",

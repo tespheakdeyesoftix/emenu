@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../shared/seating_labels.dart';
 import '../register/register_controller.dart';
 import '../table_plan/table_plan_controller.dart';
 import 'manage_binding.dart';
@@ -160,8 +161,8 @@ class _ManageCard extends StatelessWidget {
         ),
         child: Icon(icon),
       ),
-      title: Text(title.tr),
-      subtitle: Text(subtitle.tr),
+      title: Text(context.seatingText(title)),
+      subtitle: Text(context.seatingText(subtitle)),
       trailing: const Icon(Icons.chevron_right),
       onTap: onTap,
     ),

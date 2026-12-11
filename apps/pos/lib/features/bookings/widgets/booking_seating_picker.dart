@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../shared/seating_labels.dart';
 import '../../../shared/surface_card.dart';
 import '../booking_controller.dart';
 import '../booking_model.dart';
@@ -89,8 +90,8 @@ class _BookingSeatingPickerState extends State<BookingSeatingPicker> {
                 BookingTableOption(
                   id,
                   id == booking.primaryTableId
-                      ? booking.primaryTableLabel ?? 'bk_primary_table'.tr
-                      : 'bk_additional_tables'.tr,
+                      ? booking.primaryTableLabel ?? context.seatingText('bk_primary_table')
+                      : context.seatingText('bk_additional_tables'),
                   '',
                   'unavailable',
                 ),
@@ -191,7 +192,7 @@ class _BookingSeatingPickerState extends State<BookingSeatingPicker> {
             children: [
               ListTile(
                 title: Text(
-                  'bk_assign'.tr,
+                  context.seatingText('bk_assign'),
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
                 subtitle: Text('${booking.dateLabel} · ${booking.time}'),
@@ -216,13 +217,13 @@ class _BookingSeatingPickerState extends State<BookingSeatingPicker> {
                         segments: [
                           ButtonSegment(
                             value: false,
-                            label: Text('bk_primary_table'.tr),
+                            label: Text(context.seatingText('bk_primary_table')),
                           ),
                           ButtonSegment(
                             value: true,
                             enabled: primary != null,
                             label: Text(
-                              'bk_additional_count'.trParams({
+                              context.seatingText('bk_additional_count', {
                                 'count': '${extras.length}',
                               }),
                             ),
@@ -244,7 +245,7 @@ class _BookingSeatingPickerState extends State<BookingSeatingPicker> {
                                   extras.clear();
                                   editingExtras = false;
                                 }),
-                          child: Text('bk_unassign_tables'.tr),
+                          child: Text(context.seatingText('bk_unassign_tables')),
                         ),
                     ],
                   ),
@@ -255,7 +256,7 @@ class _BookingSeatingPickerState extends State<BookingSeatingPicker> {
                     enabled: !saving,
                     decoration: InputDecoration(
                       prefixIcon: const Icon(Icons.search),
-                      hintText: 'bk_table_search'.tr,
+                      hintText: context.seatingText('bk_table_search'),
                       isDense: true,
                     ),
                     onChanged: (text) =>
@@ -294,7 +295,7 @@ class _BookingSeatingPickerState extends State<BookingSeatingPicker> {
                               spacing: 8,
                               children: [
                                 Text(
-                                  'bk_seating_not_saved'.tr,
+                                  context.seatingText('bk_seating_not_saved'),
                                   style: Theme.of(context)
                                       .textTheme
                                       .titleMedium,
@@ -313,7 +314,7 @@ class _BookingSeatingPickerState extends State<BookingSeatingPicker> {
                     : loading
                     ? const Center(child: CircularProgressIndicator())
                     : matches.isEmpty
-                    ? Center(child: Text('bk_no_tables_match'.tr))
+                    ? Center(child: Text(context.seatingText('bk_no_tables_match')))
                     : ListView.builder(
                         key: ValueKey(area),
                         padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -362,7 +363,7 @@ class _BookingSeatingPickerState extends State<BookingSeatingPicker> {
                     horizontal: 16,
                     vertical: 8,
                   ),
-                  child: Text('bk_unassign_message'.tr),
+                  child: Text(context.seatingText('bk_unassign_message')),
                 ),
               if (saveIssue != null && loadIssue == null && !blocked)
                 Padding(
@@ -404,12 +405,11 @@ class _BookingSeatingPickerState extends State<BookingSeatingPicker> {
                                 ),
                               )
                             : Text(
-                                (stale
+                                context.seatingText(stale
                                         ? 'bk_reload_booking'
                                         : removing
                                         ? 'bk_unassign_tables'
-                                        : 'bk_save_tables')
-                                    .tr,
+                                        : 'bk_save_tables'),
                               ),
                       ),
                   ],
