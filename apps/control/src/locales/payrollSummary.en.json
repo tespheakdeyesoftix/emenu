@@ -1,0 +1,17 @@
+{
+  "title": "Payroll Summary Report",
+  "breakdown": "Payroll breakdown",
+  "breakdownHelp": "Totals include payroll periods that overlap the selected dates. Payment due covers finalized payroll.",
+  "trend": "Payroll over time",
+  "trendHelp": "Monthly totals · {currency}",
+  "periodStart": "Pay period start",
+  "employee": "Employee",
+  "employeeSearch": "Search by employee name or code",
+  "status": "Payroll status",
+  "allStatuses": "All active payroll statuses",
+  "paid": "Paid amount",
+  "outstanding": "Payment due",
+  "empty": "No payroll matches these filters",
+  "summaryColumns": "Summary",
+  "selectAllColumns": "Show all {group} columns"
+}

@@ -18,6 +18,7 @@ import {
 } from "../../../utils/salesTable";
 import {
   saleDetailTotals,
+  assignedSaleEmployees,
   saleModifierLabel,
   salePaymentTotals,
   type SaleDetail,
@@ -87,6 +88,9 @@ export function useSaleDetail(props: Readonly<SaleDetailProps>) {
       value,
       currency || sale.value?.currency || store.business.currency,
     );
+  }
+  function assignedEmployees(line: SaleDetailLine) {
+    return assignedSaleEmployees(line, money, t);
   }
   function time(value: string | null | undefined) {
     return formatSaleTimestamp(value, timezone.value) || "—";
@@ -307,6 +311,7 @@ export function useSaleDetail(props: Readonly<SaleDetailProps>) {
     noteRows,
     recordRows,
     money,
+    assignedEmployees,
     time,
     modifierLabel,
     modifierPrice,

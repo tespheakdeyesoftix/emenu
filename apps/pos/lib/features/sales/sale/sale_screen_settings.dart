@@ -143,6 +143,7 @@ class SaleScreenSettings {
     this.showProductImages = true,
     this.showSubmittedDeletions = true,
     this.confirmSubmitOrder = true,
+    this.autoAssignEmployee = true,
   }) : layout =
            cartPosition == SaleCartPosition.left &&
                layout == SaleScreenLayout.menuLeft
@@ -166,6 +167,7 @@ class SaleScreenSettings {
   final bool showProductImages;
   final bool showSubmittedDeletions;
   final bool confirmSubmitOrder;
+  final bool autoAssignEmployee;
   final int productNameSize, productPriceSize;
   static const fontSizes = [12, 14, 16, 18, 20, 22, 24];
   static bool validPriceColor(Object? color) =>
@@ -177,6 +179,7 @@ class SaleScreenSettings {
   factory SaleScreenSettings.fromJson(
     Map<String, dynamic>? data, {
     bool confirmSubmitOrder = true,
+    bool autoAssignEmployee = true,
   }) {
     final width = data?['order_product_list_width'];
     final catalogWidth = data?['catalog_width'];
@@ -188,6 +191,7 @@ class SaleScreenSettings {
       showSubmittedDeletions: data?['show_submitted_deletions'] != false,
       showProductImages: data?['show_product_images'] != false,
       confirmSubmitOrder: confirmSubmitOrder,
+      autoAssignEmployee: autoAssignEmployee,
       productPriceColor: validPriceColor(data?['product_price_color']) ? data!['product_price_color'] as String : null,
       productNameSize: fontSizes.contains(data?['product_name_size']) ? data!['product_name_size'] as int : 14,
       productPriceSize: fontSizes.contains(data?['product_price_size']) ? data!['product_price_size'] as int : 16,
@@ -244,6 +248,8 @@ class SaleScreenDeviceSettings {
 
   static const confirmSubmitOrderKey =
       'emenu.pos.sell.confirm_submit_order.v1';
+  static const autoAssignEmployeeKey =
+      'emenu.pos.sell.auto_assign_employee.v1';
   static const showTableStatusLegendKey =
       'emenu.pos.sell.show_table_status_legend.v1';
   static const showCreateOrderFabKey =
@@ -253,6 +259,11 @@ class SaleScreenDeviceSettings {
 
   Future<bool> readConfirmSubmitOrder() async =>
       await storage.read(key: confirmSubmitOrderKey) != 'false';
+  Future<bool> readAutoAssignEmployee() async =>
+      await storage.read(key: autoAssignEmployeeKey) != 'false';
+
+  Future<void> saveAutoAssignEmployee(bool value) =>
+      storage.write(key: autoAssignEmployeeKey, value: '$value');
 
   Future<bool> readShowTableStatusLegend() async =>
       await storage.read(key: showTableStatusLegendKey) != 'false';

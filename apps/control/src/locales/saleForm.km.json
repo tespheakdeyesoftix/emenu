@@ -165,8 +165,31 @@
   "commentLimit": "ការលក់មួយអាចមាន ២០០ មតិយោបល់ ដោយមតិនីមួយៗមានអតិបរមា ២,០០០ តួអក្សរ។",
   "createdSource": "បង្កើតពី",
   "allSources": "គ្រប់ប្រភព",
-  "sources": { "pos": "POS", "admin": "ផ្ទាំងគ្រប់គ្រង" },
+  "sources": {
+    "pos": "POS",
+    "admin": "ផ្ទាំងគ្រប់គ្រង"
+  },
   "taxRuleNeedsMode": "{name} · ជ្រើសរើសរបៀបពន្ធ",
   "branchTaxSetupRequired": "{names}៖ ជ្រើសរើស តម្លៃរួមពន្ធ ឬ បន្ថែមពន្ធ ក្នុងការកំណត់សាខា មុនពេលអនុវត្តច្បាប់នេះ។",
-  "configureBranchTax": "ការកំណត់ពន្ធសាខា"
+  "configureBranchTax": "ការកំណត់ពន្ធសាខា",
+  "assignEmployees": "ចាត់តាំងបុគ្គលិក",
+  "chooseEmployee": "ជ្រើសបុគ្គលិក",
+  "addEmployee": "បន្ថែមបុគ្គលិក",
+  "removeEmployee": "ដកបុគ្គលិក",
+  "commissionType": "ប្រភេទកម្រៃជើងសា",
+  "commissionAmount": "ចំនួនកម្រៃជើងសា",
+  "standardCommission": "កម្រៃជើងសាធម្មតា",
+  "overtimeCommission": "កម្រៃជើងសាបន្ថែមម៉ោង",
+  "serviceDuration": "រយៈពេលសេវា",
+  "normalPortion": "ធម្មតា",
+  "employeeRequired": "សូមជ្រើសបុគ្គលិកសម្រាប់សេវានេះ។",
+  "completeEmployees": "ជ្រើសបុគ្គលិក បញ្ចូលចំនួនទឹកប្រាក់ត្រឹមត្រូវ និងប្រើប្រភេទកម្រៃមួយដងសម្រាប់បុគ្គលិកម្នាក់។",
+  "noEmployees": "មិនមានបុគ្គលិកដែលអាចជ្រើសបាន",
+  "employeeLoadFailed": "មិនអាចផ្ទុកបុគ្គលិកបានទេ។",
+  "commissionRate": "អត្រាកម្រៃជើងសា",
+  "currentCommission": "កម្រៃជើងសាបច្ចុប្បន្ន",
+  "noCommissionRates": "មិនមានអត្រាកម្រៃជើងសាសម្រាប់សាខានេះទេ។",
+  "commissionDuration": "រយៈពេល",
+  "chooseCommissionDuration": "ជ្រើសរយៈពេល",
+  "noCommissionDurationRates": "មិនមានរយៈពេលកំណត់សម្រាប់ប្រភេទកម្រៃជើងសានេះទេ។"
 }

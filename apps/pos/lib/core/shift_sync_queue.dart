@@ -40,7 +40,7 @@ extension ShiftSyncQueue on RegisterDatabase {
         e.retry_at, e.kind, json_extract(e.envelope,'$.payload'),
         e.command_id=(SELECT command_id FROM head)
       FROM store_operating_events e WHERE e.profile_id=?1 AND e.status!='synced'
-        AND e.kind IN ('checkout','reversal','submit_sale','cancel_sale','split_bill','cancel_print_bill','reopen_sale')
+        AND e.kind IN ('checkout','reversal','submit_sale','cancel_sale','split_bill','cancel_print_bill','reopen_sale','service_timing')
     ), details AS (
       SELECT j.*, coalesce(h.payload,d.payload) AS saved, s.request AS sale,
         s.total AS paid_total, s.currency AS paid_currency, o.display_name AS cashier
@@ -54,8 +54,9 @@ extension ShiftSyncQueue on RegisterDatabase {
       profile_id, operator_id,
       coalesce(json_extract(payload,'$.table_id'),json_extract(saved,'$.table_id'),
         json_extract(sale,'$.draft.table_id')) AS table_id,
-      CASE WHEN kind='submit_sale' AND json_extract(payload,'$.request_bill')=1
-        THEN 'request_bill' ELSE kind END AS kind,
+      CASE WHEN kind='submit_sale' AND json_extract(payload,'$.request_bill')=1 THEN 'request_bill'
+        WHEN kind='service_timing' AND json_extract(payload,'$.start')=1 THEN 'start_service'
+        WHEN kind='service_timing' THEN 'finish_service' ELSE kind END AS kind,
       coalesce(json_extract(payload,'$.expected_context.shift_id'),
         json_extract(payload,'$.split_operation.expected_context.shift_id'),
         json_extract(saved,'$.operating_context.shift_id'),

@@ -1,11 +1,13 @@
 import type {
   PayrollBranch,
+  PayrollCommissionCode,
+  PayrollCommissionSalesPage,
   PayrollCurrency,
-  PayrollPayslipDetail,
+  PayrollPayslip,
   PayrollRun,
 } from "../../../shared/employeePayroll";
 import { primaryToSecondary } from "./posApiCatalog";
-import { sql } from "./posApiCore";
+import { conflict, sql } from "./posApiCore";
 
 export const payslipTotals = `WITH components AS (
   SELECT p.id,l.component_code AS code,l.direction,
@@ -70,15 +72,11 @@ export function payrollEmployees(
   ).all<PayrollEmployee>();
 }
 
-const commissionKey =
-  "'pos/'||c.sale_product_id||'/'||c.employee_id||'/'||c.rate_type";
-const claimedCommissionKeys = `SELECT ref.value->>'sourceKey'
-  FROM payroll_run r JOIN payroll_payslip p ON p.business_id=r.business_id AND p.run_id=r.id
-  JOIN payroll_payslip_line t ON t.business_id=p.business_id AND t.payslip_id=p.id AND t.source='commission_total'
-  JOIN json_each(t.commission_refs_json) ref
-  WHERE r.business_id=?1 AND r.finalized_at IS NOT NULL AND ref.value->>'sourceKey' IS NOT NULL`;
+export const commissionKey = (alias: string) =>
+  `'pos/'||${alias}.sale_product_id||'/'||${alias}.employee_id||'/'||${alias}.rate_type`;
 export function selectEligibleCommissions(scope: "payroll_run" | "forecast") {
-  return `SELECT ${commissionKey} AS sourceKey,c.employee_id AS employeeId,
+  const forecastRun = scope === "forecast" ? "current.id AS runId," : "";
+  return `SELECT ${forecastRun}${commissionKey("c")} AS sourceKey,c.employee_id AS employeeId,c.rate_type AS rateType,
   l.id AS saleLineId,s.id AS saleId,s.branch_id AS earningBranchId,br.name AS earningBranchName,
   c.rate_minor AS originalMinor,s.currency AS originalCurrency,s.secondary_exchange_rate AS exchangeRate,
   CASE c.rate_type WHEN 'standard_rate' THEN 'STANDARD_COMMISSION' ELSE 'OT_COMMISSION' END AS code
@@ -96,14 +94,18 @@ export function selectEligibleCommissions(scope: "payroll_run" | "forecast") {
       AND earlier.period_start<current.period_start AND s.settled_at>=earlier.settlement_start AND s.settled_at<earlier.settlement_end
     ))
     AND NOT EXISTS (SELECT 1 FROM sales reversal WHERE reversal.business_id=s.business_id AND reversal.reverses_sale_id=s.id AND reversal.status='paid')
-    AND (${commissionKey}) NOT IN (${claimedCommissionKeys})`;
+    AND NOT EXISTS (SELECT 1 FROM payroll_commission_claim issued
+      WHERE issued.business_id=c.business_id AND issued.sale_product_id=c.sale_product_id
+        AND issued.employee_id=c.employee_id AND issued.rate_type=c.rate_type AND issued.issued_at IS NOT NULL)`;
 }
 
-export const eligibleCommissionSelect = selectEligibleCommissions("payroll_run");
+export const eligibleCommissionSelect =
+  selectEligibleCommissions("payroll_run");
 
 export type PayrollCommission = {
   sourceKey: string;
   employeeId: string;
+  rateType: "standard_rate" | "ot_rate";
   saleLineId: string;
   saleId: string;
   earningBranchId: string;
@@ -114,87 +116,78 @@ export type PayrollCommission = {
   code: "STANDARD_COMMISSION" | "OT_COMMISSION";
 };
 
-export type PayrollCommissionReference = {
-  [
-    Key in keyof Omit<
-      PayrollCommission,
-      "employeeId" | "code" | "earningBranchName"
-    >
-  ]: PayrollCommission[Key] | null;
-} & { id: string; amountMinor: number; reason: string | null };
-
 export async function payslipCommissionDetails(
   db: D1Database,
   businessId: string,
-  payslipId: string,
-  currency: PayrollCurrency,
-) {
-  const { results } = await sql(
-    db,
-    `SELECT ref.value->>'id' AS id,t.component_code AS code,t.label,t.direction,
-    NULL AS reason,l.id AS saleLineId,l.product_name AS serviceName,s.id AS saleId,s.document_number AS saleDocumentNumber,
-    c.branch_id AS earningBranchId,br.name AS earningBranchName,
-    c.rate_minor AS originalMinor,s.currency AS originalCurrency,s.secondary_exchange_rate AS exchangeRate,
-    ref.value->>'originalMinor' AS savedAmount,ref.value->>'originalCurrency' AS savedCurrency,
-    ref.value->>'exchangeRate' AS savedRate,ref.value->>'earningBranchId' AS savedBranch
-    FROM payroll_payslip_line t JOIN payroll_payslip p ON p.business_id=t.business_id AND p.id=t.payslip_id
-    JOIN json_each(t.commission_refs_json) ref
-    LEFT JOIN sale_products l ON l.id=ref.value->>'saleLineId' AND l.sale_id=ref.value->>'saleId'
-    LEFT JOIN sales s ON s.business_id=p.business_id AND s.id=l.sale_id
-    LEFT JOIN sale_product_commission c ON c.business_id=s.business_id AND c.sale_product_id=l.id AND c.employee_id=p.employee_id
-      AND (${commissionKey})=ref.value->>'sourceKey'
-    LEFT JOIN branches br ON br.business_id=c.business_id AND br.id=c.branch_id
-    WHERE t.business_id=? AND t.payslip_id=? AND t.source='commission_total' AND ref.value->>'sourceKey' IS NOT NULL
-    ORDER BY t.component_code,ref.key`,
-    businessId,
-    payslipId,
-  ).all<
-    Omit<
-      PayrollPayslipDetail["commissionDetails"][number],
-      "amountMinor" | "isReduction" | "source"
-    > & {
-      savedAmount: number;
-      savedCurrency: PayrollCurrency;
-      savedRate: string;
-      savedBranch: string;
-    }
-  >();
-  const changed = new Set<string>();
-  const commissionDetails: PayrollPayslipDetail["commissionDetails"] = [];
-  for (const {
-    savedAmount,
-    savedCurrency,
-    savedRate,
-    savedBranch,
-    ...row
-  } of results) {
-    const { originalMinor, originalCurrency, exchangeRate } = row;
-    if (
-      originalMinor === null ||
-      originalCurrency === null ||
-      exchangeRate === null
-    ) {
-      changed.add(row.code);
-      continue;
-    }
-    if (
-      originalMinor !== savedAmount ||
-      originalCurrency !== savedCurrency ||
-      exchangeRate !== savedRate ||
-      row.earningBranchId !== savedBranch
-    )
-      changed.add(row.code);
-    commissionDetails.push({
+  payslip: PayrollPayslip,
+  code: PayrollCommissionCode,
+  { page, limit, offset }: { page: number; limit: number; offset: number },
+): Promise<PayrollCommissionSalesPage> {
+  const joins = `FROM payroll_payslip_line t
+    JOIN payroll_commission_claim claim ON claim.business_id=t.business_id AND claim.payslip_line_id=t.id
+    LEFT JOIN sale_products l ON l.id=claim.sale_product_id AND l.sale_id=claim.sale_id
+    LEFT JOIN sales s ON s.business_id=t.business_id AND s.id=l.sale_id
+    LEFT JOIN sale_product_commission c ON c.business_id=s.business_id AND c.sale_product_id=l.id
+      AND c.employee_id=claim.employee_id AND c.rate_type=claim.rate_type`;
+  const scope = `WHERE t.business_id=?1 AND t.payslip_id=?2 AND t.component_code=?3 AND t.source='commission_total'`;
+  const live = `(c.rate_minor IS NOT NULL AND s.currency IS NOT NULL AND s.secondary_exchange_rate IS NOT NULL)`;
+  const bindings = [businessId, payslip.id, code] as const;
+  type Sale = Omit<
+    PayrollCommissionSalesPage["sales"][number],
+    "amountMinor" | "isReduction" | "source"
+  > &
+    Pick<
+      PayrollCommission,
+      "originalMinor" | "originalCurrency" | "exchangeRate"
+    > & { roomGroup: string | null };
+  const [summary, rows] = await db.batch([
+    sql(
+      db,
+      `SELECT count(*) FILTER (WHERE ${live}) AS total,
+      coalesce(max(NOT ${live} OR c.rate_minor IS NOT claim.original_minor
+        OR s.currency IS NOT claim.original_currency OR s.secondary_exchange_rate IS NOT claim.exchange_rate
+        OR c.branch_id IS NOT claim.earning_branch_id),0) AS changed
+      ${joins} ${scope}`,
+      ...bindings,
+    ),
+    sql(
+      db,
+      `SELECT claim.id,t.component_code AS code,t.label,t.direction,
+      NULL AS reason,l.id AS saleLineId,l.product_name AS serviceName,l.portion_name AS portionName,
+      c.duration_min AS durationMin,s.id AS saleId,s.document_number AS saleDocumentNumber,
+      s.business_date AS postingDate,coalesce(nullif(trim(s.table_label),''),nullif(trim(s.table_code),'')) AS room,
+      (SELECT g.name FROM restaurant_tables table_record JOIN table_groups g
+        ON g.business_id=table_record.business_id AND g.id=table_record.group_id
+        WHERE table_record.id=s.table_id AND table_record.business_id=s.business_id AND table_record.branch_id=s.branch_id) AS roomGroup,
+      c.branch_id AS earningBranchId,br.name AS earningBranchName,
+      c.rate_minor AS originalMinor,s.currency AS originalCurrency,s.secondary_exchange_rate AS exchangeRate
+      ${joins} LEFT JOIN branches br ON br.business_id=c.business_id AND br.id=c.branch_id
+      ${scope} AND ${live}
+      ORDER BY s.business_date ASC,s.settled_at DESC,claim.id LIMIT ?4 OFFSET ?5`,
+      ...bindings,
+      limit,
+      offset,
+    ),
+  ]);
+  const { total, changed } = summary.results[0] as {
+    total: number;
+    changed: number;
+  };
+  return {
+    sales: (rows.results as Sale[]).map(({ room, roomGroup, ...row }) => ({
       ...row,
-      amountMinor: commissionInPayrollCurrency(
-        { originalMinor, originalCurrency, exchangeRate },
-        currency,
-      ),
+      room: [...new Set([roomGroup, room].filter(Boolean))].join(" · ") || null,
+      amountMinor: commissionInPayrollCurrency(row, payslip.currency),
       isReduction: 0,
       source: "pos",
-    });
-  }
-  return { commissionDetails, changedCommissionCodes: [...changed] };
+    })),
+    page,
+    pageSize: limit,
+    total,
+    changed: Boolean(changed),
+    amountMinor: payslip.componentAmounts[code] ?? 0,
+    currency: payslip.currency,
+  };
 }
 
 export function payrollCommissions(
@@ -210,32 +203,38 @@ export function payrollCommissions(
   ).all<PayrollCommission>();
 }
 
-export const pendingRefundSelect = `SELECT origin.value->>'id' AS id, reversal.id AS reversalId, prior.employee_id AS employeeId,
-  origin.value->>'saleLineId' AS saleLineId,origin.value->>'saleId' AS saleId,origin.value->>'earningBranchId' AS earningBranchId,
-  br.name AS earningBranchName,origin.value->>'originalMinor' AS originalMinor,
-  origin.value->>'originalCurrency' AS originalCurrency,origin.value->>'exchangeRate' AS exchangeRate,
-  origin.value->>'amountMinor' AS paidMinor, prior.currency AS paidCurrency,'refund/'||(origin.value->>'sourceKey') AS sourceKey
+export const pendingRefundSelect = `SELECT origin.id, reversal.id AS reversalId, prior.employee_id AS employeeId,
+  origin.sale_product_id AS saleLineId,origin.sale_id AS saleId,origin.earning_branch_id AS earningBranchId,
+  br.name AS earningBranchName,origin.original_minor AS originalMinor,
+  origin.original_currency AS originalCurrency,origin.exchange_rate AS exchangeRate,
+  origin.amount_minor AS paidMinor, prior.currency AS paidCurrency,'refund/'||(${commissionKey("origin")}) AS sourceKey
   FROM payroll_run current
-  JOIN payroll_run earned ON earned.business_id=current.business_id AND earned.period_start<current.period_start AND earned.finalized_at IS NOT NULL
-  JOIN payroll_payslip prior ON prior.business_id=earned.business_id AND prior.run_id=earned.id
+  JOIN sales reversal ON reversal.business_id=current.business_id AND reversal.reverses_sale_id IS NOT NULL
+    AND reversal.status='paid' AND reversal.settled_at<current.settlement_end
+  JOIN payroll_commission_claim origin ON origin.business_id=current.business_id AND origin.sale_id=reversal.reverses_sale_id
+    AND origin.issued_at IS NOT NULL AND origin.amount_minor>0
+  JOIN payroll_payslip_line total ON total.business_id=origin.business_id AND total.id=origin.payslip_line_id
+  JOIN payroll_payslip prior ON prior.business_id=total.business_id AND prior.id=total.payslip_id
+  JOIN payroll_run earned ON earned.business_id=prior.business_id AND earned.id=prior.run_id
+    AND earned.period_start<current.period_start AND earned.finalized_at IS NOT NULL
   JOIN employee e ON e.business_id=prior.business_id AND e.id=prior.employee_id AND e.allow_payroll_generation=1
-  JOIN payroll_payslip_line total ON total.business_id=prior.business_id AND total.payslip_id=prior.id AND total.source='commission_total'
-  JOIN json_each(total.commission_refs_json) origin ON origin.value->>'sourceKey' IS NOT NULL AND origin.value->>'amountMinor'>0
-  LEFT JOIN branches br ON br.business_id=prior.business_id AND br.id=origin.value->>'earningBranchId'
-  JOIN sales reversal ON reversal.business_id=current.business_id AND reversal.reverses_sale_id=origin.value->>'saleId' AND reversal.status='paid'
-    AND reversal.settled_at<current.settlement_end
+  LEFT JOIN branches br ON br.business_id=prior.business_id AND br.id=origin.earning_branch_id
   WHERE current.business_id=?1 AND current.id=?2 AND current.finalized_at IS NULL AND current.cancelled_at IS NULL
-    AND (current.branch_id IS NULL OR origin.value->>'earningBranchId'=current.branch_id)
+    AND (current.branch_id IS NULL OR origin.earning_branch_id=current.branch_id)
     AND NOT EXISTS (SELECT 1 FROM payroll_payslip_line reviewed
-      WHERE reviewed.business_id=current.business_id AND reviewed.source_key='refund/'||(origin.value->>'sourceKey') AND
+      WHERE reviewed.business_id=current.business_id AND reviewed.source_key='refund/'||(${commissionKey("origin")}) AND
         (reviewed.claimed_at IS NOT NULL OR EXISTS (SELECT 1 FROM payroll_payslip draft
           WHERE draft.business_id=current.business_id AND draft.id=reviewed.payslip_id AND draft.run_id=current.id)))`;
 
-export type PayrollRefund = Omit<PayrollCommission, "code"> & {
+export type PayrollRefund = Omit<
+  PayrollCommission,
+  "code" | "rateType" | "exchangeRate"
+> & {
   id: string;
   reversalId: string;
   paidMinor: number;
   paidCurrency: PayrollCurrency;
+  exchangeRate: string | null;
 };
 
 export function payrollRefunds(
@@ -272,7 +271,14 @@ export function commissionInPayrollCurrency(
 export const refundInPayrollCurrency = (
   refund: PayrollRefund,
   currency: PayrollCurrency,
-) =>
-  currency === refund.paidCurrency
-    ? refund.paidMinor
-    : commissionInPayrollCurrency(refund, currency);
+) => {
+  if (currency === refund.paidCurrency) return refund.paidMinor;
+  if (currency === refund.originalCurrency) return refund.originalMinor;
+  if (!refund.exchangeRate)
+    conflict("The original commission exchange rate is unavailable.");
+  return primaryToSecondary(
+    refund.originalMinor,
+    refund.originalCurrency,
+    refund.exchangeRate,
+  );
+};

@@ -15,16 +15,17 @@
           <span
             class="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-medium text-slate-500"
             >{{
+              rowCountLabel ||
               t("saleSummary.rows", { count: report.pagination.total })
             }}</span
           >
         </div>
-        <p class="mb-0 mt-1 text-sm text-slate-500">
+        <p v-if="help" class="mb-0 mt-1 text-sm text-slate-500">
           {{ help }}
         </p>
       </div>
       <Button
-        id="sale-summary-expand-trigger"
+        :id="expandId"
         variant="ghost"
         icon="lucide-expand"
         :aria-label="t('saleSummary.expand')"
@@ -36,7 +37,8 @@
     <div
       class="flex flex-wrap items-center gap-3 border-y border-slate-100 bg-slate-50/70 px-5 py-3"
     >
-      <Layers3 :size="15" class="text-slate-400" /><span
+      <Layers3 v-if="!hideDimension" :size="15" class="text-slate-400" /><span
+        v-if="!hideDimension"
         class="rounded-md border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-800"
         >{{ columnLabel("label") }}</span
       >
@@ -44,7 +46,7 @@
         <span class="text-xs text-slate-500">{{
           t("saleSummary.sortBy")
         }}</span><Select
-          :id="expanded ? 'summary-sort-expanded' : 'summary-sort'"
+          :id="`${expandId}-sort${expanded ? '-expanded' : ''}`"
           v-model="sortBy"
           :aria-label="t('saleSummary.sortBy')"
           :options="sortOptions"
@@ -72,7 +74,10 @@
       tabindex="0"
       :aria-label="title"
     >
-      <table class="report-table mobile-record-table">
+      <table
+        class="report-table mobile-record-table"
+        :class="{ 'report-table-compact': compact }"
+      >
         <caption class="sr-only">
           {{
             reportTitle
@@ -91,17 +96,20 @@
                 numeric: ['number', 'money', 'percent'].includes(column.format),
               }"
               :aria-sort="
-                report.sort.by === column.key
-                  ? report.sort.direction === 'asc'
-                    ? 'ascending'
-                    : 'descending'
-                  : 'none'
+                !column.sortable
+                  ? undefined
+                  : report.sort.by === column.key
+                    ? report.sort.direction === 'asc'
+                      ? 'ascending'
+                      : 'descending'
+                    : 'none'
               "
             >
               <Button
+                v-if="column.sortable"
                 variant="ghost"
                 size="sm"
-                :disabled="!column.sortable || loading"
+                :disabled="loading"
                 @click="$emit('sort', column.key)"
               >
                 {{ columnLabel(column.key)
@@ -111,6 +119,7 @@
                   :class="{ 'rotate-180': report.sort.direction === 'asc' }"
                 /><ArrowDownUp v-else :size="12" class="text-slate-300" />
               </Button>
+              <template v-else>{{ columnLabel(column.key) }}</template>
             </th>
           </tr>
         </thead>
@@ -122,12 +131,18 @@
               :data-label="columnLabel(column.key)"
               :class="{
                 numeric: ['number', 'money', 'percent'].includes(column.format),
-                'net-cell': column.key === 'total_minor',
+                'net-cell': column.key === highlightColumn,
                 'font-medium': column.key === 'label',
               }"
             >
+              <slot
+                v-if="column.key === 'label' && $slots['row-label']"
+                name="row-label"
+                :row="row"
+                :value="cell(row, column.key)"
+              />
               <Button
-                v-if="billLinks && column.key === 'label'"
+                v-else-if="billLinks && column.key === 'label'"
                 variant="ghost"
                 size="sm"
                 class="!h-auto !min-h-0 !px-0 !py-0 !text-teal-700 hover:underline"
@@ -146,7 +161,7 @@
             <td :colspan="columns.length" class="!py-14 text-center">
               <ReceiptText :size="30" class="mx-auto mb-3 text-slate-300" />
               <p class="font-semibold text-slate-700">
-                {{ t("saleSummary.empty") }}
+                {{ emptyTitle || t("saleSummary.empty") }}
               </p>
               <p class="text-sm text-slate-500">
                 {{ t("saleSummary.emptyHelp") }}
@@ -154,28 +169,18 @@
             </td>
           </tr>
         </tbody>
-        <tfoot v-if="report.rows.length">
-          <tr>
+        <tfoot v-if="report.rows.length && totals.length">
+          <tr v-for="row in totals" :key="row.id">
             <td
               v-for="column in columns"
               :key="column.key"
               :data-label="columnLabel(column.key)"
               :class="{
                 numeric: ['number', 'money', 'percent'].includes(column.format),
-                'net-cell': column.key === 'total_minor',
+                'net-cell': column.key === highlightColumn,
               }"
             >
-              {{
-                column.key === "label"
-                  ? reportTotalLabel(
-                      t,
-                      report.meta.report_kind || "sale-summary",
-                    )
-                  : cell(
-                      { ...report.summary, id: "total", label: "" },
-                      column.key,
-                    )
-              }}
+              {{ cell(row, column.key) }}
             </td>
           </tr>
         </tfoot>
@@ -223,30 +228,42 @@
     </div>
   </section>
 </template>
-<script setup lang="ts">
-import type {
-  SaleReport as SaleSummaryReport,
-  SaleReportRow as SaleSummaryRow,
-  SaleReportColumn,
-} from "../../../../../../../shared/saleReports";
+<script setup lang="ts" generic="Row extends { id: string }">
+import type { SaleReportColumn } from "../../../../../../../shared/saleReports";
 
 import { Button, Select } from "frappe-ui";
 import { ArrowDown, ArrowDownUp, Layers3, ReceiptText } from "lucide-vue-next";
 import { useI18n } from "vue-i18n";
-import { reportTotalLabel } from "../services/saleReportPresentation";
-defineProps<{
-  report: SaleSummaryReport;
-  columns: SaleReportColumn[];
-  title: string;
-  help: string;
-  reportTitle: string;
-  loading: boolean;
-  expanded?: boolean;
-  billLinks?: boolean;
-  sortOptions: { value: string; label: string }[];
-  columnLabel: (key: string) => string;
-  cell: (row: SaleSummaryRow, key: string) => string;
-}>();
+withDefaults(
+  defineProps<{
+    report: {
+      rows: Row[];
+      pagination: { total: number; page: number; pages: number };
+      sort: { by: string; direction: "asc" | "desc" };
+    };
+    totals: Row[];
+    columns: SaleReportColumn[];
+    title: string;
+    help?: string;
+    reportTitle: string;
+    loading: boolean;
+    expanded?: boolean;
+    billLinks?: boolean;
+    emptyTitle?: string;
+    expandId?: string;
+    highlightColumn?: string;
+    rowCountLabel?: string;
+    hideDimension?: boolean;
+    compact?: boolean;
+    sortOptions: { value: string; label: string }[];
+    columnLabel: (key: string) => string;
+    cell: (row: Row, key: string) => string;
+  }>(),
+  {
+    expandId: "sale-summary-expand-trigger",
+    highlightColumn: "total_minor",
+  },
+);
 const sortBy = defineModel<string>("sortBy", { required: true });
 const sortDir = defineModel<"asc" | "desc">("sortDir", { required: true });
 const pageSize = defineModel<number>("pageSize", { required: true });
@@ -288,6 +305,10 @@ const { t } = useI18n();
   min-width: 170px;
   max-width: 340px;
 }
+.report-table-compact th,
+.report-table-compact td {
+  padding: 10px 12px;
+}
 .report-table .numeric {
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -300,9 +321,11 @@ const { t } = useI18n();
 .report-table tbody tr:hover td {
   background-color: #f8fafc;
 }
-.report-table tfoot td {
+.report-table tfoot {
   position: sticky;
   bottom: 0;
+}
+.report-table tfoot td {
   background: #f8fafc;
   border-top: 1px solid #e2e8f0;
   font-weight: 600;

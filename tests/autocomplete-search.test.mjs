@@ -32,6 +32,15 @@ test('server autocomplete debounces once while retaining backend ranking and sup
   assert.deepEqual(queries,['not-a-local-label']);assert.equal(state.filteredOptions.value.length,3);
   props.query='';await nextTick();assert.equal(state.rawQuery.value,'');assert.equal(state.filteredOptions.value.length,3);
 });
+
+test('shift autocomplete waits 750ms after the final keystroke before requesting server results', async t => {
+  const {state,queries}=fixture(t,{debounce:750,filterable:false});
+  state.setOpen(true);state.search('SH-0');t.mock.timers.tick(500);
+  state.search('SH-0019');t.mock.timers.tick(749);assert.deepEqual(queries,[]);
+  t.mock.timers.tick(1);await nextTick();assert.deepEqual(queries,['SH-0019']);
+  state.search('SH-0020');state.setOpen(false);t.mock.timers.tick(750);
+  assert.deepEqual(queries,['SH-0019']);
+});
 test('local search retains group metadata, Unicode labels and the current selection label',async t=>{
   const {state}=fixture(t,{modelValue:'a',options:[{group:'Products',options:[{label:'Alpha',value:'a'},{label:'កាហ្វេ',value:'coffee'},{label:'Beta',value:'b'}]}]});state.setOpen(true);state.search('កាហ្វេ');t.mock.timers.tick(1000);await nextTick();
   assert.equal(state.filteredOptions.value[0].group,'Products');assert.deepEqual(state.filteredOptions.value[0].options.map(o=>o.value),['a','coffee']);

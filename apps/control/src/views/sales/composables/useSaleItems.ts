@@ -10,6 +10,10 @@ import {
 } from "../saleForm";
 import type { SupportedCurrency } from "../../../utils/currency";
 import {
+  salePortionLabel,
+  saleServiceDuration,
+} from "../saleEmployeeAssignments";
+import {
   changeSaleDiscountAmount,
   changeSaleDiscountPercent,
   setSaleDiscountMode,
@@ -37,7 +41,14 @@ export function useSaleItems(
     const portion = line.product?.portions.find(
       (portion) => portion.id === value,
     );
-    line.portionName = portion?.label ?? null;
+    line.portionName = portion ? salePortionLabel(portion) : null;
+    const duration = line.product
+      ? saleServiceDuration(line.product, value)
+      : null;
+    line.serviceDurationMin = duration;
+    line.commissions?.forEach((commission) => {
+      commission.durationMin = duration;
+    });
     line.unit = portion?.unit || line.product?.unit || "";
     line.price = saleInputAmount(
       portion?.price_minor ?? line.product?.price_minor ?? 0,
@@ -57,6 +68,7 @@ export function useSaleItems(
       productId: product.id,
       productName: product.name,
       productCode: product.code,
+      requireSelectEmployee: Boolean(product.require_select_employee),
     });
     selectPortion(line, product.portions[0]?.id ?? "");
   }

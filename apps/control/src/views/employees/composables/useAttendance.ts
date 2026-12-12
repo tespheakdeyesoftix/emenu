@@ -15,7 +15,10 @@ export function attendancePath(path: string, params?: Record<string, string>) {
   return `${employeeEndpoint}${path}${params ? `?${new URLSearchParams(params)}` : ""}`;
 }
 
-export function useAttendanceQuery<T>(path: () => string) {
+export function useAttendanceQuery<T>(
+  path: () => string,
+  { keepPreviousData = false } = {},
+) {
   const { t, locale } = useI18n();
   const { store } = useEmployeeClient();
   const data = shallowRef<T>();
@@ -52,7 +55,7 @@ export function useAttendanceQuery<T>(path: () => string) {
   watch(
     path,
     () => {
-      data.value = undefined;
+      if (!keepPreviousData) data.value = undefined;
       void load();
     },
     { immediate: true },

@@ -73,19 +73,94 @@ class Therapist {
   final List<TherapistAssignment> assignments;
 
   bool get assigned => assignments.isNotEmpty;
+  bool get inService => assignments.any((assignment) => assignment.inService);
+
+  TherapistAssignment? get nextAssignment {
+    TherapistAssignment? next;
+    int? nextEnd;
+    for (final assignment in assignments) {
+      if (!assignment.inService) continue;
+      final end = assignment.timing!.plannedEndSeconds;
+      if (nextEnd == null || end < nextEnd) {
+        next = assignment;
+        nextEnd = end;
+      }
+    }
+    return next ?? assignments.firstOrNull;
+  }
 }
 
 class TherapistAssignment {
   TherapistAssignment.fromJson(Json json)
     : saleId = json['sale_id'] as String,
+      lineId = json['line_id'] as String?,
+      lineKey = json['line_key'] as String?,
       service = json['product_name'] as String,
       billNumber = json['document_number'] as String?,
       room = json['room'] as String?,
-      durationMinutes = json['duration_min'] as int?;
+      durationMinutes = json['duration_min'] as int?,
+      canManageTiming = json['can_manage_timing'] == true,
+      timing = TherapistServiceTiming.fromJson(json);
 
   final String saleId;
+  final String? lineId;
+  final String? lineKey;
   final String service;
   final String? billNumber;
   final String? room;
   final int? durationMinutes;
+  final bool canManageTiming;
+  final TherapistServiceTiming? timing;
+
+  bool get inService => timing?.completedAt == null && timing != null;
+  bool get canStart =>
+      canManageTiming &&
+      (lineId != null || lineKey != null) &&
+      timing == null &&
+      (durationMinutes ?? 0) > 0;
+  bool get canFinish => canManageTiming && (lineId != null || lineKey != null) && inService;
+}
+
+enum TherapistAssignmentAction { openBill, start, finish }
+
+typedef TherapistAssignmentSelection = ({
+  TherapistAssignment assignment,
+  TherapistAssignmentAction action,
+});
+
+class TherapistServiceTiming {
+  const TherapistServiceTiming({
+    required this.startedAt,
+    required this.plannedMinutes,
+    this.completedAt,
+  });
+
+  final DateTime startedAt;
+  final int plannedMinutes;
+  final DateTime? completedAt;
+
+  int get plannedEndSeconds =>
+      startedAt.millisecondsSinceEpoch ~/ 1000 + plannedMinutes * 60;
+
+  static TherapistServiceTiming? fromJson(Json json) {
+    final startedAt = DateTime.tryParse(
+      json['service_started_at'] as String? ?? '',
+    );
+    final plannedMinutes = json['planned_duration_min'];
+    if (startedAt == null || plannedMinutes is! int || plannedMinutes < 1) {
+      return null;
+    }
+    return TherapistServiceTiming(
+      startedAt: startedAt,
+      plannedMinutes: plannedMinutes,
+      completedAt: DateTime.tryParse(
+        json['service_completed_at'] as String? ?? '',
+      ),
+    );
+  }
+
+  int remainingSeconds(DateTime now) {
+    final total = plannedMinutes * 60;
+    return (total - now.difference(startedAt).inSeconds).clamp(0, total);
+  }
 }

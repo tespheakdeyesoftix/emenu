@@ -67,6 +67,66 @@ export const emptyMetrics = (): SaleSummaryMetrics => ({
   average_minor: 0,
 });
 
+export function saleSummaryLineAmounts(
+  sale: Pick<
+    SummarySale,
+    "tax_rule_json" | "tax_mode" | "tax_rate_bps" | "tax_minor" | "total_minor"
+  >,
+  lines: Pick<
+    SummaryLine,
+    | "subtotal_minor"
+    | "discount_minor"
+    | "tax_minor"
+    | "quantity"
+    | "unit_price_minor"
+  >[],
+  nativeNet: number[],
+) {
+  const rule: PosTaxRule | null = JSON.parse(sale.tax_rule_json || "null");
+  const taxes = lines.map((line, index) => {
+    const discount = line.subtotal_minor - nativeNet[index];
+    if (discount === line.discount_minor) return line.tax_minor;
+    const sign = line.quantity < 0 ? -1 : 1;
+    return (
+      sign *
+      saleLineTotals(
+        lineGross(line.unit_price_minor, Math.abs(line.quantity)),
+        sale.tax_mode,
+        sale.tax_rate_bps,
+        rule,
+        Math.abs(discount),
+      ).tax_minor
+    );
+  });
+  // Preserve saved header tax/rounding. Legacy residuals are shared by item net value.
+  const reconcile = (amounts: number[], total: number) => {
+    const remainder = total - amounts.reduce((sum, amount) => sum + amount, 0);
+    let weights = nativeNet.map(Math.abs);
+    if (!weights.some(Boolean))
+      weights = lines.map((line) => Math.abs(line.subtotal_minor));
+    if (!weights.some(Boolean)) weights = lines.map(() => 1);
+    const weight = weights.reduce((sum, value) => sum + value, 0);
+    let through = 0,
+      allocated = 0;
+    return amounts.map((amount, index) => {
+      through += weights[index];
+      const cumulative = roundRatio(
+        BigInt(remainder) * BigInt(through),
+        BigInt(weight),
+      );
+      const result = amount + cumulative - allocated;
+      allocated = cumulative;
+      return result;
+    });
+  };
+  const taxLines = reconcile(taxes, sale.tax_minor);
+  const totalLines = reconcile(
+    nativeNet.map((value, index) => value + taxLines[index]),
+    sale.total_minor,
+  );
+  return { taxLines, totalLines };
+}
+
 // Integer amounts and cumulative allocation keep every grouping reconciled to the bill.
 export function createSummaryAccumulator(
   group: SaleSummaryGroup,
@@ -172,51 +232,13 @@ export function createSummaryAccumulator(
     let filteredTax = 0;
     let filteredTotal = 0;
     if (lines.length) {
-      const rule: PosTaxRule | null = JSON.parse(sale.tax_rule_json || "null");
-      const taxes = lines.map((line, index) => {
-        const discount = line.subtotal_minor - nativeNet[index];
-        if (discount === line.discount_minor) return line.tax_minor;
-        const sign = line.quantity < 0 ? -1 : 1;
-        return (
-          sign *
-          saleLineTotals(
-            lineGross(line.unit_price_minor, Math.abs(line.quantity)),
-            sale.tax_mode,
-            sale.tax_rate_bps,
-            rule,
-            Math.abs(discount),
-          ).tax_minor
-        );
-      });
-      // Preserve saved header tax/rounding. Legacy residuals are shared by item net value.
-      const reconcile = (amounts: number[], total: number) => {
-        const remainder =
-          total - amounts.reduce((sum, amount) => sum + amount, 0);
-        let weights = nativeNet.map(Math.abs);
-        if (!weights.some(Boolean))
-          weights = lines.map((line) => Math.abs(line.subtotal_minor));
-        if (!weights.some(Boolean)) weights = lines.map(() => 1);
-        const weight = weights.reduce((sum, value) => sum + value, 0);
-        let through = 0,
-          allocated = 0;
-        return amounts.map((amount, index) => {
-          through += weights[index];
-          const cumulative = roundRatio(
-            BigInt(remainder) * BigInt(through),
-            BigInt(weight),
-          );
-          const result = amount + cumulative - allocated;
-          allocated = cumulative;
-          return result;
-        });
-      };
-      const taxLines = reconcile(taxes, sale.tax_minor);
+      const { taxLines, totalLines } = saleSummaryLineAmounts(
+        sale,
+        lines,
+        nativeNet,
+      );
       convertedTaxLines = convertDashboardLines(taxLines, convert)!;
       filteredTax = selectedSum(convertedTaxLines);
-      const totalLines = reconcile(
-        nativeNet.map((value, index) => value + taxLines[index]),
-        sale.total_minor,
-      );
       convertedTotalLines = convertDashboardLines(totalLines, convert)!;
       filteredTotal = selectedSum(convertedTotalLines);
       if (revenueGroup) {

@@ -7,7 +7,15 @@ export const payrollEndpoint = "/api/admin/employees/payroll";
 export const payrollOverviewEndpoint = `${payrollEndpoint}/overview`;
 export const salaryComponentPath = "/settings/salary-components";
 
-export function isPayrollCommission(code: string) {
+export const payrollCommissionCodes = [
+  "STANDARD_COMMISSION",
+  "OT_COMMISSION",
+] as const;
+export type PayrollCommissionCode = (typeof payrollCommissionCodes)[number];
+
+export function isPayrollCommission(
+  code: string,
+): code is PayrollCommissionCode {
   return code === "STANDARD_COMMISSION" || code === "OT_COMMISSION";
 }
 
@@ -67,13 +75,15 @@ export type PayrollOverview = {
   }[];
 };
 export type PayrollBranch = { id: string; name: string; isActive: number };
-export type PayrollRunStatus =
-  | "draft"
-  | "pending"
-  | "changesRequested"
-  | "approved"
-  | "finalized"
-  | "cancelled";
+export const payrollRunStatuses = [
+  "draft",
+  "pending",
+  "changesRequested",
+  "approved",
+  "finalized",
+  "cancelled",
+] as const;
+export type PayrollRunStatus = (typeof payrollRunStatuses)[number];
 export type PayrollDecision =
   | "submit"
   | "withdraw"
@@ -83,7 +93,12 @@ export type PayrollDecision =
   | "finalize"
   | "cancel";
 export type PayrollRunAction =
-  PayrollDecision | "edit" | "delete" | "record-payment";
+  | PayrollDecision
+  | "edit"
+  | "delete"
+  | "force-delete"
+  | "record-payment"
+  | "cancel-payment";
 export type PayrollHistoryChange = {
   employeeId: string;
   employeeName: string;
@@ -104,7 +119,9 @@ export type PayrollHistoryEvent = {
     | "refresh"
     | "recalculate-basic-salary"
     | "recalculate-salary-deductions"
-    | "advance-repayment";
+    | "advance-repayment"
+    | "cancel-payment";
+  payments?: PayrollCancelledPayment[];
   actorId: string | null;
   actorName: string | null;
   at: string;
@@ -132,6 +149,13 @@ export type PayrollRunList = {
   runs: (PayrollRun & { employees: number; pendingPayments: number })[];
   total: number;
   branches: PayrollBranch[];
+  filterBranches: PayrollBranch[];
+  months: string[];
+};
+export type PayrollRunFilters = {
+  month: string;
+  branchId: string;
+  status: string;
 };
 export type PayrollApprovalRecipient = { name: string; email: string };
 export type PayrollPayment = {
@@ -140,6 +164,23 @@ export type PayrollPayment = {
   method: string;
   reference: string | null;
   recordedAt: string;
+};
+export type PayrollPaymentInput = {
+  paidOn: string;
+  method: string;
+  reference: string;
+};
+export type PayrollPaymentCancellationInput = {
+  revision: number;
+  requestId: string;
+  note: string;
+};
+export type PayrollCancelledPayment = PayrollPayment & {
+  payslipId: string;
+  employeeId: string;
+  employeeName: string;
+  currency: PayrollCurrency;
+  recordedBy: string | null;
 };
 export type PayrollTotals = {
   grossMinor: number;
@@ -188,6 +229,10 @@ export type PayrollLine = {
   saleId: string | null;
   saleDocumentNumber?: string | null;
   serviceName?: string | null;
+  portionName?: string | null;
+  durationMin?: number | null;
+  postingDate?: string | null;
+  room?: string | null;
   earningBranchId: string | null;
   earningBranchName: string | null;
   originalMinor: number | null;
@@ -208,11 +253,19 @@ export type PayrollPayslipDetail = {
   payslip: PayrollPayslip;
   branches: PayrollBranch[];
   lines: PayrollLine[];
-  commissionDetails: (PayrollLine & { source: "pos" | "manual" })[];
-  changedCommissionCodes: string[];
+  commissionCodes: PayrollCommissionCode[];
   outstandingAdvances: PayslipAdvanceOption[];
   payment: PayrollPayment | null;
   refunds: PayrollRefundReview[];
+};
+export type PayrollCommissionSalesPage = {
+  sales: (PayrollLine & { source: "pos" })[];
+  page: number;
+  pageSize: number;
+  total: number;
+  changed: boolean;
+  amountMinor: number;
+  currency: PayrollCurrency;
 };
 export type PayrollComponentAmount = { code: string; amountMinor: number };
 export type PayrollGridEdit = {

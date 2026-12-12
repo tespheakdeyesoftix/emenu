@@ -4,9 +4,9 @@ import {
   approvedAttendanceLeave,
   approvedFullDayLeave,
   recordedAttendanceAbsent,
-  recordedAttendanceAbsentWith,
   recordedAttendanceDayOff,
   recordedAttendancePresent,
+  recordedPayrollAttendanceStatus,
 } from "./attendanceStatusSql";
 import {
   activeShiftIds,
@@ -373,20 +373,10 @@ export async function payrollAttendanceCounts(
   { raw, actor }: AttendanceContext,
   run: PayrollRun,
 ) {
-  const approvedLeave = `SELECT 1 FROM leave_request r JOIN leave_request_branches b
-    ON b.business_id=r.business_id AND b.leave_request_id=r.id AND b.branch_id=a.branch_id
-    WHERE r.business_id=a.business_id AND r.employee_id=a.employee_id AND r.status='approved'
-      AND r.from_date<=a.work_date AND r.to_date>=a.work_date`;
-  const absent = recordedAttendanceAbsentWith(
-    `EXISTS (${approvedLeave} AND r.shift_id=s.shift_id)`,
-  );
   const { results } = await sql(
     raw,
     `WITH marked AS (
-    SELECT p.id,CASE WHEN a.day_off=1 THEN 'day_off'
-      WHEN ${recordedAttendancePresent} THEN 'present'
-      WHEN EXISTS (${approvedLeave} AND r.shift_id IS NULL) THEN 'on_leave'
-      WHEN ${absent} THEN 'absent' END AS status
+    SELECT p.id,${recordedPayrollAttendanceStatus} AS status
     FROM payroll_payslip p JOIN employee e ON e.business_id=p.business_id AND e.id=p.employee_id
     JOIN attendance a ON a.business_id=p.business_id AND a.employee_id=p.employee_id AND a.branch_id=p.branch_id
       AND a.work_date>=?3 AND a.work_date<?4 WHERE p.business_id=?1 AND p.run_id=?2

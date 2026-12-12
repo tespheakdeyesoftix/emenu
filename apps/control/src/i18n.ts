@@ -31,6 +31,10 @@ import spaCommissionEn from "./locales/spaCommission.en.json";
 import spaCommissionKm from "./locales/spaCommission.km.json";
 import payrollEn from "./locales/payroll.en.json";
 import payrollKm from "./locales/payroll.km.json";
+import payrollSummaryEn from "./locales/payrollSummary.en.json";
+import payrollSummaryKm from "./locales/payrollSummary.km.json";
+import employeeCommissionEn from "./locales/employeeCommission.en.json";
+import employeeCommissionKm from "./locales/employeeCommission.km.json";
 import advancesEn from "./locales/advances.en.json";
 import advancesKm from "./locales/advances.km.json";
 
@@ -57,6 +61,8 @@ export const i18n = createI18n({
       attendance: attendanceEn,
       spaCommission: spaCommissionEn,
       payroll: payrollEn,
+      payrollSummary: payrollSummaryEn,
+      employeeCommission: employeeCommissionEn,
       advance: advancesEn,
       nav: {
         ...en.nav,
@@ -65,6 +71,8 @@ export const i18n = createI18n({
         workingDays: operationsEn.workingDays,
         cashierShifts: operationsEn.cashierShifts,
         saleSummaryReport: summaryEn.title,
+        payrollSummaryReport: payrollSummaryEn.title,
+        employeeCommissionSummaryReport: employeeCommissionEn.title,
         saleAnalyticsReport: analyticsEn.title,
         ...Object.fromEntries(
           saleReportKinds
@@ -91,6 +99,8 @@ export const i18n = createI18n({
       attendance: attendanceKm,
       spaCommission: spaCommissionKm,
       payroll: payrollKm,
+      payrollSummary: payrollSummaryKm,
+      employeeCommission: employeeCommissionKm,
       advance: advancesKm,
       nav: {
         ...km.nav,
@@ -99,6 +109,8 @@ export const i18n = createI18n({
         workingDays: operationsKm.workingDays,
         cashierShifts: operationsKm.cashierShifts,
         saleSummaryReport: summaryKm.title,
+        payrollSummaryReport: payrollSummaryKm.title,
+        employeeCommissionSummaryReport: employeeCommissionKm.title,
         saleAnalyticsReport: analyticsKm.title,
         ...Object.fromEntries(
           saleReportKinds

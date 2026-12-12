@@ -11,7 +11,7 @@ import {
 } from "./posApiSales";
 import { openGuard, operatingContext } from "./posApiShifts";
 import { saleProductCommissionsJson } from "./saleCommissionStorage";
-import { saleLineDurations, saleLineDurationSql } from "./serviceDuration";
+import { guardServiceTiming, serviceTimingsJson } from "./saleServiceTiming";
 
 type SplitLine = ReturnType<typeof saleLineTotals> & {
   id: string;
@@ -23,6 +23,7 @@ type SplitLine = ReturnType<typeof saleLineTotals> & {
   allow_discount: number;
   modifiers_json: string;
   commissions_json?: string;
+  timings_json?: string;
   service_duration_min?: number | null;
 };
 type SplitPart = { id: string; quantities: number[]; total?: number };
@@ -35,7 +36,7 @@ type Original = {
 };
 const lineColumns = [
   "id", "sale_id", "line_number", "line_key", "product_id", "revenue_group", "product_code",
-  "product_name", "category_id", "category_name", "portion_id", "portion_name", "price_list_id", "modifiers_json",
+  "product_name", "category_id", "category_name", "portion_id", "portion_name", "service_duration_min", "price_list_id", "modifiers_json",
   "quantity", "unit_price_minor", ...amountColumns, "note", "price_change_reason",
   "free_reason", "base_price_override_minor", "is_free", "discount_bps",
   "discount_note", "allow_discount", "status", "order_session", "ordered_at", "ordered_by", "ordered_by_name",
@@ -73,11 +74,15 @@ function priceParts(sale: Sale, lines: SplitLine[], parts: SplitPart[]) {
     }
     const weights = counts.map(count => count === 0 ? 0 : price(line, count / 1000, 0).subtotal_minor);
     const discounts = divide(line.discount_bps == null ? Math.min(line.discount_minor, sum(weights)) : 0, weights);
+    // A running or completed service stays on one bill if its quantity is split.
+    const timingPart = parts.findIndex((part, index) => part.id === sale.id && counts[index] > 0);
+    const retainedTiming = timingPart === -1 ? counts.findIndex(count => count > 0) : timingPart;
     for (const [part, count] of counts.entries()) {
       if (count === 0) continue;
       const quantity = count / 1000;
       portions[part].push({
         ...line, ...price(line, quantity, discounts[part]),
+        timings_json: part === retainedTiming ? line.timings_json : undefined,
         id: part === 0 ? line.id : newId("posl"),
         quantity, line_number: portions[part].length + 1,
       });
@@ -116,20 +121,16 @@ function priceParts(sale: Sale, lines: SplitLine[], parts: SplitPart[]) {
 function updateRoot(
   context: PosContext, id: string, original: Original, group: string | null,
 ) {
-  const durations = saleLineDurations(original.lines);
-  const durationJson = durations && JSON.stringify(durations);
   return sql(context.db, `UPDATE sales SET revision=revision+1, guest_cover=?, bill_discount_json=?,
     split_root_id=?, split_rounding_minor=?, ${amountColumns.map(key => `${key}=?`).join(",")},
-    receipt_json=CASE WHEN ? IS NULL THEN json_remove(receipt_json,'$.service_durations')
-      ELSE json_set(receipt_json,'$.service_durations',json(?)) END,
     updated_at=?, updated_by=? WHERE id=?`,
     original.guests, original.discount, group, original.rounding,
-    ...amountColumns.map(key => original.amounts[key]), durationJson, durationJson,
+    ...amountColumns.map(key => original.amounts[key]),
     context.now, context.identity.user_id, id);
 }
 
 function insertLines(context: PosContext, lines: SplitLine[]) {
-  const serialized = JSON.stringify(lines.map(({ commissions_json, ...line }) => line));
+  const serialized = JSON.stringify(lines.map(({ commissions_json, timings_json, ...line }) => line));
   const writes = [sql(context.db, `INSERT INTO sale_products(${lineColumns.join(",")})
     SELECT ${lineColumns.map(key => key === "allow_discount"
       ? `COALESCE(${valueOf(key)},(SELECT p.allow_discount FROM products p WHERE p.id=${valueOf("product_id")}),0)`
@@ -143,6 +144,14 @@ function insertLines(context: PosContext, lines: SplitLine[]) {
       JOIN sale_products l ON l.id=line.value->>'id'`,
       context.identity.business_id, context.profile.branch_id,
       JSON.stringify(snapshots.map(({ id, commissions_json }) => ({ id, commissions_json })))));
+  const timings = lines.filter(line => line.timings_json && line.timings_json !== "[]");
+  if (timings.length)
+    writes.push(sql(context.db, `INSERT INTO sale_service_timing
+      (sale_product_id,employee_id,business_id,branch_id,service_started_at,planned_duration_min,service_completed_at)
+      SELECT line.value->>'id', t.value->>'employee_id',t.value->>'business_id',t.value->>'branch_id',
+        t.value->>'service_started_at',t.value->>'planned_duration_min',t.value->>'service_completed_at'
+      FROM json_each(?) line JOIN json_each(line.value->>'timings_json') t`,
+      JSON.stringify(timings.map(({id, timings_json}) => ({id, timings_json})))));
   return writes;
 }
 
@@ -153,18 +162,15 @@ function reply(id: string, ids: string[]) {
 type PricedPart = ReturnType<typeof priceParts>[number];
 
 function insertSplitBills(context: PosContext, template: string, group: string | null, parts: PricedPart[]) {
-  const copy = "sale_type,delivery_company,business_id,branch_id,profile_id,working_day_id,status,business_date,currency,secondary_exchange_rate,tax_mode,tax_rate_bps,tax_rule_json,table_id,table_code,table_label,customer_id,customer_name,note,created_at,created_by".split(",");
-  const durations = valueOf("service_durations");
+  const copy = "sale_type,delivery_company,business_id,branch_id,profile_id,working_day_id,status,business_date,currency,secondary_exchange_rate,tax_mode,tax_rate_bps,tax_rule_json,table_id,table_code,table_label,customer_id,customer_name,receipt_json,note,created_at,created_by".split(",");
   return sql(context.db, `INSERT INTO sales(id,${copy.join(",")},guest_cover,bill_discount_json,split_root_id,split_rounding_minor,
-    updated_at,updated_by,additional_table_bill,receipt_json,${amountColumns.join(",")})
+    updated_at,updated_by,additional_table_bill,${amountColumns.join(",")})
     SELECT ${valueOf("id")},${copy.map(key => `s.${key}`).join(",")},${valueOf("guests")},${valueOf("discount")},
       ?,${valueOf("rounding")},?,?,CASE WHEN s.table_id IS NULL THEN 0 ELSE 1 END,
-      CASE WHEN ${durations} IS NULL THEN json_remove(s.receipt_json,'$.service_durations')
-        ELSE json_set(s.receipt_json,'$.service_durations',json(${durations})) END,
       ${amountColumns.map(key => valueOf(`amounts.${key}`)).join(",")}
       FROM sales s, json_each(?) WHERE s.id=?`,
     group, context.now, context.identity.user_id,
-    JSON.stringify(parts.map(({ lines, ...part }) => ({ ...part, service_durations: saleLineDurations(lines) }))), template);
+    JSON.stringify(parts.map(({ lines: _, ...part }) => part)), template);
 }
 
 function combineParts(id: string, sale: Sale, portions: PricedPart[]): PricedPart {
@@ -197,8 +203,8 @@ function combineParts(id: string, sale: Sale, portions: PricedPart[]): PricedPar
 
 const submittedLines = (context: PosContext, id: string) => sql(context.db,
   `SELECT l.*,${saleProductCommissionsJson("l.id")} AS commissions_json,
-    ${saleLineDurationSql("l", "s")} AS service_duration_min
-   FROM sale_products l JOIN sales s ON s.id=l.sale_id
+    ${serviceTimingsJson("l.id")} AS timings_json
+   FROM sale_products l
    WHERE l.sale_id=? AND l.status='submitted' ORDER BY l.line_number`, id,
 ).all<SplitLine>().then(result => result.results);
 
@@ -305,6 +311,7 @@ async function saveTableSplit(
     SELECT 1 FROM sales WHERE id=json_extract(expected.value,'$.id') AND
     revision=json_extract(expected.value,'$.revision') AND status='submitted'))`;
   guard.params.push(JSON.stringify(sources.map(({ bill }) => ({ id: bill.id, revision: bill.revision }))));
+  guardServiceTiming(guard, sources.flatMap(source => source.lines));
   return command.commit(200, guard, [
     sql(context.db, `DELETE FROM sale_products WHERE status='submitted' AND sale_id IN
       (SELECT value FROM json_each(?))`, JSON.stringify(kept.map(part => part.id))),
@@ -340,10 +347,26 @@ async function restoreSplit(context: PosContext, command: Command, sale: Sale, g
     SELECT 1 FROM sales s WHERE s.id=json_extract(p.value,'$.id') AND s.revision=json_extract(p.value,'$.revision')
     AND s.split_root_id=? AND s.status='submitted'))`;
   guard.params.push(manifestJson, sale.id);
+  const splitLines = (await Promise.all(ids.map(id => submittedLines(context, id)))).flat();
+  const timings = new Map<string, Map<string, Record<string, unknown>>>();
+  for (const line of splitLines) {
+    for (const timing of JSON.parse(line.timings_json ?? "[]") as Record<string, unknown>[]) {
+      const employees = timings.get(line.line_key) ?? new Map();
+      const employee = String(timing.employee_id);
+      if (employees.has(employee))
+        conflict("Separate service sessions on the split bills prevent restoring the original bill", "SPLIT_RESTORE_CHANGED");
+      employees.set(employee, timing);
+      timings.set(line.line_key, employees);
+    }
+  }
+  guardServiceTiming(guard, splitLines);
+  const restoredLines = original.lines.map(line => ({
+    ...line, timings_json: JSON.stringify([...timings.get(line.line_key)?.values() ?? []]),
+  }));
   return command.commit(200, guard, [
     sql(context.db, "DELETE FROM sale_products WHERE sale_id=? AND status='submitted'", sale.id),
     updateRoot(context, sale.id, original, null),
-    ...insertLines(context, original.lines),
+    ...insertLines(context, restoredLines),
     sql(context.db, `UPDATE sales SET status='cancelled',reason=?,revision=revision+1,updated_at=?,updated_by=?
       WHERE id IN (SELECT value FROM json_each(?))`,
       `Merged back into ${sale.id}`, context.now, context.identity.user_id, JSON.stringify(ids.slice(1))),
@@ -373,6 +396,7 @@ export async function splitSale(context: PosContext, command: Command, id: strin
   const total = integer(command.body.expected_total_minor, "expected total", 0);
   if (total !== sale.total_minor) conflict("The bill total changed", "BILL_CHANGED");
   const lines = await submittedLines(context, id);
+  guardServiceTiming(guard, lines);
   const keys = list(command.body.line_keys, "line keys", 60);
   if (!lines.length || keys.length !== lines.length || lines.some((line, index) => line.line_key !== keys[index])) {
     conflict("The bill items changed", "BILL_CHANGED");

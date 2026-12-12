@@ -11,7 +11,7 @@
       :aria-expanded="print.optionsOpen || print.previewOpen"
       :disabled="!report || busy || !!error"
       @click="print.openOptions"
-      class="hidden md:inline-flex" 
+      class="hidden md:inline-flex"
     /><Button
       variant="ghost"
       size="lg"
@@ -74,14 +74,41 @@
         size="lg"
         variant="outline"
       />
-      <Select
-        v-model="selected"
+      <Combobox
+        :model-value="selected || null"
+        @update:model-value="selected = String($event ?? '')"
         :label="t('shiftOverview.cashierShift')"
         :options="shiftOptions"
-        :disabled="busy || !shiftOptions.length"
+        :loading="listLoading"
+        :disabled="!list && listLoading"
+        :query="shiftQuery"
+        :filterable="false"
+        :debounce="750"
+        trigger="button"
+        :placeholder="t('shiftOverview.searchShift')"
+        :empty-text="shiftSearchError || t('shiftOverview.noMatchingShifts')"
+        @update:query="searchShifts"
+        @update:open="openShiftSearch"
         size="lg"
         variant="outline"
-      />
+      >
+        <template #trigger="{ disabled, open }">
+          <Button
+            size="lg"
+            variant="outline"
+            class="w-full min-w-0 justify-between"
+            icon-right="lucide-chevron-down"
+            :disabled="disabled"
+            :aria-label="t('shiftOverview.cashierShift')"
+            :aria-expanded="open"
+            aria-haspopup="listbox"
+          >
+            <span class="block truncate text-start">{{
+              selectedShiftLabel || t("shiftOverview.searchShift")
+            }}</span>
+          </Button>
+        </template>
+      </Combobox>
       <div
         v-if="list && (list.has_more || list.page > 1)"
         class="flex flex-wrap items-center gap-2 sm:col-span-2 xl:col-span-4"
@@ -91,19 +118,16 @@
         }}</span>
         <Button
           :disabled="busy || list.page <= 1"
-          @click="loadList(list.page - 1)"
+          @click="loadList(list.page - 1, true, true)"
           >{{ t("salesDashboard.previousPage") }}</Button><Button
           :disabled="busy || !list.has_more"
-          @click="loadList(list.page + 1)"
+          @click="loadList(list.page + 1, true, true)"
           >{{ t("salesDashboard.nextPage") }}</Button
         >
       </div>
     </section>
-    <Alert
-      v-if="error"
-      theme="red"
-      :title="error"
-    />
+    <Alert v-if="shiftSearchError" theme="red" :title="shiftSearchError" />
+    <Alert v-if="error" theme="red" :title="error" />
     <LoadingText
       v-if="busy && !report"
       :text="t('common.loading')"
@@ -457,6 +481,7 @@ import {
   ReceiptText,
 } from "lucide-vue-next";
 import PageHeader from "../../components/PageHeader.vue";
+import Combobox from "../../components/DebouncedCombobox.vue";
 import OverviewPrintDialogs from "./component/OverviewPrintDialogs.vue";
 import OperationSummaryPreview from "../operations/components/OperationSummaryPreview.vue";
 import ComWorkingDayDetail from "../working_days/components/ComWorkingDayDetail.vue";
@@ -477,6 +502,12 @@ const {
   profileOptions,
   statusOptions,
   shiftOptions,
+  selectedShiftLabel,
+  shiftSearchError,
+  shiftQuery,
+  listLoading,
+  searchShifts,
+  openShiftSearch,
   record,
   day,
   report,

@@ -180,7 +180,10 @@ export function useSalesDashboard() {
   });
   function refreshIfVisible() { if (!document.hidden && !loading.value) void load(); }
   watch(() => store.defaultBranchId, value => { branch.value = value; profile.value = ''; void applyFilters(); });
-  watch(() => route.fullPath, () => { readFilters(); chartDataOpen.value = false; selectedSale.value = ''; selectedReview.value = null; void load(); });
+  watch(() => route.name === "sellingOverview" ? route.query : undefined, (query) => {
+    if (!query) return;
+    readFilters(); chartDataOpen.value = false; selectedSale.value = ''; selectedReview.value = null; void load();
+  });
   onMounted(() => { 
     readFilters(); 
     void load(); 

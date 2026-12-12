@@ -1,8 +1,10 @@
 import 'dart:typed_data';
 
 import 'package:get/get.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../core/api_endpoint.dart';
+import '../../core/pos_api.dart';
 import '../../core/register_database.dart';
 import '../../core/register_operating.dart';
 import '../register/register_controller.dart';
@@ -68,22 +70,36 @@ class TherapistService {
   }
 
   Future<TherapistBoard> read(TherapistScope requestedScope) async {
-    final api = register.api;
-    final data = await register.access.withSession(
-      api,
-      requestedScope.operatorId,
-      (token) => api.request(
-        ApiEndpoint.therapists,
-        token: token,
-        query: _workingDayQuery(requestedScope),
-      ),
-      profileId: requestedScope.profileId,
-    );
+    final Json data;
+    if (requestedScope.storeOperations || !register.online.value) {
+      data = await register.readLocalTherapists();
+    } else {
+      data = await _readCloud(requestedScope);
+    }
     final board = TherapistBoard.fromJson(data);
     if (board.branchId != requestedScope.branchId) {
       throw const FormatException('Unexpected therapist board branch.');
     }
     return board;
+  }
+
+  Future<Json> _readCloud(TherapistScope requestedScope) async {
+    final api = register.api;
+    try {
+      return await register.access.withSession(
+        api,
+        requestedScope.operatorId,
+        (token) => api.request(
+          ApiEndpoint.therapists,
+          token: token,
+          query: _workingDayQuery(requestedScope),
+        ),
+        profileId: requestedScope.profileId,
+      );
+    } on PosApiError catch (error) {
+      if (error.status != 0 && error.status < 500) rethrow;
+      return register.readLocalTherapists();
+    }
   }
 
   Future<TherapistCommissionHistory> readCommissionHistory(
@@ -123,6 +139,43 @@ class TherapistService {
           'working_day_id': ?scope.workingDayId,
         }
       : null;
+
+  Future<void> changeServiceTiming(
+    Therapist therapist,
+    TherapistAssignment assignment, {
+    required bool start,
+  }) async {
+    final active = scope;
+    if (assignment.lineKey case final String key
+        when active?.storeOperations == true) {
+      await register.sendCommand(RegisterAction.serviceTiming, {
+        'bill_id': assignment.saleId,
+        'line_key': key,
+        'employee_id': therapist.id,
+        'start': start,
+      });
+      register.wakeSaleSync();
+      return;
+    }
+    final lineId = assignment.lineId;
+    if (active == null || lineId == null) {
+      throw const FormatException('Missing service assignment');
+    }
+    final api = register.api;
+    final commandId = const Uuid().v4();
+    await register.access.withSession(
+      api,
+      active.operatorId,
+      (token) => api.request(
+        ApiEndpoint.therapistServiceTiming(therapist.id, start),
+        method: 'POST',
+        token: token,
+        commandId: commandId,
+        body: {'sale_id': assignment.saleId, 'line_id': lineId},
+      ),
+      profileId: active.profileId,
+    );
+  }
 
   Future<Uint8List?>? photo(Therapist therapist) =>
       therapist.hasPhoto && scope != null

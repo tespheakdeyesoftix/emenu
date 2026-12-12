@@ -4,8 +4,11 @@ import {
   isPayrollCommission,
   isManualPayrollComponent,
   payrollEndpoint,
+  payrollCommissionCodes,
   payrollOverviewEndpoint,
+  payrollRunStatuses,
   type PayrollApprovalRecipient,
+  type PayrollCommissionCode,
   type PayrollBranch,
   type PayrollHistoryEvent,
   type PayrollLine,
@@ -28,6 +31,7 @@ import {
 } from "./attendanceDays";
 import { salaryAdvanceComponentCode } from "../../../shared/employeeSalaryAdvance";
 import { calculatePayrollAdvanceDeductions } from "./payrollAdvanceDeductions";
+import { cancelPayrollPayments } from "./payrollPaymentCancellation";
 import { employeePayrollOverview } from "./payrollOverview";
 import {
   readPayrollComponents,
@@ -55,6 +59,7 @@ import {
 } from "./posApiCore";
 import {
   commissionInPayrollCurrency,
+  commissionKey,
   eligibleCommissionSelect,
   eligiblePayrollBranches,
   payslipCommissionDetails,
@@ -65,13 +70,14 @@ import {
   payslipTotals,
   pendingRefundSelect,
   refundInPayrollCurrency,
-  type PayrollCommissionReference,
+  type PayrollCommission,
 } from "./payrollSources";
 import {
   canPreparePayroll,
   payrollActions,
   payrollBranchAccess,
   payrollHistoryEntry,
+  payrollRunStatusSql as runStatus,
   payrollSnapshot,
   payrollWriteGuard,
 } from "./payrollWorkflow";
@@ -81,15 +87,25 @@ type DraftLine = Omit<PayrollLine, "label" | "direction"> & {
   payslipId: string;
   sourceKey: string | null;
 };
+type DraftCommissionClaim = Omit<
+  PayrollCommission,
+  "sourceKey" | "earningBranchName"
+> & {
+  id: string;
+  payslipId: string;
+  amountMinor: number;
+};
+
+const runCommissionLines = `SELECT t.id,t.payslip_id,t.component_code,t.legacy_commission_minor
+  FROM payroll_payslip p JOIN payroll_payslip_line t ON t.business_id=p.business_id AND t.payslip_id=p.id
+  WHERE p.business_id=?1 AND p.run_id=?2 AND t.source='commission_total'`;
 
 const runColumns = `r.id,r.period_start AS periodStart,r.period_end AS periodEnd,r.timezone,
   r.branch_id AS branchId,(SELECT name FROM branches b WHERE b.business_id=r.business_id AND b.id=r.branch_id) AS branchName,
   r.revision,r.finalized_at AS finalizedAt,r.cancelled_at AS cancelledAt,
   CASE WHEN r.submitted_revision=r.revision OR r.finalized_at IS NOT NULL THEN r.submitted_at END AS submittedAt,
   CASE WHEN r.approved_revision=r.revision OR r.finalized_at IS NOT NULL THEN r.approved_at END AS approvedAt,
-  CASE WHEN r.cancelled_at IS NOT NULL THEN 'cancelled' WHEN r.finalized_at IS NOT NULL THEN 'finalized'
-    WHEN r.approved_revision=r.revision THEN 'approved' WHEN r.submitted_revision=r.revision THEN 'pending'
-    WHEN r.changes_requested=1 THEN 'changesRequested' ELSE 'draft' END AS status`;
+  (${runStatus}) AS status`;
 const lineColumns = `id,component_code AS code,label,direction,amount_minor AS amountMinor,reason,source,
   is_reduction AS isReduction,
   sale_line_id AS saleLineId,sale_id AS saleId,earning_branch_id AS earningBranchId,
@@ -179,10 +195,17 @@ async function readRun({ db, actor }: Context, id: string) {
   };
 }
 
-function activePayrollBranches({ db, actor }: Pick<Context, "db" | "actor">) {
+function payrollBranches(
+  { db, actor }: Pick<Context, "db" | "actor">,
+  includeHistorical = false,
+) {
   return sql(
     db,
-    `SELECT b.id,b.name,b.is_active AS isActive FROM branches b WHERE b.business_id=?1 AND b.is_active=1
+    `SELECT b.id,b.name,b.is_active AS isActive FROM branches b WHERE b.business_id=?1 AND (b.is_active=1${
+      includeHistorical
+        ? " OR EXISTS (SELECT 1 FROM payroll_run r WHERE r.business_id=b.business_id AND r.branch_id=b.id)"
+        : ""
+    })
     AND ${payrollBranchAccess("b.business_id", "b.id", "?2")} ORDER BY name COLLATE NOCASE,id`,
     actor.businessId,
     actor.userId,
@@ -191,32 +214,49 @@ function activePayrollBranches({ db, actor }: Pick<Context, "db" | "actor">) {
 
 async function listRuns({ db, actor }: Context, url: URL) {
   const { limit, offset } = pagination(url);
-  const [runs, total, branches] = await Promise.all([
+  const month = url.searchParams.get("month");
+  if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month))
+    invalid("Choose a valid payroll month.");
+  const branch = url.searchParams.get("branchId");
+  const status = url.searchParams.get("status");
+  const access = `FROM payroll_run r WHERE r.business_id=?1 AND ${payrollBranchAccess("r.business_id", "r.branch_id", "?2")}`;
+  const filtered = `${access} AND (?3 IS NULL OR r.period_start=?3)
+    AND (?4 IS NULL OR r.branch_id=?4) AND (?5 IS NULL OR (${runStatus})=?5)`;
+  const scope = [actor.businessId, actor.userId] as const;
+  const filters = [
+    ...scope,
+    month ? `${month}-01` : null,
+    branch ? recordId(branch, "payroll branch") : null,
+    status ? choice(status, "payroll status", payrollRunStatuses) : null,
+  ] as const;
+  const [runs, total, branches, months] = await Promise.all([
     sql(
       db,
       `SELECT ${runColumns},
       (SELECT count(*) FROM payroll_payslip p WHERE p.run_id=r.id) AS employees,
       (SELECT count(*) FROM payroll_payslip p LEFT JOIN payroll_payment pay ON pay.business_id=p.business_id AND pay.payslip_id=p.id
         WHERE p.run_id=r.id AND p.net_minor>0 AND pay.payslip_id IS NULL) AS pendingPayments
-      FROM payroll_run r WHERE r.business_id=?1 AND ${payrollBranchAccess("r.business_id", "r.branch_id", "?2")}
-      ORDER BY r.period_start DESC,branchName COLLATE NOCASE,(r.cancelled_at IS NOT NULL),r.id LIMIT ?3 OFFSET ?4`,
-      actor.businessId,
-      actor.userId,
+      ${filtered} ORDER BY r.period_start DESC,branchName COLLATE NOCASE,(r.cancelled_at IS NOT NULL),r.id LIMIT ?6 OFFSET ?7`,
+      ...filters,
       limit,
       offset,
     ).all<PayrollRunList["runs"][number]>(),
+    sql(db, `SELECT count(*) AS count ${filtered}`, ...filters).first<number>(
+      "count",
+    ),
+    payrollBranches({ db, actor }, true),
     sql(
       db,
-      `SELECT count(*) AS count FROM payroll_run r WHERE r.business_id=?1 AND ${payrollBranchAccess("r.business_id", "r.branch_id", "?2")}`,
-      actor.businessId,
-      actor.userId,
-    ).first<number>("count"),
-    activePayrollBranches({ db, actor }),
+      `SELECT DISTINCT substr(r.period_start, 1, 7) AS month ${access} ORDER BY month DESC`,
+      ...scope,
+    ).all<{ month: string }>(),
   ]);
   return respond({
     runs: runs.results,
     total: total ?? 0,
-    branches: branches.results,
+    branches: branches.results.filter(({ isActive }) => isActive),
+    filterBranches: branches.results,
+    months: months.results.map(({ month }) => month),
   } satisfies PayrollRunList);
 }
 
@@ -283,7 +323,7 @@ async function payslipDetail(
   payslip: PayrollPayslip,
 ) {
   const { db, actor } = context;
-  const [lines, commission, payment, refunds, staff, outstandingAdvances] =
+  const [lines, commissionCodes, payment, refunds, staff, outstandingAdvances] =
     await Promise.all([
       sql(
         db,
@@ -293,12 +333,14 @@ async function payslipDetail(
         actor.businessId,
         payslip.id,
       ).all<PayrollLine>(),
-      payslipCommissionDetails(
+      sql(
         db,
+        `SELECT t.component_code AS code FROM payroll_payslip_line t
+        WHERE t.business_id=?1 AND t.payslip_id=?2 AND t.source='commission_total'
+        AND EXISTS (SELECT 1 FROM payroll_commission_claim c WHERE c.business_id=t.business_id AND c.payslip_line_id=t.id)`,
         actor.businessId,
         payslip.id,
-        payslip.currency,
-      ),
+      ).all<{ code: PayrollCommissionCode }>(),
       sql(
         db,
         `SELECT ${paymentColumns} FROM payroll_payment WHERE business_id=? AND payslip_id=?`,
@@ -317,7 +359,7 @@ async function payslipDetail(
     run,
     payslip,
     lines: lines.results,
-    ...commission,
+    commissionCodes: commissionCodes.results.map(({ code }) => code),
     outstandingAdvances,
     payment,
     branches: staff?.results[0]
@@ -386,6 +428,9 @@ async function writeDraft(
     }
     if (
       message.includes(
+        "payroll_commission_claim.business_id, payroll_commission_claim.sale_product_id",
+      ) ||
+      message.includes(
         "payroll_payslip_line.business_id, payroll_payslip_line.source_key",
       )
     )
@@ -407,27 +452,34 @@ async function refreshRun(context: Context, run: PayrollRun, revision: number) {
       readPayslips(context, run),
       sql(
         db,
-        `SELECT l.payslip_id AS payslipId,l.component_code AS code,l.commission_refs_json AS refs
-        FROM payroll_payslip_line l
-      JOIN payroll_payslip p ON p.business_id=l.business_id AND p.id=l.payslip_id
-      WHERE p.business_id=? AND p.run_id=? AND l.source='commission_total'`,
+        `SELECT l.payslip_id AS payslipId,l.component_code AS code,l.legacy_commission_minor AS legacyMinor,
+        c.id,CASE WHEN c.id IS NOT NULL THEN ${commissionKey("c")} END AS sourceKey
+      FROM (${runCommissionLines}) l LEFT JOIN payroll_commission_claim c ON c.business_id=?1 AND c.payslip_line_id=l.id`,
         actor.businessId,
         run.id,
-      ).all<{ payslipId: string; code: string; refs: string }>(),
+      ).all<{
+        payslipId: string;
+        code: string;
+        legacyMinor: number;
+        id: string | null;
+        sourceKey: string | null;
+      }>(),
     ]);
   const includedEmployees = new Set(staff.results.map(({ id }) => id));
   const removed = previous.filter(
     ({ employeeId }) => !includedEmployees.has(employeeId),
   );
-  const commissionNotes = new Map<string, PayrollCommissionReference>();
-  const commissionRefs = new Map<string, PayrollCommissionReference[]>();
-  for (const { payslipId, code, refs } of previousCommissions.results) {
-    const legacy: PayrollCommissionReference[] = [];
-    for (const ref of JSON.parse(refs) as PayrollCommissionReference[]) {
-      if (ref.sourceKey) commissionNotes.set(ref.sourceKey, ref);
-      else legacy.push(ref);
-    }
-    commissionRefs.set(`${payslipId}/${code}`, legacy);
+  const claimIds = new Map<string, string>();
+  const commissionAmounts = new Map<string, number>();
+  for (const {
+    payslipId,
+    code,
+    legacyMinor,
+    id,
+    sourceKey,
+  } of previousCommissions.results) {
+    if (id && sourceKey) claimIds.set(sourceKey, id);
+    commissionAmounts.set(`${payslipId}/${code}`, legacyMinor);
   }
   const needed = new Set(
     [...commissions.results, ...refunds.results].map(
@@ -587,54 +639,78 @@ async function refreshRun(context: Context, run: PayrollRun, revision: number) {
       ),
     );
   }
-  for (const commission of commissions.results) {
+  const claims: DraftCommissionClaim[] = [];
+  for (const {
+    sourceKey,
+    earningBranchName: _,
+    ...commission
+  } of commissions.results) {
     const payslip = payslips.get(commission.employeeId);
     if (!payslip)
       conflict("A commission employee changed. Refresh the payroll draft.");
-    const previousLine = commissionNotes.get(commission.sourceKey);
     const key = `${payslip.id}/${commission.code}`;
-    const refs = commissionRefs.get(key) ?? [];
-    refs.push({
-      id: previousLine?.id ?? newId("payref"),
-      sourceKey: commission.sourceKey,
-      saleLineId: commission.saleLineId,
-      saleId: commission.saleId,
-      earningBranchId: commission.earningBranchId,
-      originalMinor: commission.originalMinor,
-      originalCurrency: commission.originalCurrency,
-      exchangeRate: commission.exchangeRate,
-      amountMinor: commissionInPayrollCurrency(commission, payslip.currency),
-      reason: previousLine?.reason ?? null,
+    const amountMinor = commissionInPayrollCurrency(
+      commission,
+      payslip.currency,
+    );
+    claims.push({
+      ...commission,
+      id: claimIds.get(sourceKey) ?? newId("payref"),
+      payslipId: payslip.id,
+      amountMinor,
     });
-    commissionRefs.set(key, refs);
+    commissionAmounts.set(key, (commissionAmounts.get(key) ?? 0) + amountMinor);
   }
   const totals = [...payslips.values()].flatMap(({ id: payslipId }) =>
-    ["STANDARD_COMMISSION", "OT_COMMISSION"].map((code) => {
-      const refs = commissionRefs.get(`${payslipId}/${code}`) ?? [];
-      return {
-        payslipId,
-        code,
-        refs,
-        amount: refs.reduce((sum, ref) => sum + ref.amountMinor, 0),
-      };
-    }),
+    ["STANDARD_COMMISSION", "OT_COMMISSION"].map((code) => ({
+      payslipId,
+      code,
+      amount: commissionAmounts.get(`${payslipId}/${code}`) ?? 0,
+    })),
   );
   for (let offset = 0; offset < totals.length; offset += 50) {
     statements.push(
       sql(
         db,
         `INSERT INTO payroll_payslip_line
-      (id,business_id,payslip_id,component_code,label,direction,amount_minor,source,source_key,updated_at,created_by,is_reduction,commission_refs_json)
+      (id,business_id,payslip_id,component_code,label,direction,amount_minor,source,source_key,updated_at,created_by,is_reduction)
       SELECT 'payline_'||lower(hex(randomblob(16))),?1,t.value->>'payslipId',c.code,c.label,c.direction,abs(t.value->>'amount'),
-        'commission_total','commission-total/'||c.code,?2,?3,(t.value->>'amount')<0,t.value->'refs'
+        'commission_total','commission-total/'||c.code,?2,?3,(t.value->>'amount')<0
       FROM json_each(?4) t JOIN payroll_component c ON c.business_id=?1 AND c.code=t.value->>'code' WHERE 1
       ON CONFLICT(business_id,payslip_id,source_key) DO UPDATE SET
         amount_minor=excluded.amount_minor,is_reduction=excluded.is_reduction,label=excluded.label,
-        updated_at=excluded.updated_at,commission_refs_json=excluded.commission_refs_json`,
+        updated_at=excluded.updated_at`,
         actor.businessId,
         context.now,
         actor.userId,
         JSON.stringify(totals.slice(offset, offset + 50)),
+      ),
+    );
+  }
+  statements.push(
+    sql(
+      db,
+      `DELETE FROM payroll_commission_claim WHERE business_id=?1 AND issued_at IS NULL
+      AND payslip_line_id IN (SELECT id FROM (${runCommissionLines}))`,
+      actor.businessId,
+      run.id,
+    ),
+  );
+  for (let offset = 0; offset < claims.length; offset += 100) {
+    statements.push(
+      sql(
+        db,
+        `INSERT INTO payroll_commission_claim
+      (id,business_id,payslip_line_id,sale_product_id,employee_id,rate_type,sale_id,earning_branch_id,
+        original_minor,original_currency,exchange_rate,amount_minor)
+      SELECT j.value->>'id',?1,l.id,j.value->>'saleLineId',j.value->>'employeeId',j.value->>'rateType',
+        j.value->>'saleId',j.value->>'earningBranchId',j.value->>'originalMinor',j.value->>'originalCurrency',
+        j.value->>'exchangeRate',j.value->>'amountMinor'
+      FROM json_each(?3) j JOIN (${runCommissionLines}) l
+        ON l.payslip_id=j.value->>'payslipId' AND l.component_code=j.value->>'code'`,
+        actor.businessId,
+        run.id,
+        JSON.stringify(claims.slice(offset, offset + 100)),
       ),
     );
   }
@@ -646,7 +722,8 @@ async function refreshRun(context: Context, run: PayrollRun, revision: number) {
         `DELETE FROM payroll_payslip AS p
       WHERE p.business_id=?1 AND p.run_id=?2 AND p.needs_base=0
         AND NOT EXISTS (SELECT 1 FROM payroll_payslip_line l WHERE l.business_id=p.business_id AND l.payslip_id=p.id
-          AND (l.source<>'commission_total' OR json_array_length(l.commission_refs_json)>0))
+          AND (l.source<>'commission_total' OR l.legacy_commission_minor<>0 OR EXISTS (
+            SELECT 1 FROM payroll_commission_claim c WHERE c.business_id=l.business_id AND c.payslip_line_id=l.id)))
         AND p.employee_id NOT IN (SELECT employeeId FROM (${pendingRefundSelect}))`,
         actor.businessId,
         run.id,
@@ -761,7 +838,7 @@ async function createRun(context: Context, body: Record<string, unknown>) {
   const until = localInstant(end, "00:00", actor.timezone);
   if (!from || !until)
     invalid("Payroll month could not be opened in the business timezone.");
-  const { results: branches } = await activePayrollBranches(context);
+  const { results: branches } = await payrollBranches(context);
   const branchId =
     body.branchId === undefined && branches.length === 1
       ? branches[0].id
@@ -779,7 +856,7 @@ async function createRun(context: Context, body: Record<string, unknown>) {
         AND EXISTS (SELECT 1 FROM branches WHERE business_id=?2 AND id=?10 AND is_active=1)
         AND NOT EXISTS (SELECT 1 FROM payroll_run WHERE business_id=?2 AND period_start=?3 AND branch_id IS NULL AND cancelled_at IS NULL)
       ON CONFLICT(business_id,period_start,branch_id) WHERE cancelled_at IS NULL DO NOTHING`,
-      newId("payrun"),
+      crypto.randomUUID(),
       actor.businessId,
       start,
       end,
@@ -840,7 +917,6 @@ async function deleteRun(
   run: PayrollRun,
   revision: number,
 ) {
-  if (run.finalizedAt) conflict("This payroll run is finalized.");
   const deleted = await sql(
     db,
     `DELETE FROM payroll_run WHERE business_id=? AND id=? AND revision=? AND finalized_at IS NULL
@@ -855,6 +931,41 @@ async function deleteRun(
     conflict(
       "Only a payroll run that has never been submitted can be deleted, and it must be unchanged.",
     );
+  return respond({ deleted: true });
+}
+
+async function deleteFinalizedRun(
+  { db, actor, now }: Context,
+  run: PayrollRun,
+  revision: number,
+  confirmationId: unknown,
+) {
+  if (confirmationId !== run.id)
+    conflict("Enter the full payroll run ID to confirm permanent deletion.");
+
+  const scope = [actor.businessId, run.id, revision, actor.userId] as const;
+  const guard = `r.business_id=?1 AND r.id=?2 AND r.revision=?3 AND r.finalized_at IS NOT NULL
+    AND ${payrollBranchAccess("r.business_id", "r.branch_id", "?4", true)}`;
+  // The delete cascades to payslips, lines, recorded payments, claims and payroll repayments.
+  // Advance balances are derived from repayments. Update affected advance revisions before the cascade.
+  const [, deleted] = await db.batch([
+    sql(
+      db,
+      `UPDATE employee_salary_advance SET revision=revision+1,updated_at=?5
+      WHERE business_id=?1 AND id IN (
+        SELECT a.advance_id FROM payroll_run r
+        JOIN payroll_payslip p ON p.business_id=r.business_id AND p.run_id=r.id
+        JOIN payroll_payslip_line l ON l.business_id=p.business_id AND l.payslip_id=p.id
+        JOIN employee_salary_advance_repayment a ON a.business_id=l.business_id AND a.payslip_line_id=l.id
+        WHERE ${guard}
+      )`,
+      ...scope,
+      now,
+    ),
+    sql(db, `DELETE FROM payroll_run AS r WHERE ${guard}`, ...scope),
+  ]);
+  if (!deleted.meta.changes)
+    conflict("The finalized payroll changed. Reload and try again.");
   return respond({ deleted: true });
 }
 
@@ -1093,8 +1204,9 @@ async function editPayslip(
         db,
         `SELECT component_code FROM payroll_payslip_line
         WHERE business_id=?1 AND payslip_id=?2 AND id=?3
-        UNION ALL SELECT t.component_code FROM payroll_payslip_line t JOIN json_each(t.commission_refs_json) ref
-        WHERE t.business_id=?1 AND t.payslip_id=?2 AND t.source='commission_total' AND ref.value->>'id'=?3`,
+        UNION ALL SELECT t.component_code FROM payroll_payslip_line t
+        JOIN payroll_commission_claim c ON c.business_id=t.business_id AND c.payslip_line_id=t.id
+        WHERE t.business_id=?1 AND t.payslip_id=?2 AND t.source='commission_total' AND c.id=?3`,
         actor.businessId,
         payslip.id,
         id,
@@ -1252,18 +1364,17 @@ async function validatePayroll(context: Context, run: PayrollRun) {
 function verifyPayrollSources({ db, actor }: Context, run: PayrollRun) {
   // Compare the draft against live POS rows inside the transaction that advances its status.
   const stale = `WITH expected AS (${eligibleCommissionSelect}), saved AS (
-    SELECT ref.value->>'sourceKey' AS sourceKey,p.employee_id AS employeeId,ref.value->>'saleId' AS saleId,
-      ref.value->>'originalMinor' AS originalMinor,ref.value->>'originalCurrency' AS originalCurrency,
-      ref.value->>'exchangeRate' AS exchangeRate,ref.value->>'earningBranchId' AS earningBranchId
-    FROM payroll_payslip_line t JOIN payroll_payslip p ON p.business_id=t.business_id AND p.id=t.payslip_id
-    JOIN json_each(t.commission_refs_json) ref
-    WHERE p.business_id=?1 AND p.run_id=?2 AND t.source='commission_total' AND ref.value->>'sourceKey' IS NOT NULL
+    SELECT ${commissionKey("c")} AS sourceKey,c.employee_id AS employeeId,c.sale_id AS saleId,
+      c.original_minor AS originalMinor,c.original_currency AS originalCurrency,
+      c.exchange_rate AS exchangeRate,c.earning_branch_id AS earningBranchId
+    FROM (${runCommissionLines}) t JOIN payroll_commission_claim c ON c.business_id=?1 AND c.payslip_line_id=t.id
   ), snapshot AS (SELECT sourceKey,employeeId,saleId,originalMinor,originalCurrency,exchangeRate,earningBranchId FROM expected),
   inconsistentTotals AS (
     SELECT 1 FROM payroll_payslip_line t JOIN payroll_payslip p ON p.business_id=t.business_id AND p.id=t.payslip_id
     WHERE p.business_id=?1 AND p.run_id=?2 AND t.source='commission_total' AND
       (CASE WHEN t.is_reduction=1 THEN -t.amount_minor ELSE t.amount_minor END)<>
-      (SELECT coalesce(sum(value->>'amountMinor'),0) FROM json_each(t.commission_refs_json))
+      t.legacy_commission_minor+(SELECT coalesce(sum(c.amount_minor),0) FROM payroll_commission_claim c
+        WHERE c.business_id=t.business_id AND c.payslip_line_id=t.id)
   )
   SELECT EXISTS (SELECT * FROM snapshot EXCEPT SELECT * FROM saved)
     OR EXISTS (SELECT * FROM saved EXCEPT SELECT * FROM snapshot)
@@ -1415,6 +1526,14 @@ async function finalizeRun(
       verifyPayrollSources(context, run),
       sql(
         db,
+        `UPDATE payroll_commission_claim SET issued_at=?3 WHERE business_id=?1 AND issued_at IS NULL
+          AND payslip_line_id IN (SELECT id FROM (${runCommissionLines}))`,
+        actor.businessId,
+        run.id,
+        now,
+      ),
+      sql(
+        db,
         `WITH totals AS (${payslipTotals}) UPDATE payroll_payslip AS p
       SET (gross_minor,deduction_minor,net_minor)=(SELECT gross,deductions,gross-deductions FROM totals WHERE payslipId=p.id)
       WHERE p.business_id=?1 AND p.run_id=?2`,
@@ -1452,9 +1571,19 @@ async function recordPayment(
   payslip: PayrollPayslip,
   body: Record<string, unknown>,
 ) {
-  const { db, actor, now } = context;
   if (!run.finalizedAt || payslip.netMinor <= 0)
     invalid("Record payment for a finalized payslip with a balance due.");
+  await savePayrollPayments(context, run, [payslip.id], body);
+  const [updated] = await readPayslips(context, run, payslip.id);
+  return payslipDetail(context, run, updated);
+}
+
+async function savePayrollPayments(
+  { db, actor, now }: Context,
+  run: PayrollRun,
+  payslipIds: string[],
+  body: Record<string, unknown>,
+) {
   const paidOn = typeof body.paidOn === "string" ? body.paidOn : "";
   if (
     !validBookingDate(paidOn) ||
@@ -1467,41 +1596,47 @@ async function recordPayment(
     "other",
   ]);
   const reference = optionalText(body.reference, "payment reference", 200);
-  const saved = await sql(
-    db,
-    `INSERT INTO payroll_payment
-    (business_id,payslip_id,branch_id,amount_minor,paid_on,method,reference,recorded_at,recorded_by)
-    SELECT p.business_id,p.id,p.branch_id,p.net_minor,?,?,?,?,? FROM payroll_payslip p
-    JOIN payroll_run r ON r.business_id=p.business_id AND r.id=p.run_id AND r.finalized_at IS NOT NULL
-    WHERE p.business_id=? AND p.id=? AND p.net_minor>0
-      AND EXISTS (SELECT 1 FROM memberships m WHERE m.business_id=p.business_id AND m.user_id=? AND m.role='owner')
-    ON CONFLICT(business_id,payslip_id) DO NOTHING`,
+  const scope = `WITH requested AS (SELECT value AS id FROM json_each(?1)), eligible AS (
+    SELECT p.business_id,p.id,p.branch_id,p.net_minor,pay.paid_on
+    FROM requested j JOIN payroll_payslip p ON p.business_id=?2 AND p.run_id=?3 AND p.id=j.id
+    JOIN payroll_run r ON r.business_id=p.business_id AND r.id=p.run_id
+    LEFT JOIN payroll_payment pay ON pay.business_id=p.business_id AND pay.payslip_id=p.id
+    WHERE r.finalized_at IS NOT NULL AND r.cancelled_at IS NULL AND p.net_minor>0
+      AND EXISTS (SELECT 1 FROM memberships m WHERE m.business_id=p.business_id AND m.user_id=?4 AND m.role='owner')
+      AND (pay.paid_on IS NULL OR (pay.paid_on=?5 AND pay.method=?6 AND pay.reference IS ?7))
+  )`;
+  const bindings = [
+    JSON.stringify(payslipIds),
+    actor.businessId,
+    run.id,
+    actor.userId,
     paidOn,
     method,
     reference,
+  ] as const;
+  // One statement records the entire selection. Matching payments make retries safe.
+  const saved = await sql(
+    db,
+    `${scope} INSERT INTO payroll_payment
+    (business_id,payslip_id,branch_id,amount_minor,paid_on,method,reference,recorded_at,recorded_by)
+    SELECT business_id,id,branch_id,net_minor,?5,?6,?7,?8,?4 FROM eligible
+    WHERE paid_on IS NULL AND (SELECT count(*) FROM eligible)=(SELECT count(*) FROM requested)`,
+    ...bindings,
     now,
-    actor.userId,
-    actor.businessId,
-    payslip.id,
-    actor.userId,
   ).run();
   if (!saved.meta.changes) {
     const recorded = await sql(
       db,
-      `SELECT ${paymentColumns} FROM payroll_payment WHERE business_id=? AND payslip_id=?`,
-      actor.businessId,
-      payslip.id,
-    ).first<PayrollPayment>();
-    if (
-      !recorded ||
-      recorded.paidOn !== paidOn ||
-      recorded.method !== method ||
-      recorded.reference !== reference
-    )
-      conflict("Payment was already recorded or your access changed.");
+      `${scope} SELECT count(*) AS count FROM eligible WHERE paid_on IS NOT NULL`,
+      ...bindings,
+    ).first<number>("count");
+    if (recorded !== payslipIds.length)
+      conflict(
+        payslipIds.length === 1
+          ? "Payment was already recorded or your access changed."
+          : "Some selected payslips are unavailable for payment. Refresh payroll and try again.",
+      );
   }
-  const [updated] = await readPayslips(context, run, payslip.id);
-  return payslipDetail(context, run, updated);
 }
 
 async function printData(context: Context, run: PayrollRun, url: URL) {
@@ -1565,7 +1700,7 @@ async function printData(context: Context, run: PayrollRun, url: URL) {
 }
 
 const runRoute =
-  /^\/([a-zA-Z0-9_-]{1,80})(?:\/(refresh|recalculate-basic-salary|recalculate-salary-deductions|submit|withdraw|request-changes|approve|revoke-approval|finalize|cancel|components|approval-recipients|attendance|history|print-data)|\/payslips\/([a-zA-Z0-9_-]{1,80})(\/payment|\/attendance)?)?$/;
+  /^\/([a-zA-Z0-9_-]{1,80})(?:\/(refresh|recalculate-basic-salary|recalculate-salary-deductions|submit|withdraw|request-changes|approve|revoke-approval|finalize|cancel|components|approval-recipients|attendance|history|print-data|payments)|\/payslips\/([a-zA-Z0-9_-]{1,80})(\/payment|\/attendance|\/commissions)?)?$/;
 
 export const isPayrollPath = (path: string) =>
   path === payrollEndpoint || path.startsWith(`${payrollEndpoint}/`);
@@ -1617,12 +1752,11 @@ export async function adminPayroll(
   }
   if (method === "DELETE" && !action && !route[3]) {
     requirePayrollOwner(context);
-    const revision = integer(
-      (await bodyOf(request)).revision,
-      "payroll revision",
-      0,
-    );
-    return deleteRun(context, run, revision);
+    const body = await bodyOf(request);
+    const revision = integer(body.revision, "payroll revision", 0);
+    return run.finalizedAt
+      ? deleteFinalizedRun(context, run, revision, body.confirmationId)
+      : deleteRun(context, run, revision);
   }
   if (run.cancelledAt && method !== "GET" && action !== "cancel")
     conflict("This payroll run is cancelled.");
@@ -1639,6 +1773,19 @@ export async function adminPayroll(
   }
   if (action === "components" && method === "PATCH")
     return editGrid(context, run, await bodyOf(request, 1_000_000));
+  if (action === "payments" && (method === "POST" || method === "DELETE")) {
+    requirePayrollOwner(context);
+    if (!run.finalizedAt) invalid("Record payment for finalized payslips.");
+    const body = await bodyOf(request, 1_000_000);
+    const payslipIds = list(body.payslipIds, "payslips", 10_000).map((id) =>
+      recordId(id, "payslip"),
+    );
+    if (!payslipIds.length || new Set(payslipIds).size !== payslipIds.length)
+      invalid("Select one or more different payslips.");
+    if (method === "DELETE") await cancelPayrollPayments(context, run, payslipIds, body);
+    else await savePayrollPayments(context, run, payslipIds, body);
+    return runDetail(context, await readRun(context, run.id));
+  }
   if (action && action !== "components" && method === "POST") {
     if (
       [
@@ -1711,9 +1858,32 @@ export async function adminPayroll(
       return editPayslip(context, run, payslip, await bodyOf(request));
     if (route[4] === "/attendance" && method === "GET")
       return payrollAttendanceMonth(attendanceContext, run, payslip);
+    if (route[4] === "/commissions" && method === "GET") {
+      const code = choice(
+        url.searchParams.get("code"),
+        "commission type",
+        payrollCommissionCodes,
+      );
+      return respond(
+        await payslipCommissionDetails(
+          db,
+          actor.businessId,
+          payslip,
+          code,
+          pagination(url),
+        ),
+      );
+    }
     if (route[4] === "/payment" && method === "POST") {
       requirePayrollOwner(context);
       return recordPayment(context, run, payslip, await bodyOf(request));
+    }
+    if (route[4] === "/payment" && method === "DELETE") {
+      requirePayrollOwner(context);
+      await cancelPayrollPayments(context, run, [payslip.id], await bodyOf(request));
+      const updatedRun = await readRun(context, run.id);
+      const [updated] = await readPayslips(context, updatedRun, payslip.id);
+      return payslipDetail(context, updatedRun, updated);
     }
   } else if (!route[2] && method === "GET") return runDetail(context, run);
   return respond({ error: "Method not allowed" }, 405);

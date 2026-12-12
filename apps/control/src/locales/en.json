@@ -1,4 +1,9 @@
 {
+  "saleAssignments": {
+    "title": "Assigned employees",
+    "standard_rate": "Standard commission",
+    "ot_rate": "Overtime commission"
+  },
   "productService": {
     "allTypes": "All product types",
     "productType": "Product type",
@@ -463,6 +468,7 @@
       "service": "Services",
       "business": "Business"
     },
+    "railEmployees": "Employees",
     "printers": "Printers",
     "documentSeries": "Document Series",
     "deliveryCompanies": "Delivery Company",
@@ -802,6 +808,11 @@
     }
   },
   "selling": {
+    "workingDayLimitsTitle": "Working day limits",
+    "workingDayWarningEnabled": "Warn to close the working day after",
+    "workingDayStopSalesEnabled": "Stop new sales after",
+    "workingDayLimitHours": "Hours after opening",
+    "workingDayLimitsHelp": "Time starts when the working day opens. Existing bills can still be settled after new sales are stopped.",
     "profileUsers": {
       "title": "POS profile access",
       "help": "Select the staff who can use this POS profile.",

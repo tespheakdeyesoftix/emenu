@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { branchAccessCases } from "./branch-access-cases.mjs";
 import { businessTypesCases } from "./business-types-cases.mjs";
 import { employeeManagementCases } from "./employee-management-cases.mjs";
-import { employeePayrollCases, seedLegacyPayroll, verifyLegacyPayroll } from "./employee-payroll-cases.mjs";
+import { employeePayrollCases, seedLegacyPayroll, verifyLegacyPayroll, seedPayrollClaimBackfill, verifyPayrollClaimBackfill } from "./employee-payroll-cases.mjs";
 import { employeeAttendanceCases } from "./employee-attendance-cases.mjs";
 import { employeeShiftAssignmentCases } from "./employee-shift-assignment-cases.mjs";
 import { spaCommissionCases } from "./spa-commission-cases.mjs";
@@ -71,7 +71,8 @@ const employeeAdminLogin = async user => {
   return (await status(await request("/api/auth/login", null, "POST", { email, passwordProof: proofFor(email), authVersion: version }), 200)).token;
 };
 employeeManagementCases({ test, assert, prepare, request, status, account, runtime: () => runtime, adminLogin: employeeAdminLogin });
-employeePayrollCases({ test, assert, prepare, request, status, account, fixture: saleTypeFixture, adminLogin: employeeAdminLogin });
+employeePayrollCases({ test, assert, prepare, request, status, account, fixture: saleTypeFixture, adminLogin: employeeAdminLogin,
+  batch: (statements) => db.batch(statements) });
 employeeAttendanceCases({ test, assert, prepare, request, status, account, adminLogin: employeeAdminLogin });
 employeeShiftAssignmentCases({ test, assert, prepare, request, status, account, adminLogin: employeeAdminLogin });
 spaCommissionCases({ test, assert, prepare, request, status, account, adminLogin: employeeAdminLogin });
@@ -383,11 +384,13 @@ before(async () => {
         VALUES ('legacy-reviewed-payroll','cafe','2026-08-01','2026-09-01','UTC','2026-08-01T00:00:00Z',
           '2026-09-01T00:00:00Z','2026-09-02T00:00:00Z',3,'2026-09-03T00:00:00Z','owner',3,'2026-09-04T00:00:00Z','owner',3)`).run();
     }
+    if (name === "0195_payroll_commission_claims.sql") await seedPayrollClaimBackfill(db, prepare);
     const statements = splitSql(
       await readFile(resolve(migrations, name), "utf8"),
     );
     await db.batch(statements.map((query) => db.prepare(query)));
     if (name === "0186_payroll_run_branches.sql") await verifyLegacyPayroll(db, prepare, assert);
+    if (name === "0195_payroll_commission_claims.sql") await verifyPayrollClaimBackfill(db, prepare, assert);
     if (name === "0190_payroll_review_history.sql") {
       const history = JSON.parse(await prepare(
         "SELECT history_json FROM payroll_run WHERE id='legacy-reviewed-payroll'",
@@ -11232,6 +11235,72 @@ test("category form creates Product series with catalog access, tenant validatio
  await prepare("UPDATE businesses SET disabled_control_pages_json='[\"catalog\"]' WHERE id=?",f.business).run();await call(base,403);await call(base,403,editor);
 });
 
+test('Working day warning and sales cutoff settings expose elapsed state and block only new sales', async () => {
+  const f = await saleTypeFixture('working-day-time-limits');
+  let profile = await f.profile('Timed working day', { working_day_enabled: true, cashier_shift_enabled: false });
+  assert.equal(profile.config.working_day_warning_enabled, true);
+  assert.equal(profile.config.working_day_warning_hours, 12);
+  assert.equal(profile.config.working_day_stop_sales_enabled, true);
+  assert.equal(profile.config.working_day_stop_sales_hours, 20);
+  for (const changes of [
+    { working_day_warning_hours: 0 }, { working_day_warning_hours: 1.5 },
+    { working_day_stop_sales_hours: -1 }, { working_day_stop_sales_hours: 8761 },
+    { working_day_warning_enabled: 'true' }, { working_day_stop_sales_enabled: 1 },
+  ]) await f.patch(profile, changes, 400);
+  profile = await f.patch(profile, { working_day_warning_enabled: false, working_day_stop_sales_enabled: false });
+  assert.equal(profile.config.working_day_warning_enabled, false);
+  assert.equal(profile.config.working_day_stop_sales_enabled, false);
+  const token = await start(profile, f.discovery);
+  assert.equal((await read(token, '/context')).working_day_limits, null);
+  const day = await write(token, '/working-days', {});
+  const bill = await write(token, '/sales/' + randomUUID() + '/submit', { lines: [{ ...f.line, line_key: 'before-time-limit' }] });
+  let queued = await f.patch(profile, { working_day_warning_enabled: true, working_day_stop_sales_enabled: true });
+  assert.ok(queued.pending_config, 'settings can be saved while the working day remains open');
+  const legacyConfig = Object.fromEntries(Object.entries(queued.pending_config).filter(([key]) => !key.startsWith('working_day_warning_') && !key.startsWith('working_day_stop_sales_')));
+  queued = await adminWrite('/profiles/' + profile.id, 'PATCH', { config: legacyConfig }, 200, f.token);
+  assert.equal(queued.pending_config.working_day_warning_enabled, true, 'older admin clients retain new settings');
+  assert.equal(queued.pending_config.working_day_stop_sales_enabled, true);
+  await prepare("UPDATE working_days SET opened_at=datetime('now','-13 hours') WHERE business_id=? AND id=?", f.business, day.id).run();
+  const warning = await read(token, '/context');
+  assert.equal(warning.profile.config.working_day_warning_enabled, true);
+  assert.equal(warning.profile.config.working_day_stop_sales_hours, 20);
+  assert.equal(warning.working_day_limits.working_day_id, day.id);
+  assert.equal(warning.working_day_limits.warning_due, true);
+  assert.equal(warning.working_day_limits.sales_blocked, false);
+  const allowed = await write(token, '/sales', { lines: [f.line] });
+  await write(token, '/sales/' + allowed.id + '/cancel', { revision: allowed.revision, reason: 'Allowed before cutoff' }, 200);
+  await prepare("UPDATE working_days SET opened_at=datetime('now','-21 hours') WHERE business_id=? AND id=?", f.business, day.id).run();
+  const blocked = await read(token, '/context');
+  assert.equal(blocked.working_day_limits.warning_due, true);
+  assert.equal(blocked.working_day_limits.sales_blocked, true);
+  assert.ok(blocked.working_day_limits.warning_at);
+  assert.ok(blocked.working_day_limits.stop_sales_at);
+  assert.equal((await write(token, '/sales', { lines: [f.line] }, 409)).code, 'WORKING_DAY_SALES_STOPPED');
+  assert.equal((await write(token, '/sales/' + randomUUID() + '/submit', { lines: [f.line] }, 409)).code, 'WORKING_DAY_SALES_STOPPED');
+  assert.equal((await write(token, '/sales/' + bill.id + '/submit', { revision: bill.revision, lines: [{ ...f.line, line_key: 'after-time-limit' }] }, 409)).code, 'WORKING_DAY_SALES_STOPPED');
+  assert.equal((await read(token, '/sales/' + bill.id)).revision, bill.revision, 'blocked additions do not change the bill');
+  const paused = await f.patch({ ...queued, config: queued.pending_config ?? queued.config }, { working_day_stop_sales_enabled: false });
+  assert.equal((await read(token, '/context')).working_day_limits.sales_blocked, false);
+  const permitted = await write(token, '/sales', { lines: [f.line] });
+  await write(token, '/sales/' + permitted.id + '/cancel', { revision: permitted.revision, reason: 'Disabled cutoff' }, 200);
+  await f.patch({ ...paused, config: paused.pending_config ?? paused.config }, { working_day_stop_sales_enabled: true });
+  assert.equal((await read(token, '/context')).working_day_limits.sales_blocked, true);
+  const paid = await write(token, '/sales/' + bill.id + '/checkout', { revision: bill.revision, expected_total_minor: bill.total_minor, payments: [f.tender(bill.total_minor)] }, 200);
+  assert.equal(paid.status, 'paid', 'existing bills can still be settled after the cutoff');
+  await write(token, '/working-days/' + day.id + '/close', {}, 200);
+  assert.equal((await read(token, '/context')).working_day_limits, null);
+  const next = await write(token, '/working-days', {});
+  assert.equal((await read(token, '/context')).working_day_limits.sales_blocked, false);
+  const fresh = await write(token, '/sales', { lines: [f.line] });
+  await write(token, '/sales/' + fresh.id + '/cancel', { revision: fresh.revision, reason: 'Test complete' }, 200);
+  await write(token, '/working-days/' + next.id + '/close', {}, 200);
+  const disabled = await f.profile('No working day clock', { working_day_enabled: false, working_day_warning_enabled: true, working_day_stop_sales_enabled: true });
+  const independent = await start(disabled, f.discovery);
+  assert.equal((await read(independent, '/context')).working_day_limits, null);
+  const independentBill = await write(independent, '/sales', { lines: [f.line] });
+  assert.ok(independentBill.id);
+});
+
 test('Cashier Shift Overview is read only, matches native totals and isolates business and page access', async t => {
   const f = await saleTypeFixture('shift-overview');
   const paymentId = f.settings.payment_types[0].id;
@@ -11344,6 +11413,35 @@ test('Cashier Shift Overview is read only, matches native totals and isolates bu
     assert.equal(repeat.headers.get('x-report-cache'), 'HIT');
   }
   assert.equal((await get('/shifts?status=closed')).records[0].id, shift.id);
+  await t.test('shift autocomplete searches on the server and returns at most 20 results', async () => {
+    for (let index=0;index<23;index++) {
+      await prepare(`INSERT INTO cashier_shifts(id,business_id,branch_id,profile_id,working_day_id,business_date,
+        opened_at,opened_by,closed_at,closed_by,payment_types_json,base_currency,exchange_rate,document_number)
+        SELECT ?,business_id,branch_id,profile_id,working_day_id,business_date,
+          opened_at,opened_by,closed_at,closed_by,payment_types_json,base_currency,exchange_rate,?
+        FROM cashier_shifts WHERE id=?`, f.business+'-lookup-'+index, 'SLOOKUP-'+String(index).padStart(4,'0'), shift.id).run();
+    }
+    const path='/shift-picker?status=closed&branch_id='+f.branch+'&profile_id='+profile.id+'&q=SLOOKUP';
+    const first=await measure(path);
+    assert.equal(first.body.page_size,20);
+    assert.equal(first.body.records.length,20);
+    assert.equal(first.body.total,23);
+    assert.equal(first.body.has_more,true);
+    assert.equal((await measure(path)).cache,'HIT');
+    const next=await get(path+'&page=2');
+    assert.equal(next.records.length,3);assert.equal(next.has_more,false);
+    assert.equal(new Set([...first.body.records,...next.records].map(row=>row.id)).size,23);
+    assert.equal((await get(path+'&page_size=100')).records.length,20);
+    assert.equal((await get(path.replace('q=SLOOKUP','q=SLOOKUP-0007'))).records.length,1);
+    assert.equal((await get(path.replace('q=SLOOKUP','q=SLOOKUP%25'))).total,0,'percent is literal, not a wildcard');
+    assert.equal((await get(path.replace('q=SLOOKUP','q=SLOOKUP_'))).total,0,'underscore is literal, not a wildcard');
+    assert.equal((await get(path.replace('q=SLOOKUP','q=Updated%20overview'))).total,24);
+    const [year,month,date]=first.body.records[0].business_date.split('-');
+    assert.equal((await get(path.replace('q=SLOOKUP','q='+encodeURIComponent(`${date}/${month}/${year}`)))).total,24);
+    assert.equal((await get(path.replace('status=closed','status=open'))).total,0);
+    assert.equal((await get('/shift-picker?q=SLOOKUP',admin)).total,0);
+    await get('/shift-picker?q='+('x'.repeat(121)),f.token,400);
+  });
 });
 
 

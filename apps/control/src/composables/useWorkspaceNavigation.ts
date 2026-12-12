@@ -60,6 +60,8 @@ const pageNavigation = {
   employeeAttendance: { group: "employees", icon: CalendarClock },
   employeeShiftAssignments: { group: "employees", icon: ListTree },
   employeePayroll: { group: "employees", icon: BadgeDollarSign },
+  payrollSummaryReport: { group: "employees", icon: BarChart3 },
+  employeeCommissionSummaryReport: { group: "employees", icon: BarChart3 },
   employeeSalaryAdvances: { group: "employees", icon: CreditCard },
   employeeSalaryComponents: { group: "employees", icon: ListTree },
   employeeLeaveRequests: { group: "employees", icon: ClipboardList },

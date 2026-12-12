@@ -2,7 +2,7 @@
   <li class="flex flex-wrap items-start gap-2 py-2">
     <div class="min-w-0 flex-1 basis-32">
       <p class="m-0 break-words font-medium" :class="deductionColor">
-        {{ rowLabel }}
+        <slot name="label" :label="rowLabel">{{ rowLabel }}</slot>
       </p>
       <p
         v-if="showsReason && !editable && line.reason"
@@ -16,6 +16,23 @@
       >
         {{ saleDetails }}
       </p>
+      <dl
+        v-if="showSaleAsLabel && (line.postingDate || line.room)"
+        class="m-0 mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs"
+      >
+        <div v-if="line.postingDate" class="flex flex-wrap gap-x-1.5">
+          <dt class="text-ink-gray-6">{{ t("pages.orders.postingDate") }}</dt>
+          <dd class="m-0 tabular-nums">
+            <time :datetime="line.postingDate">{{
+              formatBusinessDate(line.postingDate)
+            }}</time>
+          </dd>
+        </div>
+        <div v-if="line.room" class="flex min-w-0 flex-wrap gap-x-1.5">
+          <dt class="text-ink-gray-6">{{ t("payroll.room") }}</dt>
+          <dd class="m-0 min-w-0 break-words">{{ line.room }}</dd>
+        </div>
+      </dl>
       <p
         v-if="
           line.originalCurrency &&
@@ -77,6 +94,8 @@ import {
 } from "../../../../../../shared/employeePayroll";
 import { formatPosAmount } from "../../../utils/currency";
 import { saleUuidSuffix } from "../../../utils/saleReference";
+import { formatBusinessDate } from "../../../utils/salesTable";
+import { payrollCommissionSaleDescription } from "../payrollPresentation";
 
 const props = defineProps<{
   line: PayrollLine;
@@ -103,9 +122,9 @@ const rowLabel = computed(
 );
 const saleDetails = computed(() =>
   props.showSaleAsLabel
-    ? [props.line.serviceName?.trim(), props.line.earningBranchName]
-        .filter(Boolean)
-        .join(" · ")
+    ? payrollCommissionSaleDescription(props.line, (minutes) =>
+        t("portions.durationShort", { minutes }),
+      )
     : saleReference.value &&
       [saleReference.value, props.line.earningBranchName]
         .filter(Boolean)

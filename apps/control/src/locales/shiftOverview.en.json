@@ -9,6 +9,8 @@
   "all": "All shifts",
   "workingDay": "Working day",
   "cashierShift": "Cashier shift",
+  "searchShift": "Search shift, register or date",
+  "noMatchingShifts": "No matching shifts",
   "noDay": "No linked working day",
   "performance": "Shift performance",
   "drawer": "Cash drawer",

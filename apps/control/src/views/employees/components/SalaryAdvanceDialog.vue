@@ -242,8 +242,15 @@
                   params: { payrollId: row.runId },
                 }"
               >
-                {{ t("advance.payroll") }} ·
-                {{ row.periodStart ? attendanceDate(row.periodStart) : "" }}
+                {{
+                  [
+                    t("advance.payroll"),
+                    row.periodStart ? attendanceDate(row.periodStart) : "",
+                    payrollRunReference(row.runId),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
+                }}
               </RouterLink>
               <p v-else class="m-0 text-sm font-medium">
                 {{ row.paymentTypeName || t(`payroll.methods.${row.method}`) }}
@@ -393,6 +400,7 @@ import ModalPanel from "../../../components/ModalPanel.vue";
 import { formatPosAmount } from "../../../utils/currency";
 import { attendanceDate } from "../composables/useAttendance";
 import type { useSalaryAdvances } from "../composables/useSalaryAdvances";
+import { payrollRunReference } from "../payrollPresentation";
 
 const { workflow } = defineProps<{
   workflow: ReturnType<typeof useSalaryAdvances>;

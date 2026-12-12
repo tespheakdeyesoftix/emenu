@@ -4,6 +4,7 @@ import { readProfileTelegramSettings } from "./posProfileTelegram";
 import { readAdminTablePlan, readAdminTablePlanImage } from "./posAdminTablePlan";
 import { cachedSellingList, sellingListRevision } from "./sellingListCache";
 import { handleCashierShiftOverview } from "./cashierShiftOverview";
+import { readWorkingDayTimeSettings } from "./workingDayLimits";
 import { saleReportKinds } from "../../../shared/saleReports";
 import { cachedReportResponse } from "./saleReportCache";
 import { cachedJson, catalogKey } from "./catalogCache";
@@ -252,6 +253,7 @@ async function readConfig(
   const documentSettings=await readProfileSeries(db,businessId,input,saved,workingDayEnabled,shiftsEnabled);
   return {
     ...documentSettings,
+    ...readWorkingDayTimeSettings(input, saved),
     ...(saved?.customer_display ? {customer_display: saved.customer_display} : {}),
     working_day_enabled: boolean(
       input.working_day_enabled ?? false,
@@ -763,10 +765,10 @@ export async function handlePosSetup(
     requirePosPlan(enabled ?? 0);
     const reportOptions = () => cachedReportResponse(db, url, auth.businessId, ["report-options"],
       () => readSaleSummaryOptions(db, auth.businessId));
-    const cachedOverview = (load: () => Promise<Response>) => {
+    const cachedOverview = (load: () => Promise<Response>, version?: string) => {
       const params = new URLSearchParams(url.searchParams);
       params.sort();
-      return cachedReportResponse(db, url, auth.businessId, [path, auth.role, businessDate(), params.toString()], load);
+      return cachedReportResponse(db, url, auth.businessId, [path, auth.role, businessDate(), params.toString(), ...(version ? [version] : [])], load);
     };
     if (path === "/reports/sale-analytics/options" && request.method === "GET") return await reportOptions();
     if (path === "/reports/sale-analytics/query" && request.method === "POST") return await readSaleAnalytics(db,request,auth.businessId);
@@ -780,7 +782,7 @@ export async function handlePosSetup(
     if (commission && saleDependencies)
       return await manageAdminSaleProductCommissions(request, env, auth, saleDependencies, commission[1], commission[2]);
     if (saleDependencies && (
-      ["/sales/form-options", "/sales/form-context", "/sales/products", "/sales/quote", "/sales/document-number-matches"].includes(path) ||
+      ["/sales/form-options", "/sales/form-context", "/sales/products", "/sales/assignment-employees", "/sales/quote", "/sales/document-number-matches"].includes(path) ||
       /^\/sales\/[a-zA-Z0-9_-]{1,80}\/(form|cancel)$/.test(path) ||
       /^\/sales\/attachments(?:\/[a-zA-Z0-9_-]{1,80})?$/.test(path) ||
       (path === "/sales" && request.method !== "GET")
@@ -821,7 +823,7 @@ export async function handlePosSetup(
         () => readBusinessSaleFilterOptions(db, auth.businessId), () => sellingListRevision(db, auth.businessId, "", "filters"));
       const saleDetail = path.match(/^\/sales\/([a-zA-Z0-9_-]{1,80})$/);
       if (saleDetail) {
-        const response = await cachedOverview(() => readBusinessSaleDetail(db, auth.businessId, saleDetail[1]));
+        const response = await cachedOverview(() => readBusinessSaleDetail(db, auth.businessId, saleDetail[1]), "sale-detail-assignments-v1");
         if (!response.ok) return response;
         const detail = await response.json<{
           sale: Parameters<typeof canCancelAdminSale>[0];

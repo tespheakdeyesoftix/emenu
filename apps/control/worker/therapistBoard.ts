@@ -10,15 +10,12 @@ import {
 import { missing, PosError, recordId, sql, type PosContext } from "./posApiCore";
 import { currentWorkingDay } from "./posApiShifts";
 import { storeAuthority } from "./posApiStore";
-import { saleLineDurationSql } from "./serviceDuration";
+import { serviceDurationSql as serviceDuration } from "./serviceDuration";
 import {
   posAssignableEmployeeSql,
   posTherapistGenderSql,
   registerAssignableEmployees,
 } from "./saleCommissionStorage";
-
-const serviceDuration = (window = "") =>
-  `COALESCE(${saleLineDurationSql("l", "s")},MAX(CASE WHEN c.rate_type='standard_rate' THEN c.duration_min END)${window},MAX(c.duration_min)${window})`;
 
 type StoreDay = { date: string | null; id: string | null };
 
@@ -48,7 +45,7 @@ function paidTherapistCommissions(workingDayId: string | null) {
         WHERE reversal.business_id=s.business_id AND reversal.reverses_sale_id=s.id AND reversal.status='paid')`;
 }
 
-export async function readTherapistBoard(context: PosContext, storeDay: StoreDay) {
+export async function readTherapistBoard(context: PosContext, storeDay: StoreDay, writable: boolean) {
   const { db, identity, profile } = context;
   const { workDate, workingDayId } = await therapistPeriod(context, storeDay);
   const branch = [identity.business_id, profile.branch_id] as const;
@@ -56,20 +53,23 @@ export async function readTherapistBoard(context: PosContext, storeDay: StoreDay
     registerAssignableEmployees(context, { workDate }),
     sql(db, `SELECT e.id,e.employee_name AS name,e.employee_code AS code,${posTherapistGenderSql} AS gender,
         (e.photo_id IS NOT NULL) AS has_photo,l.id AS line_id,l.line_key,l.product_name,
-        s.id AS sale_id,s.document_number,s.table_label,s.table_code,
+        s.id AS sale_id,s.profile_id,s.document_number,s.table_label,s.table_code,
+        t.service_started_at,t.planned_duration_min,t.service_completed_at,
         ${serviceDuration()} AS duration_min
       FROM sale_product_commission c
       JOIN employee e ON e.business_id=c.business_id AND e.id=c.employee_id
       JOIN employee_branches eb ON eb.business_id=e.business_id AND eb.employee_id=e.id AND eb.branch_id=c.branch_id
       JOIN sale_products l ON l.id=c.sale_product_id
       JOIN sales s ON s.id=l.sale_id
+      LEFT JOIN sale_service_timing t ON t.sale_product_id=l.id AND t.employee_id=e.id
       WHERE c.business_id=? AND c.branch_id=? AND ${posAssignableEmployeeSql}
-        AND s.status IN ('open','submitted','bill_requested') AND l.status<>'void'
+        AND s.status IN ('open','submitted','bill_requested') AND l.status NOT IN ('void','cancelled','paid')
       GROUP BY e.id,l.id
       ORDER BY s.created_at DESC,l.line_number,l.id`, ...branch).all<{
       id: string; name: string; code: string; gender: string | null;
       has_photo: number; line_id: string; line_key: string | null;
-      product_name: string; sale_id: string; document_number: string | null;
+      product_name: string; sale_id: string; profile_id: string; document_number: string | null;
+      service_started_at: string | null; planned_duration_min: number | null; service_completed_at: string | null;
       table_label: string | null; table_code: string | null; duration_min: number | null;
     }>(),
     sql(db, `SELECT employee_id,currency,COUNT(*) AS count,
@@ -101,6 +101,8 @@ export async function readTherapistBoard(context: PosContext, storeDay: StoreDay
   type Assignment = {
     sale_id: string; line_id: string; line_key: string | null; product_name: string;
     document_number: string | null; room: string | null; duration_min: number | null;
+    can_manage_timing: boolean; service_started_at: string | null;
+    planned_duration_min: number | null; service_completed_at: string | null;
   };
   type DailyTotals = {
     completed_today: number; served_minutes_today: number; earned_today: Record<string, number>;
@@ -133,6 +135,9 @@ export async function readTherapistBoard(context: PosContext, storeDay: StoreDay
     therapist.assignments.push({
       sale_id: row.sale_id, line_id: row.line_id, line_key: row.line_key, product_name: row.product_name,
       document_number: row.document_number, room: row.table_label || row.table_code, duration_min: row.duration_min,
+      can_manage_timing: writable && row.profile_id === profile.id,
+      service_started_at: row.service_started_at, planned_duration_min: row.planned_duration_min,
+      service_completed_at: row.service_completed_at,
     });
     therapists.set(row.id, therapist);
   }

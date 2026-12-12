@@ -16,7 +16,8 @@ import '../../shared/forms/posting_date_picker.dart';
 import '../../shared/note_dialog_widget.dart';
 import '../../core/pricing.dart';
 import '../../core/register_database.dart' show HeldBill;
-import '../../core/register_operating.dart' show registerLocalDate;
+import '../../core/register_therapists.dart'
+    show cachedEmployeeAssignment, registerSupportsTherapists;
 import '../../global.dart';
 import '../../helpers/helper.dart';
 import '../bookings/booking_controller.dart';

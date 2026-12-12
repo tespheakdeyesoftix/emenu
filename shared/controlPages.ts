@@ -4,6 +4,8 @@ export const controlPages = {
   employeeOverview: { path: "/employees", label: "Employee Overview" },
   employees: { path: "/employees/list", label: "Employee List" },
   employeePayroll: { path: "/employees/payroll", label: "Payroll" },
+  payrollSummaryReport: { path: "/employees/reports/payroll-summary", label: "Payroll Summary Report" },
+  employeeCommissionSummaryReport: { path: "/employees/reports/commission-summary", label: "Employee Commission Summary Report" },
   employeeSalaryAdvances: { path: "/employees/salary-advances", label: "Advance Salary" },
   employeeSalaryComponents: { path: "/employees/settings/salary-components", label: "Salary Components" },
   employeeAttendance: { path: "/employees/attendance", label: "Attendance Record" },
@@ -66,7 +68,8 @@ export const employeeSettingsControlPages: readonly ControlPage[] = [
   "employeePositions", "employeeDepartments", "employeeEmploymentTypes", "employeeSeparationReasons", "employeeShiftSettings", "employeeSpaCommissionRates", "employeeLeaveTypes", "employeeSalaryComponents",
 ];
 export const employeeAttendanceControlPages = ["employeeAttendance", "employeeShiftAssignments", "employeeLeaveRequests"] as const;
-export const employeeControlPages: readonly ControlPage[] = ["employeeOverview", "employees", "employeePayroll", "employeeSalaryAdvances", ...employeeAttendanceControlPages, ...employeeSettingsControlPages];
+export const employeeReportControlPages: readonly ControlPage[] = ["payrollSummaryReport", "employeeCommissionSummaryReport"];
+export const employeeControlPages: readonly ControlPage[] = ["employeeOverview", "employees", "employeePayroll", "employeeSalaryAdvances", ...employeeReportControlPages, ...employeeAttendanceControlPages, ...employeeSettingsControlPages];
 
 // These pages use the plan's POS setting instead of its menu feature list.
 export const sellingControlPages: readonly ControlPage[] = [

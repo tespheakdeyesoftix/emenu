@@ -3,6 +3,7 @@ import type { SaleRow } from "../../utils/salesTable";
 import type { SaleDocumentDuplicates } from "../../../../../shared/saleDocumentNumbers";
 
 export type SaleDetailLine = {
+  commissions?: SaleDetailCommission[];
   unit?: string | null;
   id: string;
   line_key: string | null;
@@ -30,6 +31,44 @@ export type SaleDetailLine = {
   ordered_at: string | null;
   ordered_by_name: string | null;
 };
+export type SaleDetailCommission = {
+  employee_id: string;
+  employee_name: string | null;
+  rate_type: "standard_rate" | "ot_rate";
+  /** Saved commission amount in the sale currency's minor units. */
+  rate: number;
+  duration_min: number | null;
+};
+export function assignedSaleEmployees(
+  line: Pick<SaleDetailLine, "commissions">,
+  money: (minor: number) => string,
+  t: (key: string, values?: Record<string, number>) => string,
+) {
+  const employees = new Map<string, {
+    id: string;
+    name: string;
+    commissions: { type: string; label: string; duration: string; amount: string }[];
+  }>();
+  for (const entry of line.commissions ?? []) {
+    const employee = employees.get(entry.employee_id) ?? {
+      id: entry.employee_id,
+      name: entry.employee_name?.trim() || entry.employee_id,
+      commissions: [],
+    };
+    employee.commissions.push({
+      type: entry.rate_type,
+      label: t("saleAssignments." + entry.rate_type),
+      duration: entry.duration_min == null ? "—" : t("portions.durationShort", { minutes: entry.duration_min }),
+      amount: money(entry.rate),
+    });
+    employees.set(entry.employee_id, employee);
+  }
+  return [...employees.values()].map(employee => ({
+    ...employee,
+    commissions: employee.commissions.sort((a, b) => Number(a.type === "ot_rate") - Number(b.type === "ot_rate")),
+  }));
+}
+export type AssignedSaleEmployee = ReturnType<typeof assignedSaleEmployees>[number];
 export type SaleDetailModifier = {
   id?: string;
   label_en?: string;

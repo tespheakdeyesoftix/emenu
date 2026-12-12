@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import '../therapist_model.dart';
 import 'therapist_assignment_details.dart';
 import 'therapist_colors.dart';
+import 'therapist_service_progress.dart';
 
 class TherapistAssignmentPreview extends StatelessWidget {
   const TherapistAssignmentPreview({
@@ -36,45 +37,58 @@ class TherapistAssignmentPreview extends StatelessWidget {
       ),
       child: Padding(
         padding: const EdgeInsetsDirectional.fromSTEB(9, 5, 3, 5),
-        child: Row(
-          spacing: 6,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Icon(Icons.spa_outlined, size: 18, color: accent),
-            Expanded(
-              flex: 3,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: 2,
-                children: [
-                  Text(assignment.service, style: theme.textTheme.titleSmall),
-                  if (details.isNotEmpty) Text(details, style: detailStyle),
-                  if (additionalCount > 0)
-                    Text(
-                      'therapist_more_assignments'.trParams({
-                        'count': '$additionalCount',
-                      }),
-                      style: detailStyle,
-                    ),
-                ],
-              ),
-            ),
-            Flexible(
-              flex: 2,
-              child: Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: TextButton(
-                  onPressed: onView,
-                  style: TextButton.styleFrom(
-                    foregroundColor: accent,
-                    padding: const EdgeInsets.symmetric(horizontal: 2),
-                  ),
-                  child: Text(
-                    'therapist_view_assignments'.tr,
-                    textAlign: TextAlign.end,
+            Row(
+              spacing: 6,
+              children: [
+                Icon(Icons.spa_outlined, size: 18, color: accent),
+                Expanded(
+                  flex: 3,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 2,
+                    children: [
+                      Text(
+                        assignment.service,
+                        style: theme.textTheme.titleSmall,
+                      ),
+                      if (details.isNotEmpty) Text(details, style: detailStyle),
+                      if (additionalCount > 0)
+                        Text(
+                          'therapist_more_assignments'.trParams({
+                            'count': '$additionalCount',
+                          }),
+                          style: detailStyle,
+                        ),
+                    ],
                   ),
                 ),
-              ),
+                Flexible(
+                  flex: 2,
+                  child: Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: TextButton(
+                      onPressed: onView,
+                      style: TextButton.styleFrom(
+                        foregroundColor: accent,
+                        padding: const EdgeInsets.symmetric(horizontal: 2),
+                      ),
+                      child: Text(
+                        'therapist_view_assignments'.tr,
+                        textAlign: TextAlign.end,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
+            if (assignment.inService)
+              Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(9, 2, 9, 7),
+                child: TherapistServiceProgress(timing: assignment.timing!),
+              ),
           ],
         ),
       ),

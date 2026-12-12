@@ -1,13 +1,7 @@
 import { controlTokenStorage } from "./utils/controlToken";
-import { createRouter, createWebHistory } from "vue-router";
+import { createRouter, createWebHistory, loadRouteLocation } from "vue-router";
 import AppShell from "./components/AppShell.vue";
 import OverviewView from "./views/OverviewView.vue";
-import BusinessView from "./views/BusinessView.vue";
-import AppearanceView from "./views/AppearanceView.vue";
-import CatalogView from "./views/product_managements/CatalogView.vue";
-import BannersView from "./views/BannersView.vue";
-import PriceListsView from "./views/product_managements/PriceListsView.vue";
-import ManagePricesView from "./views/product_managements/ManagePricesView.vue";
 import LoginView from "./views/LoginView.vue";
 import WorkspaceUnavailableView from "./views/WorkspaceUnavailableView.vue";
 import { controlPageIds, controlPages, type ControlPage } from "../../../shared/controlPages";
@@ -18,13 +12,15 @@ import { isMobileWorkspace, isMobileWorkspaceRoute, mobileOverviewPath, mobileWo
 
 const pages = {
   overview: OverviewView,
-  business: BusinessView,
+  business: () => import("./views/BusinessView.vue"),
   branches: () => import("./views/branches/BranchesView.vue"),
   tags: () => import("./views/TagsView.vue"),
   users: () => import("./views/UsersView.vue"),
   employeeOverview: () => import("./views/employees/EmployeeOverviewView.vue"),
   employees: () => import("./views/employees/EmployeeListView.vue"),
   employeePayroll: () => import("./views/employees/EmployeePayrollView.vue"),
+  payrollSummaryReport: () => import("./views/employees/reports/PayrollSummaryReport.vue"),
+  employeeCommissionSummaryReport: () => import("./views/employees/reports/EmployeeCommissionSummaryReport.vue"),
   employeeSalaryAdvances: () => import("./views/employees/EmployeeSalaryAdvancesView.vue"),
   employeeSalaryComponents: () => import("./views/employees/EmployeeSalaryComponentsView.vue"),
   employeeAttendance: () => import("./views/employees/AttendanceView.vue"),
@@ -37,14 +33,14 @@ const pages = {
   employeeShiftSettings: () => import("./views/employees/AttendanceShiftSettingsView.vue"),
   employeeSpaCommissionRates: () => import("./views/employees/SpaCommissionRatesView.vue"),
   employeeLeaveTypes: () => import("./views/employees/EmployeeSettingsView.vue"),
-  appearance: AppearanceView,
-  catalog: CatalogView,
+  appearance: () => import("./views/AppearanceView.vue"),
+  catalog: () => import("./views/product_managements/CatalogView.vue"),
   products: () => import("./views/product_managements/Products.vue"),
   productOverview: () => import("./views/product_managements/overview.vue"),
   productCategories: () => import("./views/product_managements/Categories.vue"),
   menus: () => import("./views/product_managements/MenusView.vue"),
-  priceLists: PriceListsView,
-  managePrices: ManagePricesView,
+  priceLists: () => import("./views/product_managements/PriceListsView.vue"),
+  managePrices: () => import("./views/product_managements/ManagePricesView.vue"),
   sellingOverview: () => import("./views/sale_dashboard/SellingOverviewView.vue"),
   cashierShiftOverview: () => import("./views/sale_dashboard/CashierShiftOverview.vue"),
   posProfiles: () => import("./views/PosProfilesView.vue"),
@@ -73,7 +69,7 @@ const pages = {
   telegramNotifications: () => import("./views/TelegramNotificationsView.vue"),
   reports: () => import("./views/ReportsView.vue"),
   tables: () => import("./views/TablesView.vue"),
-  banners: BannersView,
+  banners: () => import("./views/BannersView.vue"),
   qrDesigns: () => import("./views/QrDesignsView.vue"),
 } satisfies Record<ControlPage, unknown>;
 
@@ -107,7 +103,7 @@ const router = createRouter({
   ],
 });
 
-router.beforeEach(async (to) => {
+router.beforeEach(async (to, from) => {
   if (to.meta.publicInvoice || to.meta.publicBooking) return;
   const hasToken = Boolean(controlTokenStorage().getItem("mf_token"));
   const orderAlert = to.name === "orders" || to.path === "/login" ? telegramOrderQuery(to.query) : undefined;
@@ -123,8 +119,14 @@ router.beforeEach(async (to) => {
 
   const page = controlPageIds.find((id) => id === to.name);
   if (!page) return;
+  const store = useAdminStore();
+  if (page !== from.name && (!store.loaded || store.canAccessPage(page))) {
+    // Download the view while access is checked. Vue Router handles import
+    // errors if navigation proceeds and the download fails.
+    void loadRouteLocation(to).catch(() => undefined);
+  }
   try {
-    const accessible = await useAdminStore().ensureWorkspaceAccess();
+    const accessible = await store.ensureWorkspaceAccess();
     if (accessible.includes(page)) return;
     if (page === "overview" && to.path === "/" && accessible.length)
       return { name: accessible[0], replace: true };

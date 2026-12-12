@@ -1,0 +1,43 @@
+{
+  "title": "Employee Commission Summary Report",
+  "breakdown": "Commission by employee",
+  "empty": "No commissions match these filters",
+  "trend": "Revenue and commission",
+  "employeeCount": "{count} employee | {count} employees",
+  "employee": "Employee",
+  "selectKpis": "Show / hide KPI cards",
+  "columns": "Commission columns",
+  "kpis": {
+    "today": "Today’s commission",
+    "monthToDate": "Month-to-date commission",
+    "unpaid": "Unpaid commission",
+    "allOutstanding": "All outstanding"
+  },
+  "metrics": {
+    "employees": "Employees",
+    "sessions": "Sessions",
+    "minutes": "Hours",
+    "standard_minor": "Standard",
+    "overtime_minor": "OT",
+    "commission_minor": "Commission",
+    "service_minor": "Service sales",
+    "included_minor": "In payroll",
+    "pending_minor": "Pending"
+  },
+  "detail": {
+    "open": "View commissions for {employee}",
+    "rates": "Commission type",
+    "layout": "View layout",
+    "all": "All",
+    "cards": "Cards",
+    "table": "Table",
+    "service": "Service",
+    "created": "Created",
+    "portion": "Portion",
+    "duration": "Duration",
+    "commission": "Commission",
+    "payroll": "Payroll",
+    "type": "Type",
+    "minutes": "{count} min"
+  }
+}

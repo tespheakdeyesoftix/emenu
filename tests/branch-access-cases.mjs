@@ -187,6 +187,7 @@ export function branchAccessCases({
       "/working-days",
       "/cashier-shifts",
       "/cashier-shift-overview/shifts",
+      "/cashier-shift-overview/shift-picker?q=register&page_size=20",
     ])
       await get(setup + path);
     const bookingReport =

@@ -49,6 +49,7 @@ class _SaleScreenSettingDialogWidgetState
   late bool _showSubmittedDeletions =
       widget.initialSettings.showSubmittedDeletions;
   late bool _confirmSubmitOrder = widget.initialSettings.confirmSubmitOrder;
+  late bool _autoAssignEmployee = widget.initialSettings.autoAssignEmployee;
   late int _nameSize = widget.initialSettings.productNameSize;
   late int _priceSize = widget.initialSettings.productPriceSize;
   late String? _priceColor = widget.initialSettings.productPriceColor;
@@ -80,6 +81,7 @@ class _SaleScreenSettingDialogWidgetState
         showProductImages: _showProductImages,
         showSubmittedDeletions: _showSubmittedDeletions,
         confirmSubmitOrder: _confirmSubmitOrder,
+        autoAssignEmployee: _autoAssignEmployee,
         productPriceColor: _priceColor,
         orderProductListWidth: int.parse(_width.text),
         catalogWidth: int.parse(_catalogWidth.text),
@@ -477,8 +479,7 @@ class _SaleScreenSettingDialogWidgetState
                   value: _showProductImages,
                   onChanged: _saving
                       ? null
-                      : (value) =>
-                            setState(() => _showProductImages = value),
+                      : (value) => setState(() => _showProductImages = value),
                 ),
               ]),
               _section(
@@ -505,6 +506,17 @@ class _SaleScreenSettingDialogWidgetState
                         ? null
                         : (value) =>
                               setState(() => _confirmSubmitOrder = value),
+                  ),
+                  SwitchListTile(
+                    key: const ValueKey('auto-assign-employee-setting'),
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('auto_assign_employee'.tr),
+                    subtitle: Text('auto_assign_employee_help'.tr),
+                    value: _autoAssignEmployee,
+                    onChanged: _saving
+                        ? null
+                        : (value) =>
+                              setState(() => _autoAssignEmployee = value),
                   ),
                 ],
               ),

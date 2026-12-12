@@ -18,6 +18,17 @@ export function saleSummaryChartConfig(
   number: (value: number) => string,
   axisLabels: { money: string; number: string },
 ) {
+  return reportChartConfig(keys, label, saleSummaryChartColors, money, number, axisLabels);
+}
+
+export function reportChartConfig<Metric extends string>(
+  keys: readonly Metric[],
+  label: (key: Metric) => string,
+  colors: Record<Metric, string>,
+  money: (value: number) => string,
+  number: (value: number) => string,
+  axisLabels: { money: string; number: string },
+) {
   const amounts = keys.filter((key) => key.endsWith("_minor"));
   const counts = keys.filter((key) => !key.endsWith("_minor"));
   return {
@@ -33,7 +44,7 @@ export function saleSummaryChartConfig(
         key,
         {
           label: label(key),
-          color: saleSummaryChartColors[key],
+          color: colors[key],
           format: key.endsWith("_minor") ? money : number,
         },
       ]),

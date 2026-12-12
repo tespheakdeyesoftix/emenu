@@ -226,6 +226,8 @@ class _PendingBillCard extends StatelessWidget {
     'cancel_sale' => 'sale_void_bill',
     'cancel_print_bill' => 'cancel_print_bill',
     'split_bill' => 'split_bill',
+    'start_service' => 'therapist_start_service',
+    'finish_service' => 'therapist_finish_service',
     _ => 'sales_submitted',
   }).tr;
 

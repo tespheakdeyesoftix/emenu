@@ -6,10 +6,13 @@ import 'package:emenu_pos/features/therapist/therapist_model.dart';
 import 'package:emenu_pos/features/therapist/therapist_screen.dart';
 import 'package:emenu_pos/features/therapist/therapist_service.dart';
 import 'package:emenu_pos/features/therapist/widgets/therapist_commission_card.dart';
+import 'package:emenu_pos/features/therapist/widgets/therapist_assignment_preview.dart';
 import 'package:emenu_pos/features/therapist/widgets/therapist_daily_summary.dart';
 import 'package:emenu_pos/features/therapist/widgets/therapist_detail_dialog.dart';
 import 'package:emenu_pos/features/therapist/widgets/therapist_filter_chips.dart';
 import 'package:emenu_pos/features/therapist/widgets/therapist_roster_sliver.dart';
+import 'package:emenu_pos/features/therapist/widgets/therapist_service_progress.dart';
+import 'package:emenu_pos/shared/app_theme.dart';
 import 'package:emenu_pos/ui/register_app.dart';
 import 'package:emenu_pos/ui/translations.dart';
 import 'package:flutter/material.dart';
@@ -26,6 +29,24 @@ class _BoardService extends TherapistService {
   bool reachable = true;
   bool historyReachable = true;
   String? openedBillId;
+  DateTime? startedAt;
+  DateTime? finishedAt;
+  DateTime? secondStartedAt;
+
+  @override
+  Future<void> changeServiceTiming(
+    Therapist therapist,
+    TherapistAssignment assignment, {
+    required bool start,
+  }) async {
+    expect(therapist.id, 'srey');
+    expect(assignment.lineId, 'srey-service');
+    if (start) {
+      startedAt = DateTime.now().subtract(const Duration(minutes: 10));
+    } else {
+      finishedAt = DateTime.now();
+    }
+  }
 
   @override
   bool canOpenBill(TherapistAssignment assignment) =>
@@ -113,12 +134,22 @@ class _BoardService extends TherapistService {
           'assignments': [
             {
               'sale_id': 'bill-srey',
+              'line_id': 'srey-service',
+              'can_manage_timing': true,
+              'service_started_at': startedAt?.toIso8601String(),
+              'planned_duration_min': 60,
+              'service_completed_at': finishedAt?.toIso8601String(),
               'product_name': 'Aroma Oil Massage',
               'document_number': 'INV-007',
               'room': 'Room 03',
               'duration_min': 60,
             },
-            {'sale_id': 'bill-srey-2', 'product_name': 'Foot Massage'},
+            {
+              'sale_id': 'bill-srey-2',
+              'product_name': 'Foot Massage',
+              'service_started_at': secondStartedAt?.toIso8601String(),
+              'planned_duration_min': 30,
+            },
           ],
         },
         {
@@ -484,6 +515,56 @@ void main() {
     register.snapshot.value = original;
     await tester.pumpAndSettle();
     expect(find.text('Main branch · 03/12/2026'), findsOneWidget);
+    await selectFilter('Assigned · 1');
+    await tester.ensureVisible(viewServices);
+    await tester.pumpAndSettle();
+    await tester.tap(viewServices);
+    await tester.pumpAndSettle();
+    final startService = find.text('Start service');
+    await tester.ensureVisible(startService);
+    await tester.tap(startService);
+    await tester.pumpAndSettle();
+    expect(find.text('In service'), findsOneWidget);
+    expect(find.byType(TherapistServiceProgress), findsOneWidget);
+    expect(find.textContaining('remaining'), findsOneWidget);
+
+    await tester.ensureVisible(viewServices);
+    await tester.pumpAndSettle();
+    await tester.tap(viewServices);
+    await tester.pumpAndSettle();
+    final finishService = find.text('Finish service');
+    await tester.ensureVisible(finishService);
+    await tester.tap(finishService);
+    await tester.pumpAndSettle();
+    expect(service.finishedAt, isNotNull);
+    expect(find.byType(TherapistServiceProgress), findsNothing);
+
+    final preview = find.byType(TherapistAssignmentPreview);
+    Finder inPreview(Finder matching) =>
+        find.descendant(of: preview, matching: matching);
+    service.startedAt = DateTime.now().subtract(const Duration(minutes: 10));
+    service.finishedAt = null;
+    service.secondStartedAt = DateTime.now().subtract(
+      const Duration(minutes: 26),
+    );
+    await refresh();
+    expect(inPreview(find.text('Foot Massage')), findsOneWidget);
+    expect(inPreview(find.textContaining('remaining')), findsOneWidget);
+    final progress = inPreview(find.byType(LinearProgressIndicator));
+    expect(
+      tester.widget<LinearProgressIndicator>(progress).color,
+      AppColors.warning,
+    );
+    expect(
+      tester.widget<LinearProgressIndicator>(progress).value,
+      closeTo(4 / 30, .01),
+    );
+    service.secondStartedAt = DateTime.now().subtract(
+      const Duration(minutes: 31),
+    );
+    await refresh();
+    expect(inPreview(find.text('Time up')), findsOneWidget);
+    expect(tester.widget<LinearProgressIndicator>(progress).value, 0);
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox());

@@ -26,7 +26,7 @@
         :aria-label="t('pages.orders.refresh')"
         :title="t('pages.orders.refresh')"
         :disabled="busy || confirmDelete"
-        @click="emit('retry')"
+        @click="reloadDetails"
       />
     </template>
 
@@ -103,6 +103,13 @@
               </dd>
             </div>
           </dl>
+          <EmployeeCommissionKpis
+            v-if="canViewCommission"
+            class="mt-4"
+            :data="commission.data.value"
+            :loading="commission.loading.value"
+            :error="commission.error.value"
+          />
         </section>
 
         <Alert
@@ -257,6 +264,10 @@ import { Alert, Badge, Button, LoadingText, TabPanel, toast } from "frappe-ui";
 import { CalendarClock, UserRound, Wallet } from "lucide-vue-next";
 import { computed, onScopeDispose, ref } from "vue";
 import { useI18n } from "vue-i18n";
+import {
+  employeeCommissionKpisEndpoint,
+  type EmployeeCommissionKpis as EmployeeCommissionKpiData,
+} from "../../../../../../shared/employeeCommissionSummary";
 import type { EmployeeTodayAttendance } from "../../../../../../shared/employeeAttendance";
 import type {
   EmployeeOptions,
@@ -270,6 +281,7 @@ import SettingsTabs from "../../../components/SettingsTabs.vue";
 import { ControlRequestError } from "../../../stores/admin";
 import { formatBusinessDate } from "../../../utils/salesTable";
 import EmployeeAvatar from "./EmployeeAvatar.vue";
+import EmployeeCommissionKpis from "./EmployeeCommissionKpis.vue";
 import EmployeeDetailFields from "./EmployeeDetailFields.vue";
 import EmployeeProfileShiftAssignments from "./EmployeeProfileShiftAssignments.vue";
 import EmployeeSalaryPanel from "./EmployeeSalaryPanel.vue";
@@ -310,6 +322,18 @@ const emit = defineEmits<{
 const { t, locale } = useI18n();
 const activeTab = ref("profile");
 const client = useEmployeeClient();
+const canViewCommission = computed(() =>
+  client.store.canAccessPage("employeeCommissionSummaryReport"),
+);
+const commission = useAttendanceQuery<EmployeeCommissionKpiData>(() =>
+  canViewCommission.value && props.profile
+    ? `${employeeCommissionKpisEndpoint}?${new URLSearchParams({ employeeId: props.profile.id })}`
+    : "",
+);
+function reloadDetails() {
+  emit("retry");
+  void commission.load();
+}
 const canViewSalary = computed(() => client.store.role === "owner");
 const tabs = computed(() => [
   { id: "profile", label: t("employee.profileTab"), icon: UserRound },

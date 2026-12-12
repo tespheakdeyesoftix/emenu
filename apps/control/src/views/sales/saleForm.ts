@@ -23,6 +23,7 @@ export type SaleFormOptions = {
   })[];
 };
 export type SaleFormContext = {
+  commission_rates?: SaleCommissionRateSettings;
   branch_id: string;
   secondary_exchange_rate: number;
   payment_types: (SaleChoice & {
@@ -73,6 +74,8 @@ export type SaleModifierGroup = {
   options: SaleModifierOption[];
 };
 export type SaleProduct = {
+  require_select_employee?: boolean;
+  service_duration_min?: number | null;
   unit?: string;
   image_url?: string | null;
   allow_free?: boolean;
@@ -93,12 +96,39 @@ export type SaleProduct = {
     label: string;
     label_km: string;
     label_en: string;
+    label_zh?: string;
+    duration_min?: number | null;
     price_minor: number;
     price_list_id: string;
   }[];
   modifier_groups: SaleModifierGroup[];
 };
+export type SaleFormCommission = {
+  employeeId: string;
+  employeeName: string;
+  rateType: "standard_rate" | "ot_rate";
+  amount: string | number;
+  durationMin: number | null;
+  note?: string | null;
+};
+export type SaleCommissionRateSettings = {
+  currency: SupportedCurrency;
+  standard_rates: {
+    label: string;
+    duration_min: number;
+    rate_minor: number | null;
+  }[];
+  overtime_rates: {
+    label: string;
+    duration_min: number;
+    rate_minor: number | null;
+  }[];
+};
+export type SaleAssignmentEmployee = { id: string; name: string; code: string };
 export type SaleFormLine = {
+  requireSelectEmployee?: boolean;
+  serviceDurationMin?: number | null;
+  commissions?: SaleFormCommission[];
   unit: string;
   key: string;
   productId: string;
@@ -185,6 +215,16 @@ export type SaleFormRecord = {
   receipt: { tax_rule_id?: string; apply_tax?: boolean };
   reverses_sale_id: string | null;
   lines: {
+    require_select_employee?: boolean | number;
+    service_duration_min?: number | null;
+    commissions?: {
+      employee_id: string;
+      employee_name?: string;
+      rate_type: "standard_rate" | "ot_rate";
+      rate: number;
+      duration_min: number | null;
+      note?: string | null;
+    }[];
     unit: string | null;
     line_key: string | null;
     product_id: string;
@@ -270,6 +310,9 @@ export function saleMinorAmount(
 export function emptySaleLine(): SaleFormLine {
   return {
     key: crypto.randomUUID(),
+    requireSelectEmployee: false,
+    serviceDurationMin: null,
+    commissions: [],
     unit: "",
     productId: "",
     productName: "",
@@ -298,6 +341,17 @@ export function saleLinePayload(
 ) {
   return {
     line_key: line.key,
+    ...(line.commissions === undefined
+      ? {}
+      : {
+          commissions: line.commissions.map((row) => ({
+            employee_id: row.employeeId,
+            rate_type: row.rateType,
+            rate: saleMinorAmount(row.amount, currency),
+            duration_min: row.durationMin ?? line.serviceDurationMin ?? null,
+            note: row.note || null,
+          })),
+        }),
     unit: line.unit || null,
     product_id: line.productId,
     product_name: line.productName,

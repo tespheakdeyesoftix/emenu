@@ -7,7 +7,10 @@ import {
   watch,
 } from "vue";
 import { useI18n } from "vue-i18n";
-import type { CashierShiftOverview, CashierShiftPicker } from "../../../../../../shared/cashierShiftOverview";
+import type {
+  CashierShiftOverview,
+  CashierShiftPicker,
+} from "../../../../../../shared/cashierShiftOverview";
 import type {
   OperationCurrency,
   OperationOptions,
@@ -35,6 +38,9 @@ export function useCashierShiftOverview() {
     selected = ref("");
   const options = ref<OperationOptions>({ branches: [], profiles: [] });
   const list = ref<CashierShiftPicker>();
+  const shiftQuery = ref("");
+  const selectedChoice = ref<{ value: string; label: string }>();
+  const shiftSearchError = ref("");
   const report = ref<CashierShiftOverview>();
   const loading = ref(false),
     listLoading = ref(false),
@@ -121,8 +127,8 @@ export function useCashierShiftOverview() {
     { label: t("shiftOverview.closed"), value: "closed" },
     { label: t("shiftOverview.all"), value: "" },
   ]);
-  const shiftOptions = computed(() =>
-    (list.value?.records || []).map((row) => ({
+  const shiftOptions = computed(() => {
+    const choices = (list.value?.records || []).map((row) => ({
       value: row.id,
       label: [
         row.profile_name,
@@ -131,7 +137,13 @@ export function useCashierShiftOverview() {
       ]
         .filter(Boolean)
         .join(" · "),
-    })),
+    }));
+    return choices.slice(0, 20);
+  });
+  const selectedShiftLabel = computed(() =>
+    selectedChoice.value?.value === selected.value
+      ? selectedChoice.value.label
+      : "",
   );
   const record = computed(() => report.value?.record);
   const day = computed(() => report.value?.working_day);
@@ -312,20 +324,25 @@ export function useCashierShiftOverview() {
       if (!controller.signal.aborted) loading.value = false;
     }
   }
-  async function loadList(page = 1, keepPrevious = false) {
+  async function loadList(page = 1, keepPrevious = false, searchOnly = false) {
     listRequest?.abort();
-    detailRequest?.abort();
-    loading.value = false;
+    if (!searchOnly) {
+      detailRequest?.abort();
+      loading.value = false;
+    }
     if (!keepPrevious) {
       report.value = undefined;
       list.value = undefined;
       closeReport();
     }
-    error.value = "";
+    if (!searchOnly) error.value = "";
+    shiftSearchError.value = "";
     listLoading.value = true;
     const controller = new AbortController();
     listRequest = controller;
-    const query = new URLSearchParams({ page: String(page), page_size: "50" });
+    const query = new URLSearchParams({ page: String(page), page_size: "20" });
+    if (shiftQuery.value.trim())
+      query.set("q", shiftQuery.value.trim().slice(0, 120));
     if (branch.value) query.set("branch_id", branch.value);
     if (profile.value) query.set("profile_id", profile.value);
     if (status.value) query.set("status", status.value);
@@ -337,18 +354,33 @@ export function useCashierShiftOverview() {
       if (controller.signal.aborted) return;
       options.value = result.options;
       list.value = result;
+      const currentChoice = shiftOptions.value.find(
+        (row) => row.value === selected.value,
+      );
+      if (currentChoice) selectedChoice.value = currentChoice;
+      if (searchOnly) return;
       const next = result.records.some((row) => row.id === selected.value)
         ? selected.value
         : result.records[0]?.id || "";
       if (next !== selected.value) selected.value = next;
       else await loadDetail(keepPrevious);
     } catch (cause) {
-      if (!controller.signal.aborted)
-        error.value =
+      if (!controller.signal.aborted) {
+        const message =
           cause instanceof Error ? cause.message : t("selling.loadFailed");
+        if (searchOnly) shiftSearchError.value = message;
+        else error.value = message;
+      }
     } finally {
       if (!controller.signal.aborted) listLoading.value = false;
     }
+  }
+  function searchShifts(value: string) {
+    shiftQuery.value = value;
+    void loadList(1, true, true);
+  }
+  function openShiftSearch(open: boolean) {
+    if (open && shiftQuery.value) searchShifts("");
   }
   const print = useOverviewPrint({
     triggerId: "shift-overview-print-button",
@@ -413,8 +445,9 @@ export function useCashierShiftOverview() {
       );
     },
   });
-  function refresh() {
-    void loadList(list.value?.page || 1, true);
+  async function refresh() {
+    await loadList(list.value?.page || 1, true, true);
+    await loadDetail(true);
   }
   function refreshVisible() {
     if (
@@ -430,9 +463,14 @@ export function useCashierShiftOverview() {
     profile.value = "";
   });
   watch([branch, profile, status], () => {
+    shiftQuery.value = "";
+    selectedChoice.value = undefined;
     void loadList();
   });
   watch(selected, () => {
+    selectedChoice.value = shiftOptions.value.find(
+      (row) => row.value === selected.value,
+    );
     void closeRelatedDetail();
     void loadDetail();
   });
@@ -466,6 +504,12 @@ export function useCashierShiftOverview() {
     profileOptions,
     statusOptions,
     shiftOptions,
+    selectedShiftLabel,
+    shiftSearchError,
+    shiftQuery,
+    listLoading,
+    searchShifts,
+    openShiftSearch,
     record,
     day,
     report,

@@ -1136,6 +1136,10 @@ void main() {
       await tester.ensureVisible(toggle);
       await tester.tap(toggle);
       await tester.pumpAndSettle();
+      final autoAssign = find.byKey(const ValueKey('auto-assign-employee-setting'));
+      await tester.ensureVisible(autoAssign);
+      await tester.tap(autoAssign);
+      await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Save'));
       await tester.pumpAndSettle();
 
@@ -1155,6 +1159,7 @@ void main() {
 
       await service.loadScreenSettings();
       expect(service.screenSettings.value.confirmSubmitOrder, isFalse);
+      expect(service.screenSettings.value.autoAssignEmployee, isFalse);
     },
   );
 

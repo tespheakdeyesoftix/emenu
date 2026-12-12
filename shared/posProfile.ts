@@ -121,7 +121,7 @@ export type ReceiptSettings = {
     close_sale_copies: number;
   };
 
-export type ProfileConfig = {
+export type ProfileConfig = Partial<import("./workingDayLimits").WorkingDayTimeSettings> & {
   telegram_notifications?: import("./posProfileTelegram").PosProfileTelegramSettings;
   customer_display?: import('./customerDisplay').CustomerDisplaySettings;
   currency_rounding_enabled?: boolean;

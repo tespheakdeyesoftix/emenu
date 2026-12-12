@@ -241,6 +241,45 @@ const settle = async () => {
   await new Promise((resolve) => setImmediate(resolve));
   await nextTick();
 };
+
+test("required service editor stages employee assignments and inherits portion or product duration", async t => {
+  const { form } = mountedForm(t);
+  await settle();
+  const service = { ...product, require_select_employee: true, service_duration_min: 60, modifier_groups: [],
+    portions: [
+      { id: 'long', label: '', label_en: '90-minute massage', price_minor: 2500, price_list_id: 'normal', duration_min: 90 },
+      { id: 'normal', label: '', label_en: '', label_km: '', price_minor: 1500, price_list_id: 'normal', duration_min: null },
+    ] };
+  const line = form.draft.value.lines[0];
+  form.selectProduct(line, service);
+  assert.equal(form.itemEditorOpen.value, true);
+  assert.equal(line.portionName, '90-minute massage');
+  assert.equal(form.itemDraft.value.serviceDurationMin, 90);
+  assert.equal(form.itemValid.value, false);
+  form.itemDraft.value.commissions.push({ employeeId: 'therapist', employeeName: 'Therapist', rateType: 'standard_rate', amount: '4.25', durationMin: 90 });
+  assert.equal(form.itemValid.value, true);
+  form.applyItemEdit();
+  assert.deepEqual(model.saleLinePayload(line, 'USD').commissions, [{ employee_id: 'therapist', rate_type: 'standard_rate', rate: 425, duration_min: 90, note: null }]);
+  await form.editItem(line);
+  form.itemDraft.value.commissions[0].amount = 99;
+  form.closeItemEditor();
+  assert.equal(line.commissions[0].amount, '4.25', 'cancelling does not mutate saved item assignments');
+  await form.editItem(line);
+  form.selectPortion(form.itemDraft.value, 'normal');
+  assert.equal(form.itemDraft.value.portionName, 'Normal', 'blank portion labels have a readable fallback');
+  assert.equal(form.itemDraft.value.serviceDurationMin, 60);
+  assert.equal(form.itemDraft.value.commissions[0].durationMin, 60);
+  form.itemDraft.value.commissions.push({ ...form.itemDraft.value.commissions[0] });
+  assert.equal(form.itemValid.value, false, 'duplicate employee/type assignments are rejected');
+  form.itemDraft.value.commissions[1].rateType = 'ot_rate';
+  assert.equal(form.itemValid.value, true);
+  form.itemDraft.value.commissions[1].amount = '-1';
+  assert.equal(form.itemValid.value, false);
+  form.itemDraft.value.commissions[1].amount = 1000;
+  form.applyItemEdit();
+  assert.equal(line.commissions.length, 2);
+  assert.equal(model.saleLinePayload(line, 'KHR').commissions[1].rate, 1000, 'KHR amounts retain whole riel');
+});
 const quoteDelay = async () => {
   await new Promise((resolve) => setTimeout(resolve, 740));
   await settle();
@@ -273,6 +312,7 @@ function mountedForm(
     delivery_companies: [],
   };
   globalThis.__saleFormTestStore = {
+    preferredBranchId: branches => branches[0]?.id ?? "",
     business: { currency: "USD", name: "Cafe", contactNumbers: [] },
     async request(path, init) {
       calls.push({ path, ...init });

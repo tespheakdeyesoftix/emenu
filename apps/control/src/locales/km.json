@@ -1,4 +1,9 @@
 {
+  "saleAssignments": {
+    "title": "បុគ្គលិកដែលបានចាត់តាំង",
+    "standard_rate": "កម្រៃជើងសារធម្មតា",
+    "ot_rate": "កម្រៃជើងសារថែមម៉ោង"
+  },
   "productService": {
     "allTypes": "ប្រភេទផលិតផលទាំងអស់",
     "productType": "ប្រភេទផលិតផល",
@@ -463,6 +468,7 @@
       "service": "សេវាកម្ម",
       "business": "អាជីវកម្ម"
     },
+    "railEmployees": "បុគ្គលិក",
     "printers": "ម៉ាស៊ីនបោះពុម្ព",
     "documentSeries": "ស៊េរីឯកសារ",
     "deliveryCompanies": "ក្រុមហ៊ុនដឹកជញ្ជូន",
@@ -802,6 +808,11 @@
     }
   },
   "selling": {
+    "workingDayLimitsTitle": "ការកំណត់រយៈពេលថ្ងៃធ្វើការ",
+    "workingDayWarningEnabled": "ព្រមានឱ្យបិទថ្ងៃធ្វើការបន្ទាប់ពី",
+    "workingDayStopSalesEnabled": "បញ្ឈប់ការលក់ថ្មីបន្ទាប់ពី",
+    "workingDayLimitHours": "ចំនួនម៉ោងបន្ទាប់ពីបើក",
+    "workingDayLimitsHelp": "រយៈពេលចាប់ផ្តើមពីពេលបើកថ្ងៃធ្វើការ។ វិក្កយបត្រដែលមានស្រាប់នៅតែអាចទូទាត់បានបន្ទាប់ពីបញ្ឈប់ការលក់ថ្មី។",
     "profileUsers": {
       "title": "សិទ្ធិប្រើប្រាស់ POS Profile",
       "help": "ជ្រើសរើសបុគ្គលិកដែលអាចប្រើ POS Profile នេះ។",

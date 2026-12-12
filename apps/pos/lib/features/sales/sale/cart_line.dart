@@ -55,8 +55,14 @@ class CartLine {
   final Json order;
   final List<EmployeeCommission>? commissions;
   int? get serviceDurationMinutes {
-    final value = order['service_duration_min'] ?? portion?['duration_min'];
-    return value is int && value > 0 ? value : null;
+    for (final value in [
+      order['service_duration_min'],
+      portion?['duration_min'],
+      product['service_duration_min'],
+    ]) {
+      if (value is int && value > 0) return value;
+    }
+    return null;
   }
 
   bool get requiresEmployee => product['require_select_employee'] == true;
@@ -241,6 +247,7 @@ class CartLine {
         'ordered_by',
         'ordered_by_name',
         'service_duration_min',
+        'service_timings',
         'source_line_key',
         'online_order',
         'online_order_product_id',
@@ -357,6 +364,10 @@ class CartLine {
       portion: portion,
       modifiers: selected,
       quantity: line['quantity'] as num,
+      order: {
+        if (line['service_duration_min'] case final int minutes when minutes > 0)
+          'service_duration_min': minutes,
+      },
     ).withLineEdits(line).applyCommissions(line);
   }
 

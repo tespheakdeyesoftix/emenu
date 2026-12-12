@@ -1,4 +1,16 @@
 <template>
+  <div
+    v-if="canSelectPayments"
+    class="border-b border-outline-gray-1 px-4 py-3 lg:hidden"
+  >
+    <Checkbox
+      :model-value="allPaymentsSelected"
+      :indeterminate="somePaymentsSelected && !allPaymentsSelected"
+      :disabled="busy || !payableVisibleIds.length"
+      :label="t('payroll.selectVisiblePayments')"
+      @update:model-value="togglePayments(payableVisibleIds, Boolean($event))"
+    />
+  </div>
   <div class="overflow-x-auto">
     <table class="block w-full text-sm lg:table lg:min-w-[64rem]">
       <thead
@@ -6,7 +18,19 @@
       >
         <tr>
           <th scope="col" class="px-4 py-3 text-start font-medium">
-            {{ t("employee.name") }}
+            <div class="flex items-center gap-3">
+              <Checkbox
+                v-if="canSelectPayments"
+                :model-value="allPaymentsSelected"
+                :indeterminate="somePaymentsSelected && !allPaymentsSelected"
+                :disabled="busy || !payableVisibleIds.length"
+                :aria-label="t('payroll.selectVisiblePayments')"
+                @update:model-value="
+                  togglePayments(payableVisibleIds, Boolean($event))
+                "
+              />
+              {{ t("employee.name") }}
+            </div>
           </th>
           <th scope="col" class="px-2 py-3 text-start font-medium">
             {{ t("payroll.attendance") }}
@@ -37,44 +61,66 @@
               scope="row"
               class="col-span-2 min-w-0 text-start font-normal lg:min-w-44 lg:px-4 lg:py-3"
             >
-              <Button
-                variant="ghost"
-                class="!h-auto max-w-full !px-1 py-1 text-start"
-                :aria-label="
-                  t('payroll.viewEmployee', { name: payslip.employeeName })
-                "
-                @click="emit('employee', payslip)"
-              >
-                <span class="flex min-w-0 items-center gap-2 whitespace-normal">
-                  <EmployeeAvatar :employee="avatars[payslip.id]" />
-                  <span class="min-w-0">
-                    <span class="block break-words font-medium">{{
-                      payslip.employeeName
-                    }}</span>
+              <div class="flex items-start gap-3">
+                <Checkbox
+                  v-if="canSelectPayments"
+                  class="mt-2.5 shrink-0"
+                  :model-value="selectedPayments.has(payslip.id)"
+                  :disabled="
+                    busy || payslip.netMinor <= 0
+                  "
+                  :aria-label="
+                    t('payroll.selectPaymentFor', {
+                      name: payslip.employeeName,
+                    })
+                  "
+                  @update:model-value="
+                    togglePayments([payslip.id], Boolean($event))
+                  "
+                />
+                <div class="min-w-0">
+                  <Button
+                    variant="ghost"
+                    class="!h-auto max-w-full !px-1 py-1 text-start"
+                    :aria-label="
+                      t('payroll.viewEmployee', { name: payslip.employeeName })
+                    "
+                    @click="emit('employee', payslip)"
+                  >
                     <span
-                      class="mt-0.5 block break-words text-xs text-ink-gray-6"
+                      class="flex min-w-0 items-center gap-2 whitespace-normal"
                     >
-                      {{ payslip.employeeCode }} · {{ payslip.branchName }}
+                      <EmployeeAvatar :employee="avatars[payslip.id]" />
+                      <span class="min-w-0">
+                        <span class="block break-words font-medium">{{
+                          payslip.employeeName
+                        }}</span>
+                        <span
+                          class="mt-0.5 block break-words text-xs text-ink-gray-6"
+                        >
+                          {{ payslip.employeeCode }} · {{ payslip.branchName }}
+                        </span>
+                      </span>
                     </span>
-                  </span>
-                </span>
-              </Button>
-              <div class="mt-1 flex flex-wrap gap-1">
-                <Badge
-                  v-if="payslip.refundReviews"
-                  theme="amber"
-                  :label="t('payroll.refundPending')"
-                />
-                <Badge
-                  v-if="payslip.paidOn"
-                  theme="green"
-                  :label="t('payroll.paid')"
-                />
-                <Badge
-                  v-else-if="finalized && payslip.netMinor"
-                  theme="gray"
-                  :label="t('payroll.unpaid')"
-                />
+                  </Button>
+                  <div class="mt-1 flex flex-wrap gap-1">
+                    <Badge
+                      v-if="payslip.refundReviews"
+                      theme="amber"
+                      :label="t('payroll.refundPending')"
+                    />
+                    <Badge
+                      v-if="payslip.paidOn"
+                      theme="green"
+                      :label="t('payroll.paid')"
+                    />
+                    <Badge
+                      v-else-if="finalized && payslip.netMinor"
+                      theme="gray"
+                      :label="t('payroll.unpaid')"
+                    />
+                  </div>
+                </div>
               </div>
             </th>
             <td class="col-span-2 min-w-0 lg:px-2 lg:py-3">
@@ -270,7 +316,7 @@
 </template>
 
 <script setup lang="ts">
-import { Badge, Button, TextInput } from "frappe-ui";
+import { Badge, Button, Checkbox, TextInput } from "frappe-ui";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -294,6 +340,8 @@ const props = defineProps<{
   attendance?: PayrollAttendanceCounts;
   editable: boolean;
   finalized: boolean;
+  canSelectPayments: boolean;
+  selectedPaymentIds: string[];
   busy: boolean;
   editing: boolean;
   grid: Pick<
@@ -306,8 +354,23 @@ const emit = defineEmits<{
   commission: [payslipId: string, code: string];
   employee: [payslip: PayrollPayslip];
   attendance: [payslip: PayrollPayslip];
+  "update:selectedPaymentIds": [ids: string[]];
 }>();
 const { t } = useI18n();
+const selectedPayments = computed(() => new Set(props.selectedPaymentIds));
+const payableVisibleIds = computed(() =>
+  props.payslips
+    .filter(({ netMinor }) => netMinor > 0)
+    .map(({ id }) => id),
+);
+const allPaymentsSelected = computed(
+  () =>
+    payableVisibleIds.value.length > 0 &&
+    payableVisibleIds.value.every((id) => selectedPayments.value.has(id)),
+);
+const somePaymentsSelected = computed(() =>
+  payableVisibleIds.value.some((id) => selectedPayments.value.has(id)),
+);
 const componentLabel = usePayrollComponentLabel();
 const totals = computed(() => payrollTotalsByCurrency(props.payslips));
 const attendanceTotal = computed(() => {
@@ -328,6 +391,15 @@ const avatars = computed(() =>
     ]),
   ),
 );
+
+function togglePayments(ids: string[], checked: boolean) {
+  const selected = new Set(props.selectedPaymentIds);
+  for (const id of ids) {
+    if (checked) selected.add(id);
+    else selected.delete(id);
+  }
+  emit("update:selectedPaymentIds", [...selected]);
+}
 
 function componentAmount(payslip: PayrollPayslip, code: string) {
   return code === "BASIC_SALARY" && payslip.missingBase

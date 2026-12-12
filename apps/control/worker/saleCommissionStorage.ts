@@ -1,4 +1,5 @@
 import { readEmployeePhoto } from "./employeePhoto";
+import { spaMassageBusinessType } from "../../../shared/businessTypes";
 import {
   choice,
   conflict,
@@ -82,10 +83,20 @@ export async function registerEmployeeAssignment(
   editing?: { saleId: string; lineKey: string },
 ) {
   const { db, identity, profile, localDate } = context;
-  const [branch, employees] = await Promise.all([
+  const [branch, employees, offlineEmployees] = await Promise.all([
     sql(db, "SELECT spa_commission_settings_json AS settings FROM branches WHERE business_id=? AND id=?",
       identity.business_id, profile.branch_id).first<{ settings: string }>(),
     registerAssignableEmployees(context, { editing }),
+    identity.business_type === spaMassageBusinessType && identity.business_type_group === "health_beauty"
+      ? sql(db, `SELECT e.id,e.employee_name AS name,e.employee_code AS code,e.allow_pos_assignment,
+          (e.photo_id IS NOT NULL) AS has_photo,${posTherapistGenderSql} AS gender,
+          CASE WHEN ${presentAtBranch} THEN 'present'
+            WHEN ${attendanceRecordedToday} THEN 'unavailable' ELSE 'unrecorded' END AS attendance_status
+        FROM employee e JOIN employee_branches eb ON eb.business_id=e.business_id AND eb.employee_id=e.id
+        WHERE e.business_id=?1 AND eb.branch_id=?2 AND ${posAssignableEmployeeSql}
+        ORDER BY e.employee_name COLLATE NOCASE,e.id`, identity.business_id, profile.branch_id, localDate)
+        .all<{ has_photo: number }>()
+      : null,
   ]);
   if (!branch) missing("Branch");
   const settings = JSON.parse(branch.settings);
@@ -96,6 +107,9 @@ export async function registerEmployeeAssignment(
     standard_rates: settings.standard_rates,
     overtime_rates: settings.overtime_rates,
     employees: employees.map(({ gender: _gender, ...employee }) => employee),
+    ...(offlineEmployees && { offline_employees: offlineEmployees.results.map(row => ({
+      ...row, has_photo: row.has_photo === 1,
+    })) }),
   };
 }
 

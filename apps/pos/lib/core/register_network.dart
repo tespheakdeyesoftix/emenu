@@ -14,6 +14,7 @@ import 'register_history_scope.dart';
 import 'register_access.dart';
 import 'register_authority.dart';
 import 'register_database.dart';
+import 'register_therapists.dart';
 import 'store_booking_drafts.dart';
 import 'store_host.dart';
 import 'store_transport.dart';
@@ -39,6 +40,8 @@ class RegisterNetwork {
   String? _attemptCode;
   final _bookingDraftPollAt = <String, DateTime>{};
   final _bookingDraftPolls = <String>{};
+  final _therapistTimingPollAt = <String, DateTime>{};
+  final _therapistTimingPolls = <String>{};
 
   bool get isTill => _till != null;
 
@@ -162,6 +165,8 @@ class RegisterNetwork {
           _cloudCustomerDirectory(api, operatorId, profileId, input),
       syncBookingDrafts: (operatorId, profileId) =>
           syncBookingDrafts(api, operatorId, profileId),
+      syncTherapistTimings: (operatorId, profileId) =>
+          syncTherapistTimings(api, operatorId, profileId),
       discoveryName: () async {
         if ((await _db.storeOperatingState())?.phase != 'active') return null;
         return (await _db.installation())?.businessSlug;
@@ -271,6 +276,53 @@ class RegisterNetwork {
       );
     } finally {
       _bookingDraftPolls.remove(profileId);
+    }
+  }
+
+  void syncTherapistTimings(PosApi api, String operatorId, String profileId) {
+    if (isTill || _therapistTimingPolls.contains(profileId)) return;
+    final now = DateTime.now();
+    final last = _therapistTimingPollAt[profileId];
+    if (last != null && now.difference(last) < const Duration(seconds: 30)) {
+      return;
+    }
+    _therapistTimingPollAt[profileId] = now;
+    _therapistTimingPolls.add(profileId);
+    unawaited(_receiveTherapistTimings(api, operatorId, profileId));
+  }
+
+  Future<void> _receiveTherapistTimings(
+    PosApi api,
+    String operatorId,
+    String profileId,
+  ) async {
+    try {
+      final store = await _db.storeOperatingState();
+      if (store == null || store.phase != 'active' || await _db.nextStoreEvent() != null) {
+        return;
+      }
+      final snapshot = await _db.readSnapshot(profileId);
+      if (snapshot == null || !registerSupportsTherapists(jsonObject(snapshot['context']))) {
+        return;
+      }
+      final board = await access.withSession(
+        api,
+        operatorId,
+        (token) => api.request(ApiEndpoint.therapists, token: token),
+        profileId: profileId,
+      );
+      if (isTill) return;
+      await authority.serialize(
+        () => cacheCloudTherapistTimings(_db, profileId, store, board),
+      );
+    } on PosApiError catch (error) {
+      if (!error.transient) {
+        developer.log('Could not restore service timers', error: error.code);
+      }
+    } catch (error, stack) {
+      developer.log('Could not restore service timers', error: error, stackTrace: stack);
+    } finally {
+      _therapistTimingPolls.remove(profileId);
     }
   }
 
@@ -657,6 +709,9 @@ class RegisterNetwork {
 
   Future<Json> shiftManagement(String operatorId, Json body) async =>
       _till!.shiftManagement(await _staff(operatorId), body);
+
+  Future<Json> therapists(String operatorId) async =>
+      _till!.therapists(await _staff(operatorId));
 
   Future<RegisterAction?> retry(String operatorId) async {
     final command = await _db.tillCommand(operatorId);

@@ -28,6 +28,8 @@ abstract interface class SalesRegister {
   Json get context;
   Json get config;
   Json get operatingContext;
+  DateTime get currentTime;
+  Future<Json> readLocalTherapists();
   List<Json> get products;
   List<Json> get tables;
   List<Json> get customers;

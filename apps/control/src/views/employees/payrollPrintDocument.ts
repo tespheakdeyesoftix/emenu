@@ -1,16 +1,29 @@
 import type {
   PayrollComponent,
   PayrollPrintData,
-  PayrollPrintType,
 } from "../../../../../shared/employeePayroll";
 import { formatPosAmount } from "../../utils/currency";
-import { formatBusinessDate } from "../../utils/salesTable";
-import { payrollPeriod, payrollStatusLabels } from "./payrollPresentation";
+import type { PaymentAcknowledgmentPrintSettings } from "./composables/usePaymentAcknowledgmentPrintSettings";
+import type { PayrollRegisterPrintSettings } from "./composables/usePayrollRegisterPrintSettings";
+import {
+  payrollPeriod,
+  payrollPrintComponents,
+  payrollRegisterSignatureKeys,
+  payrollRunReference,
+  payrollStatusLabels,
+} from "./payrollPresentation";
+import {
+  paymentAcknowledgmentContent,
+  paymentAcknowledgmentStyles,
+} from "./reports/components/paymentAcknowledgmentContent";
 
 type Translate = (
   key: string,
   values?: Record<string, string | number>,
 ) => string;
+type PayrollPrintOptions =
+  | { type: "register"; settings: PayrollRegisterPrintSettings }
+  | { type: "acknowledgment"; settings: PaymentAcknowledgmentPrintSettings };
 const escape = (value: string) =>
   value
     .replaceAll("&", "&amp;")
@@ -21,14 +34,23 @@ const escape = (value: string) =>
 
 export function payrollPrintDocument(
   data: PayrollPrintData,
-  type: PayrollPrintType,
-  selected: string,
+  options: PayrollPrintOptions,
   locale: string,
   t: Translate,
   componentLabel: (component: PayrollComponent) => string,
 ) {
   const { run, businessName, payslips } = data;
-  const register = type === "register";
+  const register = options.type === "register";
+  const landscape = register || options.settings.layout === "table";
+  const { showBranch } = options.settings;
+  const businessLabel = businessName.trim().toLowerCase();
+  const branchNames = [
+    run.branchName,
+    ...payslips.map(({ branchName }) => branchName),
+  ];
+  const showBusiness =
+    showBranch ||
+    !branchNames.some((name) => name?.trim().toLowerCase() === businessLabel);
   const title = t(
     register ? "payroll.approvalRegister" : "payroll.paymentAcknowledgment",
   );
@@ -39,9 +61,9 @@ export function payrollPrintDocument(
     forReview ? "payroll.forReview" : payrollStatusLabels[run.status],
   );
   const header = (heading: string, branch?: string | null) => `<header>
-    <div class="business">${escape(businessName)}</div><h1>${escape(heading)}</h1>
-    <div>${escape(payrollPeriod(run))} · ${escape(branch ?? run.branchName ?? t("payroll.allBranches"))}</div>
-    <div class="meta">${escape(run.id)} · ${escape(t("payroll.revision", { revision: run.revision }))} ·
+    ${showBusiness ? `<div class="business">${escape(businessName)}</div>` : ""}<h1>${escape(heading)}</h1>
+    <div>${escape(payrollPeriod(run))}${showBranch ? ` · ${escape(branch ?? run.branchName ?? t("payroll.allBranches"))}` : ""}</div>
+    <div class="meta">${escape(payrollRunReference(run.id))} · ${escape(t("payroll.revision", { revision: run.revision }))} ·
     ${escape(t(payrollStatusLabels[run.status]))}</div>
   </header>`;
   const signature = (
@@ -50,11 +72,25 @@ export function payrollPrintDocument(
   ) => `<div><div class="line"></div>
     <strong>${escape(t(label))}</strong>${name ? ` · ${escape(name)}` : ""}
     <div class="date">${escape(t("payroll.signatureDate"))} ____________________</div></div>`;
-  const approvalSignatures = `<div class="signatures">${signature("payroll.preparedBy", data.preparedBy)}
-    ${signature("payroll.reviewedBy")}${signature("payroll.approvedBy", data.approvedBy)}</div>`;
+  const signerNames = {
+    preparedBy: data.preparedBy,
+    reviewedBy: null,
+    approvedBy: data.approvedBy,
+  };
+  const registerSettings = register ? options.settings : undefined;
+  const signatureLines = registerSettings?.showSignatures
+    ? payrollRegisterSignatureKeys
+        .filter((key) => registerSettings.signatures[key])
+        .map((key) => signature(`payroll.${key}`, signerNames[key]))
+        .join("")
+    : "";
+  const approvalSignatures = signatureLines
+    ? `<div class="signatures">${signatureLines}</div>`
+    : "";
 
-  const usedComponents = data.components.filter(({ code }) =>
-    payslips.some(({ componentAmounts }) => code in componentAmounts),
+  const hiddenCodes = new Set(registerSettings?.hiddenCodes);
+  const usedComponents = payrollPrintComponents(data).filter(
+    ({ code }) => !hiddenCodes.has(code),
   );
   const componentGroups = Array.from(
     { length: Math.max(1, Math.ceil(usedComponents.length / 6)) },
@@ -102,7 +138,7 @@ export function payrollPrintDocument(
         <tbody>${rows
           .map(
             (row) => `<tr><th scope="row">${escape(row.employeeName)}
-          <small>${escape(row.employeeCode)}${run.branchId ? "" : ` · ${escape(row.branchName)}`}</small></th>
+          <small>${escape(row.employeeCode)}${showBranch && !run.branchId ? ` · ${escape(row.branchName)}` : ""}</small></th>
           ${columns
             .map(({ amount }) => {
               const value = amount(row);
@@ -130,29 +166,18 @@ export function payrollPrintDocument(
             ${index === componentGroups.length - 2 ? approvalSignatures : ""}</section>`,
       )
       .join("")}`
-    : payslips
-        .filter(({ id }) => !selected || id === selected)
-        .map((row) => {
-          const payment = row.payment;
-          const field = (
-            label: string,
-            value?: string | null,
-          ) => `<div class="field"><dt>${escape(t(label))}</dt>
-        <dd>${value ? escape(value) : '<span class="blank"></span>'}</dd></div>`;
-          return `<section>${header(title, row.branchName)}
-        <dl>${field("employee.name", `${row.employeeName} · ${row.employeeCode}`)}
-        ${field("payroll.net", `${formatPosAmount(row.netMinor, row.currency)} ${row.currency}`)}
-        ${field("payroll.paymentDate", payment ? formatBusinessDate(payment.paidOn) : null)}
-        ${field("payroll.paymentMethod", payment ? t(`payroll.methods.${payment.method}`) : null)}
-        ${field("payroll.paymentReference", payment?.reference)}</dl>
-        <p>${escape(t("payroll.acknowledgmentText"))}</p>
-        <div class="signatures">${signature("payroll.receivedBy")}${signature("payroll.paidBy")}</div></section>`;
-        })
-        .join("");
+    : paymentAcknowledgmentContent(payslips, options.settings, {
+        header: (branch) => header(title, branch),
+        signature,
+        text: escape,
+        label: (key) => escape(t(key)),
+      });
+
+  if (!content) return "";
 
   return `<!doctype html><html lang="${escape(locale)}"><head><meta charset="utf-8"><title>${escape(title)}</title><style>
     /*FONT_FACES*/
-    @page{size:A4 ${register ? "landscape" : "portrait"};margin:12mm;
+    @page{size:A4 ${landscape ? "landscape" : "portrait"};margin:12mm;
       @bottom-right{content:counter(page) " / " counter(pages);font:8pt sans-serif;color:#475467}}
     *{box-sizing:border-box}body{font:10pt InterVar,"eMenu Khmer",sans-serif;color:#1d2939;margin:0;line-height:1.45}
     section+section{break-before:page}header{border-bottom:1px solid #667085;padding-bottom:4mm;margin-bottom:5mm;break-after:avoid}
@@ -167,7 +192,8 @@ export function payrollPrintDocument(
     dt{color:#475467}dd{margin:0;font-weight:600;overflow-wrap:anywhere}.blank{display:block;width:66mm;border-bottom:1px solid #98a2b3;height:4mm}
     .signatures{display:flex;gap:8mm;margin:14mm 0 4mm;break-inside:avoid}.signatures>div{flex:1}
     .line{border-top:1px solid #475467;padding-bottom:2mm}.date{margin-top:2mm}
-    @media screen{body{padding:6mm;min-width:${register ? "260mm" : "148mm"}}section+section{border-top:2px solid #98a2b3;padding-top:5mm;margin-top:8mm}}
+    @media screen{body{padding:6mm;min-width:${landscape ? "260mm" : "148mm"}}section+section{border-top:2px solid #98a2b3;padding-top:5mm;margin-top:8mm}}
     @media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
-  </style></head><body>${content}</body></html>`;
+    ${register ? "" : paymentAcknowledgmentStyles}
+  </style></head><body${!register && options.settings.compact ? ' class="acknowledgment--compact"' : ""}>${content}</body></html>`;
 }

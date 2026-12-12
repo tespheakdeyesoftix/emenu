@@ -39,7 +39,10 @@ export type DashboardLine = {
   allow_discount: number; discount_bps: number | null;
 };
 // Mirrors billDiscountBase. Allocate cumulatively, so the last eligible line receives the remainder.
-export function allocateDashboardNet(lines: DashboardLine[], saleDiscount: number): number[] {
+export function allocateDashboardNet(
+  lines: Pick<DashboardLine, "subtotal_minor" | "discount_minor" | "allow_discount" | "discount_bps">[],
+  saleDiscount: number,
+): number[] {
   const lineDiscount = lines.reduce((sum, line) => sum + line.discount_minor, 0);
   const billDiscount = saleDiscount - lineDiscount;
   const weights = lines.map(line => line.allow_discount === 1 && line.discount_minor === 0 && line.discount_bps == null

@@ -14,6 +14,7 @@ enum RegisterAction {
   reverseSale,
   reopenSale,
   requestTableBills,
+  serviceTiming,
   openDay,
   closeDay,
   openShift,
@@ -420,6 +421,9 @@ class RegisterOperating {
 
   Future<void> submitSale(String commandId, String saleId, Json payload) =>
       _append('submit_sale', commandId, saleId, payload);
+
+  Future<void> serviceTiming(String commandId, String saleId, Json payload) =>
+      _append('service_timing', commandId, saleId, payload);
 
   Future<void> splitBill(String commandId, String saleId, Json payload) =>
       _append('split_bill', commandId, saleId, payload);

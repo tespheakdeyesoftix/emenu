@@ -1,4 +1,11 @@
-import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onScopeDispose,
+  ref,
+  shallowRef,
+  watch,
+} from "vue";
 import { useI18n } from "vue-i18n";
 import {
   payrollEndpoint,
@@ -6,6 +13,7 @@ import {
   type PayrollPrintType,
   type PayrollRun,
 } from "../../../../../../shared/employeePayroll";
+import type { ControlLocale } from "../../../i18n";
 import { useAdminStore } from "../../../stores/admin";
 import {
   printFontFaces,
@@ -14,14 +22,35 @@ import {
 import { payrollPrintDocument } from "../payrollPrintDocument";
 import { employeeError } from "./employeeClient";
 import { usePayrollComponentLabel } from "./useEmployeePayroll";
+import { paginatePayslipDocument } from "../reports/components/payslipPrintDocument";
+import { usePaymentAcknowledgmentPrintSettings } from "./usePaymentAcknowledgmentPrintSettings";
+import { usePayrollRegisterPrintSettings } from "./usePayrollRegisterPrintSettings";
+
+const reportTitles = {
+  register: "payroll.approvalRegister",
+  payslip: "payroll.payslipReport.title",
+  acknowledgment: "payroll.paymentAcknowledgment",
+};
 
 export function usePayrollPrint(props: { run: PayrollRun }) {
   const { t, locale } = useI18n();
   const store = useAdminStore();
-  const componentLabel = usePayrollComponentLabel();
-  const type = ref<PayrollPrintType>("register");
-  const employee = ref("");
+  const reportLocale = ref<ControlLocale>(locale.value === "km" ? "km" : "en");
+  const translateReport = (
+    key: string,
+    values?: Record<string, string | number>,
+  ) => t(key, values ?? {}, { locale: reportLocale.value });
+  const componentLabel = usePayrollComponentLabel(translateReport);
+  const type = ref<PayrollPrintType | "payslip">("register");
+  const dataType = computed<PayrollPrintType>(() =>
+    type.value === "payslip" ? "register" : type.value,
+  );
   const data = shallowRef<PayrollPrintData>();
+  const register = usePayrollRegisterPrintSettings(data);
+  const acknowledgment = usePaymentAcknowledgmentPrintSettings(
+    props.run.id,
+    data,
+  );
   const error = ref("");
   const loading = ref(false);
   const printing = ref(false);
@@ -33,35 +62,25 @@ export function usePayrollPrint(props: { run: PayrollRun }) {
   });
 
   const options = computed(() => [
-    { value: "register", label: t("payroll.approvalRegister") },
+    { value: "register", label: t(reportTitles.register) },
+    { value: "payslip", label: t(reportTitles.payslip) },
     ...(props.run.allowedActions?.includes("record-payment")
-      ? [{ value: "acknowledgment", label: t("payroll.paymentAcknowledgment") }]
+      ? [{ value: "acknowledgment", label: t(reportTitles.acknowledgment) }]
       : []),
   ]);
-  const employeeOptions = computed(() => [
-    { value: "", label: t("payroll.allEmployees") },
-    ...(data.value?.payslips ?? []).map(
-      ({ id, employeeName, employeeCode }) => ({
-        value: id,
-        label: `${employeeName} · ${employeeCode}`,
-      }),
-    ),
-  ]);
-  const title = computed(
-    () =>
-      options.value.find(({ value }) => value === type.value)?.label ??
-      t("payroll.print"),
-  );
+  const title = computed(() => translateReport(reportTitles[type.value]));
   const documentHtml = (report: PayrollPrintData) =>
     payrollPrintDocument(
       report,
-      type.value,
-      employee.value,
-      locale.value,
-      (key, values) => (values ? t(key, values) : t(key)),
+      dataType.value === "register"
+        ? { type: "register", settings: register.settings.value }
+        : { type: "acknowledgment", settings: acknowledgment.settings.value },
+      reportLocale.value,
+      translateReport,
       componentLabel,
     );
   const preview = computed(() =>
+    type.value !== "payslip" &&
     data.value &&
     !(type.value === "acknowledgment" && !data.value.payslips.length)
       ? documentHtml(data.value).replace("/*FONT_FACES*/", () =>
@@ -69,12 +88,17 @@ export function usePayrollPrint(props: { run: PayrollRun }) {
         )
       : "",
   );
+  const canPrint = computed(() =>
+    type.value === "payslip"
+      ? Boolean(data.value?.payslips.length)
+      : Boolean(preview.value),
+  );
   const reportError = (cause: unknown) =>
     employeeError(cause, t("payroll.requestFailed"), locale.value);
 
   function getData(signal: AbortSignal) {
     return store.request(
-      `${payrollEndpoint}/${encodeURIComponent(props.run.id)}/print-data?type=${type.value}&revision=${props.run.revision}`,
+      `${payrollEndpoint}/${encodeURIComponent(props.run.id)}/print-data?type=${dataType.value}&revision=${props.run.revision}`,
       { signal },
     ) as Promise<PayrollPrintData>;
   }
@@ -85,7 +109,6 @@ export function usePayrollPrint(props: { run: PayrollRun }) {
     request = controller;
     loading.value = true;
     error.value = "";
-    employee.value = "";
     data.value = undefined;
     try {
       const result = await getData(controller.signal);
@@ -97,8 +120,8 @@ export function usePayrollPrint(props: { run: PayrollRun }) {
     }
   }
 
-  async function print() {
-    if (!preview.value || printing.value) return;
+  async function print(payslipDocument: () => string) {
+    if (!canPrint.value || printing.value || loading.value) return;
     const controller = new AbortController();
     printer = controller;
     printing.value = true;
@@ -107,11 +130,23 @@ export function usePayrollPrint(props: { run: PayrollRun }) {
       const report = await getData(controller.signal);
       if (controller.signal.aborted) return;
       data.value = report;
+      await nextTick();
+      const html =
+        type.value === "payslip" ? payslipDocument() : documentHtml(report);
+      if (!html) throw new Error(t("payroll.requestFailed"));
       await printReportDocument(
-        documentHtml(report),
+        html,
         title.value,
         controller.signal,
-        { width: type.value === "register" ? 1040 : 704 },
+        type.value === "payslip"
+          ? { width: 816, paginate: paginatePayslipDocument }
+          : {
+              width:
+                type.value === "register" ||
+                acknowledgment.settings.value.layout === "table"
+                  ? 1040
+                  : 704,
+            },
       );
     } catch (cause) {
       if (!controller.signal.aborted) error.value = reportError(cause);
@@ -120,14 +155,18 @@ export function usePayrollPrint(props: { run: PayrollRun }) {
     }
   }
 
-  watch([type, () => props.run.revision], load, { immediate: true });
+  watch([dataType, () => props.run.revision], load, { immediate: true });
   return {
     type,
-    employee,
+    reportLocale,
+    translateReport,
+    data,
+    register,
+    acknowledgment,
     options,
-    employeeOptions,
     title,
     preview,
+    canPrint,
     loading,
     printing,
     error,

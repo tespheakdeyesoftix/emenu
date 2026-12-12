@@ -1,5 +1,5 @@
 import type { Env } from "./index";
-import { posExchangeRateString } from './currencyExchanges';
+import { posExchangeRateString } from "./currencyExchanges";
 import { billDiscountBase, discountedSaleAmounts } from "./posApiSales";
 import { adminSaleDiscount } from "./adminSaleDiscount";
 import { saleLines } from "./posApiCatalog";
@@ -35,6 +35,7 @@ import {
 import type { PosTaxRule } from "../../../shared/posProfile";
 import { prepareAdminSaleNumber } from "./adminSaleNumbering";
 import { prepareSaleActivity } from "./adminSaleActivity";
+import { planSaleCommissions } from "./saleCommissionStorage";
 
 export async function quoteAdminSale(
   env: Env,
@@ -106,6 +107,10 @@ export async function quoteAdminSale(
     keys.add(key);
     return {
       ...line,
+      portion_name:
+        line.portion_id && !line.portion_name?.trim()
+          ? "Normal"
+          : line.portion_name,
       line_key: key,
       unit: optionalText(inputs[index].unit, "unit", 40),
     };
@@ -411,6 +416,40 @@ export async function saveAdminSale(
   );
   values.document_series_id = numbering.document_series_id;
   values.document_number = numbering.document_number;
+  const commissionInputs = list(body.lines, "lines", 60).map(object);
+  const commissionWrites = await planSaleCommissions(
+    context,
+    guard,
+    id,
+    quote.lines.map((line, index) => {
+      const previous = quote.saved?.lines.find(
+        (old) => old.line_key === line.line_key,
+      );
+      const supplied = commissionInputs[index].commissions;
+      return {
+        key: line.line_key,
+        productId: line.product_id,
+        sourceId: previous?.id,
+        replacedProduct: Boolean(
+          previous && previous.product_id !== line.product_id,
+        ),
+        commissions:
+          supplied === undefined
+            ? previous && previous.product_id !== line.product_id
+              ? []
+              : undefined
+            : list(supplied, "commissions", 100).map((raw) => {
+                const commission = object(raw);
+                return {
+                  ...commission,
+                  duration_min:
+                    commission.duration_min ?? line.service_duration_min,
+                };
+              }),
+      };
+    }),
+    isPaid,
+  );
   const writes: D1PreparedStatement[] = [...numbering.before];
   if (existing)
     writes.push(
@@ -431,7 +470,9 @@ export async function saveAdminSale(
         created_source: "admin",
         business_id: businessId,
         currency: identity.currency,
-        secondary_exchange_rate: posExchangeRateString(identity.secondary_exchange_rate),
+        secondary_exchange_rate: posExchangeRateString(
+          identity.secondary_exchange_rate,
+        ),
         created_at: now,
         created_by: identity.user_id,
         ...values,
@@ -491,6 +532,7 @@ export async function saveAdminSale(
       ),
     );
   });
+  writes.push(...commissionWrites);
   quote.payments.forEach((payment) => {
     const values = { ...payment, sale_id: id };
     writes.push(

@@ -40,7 +40,7 @@ class _TherapistScreenState extends State<TherapistScreen> {
   }
 
   Future<void> _showAssignments(Therapist therapist) async {
-    final assignment = await showResponsiveForm<TherapistAssignment>(
+    final selection = await showResponsiveForm<TherapistAssignmentSelection>(
       context: context,
       builder: (_, bottomSheet) => TherapistAssignmentsDialog(
         therapist: therapist,
@@ -48,12 +48,32 @@ class _TherapistScreenState extends State<TherapistScreen> {
         bottomSheet: bottomSheet,
       ),
     );
-    await _openAssignment(assignment);
+    await _handleAssignment(therapist, selection);
   }
 
-  Future<void> _openAssignment(TherapistAssignment? assignment) async {
-    if (assignment == null || !mounted) return;
-    final opened = await controller.service.openBill(assignment);
+  Future<void> _handleAssignment(
+    Therapist therapist,
+    TherapistAssignmentSelection? selection,
+  ) async {
+    if (selection == null || !mounted) return;
+    if (selection.action != TherapistAssignmentAction.openBill) {
+      try {
+        await controller.service.changeServiceTiming(
+          therapist,
+          selection.assignment,
+          start: selection.action == TherapistAssignmentAction.start,
+        );
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('therapist_timing_failed'.tr)));
+        }
+      }
+      if (mounted) await controller.loadBoard(force: true);
+      return;
+    }
+    final opened = await controller.service.openBill(selection.assignment);
     if (!opened && mounted) {
       ScaffoldMessenger.of(
         context,
@@ -66,7 +86,7 @@ class _TherapistScreenState extends State<TherapistScreen> {
     final board = controller.board;
     if (board == null) return;
     final service = controller.service;
-    final assignment = await TherapistDetailDialog.open(
+    final selection = await TherapistDetailDialog.open(
       context,
       therapist: therapist,
       date: board.date,
@@ -75,7 +95,7 @@ class _TherapistScreenState extends State<TherapistScreen> {
       canOpenBill: service.canOpenBill,
       loadHistory: () => service.readCommissionHistory(therapist.id, board),
     );
-    await _openAssignment(assignment);
+    await _handleAssignment(therapist, selection);
   }
 
   @override

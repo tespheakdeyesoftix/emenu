@@ -119,6 +119,8 @@ abstract final class ApiEndpoint {
 
   static const employeeAssignments = '/employee-assignments';
   static const therapists = '/therapists';
+  static String therapistServiceTiming(String id, bool start) =>
+      '$therapists/$id/service-timing/${start ? 'start' : 'finish'}';
   static String therapistCommissions(String id) =>
       '$therapists/$id/commissions';
   static String assignmentEmployeePhotoFor(String id) =>
@@ -302,6 +304,7 @@ abstract final class StoreApiEndpoint {
   static const prefix = '/store/v1';
 
   static const shiftManagement = '$prefix/shift-management';
+  static const therapists = '$prefix/therapists';
   static const printerTurn = '$prefix/printer-turn';
 
   /// POST: Pair a till using the invitation secret as bearer credential.

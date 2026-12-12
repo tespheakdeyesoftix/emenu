@@ -48,7 +48,7 @@
           :options="
             itemDraft.product.portions.map((portion) => ({
               value: portion.id,
-              label: portion.label,
+              label: salePortionLabel(portion, t('saleForm.normalPortion')),
             }))
           "
           variant="outline"
@@ -139,6 +139,19 @@
         />
       </div>
       <SaleItemOptions :line="itemDraft" />
+      <TextInput
+        v-if="itemDraft.serviceDurationMin"
+        :model-value="
+          t('portions.durationShort', { minutes: itemDraft.serviceDurationMin })
+        "
+        :label="t('saleForm.serviceDuration')"
+        readonly
+        variant="outline"
+      />
+      <SaleItemEmployeeAssignments
+        v-if="itemDraft.requireSelectEmployee || itemDraft.commissions?.length"
+        :line="itemDraft"
+      />
       <Textarea
         v-model="itemDraft.note"
         :label="t('sales.columns.note')"
@@ -179,6 +192,8 @@ import {
 import ModalPanel from "../../../../components/ModalPanel.vue";
 import { useSaleFormContext } from "../../composables/useSaleForm";
 import SaleItemOptions from "./SaleItemOptions.vue";
+import SaleItemEmployeeAssignments from "./SaleItemEmployeeAssignments.vue";
+import { salePortionLabel } from "../../saleEmployeeAssignments";
 const {
   t,
   currency,

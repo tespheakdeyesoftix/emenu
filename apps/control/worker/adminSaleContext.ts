@@ -1,5 +1,5 @@
 import type { Env } from "./index";
-import { posExchangeRateSql } from './currencyExchanges';
+import { posExchangeRateSql } from "./currencyExchanges";
 import {
   digest,
   missing,
@@ -17,6 +17,42 @@ import { registerConfig } from "./posApi";
 import { branchTaxSettings } from "./branchTaxSettings";
 import { duplicateSaleDocuments } from "./adminSaleNumbering";
 import { readSaleActivity } from "../../../shared/saleActivity";
+import { saleProductCommissionsJson } from "./saleCommissionStorage";
+import type {
+  SpaCommissionCurrency,
+  SpaCommissionRates,
+} from "../../../shared/spaCommission";
+import { convertDashboardMoney } from "./posDashboardMath";
+
+export function adminSaleCommissionRates(
+  encoded: string,
+  currency: SpaCommissionCurrency,
+  exchangeRate: string,
+) {
+  const settings = JSON.parse(encoded) as SpaCommissionRates & {
+    currency: SpaCommissionCurrency | null;
+  };
+  const source = settings.currency ?? currency;
+  const rates = (section: keyof SpaCommissionRates) =>
+    (settings[section] ?? []).map((rate) => ({
+      ...rate,
+      rate_minor:
+        rate.rate_minor === 0
+          ? 0
+          : convertDashboardMoney(
+              rate.rate_minor,
+              source,
+              currency,
+              currency,
+              exchangeRate,
+            ),
+    }));
+  return {
+    currency,
+    standard_rates: rates("standard_rates"),
+    overtime_rates: rates("overtime_rates"),
+  };
+}
 import {
   paidInSaleCurrency,
   adminPaymentState,
@@ -60,7 +96,10 @@ export async function adminSaleRecord(
   const [lines, payments] = await db.batch<Record<string, any>>([
     sql(
       db,
-      "SELECT * FROM sale_products WHERE sale_id=? AND status<>'void' ORDER BY line_number,id",
+      `SELECT l.*,(SELECT require_select_employee FROM products WHERE business_id=? AND id=l.product_id) AS require_select_employee,
+        ${saleProductCommissionsJson("l.id", true)} AS commissions_json
+        FROM sale_products l WHERE l.sale_id=? AND l.status<>'void' ORDER BY l.line_number,l.id`,
+      businessId,
       id,
     ),
     sql(
@@ -100,6 +139,7 @@ export async function adminSaleRecord(
         ...line,
         is_free: Boolean(line.is_free),
         modifiers: JSON.parse(line.modifiers_json),
+        commissions: JSON.parse(line.commissions_json ?? "[]"),
       }),
     ),
     payments: normalizedPayments,
@@ -131,10 +171,15 @@ export async function adminSaleContext(
   const branch = branchId
     ? await sql(
         env.DB,
-        "SELECT id,name,table_options_token FROM branches WHERE business_id=? AND id=? AND is_active=1",
+        "SELECT id,name,table_options_token,spa_commission_settings_json FROM branches WHERE business_id=? AND id=? AND is_active=1",
         auth.businessId,
         recordId(branchId, "branch ID"),
-      ).first<{ id: string; name: string; table_options_token: string | null }>()
+      ).first<{
+        id: string;
+        name: string;
+        table_options_token: string | null;
+        spa_commission_settings_json: string;
+      }>()
     : null;
   if (!branch) missing("Active branch");
   let profile: PosProfile | null = null;
@@ -167,11 +212,15 @@ export async function adminSaleContext(
     "";
   identity.token_hash = await digest(token);
   identity.profile_id = profile?.id ?? null;
-  const branchTaxes = profile ? null : await branchTaxSettings(env.DB, auth.businessId, branch.id);
-  const defaults = profile ? registerConfig(profile) : ({
-    tax_rules: branchTaxes!.tax_rules,
-    default_tax_rule_id: branchTaxes!.default_tax_rule_id,
-  } as ProfileConfig);
+  const branchTaxes = profile
+    ? null
+    : await branchTaxSettings(env.DB, auth.businessId, branch.id);
+  const defaults = profile
+    ? registerConfig(profile)
+    : ({
+        tax_rules: branchTaxes!.tax_rules,
+        default_tax_rule_id: branchTaxes!.default_tax_rule_id,
+      } as ProfileConfig);
   // This profile is an in-memory pricing scope. No register is created or required.
   const scope = {
     ...defaults,

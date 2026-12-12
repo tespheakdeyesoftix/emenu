@@ -295,6 +295,7 @@
         v-model:sort-dir="sortDir"
         v-model:page-size="pageSize"
         :report="report"
+        :totals="tableTotals"
         :columns="visibleColumns"
         :bill-links="kind === 'sale-transaction'"
         :title="detailTitle"
@@ -303,7 +304,7 @@
         :loading="loading"
         :sort-options="sortOptions"
         :column-label="columnLabel"
-        :cell="cell"
+        :cell="tableCell"
         @sort="sortColumn"
         @page="load"
         @expand="tableExpanded = true"
@@ -334,6 +335,7 @@
       v-model:sort-dir="sortDir"
       v-model:page-size="pageSize"
       :report="report"
+      :totals="tableTotals"
       :columns="visibleColumns"
       :bill-links="kind === 'sale-transaction'"
       :title="detailTitle"
@@ -342,7 +344,7 @@
       :loading="loading"
       :sort-options="sortOptions"
       :column-label="columnLabel"
-      :cell="cell"
+      :cell="tableCell"
       @sort="sortColumn"
       @page="load"
       @sale="openSaleDetail"
@@ -359,7 +361,7 @@
 <script setup lang="ts">
 import ResponsiveActionButton from "../../../../components/ResponsiveActionButton.vue";
 import SaleReportKpis from "./SaleReportKpis.vue";
-import { defineAsyncComponent } from "vue";
+import { computed, defineAsyncComponent } from "vue";
 import {
   BottomSheet,
   Button,
@@ -376,7 +378,8 @@ import SaleSummaryBreakdown from "./SaleSummaryBreakdown.vue";
 import SaleSummaryPrintOptions from "./SaleSummaryPrintOptions.vue";
 import ModalPanel from "../../../../components/ModalPanel.vue";
 import { useSaleSummaryReport } from "../composables/useSaleSummaryReport";
-import type { SaleReportKind } from "../../../../../../../shared/saleReports";
+import type { SaleReportKind, SaleReportRow } from "../../../../../../../shared/saleReports";
+import { reportTotalLabel } from "../services/saleReportPresentation";
 const props = defineProps<{ kind: SaleReportKind }>();
 const ComSaleDetail = defineAsyncComponent(
   () => import("../../../sales/component/ComSaleDetail.vue"),
@@ -462,4 +465,12 @@ const {
   hideChartMetrics,
   updatedAt,
 } = useSaleSummaryReport(props.kind);
+const tableTotals = computed<SaleReportRow[]>(() =>
+  report.value ? [{ ...report.value.summary, id: "total", label: "" }] : [],
+);
+function tableCell(row: SaleReportRow, key: string) {
+  return row === tableTotals.value[0] && key === "label"
+    ? reportTotalLabel(t, report.value?.meta.report_kind || "sale-summary")
+    : cell(row, key);
+}
 </script>

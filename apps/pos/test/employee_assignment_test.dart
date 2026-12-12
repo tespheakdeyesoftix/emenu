@@ -5,6 +5,7 @@ import 'package:emenu_pos/core/register_database.dart';
 import 'package:emenu_pos/core/register_operating.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
 import 'package:emenu_pos/features/sales/sale/employee_commission.dart';
+import 'package:emenu_pos/features/sales/sale/sale_screen_settings.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/assign_employee_dialog.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/cart_item_row.dart';
 import 'package:emenu_pos/features/sales/sale/widgets/cart_summary.dart';
@@ -50,6 +51,10 @@ const directory = <String, dynamic>{
 };
 const employeePhotoPng =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+apewAAAAASUVORK5CYII=';
+const assignmentTotals = <String, Map<String, dynamic>>{
+  'ann': {'served_minutes_today': 95, 'earned_today': {'USD': 1025, 'KHR': 4000}},
+  'dan': {'served_minutes_today': 0, 'earned_today': {'USD': 0}},
+};
 
 void main() {
   setUpAll(tz.initializeTimeZones);
@@ -212,6 +217,14 @@ void main() {
     },
   );
 
+  test('the chosen portion overrides the product duration when configured', () {
+    const product = {...serviceProduct, 'service_duration_min': 45};
+    const timedPortion = CartLine(product, portion: {'duration_min': 90});
+    const otherPortion = CartLine(product, portion: {'label': 'Regular'});
+    expect(timedPortion.request['service_duration_min'], 90);
+    expect(otherPortion.heldSnapshot['service_duration_min'], 45);
+  });
+
   testWidgets(
     'cart assigns multiple employees and keeps edits in the saved line',
     (tester) async {
@@ -359,10 +372,124 @@ void main() {
       await tester.tap(inDialog('Cancel'));
       await tester.pumpAndSettle();
       await payment;
+      final controller = Get.find<SaleController>();
+      final timedProduct = {...serviceProduct, 'service_duration_min': 45};
+      final add = controller.addProduct(cartContext, timedProduct);
+      await tester.pumpAndSettle();
+      expect(dialog, findsOneWidget);
+      expect(register.cart.last.request['service_duration_min'], 45);
+      await tester.tap(inDialog('Cancel'));
+      await tester.pumpAndSettle();
+      await add;
+
+      controller.service.screenSettings.value = const SaleScreenSettings(
+        autoAssignEmployee: false,
+      );
+      await controller.addProduct(cartContext, timedProduct);
+      await tester.pumpAndSettle();
+      expect(dialog, findsNothing);
+      expect(register.cart.last.quantity, 2);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('offline assignment cards use totals from locally paid bills', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1100, 800);
+    addTearDown(tester.view.reset);
+    final database = RegisterDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    final now = DateTime.utc(2026, 12, 11, 3);
+    const day = '2026-12-11';
+    const profile = 'front_desk';
+    const branch = 'main';
+    final prepared = (await tester.runAsync(() async {
+      await database.into(database.registerInstallations).insert(
+        RegisterInstallationsCompanion.insert(
+          apiOrigin: 'https://pos.example.test', businessSlug: 'spa',
+          businessId: 'spa', branchId: branch, profileId: profile,
+        ),
+      );
+      await database.saveSnapshot(profile, {
+        'context': {
+          'business': {
+            'id': 'spa', 'currency': 'USD', 'timezone': 'Asia/Bangkok',
+            'business_type': 'Spa & Massage', 'business_type_group': 'health_beauty',
+          },
+          'branch': {'id': branch},
+          'profile': {'id': profile, 'branch_id': branch, 'config': {'table_mode': 'disabled'}},
+          'employee_assignment': {...directory, 'branch_id': branch, 'work_date': day},
+        },
+        'catalog': {'products': [serviceProduct]},
+      });
+      await database.startStoreAuthority('spa_assignment', 'Asia/Bangkok');
+      await database.into(database.localSales).insert(LocalSalesCompanion.insert(
+        id: 'paid_service', profileId: profile, operatorId: 'owner',
+        createdAt: now, total: 500, currency: 'USD', request: jsonEncode({
+          'receipt': {'branch_id': branch, 'business_date': day},
+          'quote': [{
+            'service_duration_min': 75,
+            'commissions': [
+              {'employee_id': 'ann', 'rate_type': 'standard_rate', 'rate': 300},
+              {'employee_id': 'ann', 'rate_type': 'ot_rate', 'rate': 125},
+            ],
+          }],
+        }),
+      ));
+      return (
+        snapshot: (await database.readSnapshot(profile))!,
+        installation: (await database.installation())!,
+      );
+    }))!;
+    final register = RegisterController(database, now: () => now)
+      ..installation.value = prepared.installation
+      ..operator.value = const RegisterOperator(
+        id: 'owner', email: 'owner@example.test', displayName: 'Owner',
+        role: 'owner', failedPins: 0, accessRevoked: false,
+      )
+      ..snapshot.value = prepared.snapshot;
+    SaleBinding(register).dependencies();
+    register.add(const CartLine(serviceProduct));
+    final line = register.cart.single;
+    late BuildContext saleContext;
+    await tester.pumpWidget(GetMaterialApp(
+      translations: PosTranslations(), locale: const Locale('en'),
+      home: Builder(builder: (context) {
+        saleContext = context;
+        return const Scaffold();
+      }),
+    ));
+    final assigning = Get.find<SaleController>().assignEmployee(saleContext, line);
+    await tester.pumpAndSettle();
+    expect(register.online.value, isFalse);
+    expect(find.text('1h 15m'), findsOneWidget);
+    expect(find.text(r'$4.25'), findsOneWidget);
+    expect(find.text('0m'), findsOneWidget);
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Please select an employee.'), findsOneWidget);
+    expect(register.cart.single, same(line));
+
+    await tester.tap(find.text('Ann'));
+    await tester.pumpAndSettle();
+    expect(find.text('Please select an employee.'), findsNothing);
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('A valid commission rate is required.'), findsOneWidget);
+    expect(register.cart.single, same(line));
+
+    await tester.tap(find.text('Standard massage'));
+    await tester.pumpAndSettle();
+    expect(find.text('A valid commission rate is required.'), findsNothing);
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    await assigning;
+    expect(find.byType(AssignEmployeeDialog), findsNothing);
+    expect(register.cart.single.commissions!.single.employeeId, 'ann');
+  });
 
   testWidgets('assignment dialog fits a phone and separates rate types', (
     tester,
@@ -375,22 +502,35 @@ void main() {
       GetMaterialApp(
         translations: PosTranslations(),
         locale: const Locale('en'),
-        home: const AssignEmployeeDialog(
-          line: CartLine(serviceProduct),
+        home: AssignEmployeeDialog(
+          line: const CartLine(serviceProduct),
           directory: directory,
           currency: 'USD',
           exchangeRate: '4000',
           initial: <EmployeeCommission>[],
           requiredForPayment: true,
+          loadDailyTotals: () async => assignmentTotals,
         ),
       ),
     );
+    await tester.pumpAndSettle();
+    expect(find.text('Earned'), findsNWidgets(2));
+    expect(find.text('1h 35m'), findsOneWidget);
+    expect(find.textContaining(r'$10.25'), findsOneWidget);
+    expect(find.text('0m'), findsOneWidget);
+    expect(find.text(r'$0.00'), findsOneWidget);
     expect(
       find.text(
         'Assign an employee to each required service before closing the bill.',
       ),
       findsOneWidget,
     );
+    await tester.tap(find.text('Selected employees'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Please select an employee.'), findsOneWidget);
+    expect(find.text('Ann'), findsOneWidget);
     await tester.tap(find.text('Ann'));
     await tester.pumpAndSettle();
     expect(find.text('Massage'), findsOneWidget);
@@ -525,6 +665,7 @@ void main() {
             exchangeRate: '4000',
             currency: 'USD',
             initial: const [],
+            loadDailyTotals: () async => assignmentTotals,
             unavailableEmployeeIds: const {'busy'},
             directory: {
               ...directory,
@@ -579,15 +720,22 @@ void main() {
           .descendant(of: find.byType(Dialog), matching: find.byType(Material))
           .first;
       expect(tester.getSize(dialogSurface), const Size(1000, 700));
-      final grids = tester.widgetList<GridView>(find.byType(GridView));
+      final rateGrid = tester.widget<GridView>(find.byType(GridView));
       expect(
-        grids.map(
-          (grid) =>
-              (grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount)
-                  .crossAxisCount,
-        ),
-        [2, 2],
+        (rateGrid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount)
+            .crossAxisCount,
+        2,
       );
+      final rosterCard = find.ancestor(
+        of: find.text('A01'),
+        matching: find.byType(InkWell),
+      );
+      final danCard = find.ancestor(
+        of: find.text('D02'),
+        matching: find.byType(InkWell),
+      );
+      expect(tester.getTopLeft(rosterCard).dy, tester.getTopLeft(danCard).dy);
+      expect(tester.getSize(rosterCard).height, lessThan(125));
       expect(photos, ['photo']);
       expect(find.byType(Image), findsOneWidget);
       expect(find.text('A'), findsOneWidget);
@@ -595,6 +743,8 @@ void main() {
       expect(find.text('Absent'), findsNothing);
       expect(find.text('Unmarked'), findsOneWidget);
       expect(find.text('Disabled'), findsNothing);
+      expect(find.text('1h 35m'), findsOneWidget);
+      expect(find.textContaining(r'$10.25'), findsOneWidget);
       await tester.tap(find.text('Ann'));
       await tester.tap(find.text('Standard massage'));
       await tester.pumpAndSettle();
@@ -613,9 +763,6 @@ void main() {
       expect(choice('Standard massage').color, colors.primary);
       await tester.tap(find.text('Add employee'));
       await tester.pumpAndSettle();
-      final rosterCard = find
-          .ancestor(of: find.text('A01'), matching: find.byType(InkWell))
-          .first;
       expect(find.text('Ann'), findsNWidgets(2));
       expect(tester.widget<InkWell>(rosterCard).onTap, isNull);
       final selectedCard = find.ancestor(
@@ -646,6 +793,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(selectedCard, findsNothing);
       expect(tester.widget<InkWell>(rosterCard).onTap, isNotNull);
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.text('Please select an employee.'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

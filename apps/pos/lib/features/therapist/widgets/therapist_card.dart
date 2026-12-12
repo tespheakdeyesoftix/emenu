@@ -29,7 +29,7 @@ class TherapistCard extends StatelessWidget {
         ? therapistAssignedColor(theme)
         : therapistAvailableColor(theme);
     final colors = theme.colorScheme;
-    final assignment = therapist.assignments.firstOrNull;
+    final assignment = therapist.nextAssignment;
     final assigned = assignment != null;
     final surface = assigned
         ? Color.alphaBlend(accent.withValues(alpha: .04), colors.surface)

@@ -9,10 +9,13 @@ import {
   type PayrollCurrency,
   type PayrollDecision,
   type PayrollDraftAction,
+  type PayrollPaymentInput,
+  type PayrollPaymentCancellationInput,
   type PayrollPayslip,
   type PayrollPayslipDetail,
   type PayrollRun,
   type PayrollRunDetail,
+  type PayrollRunFilters,
   type PayrollRunList,
 } from "../../../../../../shared/employeePayroll";
 import type { PayrollAttendanceCounts } from "../../../../../../shared/employeeAttendance";
@@ -55,12 +58,13 @@ export function payrollTotalsByCurrency(payslips: PayrollPayslip[]) {
   );
 }
 
-export function usePayrollComponentLabel() {
+export function usePayrollComponentLabel(translate?: (key: string) => string) {
   const { t } = useI18n();
+  const translateLabel = translate ?? t;
   return ({ code, label }: { code: string; label: string }) => {
     const builtIn = payrollComponents[code as keyof typeof payrollComponents];
     return builtIn && builtIn.label === label
-      ? t(`payroll.codes.${code}`)
+      ? translateLabel(`payroll.codes.${code}`)
       : label;
   };
 }
@@ -87,15 +91,21 @@ export function useEmployeePayroll() {
   const grid = usePayrollGridEdits(current);
   const slip = shallowRef<PayrollPayslipDetail>();
   const slipOpen = ref(false);
-  const slipCommissionCode = ref("");
   const error = ref("");
   const slipError = ref("");
+  const bulkPaymentError = ref("");
+  const paymentCancellationError = ref("");
   const inlineError = ref("");
   const loading = ref(false);
   const saving = ref(false);
   const slipLoading = ref(false);
   const page = ref(1);
   const pageSize = 20;
+  const runFilters = shallowRef<PayrollRunFilters>({
+    month: "",
+    branchId: "",
+    status: "",
+  });
   const today = () =>
     bookingDateAt(Date.now(), store.business.timezone || "UTC");
   const runPath = (id: string) =>
@@ -148,10 +158,16 @@ export function useEmployeePayroll() {
         })) as PayrollRunDetail;
         if (!request.signal.aborted) current.value = run;
       } else {
-        const runs = (await store.request(
-          `${payrollEndpoint}?page=${nextPage}&page_size=${pageSize}`,
-          { signal: request.signal },
-        )) as PayrollRunList;
+        const query = new URLSearchParams({
+          page: String(nextPage),
+          page_size: String(pageSize),
+        });
+        for (const [key, value] of Object.entries(runFilters.value)) {
+          if (value) query.set(key, value);
+        }
+        const runs = (await store.request(`${payrollEndpoint}?${query}`, {
+          signal: request.signal,
+        })) as PayrollRunList;
         if (!request.signal.aborted) {
           list.value = runs;
           page.value = nextPage;
@@ -162,6 +178,13 @@ export function useEmployeePayroll() {
     } finally {
       if (!request.signal.aborted) loading.value = false;
     }
+  }
+
+  function updateRunFilters(filters: PayrollRunFilters) {
+    runFilters.value = filters;
+    page.value = 1;
+    if (list.value) list.value = { ...list.value, runs: [], total: 0 };
+    return loadLocation(1);
   }
 
   function navigatePayroll(id = "") {
@@ -176,8 +199,11 @@ export function useEmployeePayroll() {
       | "recalculate-salary-deductions"
       | PayrollDecision
       | "delete",
-    period?: { month: string; branchId: string },
-    note?: string,
+    input: {
+      period?: { month: string; branchId: string };
+      note?: string;
+      confirmationId?: string;
+    } = {},
   ) {
     if (store.isReadOnly || saving.value || loading.value || grid.dirty.value)
       return false;
@@ -190,19 +216,22 @@ export function useEmployeePayroll() {
       if (action === "delete" && run) {
         await runRequest(
           runPath(run.id),
-          jsonRequest("DELETE", { revision: run.revision }),
+          jsonRequest("DELETE", {
+            revision: run.revision,
+            confirmationId: input.confirmationId,
+          }),
         );
         nextRunId = "";
       } else if (action === "create") {
         const detail = await runRequest<PayrollRunDetail>(
           payrollEndpoint,
-          jsonRequest("POST", period),
+          jsonRequest("POST", input.period),
         );
         nextRunId = detail.run.id;
       } else if (run) {
         current.value = await runRequest<PayrollRunDetail>(
           `${runPath(run.id)}/${action}`,
-          jsonRequest("POST", { revision: run.revision, note }),
+          jsonRequest("POST", { revision: run.revision, note: input.note }),
         );
       }
     } catch (cause) {
@@ -215,12 +244,11 @@ export function useEmployeePayroll() {
     return true;
   }
 
-  async function openSlip(id: string, commissionCode = "") {
+  async function openSlip(id: string) {
     const run = current.value?.run;
     if (!run || loading.value || slipLoading.value || saving.value) return;
     slip.value = undefined;
     slipError.value = "";
-    slipCommissionCode.value = commissionCode;
     slipOpen.value = slipLoading.value = true;
     const signal = routeRequest?.signal;
     try {
@@ -235,11 +263,7 @@ export function useEmployeePayroll() {
     }
   }
 
-  async function saveSlip(
-    input:
-      | PayrollDraftAction
-      | { paidOn: string; method: string; reference: string },
-  ) {
+  async function saveSlip(input: PayrollDraftAction | PayrollPaymentInput) {
     const detail = slip.value;
     if (!detail || store.isReadOnly || saving.value) return false;
     saving.value = true;
@@ -258,6 +282,88 @@ export function useEmployeePayroll() {
           jsonRequest("POST", input),
         );
       }
+      applyPayslip(slip.value);
+      return true;
+    } catch (cause) {
+      slipError.value = reportError(cause);
+      return false;
+    } finally {
+      saving.value = false;
+    }
+  }
+
+  async function saveRunPayments(
+    payslipIds: string[],
+    input: PayrollPaymentInput,
+  ) {
+    const run = current.value?.run;
+    if (
+      !run?.allowedActions?.includes("record-payment") ||
+      !payslipIds.length ||
+      store.isReadOnly ||
+      saving.value
+    )
+      return false;
+    saving.value = true;
+    bulkPaymentError.value = "";
+    try {
+      current.value = await runRequest<PayrollRunDetail>(
+        `${runPath(run.id)}/payments`,
+        jsonRequest("POST", { ...input, payslipIds }),
+      );
+      return true;
+    } catch (cause) {
+      bulkPaymentError.value = reportError(cause);
+      return false;
+    } finally {
+      saving.value = false;
+    }
+  }
+
+  async function cancelRunPayments(
+    payslipIds: string[],
+    input: PayrollPaymentCancellationInput,
+  ) {
+    const run = current.value?.run;
+    if (
+      !run?.allowedActions?.includes("cancel-payment") ||
+      !payslipIds.length ||
+      store.isReadOnly ||
+      saving.value
+    )
+      return false;
+    saving.value = true;
+    paymentCancellationError.value = "";
+    try {
+      current.value = await runRequest<PayrollRunDetail>(
+        `${runPath(run.id)}/payments`,
+        jsonRequest("DELETE", { ...input, payslipIds }),
+      );
+      return true;
+    } catch (cause) {
+      paymentCancellationError.value = reportError(cause);
+      return false;
+    } finally {
+      saving.value = false;
+    }
+  }
+
+  async function cancelSlipPayment(input: PayrollPaymentCancellationInput) {
+    const detail = slip.value;
+    if (
+      !detail?.run.allowedActions?.includes("cancel-payment") ||
+      !detail.payment ||
+      store.isReadOnly ||
+      saving.value
+    )
+      return false;
+    saving.value = true;
+    slipError.value = "";
+    try {
+      slip.value = await runRequest<PayrollPayslipDetail>(
+        `${payslipPath(detail.run.id, detail.payslip.id)}/payment`,
+        jsonRequest("DELETE", input),
+      );
       applyPayslip(slip.value);
       return true;
     } catch (cause) {
@@ -356,7 +462,6 @@ export function useEmployeePayroll() {
       current.value = undefined;
       slip.value = undefined;
       slipOpen.value = slipLoading.value = false;
-      slipCommissionCode.value = "";
       inlineError.value = "";
       void loadLocation();
     },
@@ -371,21 +476,27 @@ export function useEmployeePayroll() {
     payrollId,
     slip,
     slipOpen,
-    slipCommissionCode,
     error,
     slipError,
+    bulkPaymentError,
+    paymentCancellationError,
     inlineError,
     loading,
     saving,
     slipLoading,
     page,
     pageSize,
+    runFilters,
+    updateRunFilters,
     today,
     loadLocation,
     navigatePayroll,
     saveRun,
     openSlip,
     saveSlip,
+    saveRunPayments,
+    cancelRunPayments,
+    cancelSlipPayment,
     recalculatePayslipSalary,
     grid,
     discardComponents,

@@ -9,6 +9,7 @@
     <template #nav>
       <div class="relative z-20 shrink-0">
         <div id="control-mobile-create-actions" class="absolute bottom-full end-4 mb-4" />
+        <div id="control-mobile-selection-actions" />
         <MobileNav :aria-label="t('shell.workspace')">
           <MobileNavItem
             :route="{ name: mobileWorkspaceRoutes.home }"

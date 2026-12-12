@@ -36,7 +36,7 @@ class TherapistDetailDialog extends StatefulWidget {
   final bool Function(TherapistAssignment assignment) canOpenBill;
   final Future<TherapistCommissionHistory> Function() loadHistory;
 
-  static Future<TherapistAssignment?> open(
+  static Future<TherapistAssignmentSelection?> open(
     BuildContext context, {
     required Therapist therapist,
     required DateTime date,
@@ -44,7 +44,7 @@ class TherapistDetailDialog extends StatefulWidget {
     required Future<Uint8List?>? photo,
     required bool Function(TherapistAssignment assignment) canOpenBill,
     required Future<TherapistCommissionHistory> Function() loadHistory,
-  }) => showResponsiveForm<TherapistAssignment>(
+  }) => showResponsiveForm<TherapistAssignmentSelection>(
     context: context,
     builder: (_, bottomSheet) => TherapistDetailDialog(
       therapist: therapist,
@@ -168,13 +168,11 @@ class _TherapistDetailDialogState extends State<TherapistDetailDialog> {
                       for (final assignment in widget.therapist.assignments)
                         TherapistAssignmentTile(
                           assignment: assignment,
-                          action: widget.canOpenBill(assignment)
-                              ? TextButton(
-                                  onPressed: () =>
-                                      Navigator.of(context).pop(assignment),
-                                  child: Text('therapist_open_sell'.tr),
-                                )
+                          openBillLabel: widget.canOpenBill(assignment)
+                              ? 'therapist_open_sell'.tr
                               : null,
+                          onAction: (action) => Navigator.of(context)
+                              .pop((assignment: assignment, action: action)),
                         ),
                     ],
                   ),

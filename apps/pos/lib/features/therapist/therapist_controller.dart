@@ -17,6 +17,7 @@ class TherapistController extends GetxController {
   final _board = Rxn<({TherapistScope scope, TherapistBoard data})>();
   Timer? _timer;
   Worker? _scopeWatcher;
+  Worker? _billsWatcher;
   TherapistScope? _loadingScope;
   int _request = 0;
 

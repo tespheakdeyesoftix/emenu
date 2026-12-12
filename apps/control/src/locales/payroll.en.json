@@ -2,6 +2,9 @@
   "runs": "Payroll runs",
   "newRun": "New payroll run",
   "noRuns": "No payroll runs yet.",
+  "filters": "Payroll filters",
+  "allMonths": "All months",
+  "noMatchingRuns": "No payroll runs match these filters.",
   "payPeriod": "Pay period",
   "employees": "Employees",
   "paymentsDue": "Payments due",
@@ -17,6 +20,10 @@
   "cancelRunHelp": "The run and its payslips stay available for reference. You can create a new run for the same month and branch.",
   "deleteRun": "Delete payroll run",
   "deleteRunHelp": "This permanently deletes the run and all its payslips.",
+  "forceDeleteRun": "Delete finalized payroll",
+  "forceDeleteRunHelp": "This permanently deletes the payroll run, its payslips, payment records, and history. Sales commissions become available for payroll again, and payroll deductions are restored to the outstanding salary advance balances. Attendance is kept. Handle any payments made outside the app separately.",
+  "deletePermanently": "Delete permanently",
+  "confirmRunId": "Enter the full payroll run ID",
   "keepRun": "Keep run",
   "pendingApproval": "Pending approval",
   "submitForApproval": "Submit for approval",
@@ -50,12 +57,48 @@
     "approve": "Approved payroll",
     "revoke-approval": "Revoked approval",
     "finalize": "Finalized payroll",
-    "cancel": "Cancelled payroll"
+    "cancel": "Cancelled payroll",
+    "cancel-payment": "Recorded payment cancelled"
   },
   "print": "Print",
   "reportType": "Report",
+  "reportLanguage": "Report language",
   "approvalRegister": "Payroll Approval Register",
+  "printSettings": "Print settings",
+  "showSignatureSection": "Show signature section",
   "paymentAcknowledgment": "Employee Payment Acknowledgment",
+  "acknowledgmentReport": {
+    "compact": "Compact layout",
+    "layouts": {
+      "form": "Form",
+      "table": "Table"
+    },
+    "employeeSignature": "Employee signature",
+    "tableStatement": "By signing, I acknowledge receipt of the net pay shown beside my name."
+  },
+  "payslipReport": {
+    "title": "Employee payslips",
+    "settings": "Payslip settings",
+    "layout": "Layout",
+    "perPage": "Payslips per A4 page",
+    "cutLines": "Show cut lines",
+    "showBranch": "Show branch",
+    "componentColumns": "Show salary components as columns",
+    "hideZeroAmounts": "Hide zero-amount components",
+    "visibleComponents": "Salary components to print",
+    "employeesSelected": "{count} selected",
+    "totalsDisplay": "Totals display",
+    "totalsDisplays": {
+      "kpi": "KPI cards",
+      "compact": "Compact totals",
+      "net": "Net pay only"
+    },
+    "layouts": {
+      "detailed": "Detailed",
+      "compact": "Compact",
+      "cards": "Two-column cards"
+    }
+  },
   "componentsAppendix": "Additional pay components",
   "forReview": "For review",
   "allBranches": "All branches",
@@ -141,7 +184,10 @@
   "componentType": "Component type",
   "add": "Add",
   "apply": "Apply",
-  "directions": { "earning": "Earning", "deduction": "Deduction" },
+  "directions": {
+    "earning": "Earning",
+    "deduction": "Deduction"
+  },
   "removeLine": "Remove {name}",
   "noLines": "No pay components yet.",
   "amount": "Amount ({currency})",
@@ -150,6 +196,8 @@
   "saveReasons": "Save reasons",
   "saleReference": "Sale {id}",
   "viewSales": "View sales",
+  "commissionSales": "Commission sales",
+  "room": "Room",
   "viewDetails": "View details",
   "viewCommissionForEmployee": "View {component} details for {name}",
   "viewCommissionSales": "View sales for {name}",
@@ -165,6 +213,12 @@
     "deduct": "Deduct from this payslip"
   },
   "recordPayment": "Record payment",
+  "selectVisiblePayments": "Select visible payslips",
+  "selectPaymentFor": "Select payment for {name}",
+  "selectedForPayment": "{count} payslip selected | {count} payslips selected",
+  "selectionActions": "Selected payslip actions",
+  "clearSelection": "Clear selection",
+  "paymentActionCount": "{action} ({count})",
   "paymentHelp": "Record a payment already made outside Control.",
   "paymentDate": "Payment date",
   "paymentMethod": "Payment method",
@@ -188,5 +242,11 @@
     "BONUS": "Bonus",
     "DEDUCTION": "Deduction",
     "SALARY_DEDUCTION": "Salary Deduction"
-  }
+  },
+  "cancelPayment": "Cancel recorded payment",
+  "cancelPaymentHelp": "Selected payslips will become unpaid. Original payment details stay in payroll history.",
+  "cancelledPayments": "Cancelled payments ({count})",
+  "exportExcel": "Export to Excel",
+  "exportPeriod": "Payroll period",
+  "exportFailed": "Could not export payroll. Please try again."
 }

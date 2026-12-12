@@ -5,6 +5,7 @@ import {
   bodyOf,
   invalid,
   missing,
+  optionalText,
   respond,
   sql,
   type PosDependencies,
@@ -15,6 +16,7 @@ import { businessDeliveryCompanies } from "./posDeliveryCompanies";
 import {
   adminSaleContext,
   adminSaleRecord,
+  adminSaleCommissionRates,
   findAdminSale,
   type SaleAdmin,
 } from "./adminSaleContext";
@@ -27,6 +29,7 @@ import {
 } from "./adminSaleNumbering";
 import { documentSeriesOptions } from "./posDocumentSeries";
 import { saleAttachmentRequest } from "./adminSaleActivity";
+import { posAssignableEmployeeSql } from "./saleCommissionStorage";
 
 export async function handleAdminSaleForm(
   request: Request,
@@ -119,6 +122,16 @@ export async function handleAdminSaleForm(
   );
   if (path === "/sales/products" && request.method === "GET")
     return getCatalog(env, deps, context, url);
+  if (path === "/sales/assignment-employees" && request.method === "GET") {
+    const search = optionalText(url.searchParams.get("query"), "employee search", 120) ?? "";
+    const pattern = '%' + search.replace(/[\\%_]/g, '\\$&') + '%';
+    const { results } = await sql(db, `SELECT e.id,e.employee_name AS name,e.employee_code AS code
+      FROM employee e JOIN employee_branches eb ON eb.business_id=e.business_id AND eb.employee_id=e.id
+      WHERE e.business_id=? AND eb.branch_id=? AND ${posAssignableEmployeeSql}
+        AND (?='' OR e.employee_name LIKE ? ESCAPE '\\' OR e.employee_code LIKE ? ESCAPE '\\')
+      ORDER BY e.employee_name COLLATE NOCASE,e.id LIMIT 20`, auth.businessId, branch.id, search, pattern, pattern).all();
+    return respond({ employees: results });
+  }
   if (path === "/sales/form-context" && request.method === "GET") {
     const [types, tables, companies, paymentTypes, days, shifts] =
       await Promise.all([
@@ -154,6 +167,8 @@ export async function handleAdminSaleForm(
       ]);
     return respond({
       branch_id: branch.id,
+      commission_rates: adminSaleCommissionRates(branch.spa_commission_settings_json, context.identity.currency,
+        String(context.identity.secondary_exchange_rate)),
       config: { ...context.config, telegram_notifications: posProfileTelegramView(context.config.telegram_notifications) },
       taxes,
       currency: context.identity.currency,

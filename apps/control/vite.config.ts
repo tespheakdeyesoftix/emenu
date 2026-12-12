@@ -13,7 +13,13 @@ export default defineConfig({
   // Frappe UI ships Vue and TypeScript source. Let Vite transform it before serving it.
   optimizeDeps: {
     exclude: ["frappe-ui"],
-    include: ["@codemirror/commands", "@codemirror/language", "@codemirror/lang-yaml", "@codemirror/view"],
+    include: [
+      "@codemirror/commands",
+      "@codemirror/language",
+      "@codemirror/lang-yaml",
+      "@codemirror/view",
+      "jszip",
+    ],
   },
   build: {
     rollupOptions: {

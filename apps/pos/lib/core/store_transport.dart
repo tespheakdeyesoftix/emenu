@@ -286,6 +286,10 @@ class StoreClient {
     body: input,
   );
 
+  Future<Json> therapists(String staffCredential) => _request(
+    StoreApiEndpoint.therapists, credential: staffCredential, body: const {},
+  );
+
   Future<Json> customerDirectory(String staffCredential, Json input) =>
       _request(
         StoreApiEndpoint.customerDirectory,

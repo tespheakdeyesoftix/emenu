@@ -4,6 +4,7 @@ import type { UserPermission } from "../../../shared/userPermissions";
 import type { Env } from "./index";
 import { planLimitError, posPlanEnabled } from "./subscriptionPlans";
 import { defaultPaymentRequiresCustomer, posTableStatusColors, type PaymentKind, type PaymentTypeGroup, type PosCurrency, type ProfileConfig, type ProfileConfigView } from "../../../shared/posProfile";
+import { workingDayTimeSettings } from "../../../shared/workingDayLimits";
 
 export type { PaymentKind, PosCurrency, ProfileConfig };
 
@@ -388,6 +389,7 @@ function normalizeProfileConfig(config: ProfileConfig): ProfileConfigView {
   const defaultTaxRule = taxRules.find(({ id }) => id === config.default_tax_rule_id) ?? null;
   return {
     ...settings,
+    ...workingDayTimeSettings(config),
     telegram_notifications: posProfileTelegramView(config.telegram_notifications),
     show_cash_float_closing_amount: config.show_cash_float_closing_amount ?? true,
     accept_online_order: config.accept_online_order ?? false,

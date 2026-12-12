@@ -165,8 +165,31 @@
   "commentLimit": "A sale can have up to 200 comments, 2,000 characters each.",
   "createdSource": "Created from",
   "allSources": "All sources",
-  "sources": { "pos": "POS", "admin": "Backend" },
+  "sources": {
+    "pos": "POS",
+    "admin": "Backend"
+  },
   "taxRuleNeedsMode": "{name} · Choose tax mode",
   "branchTaxSetupRequired": "{names}: choose Tax included or Add tax in branch settings before applying this rule.",
-  "configureBranchTax": "Branch tax settings"
+  "configureBranchTax": "Branch tax settings",
+  "assignEmployees": "Assign employees",
+  "chooseEmployee": "Select employee",
+  "addEmployee": "Add employee",
+  "removeEmployee": "Remove employee",
+  "commissionType": "Commission type",
+  "commissionAmount": "Commission amount",
+  "standardCommission": "Standard commission",
+  "overtimeCommission": "Overtime commission",
+  "serviceDuration": "Service duration",
+  "normalPortion": "Normal",
+  "employeeRequired": "Select an employee for this service.",
+  "completeEmployees": "Choose an employee, enter a valid amount, and use each commission type once per employee.",
+  "noEmployees": "No available employees",
+  "employeeLoadFailed": "Could not load employees.",
+  "commissionRate": "Commission rate",
+  "currentCommission": "Current commission",
+  "noCommissionRates": "No commission rates configured for this branch.",
+  "commissionDuration": "Duration",
+  "chooseCommissionDuration": "Select duration",
+  "noCommissionDurationRates": "No durations configured for this commission type."
 }

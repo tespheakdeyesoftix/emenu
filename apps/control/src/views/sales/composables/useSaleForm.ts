@@ -552,6 +552,7 @@ export function useSaleForm(
     if (
       product?.modifier_groups.some((group) => group.required) ||
       product?.is_open_product
+      || product?.require_select_employee
     )
       void itemEditor.editItem(line);
   }

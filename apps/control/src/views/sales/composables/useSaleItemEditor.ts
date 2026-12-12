@@ -7,6 +7,10 @@ import {
 } from "../saleForm";
 import type { saleFormApi, SaleFormScope } from "../services/saleFormApi";
 import {
+  saleServiceDuration,
+  validSaleAssignments,
+} from "../saleEmployeeAssignments";
+import {
   changeSaleDiscountPercent,
   setSaleDiscountMode,
 } from "../saleItemDiscount";
@@ -25,19 +29,41 @@ export function useSaleItemEditor(
   let request: AbortController | undefined;
   const itemEditorOpen = computed(() => Boolean(editingLineKey.value));
   const itemValid = computed(() =>
-    Boolean(itemDraft.value && validSaleLine(itemDraft.value, currency.value)),
+    Boolean(
+      itemDraft.value &&
+      validSaleLine(itemDraft.value, currency.value) &&
+      validSaleAssignments(
+        itemDraft.value,
+        currency.value,
+        Boolean(itemDraft.value.requireSelectEmployee),
+      ),
+    ),
   );
   async function editItem(line: SaleFormLine) {
     request?.abort();
     editingLineKey.value = line.key;
-    itemDraft.value = { ...line, modifierIds: [...line.modifierIds] };
+    itemDraft.value = {
+      ...line,
+      modifierIds: [...line.modifierIds],
+      commissions: line.commissions?.map((row) => ({ ...row })) ?? [],
+    };
     if (line.discountMode !== "percent")
       itemDraft.value.discountPercent = (line.discountBps ?? 0) / 100;
     itemDiscountMode.value =
       line.discountBps != null ? "percent" : line.discountMode || "amount";
     itemError.value = "";
     itemLoading.value = false;
-    if (line.product || !line.productId) return;
+    if (line.product) {
+      itemDraft.value.requireSelectEmployee = Boolean(
+        line.product.require_select_employee,
+      );
+      itemDraft.value.serviceDurationMin ??= saleServiceDuration(
+        line.product,
+        line.portionId,
+      );
+      return;
+    }
+    if (!line.productId) return;
     const controller = new AbortController();
     request = controller;
     itemLoading.value = true;
@@ -53,6 +79,15 @@ export function useSaleItemEditor(
           (product) => product.id === line.productId,
         );
         itemDraft.value.unit ||= itemDraft.value.product?.unit || "";
+        if (itemDraft.value.product) {
+          itemDraft.value.requireSelectEmployee = Boolean(
+            itemDraft.value.product.require_select_employee,
+          );
+          itemDraft.value.serviceDurationMin ??= saleServiceDuration(
+            itemDraft.value.product,
+            itemDraft.value.portionId,
+          );
+        }
       }
     } catch (cause) {
       if (!controller.signal.aborted)
@@ -79,6 +114,7 @@ export function useSaleItemEditor(
       Object.assign(original, {
         ...itemDraft.value,
         modifierIds: [...itemDraft.value.modifierIds],
+        commissions: itemDraft.value.commissions?.map((row) => ({ ...row })),
       });
     closeItemEditor();
   }

@@ -9,7 +9,7 @@
           {{ title }}
         </h2>
         <p class="mb-0 mt-1 text-sm text-slate-500">
-          {{ t("saleSummary.chartIntervals." + interval) }}
+          {{ subtitle || t("saleSummary.chartIntervals." + interval) }}
         </p>
       </div>
       <div class="flex max-w-full flex-wrap items-center gap-3">
@@ -50,7 +50,7 @@
           class="min-w-28"
         />
         <Button
-          id="sale-summary-chart-data-trigger"
+          :id="dataTriggerId"
           variant="ghost"
           icon="lucide-table-2"
           :aria-label="t('saleSummary.chartData')"
@@ -164,7 +164,7 @@
     </component>
   </section>
 </template>
-<script setup lang="ts">
+<script setup lang="ts" generic="Metric extends string">
 import { defineAsyncComponent } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -176,12 +176,8 @@ import {
   Select,
   Switch,
 } from "frappe-ui";
-import type { SaleSummaryChartConfig } from "../services/saleSummaryChartConfig";
-import type {
-  SaleSummaryChartRow,
-  SaleSummaryChartType,
-  SaleSummaryChartMetric,
-} from "../../../../../../../shared/saleSummaryChart";
+import type { AxisChartProps } from "frappe-ui/charts";
+import type { SaleSummaryChartType } from "../../../../../../../shared/saleSummaryChart";
 const charts = {
   line: defineAsyncComponent(() =>
     import("frappe-ui/charts").then((module) => module.LineChart),
@@ -193,22 +189,24 @@ const charts = {
     import("frappe-ui/charts").then((module) => module.AreaChart),
   ),
 };
-defineProps<{
-  rows: SaleSummaryChartRow[];
+withDefaults(defineProps<{
+  rows: ({ label: string; period: string } & Partial<Record<Metric, number>>)[];
   interval: string;
   title?: string;
+  subtitle?: string;
   periodLabel?: string;
-  config: SaleSummaryChartConfig;
-  selectedMetrics: SaleSummaryChartMetric[];
+  dataTriggerId?: string;
+  config: Pick<AxisChartProps, "y" | "y2" | "yAxis" | "y2Axis" | "seriesConfig">;
+  selectedMetrics: Metric[];
   metricOptions: {
-    value: SaleSummaryChartMetric;
+    value: Metric;
     label: string;
     color: string;
   }[];
-  formatMetric: (key: SaleSummaryChartMetric, value: number) => string;
+  formatMetric: (key: Metric, value: number) => string;
   mobile: boolean;
   typeOptions: { value: SaleSummaryChartType; label: string }[];
-}>();
+}>(), { dataTriggerId: "sale-summary-chart-data-trigger" });
 const chartType = defineModel<SaleSummaryChartType>("chartType", {
   required: true,
 });
@@ -216,7 +214,7 @@ const showData = defineModel<boolean>("showData", { required: true });
 const showValues = defineModel<boolean>("showValues", { required: true });
 const emit = defineEmits<{
   closed: [];
-  metric: [key: SaleSummaryChartMetric, visible: boolean];
+  metric: [key: Metric, visible: boolean];
   hideMetrics: [keys: string[]];
 }>();
 function onLegendChange(keys: unknown) {

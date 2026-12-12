@@ -678,6 +678,7 @@ class SaleService extends GetxService {
     screenSettings.value = SaleScreenSettings.fromJson(
       preferences,
       confirmSubmitOrder: confirmSubmitOrder,
+      autoAssignEmployee: await _deviceSettings.readAutoAssignEmployee(),
     );
     showTableStatusLegend.value = showStatusLegend;
     showCreateOrderFab.value = showOrderFab;
@@ -734,6 +735,7 @@ class SaleService extends GetxService {
       await _deviceSettings.saveConfirmSubmitOrder(
         settings.confirmSubmitOrder,
       );
+      await _deviceSettings.saveAutoAssignEmployee(settings.autoAssignEmployee);
       screenSettings.value = settings;
       saved = true;
     });
@@ -796,7 +798,12 @@ class SaleService extends GetxService {
   }
 
   CartLine withOptions(CartLine original, CartLine next) => next
-      .withQuantity(original.quantity, order: original.order,
+      .withQuantity(original.quantity, order: {
+        ...original.order,
+        'service_duration_min': original.portion?['id'] == next.portion?['id']
+            ? original.serviceDurationMinutes
+            : next.serviceDurationMinutes,
+      },
         commissions: original.commissions)
       .withLineEdits({
         ...original.lineEdits,
@@ -1123,6 +1130,7 @@ class SaleService extends GetxService {
             saved.canMerge &&
             saved.product['id'] == line.product['id'] &&
             saved.portion?['id'] == line.portion?['id'] &&
+            saved.serviceDurationMinutes == line.serviceDurationMinutes &&
             saved.priceListId == line.priceListId &&
             saved.unit == line.unit &&
             saved.quantity + line.quantity <= 999 &&
@@ -1183,6 +1191,7 @@ class SaleService extends GetxService {
       line.quantity,
       order: {
         ...line.order,
+        'service_duration_min': ?line.serviceDurationMinutes,
         'status': 'new',
         'ordered_at':
             pending?.order['ordered_at'] ??

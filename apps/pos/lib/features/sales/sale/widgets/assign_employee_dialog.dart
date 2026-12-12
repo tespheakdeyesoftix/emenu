@@ -10,6 +10,8 @@ import '../../../../core/pricing.dart';
 import '../../../../helpers/helper.dart' show catalogLabel;
 import '../../../../shared/detail_dialog.dart';
 import '../../../../shared/network_cached_image_widget.dart';
+import '../../../therapist/widgets/therapist_colors.dart';
+import '../../../therapist/widgets/therapist_formatters.dart';
 import '../cart_line.dart';
 import '../employee_commission.dart';
 import 'employee_avatar.dart';
@@ -26,6 +28,7 @@ class AssignEmployeeDialog extends StatefulWidget {
     this.showProductImage = true,
     this.requiredForPayment = false,
     this.refreshDirectory,
+    this.loadDailyTotals,
     this.loadPhoto,
     this.unavailableEmployeeIds = const {},
   });
@@ -39,6 +42,7 @@ class AssignEmployeeDialog extends StatefulWidget {
   final bool showProductImage;
   final bool requiredForPayment;
   final Future<Json> Function()? refreshDirectory;
+  final Future<Map<String, Json>> Function()? loadDailyTotals;
   final Future<Uint8List?> Function(String)? loadPhoto;
   final Set<String> unavailableEmployeeIds;
 
@@ -49,6 +53,7 @@ class AssignEmployeeDialog extends StatefulWidget {
 class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
   late final List<EmployeeCommission> _assigned = [...widget.initial];
   late Json _directory = widget.directory;
+  Map<String, Json> _dailyTotals = {};
   final _photos = <String, Future<Uint8List?>>{};
   final _amount = TextEditingController();
   final _selectedRates = <CommissionRateType, (Object?, Object?, Object?)>{};
@@ -58,6 +63,7 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
   int _panel = 0;
   bool _loadingDirectory = false;
   bool _hasPendingSelection = false;
+  bool _showSaveError = false;
 
   @override
   void initState() {
@@ -65,6 +71,20 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
     if (widget.refreshDirectory case final refresh?) {
       _loadingDirectory = true;
       _refreshDirectory(refresh);
+    }
+    if (widget.loadDailyTotals case final load?) _loadDailyTotals(load);
+  }
+
+  Future<void> _loadDailyTotals(
+    Future<Map<String, Json>> Function() load,
+  ) async {
+    try {
+      final totals = await load();
+      if (mounted) setState(() => _dailyTotals = totals);
+    } on PosApiError {
+      // Assignment remains available when the totals cannot be loaded.
+    } on FormatException {
+      // Keep the totals unavailable when the response is incomplete.
     }
   }
 
@@ -81,7 +101,7 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
       if (directory != null) {
         _directory = directory;
         if (_employee case final active?) {
-          _employee = jsonRows(_directory['employees'])
+          _employee = _availableEmployees
               .where((row) => row['id'] == active['id'])
               .firstOrNull;
         }
@@ -130,6 +150,7 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
     );
     setState(() {
       _hasPendingSelection = false;
+      _showSaveError = false;
       final assignment = EmployeeCommission(
         employeeId: employee['id'] as String,
         employeeName: employee['name'] as String,
@@ -149,6 +170,18 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
         _assigned[index] = assignment;
       }
     });
+  }
+
+  void _save(BuildContext context, VoidCallback? add) {
+    if (_hasPendingSelection) add?.call();
+    if (_assigned.isEmpty) {
+      setState(() {
+        _showSaveError = true;
+        _panel = _employee == null ? 0 : 1;
+      });
+      return;
+    }
+    Navigator.of(context).pop(_assigned);
   }
 
   @override
@@ -177,6 +210,12 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
                   rate != null &&
                   (existing || _assigned.length < EmployeeCommission.limit)
               ? () => _add(rate, preset?['duration_min'] as int?)
+              : null;
+          final saveError = _showSaveError && _assigned.isEmpty && add == null
+              ? (_employee == null
+                        ? 'commission_employee_required'
+                        : 'commission_rate_required')
+                    .tr
               : null;
           final sections = [
             _employees(compact),
@@ -252,22 +291,33 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
                   horizontal: 16,
                   vertical: 10,
                 ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   spacing: 8,
                   children: [
-                    TextButton(
-                      onPressed: Navigator.of(context).pop,
-                      child: Text('cancel'.tr),
-                    ),
-                    FilledButton(
-                      onPressed: _hasPendingSelection && _loadingDirectory
-                          ? null
-                          : () {
-                              if (_hasPendingSelection) add?.call();
-                              Navigator.of(context).pop(_assigned);
-                            },
-                      child: Text('save'.tr),
+                    if (saveError != null)
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          saveError,
+                          style: TextStyle(color: theme.colorScheme.error),
+                        ),
+                      ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      spacing: 8,
+                      children: [
+                        TextButton(
+                          onPressed: Navigator.of(context).pop,
+                          child: Text('cancel'.tr),
+                        ),
+                        FilledButton(
+                          onPressed: _hasPendingSelection && _loadingDirectory
+                              ? null
+                              : () => _save(context, add),
+                          child: Text('save'.tr),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -364,15 +414,25 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
     ),
   );
 
-  Widget _employees(bool compact) {
-    final assigned = _assigned.map((row) => row.employeeId).toSet();
-    final employees = jsonRows(_directory['employees']).where((row) {
-      final key = '${row['name']} ${row['code'] ?? ''}'.toLowerCase();
+  Iterable<Json> get _availableEmployees {
+    final unavailable = {
+      ...widget.unavailableEmployeeIds,
+      ...(_directory['unavailable_employee_ids'] as List? ?? const [])
+          .whereType<String>(),
+    };
+    return jsonRows(_directory['employees']).where((row) {
       final attendance = row['attendance_status'];
       return row['allow_pos_assignment'] == 1 &&
           (attendance == 'present' || attendance == 'unrecorded') &&
-          !widget.unavailableEmployeeIds.contains(row['id']) &&
-          key.contains(_query);
+          !unavailable.contains(row['id']);
+    });
+  }
+
+  Widget _employees(bool compact) {
+    final assigned = _assigned.map((row) => row.employeeId).toSet();
+    final employees = _availableEmployees.where((row) {
+      final key = '${row['name']} ${row['code'] ?? ''}'.toLowerCase();
+      return key.contains(_query);
     }).toList();
     return _column(0, [
       if (!compact) _serviceCard(context),
@@ -399,33 +459,133 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
                             .tr,
                       ),
               )
-            : _choiceGrid(
-                length: employees.length,
-                maxColumns: 3,
-                minWidth: 152,
-                builder: (_, index) {
-                  final row = employees[index];
-                  final isAssigned = assigned.contains(row['id']);
-                  return _choiceCard(
-                    selected: !isAssigned && row['id'] == _employee?['id'],
-                    title: row['name'] as String,
-                    subtitle: row['code'] as String?,
-                    leading: _employeeAvatar(row),
-                    onTap: isAssigned
-                        ? null
-                        : () => setState(() {
-                            _employee = row;
-                            _hasPendingSelection = true;
-                            if (compact) _panel = 1;
-                          }),
-                  );
-                },
-              ),
+            : _employeeGrid(employees.length, (_, index) {
+                final row = employees[index];
+                final isAssigned = assigned.contains(row['id']);
+                final selected = !isAssigned && row['id'] == _employee?['id'];
+                return _choiceCard(
+                  selected: selected,
+                  title: row['name'] as String,
+                  subtitle: row['code'] as String?,
+                  leading: _employeeAvatar(row, size: 36),
+                  footer: widget.loadDailyTotals == null
+                      ? null
+                      : _employeeTotals(
+                          _dailyTotals[row['id']],
+                          selected: selected,
+                        ),
+                  onTap: isAssigned
+                      ? null
+                      : () => setState(() {
+                          _employee = row;
+                          _hasPendingSelection = true;
+                          _showSaveError = false;
+                          if (compact) _panel = 1;
+                        }),
+                );
+              }),
       ),
     ]);
   }
 
-  Widget _employeeAvatar(Json row) {
+  Widget _employeeGrid(int length, IndexedWidgetBuilder builder) =>
+      LayoutBuilder(
+        builder: (context, box) {
+          final minWidth = MediaQuery.textScalerOf(context).scale(152);
+          final columns = _columns(box.maxWidth, minWidth, 3);
+          return ListView.separated(
+            itemCount: (length + columns - 1) ~/ columns,
+            separatorBuilder: (_, _) => const SizedBox(height: _cardGap),
+            itemBuilder: (context, row) => IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: _cardGap,
+                children: [
+                  for (var column = 0; column < columns; column++)
+                    Expanded(
+                      child: row * columns + column < length
+                          ? builder(context, row * columns + column)
+                          : const SizedBox.shrink(),
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+
+  Widget _employeeTotals(Json? totals, {required bool selected}) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final minutes = totals?['served_minutes_today'];
+    final earnings = totals?['earned_today'] as Map? ?? const {};
+    final amounts = {
+      for (final entry in earnings.entries)
+        if (entry.key is String && entry.value is int)
+          entry.key as String: entry.value as int,
+    };
+    final labelColor = selected ? colors.onPrimary : colors.onSurfaceVariant;
+    final valueColor = selected ? colors.onPrimary : colors.onSurface;
+    Widget metric(String label, String value, Color color) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 1,
+      children: [
+        Text(
+          label,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.labelSmall?.copyWith(color: labelColor),
+        ),
+        Text(
+          value,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.labelMedium?.copyWith(
+            color: color,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ],
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 3,
+      children: [
+        Divider(
+          height: 1,
+          color: selected
+              ? colors.onPrimary.withValues(alpha: .25)
+              : colors.outlineVariant,
+        ),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 8,
+          children: [
+            Expanded(
+              flex: 2,
+              child: metric(
+                'therapist_time_label'.tr,
+                minutes is int ? therapistServiceDuration(minutes) : '—',
+                valueColor,
+              ),
+            ),
+            Expanded(
+              flex: 3,
+              child: metric(
+                'commission_earned'.tr,
+                therapistCommissionAmounts(amounts),
+                !selected && amounts.values.any((amount) => amount > 0)
+                    ? therapistAvailableColor(theme)
+                    : valueColor,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _employeeAvatar(Json row, {double size = 40}) {
     final name = row['name'] as String;
     final id = row['id'] as String;
     final load = widget.loadPhoto;
@@ -442,7 +602,7 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
         }
       });
     }
-    return EmployeeAvatar(name: name, photo: photo);
+    return EmployeeAvatar(name: name, photo: photo, size: size);
   }
 
   static const _cardGap = 8.0;
@@ -456,16 +616,19 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
     required double minWidth,
     required IndexedWidgetBuilder builder,
   }) => LayoutBuilder(
-    builder: (context, box) => GridView.builder(
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: _columns(box.maxWidth, minWidth, maxColumns),
-        mainAxisExtent: 44 + MediaQuery.textScalerOf(context).scale(30),
-        mainAxisSpacing: _cardGap,
-        crossAxisSpacing: _cardGap,
-      ),
-      itemCount: length,
-      itemBuilder: builder,
-    ),
+    builder: (context, box) {
+      final textScale = MediaQuery.textScalerOf(context);
+      return GridView.builder(
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: _columns(box.maxWidth, minWidth, maxColumns),
+          mainAxisExtent: 44 + textScale.scale(30),
+          mainAxisSpacing: _cardGap,
+          crossAxisSpacing: _cardGap,
+        ),
+        itemCount: length,
+        itemBuilder: builder,
+      );
+    },
   );
 
   Widget _choiceCard({
@@ -473,6 +636,7 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
     required String title,
     required String? subtitle,
     Widget? leading,
+    Widget? footer,
     required VoidCallback? onTap,
   }) {
     final colors = Theme.of(context).colorScheme;
@@ -495,41 +659,51 @@ class _AssignEmployeeDialogState extends State<AssignEmployeeDialog> {
           child: InkWell(
             onTap: onTap,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              child: Row(
-                spacing: 8,
+              padding: EdgeInsets.symmetric(
+                horizontal: 8,
+                vertical: footer == null ? 6 : 5,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisAlignment: MainAxisAlignment.center,
+                spacing: 4,
                 children: [
-                  ?leading,
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: text.labelLarge?.copyWith(
-                            color: selected
-                                ? colors.onPrimary
-                                : colors.onSurface,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        if (subtitle != null)
-                          Text(
-                            subtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: text.bodySmall?.copyWith(
-                              color: selected
-                                  ? colors.onPrimary
-                                  : colors.onSurfaceVariant,
+                  Row(
+                    spacing: 8,
+                    children: [
+                      ?leading,
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: text.labelLarge?.copyWith(
+                                color: selected
+                                    ? colors.onPrimary
+                                    : colors.onSurface,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
-                          ),
-                      ],
-                    ),
+                            if (subtitle != null)
+                              Text(
+                                subtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: text.bodySmall?.copyWith(
+                                  color: selected
+                                      ? colors.onPrimary
+                                      : colors.onSurfaceVariant,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
+                  ?footer,
                 ],
               ),
             ),

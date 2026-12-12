@@ -59,6 +59,7 @@ List<SplitBillPart> priceSplitBill(
   int total,
   int? guests, {
   bool allowSingle = false,
+  int preferredTimingPart = 0,
 }) {
   if (original.isEmpty ||
       quantities.length < (allowSingle ? 1 : 2) ||
@@ -87,11 +88,16 @@ List<SplitBillPart> priceSplitBill(
     ];
     final capacity = weights.fold<int>(0, (sum, value) => sum + value);
     final shares = _divide(line.discount.clamp(0, capacity), weights);
+    final timingPart = preferredTimingPart >= 0 && portions[preferredTimingPart] > 0
+        ? preferredTimingPart
+        : portions.indexWhere((units) => units > 0);
+    final orderWithoutTiming = {...line.order}..remove('service_timings');
     for (final (part, units) in portions.indexed) {
       if (units == 0) continue;
       parts[part].add(line.withQuantity(
         normalizedQuantity(units / 1000),
         discount: shares[part],
+        order: part == timingPart ? line.order : orderWithoutTiming,
       ));
     }
   }
@@ -213,6 +219,7 @@ List<SplitBillPart?> priceTableSplit(
     final portions = priceSplitBill(
       source.lines, rows, source.config, source.discount, source.total, source.guests,
       allowSingle: true,
+      preferredTimingPart: destinations.indexOf(origin),
     );
     for (final (index, destination) in destinations.indexed) {
       final part = portions[index];

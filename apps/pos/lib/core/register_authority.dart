@@ -17,6 +17,7 @@ import 'pricing.dart';
 import 'sale_types.dart';
 import 'register_database.dart';
 import 'register_operating.dart';
+import 'register_therapists.dart';
 import 'telegram_notifications.dart';
 import '../features/sales/sale/sale_reversal.dart';
 import '../features/sales/sale/reopen_paid_sale.dart';
@@ -205,6 +206,9 @@ class RegisterAuthority {
                 await database.readStoreActivity(store),
               );
         final result = switch (action) {
+          RegisterAction.serviceTiming => operating == null
+              ? throw invalidCommand
+              : await changeRegisterServiceTiming(database, profileId, commandId, operating, input, time),
           RegisterAction.requestTableBills => await _requestTableBills(
             commandId, profileId, actor, snapshot, actorContext, input, time, operating,
           ),
@@ -570,6 +574,10 @@ class RegisterAuthority {
         workingDayId: root.workingDayId, revision: root.revision,
         allowOccupiedTable: true, payload: {
           ...snapshot,
+          'lines': restoreRegisterServiceTimings(snapshot, [
+            rootData,
+            for (final sibling in siblings) jsonObjectFromString(sibling.payload),
+          ]),
           if (rootData['hosted_revision'] case final int revision) 'hosted_revision': revision + 1,
         },
       );
@@ -1410,6 +1418,7 @@ class RegisterAuthority {
                 jsonRows(saved?['voided_lines']).isNotEmpty))) {
       throw const FormatException('EMPTY_CART');
     }
+    final startsServices = submit && !moving && merge == null && registerSupportsTherapists(context);
     final lines = [
       for (final line in _pricedLines(snapshot, pricingHistory, quoted))
         line.withQuantity(
@@ -1429,7 +1438,7 @@ class RegisterAuthority {
             },
           },
         ),
-    ];
+    ].map((line) => startsServices && line.submitted ? startRegisterServices(line, time) : line).toList();
     if (action == RegisterAction.checkout && lines.any((line) => line.needsEmployee)) {
       throw const FormatException('EMPLOYEE_ASSIGNMENT_REQUIRED');
     }
@@ -1948,10 +1957,13 @@ class RegisterAuthority {
       if (line.isOpenProduct && (line.openProductName == null || line.basePriceOverride == null)) {
         throw const FormatException('INVALID_OPEN_PRODUCT');
       }
-      return line.withQuantity(line.quantity, order: existing?.order ?? {
-        if (row['online_order'] is Map) 'online_order': row['online_order'],
-        if (row['online_order_product_id'] != null)
-          'online_order_product_id': row['online_order_product_id'],
+      return line.withQuantity(line.quantity, order: {
+        if (existing != null) ...existing.order else ...{
+          if (row['online_order'] is Map) 'online_order': row['online_order'],
+          if (row['online_order_product_id'] != null)
+            'online_order_product_id': row['online_order_product_id'],
+        },
+        'service_duration_min': ?line.serviceDurationMinutes,
       });
     }).toList();
   }

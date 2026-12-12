@@ -20,7 +20,9 @@
 
     <template #footer>
       <div class="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-        <Button variant="subtle" size="lg"
+        <Button
+          variant="subtle"
+          size="lg"
           type="button"
           class="sm:min-w-28"
           :disabled="busy"
@@ -34,6 +36,7 @@
           size="lg"
           :icon-left="confirmIcon"
           :label="confirmLabel || t('common.delete')"
+          :disabled="busy || confirmDisabled"
           :loading="busy"
           :loading-text="loadingLabel || t('common.deleting')"
           @click="$emit('confirm')"
@@ -55,10 +58,11 @@ const props = withDefaults(
     title: string;
     message: string;
     confirmLabel?: string;
-      confirmIcon?: string;
-      dismissLabel?: string;
-      loadingLabel?: string;
+    confirmIcon?: string;
+    dismissLabel?: string;
+    loadingLabel?: string;
     busy?: boolean;
+    confirmDisabled?: boolean;
     error?: string;
   }>(),
   {

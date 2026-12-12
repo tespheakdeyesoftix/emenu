@@ -51,6 +51,7 @@ export const controlModules = [
       ["employeeOverview", "employees"],
       ["employeeAttendance", "employeeShiftAssignments", "employeeLeaveRequests"],
       ["employeePayroll", "employeeSalaryAdvances"],
+      ["payrollSummaryReport", "employeeCommissionSummaryReport"],
       ["employeePositions", "employeeDepartments", "employeeEmploymentTypes", "employeeSeparationReasons", "employeeShiftSettings", "employeeSpaCommissionRates", "employeeLeaveTypes", "employeeSalaryComponents"],
     ],
     additionalPages: [],

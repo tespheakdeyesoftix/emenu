@@ -548,7 +548,8 @@ export async function getCatalog(
         : result.pricing.normalId,
       portions: product.portions.map((portion) => ({
         id: portion.id,
-        label: portion.label,
+        label: [portion.label, portion.labelKm, portion.labelEn, portion.labelZh]
+          .map(value => String(value ?? '').trim()).find(Boolean) || 'Normal',
         label_km: portion.labelKm,
         label_en: portion.labelEn,
         label_zh: portion.labelZh,
@@ -773,15 +774,11 @@ export async function saleLines(
       service_duration_min: (input.previous?.product_id === input.productId &&
         input.previous?.portion_id === input.portionId
         ? serviceDurationMinutes(input.previous.service_duration_min) : null)
-        ?? serviceDurationMinutes(portion?.durationMin),
+        ?? serviceDurationMinutes(portion?.durationMin)
+        ?? serviceDurationMinutes(product.serviceDurationMin),
       portion_name: portion
-        ? String(
-            portion.label ||
-              portion.labelKm ||
-              portion.labelEn ||
-              portion.labelZh ||
-              "",
-          )
+        ? [portion.label, portion.labelKm, portion.labelEn, portion.labelZh]
+            .map(value => String(value ?? '').trim()).find(Boolean) || 'Normal'
         : null,
       price_list_id: result.pricesFor(activeId).has(key)
         ? activeId

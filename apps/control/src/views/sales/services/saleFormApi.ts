@@ -7,6 +7,7 @@ import type {
   SaleFormQuote,
   SaleFormRecord,
   SaleProduct,
+  SaleAssignmentEmployee,
 } from "../saleForm";
 export type SaleFormScope = { branchId: string; profileId: string };
 function scopeQuery(scope: SaleFormScope) {
@@ -18,6 +19,20 @@ function scopeQuery(scope: SaleFormScope) {
 export function saleFormApi(store: ReturnType<typeof useAdminStore>) {
   const base = "/api/admin/pos/sales";
   return {
+    assignmentEmployees: (
+      scope: SaleFormScope,
+      query: string,
+      signal: AbortSignal,
+    ): Promise<{ employees: SaleAssignmentEmployee[] }> =>
+      store.request(
+        base +
+          "/assignment-employees?" +
+          new URLSearchParams({
+            ...Object.fromEntries(scopeQuery(scope)),
+            query: query.slice(0, 120),
+          }),
+        { signal },
+      ),
     options: (signal: AbortSignal): Promise<SaleFormOptions> =>
       store.request(base + "/form-options", { signal }),
     context: (

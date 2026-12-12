@@ -59,6 +59,35 @@
             </li>
           </ul>
         </DisclosureSection>
+        <DisclosureSection
+          v-if="event.payments?.length"
+          :title="
+            t('payroll.cancelledPayments', { count: event.payments.length })
+          "
+          class="mt-2 text-sm"
+        >
+          <ul class="m-0 mt-2 list-none divide-y divide-outline-gray-1 p-0">
+            <li
+              v-for="payment in event.payments"
+              :key="payment.payslipId"
+              class="py-2"
+            >
+              <p class="m-0 flex justify-between gap-3">
+                <span>{{ payment.employeeName }}</span
+                ><strong>{{
+                  formatPosAmount(payment.amountMinor, payment.currency)
+                }}</strong>
+              </p>
+              <p class="m-0 mt-1 text-ink-gray-6">
+                {{ formatBusinessDate(payment.paidOn) }} ·
+                {{ t(`payroll.methods.${payment.method}`)
+                }}<span v-if="payment.reference" class="break-all">
+                  · {{ payment.reference }}</span
+                >
+              </p>
+            </li>
+          </ul>
+        </DisclosureSection>
       </li>
     </ol>
     <template #footer
@@ -82,6 +111,7 @@ import ModalPanel from "../../../components/ModalPanel.vue";
 import DisclosureSection from "../../../components/DisclosureSection.vue";
 import { useAdminStore } from "../../../stores/admin";
 import { formatPosAmount } from "../../../utils/currency";
+import { formatBusinessDate } from "../../../utils/salesTable";
 import { employeeError } from "../composables/employeeClient";
 import { usePayrollComponentLabel } from "../composables/useEmployeePayroll";
 

@@ -33,6 +33,7 @@ import {
   catalogReaderPages,
   controlPageIds,
   employeeControlPages,
+  employeeReportControlPages,
   employeeSettingsControlPages,
   priceListReaderPages,
   sellingControlPages,
@@ -4165,8 +4166,9 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   if (telegramPath) return telegramAccess
     ? adminTelegramNotifications(request, env, path, auth.businessId)
     : json({ error: "Telegram notifications are unavailable for this account or plan" }, 403);
+  const employeePage = employeeResourcePage(path);
   const canAccessPayroll = canAccessEmployees &&
-    (workspaceAccessPath || employeeResourcePage(path) === "employeePayroll") &&
+    (workspaceAccessPath || employeePage === "employeePayroll" || (employeePage && employeeReportControlPages.includes(employeePage))) &&
     !disabledControlPages.has("employeePayroll") &&
     await canPreparePayroll(unscopedDb, auth);
   const accessibleControlPages = controlPageIds.filter(
@@ -4174,6 +4176,7 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
       page === "users" ? !hiddenControlPages.has(page) && auth.role === "owner" && customerSession :
       employeeControlPages.includes(page) ? !disabledControlPages.has(page) && canAccessEmployees &&
         (page !== "employeePayroll" || canAccessPayroll || auth.role === "owner") &&
+        (!employeeReportControlPages.includes(page) || canAccessPayroll) &&
         (page !== "employeeSalaryAdvances" || auth.role === "owner") &&
         (!employeeSettingsControlPages.includes(page) || auth.role === "owner") &&
         (page !== "employeeSpaCommissionRates" || auth.businessType === spaMassageBusinessType) :
@@ -4200,7 +4203,6 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
   }
 
   if (path.startsWith("/api/admin/")) {
-    const employeePage = employeeResourcePage(path);
     const requiredPages = employeePage ? [employeePage] : controlPagesForResource(path, request.method);
     if (requiredPages?.every((page) => disabledControlPages.has(page)))
       return json(
@@ -4231,7 +4233,6 @@ async function handle(request: Request, env: Env, execution: ExecutionContext): 
     );
   }
 
-  const employeePage = employeeResourcePage(path);
   if (employeePage) {
     if (!accessibleControlPages.includes(employeePage)) return json({ error: "Employee Management access required" }, 403);
     return adminEmployees(request, url, env, unscopedDb, auth, subscription.readOnly);

@@ -36,12 +36,12 @@ class TherapistAssignmentsDialog extends StatelessWidget {
           for (final assignment in therapist.assignments)
             TherapistAssignmentTile(
               assignment: assignment,
-              action: canOpenBill(assignment)
-                  ? TextButton(
-                      onPressed: () => Navigator.of(context).pop(assignment),
-                      child: Text('therapist_open_bill'.tr),
-                    )
+              openBillLabel: canOpenBill(assignment)
+                  ? 'therapist_open_bill'.tr
                   : null,
+              onAction: (action) =>
+                  Navigator.of(context)
+                      .pop((assignment: assignment, action: action)),
             ),
         ],
       ),

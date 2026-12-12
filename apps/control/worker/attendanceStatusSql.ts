@@ -30,3 +30,16 @@ export const recordedAttendanceDayOff = `EXISTS (
   SELECT 1 FROM attendance_shift s WHERE s.business_id=e.business_id AND s.attendance_id=a.id
     AND s.is_recorded=1 AND s.day_off=1
 )`;
+
+const payrollApprovedLeave = `SELECT 1 FROM leave_request r JOIN leave_request_branches b
+  ON b.business_id=r.business_id AND b.leave_request_id=r.id AND b.branch_id=a.branch_id
+  WHERE r.business_id=a.business_id AND r.employee_id=a.employee_id AND r.status='approved'
+    AND r.from_date<=a.work_date AND r.to_date>=a.work_date`;
+
+export const recordedPayrollAttendanceStatus = `CASE
+  WHEN a.day_off=1 THEN 'day_off'
+  WHEN ${recordedAttendancePresent} THEN 'present'
+  WHEN EXISTS (${payrollApprovedLeave} AND r.shift_id IS NULL) THEN 'on_leave'
+  WHEN ${recordedAttendanceAbsentWith(`EXISTS (${payrollApprovedLeave} AND r.shift_id=s.shift_id)`)}
+    THEN 'absent'
+  END`;

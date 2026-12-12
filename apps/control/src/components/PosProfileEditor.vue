@@ -69,6 +69,7 @@
               </label>
             </div>
 
+            <PosProfileWorkingDayLimits v-if="config.working_day_enabled" v-model="config" />
             <Alert v-if="quotaReached" theme="amber" :title="t('selling.profileQuotaReached')" />
             <div class="grid items-start gap-4 sm:grid-cols-2">
               <label class="block">
@@ -418,6 +419,8 @@ import PosTableGroupPicker from "./PosTableGroupPicker.vue";
 import PosTaxRulesEditor from "./PosTaxRulesEditor.vue";
 import SettingsTabs from "./SettingsTabs.vue";
 import PosProfileTelegramSettings from "./PosProfileTelegramSettings.vue";
+import PosProfileWorkingDayLimits from "./PosProfileWorkingDayLimits.vue";
+import { defaultWorkingDayTimeSettings, workingDayTimeSettings } from "../../../../shared/workingDayLimits";
 import { defaultPosTelegramSettings, type PosProfileTelegramSettings as TelegramSettings } from "../../../../shared/posProfileTelegram";
 
 const props = defineProps<{
@@ -454,6 +457,7 @@ const config = ref<ProfileConfig>(
         allow_close_working_day: true,
         sale_document_number_on: "print_bill",
         working_day_enabled: false,
+        ...defaultWorkingDayTimeSettings,
         cashier_shift_enabled: false,
         show_cash_float_closing_amount: true,
         accept_online_order: false,
@@ -614,7 +618,7 @@ const branchTableGroups = computed(() =>
 );
 
 function editableConfig({ default_tax_rule, pos_receipt: _receipt, ...config }: PosProfile["config"]): ProfileConfig {
-  return { ...config, accept_online_order: config.accept_online_order ?? false, default_delivery_company:config.default_delivery_company??null,allowed_sale_types:config.allowed_sale_types??null,allow_close_working_day:config.allow_close_working_day??true,sale_document_number_on:config.sale_document_number_on??"print_bill",show_cash_float_closing_amount: config.show_cash_float_closing_amount ?? true };
+  return { ...config, ...workingDayTimeSettings(config), accept_online_order: config.accept_online_order ?? false, default_delivery_company:config.default_delivery_company??null,allowed_sale_types:config.allowed_sale_types??null,allow_close_working_day:config.allow_close_working_day??true,sale_document_number_on:config.sale_document_number_on??"print_bill",show_cash_float_closing_amount: config.show_cash_float_closing_amount ?? true };
 }
 
 function selectCatalogNodes(ids: string[]) {

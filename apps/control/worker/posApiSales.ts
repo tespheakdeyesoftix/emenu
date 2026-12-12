@@ -7,8 +7,10 @@ import { salePaidMinorSql, salePaymentFieldsSql } from "./adminSalePayments";
 import { chooseDeliveryCompany, deliveryCompanyNameSql } from "./posDeliveryCompanies";
 import { issueDocuments, issueRegisterDocument, savedOfflineDocumentNumber } from "./posDocumentNumbers";
 import { planSaleCommissions, saleCommissionFields, savedSaleCommissions } from "./saleCommissionStorage";
-import { saleLineDurations, saleLineDurationSql, serviceDurationMinutes } from "./serviceDuration";
+import { serviceDurationMinutes } from "./serviceDuration";
+import { serviceTimingsJson, startSubmittedServiceTimings } from "./saleServiceTiming";
 import { chooseSaleType, guardSaleTypes, saleTypeNameSql } from "./posSaleTypes";
+import { guardWorkingDaySales } from "./workingDayLimits";
 import { requirePosPermission, requireLinePermissions } from "./posPermissions";
 import type { PosTaxRule } from "../../../shared/posProfile";
 import type { Env } from "./index";
@@ -63,23 +65,21 @@ const salesColumns = `id sale_type delivery_company document_number branch_id pr
   currency secondary_exchange_rate tax_mode tax_rate_bps ${amountFields} ${calculatedAmounts} tip_minor currency_rounding_minor currency_rounding_rule table_id table_code
   table_label guest_cover customer_id customer_name note reason created_at created_by updated_at updated_by settled_at settled_by
   split_root_id split_rounding_minor`;
-const lineColumns = `id line_number product_id revenue_group product_code product_name portion_id portion_name
+const lineColumns = `id line_number product_id revenue_group product_code product_name portion_id portion_name service_duration_min
   price_list_id quantity unit unit_price_minor ${amountFields} note price_change_reason free_reason discount_bps discount_note`;
 const savedLineColumns = `${lineColumns} base_price_override_minor is_free allow_discount`;
 const paymentColumns = `id line_number payment_type_id payment_type_name payment_kind currency
   entry_type amount_minor reference reverses_payment_id payment_type_group`;
 const reversalId = "(SELECT r.id FROM sales r WHERE r.reverses_sale_id=s.id)";
 const orderColumns = "line_key order_session ordered_at ordered_by ordered_by_name";
-const savedOrderLinesSql = `SELECT l.*,json(l.modifiers_json) AS modifiers,
-  ${saleLineDurationSql("l", "s")} AS service_duration_min
-  FROM sale_products l JOIN sales s ON s.id=l.sale_id
-  WHERE l.sale_id=? AND l.status<>'void' ORDER BY l.line_number`;
+const savedOrderLinesSql = `SELECT *,json(modifiers_json) AS modifiers
+  FROM sale_products WHERE sale_id=? AND status<>'void' ORDER BY line_number`;
 const lineJson = jsonRow("l", `${lineColumns} ${calculatedAmounts} status ${orderColumns} void_reason`, {
   sale_id: "l.sale_id",
+  service_timings: `json(${serviceTimingsJson("l.id")})`,
   ...saleCommissionFields("l"),
   category_id: "l.category_id",
   category_name: "l.category_name",
-  service_duration_min: saleLineDurationSql("l", "s"),
   modifiers: "json(l.modifiers_json)",
   base_price_override_minor: "l.base_price_override_minor",
   allow_discount: "json(CASE WHEN l.allow_discount=1 THEN 'true' ELSE 'false' END)",
@@ -420,7 +420,7 @@ export async function readBusinessSaleDetail(
     "(SELECT u.display_name FROM users u JOIN memberships m ON m.user_id=u.id AND m.business_id=s.business_id WHERE u.id=" +
     user +
     ")";
-  const [sales, lines, payments, reopens, related] = await db.batch<
+  const [sales, lines, payments, reopens, related, commissions] = await db.batch<
     Record<string, unknown>
   >([
     sql(
@@ -450,7 +450,7 @@ export async function readBusinessSaleDetail(
       db,
       `SELECT l.id,l.line_key,l.order_session,l.line_number,l.product_id,l.product_code,l.product_name,l.portion_name,l.category_name,l.revenue_group,
       l.price_list_id,(SELECT name FROM price_lists x WHERE x.id=l.price_list_id AND x.business_id=s.business_id) AS price_list_name,
-      l.quantity,l.unit,l.unit_price_minor,l.subtotal_minor,l.discount_minor,l.tax_minor,l.total_minor,l.modifiers_json,l.status,l.note,
+      l.quantity,l.unit,l.unit_price_minor,l.subtotal_minor,l.discount_minor,l.tax_minor,l.total_minor,l.modifiers_json,l.status,l.note,l.service_duration_min,
       l.is_free,l.free_reason,l.price_change_reason,l.discount_note,l.discount_bps,l.void_reason,l.ordered_at,l.ordered_by_name
       FROM sale_products l JOIN sales s ON s.id=l.sale_id WHERE s.business_id=? AND s.id=? ORDER BY l.line_number,l.id`,
       businessId,
@@ -481,17 +481,36 @@ export async function readBusinessSaleDetail(
       businessId,
       id,
     ),
+    sql(
+      db,
+      `SELECT c.sale_product_id,c.employee_id,e.employee_name,c.rate_type,c.rate_minor AS rate,c.duration_min
+      FROM sales s JOIN sale_products l ON l.sale_id=s.id
+      JOIN sale_product_commission c ON c.sale_product_id=l.id AND c.business_id=s.business_id AND c.branch_id=s.branch_id
+      LEFT JOIN employee e ON e.business_id=c.business_id AND e.id=c.employee_id
+      WHERE s.business_id=? AND s.id=?
+      ORDER BY c.sale_product_id,c.employee_id,CASE c.rate_type WHEN 'standard_rate' THEN 0 ELSE 1 END`,
+      businessId,
+      id,
+    ),
   ]);
   const sale = sales.results[0];
   if (!sale) missing("Sale");
   const activity = readSaleActivity(String(sale.activity_json || "{}"));
   delete sale.activity_json;
   sale.activity = activity;
+  const assignmentsByLine = new Map<string, Record<string, unknown>[]>();
+  for (const { sale_product_id, ...commission } of commissions.results) {
+    const key = String(sale_product_id);
+    const rows = assignmentsByLine.get(key) ?? [];
+    rows.push(commission);
+    assignmentsByLine.set(key, rows);
+  }
   const normalizedLines: Record<string, unknown>[] = lines.results.map(
     ({ modifiers_json, ...line }) => {
       const modifiers: unknown = JSON.parse(String(modifiers_json));
       return {
         ...line,
+        commissions: assignmentsByLine.get(String(line.id)) ?? [],
         modifiers: Array.isArray(modifiers)
           ? modifiers.filter((value) => value && typeof value === "object")
           : [],
@@ -921,6 +940,7 @@ export async function appendOrderItems(env: Env, deps: PosDependencies, context:
   amounts.total_minor = remaining.length || lines.length ? Math.max(0, amounts.total_minor + sale.split_rounding_minor) : 0;
   if (amounts.total_minor > MAX_AMOUNT) conflict("The bill exceeds the POS amount limit", "AMOUNT_LIMIT");
   const guard = openSaleGuard(openGuard(operating.day, operating.shift), sale, revision);
+  if (lines.length) guardWorkingDaySales(context, operating.day, guard);
   guard.query += " AND EXISTS (SELECT 1 FROM businesses WHERE id=? AND menu_cache_version=?)";
   guard.params.push(context.identity.business_id, context.identity.catalog_version);
   return command.commit(200, guard, [
@@ -930,6 +950,7 @@ export async function appendOrderItems(env: Env, deps: PosDependencies, context:
     sql(context.db, `UPDATE sales SET status='submitted',revision=revision+1,updated_at=?,updated_by=?,receipt_json=json_set(receipt_json,'$.last_item_edit_id',?),
       ${amountColumns.map(c => c + "=?").join(",")} WHERE id=?`, context.now, context.identity.user_id, command.key,
       ...amountColumns.map(c => amounts[c]), id),
+    ...(lines.length ? startSubmittedServiceTimings(context, id) : []),
   ], resultOf(id));
 }
 
@@ -1130,6 +1151,7 @@ export async function saveSale(
   const guard = existing
     ? openSaleGuard(openGuard(day, shift), existing, revision)
     : openGuard(day, shift);
+  if (!existing || lines?.length) guardWorkingDaySales(context, day, guard);
   if (lines) {
     guard.query += " AND EXISTS (SELECT 1 FROM businesses WHERE id=? AND menu_cache_version=?)";
     guard.params.push(identity.business_id, identity.catalog_version);
@@ -1271,6 +1293,8 @@ export async function saveSale(
   }
   if (!lines && (replayedLines || settlement))
     writes.push(...await savedSaleCommissions(context, guard, sale, replayedLines ? body.lines : undefined, settlement != null));
+  if (submit && !settlement && !moving && !merging)
+    writes.push(...startSubmittedServiceTimings(context, sale, { fullOrder: true }));
   if (submit && body.request_bill === true && !existing?.document_number)
     writes.push(issueDocuments(context, "sale", businessDate, [{ id: sale, claim: body.document_claim }], "print_bill"));
   if (merged) writes.push(voidMergedSource(context, guard, merged.source, sale));
@@ -1306,7 +1330,7 @@ async function writeOrderLines(context: PosContext, guard: Guard, sale: string, 
   const session = newId("order");
   const inputs = list(body.lines, "lines", 60);
   const { results: prior } = await sql(db, `SELECT l.id,l.line_key,l.line_number,l.product_id,l.portion_id,l.revenue_group,l.status,l.unit_price_minor,
-    ${saleLineDurationSql("l", "s")} AS service_duration_min
+    l.service_duration_min
     FROM sale_products l JOIN sales s ON s.id=l.sale_id
     WHERE s.id=? AND s.business_id=? AND s.profile_id=?`, sale, identity.business_id, context.profile.id)
     .all<{id:string; line_key:string; line_number:number; product_id:string; portion_id:string|null;
@@ -1346,25 +1370,12 @@ async function writeOrderLines(context: PosContext, guard: Guard, sale: string, 
   }), checkout);
   const serialized = JSON.stringify(snapshots);
   if (new TextEncoder().encode(serialized).length > 384_000) invalid("The bill contains too much product and modifier data");
-  const durations = saleLineDurations(snapshots);
-  // Keep the duration with the bill using its stable line keys and existing JSON storage.
-  const durationWrites: D1PreparedStatement[] = [];
-  if (durations) {
-    const receipt = append
-      ? "json_patch(receipt_json,json_object('service_durations',json(?)))"
-      : "json_set(receipt_json,'$.service_durations',json(?))";
-    durationWrites.push(sql(db, `UPDATE sales SET receipt_json=${receipt} WHERE id=?`,
-      JSON.stringify(durations), sale));
-  } else if (!append && prior.some((line) => line.service_duration_min != null)) {
-    durationWrites.push(sql(db, `UPDATE sales
-      SET receipt_json=json_remove(receipt_json,'$.service_durations') WHERE id=?`, sale));
-  }
   const columns = savedLineColumns.trim().split(/\s+/);
   const insert = [...columns, ...orderColumns.split(" "), "category_id", "category_name"];
   if (append) {
     return [sql(db, `INSERT INTO sale_products(sale_id,${insert.join(",")},modifiers_json)
       SELECT ?,${insert.map(c => `json_extract(value,'$.${c}')`).join(",")},json_extract(value,'$.modifiers')
-      FROM json_each(?)`, sale, serialized), ...durationWrites, ...commissionWrites];
+      FROM json_each(?)`, sale, serialized), ...commissionWrites];
   }
   const voidWrites: D1PreparedStatement[] = [];
   const removedKeys = new Set<string>();
@@ -1403,6 +1414,7 @@ async function writeOrderLines(context: PosContext, guard: Guard, sale: string, 
     }
   }
   const mergeSnapshots = mergedLines.filter((line) => keys.has(String(line.line_key)));
+  const mergedKeysJson = JSON.stringify(mergeSnapshots.map(({ id, line_key }) => ({ id, line_key })));
   return [
     sql(db, `DELETE FROM sale_products WHERE sale_id=? AND status='new'
       AND line_key NOT IN (SELECT value FROM json_each(?))`, sale, JSON.stringify([...keys])),
@@ -1422,9 +1434,14 @@ async function writeOrderLines(context: PosContext, guard: Guard, sale: string, 
       JOIN sale_products destination ON destination.sale_id=? AND destination.line_key=source.value->>'line_key'
       WHERE c.business_id=? AND c.branch_id=?
       ON CONFLICT(sale_product_id,employee_id,rate_type) DO NOTHING`,
-      JSON.stringify(mergeSnapshots.map(({ id, line_key }) => ({ id, line_key }))),
-      sale, identity.business_id, context.profile.branch_id)] : []),
-    ...durationWrites,
+      mergedKeysJson, sale, identity.business_id, context.profile.branch_id),
+      sql(db, `INSERT INTO sale_service_timing
+        (sale_product_id,employee_id,business_id,branch_id,service_started_at,planned_duration_min,service_completed_at)
+        SELECT destination.id,t.employee_id,t.business_id,t.branch_id,t.service_started_at,t.planned_duration_min,t.service_completed_at
+        FROM json_each(?) source JOIN sale_service_timing t ON t.sale_product_id=source.value->>'id'
+        JOIN sale_products destination ON destination.sale_id=? AND destination.line_key=source.value->>'line_key'
+        WHERE t.business_id=? AND t.branch_id=? ON CONFLICT(sale_product_id,employee_id) DO NOTHING`,
+        mergedKeysJson, sale, identity.business_id, context.profile.branch_id)] : []),
     ...commissionWrites,
   ];
 }
@@ -1926,6 +1943,11 @@ export async function importStoreSale(
       conflict("Cancel Print Bill before editing this bill.", "BILL_REQUESTED");
   }
   const guard = openGuard(day, shift);
+  if (!previous || inputs.some(input => {
+    const old = savedLines.find(line => line.line_key === input.line_key);
+    return !old || old.product_id !== input.product_id || old.portion_id !== (input.portion_id ?? null)
+      || Number(input.quantity) > Number(old.quantity) || Number(input.unit_price_minor) > Number(old.unit_price_minor);
+  })) guardWorkingDaySales(context, day, guard);
   guardSaleTypes(guard,identity.business_id,saleType.json);
   guard.query += previous
     ? " AND EXISTS (SELECT 1 FROM sales WHERE id=? AND revision=? AND status=?)"
@@ -2021,6 +2043,8 @@ export async function importStoreSale(
       sql(db, "UPDATE sales SET currency_rounding_minor=?,currency_rounding_rule=? WHERE id=?",
         adjustment, adjustment ? "cash_secondary_v1" : null, id),
       ...await writeOrderLines(context, guard, id, lines, body, taxMode, taxRate, taxRule, merged?.lines, false, status === "paid"),
+      ...(status !== "paid" && !moving && !merging
+        ? startSubmittedServiceTimings(context, id, { fullOrder: true }) : []),
       ...issueRegisterDocument(context, "sale", businessDate, id, body,
         status === "paid" ? "close_order" : status === "bill_requested" ? "print_bill" : "submit"),
       ...(sourceVoid ? [sourceVoid] : []),
@@ -2160,9 +2184,9 @@ async function reverse(context: PosContext, command: Command, original: Sale) {
       ),
       sql(
         db,
-        `INSERT INTO sale_products(id,sale_id,line_number,product_id,revenue_group,product_code,product_name,portion_id,portion_name,category_id,category_name,
+        `INSERT INTO sale_products(id,sale_id,line_number,product_id,revenue_group,product_code,product_name,portion_id,portion_name,service_duration_min,category_id,category_name,
       price_list_id,modifiers_json,quantity,unit_price_minor,${amountColumns.join(",")},note,base_price_override_minor,is_free,price_change_reason,free_reason,discount_bps,discount_note,allow_discount)
-      SELECT 'posl_'||lower(hex(randomblob(16))),?,line_number,product_id,revenue_group,product_code,product_name,portion_id,portion_name,category_id,category_name,
+      SELECT 'posl_'||lower(hex(randomblob(16))),?,line_number,product_id,revenue_group,product_code,product_name,portion_id,portion_name,service_duration_min,category_id,category_name,
         price_list_id,modifiers_json,-quantity,unit_price_minor,${amountReversal},note,base_price_override_minor,is_free,price_change_reason,free_reason,discount_bps,discount_note,allow_discount
       FROM sale_products WHERE sale_id=? AND status<>'void'`,
         sale,

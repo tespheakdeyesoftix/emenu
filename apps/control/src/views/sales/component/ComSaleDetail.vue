@@ -277,6 +277,7 @@
                       .join(" · ")
                   }}
                 </p>
+                <ComSaleAssignedEmployees :employees="assignedEmployees(line)" />
               </article>
             </section>
 
@@ -322,6 +323,7 @@
                 >
                   {{ line.note }}
                 </p>
+                <ComSaleAssignedEmployees :employees="assignedEmployees(line)" />
               </div>
             </details>
 
@@ -477,7 +479,7 @@
               :activity="sale.activity"
               :timezone="timezone"
             />
-            <details class="rounded-xl border border-outline-gray-1 p-4" open>
+            <details class="rounded-xl border border-outline-gray-1 p-4">
               <summary class="cursor-pointer text-base-semibold">
                 {{ t("saleDetail.recordDetails") }}
               </summary>
@@ -619,6 +621,7 @@ import SaleDetailActivity from "./SaleDetailActivity.vue";
 import ComSaleDuplicateWarning from "./ComSaleDuplicateWarning.vue";
 import ComSaleBookingCard from "./ComSaleBookingCard.vue";
 import ComSaleBookingDetail from "./ComSaleBookingDetail.vue";
+import ComSaleAssignedEmployees from "./ComSaleAssignedEmployees.vue";
 import { useSaleBooking } from "../composables/useSaleBooking";
 import { useSalePrint } from "../composables/useSalePrint";
 const props = withDefaults(
@@ -680,6 +683,7 @@ const {
   noteRows,
   recordRows,
   money,
+  assignedEmployees,
   time,
   modifierLabel,
   modifierPrice,

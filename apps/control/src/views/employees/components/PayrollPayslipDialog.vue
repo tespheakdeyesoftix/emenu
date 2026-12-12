@@ -4,13 +4,7 @@
     :title="detail?.payslip.employeeName ?? t('payroll.payslip')"
     size="large"
     mobile-fullscreen
-    :close-on-backdrop="
-      !saving &&
-      !reasonsDirty &&
-      mode !== 'manual' &&
-      mode !== 'advance' &&
-      !commissionCode
-    "
+    :close-on-backdrop="!saving && !reasonsDirty && !nestedDialogOpen"
     @close="requestClose"
   >
     <Alert
@@ -122,9 +116,8 @@
       <PayrollCommissionDialog
         v-if="commissionCode"
         :code="commissionCode"
-        :detail="detail"
-        :saving="saving"
-        :error="error"
+        :run-id="detail.run.id"
+        :payslip-id="detail.payslip.id"
         @close="closeCommission"
       />
 
@@ -184,8 +177,8 @@
               </p>
               <Button
                 v-if="
-                  commissionCodesWithSales.has(line.code) ||
-                  detail.changedCommissionCodes.includes(line.code)
+                  isPayrollCommission(line.code) &&
+                  detail.commissionCodes.includes(line.code)
                 "
                 variant="ghost"
                 size="sm"
@@ -194,7 +187,7 @@
                   t('payroll.viewCommissionSales', { name: lineLabel(line) })
                 "
                 :disabled="saving || Boolean(mode)"
-                @click="commissionCode = line.code"
+                @click="openCommission(line.code)"
                 >{{ t("payroll.viewSales") }}</Button
               >
             </li>
@@ -215,54 +208,28 @@
       </section>
 
       <form
-        v-if="mode && mode !== 'manual' && mode !== 'advance'"
+        v-if="mode === 'refund'"
         id="payslip-edit"
         class="space-y-3 rounded-xl border border-teal-200 bg-teal-50/40 p-4"
         @submit.prevent="submit"
       >
         <h3 class="m-0 text-base font-semibold">
-          {{ t(`payroll.form.${mode}`) }}
+          {{ t("payroll.form.refund") }}
         </h3>
         <Alert v-if="error" theme="red" :title="error" role="alert" />
         <Select
-          v-if="mode === 'refund'"
           v-model="refundDecision"
           :options="refundOptions"
           :label="t('payroll.decision')"
           :disabled="saving"
         />
         <TextInput
-          v-if="mode !== 'payment'"
           v-model="reason"
           :label="t('payroll.reason')"
           maxlength="500"
           required
           :disabled="saving"
         />
-        <template v-else>
-          <p class="m-0 text-sm text-ink-gray-7">
-            {{ t("payroll.paymentHelp") }}
-          </p>
-          <div class="grid gap-2 sm:grid-cols-2">
-            <DateFilter
-              v-model="paidOn"
-              :label="t('payroll.paymentDate')"
-              :disabled="saving"
-            />
-            <Select
-              v-model="method"
-              :options="methodOptions"
-              :label="t('payroll.paymentMethod')"
-              :disabled="saving"
-            />
-          </div>
-          <TextInput
-            v-model="reference"
-            :label="t('payroll.paymentReference')"
-            maxlength="200"
-            :disabled="saving"
-          />
-        </template>
         <div class="flex justify-end gap-2">
           <Button
             type="button"
@@ -273,15 +240,31 @@
           <Button
             type="submit"
             variant="solid"
-            :label="
-              t(mode === 'payment' ? 'payroll.recordPayment' : 'common.save')
-            "
+            :label="t('common.save')"
             :disabled="!canSave"
             :loading="saving"
           />
         </div>
       </form>
 
+      <PayrollRecordPaymentDialog
+        v-if="mode === 'payment'"
+        :today="today"
+        :saving="saving"
+        :error="error"
+        :save="save"
+        @close="mode = ''"
+      />
+
+      <PayrollCancelPaymentDialog
+        v-if="mode === 'cancel-payment'"
+        :revision="detail.run.revision"
+        :payslips="[detail.payslip]"
+        :saving="saving"
+        :error="error"
+        :save="cancelPayment"
+        @close="mode = ''"
+      />
       <PayrollAdvanceRepaymentDialog
         v-if="mode === 'advance'"
         :detail="detail"
@@ -370,7 +353,16 @@
         icon-left="lucide-check"
         :label="t('payroll.recordPayment')"
         :disabled="saving"
-        @click="startPayment"
+        aria-haspopup="dialog"
+        @click="mode = 'payment'"
+      />
+      <Button
+        v-if="canCancelPayment && !mode"
+        theme="red"
+        :label="t('payroll.cancelPayment')"
+        :disabled="detailActionsDisabled"
+        aria-haspopup="dialog"
+        @click="mode = 'cancel-payment'"
       />
     </template>
   </ModalPanel>
@@ -386,13 +378,16 @@ import {
 } from "../../../../../../shared/bookingQuote";
 import {
   isManualPayrollComponent,
+  isPayrollCommission,
+  type PayrollCommissionCode,
   type PayrollComponent,
   type PayrollCurrency,
   type PayrollDraftAction,
   type PayrollLine,
+  type PayrollPaymentInput,
+  type PayrollPaymentCancellationInput,
   type PayrollPayslipDetail,
 } from "../../../../../../shared/employeePayroll";
-import DateFilter from "../../../components/DateFilter.vue";
 import { salaryAdvanceComponentCode } from "../../../../../../shared/employeeSalaryAdvance";
 import ModalPanel from "../../../components/ModalPanel.vue";
 import { formatPosAmount } from "../../../utils/currency";
@@ -405,6 +400,8 @@ import {
 import PayrollCommissionDialog from "./PayrollCommissionDialog.vue";
 import PayrollAdvanceRepaymentDialog from "./PayrollAdvanceRepaymentDialog.vue";
 import PayrollPayslipLine from "./PayrollPayslipLine.vue";
+import PayrollRecordPaymentDialog from "./PayrollRecordPaymentDialog.vue";
+import PayrollCancelPaymentDialog from "./PayrollCancelPaymentDialog.vue";
 
 const props = defineProps<{
   detail?: PayrollPayslipDetail;
@@ -414,33 +411,29 @@ const props = defineProps<{
   readOnly: boolean;
   error: string;
   today: string;
-  save: (
-    input:
-      | PayrollDraftAction
-      | { paidOn: string; method: string; reference: string },
-  ) => Promise<boolean>;
+  save: (input: PayrollDraftAction | PayrollPaymentInput) => Promise<boolean>;
+  cancelPayment: (input: PayrollPaymentCancellationInput) => Promise<boolean>;
 }>();
 const emit = defineEmits<{ close: [] }>();
 const { t } = useI18n();
-const mode = ref<"" | "manual" | "refund" | "payment" | "advance">("");
+const mode = ref<
+  "" | "manual" | "refund" | "payment" | "advance" | "cancel-payment"
+>("");
 const code = ref("");
 const componentLabel = usePayrollComponentLabel();
 const amount = ref("");
 const reason = ref("");
 const reasonDrafts = ref(new Map<string, string>());
 const reasonsDirty = computed(() => reasonDrafts.value.size > 0);
-const commissionCode = ref("");
-const commissionCodesWithSales = computed(
-  () => new Set(props.detail?.commissionDetails.map(({ code }) => code)),
+const commissionCode = ref<PayrollCommissionCode>();
+const nestedDialogOpen = computed(() =>
+  Boolean(commissionCode.value || (mode.value && mode.value !== "refund")),
 );
 const detailActionsDisabled = computed(
   () => props.saving || Boolean(mode.value) || reasonsDirty.value,
 );
 const refundId = ref("");
 const refundDecision = ref("keep");
-const paidOn = ref(props.today);
-const method = ref("bank_transfer");
-const reference = ref("");
 const editable = computed(() =>
   Boolean(
     props.detail?.run.allowedActions?.includes("edit") && !props.readOnly,
@@ -460,6 +453,13 @@ const branchOptions = computed(() =>
     label: isActive ? name : t("employee.inactiveBranch", { name }),
   })),
 );
+const canCancelPayment = computed(() =>
+  Boolean(
+    props.detail?.run.allowedActions?.includes("cancel-payment") &&
+    props.detail.payment &&
+    !props.readOnly,
+  ),
+);
 const componentOptions = computed(() =>
   props.components
     .filter(
@@ -477,12 +477,6 @@ const refundOptions = computed(() =>
     label: t(`payroll.refund.${value}`),
   })),
 );
-const methodOptions = computed(() =>
-  ["bank_transfer", "cash", "other"].map((value) => ({
-    value,
-    label: t(`payroll.methods.${value}`),
-  })),
-);
 const totals = [
   { key: "grossMinor", label: "payroll.gross" },
   { key: "deductionMinor", label: "payroll.deductions" },
@@ -495,8 +489,6 @@ const amountMinor = computed(() =>
   Math.round(Number(amount.value) * factor.value),
 );
 const canSave = computed(() => {
-  if (mode.value === "payment")
-    return Boolean(canPay.value && paidOn.value && method.value);
   if (!editable.value || !reason.value.trim()) return false;
   if (mode.value === "refund") return Boolean(refundId.value);
   if (
@@ -521,12 +513,6 @@ function formatCommissionTotal(line: PayrollLine, currency: PayrollCurrency) {
     currency,
   );
 }
-async function showForm(next: typeof mode.value) {
-  mode.value = next;
-  reason.value = "";
-  await nextTick();
-  document.getElementById("payslip-edit")?.scrollIntoView({ block: "nearest" });
-}
 function setLineReason(line: PayrollLine, value: string) {
   if (value.trim() === (line.reason ?? "")) reasonDrafts.value.delete(line.id);
   else reasonDrafts.value.set(line.id, value);
@@ -544,15 +530,17 @@ async function saveReasons() {
 function requestClose() {
   if (
     !props.saving &&
-    mode.value !== "manual" &&
-    mode.value !== "advance" &&
-    !commissionCode.value &&
+    !nestedDialogOpen.value &&
     (!reasonsDirty.value || window.confirm(t("payroll.discardChanges")))
   )
     emit("close");
 }
 function closeCommission() {
-  if (!props.saving) commissionCode.value = "";
+  commissionCode.value = undefined;
+}
+
+function openCommission(code: string) {
+  if (isPayrollCommission(code)) commissionCode.value = code;
 }
 function startManual() {
   code.value =
@@ -566,16 +554,13 @@ function startManual() {
 function closeManual() {
   if (!props.saving) mode.value = "";
 }
-function startRefund(id: string) {
+async function startRefund(id: string) {
   refundId.value = id;
   refundDecision.value = "keep";
-  void showForm("refund");
-}
-function startPayment() {
-  paidOn.value = props.today;
-  reference.value = "";
-  method.value = "bank_transfer";
-  void showForm("payment");
+  reason.value = "";
+  mode.value = "refund";
+  await nextTick();
+  document.getElementById("payslip-edit")?.scrollIntoView({ block: "nearest" });
 }
 function changeBranch(value: string | number | null | undefined) {
   if (typeof value === "string" && value !== props.detail?.payslip.branchId)
@@ -600,13 +585,6 @@ async function submit() {
         reviewId: refundId.value,
         deduct: refundDecision.value === "deduct",
         reason: note,
-      });
-      break;
-    case "payment":
-      saved = await props.save({
-        paidOn: paidOn.value,
-        method: method.value,
-        reference: reference.value.trim(),
       });
       break;
   }

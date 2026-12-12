@@ -9,6 +9,7 @@ import 'api_endpoint.dart';
 import 'pos_api.dart';
 import 'printer_queue.dart';
 import 'register_authority.dart';
+import 'register_therapists.dart';
 import 'register_database.dart';
 import 'register_history_scope.dart';
 import 'register_shift_reports.dart';
@@ -25,6 +26,7 @@ class StoreHost {
     this.readServerSaleHistory,
     this.requestCustomerDirectory,
     this.syncBookingDrafts,
+    this.syncTherapistTimings,
     this.discoveryName,
     this.onError,
     PrinterQueue? printerQueue,
@@ -52,6 +54,7 @@ class StoreHost {
   final Future<Json> Function(String operatorId, String profileId, Json input)?
   requestCustomerDirectory;
   final void Function(String operatorId, String profileId)? syncBookingDrafts;
+  final void Function(String operatorId, String profileId)? syncTherapistTimings;
   final void Function(Object error)? onError;
   final Future<String?> Function()? discoveryName;
 
@@ -252,6 +255,7 @@ class StoreHost {
         ),
         StoreApiEndpoint.command => await _command(hash, body),
         StoreApiEndpoint.shiftManagement => await _shiftManagement(hash, body),
+        StoreApiEndpoint.therapists => await _therapists(hash),
         _ => throw _notFound,
       };
       response.write(jsonEncode(result));
@@ -747,6 +751,15 @@ class StoreHost {
       };
     }
     return RegisterShiftReports(_db).read(profileId, staff.grant.role, body);
+  }
+
+  Future<Json> _therapists(String hash) async {
+    final staff = await _db.storeStaff(hash);
+    final setup = await _db.installation();
+    if (staff == null || setup == null) throw _unauthorized;
+    final profileId = staff.profileId ?? setup.profileId;
+    syncTherapistTimings?.call(staff.grant.operatorId, profileId);
+    return readRegisterTherapistBoard(_db, profileId, DateTime.now());
   }
 
   Future<Json> _customerDirectory(String hash, Json body) async {

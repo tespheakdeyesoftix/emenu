@@ -21,6 +21,7 @@ import '../../core/register_history_scope.dart';
 import '../../core/pricing.dart';
 import '../../core/register_access.dart';
 import '../../core/register_authority.dart';
+import '../../core/register_therapists.dart';
 import '../../core/register_database.dart';
 import '../../core/register_directory.dart';
 import '../../core/register_network.dart';
@@ -287,6 +288,7 @@ class RegisterController extends GetxController
   Timer? _signInExpiryTimer;
   DateTime? _signInExpiresAt;
   final DateTime Function() _now;
+  @override
   DateTime get currentTime => _now();
   static const _signInLifetime = Duration(hours: 12);
   bool _refreshing = false;
@@ -1349,6 +1351,9 @@ class RegisterController extends GetxController
         return false;
       }
       online.value = true;
+      if (storeOperations && registerSupportsTherapists(context)) {
+        network.syncTherapistTimings(api, active.id, profileId);
+      }
       if (reload != ProfileReload.catalog) shiftRefreshRevision.value++;
       return true;
     });
@@ -2171,6 +2176,19 @@ class RegisterController extends GetxController
       }
     }
     return _readCloudShift(current.id, input);
+  }
+
+  @override
+  Future<Json> readLocalTherapists() async {
+    requirePosMode();
+    final profile = installation.value!.profileId;
+    if (network.isTill) return network.therapists(operator.value!.id);
+    final api = _api;
+    final actor = operator.value;
+    if (storeOperations && api != null && actor != null) {
+      network.syncTherapistTimings(api, actor.id, profile);
+    }
+    return readRegisterTherapistBoard(database, profile, currentTime, branchWide: storeOperations);
   }
 
   Future<Json> _readCloudShift(String operatorId, Json input) async {

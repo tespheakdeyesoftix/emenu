@@ -1,5 +1,5 @@
 import { ref, watch } from "vue";
-import { employeeAttendanceControlPages, employeeSettingsControlPages, type ControlPage } from "../../../../shared/controlPages";
+import { employeeAttendanceControlPages, employeeReportControlPages, employeeSettingsControlPages, type ControlPage } from "../../../../shared/controlPages";
 import {
   controlModules,
   type ControlModule,
@@ -23,6 +23,7 @@ const settingsPages = new Set<ControlPage>([
 export function sectionKind(module: ControlModule, section: ControlPage[]) {
   if (module === "employees") {
     if (employeeAttendanceControlPages.some(page => section.includes(page))) return "attendance";
+    if (section.some(page => employeeReportControlPages.includes(page))) return "reports";
     return section.some(page => employeeSettingsControlPages.includes(page)) ? "settings" : null;
   }
   if (module !== "selling") return null;
@@ -55,6 +56,7 @@ function storedOpen(section: "reports" | "settings" | "attendance", module: "sel
 
 export function useSidebarSections() {
   const reportsOpen = storedOpen("reports");
+  const employeeReportsOpen = storedOpen("reports", "employees");
   const settingsOpen = storedOpen("settings");
   const employeeSettingsOpen = storedOpen("settings", "employees");
   const attendanceOpen = storedOpen("attendance", "employees");
@@ -62,7 +64,7 @@ export function useSidebarSections() {
     const kind = sectionKind(module, section);
     if (kind === "attendance") return attendanceOpen.value;
     return kind === "reports"
-      ? reportsOpen.value
+      ? (module === "employees" ? employeeReportsOpen : reportsOpen).value
       : kind === "settings"
         ? (module === "employees" ? employeeSettingsOpen : settingsOpen).value
         : true;
@@ -70,7 +72,10 @@ export function useSidebarSections() {
   function toggleSection(module: ControlModule, section: ControlPage[]) {
     const kind = sectionKind(module, section);
     if (kind === "attendance") attendanceOpen.value = !attendanceOpen.value;
-    if (kind === "reports") reportsOpen.value = !reportsOpen.value;
+    if (kind === "reports") {
+      const open = module === "employees" ? employeeReportsOpen : reportsOpen;
+      open.value = !open.value;
+    }
     if (kind === "settings") {
       const open = module === "employees" ? employeeSettingsOpen : settingsOpen;
       open.value = !open.value;

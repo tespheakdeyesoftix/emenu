@@ -85,6 +85,7 @@ export const branchChildTables: Record<string, [string, string]> = {
   attendance_shift: ["attendance_id", "attendance"],
   attendance_log: ["attendance_id", "attendance"],
   payroll_payslip_line: ["payslip_id", "payroll_payslip"],
+  payroll_commission_claim: ["payslip_line_id", "payroll_payslip_line"],
   employee_salary_advance_repayment: ["advance_id", "employee_salary_advance"],
 };
 const literal = (value: string) => "'" + value.replaceAll("'", "''") + "'";
@@ -245,7 +246,7 @@ export function branchScopedSql(query: string, access: BranchAccess) {
   for (const [table, [column, parent]] of Object.entries(branchChildTables))
     add(
       table,
-      `${column} IN (SELECT id FROM main.${parent} WHERE business_id=${business} AND branch_id IN (${ids}))`,
+      `${column} IN (SELECT id FROM main.${parent} WHERE ${predicates[parent]})`,
     );
   if (!definitions.length) return query;
   // INDEXED BY names an index on a physical table and cannot target a scoped

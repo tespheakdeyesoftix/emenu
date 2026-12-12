@@ -5,16 +5,15 @@
         :theme="payrollStatusTheme(current.run)"
         :label="t(payrollStatusLabels[current.run.status])"
       />
-      <Button
+      <ResponsiveActionButton
         variant="outline"
-        icon-left="lucide-printer"
-        :aria-label="t('payroll.print')"
+        size="lg"
+        icon="lucide-printer"
+        :label="t('payroll.print')"
         :title="t('payroll.print')"
         :disabled="runActionsBusy"
         @click="printOpen = true"
-      >
-        <span class="hidden sm:inline">{{ t("payroll.print") }}</span>
-      </Button>
+      />
       <Dropdown
         v-if="recalculationActions.length"
         :options="recalculationActions"
@@ -22,16 +21,16 @@
         align="end"
       >
         <template #trigger>
-          <Button
+          <ResponsiveActionButton
             variant="outline"
-            icon-left="lucide-refresh-cw"
+            size="lg"
+            icon="lucide-refresh-cw"
             icon-right="lucide-chevron-down"
-            :aria-label="t('payroll.recalculate')"
+            :label="t('payroll.recalculate')"
             :title="t('payroll.recalculate')"
             :disabled="runActionsBusy"
-          >
-            <span class="hidden sm:inline">{{ t("payroll.recalculate") }}</span>
-          </Button>
+            class="max-lg:[&_.lucide-chevron-down]:hidden"
+          />
         </template>
       </Dropdown>
       <template v-if="runActions.length">
@@ -40,6 +39,7 @@
             v-for="action in runActions"
             :key="action.label"
             :variant="action.primary ? 'solid' : 'outline'"
+            size="lg"
             :icon="action.iconOnly ? action.icon : undefined"
             :icon-left="action.iconOnly ? undefined : action.icon"
             :label="action.iconOnly ? undefined : action.label"
@@ -77,6 +77,7 @@
           <template #trigger>
             <Button
               variant="outline"
+              size="lg"
               icon="lucide-ellipsis"
               :aria-label="t('common.moreActions')"
               :title="t('common.moreActions')"
@@ -142,11 +143,12 @@
       <h2 class="mb-0 mt-2 text-lg font-semibold">
         {{ payrollPeriod(current.run) }}
       </h2>
-      <p
-        v-if="current.run.branchName"
-        class="mb-0 mt-1 text-sm text-ink-gray-6"
-      >
-        {{ current.run.branchName }}
+      <p class="mb-0 mt-1 text-sm text-ink-gray-6">
+        {{
+          [current.run.branchName, payrollRunReference(current.run.id)]
+            .filter(Boolean)
+            .join(" · ")
+        }}
       </p>
     </section>
     <Alert
@@ -173,7 +175,13 @@
       <div
         class="flex flex-wrap items-center justify-between gap-2 border-b border-outline-gray-1 p-4"
       >
-        <h2 class="m-0 text-base font-semibold">{{ t("payroll.payslips") }}</h2>
+        <h2
+          ref="payslipsHeading"
+          tabindex="-1"
+          class="m-0 text-base font-semibold"
+        >
+          {{ t("payroll.payslips") }}
+        </h2>
         <div class="flex flex-wrap items-center gap-2">
           <TextInput
             v-if="current.payslips.length > 8"
@@ -200,6 +208,13 @@
         </div>
       </div>
       <Alert
+        v-if="exportError"
+        theme="red"
+        :title="exportError"
+        class="m-4"
+        role="alert"
+      />
+      <Alert
         v-if="inlineError"
         theme="red"
         :title="inlineError"
@@ -211,6 +226,8 @@
       </p>
       <PayrollRunPayslips
         v-else
+        v-model:selected-payment-ids="selectedPaymentIds"
+        :can-select-payments="canSelectPayments"
         :editing="editing"
         :payslips="visiblePayslips"
         :attendance="attendance.data.value"
@@ -225,11 +242,21 @@
         :busy="loading || saving || slipLoading"
         :grid="grid"
         @open="openSlip"
-        @commission="openSlip"
+        @commission="openCommission"
         @attendance="attendanceSlip = $event"
         @employee="employeeSlip = $event"
       />
     </section>
+    <PayrollPaymentActions
+      v-if="selectedPayments.length || selectedRecordedPayments.length"
+      :unpaid-count="selectedPayments.length"
+      :paid-count="selectedRecordedPayments.length"
+      :loading="loading"
+      :saving="saving"
+      @record="openBulkPayment"
+      @cancel-payment="openBulkCancellation"
+      @clear="clearSelectedPayments"
+    />
   </template>
 
   <PayrollRunsList
@@ -239,7 +266,9 @@
     :error="newOpen ? '' : error"
     :page="page"
     :page-size="pageSize"
+    :filters="runFilters"
     @load="loadLocation"
+    @update:filters="updateRunFilters"
   />
   <div v-else-if="!loading && !current" class="flex flex-wrap gap-2">
     <Button
@@ -291,19 +320,21 @@
       />
     </form>
     <template #footer>
-      <Button
-        :label="t('common.cancel')"
-        :disabled="saving"
-        @click="newOpen = false"
-      />
-      <Button
-        type="submit"
-        form="new-payroll-run"
-        variant="solid"
-        :loading="saving"
-        :disabled="!newRunBranchId"
-        :label="t('payroll.generate')"
-      />
+      <div class="grid w-full grid-cols-2 gap-2 sm:flex sm:justify-end">
+        <Button
+          :label="t('common.cancel')"
+          :disabled="saving"
+          @click="newOpen = false"
+        />
+        <Button
+          type="submit"
+          form="new-payroll-run"
+          variant="solid"
+          :loading="saving"
+          :disabled="!newRunBranchId"
+          :label="t('payroll.generate')"
+        />
+      </div>
     </template>
   </ModalPanel>
 
@@ -386,17 +417,41 @@
 
   <ConfirmDialog
     :open="deleteOpen"
-    :title="t('payroll.deleteRun')"
-    :message="t('payroll.deleteRunHelp')"
+    :title="t(finalizedRunId ? 'payroll.forceDeleteRun' : 'payroll.deleteRun')"
+    :message="
+      t(finalizedRunId ? 'payroll.forceDeleteRunHelp' : 'payroll.deleteRunHelp')
+    "
     confirm-icon="lucide-trash-2"
-    :confirm-label="t('common.delete')"
+    :confirm-label="
+      t(finalizedRunId ? 'payroll.deletePermanently' : 'common.delete')
+    "
+    :confirm-disabled="
+      Boolean(finalizedRunId && deleteConfirmation !== finalizedRunId)
+    "
     :dismiss-label="t('payroll.keepRun')"
     :loading-label="t('common.loading')"
     :busy="saving"
     :error="error"
     @close="deleteOpen = false"
     @confirm="deleteRun"
-  />
+  >
+    <div v-if="finalizedRunId" class="mt-4 space-y-2">
+      <code
+        class="block select-all break-all rounded-lg bg-surface-gray-2 px-3 py-2 text-sm"
+      >
+        {{ finalizedRunId }}
+      </code>
+      <TextInput
+        v-model="deleteConfirmation"
+        :label="t('payroll.confirmRunId')"
+        :disabled="saving"
+        autocomplete="off"
+        :spellcheck="false"
+        variant="outline"
+        size="lg"
+      />
+    </div>
+  </ConfirmDialog>
 
   <PayrollHistoryDialog
     v-if="current && historyOpen"
@@ -411,15 +466,14 @@
   />
 
   <PayrollCommissionDialog
-    v-if="slipOpen && slipCommissionCode"
-    :code="slipCommissionCode"
-    :detail="slip"
-    :loading="slipLoading"
-    :error="slipError"
-    @close="slipOpen = false"
+    v-if="commission && current"
+    :code="commission.code"
+    :run-id="current.run.id"
+    :payslip-id="commission.payslipId"
+    @close="commission = undefined"
   />
   <PayrollPayslipDialog
-    v-else-if="slipOpen"
+    v-if="slipOpen"
     :components="current?.components ?? []"
     :detail="slip"
     :loading="slipLoading"
@@ -428,7 +482,17 @@
     :error="slipError"
     :today="today()"
     :save="saveSlip"
+    :cancel-payment="cancelSlipPayment"
     @close="slipOpen = false"
+  />
+  <PayrollRecordPaymentDialog
+    v-if="bulkPaymentOpen"
+    :today="today()"
+    :saving="saving"
+    :error="bulkPaymentError"
+    :payslips="selectedPayments"
+    :save="recordSelectedPayments"
+    @close="bulkPaymentOpen = false"
   />
   <PayrollAttendanceDialog
     v-if="current && attendanceSlip"
@@ -436,6 +500,15 @@
     :payslip="attendanceSlip"
     @close="attendanceSlip = undefined"
     @adjusted="attendance.load"
+  />
+  <PayrollCancelPaymentDialog
+    v-if="bulkCancellationOpen && current"
+    :revision="current.run.revision"
+    :payslips="selectedRecordedPayments"
+    :saving="saving"
+    :error="paymentCancellationError"
+    :save="cancelSelectedPayments"
+    @close="bulkCancellationOpen = false"
   />
   <PayrollEmployeeDialog
     v-if="employeeSlip"
@@ -457,12 +530,24 @@ import {
   Textarea,
   TextInput,
 } from "frappe-ui";
-import { computed, onMounted, onScopeDispose, ref, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onScopeDispose,
+  ref,
+  useTemplateRef,
+  watch,
+} from "vue";
 import { useI18n } from "vue-i18n";
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from "vue-router";
-import type {
-  PayrollDecision,
-  PayrollPayslip,
+import {
+  isPayrollCommission,
+  type PayrollCommissionCode,
+  type PayrollDecision,
+  type PayrollPaymentInput,
+  type PayrollPaymentCancellationInput,
+  type PayrollPayslip,
 } from "../../../../../shared/employeePayroll";
 import ConfirmDialog from "../../components/ConfirmDialog.vue";
 import ModalPanel from "../../components/ModalPanel.vue";
@@ -475,7 +560,12 @@ import PayrollCommissionDialog from "./components/PayrollCommissionDialog.vue";
 import PayrollEmployeeDialog from "./components/PayrollEmployeeDialog.vue";
 import PayrollHistoryDialog from "./components/PayrollHistoryDialog.vue";
 import PayrollPrintDialog from "./components/PayrollPrintDialog.vue";
+import PayrollPaymentActions from "./components/PayrollPaymentActions.vue";
 import PayrollPayslipDialog from "./components/PayrollPayslipDialog.vue";
+import PayrollRecordPaymentDialog from "./components/PayrollRecordPaymentDialog.vue";
+import PayrollCancelPaymentDialog from "./components/PayrollCancelPaymentDialog.vue";
+import { usePayrollPaymentSelection } from "./composables/usePayrollPaymentSelection";
+import { usePayrollExport } from "./composables/usePayrollExport";
 import PayrollRunPayslips from "./components/PayrollRunPayslips.vue";
 import PayrollRunsList from "./components/PayrollRunsList.vue";
 import PayrollRunSummary from "./components/PayrollRunSummary.vue";
@@ -484,7 +574,7 @@ import {
   payrollStatusLabels,
   useEmployeePayroll,
 } from "./composables/useEmployeePayroll";
-import { payrollStatusTheme } from "./payrollPresentation";
+import { payrollRunReference, payrollStatusTheme } from "./payrollPresentation";
 
 const { t, locale } = useI18n();
 const {
@@ -496,21 +586,27 @@ const {
   payrollId,
   slip,
   slipOpen,
-  slipCommissionCode,
   error,
   slipError,
+  bulkPaymentError,
+  paymentCancellationError,
   inlineError,
   loading,
   saving,
   slipLoading,
   page,
   pageSize,
+  runFilters,
+  updateRunFilters,
   today,
   loadLocation,
   navigatePayroll,
   saveRun,
   openSlip,
   saveSlip,
+  saveRunPayments,
+  cancelRunPayments,
+  cancelSlipPayment,
   recalculatePayslipSalary,
   grid,
   discardComponents,
@@ -519,8 +615,23 @@ const {
 const newOpen = ref(false);
 const confirmOpen = ref(false);
 const deleteOpen = ref(false);
+const deleteConfirmation = ref("");
+const finalizedRunId = computed(() =>
+  current.value?.run.finalizedAt ? current.value.run.id : "",
+);
 const historyOpen = ref(false);
 const printOpen = ref(false);
+const bulkPaymentOpen = ref(false);
+const bulkCancellationOpen = ref(false);
+const payslipsHeading = useTemplateRef<HTMLHeadingElement>("payslipsHeading");
+const {
+  selectedPaymentIds,
+  canSelectPayments,
+  selectedPayments,
+  selectedRecordedPayments,
+  clearPaymentSelection,
+} = usePayrollPaymentSelection(current, () => store.isReadOnly);
+const commission = ref<{ payslipId: string; code: PayrollCommissionCode }>();
 const reviewInfo = {
   submit: {
     label: "payroll.submitForApproval",
@@ -576,8 +687,14 @@ const recalculationLabel = computed(
 const employeeSlip = ref<PayrollPayslip>();
 const attendanceSlip = ref<PayrollPayslip>();
 const { dirty: editing, changes: gridChanges } = grid;
+const { exporting, exportError, exportExcel } = usePayrollExport({
+  payroll: () => current.value,
+  attendance: () => attendance.data.value,
+  blocked: () =>
+    saving.value || loading.value || editing.value || attendance.loading.value,
+});
 const runActionsBusy = computed(
-  () => saving.value || loading.value || editing.value,
+  () => saving.value || loading.value || editing.value || exporting.value,
 );
 const editablePayroll = computed(() => {
   const payroll = current.value;
@@ -653,6 +770,15 @@ const managementActions = computed(() => {
   if (!run) return [];
   const actions = store.isReadOnly ? [] : (run.allowedActions ?? []);
   return [
+    {
+      label: t("payroll.exportExcel"),
+      icon: "lucide-file-spreadsheet",
+      disabled:
+        runActionsBusy.value ||
+        attendance.loading.value ||
+        !current.value?.payslips.length,
+      onClick: exportExcel,
+    },
     ...(["withdraw", "request-changes", "revoke-approval", "cancel"] as const)
       .filter((action) => actions.includes(action))
       .map((action) => ({
@@ -667,13 +793,18 @@ const managementActions = computed(() => {
         historyOpen.value = true;
       },
     },
-    ...(actions.includes("delete")
+    ...(actions.includes("delete") || actions.includes("force-delete")
       ? [
           {
-            label: t("common.delete"),
+            label: t(
+              actions.includes("force-delete")
+                ? "payroll.forceDeleteRun"
+                : "common.delete",
+            ),
             icon: "lucide-trash-2",
             onClick: () => {
               error.value = "";
+              deleteConfirmation.value = "";
               deleteOpen.value = true;
             },
           },
@@ -715,6 +846,36 @@ const visiblePayslips = computed(() => {
       `${employeeName} ${employeeCode}`.toLowerCase().includes(query),
   );
 });
+async function clearSelectedPayments() {
+  selectedPaymentIds.value = [];
+  await nextTick();
+  payslipsHeading.value?.focus({ preventScroll: true });
+}
+
+function openBulkPayment() {
+  bulkPaymentError.value = "";
+  bulkPaymentOpen.value = true;
+}
+
+async function recordSelectedPayments(input: PayrollPaymentInput) {
+  const ids = selectedPayments.value.map(({ id }) => id);
+  const success = await saveRunPayments(ids, input);
+  if (success) clearPaymentSelection(ids);
+  return success;
+}
+
+function openBulkCancellation() {
+  paymentCancellationError.value = "";
+  bulkCancellationOpen.value = true;
+}
+
+async function cancelSelectedPayments(input: PayrollPaymentCancellationInput) {
+  const ids = selectedRecordedPayments.value.map(({ id }) => id);
+  const success = await cancelRunPayments(ids, input);
+  if (success) clearPaymentSelection(ids);
+  return success;
+}
+
 function startRun() {
   error.value = "";
   chosenBranchId.value = "";
@@ -728,7 +889,14 @@ function actionLabel(action: keyof typeof reviewInfo) {
   );
 }
 async function deleteRun() {
-  if (await saveRun("delete")) deleteOpen.value = false;
+  const id = finalizedRunId.value;
+  if (id && deleteConfirmation.value !== id) return;
+  if (
+    await saveRun("delete", {
+      confirmationId: id ? deleteConfirmation.value : undefined,
+    })
+  )
+    deleteOpen.value = false;
 }
 function openReview(action: keyof typeof reviewInfo) {
   error.value = "";
@@ -738,7 +906,7 @@ function openReview(action: keyof typeof reviewInfo) {
 async function saveReview() {
   const action = reviewAction.value;
   if (!action || (noteRequired.value && !reviewNote.value.trim())) return;
-  if (await saveRun(action, undefined, reviewNote.value.trim())) {
+  if (await saveRun(action, { note: reviewNote.value.trim() })) {
     reviewAction.value = null;
     if (action === "submit") approvalShareOpen.value = true;
   }
@@ -760,8 +928,7 @@ async function generate() {
   if (
     branchId &&
     (await saveRun("create", {
-      month: `${year.value}-${month.value}`,
-      branchId,
+      period: { month: `${year.value}-${month.value}`, branchId },
     }))
   ) {
     newOpen.value = false;
@@ -771,15 +938,25 @@ async function finalize() {
   if (await saveRun("finalize")) confirmOpen.value = false;
 }
 
+function openCommission(payslipId: string, code: string) {
+  if (isPayrollCommission(code)) commission.value = { payslipId, code };
+}
+
 watch(payrollId, () => {
   search.value = "";
   reviewAction.value = null;
   historyOpen.value = printOpen.value = false;
   employeeSlip.value = undefined;
   attendanceSlip.value = undefined;
+  commission.value = undefined;
+  selectedPaymentIds.value = [];
+  bulkPaymentOpen.value = false;
+  bulkCancellationOpen.value = false;
+  exportError.value = "";
   approvalShareOpen.value = false;
   recalculation.value = null;
   newOpen.value = confirmOpen.value = deleteOpen.value = false;
+  deleteConfirmation.value = "";
 });
 function allowNavigation() {
   return (

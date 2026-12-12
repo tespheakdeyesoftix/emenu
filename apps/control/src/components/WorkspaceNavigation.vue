@@ -11,7 +11,7 @@
       @click="reopenSubmenu"
     />
 
-    <SidebarRail class="!w-[84px] !px-2 !py-0 border-r border-outline-gray-1">
+    <SidebarRail class="!w-24 !px-2 !py-0 border-r border-outline-gray-1">
       <div
         class="grid h-[72px] w-full shrink-0 place-items-center border-b border-outline-gray-1"
       >
@@ -35,26 +35,27 @@
       </SidebarRailItem>
       <nav
         :aria-label="t('shell.workspace')"
-        class="min-h-0 w-full flex-1 space-y-1 overflow-y-auto overscroll-contain py-3"
+        class="min-h-0 w-full flex-1 space-y-1 overflow-y-auto overscroll-contain py-3 [scrollbar-width:thin]"
       >
         <SidebarRailItem
           v-for="group in visibleGroups"
           :id="`workspace-group-${group.id}`"
           :key="group.id"
-          :label="t(`nav.groups.${group.id}`)"
+          :label="railLabel(group.id)"
+          :description="railLabelKeys[group.id] ? t(`nav.groups.${group.id}`) : undefined"
           variant="ghost"
           :active="activeGroupId === group.id"
-          class="!h-12 !w-full flex-col gap-1"
+          class="!h-auto !min-h-12 !w-full flex-col gap-1 px-1 py-2"
           :aria-expanded="openGroupId === group.id"
           :aria-controls="
             openGroupId === group.id ? 'workspace-submenu' : undefined
           "
           @click="toggleGroup(group.id)"
         >
-          <component :is="group.icon" :size="18" aria-hidden="true" />
-          <span class="max-w-full truncate px-0.5 text-xs-medium">{{
-            t(`nav.groups.${group.id}`)
-          }}</span>
+          <component :is="group.icon" :size="18" class="shrink-0" aria-hidden="true" />
+          <span class="max-w-full text-center text-xs-medium leading-snug [overflow-wrap:anywhere]">
+            {{ railLabel(group.id) }}
+          </span>
         </SidebarRailItem>
       </nav>
       <div
@@ -136,6 +137,8 @@
                 :icon="pageNavigation[page].icon"
                 :label="t(page === 'menus' && openGroup.id === 'menu' ? 'nav.menuPage' : `nav.${page}`)"
                 class="!h-9"
+                @pointerenter="preloadPage(page, openGroup.id, $event)"
+                @focusin="preloadPage(page, openGroup.id)"
               />
             </template>
             </SidebarSection>
@@ -164,9 +167,10 @@ import BookingSidebarLinks from "../views/bookings/BookingSidebarLinks.vue";
 import SidebarSection from "./SidebarSection.vue";
 import { useSidebarSections } from "../composables/useSidebarSections";
 import { useI18n } from "vue-i18n";
-import { useRoute } from "vue-router";
+import { loadRouteLocation, useRoute, useRouter } from "vue-router";
 import { Search } from "lucide-vue-next";
 import type { ControlModule } from "../../../../shared/controlNavigation";
+import type { ControlPage } from "../../../../shared/controlPages";
 import { useWorkspaceNavigation, workspacePageRoute } from "../composables/useWorkspaceNavigation";
 import { useAdminStore } from "../stores/admin";
 import BrandMark from "./BrandMark.vue";
@@ -180,9 +184,23 @@ const emit = defineEmits<{ openAccount: []; openSearch: [] }>();
 const { t, locale } = useI18n();
 const searchText = computed(() => workspaceSearchText[locale.value === "km" ? "km" : "en"]);
 const route = useRoute();
+const router = useRouter();
 const store = useAdminStore();
 const { sectionKind, sectionOpen, toggleSection } = useSidebarSections();
 const businessName = computed(() => store.business.name || "Angkor eMenu");
+const railLabelKeys: Partial<Record<ControlModule, string>> = {
+  products: "nav.products",
+  employees: "nav.railEmployees",
+};
+
+function railLabel(id: ControlModule) {
+  return t(railLabelKeys[id] ?? `nav.groups.${id}`);
+}
+
+function preloadPage(page: ControlPage, group: ControlModule, pointer?: PointerEvent) {
+  if (pointer?.pointerType === "touch" || route.name === page) return;
+  void loadRouteLocation(router.resolve(workspacePageRoute(page, group))).catch(() => undefined);
+}
 
 const { visibleGroups, activeGroupId, pageNavigation } = useWorkspaceNavigation();
 const defaultGroupId = computed(

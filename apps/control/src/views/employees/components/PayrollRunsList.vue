@@ -1,5 +1,36 @@
 <template>
-  <section class="card overflow-hidden" :aria-busy="loading">
+  <section class="card p-4 sm:p-5" :aria-label="t('payroll.filters')">
+    <div
+      class="grid items-center gap-2.5 min-[360px]:grid-cols-2 lg:flex lg:flex-wrap"
+    >
+      <Select
+        v-for="field in filterFields"
+        :key="field.key"
+        :model-value="filters[field.key]"
+        :options="field.options"
+        :aria-label="field.label"
+        size="lg"
+        variant="outline"
+        class="w-full min-w-0 lg:w-48"
+        @update:model-value="
+          emit('update:filters', {
+            ...filters,
+            [field.key]: String($event ?? ''),
+          })
+        "
+      />
+      <Button
+        variant="ghost"
+        size="lg"
+        class="justify-self-start lg:ms-auto"
+        icon-left="lucide-rotate-ccw"
+        :label="t('pages.orders.clearFilters')"
+        :disabled="!hasFilters"
+        @click="emit('update:filters', { month: '', branchId: '', status: '' })"
+      />
+    </div>
+  </section>
+  <section class="card mt-5 overflow-hidden" :aria-busy="loading">
     <LoadingText
       v-if="loading"
       :text="t('common.loading')"
@@ -31,7 +62,7 @@
         <Banknote :size="26" aria-hidden="true" />
       </div>
       <h2 class="m-0 text-lg font-semibold text-ink-gray-9">
-        {{ t("payroll.noRuns") }}
+        {{ t(hasFilters ? "payroll.noMatchingRuns" : "payroll.noRuns") }}
       </h2>
     </div>
     <div v-else class="overflow-x-auto" :class="{ 'opacity-60': loading }">
@@ -44,12 +75,15 @@
         class="!w-full !min-w-[47rem] p-2 [&_a:focus-visible]:outline [&_a:focus-visible]:outline-2 [&_a:focus-visible]:-outline-offset-2 [&_a:focus-visible]:outline-outline-gray-4"
       >
         <template #cell="{ column, row }">
-          <span
+          <div
             v-if="column.key === 'periodStart'"
             class="font-medium tabular-nums"
           >
             {{ payrollPeriod(row) }}
-          </span>
+            <div class="text-xs font-normal text-ink-gray-6">
+              {{ payrollRunReference(row.id) }}
+            </div>
+          </div>
           <span
             v-else-if="column.key === 'branchName'"
             class="block truncate"
@@ -111,14 +145,19 @@
 </template>
 
 <script setup lang="ts">
-import { Alert, Badge, Button, LoadingText } from "frappe-ui";
+import { Alert, Badge, Button, LoadingText, Select } from "frappe-ui";
 import { Banknote } from "lucide-vue-next";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import type { PayrollRunList } from "../../../../../../shared/employeePayroll";
+import {
+  payrollRunStatuses,
+  type PayrollRunFilters,
+  type PayrollRunList,
+} from "../../../../../../shared/employeePayroll";
 import ResponsiveListView from "../../../components/ResponsiveListView.vue";
 import {
   payrollPeriod,
+  payrollRunReference,
   payrollStatusLabels,
   payrollStatusTheme,
 } from "../payrollPresentation";
@@ -129,10 +168,61 @@ const props = defineProps<{
   error: string;
   page: number;
   pageSize: number;
+  filters: PayrollRunFilters;
 }>();
-const emit = defineEmits<{ load: [page: number] }>();
-const { n, t } = useI18n();
+const emit = defineEmits<{
+  load: [page: number];
+  "update:filters": [filters: PayrollRunFilters];
+}>();
+const { locale, n, t } = useI18n();
 const runs = computed(() => props.list?.runs ?? []);
+const hasFilters = computed(() => Object.values(props.filters).some(Boolean));
+const filterFields = computed(() => {
+  const formatMonth = new Intl.DateTimeFormat(locale.value, {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  const branches = props.list?.filterBranches ?? props.list?.branches ?? [];
+  const fields: {
+    key: keyof PayrollRunFilters;
+    label: string;
+    options: { value: string; label: string }[];
+  }[] = [
+    {
+      key: "month",
+      label: t("payroll.month"),
+      options: [
+        { value: "", label: t("payroll.allMonths") },
+        ...(props.list?.months ?? []).map((month) => ({
+          value: month,
+          label: formatMonth.format(new Date(`${month}-01T00:00:00Z`)),
+        })),
+      ],
+    },
+  ];
+  if (branches.length > 1)
+    fields.push({
+      key: "branchId",
+      label: t("employee.branch"),
+      options: [
+        { value: "", label: t("payroll.allBranches") },
+        ...branches.map(({ id, name }) => ({ value: id, label: name })),
+      ],
+    });
+  fields.push({
+    key: "status",
+    label: t("employee.status"),
+    options: [
+      { value: "", label: t("pages.orders.allStatuses") },
+      ...payrollRunStatuses.map((status) => ({
+        value: status,
+        label: t(payrollStatusLabels[status]),
+      })),
+    ],
+  });
+  return fields;
+});
 const columns = computed(() => [
   {
     key: "periodStart",

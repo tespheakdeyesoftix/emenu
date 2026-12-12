@@ -1,5 +1,7 @@
 import { registerAssignmentEmployeePhoto, registerEmployeeAssignment } from "./saleCommissionStorage";
+import { workingDayLimitStatus, workingDayTimeSettings } from "../../../shared/workingDayLimits";
 import { readTherapistBoard, readTherapistCommissions } from "./therapistBoard";
+import { changeSaleServiceTiming } from "./saleServiceTiming";
 import { enableRegisterTable, manageRegisterTable, readDisabledRegisterTables } from "./posTableManagement";
 import {posBookings} from "./posBookings";
 import { branchScopedEnvironment } from "./branchAccess";
@@ -598,6 +600,7 @@ export function registerConfig(profile: PosProfile): ProfileConfig {
   // still be waiting for outstanding orders and shifts to close.
   return {
     ...active,
+    ...workingDayTimeSettings({ ...active, ...pending }),
     catalog_mode: pending.catalog_mode,
     selected_ids: pending.selected_ids ?? null,
     default_menu_id: pending.default_menu_id ?? null,
@@ -876,6 +879,7 @@ export async function handlePosApi(
           ...settings,
           config: {
             ...settings.config,
+            ...workingDayTimeSettings(context.config),
             receipt_logo_url: identity.business_logo_url,
             catalog_mode: context.config.catalog_mode,
             selected_ids: context.config.selected_ids ?? null,
@@ -973,6 +977,7 @@ export async function handlePosApi(
           customer_credit: true,
         },
         ...current,
+        working_day_limits: workingDayLimitStatus(context.config, current.working_day, context.now),
       });
     }
     if (path === "/devices") {
@@ -1022,6 +1027,10 @@ export async function handlePosApi(
       return (tableManagement[2] ? request.method === "GET" : ["PUT", "DELETE"].includes(request.method))
         ? await manageRegisterTable(context, request, tableManagement[1], readOnly)
         : methodNotAllowed();
+    const timing = path.match(/^\/therapists\/([a-zA-Z0-9_-]{1,80})\/service-timing\/(start|finish)$/);
+    if (timing) return request.method === "POST"
+      ? await changeSaleServiceTiming(context, request, timing[1], timing[2] === "start" ? "start" : "finish", readOnly)
+      : methodNotAllowed();
     const therapist = path.match(/^\/therapists\/([a-zA-Z0-9_-]{1,80})\/commissions$/);
     if (path === "/therapists" || therapist) {
       if (request.method !== "GET") return methodNotAllowed();
@@ -1031,7 +1040,7 @@ export async function handlePosApi(
       };
       return therapist
         ? respond(await readTherapistCommissions(context, storeDay, therapist[1]))
-        : respond(await readTherapistBoard(context, storeDay));
+        : respond(await readTherapistBoard(context, storeDay, !readOnly));
     }
     if (path === "/employee-assignments") {
       if (request.method !== "GET") return methodNotAllowed();

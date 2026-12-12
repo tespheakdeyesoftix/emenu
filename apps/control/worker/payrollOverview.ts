@@ -47,8 +47,8 @@ function monthOffset(start: string, offset: number) {
   return date.toISOString().slice(0, 10);
 }
 
-// Existing runs contribute their saved lines. Only branches without a run use live inputs.
-const forecast = `WITH forecast AS (
+// Branches without a run use live salary and advance inputs. Commission estimates also cover existing runs.
+const forecast = `WITH uncovered_branches AS (
   SELECT '' AS id,b.business_id,b.id AS branch_id,?4 AS period_start,?5 AS period_end,
     ?6 AS settlement_start,?7 AS settlement_end
   FROM branches b WHERE b.business_id=?1 AND b.is_active=1 AND (?3 IS NULL OR b.id=?3)
@@ -91,18 +91,28 @@ export async function employeePayrollOverview(
       `${forecast}
       SELECT e.id AS employeeId,r.branch_id AS branchId,coalesce(e.basic_salary_currency,b.currency) AS currency,
         e.basic_salary AS basicMinor
-      FROM forecast r JOIN employee e ON e.business_id=r.business_id AND e.primary_branch_id=r.branch_id
+      FROM uncovered_branches r JOIN employee e ON e.business_id=r.business_id AND e.primary_branch_id=r.branch_id
       JOIN businesses b ON b.id=r.business_id
       WHERE e.basic_salary IS NOT NULL AND ${payrollBaseEligible}`,
       ...forecastScope,
     ),
     sql(
       db,
-      `${forecast}, eligible AS (${selectEligibleCommissions("forecast")})
-      SELECT c.employeeId,c.earningBranchId AS branchId,c.originalMinor,c.originalCurrency,c.exchangeRate,c.code,
-        coalesce(e.basic_salary_currency,b.currency) AS currency,count(*) AS quantity
+      `${forecast}, forecast AS (
+        SELECT id,business_id,branch_id,period_start,period_end,settlement_start,settlement_end FROM uncovered_branches
+        UNION ALL
+        SELECT r.id,r.business_id,r.branch_id,r.period_start,r.period_end,r.settlement_start,r.settlement_end
+        FROM payroll_run r WHERE r.business_id=?1 AND r.period_start=?4 AND r.cancelled_at IS NULL
+          AND (?3 IS NULL OR r.branch_id=?3 OR r.branch_id IS NULL)
+          AND ${payrollBranchAccess("r.business_id", "r.branch_id", "?2")}
+      ), eligible AS (${selectEligibleCommissions("forecast")})
+      SELECT c.employeeId,coalesce(p.branch_id,c.earningBranchId) AS branchId,c.originalMinor,c.originalCurrency,c.exchangeRate,c.code,
+        coalesce(p.currency,e.basic_salary_currency,b.currency) AS currency,count(*) AS quantity
       FROM eligible c JOIN employee e ON e.business_id=?1 AND e.id=c.employeeId JOIN businesses b ON b.id=e.business_id
-      GROUP BY c.employeeId,c.earningBranchId,c.originalMinor,c.originalCurrency,c.exchangeRate,c.code`,
+      LEFT JOIN payroll_payslip p ON p.business_id=e.business_id AND p.run_id=c.runId AND p.employee_id=c.employeeId
+      WHERE ?3 IS NULL OR coalesce(p.branch_id,c.earningBranchId)=?3
+      GROUP BY c.employeeId,coalesce(p.branch_id,c.earningBranchId),c.originalMinor,c.originalCurrency,c.exchangeRate,c.code,
+        coalesce(p.currency,e.basic_salary_currency,b.currency)`,
       ...forecastScope,
     ),
     sql(
@@ -111,7 +121,7 @@ export async function employeePayrollOverview(
       SELECT a.employee_id AS employeeId,a.branch_id AS branchId,a.currency,
         a.amount_minor-coalesce((SELECT sum(rep.amount_minor) FROM employee_salary_advance_repayment_status rep
           WHERE rep.business_id=a.business_id AND rep.advance_id=a.id AND rep.status<>'cancelled'),0) AS balance
-      FROM forecast r JOIN employee_salary_advance a ON a.business_id=r.business_id AND a.branch_id=r.branch_id
+      FROM uncovered_branches r JOIN employee_salary_advance a ON a.business_id=r.business_id AND a.branch_id=r.branch_id
       WHERE a.advanced_on<r.period_end
     ) SELECT employeeId,branchId,currency,sum(balance) AS availableMinor
       FROM balances WHERE balance>0 GROUP BY employeeId,branchId,currency`,
@@ -120,7 +130,7 @@ export async function employeePayrollOverview(
     sql(
       db,
       `WITH scoped AS (
-      SELECT r.period_start AS month,p.id,p.currency,p.net_minor
+      SELECT r.period_start AS month,r.finalized_at,p.id,p.currency,p.net_minor
       FROM payroll_run r JOIN payroll_payslip p ON p.business_id=r.business_id AND p.run_id=r.id
       WHERE r.business_id=?1 AND (?3 IS NULL OR p.branch_id=?3)
         AND ${payrollBranchAccess("r.business_id", "r.branch_id", "?2")}
@@ -132,7 +142,9 @@ export async function employeePayrollOverview(
         coalesce(sum(CASE WHEN l.component_code='${salaryAdvanceComponentCode}' THEN l.amount ELSE 0 END),0) AS advanceMinor,
         NULL AS netMinor
       FROM scoped p LEFT JOIN (
-        SELECT l.payslip_id,l.component_code,CASE WHEN l.is_reduction=1 THEN -l.amount_minor ELSE l.amount_minor END AS amount
+        SELECT l.payslip_id,l.component_code,CASE
+          WHEN l.source='commission_total' AND current.finalized_at IS NULL THEN l.legacy_commission_minor
+          WHEN l.is_reduction=1 THEN -l.amount_minor ELSE l.amount_minor END AS amount
         FROM scoped current JOIN payroll_payslip_line l ON l.business_id=?1 AND l.payslip_id=current.id
         WHERE current.month=?4
       ) l ON l.payslip_id=p.id

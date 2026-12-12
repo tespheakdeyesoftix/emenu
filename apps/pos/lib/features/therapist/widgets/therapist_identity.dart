@@ -111,7 +111,9 @@ class TherapistIdentity extends StatelessWidget {
                           ),
                           Flexible(
                             child: Text(
-                              (therapist.assigned
+                              (therapist.inService
+                                      ? 'therapist_in_service'
+                                      : therapist.assigned
                                       ? 'therapist_assigned'
                                       : 'therapist_available')
                                   .tr,

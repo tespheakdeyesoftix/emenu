@@ -75,6 +75,17 @@ export function saleDraftFromRecord(saved: SaleFormRecord): SaleFormDraft {
       productCode: line.product_code,
       portionId: line.portion_id || "",
       portionName: line.portion_name,
+      requireSelectEmployee: Boolean(line.require_select_employee),
+      serviceDurationMin: line.service_duration_min ?? null,
+      commissions: line.commissions?.map((commission) => ({
+        employeeId: commission.employee_id,
+        employeeName: commission.employee_name || "",
+        rateType: commission.rate_type,
+        amount: saleInputAmount(commission.rate, saved.currency),
+        durationMin:
+          commission.duration_min ?? line.service_duration_min ?? null,
+        note: commission.note,
+      })),
       unit: line.unit || "",
       quantity: line.quantity,
       price: saleInputAmount(
@@ -119,6 +130,7 @@ export function cloneSaleDraft(
       ...line,
       key: crypto.randomUUID(),
       modifierIds: [...line.modifierIds],
+      commissions: line.commissions?.map((row) => ({ ...row })),
       orderedAt: undefined,
       orderSession: undefined,
     })),

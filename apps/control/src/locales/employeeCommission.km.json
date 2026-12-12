@@ -1,0 +1,43 @@
+{
+  "title": "របាយការណ៍សង្ខេបកម្រៃជើងសាបុគ្គលិក",
+  "breakdown": "កម្រៃជើងសាតាមបុគ្គលិក",
+  "empty": "គ្មានកម្រៃជើងសាត្រូវនឹងតម្រងទាំងនេះ",
+  "trend": "ចំណូល និងកម្រៃជើងសា",
+  "employeeCount": "បុគ្គលិក {count} នាក់",
+  "employee": "បុគ្គលិក",
+  "selectKpis": "បង្ហាញ / លាក់កាតសង្ខេប",
+  "columns": "ជួរឈរកម្រៃជើងសា",
+  "kpis": {
+    "today": "កម្រៃជើងសាថ្ងៃនេះ",
+    "monthToDate": "កម្រៃជើងសាពីដើមខែដល់ថ្ងៃនេះ",
+    "unpaid": "កម្រៃជើងសាមិនទាន់បើក",
+    "allOutstanding": "សរុបនៅជំពាក់"
+  },
+  "metrics": {
+    "employees": "បុគ្គលិក",
+    "sessions": "វគ្គសេវា",
+    "minutes": "ម៉ោង",
+    "standard_minor": "ធម្មតា",
+    "overtime_minor": "បន្ថែមម៉ោង",
+    "commission_minor": "កម្រៃជើងសា",
+    "service_minor": "ចំណូលសេវា",
+    "included_minor": "ក្នុងប្រាក់បៀវត្ស",
+    "pending_minor": "រង់ចាំ"
+  },
+  "detail": {
+    "open": "មើលកម្រៃជើងសារបស់ {employee}",
+    "rates": "ប្រភេទកម្រៃជើងសា",
+    "layout": "ទម្រង់បង្ហាញ",
+    "all": "ទាំងអស់",
+    "cards": "កាត",
+    "table": "តារាង",
+    "service": "សេវា",
+    "created": "បានបង្កើត",
+    "portion": "ជម្រើស",
+    "duration": "រយៈពេល",
+    "commission": "កម្រៃជើងសា",
+    "payroll": "ប្រាក់បៀវត្ស",
+    "type": "ប្រភេទ",
+    "minutes": "{count} នាទី"
+  }
+}

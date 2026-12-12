@@ -11,9 +11,15 @@ extension TherapistMethods on TherapistController {
       scope = next;
       unawaited(loadBoard());
     });
+    _billsWatcher = ever(service.register.heldBills, (_) {
+      if (service.scope?.storeOperations == true ||
+          !service.register.online.value) {
+        unawaited(loadBoard());
+      }
+    });
     unawaited(loadBoard());
     _timer = Timer.periodic(
-      const Duration(seconds: 30),
+      Duration(seconds: scope?.storeOperations == true ? 5 : 30),
       (_) => unawaited(loadBoard()),
     );
   }
@@ -23,18 +29,20 @@ extension TherapistMethods on TherapistController {
     _timer = null;
     _scopeWatcher?.dispose();
     _scopeWatcher = null;
+    _billsWatcher?.dispose();
+    _billsWatcher = null;
     _request++;
     _loadingScope = null;
   }
 
-  Future<void> loadBoard() async {
+  Future<void> loadBoard({bool force = false}) async {
     final scope = service.scope;
     if (scope == null) {
       failed.value = true;
       loading.value = false;
       return;
     }
-    if (_loadingScope == scope) return;
+    if (!force && _loadingScope == scope) return;
     final request = ++_request;
     _loadingScope = scope;
     loading.value = true;

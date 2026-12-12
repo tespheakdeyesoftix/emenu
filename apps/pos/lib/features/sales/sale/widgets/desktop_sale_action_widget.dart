@@ -379,9 +379,11 @@ class _DockActionButton extends StatelessWidget {
             Icon(icon, size: 18),
             if (showLabel) ...[
               const SizedBox(height: 3),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(label, maxLines: 1, softWrap: false),
+              Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
               ),
             ],
           ],

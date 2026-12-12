@@ -66,10 +66,15 @@ extension SaleMethods on SaleController {
         : await chooseOptions(context, product, null);
     if (!context.mounted ||
         line == null ||
-        generation != service.billGeneration)
+        generation != service.billGeneration) {
       return;
+    }
     final added = service.add(line);
-    if (added != null) selectedLine.value = added;
+    if (added == null) return;
+    selectedLine.value = added;
+    if (added.needsEmployee && screenSettings.autoAssignEmployee) {
+      await assignEmployee(context, added);
+    }
   }
 
   Future<void> _explainRequestedBill(
@@ -443,20 +448,22 @@ extension SaleMethods on SaleController {
     if (!service.canEditEmployeeAssignments || !service.cart.contains(line)) {
       return;
     }
-    final cached = service.context['employee_assignment'];
+    final register = service.register;
+    final cached = cachedEmployeeAssignment(service.context, register.currentTime);
     final actor = service.operator.value?.id;
-    final profile = service.installation.value?.profileId;
-    final remote = actor != null && profile != null && service.online.value;
-    if (cached is! Json && !remote) {
+    final installation = service.installation.value;
+    final profile = installation?.profileId;
+    final supportsTherapists = registerSupportsTherapists(service.context);
+    final localTherapists = service.storeOperations && supportsTherapists;
+    final remote = actor != null && profile != null && service.online.value && !localTherapists;
+    if (cached == null && !remote) {
       service.message.value = 'EMPLOYEE_DIRECTORY_UNAVAILABLE';
       return;
     }
     final generation = service.billGeneration;
     final bill = service.activeBillId;
     final lineKey = line.order['line_key'] as String?;
-    final directory = cached is Json ? cached : <String, dynamic>{};
-    final availableToday = directory['work_date'] is String &&
-        directory['work_date'] == registerLocalDate(service.context, DateTime.now());
+    final directory = cached ?? <String, dynamic>{};
     final unavailable = <String>{
       for (final other in service.cart)
         if (!identical(other, line) && !other.voided)
@@ -469,9 +476,42 @@ extension SaleMethods on SaleController {
               for (final row in jsonRows(other['commissions']))
                 if (row['employee_id'] case final String id) id,
     };
-    final register = service.register;
     Future<T> read<T>(Future<T> Function(String) request) => register.access
         .withSession(register.api, actor!, request, profileId: profile);
+
+    Future<Json>? board;
+    Future<Json> readBoard() => board ??= remote
+        ? read((token) => register.api.request(ApiEndpoint.therapists, token: token))
+        : register.readLocalTherapists();
+
+    Future<Map<String, Json>> dailyTotals() async {
+      if (!localTherapists && !remote) return {};
+      final data = await readBoard();
+      if (data['branch_id'] != installation?.branchId) return {};
+      return {
+        for (final row in jsonRows(data['therapists']))
+          if (row['id'] case final String id) id: row,
+      };
+    }
+
+    Future<Json> localDirectory() async {
+      try {
+        final data = await readBoard();
+        return {
+          ...directory,
+          'unavailable_employee_ids': [
+            for (final employee in jsonRows(data['therapists']))
+              if (jsonRows(employee['assignments']).any((assignment) =>
+                  assignment['sale_id'] != bill || assignment['line_key'] != lineKey))
+                employee['id'],
+          ],
+        };
+      } on PosApiError {
+        return directory;
+      } on FormatException {
+        return directory;
+      }
+    }
 
     final assigned = await showResponsiveDialog<List<EmployeeCommission>>(
       context: context,
@@ -481,8 +521,11 @@ extension SaleMethods on SaleController {
           Get.locale?.languageCode ?? 'km',
         ),
         showProductImage: screenSettings.showProductImages,
-        directory: availableToday ? directory : {...directory, 'employees': []},
-        refreshDirectory: remote
+        directory: directory,
+        loadDailyTotals: supportsTherapists && actor != null && profile != null
+            ? dailyTotals
+            : null,
+        refreshDirectory: localTherapists ? localDirectory : remote
             ? () => read((token) => register.api.request(
                 ApiEndpoint.employeeAssignments,
                 token: token,
@@ -494,7 +537,7 @@ extension SaleMethods on SaleController {
                 },
               ))
             : null,
-        loadPhoto: remote ? (id) async => employeeAssignmentPhoto(id) : null,
+        loadPhoto: (id) async => employeeAssignmentPhoto(id),
         unavailableEmployeeIds: unavailable,
         currency: service.currency,
         exchangeRate: service.exchangeRate,

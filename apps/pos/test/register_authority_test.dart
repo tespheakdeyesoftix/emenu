@@ -10,6 +10,8 @@ import 'package:emenu_pos/core/register_authority.dart';
 import 'package:emenu_pos/core/register_database.dart';
 import 'package:emenu_pos/core/register_network.dart';
 import 'package:emenu_pos/core/register_shift_reports.dart';
+import 'package:emenu_pos/core/register_therapists.dart';
+import 'package:emenu_pos/features/sales/sale/employee_commission.dart';
 import 'package:emenu_pos/features/sales/sale/sale_service.dart'
     show HeldBillMethods;
 import 'package:emenu_pos/features/sales/sale/sale_sync.dart';
@@ -17,6 +19,7 @@ import 'package:emenu_pos/features/sales/sale/sale_screen_settings.dart';
 import 'package:emenu_pos/core/store_host.dart';
 import 'package:emenu_pos/core/store_transport.dart';
 import 'package:emenu_pos/features/register/register_controller.dart';
+import 'package:emenu_pos/features/therapist/therapist_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -135,6 +138,195 @@ class LocalAuthorityRegister extends RegisterController {
 
 void main() {
   timezones.initializeTimeZones();
+
+  test('store restores missing and restarted timers from saved cloud service times', () async {
+    final database = RegisterDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    await prepare(database);
+    final cached = snapshot('morning');
+    final context = jsonObject(cached['context']);
+    await database.saveSnapshot(profileId, {
+      ...cached,
+      'context': {
+        ...context,
+        'business': {
+          ...jsonObject(context['business']),
+          'business_type': 'Spa & Massage', 'business_type_group': 'health_beauty',
+        },
+        'branch': {'id': 'branch'},
+      },
+    });
+    await database.startStoreAuthority('spa_timing_cache', 'Asia/Phnom_Penh');
+    final observed = (await database.storeOperatingState())!;
+    final originalStart = overnight.subtract(const Duration(minutes: 35));
+    final localRestart = overnight.subtract(const Duration(minutes: 5));
+    Json line(String key, {bool withTiming = false}) => {
+      'product': coffee, 'quantity': 1, 'line_key': key, 'status': 'submitted',
+      'commissions': [
+        const EmployeeCommission(
+          employeeId: 'therapist', employeeName: 'Therapist',
+          type: CommissionRateType.standard, rate: 100, durationMinutes: 60,
+        ).snapshot,
+      ],
+      if (withTiming) 'service_timings': [
+        {'employee_id': 'therapist', 'service_started_at': localRestart.toIso8601String(), 'planned_duration_min': 60},
+      ],
+    };
+    await database.holdBill(id: 'spa_open', profileId: profileId, payload: {
+      'status': 'submitted', 'branch_id': 'branch',
+      'lines': [line('legacy'), line('restarted', withTiming: true), line('local', withTiming: true)],
+    });
+    Json cloudTiming(String key, {bool finished = false}) => {
+      'sale_id': 'spa_open', 'line_key': key,
+      'service_started_at': originalStart.toIso8601String(), 'planned_duration_min': 60,
+      if (finished) 'service_completed_at': overnight.toIso8601String(),
+    };
+    final cloud = {
+      'branch_id': 'branch',
+      'therapists': [
+        {'id': 'therapist', 'assignments': [cloudTiming('legacy'), cloudTiming('restarted', finished: true)]},
+      ],
+    };
+    Future<Map<String, TherapistAssignment>> readAssignments() async {
+      final data = await readRegisterTherapistBoard(database, profileId, overnight);
+      final assignments = TherapistBoard.fromJson(data).therapists.single.assignments;
+      return {for (final assignment in assignments) assignment.lineKey!: assignment};
+    }
+    expect((await readAssignments())['legacy']!.timing, isNull);
+    await cacheCloudTherapistTimings(database, profileId, observed, cloud);
+    final cachedAssignments = await readAssignments();
+    expect(cachedAssignments['legacy']!.timing!.remainingSeconds(overnight), 25 * 60);
+    expect(cachedAssignments['restarted']!.inService, isFalse);
+    expect(cachedAssignments['restarted']!.timing!.startedAt, originalStart);
+    expect(cachedAssignments['local']!.timing!.startedAt, localRestart);
+    expect((await database.heldBill(profileId, 'spa_open'))!.revision, 1);
+
+    final authority = RegisterAuthority(database, now: () => overnight);
+    await authority.execute(
+      commandId: 'finish_restored', operatorId: 'owner', action: RegisterAction.serviceTiming,
+      body: {'bill_id': 'spa_open', 'line_key': 'legacy', 'employee_id': 'therapist', 'start': false},
+    );
+    await cacheCloudTherapistTimings(database, profileId, observed, cloud);
+    expect((await readAssignments())['legacy']!.timing!.completedAt, overnight);
+  });
+
+  test('offline submit persists a therapist countdown and queues a finish', () async {
+    final database = RegisterDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    await prepare(database);
+    final cached = snapshot('morning');
+    final context = jsonObject(cached['context']);
+    final service = {
+      ...coffee, 'id': 'massage', 'name': 'Massage',
+      'service_duration_min': 90, 'require_select_employee': true,
+    };
+    await database.saveSnapshot(profileId, {
+      ...cached,
+      'catalog': {'products': [service]},
+      'context': {
+        ...context,
+        'capabilities': {...jsonObject(context['capabilities']), 'split_bill': true},
+        'business': {
+          ...jsonObject(context['business']),
+          'business_type': 'Spa & Massage', 'business_type_group': 'health_beauty',
+        },
+        'profile': {'id': profileId, 'branch_id': 'branch', 'config': config},
+        'branch': {'id': 'branch', 'name': 'Main'},
+        'employee_assignment': {
+          'branch_id': 'branch', 'work_date': '2026-11-11', 'employees': [],
+          'offline_employees': [
+            {'id': 'chantha', 'name': 'Chantha', 'allow_pos_assignment': 1, 'attendance_status': 'present'},
+            {'id': 'chenda', 'name': 'Chenda', 'allow_pos_assignment': 1, 'attendance_status': 'present'},
+          ],
+        },
+      },
+    });
+    await database.startStoreAuthority('therapist_epoch', 'Asia/Phnom_Penh');
+    var now = overnight;
+    final authority = RegisterAuthority(database, now: () => now);
+    Future<Json> send(String id, RegisterAction action, Json body) => authority.execute(
+      commandId: id, operatorId: 'owner', action: action, body: body,
+    );
+    await send('spa_day', RegisterAction.openDay, {});
+    await send('spa_shift', RegisterAction.openShift, {'day_id': 'spa_day'});
+    final current = (await database.readSnapshot(profileId))!;
+    final quote = CartLine(service).withCommissions(const [
+      EmployeeCommission(employeeId: 'chantha', employeeName: 'Chantha', type: CommissionRateType.standard, rate: 300, durationMinutes: 30),
+      EmployeeCommission(employeeId: 'chantha', employeeName: 'Chantha', type: CommissionRateType.overtime, rate: 100, durationMinutes: 30),
+    ]).quote(config);
+    final request = {
+      ...order(product: service),
+      'quote': [quote],
+      'expected_context': registerOperatingContext(jsonObject(current['context']), now),
+    };
+    Future<TherapistBoard> board() async => TherapistBoard.fromJson(
+      await readRegisterTherapistBoard(database, profileId, now),
+    );
+    var internetAvailable = true;
+    final host = StoreHost(
+      authority,
+      StoreCertificate.generate(),
+      verifyPosSession: (_) async {
+        if (!internetAvailable) throw const PosApiError(0, 'OFFLINE', 'WAN down');
+        return {
+          'business': {'id': 'store'},
+          'profile': {'id': profileId, 'branch_id': 'branch'},
+          'operator': {'id': 'owner', 'name': 'Owner', 'role': 'owner'},
+        };
+      },
+    );
+    await host.start(address: InternetAddress.loopbackIPv4, port: 0);
+    addTearDown(host.close);
+    final invite = host.invitation('127.0.0.1');
+    final till = StoreClient(invite.endpoint);
+    addTearDown(till.close);
+    final paired = await till.pair(
+      invitation: invite, attemptId: const Uuid().v4(), label: 'Therapist board', posToken: 'owner',
+    );
+    final staff = paired['staff_credential'] as String;
+    internetAvailable = false;
+    Future<Json> sendOffline(String id, RegisterAction action, Json body) => till.command(
+      staffCredential: staff, id: id, action: action, body: body,
+    );
+    await sendOffline('spa_bill', RegisterAction.hold, request);
+    expect((await board()).therapists.first.inService, isFalse);
+    await sendOffline('spa_submit', RegisterAction.hold, {
+      ...request, 'bill_id': 'spa_bill', 'bill_revision': 1,
+      'submit_order': true, 'table_status': 'occupied',
+    });
+    now = now.add(const Duration(minutes: 15));
+    final shared = TherapistBoard.fromJson(await till.therapists(staff));
+    expect(shared.therapists.last.assigned, isFalse);
+    expect(shared.therapists.first.inService, isTrue);
+    final assignment = shared.therapists.first.assignments.single;
+    expect(assignment.timing!.startedAt, overnight);
+    expect(assignment.timing!.remainingSeconds(now), 75 * 60);
+    expect(assignment.canFinish, isTrue);
+
+    await sendOffline('spa_split', RegisterAction.hold, {
+      'bill_id': 'spa_bill', 'bill_revision': 2,
+      'expected_context': request['expected_context'], 'split_parts': [[500], [500]],
+    });
+    final splitAssignments = (await board()).therapists.first.assignments;
+    expect(splitAssignments.length, 2);
+    expect(splitAssignments.where((row) => row.inService).single.saleId, 'spa_bill');
+    await sendOffline('spa_finish', RegisterAction.serviceTiming, {
+      'bill_id': 'spa_bill', 'line_key': assignment.lineKey,
+      'employee_id': 'chantha', 'start': false,
+    });
+    await sendOffline('spa_restore', RegisterAction.hold, {
+      'bill_id': 'spa_bill', 'bill_revision': 3,
+      'expected_context': request['expected_context'], 'restore_split': true,
+    });
+    final finished = (await board()).therapists.first;
+    expect(finished.inService, isFalse);
+    expect(finished.assignments.single.timing!.completedAt, now);
+    final events = await database.select(database.storeOperatingEvents).get();
+    expect(events.map((event) => event.kind), containsAllInOrder(['submit_sale', 'service_timing']));
+    final queued = jsonObjectFromString(events.singleWhere((event) => event.kind == 'service_timing').envelope);
+    expect(DateTime.parse(queued['occurred_at'] as String), now);
+    expect(queued['payload']['line_key'], assignment.lineKey);
+  });
 
   test('table plan booking hints stay in memory and old snapshots are scrubbed', () async {
     final database = RegisterDatabase(NativeDatabase.memory());

@@ -2,7 +2,7 @@ import type { CashierShiftOverview } from '../../../shared/cashierShiftOverview'
 import type { OperationCount, OperationDetail, OperationRecord, OperationSalesTotal } from '../../../shared/posOperations';
 import { cachedOperationDirectory, cashierPickerRevision, readBusinessOperationDetail, readBusinessOperations, readOperationOptions, readOperationRecord } from './posAdminOperations';
 import { convertDashboardMoney, roundRatio } from './posDashboardMath';
-import { choice, pageOf, recordId, respond, sql } from './posApiCore';
+import { choice, optionalText, pageOf, pagination, recordId, respond, sql } from './posApiCore';
 import { cachedReportData, cachedReportResponse } from './saleReportCache';
 import { saleTotals, periodPayments } from './posApiShiftReports';
 import { expectedCounts } from './posApiShifts';
@@ -32,17 +32,30 @@ function readShiftPicker(db: D1Database, url: URL, businessId: string) {
     choice(status, 'status', ['open', 'closed'] as const);
     filters.push(status === 'open' ? 's.closed_at IS NULL' : 's.closed_at IS NOT NULL');
   }
+  const search = optionalText(searchParams.get('q'), 'shift search', 120) ?? '';
+  const joins = `FROM cashier_shifts s JOIN pos_profiles p ON p.business_id=s.business_id AND p.id=s.profile_id
+    LEFT JOIN working_days d ON d.business_id=s.business_id AND d.id=s.working_day_id`;
+  if (search) {
+    const pattern = '%' + search.replace(/[\\%_]/g, '\\$&') + '%';
+    filters.push(`(s.document_number LIKE ? ESCAPE '\\' OR s.id LIKE ? ESCAPE '\\'
+      OR p.name LIKE ? ESCAPE '\\'
+      OR coalesce(d.business_date,s.business_date,date(s.opened_at)) LIKE ? ESCAPE '\\'
+      OR strftime('%d/%m/%Y',coalesce(d.business_date,s.business_date,date(s.opened_at))) LIKE ? ESCAPE '\\')`);
+    values.push(pattern, pattern, pattern, pattern, pattern);
+  }
+  const pageUrl = new URL(url);
+  const { limit } = pagination(url);
+  pageUrl.searchParams.set('page_size', String(Math.min(limit, 20)));
   const where = filters.join(' AND ');
-  return cachedReportResponse(db, url, businessId, ['cashier-shift-picker-v1', searchParams.get('branch_id'),
-    searchParams.get('profile_id'), status, searchParams.get('page'), searchParams.get('page_size')], async () => {
+  return cachedReportResponse(db, url, businessId, ['cashier-shift-picker-v2', searchParams.get('branch_id'),
+    searchParams.get('profile_id'), status, search, searchParams.get('page'), pageUrl.searchParams.get('page_size')], async () => {
     const [directory, page, total] = await Promise.all([
       cachedOperationDirectory(db, url, businessId),
-      pageOf(db, url, 'records', `SELECT s.id,s.document_number,p.name AS profile_name,
+      pageOf(db, pageUrl, 'records', `SELECT s.id,s.document_number,p.name AS profile_name,
         coalesce(d.business_date,s.business_date,date(s.opened_at)) AS business_date
-        FROM cashier_shifts s JOIN pos_profiles p ON p.business_id=s.business_id AND p.id=s.profile_id
-        LEFT JOIN working_days d ON d.business_id=s.business_id AND d.id=s.working_day_id
+        ${joins}
         WHERE ${where} ORDER BY s.opened_at DESC,s.id DESC`, values),
-      sql(db, `SELECT count(*) AS count FROM cashier_shifts s WHERE ${where}`, ...values).first<number>('count'),
+      sql(db, `SELECT count(*) AS count ${search ? joins : 'FROM cashier_shifts s'} WHERE ${where}`, ...values).first<number>('count'),
     ]);
     return respond({ ...page, total: total ?? 0, options: directory.data });
   }, () => cashierPickerRevision(db, businessId));

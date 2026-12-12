@@ -1576,6 +1576,14 @@ class PosTranslations extends Translations {
       'បិទដើម្បីបញ្ជូនការបញ្ជាទិញដោយមិនសួរបញ្ជាក់។',
       'Turn off to submit orders without a confirmation prompt.',
     ),
+    'auto_assign_employee': (
+      'បើកផ្ទាំងចាត់តាំងបុគ្គលិកដោយស្វ័យប្រវត្តិ',
+      'Open Assign employee automatically',
+    ),
+    'auto_assign_employee_help': (
+      'បើកផ្ទាំងនេះក្រោយពេលបន្ថែមមុខទំនិញដែលត្រូវការបុគ្គលិក។',
+      'Prompt for an assignment after adding an item that requires an employee.',
+    ),
     'menu_top': ('ម៉ឺនុយនៅខាងលើ', 'Menu top'),
     'menu_left': ('ម៉ឺនុយនៅខាងឆ្វេង', 'Menu left'),
     'browsable': ('រុករកតាមថត', 'Browsable'),
@@ -2407,6 +2415,15 @@ class PosTranslations extends Translations {
     'commission_no_available_employees': (
       'មិនមានបុគ្គលិកដែលអាចចាត់តាំងបាន',
       'No employees available for assignment',
+    ),
+    'commission_earned': ('កម្រៃជើងសារ', 'Earned'),
+    'commission_employee_required': (
+      'សូមជ្រើសរើសបុគ្គលិក។',
+      'Please select an employee.',
+    ),
+    'commission_rate_required': (
+      'សូមកំណត់អត្រាកម្រៃជើងសារឱ្យបានត្រឹមត្រូវ។',
+      'A valid commission rate is required.',
     ),
     'commission_rate': ('អត្រាកម្រៃជើងសារ', 'Commission rate'),
     'commission_standard_rate': ('អត្រាធម្មតា', 'Standard rate'),

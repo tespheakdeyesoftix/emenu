@@ -1,4 +1,4 @@
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   addBookingDays,
@@ -72,6 +72,18 @@ export function useEmployeeOverview() {
       ? `${payrollOverviewEndpoint}?${new URLSearchParams({ branchId: branchId.value })}`
       : "",
   );
+  function refreshVisiblePayroll() {
+    if (document.visibilityState === "visible" && !payroll.loading.value)
+      void payroll.load();
+  }
+  onMounted(() => {
+    document.addEventListener("visibilitychange", refreshVisiblePayroll);
+    window.addEventListener("focus", refreshVisiblePayroll);
+  });
+  onBeforeUnmount(() => {
+    document.removeEventListener("visibilitychange", refreshVisiblePayroll);
+    window.removeEventListener("focus", refreshVisiblePayroll);
+  });
   const attendance = useAttendanceQuery<AttendanceSummary>(() =>
     canViewAttendance.value && options.data.value
       ? attendancePath("/attendance/summary", { branchId: branchId.value })

@@ -9,7 +9,11 @@ import { permissionSql } from "./posPermissions";
 
 type Context = { db: D1Database; actor: AttendanceActor; now: string };
 
-const preparer = `m.role='manager' AND ${permissionSql("allow_prepare_payroll")}`;
+export const payrollPreparerSql = `m.role='manager' AND ${permissionSql("allow_prepare_payroll")}`;
+
+export const payrollRunStatusSql = `CASE WHEN r.cancelled_at IS NOT NULL THEN 'cancelled' WHEN r.finalized_at IS NOT NULL THEN 'finalized'
+    WHEN r.approved_revision=r.revision THEN 'approved' WHEN r.submitted_revision=r.revision THEN 'pending'
+    WHEN r.changes_requested=1 THEN 'changesRequested' ELSE 'draft' END`;
 
 export async function canPreparePayroll(
   db: D1Database,
@@ -21,7 +25,7 @@ export async function canPreparePayroll(
     await sql(
       db,
       `SELECT 1 FROM memberships m JOIN users u ON u.id=m.user_id
-    WHERE m.business_id=? AND m.user_id=? AND ${preparer}`,
+    WHERE m.business_id=? AND m.user_id=? AND ${payrollPreparerSql}`,
       actor.businessId,
       actor.userId,
     ).first(),
@@ -36,7 +40,7 @@ export function payrollBranchAccess(
 ) {
   return `EXISTS (SELECT 1 FROM memberships m JOIN users u ON u.id=m.user_id
     WHERE m.business_id=${business} AND m.user_id=${user}
-      AND (m.role='owner'${ownerOnly ? "" : ` OR (${preparer} AND ${branch} IS NOT NULL AND ${attendanceGrant(branch)})`}))`;
+      AND (m.role='owner'${ownerOnly ? "" : ` OR (${payrollPreparerSql} AND ${branch} IS NOT NULL AND ${attendanceGrant(branch)})`}))`;
 }
 
 export function unlockedPayroll(alias: string) {
@@ -87,7 +91,8 @@ export function payrollActions(
       if (owner) actions.push("finalize", "revoke-approval");
       break;
     case "finalized":
-      if (owner) actions.push("record-payment");
+      if (owner)
+        actions.push("record-payment", "cancel-payment", "force-delete");
       break;
   }
   if (owner && !run.finalizedAt) {
